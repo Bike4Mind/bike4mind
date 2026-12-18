@@ -200,6 +200,14 @@ describe('create_data_lake', () => {
     expect(createDataLakeMock).not.toHaveBeenCalled();
   });
 
+  it('names the Latin-letter rule for a name written only in another script', async () => {
+    // Cyrillic "contracts": letters, but none of them a-z, so the slug comes out empty.
+    const result = await run(makeContext(), { name: '\u0414\u043e\u0433\u043e\u0432\u043e\u0440\u044b' });
+
+    expect(result).toContain('Latin letters (a-z) or digits');
+    expect(createDataLakeMock).not.toHaveBeenCalled();
+  });
+
   it('rejects missing arguments', async () => {
     await expect(run(makeContext(), {})).resolves.toContain('Invalid parameters');
   });

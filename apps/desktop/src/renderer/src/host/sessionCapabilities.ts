@@ -1,8 +1,8 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import type { HostEntry } from '@shared/hostConnection';
-import { hasHostCapability } from '@shared/hostProtocol';
-import { hostCapabilities, hostRegistry, type HostRegistry } from './hostRegistry';
+import { hasHostCapability, hostServesMethod } from '@shared/hostProtocol';
+import { hostAgreedMinor, hostCapabilities, hostRegistry, type HostRegistry } from './hostRegistry';
 import { useSessionHost } from './sessionHost';
 
 /**
@@ -13,10 +13,9 @@ import { useSessionHost } from './sessionHost';
  */
 export type SessionCapabilities = {
   /**
-   * Calls Desktop's own main process serves over IPC (`window.b4m.chat.*`): model and generation
-   * settings, regenerate, edit and continue, attachments, file links, side chats, slash commands,
-   * pinning, export, held relays, spawn suggestions, background processes, workspace changes,
-   * skills and prompt suggestions. They act on the local machine, so they serve local sessions only.
+   * Calls Desktop's own main process serves over IPC (`window.b4m.chat.*`): side chats, slash commands,
+   * pinning, export, held relays, spawn suggestions, workspace changes
+   * and prompt suggestions. They act on the local machine, so they serve local sessions only.
    */
   desktopChat: boolean;
   /** The terminal pane (`window.b4m.terminal`). */
@@ -25,10 +24,31 @@ export type SessionCapabilities = {
   browser: boolean;
   /** The model picker and local model engine (`window.b4m.models`). */
   models: boolean;
-  /** Loops: `/loop`, the loop pill and its stop button. */
+  /** Loops: `/loop`, the loop pill and its stop button (`loop/command|get`), from a host that advertises `loops`. */
   loops: boolean;
   /** The queued-message list and its actions (`queue/*`), offered by a host that advertises `queue`. */
   queue: boolean;
+  /** Attaching, reading and discarding files (`attachment/*`), from a 1.4 host with `attachments`. */
+  attachments: boolean;
+  /** Model, effort, cache TTL, generation and approval mode (`session/configure`), from a 1.4 host with `sessionSettings`. */
+  sessionSettings: boolean;
+  /** Continue, edit and regenerate (`turn/continue|edit|regenerate`), from a 1.4 host with `turnRevision`. */
+  turnRevision: boolean;
+  /**
+   * Clear and compact the context, pin, and decide a worker's task (`session/clearContext|compact|setPinned`,
+   * `task/action`), from a host that advertises `sessionActions`.
+   */
+  sessionActions: boolean;
+  /**
+   * The `/` skill picker listing the session's own host's skills (`skills/list`). A local session
+   * reads them over IPC; a remote one from a host that advertises `skills`.
+   */
+  skills: boolean;
+  /**
+   * The Background tasks list, its output and Move to background (`background/list|read|moveToBackground`),
+   * from a host that advertises `backgroundControl`.
+   */
+  background: boolean;
 };
 
 const LOCAL_CAPABILITIES: SessionCapabilities = {
@@ -38,6 +58,12 @@ const LOCAL_CAPABILITIES: SessionCapabilities = {
   models: true,
   loops: true,
   queue: true,
+  attachments: true,
+  sessionSettings: true,
+  turnRevision: true,
+  sessionActions: true,
+  skills: true,
+  background: true,
 };
 
 /**
@@ -51,18 +77,25 @@ export function sessionCapabilities(
   hosts: readonly HostEntry[]
 ): SessionCapabilities {
   const hostId = session?.hostId ?? LOCAL_HOST_ID;
-  return capabilitiesOn(hostId, hostCapabilities(hostId, hosts));
+  return capabilitiesOn(hostId, hostCapabilities(hostId, hosts), hostAgreedMinor(hostId, hosts) ?? 0);
 }
 
-function capabilitiesOn(hostId: string, advertised: readonly string[]): SessionCapabilities {
+function capabilitiesOn(hostId: string, advertised: readonly string[], agreedMinor: number): SessionCapabilities {
   if (hostId === LOCAL_HOST_ID) return LOCAL_CAPABILITIES;
+  const host = { capabilities: advertised, agreedMinor };
   return {
     desktopChat: false,
     terminal: false,
     browser: false,
     models: false,
-    loops: false,
+    loops: hostServesMethod('loop/command', host),
     queue: hasHostCapability(advertised, 'queue'),
+    attachments: hostServesMethod('attachment/uploadBegin', host),
+    sessionSettings: hostServesMethod('session/configure', host),
+    turnRevision: hostServesMethod('turn/regenerate', host),
+    skills: hostServesMethod('skills/list', host),
+    sessionActions: hostServesMethod('session/clearContext', host),
+    background: hostServesMethod('background/list', host),
   };
 }
 
@@ -72,10 +105,17 @@ function capabilitiesOn(hostId: string, advertised: readonly string[]): SessionC
  * sidebar row can call it.
  */
 export function useHostSessionCapabilities(hostId: string, registry: HostRegistry = hostRegistry): SessionCapabilities {
-  // A string snapshot compares by value, which is what keeps the re-renders to real changes.
-  const snapshot = () => hostCapabilities(hostId, registry.entries()).join('\n');
-  const advertised = useSyncExternalStore(registry.subscribe, snapshot, snapshot);
-  return useMemo(() => capabilitiesOn(hostId, advertised ? advertised.split('\n') : []), [hostId, advertised]);
+  // A string snapshot compares by value, which is what keeps the re-renders to real changes. Its
+  // first line is the agreed minor, the rest the capabilities.
+  const snapshot = () => {
+    const entries = registry.entries();
+    return [hostAgreedMinor(hostId, entries) ?? 0, ...hostCapabilities(hostId, entries)].join('\n');
+  };
+  const key = useSyncExternalStore(registry.subscribe, snapshot, snapshot);
+  return useMemo(() => {
+    const [minor, ...advertised] = key.split('\n');
+    return capabilitiesOn(hostId, advertised, Number(minor));
+  }, [hostId, key]);
 }
 
 /**

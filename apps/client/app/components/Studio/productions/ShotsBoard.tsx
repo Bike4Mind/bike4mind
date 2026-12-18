@@ -1,9 +1,26 @@
-import { useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { styled } from '@mui/system';
-import { Button, Chip, IconButton, Input, Stack, Textarea, Typography } from '@mui/joy';
+import {
+  Button,
+  Chip,
+  Dropdown,
+  IconButton,
+  Input,
+  Menu,
+  MenuButton,
+  MenuItem,
+  Stack,
+  Textarea,
+  Tooltip,
+  Typography,
+} from '@mui/joy';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
+import VolumeUpOutlinedIcon from '@mui/icons-material/VolumeUpOutlined';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -20,8 +37,9 @@ import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
 import { studioColor, studioRadius } from '../design/studioTokens';
 import { toggleShotCharacter } from './characterEdits';
-import FieldSaveStatus from './FieldSaveStatus';
+import { isAuthoredShot } from './DirectButton';
 import LibraryThumb from './LibraryThumb';
+import ProductionActionButton from './ProductionActionButton';
 import {
   addShot,
   addTakes,
@@ -34,7 +52,7 @@ import {
   updateShot,
   type StudioShotPatch,
 } from './shotListEdits';
-import { useFieldAutosave } from './useFieldAutosave';
+import { useFieldAutosave, useReportDirty } from './useFieldAutosave';
 import { useLibraryPicker } from './useLibraryPicker';
 
 const ShotList = styled('ol')({ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '10px' });
@@ -61,16 +79,20 @@ type ShotsBoardProps = {
   composition: StudioCompositionResponse;
   timeline: StudioTimeline;
   onTimelineChange: (timeline: StudioTimeline) => void;
+  /** The live shot list, so the timeline can label clips with the shot titles being typed. */
+  onShotsChange?: (shots: StudioShot[]) => void;
   /** Appends one file to the video track, sized from its media like a Library pick. */
   onSendTake: (file: IFabFileDocument) => void;
 };
 
 /**
  * The shots board: the production's ordered shot list, each shot's prompt and takes, and the chosen take that goes
- * to the timeline, one shot at a time or the whole board laid end to end.
+ * to the timeline, one shot at a time or the whole board laid end to end. Sending to the timeline by hand sits in
+ * Advanced menus, since Direct's assemble step lays out the timeline.
  */
-const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake }: ShotsBoardProps) => {
-  const { value: shots, set, status } = useFieldAutosave(composition.id, 'shots', composition.shots);
+const ShotsBoard = ({ composition, timeline, onTimelineChange, onShotsChange, onSendTake }: ShotsBoardProps) => {
+  const { value: shots, set } = useFieldAutosave(composition.id, 'shots', composition.shots);
+  useEffect(() => onShotsChange?.(shots), [shots, onShotsChange]);
   const { pick, picker } = useLibraryPicker();
   const queryClient = useQueryClient();
 
@@ -148,8 +170,8 @@ const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake }: Sho
     <StudioPanel testId="production-shots-board" aria-label="Shots">
       <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
         <StudioSectionLabel>Shots</StudioSectionLabel>
-        <FieldSaveStatus status={status} testId="production-shots-save-status" />
         <Button
+          sx={{ marginLeft: 'auto' }}
           size="sm"
           variant="outlined"
           onClick={() => edit(addShot)}
@@ -158,42 +180,55 @@ const ShotsBoard = ({ composition, timeline, onTimelineChange, onSendTake }: Sho
         >
           Add shot
         </Button>
-        <Button
-          size="sm"
-          onClick={() => void sendAll()}
-          disabled={sendableCount === 0}
-          data-testid="production-shots-send-all-btn"
-        >
-          Send all to timeline
-        </Button>
+        <Dropdown>
+          <MenuButton size="sm" variant="plain" data-testid="production-shots-advanced-btn">
+            Advanced
+          </MenuButton>
+          <Menu size="sm" placement="bottom-end">
+            <MenuItem
+              disabled={sendableCount === 0}
+              onClick={() => void sendAll()}
+              data-testid="production-shots-send-all-btn"
+            >
+              Send all to timeline
+            </MenuItem>
+          </Menu>
+        </Dropdown>
       </Stack>
 
       {shots.length === 0 ? (
         <Typography level="body-sm" data-testid="production-shots-empty">
-          No shots yet. Add one, then pick its takes from your Library.
+          No shots yet. Use Direct to build it, or add a shot yourself, then pick its takes from your Library.
         </Typography>
       ) : (
-        <ShotList>
-          {shots.map((shot, index) => (
-            <ShotRow
-              key={shot.id}
-              shot={shot}
-              index={index}
-              isLast={index === shots.length - 1}
-              onPatch={patch => edit(current => updateShot(current, shot.id, patch))}
-              onMove={offset => edit(current => moveShot(current, shot.id, offset))}
-              onRemove={() => edit(current => removeShot(current, shot.id))}
-              onPickTakes={() => pickTakes(shot.id)}
-              onChoose={fileId => edit(current => chooseTake(current, shot.id, fileId))}
-              onRemoveTake={fileId => edit(current => removeTake(current, shot.id, fileId))}
-              onSend={() => void sendOne(shot)}
-              characters={composition.brandKit.characters}
-              onToggleCharacter={characterId =>
-                edit(current => toggleShotCharacter(current, shot.id, characterId, composition.brandKit.characters))
-              }
-            />
-          ))}
-        </ShotList>
+        <>
+          {!shots.some(isAuthoredShot) && (
+            <Typography level="body-sm" data-testid="production-shots-unstarted">
+              Use Direct to build it, or fill in the starter shots below yourself.
+            </Typography>
+          )}
+          <ShotList>
+            {shots.map((shot, index) => (
+              <ShotRow
+                key={shot.id}
+                shot={shot}
+                index={index}
+                isLast={index === shots.length - 1}
+                onPatch={patch => edit(current => updateShot(current, shot.id, patch))}
+                onMove={offset => edit(current => moveShot(current, shot.id, offset))}
+                onRemove={() => edit(current => removeShot(current, shot.id))}
+                onPickTakes={() => pickTakes(shot.id)}
+                onChoose={fileId => edit(current => chooseTake(current, shot.id, fileId))}
+                onRemoveTake={fileId => edit(current => removeTake(current, shot.id, fileId))}
+                onSend={() => void sendOne(shot)}
+                characters={composition.brandKit.characters}
+                onToggleCharacter={characterId =>
+                  edit(current => toggleShotCharacter(current, shot.id, characterId, composition.brandKit.characters))
+                }
+              />
+            ))}
+          </ShotList>
+        </>
       )}
       {picker}
     </StudioPanel>
@@ -282,7 +317,12 @@ const ShotRow = ({
       <CommitInput
         value={shot.voiceLine ?? ''}
         ariaLabel={`Shot ${index + 1} voice line`}
-        placeholder="Voiceover or caption line"
+        placeholder="What is said over this shot (optional)"
+        startDecorator={
+          <Tooltip title="Voice line" size="sm">
+            <VolumeUpOutlinedIcon fontSize="small" sx={{ color: 'text.tertiary' }} />
+          </Tooltip>
+        }
         maxLength={STUDIO_COMPOSITION_LIMITS.shotVoiceLineMaxLength}
         testId={`${testId}-voice-line-input`}
         onCommit={voiceLine => onPatch({ voiceLine })}
@@ -319,20 +359,46 @@ const ShotRow = ({
       )}
 
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-        {shot.fileIds.map(fileId => {
-          const isChosen = fileId === shot.chosenFileId;
-          return (
-            <LibraryThumb
-              key={fileId}
-              fileId={fileId}
-              selected={isChosen}
-              selectLabel={isChosen ? 'Chosen take' : 'Choose this take'}
-              onSelect={() => onChoose(fileId)}
-              onRemove={() => onRemoveTake(fileId)}
-              testId={`${testId}-take-${fileId}`}
-            />
-          );
-        })}
+        {shot.fileIds.length > 0 && (
+          <Stack
+            direction="row"
+            spacing={0.75}
+            alignItems="center"
+            role="group"
+            aria-label={`Shot ${index + 1} takes`}
+            data-testid={`${testId}-takes`}
+          >
+            {shot.fileIds.map(fileId => {
+              const isChosen = fileId === shot.chosenFileId;
+              return (
+                <LibraryThumb
+                  key={fileId}
+                  fileId={fileId}
+                  selected={isChosen}
+                  selectLabel={isChosen ? 'Chosen take' : 'Choose this take'}
+                  onSelect={() => onChoose(fileId)}
+                  onRemove={() => onRemoveTake(fileId)}
+                  testId={`${testId}-take-${fileId}`}
+                />
+              );
+            })}
+            {shot.chosenFileId && shot.fileIds.length > 1 && (
+              <Tooltip title="Drop this take" size="sm">
+                <IconButton
+                  size="sm"
+                  variant="plain"
+                  color="neutral"
+                  aria-label="Drop the chosen take"
+                  onClick={() => shot.chosenFileId && onRemoveTake(shot.chosenFileId)}
+                  sx={{ color: 'text.tertiary' }}
+                  data-testid={`${testId}-drop-take-btn`}
+                >
+                  <CloseRoundedIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            )}
+          </Stack>
+        )}
         {shot.clipFileId && (
           <LibraryThumb
             fileId={shot.clipFileId}
@@ -344,27 +410,53 @@ const ShotRow = ({
             }
           />
         )}
+        <ProductionActionButton
+          action={{ kind: 'regenerate_shot', shotId: shot.id }}
+          label="Regenerate"
+          testId={`${testId}-regenerate-btn`}
+          unavailableReason={shot.prompt ? undefined : 'Give this shot a prompt first'}
+        />
+        <ProductionActionButton
+          action={{ kind: 'animate_shot', shotId: shot.id }}
+          label={shot.clipFileId ? 'Animate again' : 'Animate'}
+          testId={`${testId}-animate-btn`}
+          unavailableReason={shot.chosenFileId ? undefined : 'Choose a take first'}
+        />
         {shot.fileIds.length < STUDIO_COMPOSITION_LIMITS.shotFilesMax && (
-          <Button size="sm" variant="outlined" onClick={onPickTakes} data-testid={`${testId}-add-takes-btn`}>
-            {shot.fileIds.length === 0 ? 'Add takes from Library' : 'Add takes'}
+          <Button
+            size="sm"
+            variant="soft"
+            color="primary"
+            startDecorator={<AddRoundedIcon fontSize="small" />}
+            onClick={onPickTakes}
+            data-testid={`${testId}-add-takes-btn`}
+          >
+            {shot.fileIds.length === 0 ? 'Add a take from Library' : 'Add a take'}
           </Button>
         )}
-        <Button
-          size="sm"
-          variant="plain"
-          disabled={!shotTimelineFileId(shot)}
-          onClick={onSend}
-          data-testid={`${testId}-send-btn`}
-          sx={{ marginLeft: 'auto' }}
-        >
-          Send to timeline
-        </Button>
+        <Dropdown>
+          <MenuButton
+            slots={{ root: IconButton }}
+            slotProps={{ root: { size: 'sm', variant: 'plain', color: 'neutral' } }}
+            aria-label="Advanced shot actions"
+            data-testid={`${testId}-advanced-btn`}
+            sx={{ marginLeft: 'auto' }}
+          >
+            <MoreHorizIcon fontSize="small" />
+          </MenuButton>
+          <Menu size="sm" placement="bottom-end">
+            <MenuItem disabled={!shotTimelineFileId(shot)} onClick={onSend} data-testid={`${testId}-send-btn`}>
+              Send to timeline
+            </MenuItem>
+          </Menu>
+        </Dropdown>
       </Stack>
     </ShotCard>
   );
 };
 
 type CommitFieldProps = {
+  startDecorator?: ReactNode;
   value: string;
   ariaLabel: string;
   maxLength: number;
@@ -374,6 +466,7 @@ type CommitFieldProps = {
 };
 
 // Text is edited locally and committed on blur, so a field being typed into is never trimmed or reset under the caret.
+// The uncommitted draft still counts as an unsaved edit, so the AI actions wait for it (FieldDirtyReporterContext).
 const useCommitText = ({ value, onCommit }: Pick<CommitFieldProps, 'value' | 'onCommit'>) => {
   const [draft, setDraft] = useState(value);
   const [committed, setCommitted] = useState(value);
@@ -381,6 +474,8 @@ const useCommitText = ({ value, onCommit }: Pick<CommitFieldProps, 'value' | 'on
     setCommitted(value);
     setDraft(value);
   }
+  // Trimmed, since the shot edit trims on save: a trailing space alone would otherwise stay dirty forever.
+  useReportDirty(useId(), draft.trim() !== value.trim());
   return {
     value: draft,
     onChange: (event: { target: { value: string } }) => setDraft(event.target.value),
@@ -398,6 +493,7 @@ const CommitInput = ({
   maxLength,
   testId,
   placeholder,
+  startDecorator,
   ...props
 }: CommitFieldProps & { sx?: Record<string, unknown> }) => {
   const field = useCommitText(props);
@@ -406,6 +502,7 @@ const CommitInput = ({
       size="sm"
       variant="plain"
       placeholder={placeholder}
+      startDecorator={startDecorator}
       {...field}
       onKeyDown={event => event.key === 'Enter' && event.target instanceof HTMLElement && event.target.blur()}
       sx={sx}
@@ -414,7 +511,14 @@ const CommitInput = ({
   );
 };
 
-const CommitTextarea = ({ ariaLabel, maxLength, testId, placeholder, ...props }: CommitFieldProps) => {
+const CommitTextarea = ({
+  ariaLabel,
+  maxLength,
+  testId,
+  placeholder,
+  startDecorator: _unused,
+  ...props
+}: CommitFieldProps) => {
   const field = useCommitText(props);
   return (
     <Textarea

@@ -31,10 +31,11 @@ vi.mock('./releaseNotes/generate', () => ({
   writeReleaseNotes: h.writeReleaseNotes,
   createReleaseNotesCompleter: vi.fn(async () => ({ complete: vi.fn(), modelId: 'gpt-4o-mini' })),
 }));
+vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { STAGE: 'test' } }));
 vi.mock('./whatsNewHighlights', () => ({ runHighlightsJob: vi.fn() }));
 vi.stubGlobal('fetch', h.fetch);
 
-import { ReleaseNote, slackDevWorkspaceRepository } from '@bike4mind/database';
+import { Cache, PlatformAttempt, UsageEvent, ReleaseNote, slackDevWorkspaceRepository } from '@bike4mind/database';
 import { dispatch } from './whatsNewJob';
 
 const logger = { warn: vi.fn(), error: vi.fn(), info: vi.fn(), updateMetadata: vi.fn() };
@@ -57,14 +58,18 @@ const draft = (text: string) => ({
   usage: { inputTokens: 100, outputTokens: 50 },
 });
 const run = () =>
-  dispatch({ Records: [{ body: JSON.stringify(payload), messageId: 'm1' }] } as never, {} as never, logger as never);
+  dispatch(
+    { Records: [{ body: JSON.stringify(payload), messageId: 'm1' }] } as never,
+    { getRemainingTimeInMillis: () => 300_000 } as never,
+    logger as never
+  );
 const slackPosts = () => h.fetch.mock.calls.filter(([url]) => String(url).includes('chat.postMessage'));
 
 let server: MongoMemoryServer;
 beforeAll(async () => {
   server = await createMongoServer();
   await mongoose.connect(server.getUri());
-  await ReleaseNote.syncIndexes();
+  await Promise.all([ReleaseNote.syncIndexes(), Cache.init(), PlatformAttempt.init(), UsageEvent.init()]);
 });
 afterAll(async () => {
   await mongoose.disconnect();
@@ -81,11 +86,16 @@ beforeEach(() => {
   h.fetch.mockResolvedValue({ json: async () => ({ ok: true }) });
 });
 afterEach(async () => {
-  await ReleaseNote.deleteMany({});
+  await Promise.all([
+    ReleaseNote.deleteMany({}),
+    Cache.deleteMany({}),
+    PlatformAttempt.deleteMany({}),
+    UsageEvent.deleteMany({}),
+  ]);
 });
 
 describe('releaseNotes handler against real Mongo', () => {
-  it('stores one scheduled note per tag and overwrites it on redelivery', async () => {
+  it('stores one scheduled note per intent and replays its existing result on redelivery', async () => {
     h.writeReleaseNotes.mockResolvedValueOnce(draft('Search is faster'));
     await run();
     h.writeReleaseNotes.mockResolvedValueOnce(draft('Search is much faster'));
@@ -94,9 +104,10 @@ describe('releaseNotes handler against real Mongo', () => {
     const rows = await ReleaseNote.find({ releaseTag: 'v1.2.3.4' }).lean();
     expect(rows).toHaveLength(1);
     expect(rows[0].status).toBe('scheduled');
-    expect(rows[0].items[0].text).toBe('Search is much faster');
+    expect(rows[0].items[0].text).toBe('Search is faster');
     expect(rows[0].publishAt.toISOString()).toBe('2026-01-01T12:00:00.000Z');
-    expect(slackPosts()).toHaveLength(2);
+    expect(slackPosts()).toHaveLength(1);
+    expect(h.writeReleaseNotes).toHaveBeenCalledOnce();
   });
 
   it('keeps a human-edited note and does not announce the regenerated one', async () => {

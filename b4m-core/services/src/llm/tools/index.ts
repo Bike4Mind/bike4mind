@@ -98,6 +98,8 @@ export {
 export {
   PRODUCTION_TOOL_NAMES,
   isProductionToolConfig,
+  productionAddAudioTool,
+  productionGenerateShotTool,
   type ProductionAudioAdapter,
   type ProductionAudioResult,
   type ProductionJobView,

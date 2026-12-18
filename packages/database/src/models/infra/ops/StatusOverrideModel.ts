@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { COMPONENT_STATES, type ComponentState } from '@bike4mind/common/status';
 

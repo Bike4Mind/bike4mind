@@ -4,7 +4,9 @@ import type { NextFunction, Request, Response } from 'express';
 
 const mocks = vi.hoisted(() => ({ updateOne: vi.fn() }));
 
-vi.mock('@bike4mind/database', () => ({ User: { updateOne: mocks.updateOne } }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { updateOne: mocks.updateOne },
+}));
 
 import { userActivityMiddleware } from './userActivity';
 import {

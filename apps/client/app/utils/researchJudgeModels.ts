@@ -32,10 +32,26 @@ export function researchJudgeModelOptions(models: ModelInfo[]): ResearchModelOpt
 
 /**
  * What "Default" resolves to, named, so a manager can tell what they get by leaving it unset.
- * Must stay in step with the run's own fallback (`RELEVANCE_JUDGE_DEFAULT_MODEL`), which reads the
- * same shared constant.
+ * `defaultModelId` is the ResearchJudgeDefaultModel admin setting, the same value runLakeResearch
+ * falls back to.
  */
-export function researchDefaultModelLabel(models: ModelInfo[]): string {
-  const defaultModel = models.find(model => model.id === RESEARCH_RELEVANCE_MODEL_DEFAULT);
+export function researchDefaultModelLabel(
+  models: ModelInfo[],
+  defaultModelId: string = RESEARCH_RELEVANCE_MODEL_DEFAULT
+): string {
+  const defaultModel = models.find(model => model.id === defaultModelId);
   return defaultModel ? `Default (${defaultModel.name})` : 'Default';
+}
+
+/**
+ * The judge a config with no model runs on. Mirrors runLakeResearch's offered() fallback: the admin
+ * default only when the catalog offers it, else the code default. Before the catalog loads, the
+ * stored value is trusted.
+ */
+export function resolveResearchDefaultModelId(models: ModelInfo[] | undefined, storedDefault: unknown): string {
+  if (typeof storedDefault !== 'string' || !storedDefault) return RESEARCH_RELEVANCE_MODEL_DEFAULT;
+  if (models && !models.some(model => model.id === storedDefault && !model.disabled)) {
+    return RESEARCH_RELEVANCE_MODEL_DEFAULT;
+  }
+  return storedDefault;
 }

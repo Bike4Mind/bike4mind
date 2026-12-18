@@ -18,7 +18,6 @@ import {
   type ModelAccessSaveResult,
 } from '@bike4mind/common';
 import { bumpModelAccessRevision } from '@bike4mind/server-utils/modelDiscovery/modelAccessRevision';
-import { resolveAdminModelFilterIds } from '@server/admin/models/adminModelFilter';
 import {
   accessFieldsOf,
   applyAccessChange,
@@ -145,6 +144,8 @@ export async function saveModelAccess(
 /** The sorted ids a selection covers; `{ filter }` resolves to exactly what the model list shows for it. */
 async function resolveSelection(selection: ModelAccessSelection): Promise<string[]> {
   if ('ids' in selection) return [...new Set(selection.ids)].sort();
+  // The admin model list reaches every LLM backend; only a filter selection needs it, and it runs before any write.
+  const { resolveAdminModelFilterIds } = await import('@server/admin/models/adminModelFilter');
   const ids = [...new Set(await resolveAdminModelFilterIds(selection.filter))].sort();
   if (ids.length === 0) throw new UnprocessableEntityError('No models match this filter.', { matched: 0 });
   if (ids.length > MODEL_ACCESS_BULK_MAX_IDS) {

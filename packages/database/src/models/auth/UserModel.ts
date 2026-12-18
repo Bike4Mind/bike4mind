@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   THROTTLE_SOURCES,
   SUSPENSION_REASON_CATEGORIES,
@@ -8,12 +9,13 @@ import {
   canonicalizeEmail,
   DEFAULT_STORAGE_LIMIT_MB,
   USER_ACCOUNT_SEGMENTS,
+  TEXT_SIZES,
   type UserAccountSegment,
   type BriefSchedule,
   type InterruptionFeedback,
   ConflictError,
 } from '@bike4mind/common';
-import { toProviderEndUserId } from '@bike4mind/llm-adapters';
+import { toProviderEndUserId } from '@bike4mind/llm-adapters/endUserId';
 import {
   ADMIN_PERMISSIONS,
   AuthStrategy,
@@ -22,12 +24,17 @@ import {
   IAuthProviders,
   ISecurityQuestion,
   IUserDocument,
+  PendingRiskReviewUser,
+  RiskAutoApprovalUser,
   IUserRepository,
+  type LakeDigestRecipient,
   IUserNote,
   IModerationHit,
   IUserModeration,
   MODERATION_REVIEW_STATUSES,
   MODERATION_SEVERE_CATEGORIES,
+  MODERATION_WELFARE_CATEGORIES,
+  MODERATION_WELFARE_REVIEW_WINDOW_MS,
   ModerationReviewUser,
   ISignupRiskAutoApproval,
   ISignupRiskScore,
@@ -55,16 +62,18 @@ import {
 } from '@bike4mind/common';
 import bcrypt from 'bcryptjs';
 import mongoose, { Document, Model, model, Schema, Query, type PipelineStage, type ClientSession } from 'mongoose';
-import { emailTokenStoredValues, NotFoundError } from '@bike4mind/utils';
+import { emailTokenStoredValues } from '@bike4mind/utils/emailToken';
+import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { decryptAtRest, encryptAtRest, isEncrypted } from '@bike4mind/utils/security';
 import { convertIds } from '../../utils/mongo';
+import { incrementCreditsCapped } from '../../utils/cappedCreditIncrement';
 import { CountersSchema } from '../infra/ops/CounterModel';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { AutoContainmentDecisionModel } from '../infra/security/AutoContainmentDecisionModel';
-import { executeFacetCompatible } from '../../utils/documentdb-compat';
 import { buildCollectionSearchPipeline } from '../../queries/collectionSearchQuery';
 import { NETWORK_META_FIELDS } from './networkMetaFields';
+import { mailboxKeyOf } from './mailboxKey';
 import { normalizeBusyBlocks, type BusyBlockInterval, type BusyBlocksState } from './busyBlocks';
 
 function escapeRegExp(input: string): string {
@@ -203,6 +212,7 @@ const UserPreferencesSchema = new Schema(
     showSplashCards: { type: Boolean },
     desktopPromoDismissed: { type: Boolean },
     promptCacheTtl: { type: String, enum: ['5m', '1h'] },
+    textSize: { type: Number, enum: [...TEXT_SIZES] },
     // Must stay in sync with PUSH_NOTIFICATION_CATEGORIES (@bike4mind/common). No defaults: absent means on.
     pushNotifications: {
       type: new Schema(
@@ -333,6 +343,7 @@ const ModerationHitSchema = new Schema(
     categories: { type: [String], default: [] },
     source: { type: String, enum: ['openai', 'bedrock', 'provider'], required: true },
     questId: { type: String, required: false },
+    strike: { type: Boolean, required: false },
   },
   { _id: false }
 );
@@ -443,7 +454,7 @@ export type UserLinkState = {
 
 // A held review tranche is paid only by the admin approve path, so automatic approval skips it.
 // Keep in sync with userService.isSignupGrantHeldForReview.
-const heldReviewTrancheFilter = {
+const heldReviewTrancheFilter: mongoose.QueryFilter<IUserDocument> = {
   'signupGrantAssessment.band': 'review',
   'signupGrantAssessment.status': 'evaluated',
   'signupGrant.stage': 'signup',
@@ -455,6 +466,9 @@ export const overdueDeletionRequestFilter = (requestedBefore: Date) => ({
   'deletion.scheduledFor': { $type: 'date' as const },
   'deletion.requestedAt': { $lte: requestedBefore },
 });
+
+/** Same-mailbox peers listed per account (findSameMailboxPeers), so a mailbox on many accounts cannot blow up the read. */
+export const SAME_MAILBOX_PEER_LIMIT = 500;
 
 export class UserRepository extends BaseRepository<IUserDocument> implements IUserRepository {
   constructor(model: IUserModel) {
@@ -505,7 +519,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     const user = await this.model.findOneAndUpdate(
       { _id: userId },
       { $pull: { tags: PENDING_FREE_CREDITS_TAG }, $set: { pendingCreditGrant: null } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return user?.toJSON() ?? null;
   }
@@ -591,7 +605,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return this.existsOtherUserWithValue('username', username, excludeUserId);
   }
 
-  // A regex rather than .collation() for DocumentDB portability (see existsOtherUserWithValue).
+  // A regex rather than .collation(), for the reason given on existsOtherUserWithValue.
   // A null emailVerifiedAt is a legacy verified row from before the field was written.
   async existsVerifiedUserOnEmailDomain(domain: string, verifiedBefore: Date): Promise<boolean> {
     const normalized = domain.trim().toLowerCase();
@@ -607,9 +621,8 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return (await this.model.exists(filter)) !== null;
   }
 
-  // An anchored case-insensitive regex instead of .collation(): DocumentDB has no collation
-  // support (see documentdb-compat.ts), so this is the one form that matches the same rows on
-  // both engines. The \s* anchors also match legacy rows stored with surrounding whitespace. Soft-deleted rows count, because the unique index still covers them.
+  // An anchored case-insensitive regex instead of .collation(), which DocumentDB lacked; collapsing
+  // it into a collation lookup is a separate change. The \s* anchors also match legacy rows stored with surrounding whitespace. Soft-deleted rows count, because the unique index still covers them.
   private async existsOtherUserWithValue(
     field: 'email' | 'username',
     value: string,
@@ -629,7 +642,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       const doc = await this.model.findOneAndUpdate(
         { email },
         { $setOnInsert: { ...defaults, email } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       );
       return doc!;
     } catch (err: unknown) {
@@ -721,7 +734,10 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
    */
   async atomicRecordMfaFailedAttempt(userId: string): Promise<IUserDocument | null> {
     const now = new Date();
-    const result = await this.model.findOneAndUpdate({ _id: userId }, mfaAttemptPipeline(now), { new: true });
+    const result = await this.model.findOneAndUpdate({ _id: userId }, mfaAttemptPipeline(now), {
+      returnDocument: 'after',
+      updatePipeline: true,
+    });
     return result ? result.toJSON() : null;
   }
 
@@ -736,7 +752,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     const result = await this.model.findOneAndUpdate(
       { _id: userId, $or: [{ 'mfa.lockedUntil': null }, { 'mfa.lockedUntil': { $lte: now } }] },
       mfaAttemptPipeline(now),
-      { new: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
     if (result) return { reserved: true, user: result.toJSON() };
     // Locked (or gone): report the current lockout state without counting another attempt.
@@ -861,7 +877,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
         },
         $unset: { 'mfa.lastFailedAttempt': 1, 'mfa.lockedUntil': 1, 'mfa.pendingBackupCodes': 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result ? result.toJSON() : null;
   }
@@ -896,7 +912,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
         },
         { $unset: ['mfa.totpSecret', 'mfa.pendingBackupCodes', 'mfa.lastFailedAttempt', 'mfa.lockedUntil'] },
       ],
-      { new: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
     return result ? result.toJSON() : null;
   }
@@ -904,6 +920,17 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   async findByStripeCustomerId(stripeCustomerId: string) {
     const result = await this.model.findOne({ stripeCustomerId });
     return result?.toJSON() ?? null;
+  }
+
+  /** The fields that decide whether an account is internal (isInternalActor), for the given ids. */
+  async findInternalActorFields(ids: string[]) {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return [];
+    const rows = await this.model
+      .find({ _id: { $in: convertIds(validIds) } })
+      .select('email isAdmin isSystem isSynthetic isInternal emailVerified serviceAccountOrganizationId')
+      .lean();
+    return rows.map(row => ({ ...row, id: String(row._id) }));
   }
 
   async findByIds(ids: string[]) {
@@ -978,6 +1005,46 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       .select('email')
       .lean({ virtuals: true });
     return docs.map(d => ({ id: String(d._id), email: String(d.email) }));
+  }
+
+  async findActiveAdminEmails(limit: number): Promise<Array<{ id: string; email: string }>> {
+    const docs = await this.model
+      .find({
+        isAdmin: true,
+        isSystem: { $ne: true },
+        isBanned: { $ne: true },
+        deletedAt: { $exists: false },
+        deletion: null,
+        email: { $nin: [null, ''] },
+      })
+      .sort({ _id: 1 })
+      .limit(limit)
+      .select('email')
+      .lean({ virtuals: true });
+    return docs.map(d => ({ id: String(d._id), email: String(d.email) }));
+  }
+
+  async findDigestRecipientsByIds(ids: string[]): Promise<LakeDigestRecipient[]> {
+    if (ids.length === 0) return [];
+    const docs = await this.model
+      .find({
+        _id: { $in: convertIds(ids) },
+        deletedAt: { $exists: false },
+        deletion: null,
+        emailVerified: true,
+        isBanned: { $ne: true },
+        email: { $nin: [null, ''] },
+      })
+      .select('email isAdmin tags lastCreditsPurchasedAt serviceAccountOrganizationId')
+      .lean({ virtuals: true });
+    return docs.map(d => ({
+      id: String(d._id),
+      email: String(d.email),
+      isAdmin: d.isAdmin === true,
+      tags: Array.isArray(d.tags) ? d.tags.map(String) : [],
+      lastCreditsPurchasedAt: d.lastCreditsPurchasedAt ?? null,
+      serviceAccountOrganizationId: d.serviceAccountOrganizationId ? String(d.serviceAccountOrganizationId) : null,
+    }));
   }
 
   /** Accounts whose self-serve deletion grace period ended at or before `now`, oldest first; served by user_deletion_scheduledFor. */
@@ -1116,6 +1183,69 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     }));
   }
 
+  /**
+   * The mailboxKey of each of `ids`: the stored key, else the key of its email (an account the backfill
+   * has not reached yet). `stored` says whether the account itself is in the mailboxKey index.
+   */
+  private async mailboxKeysOf(ids: string[]): Promise<Map<string, { key: string; stored: boolean }>> {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return new Map();
+    const docs = await this.model
+      .find({ _id: { $in: convertIds(validIds) } })
+      .select('email mailboxKey')
+      .lean<{ _id: mongoose.Types.ObjectId; email?: string | null; mailboxKey?: string | null }[]>();
+    return new Map(
+      docs.flatMap(doc => {
+        const key = doc.mailboxKey ?? mailboxKeyOf(doc.email);
+        return key ? [[String(doc._id), { key, stored: !!doc.mailboxKey }] as const] : [];
+      })
+    );
+  }
+
+  /**
+   * For each of `ids`, how many other accounts' email reaches the same inbox (mailboxKey), counted per
+   * mailbox so one large group cannot crowd out the others. Soft-deleted accounts are counted, as on the
+   * user card (findSameMailboxPeers). Ids with no such account are absent.
+   */
+  async countSameMailboxPeers(ids: string[]): Promise<Map<string, number>> {
+    const keysById = await this.mailboxKeysOf(ids);
+    if (keysById.size === 0) return new Map();
+    const groups = await this.model
+      .aggregate<{ _id: string; count: number }>([
+        { $match: { mailboxKey: { $in: [...new Set([...keysById.values()].map(({ key }) => key))] } } },
+        { $group: { _id: '$mailboxKey', count: { $sum: 1 } } },
+      ])
+      .option({ maxTimeMS: 2000 });
+    const countByKey = new Map(groups.map(group => [group._id, group.count]));
+    const result = new Map<string, number>();
+    for (const [id, { key, stored }] of keysById) {
+      // An account whose key is not stored yet is not in its own group.
+      const others = (countByKey.get(key) ?? 0) - (stored ? 1 : 0);
+      if (others > 0) result.set(id, others);
+    }
+    return result;
+  }
+
+  /**
+   * The other accounts whose email reaches the same inbox as `id` (mailboxKey), oldest first, at most
+   * `limit`. Ids only: the address never leaves this method. Soft-deleted accounts are included.
+   */
+  async findSameMailboxPeers(
+    id: string,
+    limit = SAME_MAILBOX_PEER_LIMIT
+  ): Promise<{ ids: string[]; truncated: boolean }> {
+    const key = (await this.mailboxKeysOf([id])).get(id)?.key;
+    if (!key) return { ids: [], truncated: false };
+    const peers = await this.model
+      .find({ mailboxKey: key, _id: { $ne: new mongoose.Types.ObjectId(id) } })
+      .select('_id')
+      .sort({ _id: 1 })
+      .limit(limit + 1)
+      .maxTimeMS(2000)
+      .lean<{ _id: mongoose.Types.ObjectId }[]>();
+    return { ids: peers.slice(0, limit).map(peer => String(peer._id)), truncated: peers.length > limit };
+  }
+
   /** `lastCreditsPurchasedAt` per id (the purchase half of paid standing); ids that are not users are absent. */
   async findCreditPurchaseStamps(ids: string[]): Promise<Map<string, Date | null>> {
     const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
@@ -1147,6 +1277,24 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     }));
   }
 
+  /**
+   * Whether each user's staged signup grant has paid any credits; users without a staged grant (created
+   * before grants were staged) or with one still pending email verification (nothing released yet) are absent.
+   */
+  async signupGrantReceivedByIds(ids: string[]): Promise<Record<string, boolean>> {
+    const validIds = ids.filter(id => mongoose.Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return {};
+    const docs = await this.model
+      .find({ _id: { $in: convertIds(validIds) }, signupGrant: { $exists: true, $ne: null } })
+      .select('signupGrant.stage signupGrant.creditsReleased')
+      .lean();
+    return Object.fromEntries(
+      docs
+        .filter(doc => doc.signupGrant?.stage !== 'pending_email')
+        .map(doc => [String(doc._id), (doc.signupGrant?.creditsReleased ?? 0) > 0])
+    );
+  }
+
   async searchCollections(
     userId: string,
     options: { page: number; limit: number; search: string; type?: CollectionType },
@@ -1159,8 +1307,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       { findSessionIdsByUserId: deps.findSessionIdsByUserId }
     );
 
-    // Execute with DocumentDB compatibility
-    const result = await executeFacetCompatible(this.model, pipeline, facetStages);
+    const result = await this.model.aggregate([...pipeline, { $facet: facetStages }] as unknown as PipelineStage[]);
 
     const totalCount = result[0]?.totalCount?.[0]?.count ?? 0;
     const totalPages = Math.ceil(totalCount / limit);
@@ -1186,9 +1333,28 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           ...(options?.updateLastCreditsPurchasedAt ? { lastCreditsPurchasedAt: new Date() } : {}),
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result;
+  }
+
+  /** See ICreditHolderCappedIncrement. */
+  async incrementCreditsCapped(
+    userId: string,
+    credits: number,
+    cap: number,
+    options: Parameters<IUserRepository['incrementCreditsCapped']>[3]
+  ) {
+    return incrementCreditsCapped(this.model, userId, credits, cap, options);
+  }
+
+  /**
+   * See IUserOwnedAgentCredits. Loaded on first use, so importing this model does not compile the
+   * Agent model.
+   */
+  async ownedAgentCredits(userId: string): Promise<number> {
+    const { agentRepository } = await import('../ai/AgentModel');
+    return agentRepository.sumCreditsByUserId(userId);
   }
 
   /**
@@ -1219,7 +1385,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           },
         },
       ],
-      { new: false, projection: { currentCredits: 1 } }
+      { returnDocument: 'before', projection: { currentCredits: 1 }, updatePipeline: true }
     );
     if (!before) return 0;
     return Math.min(credits, Math.max(before.currentCredits ?? 0, 0));
@@ -1244,7 +1410,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           },
         },
       ],
-      { new: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
   }
 
@@ -1356,13 +1522,17 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     if (newInviteIds.length > 0) {
       await this.model.updateOne({ _id: userId }, { $addToSet: { regInvites: { $each: newInviteIds } } });
     }
-    await this.model.updateOne({ _id: userId }, [
-      {
-        $set: {
-          numReferralsAvailable: { $max: [0, { $subtract: [{ $ifNull: ['$numReferralsAvailable', 0] }, count] }] },
+    await this.model.updateOne(
+      { _id: userId },
+      [
+        {
+          $set: {
+            numReferralsAvailable: { $max: [0, { $subtract: [{ $ifNull: ['$numReferralsAvailable', 0] }, count] }] },
+          },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
   }
 
   async reserveReferrals(userId: string, count: number): Promise<boolean> {
@@ -1392,7 +1562,11 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   }
 
   async incrementTokenVersion(userId: string): Promise<number> {
-    const updated = await this.model.findByIdAndUpdate(userId, { $inc: { tokenVersion: 1 } }, { new: true });
+    const updated = await this.model.findByIdAndUpdate(
+      userId,
+      { $inc: { tokenVersion: 1 } },
+      { returnDocument: 'after' }
+    );
     // A null result means the user was deleted between the caller's findById and this $inc.
     // Falling back to 0 would report a successful revoke that never happened - fail loudly instead.
     if (!updated) throw new NotFoundError(`User ${userId} not found`);
@@ -1419,7 +1593,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -1442,7 +1616,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           'moderation.throttledUntil': status === 'throttled' ? (options?.throttledUntil ?? null) : null,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -1588,25 +1762,29 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
 
   async setRiskScore(userId: string, riskScore: ISignupRiskScore): Promise<void> {
     const preservedStates = ['pending', 'approved', 'banned'];
-    await this.model.updateOne({ _id: userId }, [
-      {
-        $set: {
-          riskScore: {
-            score: riskScore.score,
-            // $literal: a reason that happened to start with '$' would otherwise read as a field path.
-            signals: { $literal: riskScore.signals },
-            computedAt: riskScore.computedAt,
-            reviewState: {
-              $cond: [
-                { $in: [{ $ifNull: ['$riskScore.reviewState', 'none'] }, preservedStates] },
-                '$riskScore.reviewState',
-                riskScore.reviewState,
-              ],
+    await this.model.updateOne(
+      { _id: userId },
+      [
+        {
+          $set: {
+            riskScore: {
+              score: riskScore.score,
+              // $literal: a reason that happened to start with '$' would otherwise read as a field path.
+              signals: { $literal: riskScore.signals },
+              computedAt: riskScore.computedAt,
+              reviewState: {
+                $cond: [
+                  { $in: [{ $ifNull: ['$riskScore.reviewState', 'none'] }, preservedStates] },
+                  '$riskScore.reviewState',
+                  riskScore.reviewState,
+                ],
+              },
             },
           },
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
   }
 
   // The createdAt range rides the createdAt index, so the unindexed email regex only scans that window.
@@ -1642,7 +1820,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return rows.map(row => row._id.toString());
   }
 
-  async findPendingRiskReviews(limit: number): Promise<IUserDocument[]> {
+  async findPendingRiskReviews(limit: number): Promise<PendingRiskReviewUser[]> {
     return this.model
       .find(
         { 'riskScore.reviewState': 'pending', isBanned: { $ne: true } },
@@ -1741,7 +1919,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return result.modifiedCount === 1;
   }
 
-  async findRiskAutoApprovals(options: { since: Date; limit: number }): Promise<IUserDocument[]> {
+  async findRiskAutoApprovals(options: { since: Date; limit: number }): Promise<RiskAutoApprovalUser[]> {
     return this.model
       .find(
         {
@@ -1869,36 +2047,58 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return this.model.findOneAndUpdate(
       { _id: userId },
       { $set: { 'moderation.appealedAt': new Date(), 'moderation.appealText': appealText } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
-  /** The review list's membership: an escalated status, or a severe hit newer than the last admin decision. */
-  private moderationReviewFilter() {
-    const severe = [...MODERATION_SEVERE_CATEGORIES];
-    // The newest retained severe hit is after the last status change, so no admin has acted on it yet.
-    const latestSevereHitAt = {
-      $max: {
-        $map: {
-          input: {
-            $filter: {
-              input: { $ifNull: ['$moderation.hits', []] },
-              as: 'hit',
-              cond: { $gt: [{ $size: { $setIntersection: [{ $ifNull: ['$$hit.categories', []] }, severe] } }, 0] },
+  /**
+   * The review list's membership: an escalated status, a severe hit newer than the last admin decision, or a
+   * welfare hit newer than that and inside MODERATION_WELFARE_REVIEW_WINDOW_MS. Must stay in sync with the
+   * flags set in findModerationReviewQueue().
+   */
+  private moderationReviewFilter(now: Date = new Date()) {
+    const lastStatusChange = { $ifNull: ['$moderation.statusChangedAt', new Date(0)] };
+    // The newest retained hit in `categories` is after the last status change, so no admin has acted on it yet.
+    const unreviewedHitIn = (categories: readonly string[]) => ({
+      'moderation.hits.categories': { $in: [...categories] },
+      $expr: {
+        $gt: [
+          {
+            $max: {
+              $map: {
+                input: {
+                  $filter: {
+                    input: { $ifNull: ['$moderation.hits', []] },
+                    as: 'hit',
+                    cond: {
+                      $gt: [
+                        { $size: { $setIntersection: [{ $ifNull: ['$$hit.categories', []] }, [...categories]] } },
+                        0,
+                      ],
+                    },
+                  },
+                },
+                as: 'hit',
+                in: '$$hit.at',
+              },
             },
           },
-          as: 'hit',
-          in: '$$hit.at',
-        },
+          lastStatusChange,
+        ],
       },
-    };
-    const lastStatusChange = { $ifNull: ['$moderation.statusChangedAt', new Date(0)] };
+    });
     return {
       $or: [
         { 'moderation.status': { $in: [...MODERATION_REVIEW_STATUSES] } },
+        unreviewedHitIn(MODERATION_SEVERE_CATEGORIES),
         {
-          'moderation.hits.categories': { $in: severe },
-          $expr: { $gt: [latestSevereHitAt, lastStatusChange] },
+          ...unreviewedHitIn(MODERATION_WELFARE_CATEGORIES),
+          'moderation.hits': {
+            $elemMatch: {
+              categories: { $in: [...MODERATION_WELFARE_CATEGORIES] },
+              at: { $gt: new Date(now.getTime() - MODERATION_WELFARE_REVIEW_WINDOW_MS) },
+            },
+          },
         },
       ],
     };
@@ -1909,9 +2109,9 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
   }
 
   async findModerationReviewQueue(limit: number): Promise<ModerationReviewUser[]> {
-    const severe = [...MODERATION_SEVERE_CATEGORIES];
+    const now = new Date();
     const docs = await this.model
-      .find(this.moderationReviewFilter())
+      .find(this.moderationReviewFilter(now))
       .select('name email createdAt moderation')
       .sort({ 'moderation.lastHitAt': -1, _id: -1 })
       .limit(limit)
@@ -1920,16 +2120,19 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return docs.map(doc => {
       const moderation = doc.moderation as IUserModeration;
       const statusChangedAt = moderation.statusChangedAt ? new Date(moderation.statusChangedAt).getTime() : 0;
+      const welfareSince = Math.max(statusChangedAt, now.getTime() - MODERATION_WELFARE_REVIEW_WINDOW_MS);
+      const unreviewedHitIn = (categories: readonly string[], since: number) =>
+        (moderation.hits ?? []).some(
+          hit => new Date(hit.at).getTime() > since && hit.categories?.some(category => categories.includes(category))
+        );
       return {
         id: String(doc._id),
         name: doc.name ?? null,
         email: doc.email ?? null,
         createdAt: doc.createdAt ?? null,
         moderation,
-        hasUnreviewedSevereHit: (moderation.hits ?? []).some(
-          hit =>
-            new Date(hit.at).getTime() > statusChangedAt && hit.categories?.some(category => severe.includes(category))
-        ),
+        hasUnreviewedSevereHit: unreviewedHitIn(MODERATION_SEVERE_CATEGORIES, statusChangedAt),
+        hasUnreviewedWelfareHit: unreviewedHitIn(MODERATION_WELFARE_CATEGORIES, welfareSince),
       };
     });
   }
@@ -2199,7 +2402,7 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           ],
         },
         { $set: { lastBriefStartedAt: now } },
-        { new: false, projection: { lastBriefStartedAt: 1 }, runValidators: true }
+        { returnDocument: 'before', projection: { lastBriefStartedAt: 1 }, runValidators: true }
       )
       .lean<{ lastBriefStartedAt?: Date | null }>()
       .exec();
@@ -2323,6 +2526,10 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     username: { type: String, required: true, unique: true },
     name: { type: String, required: true },
     email: { type: String }, // uniqueness enforced via the partial index below (allows multiple emailless accounts)
+    // Addresses the account has changed away from, so a data subject request still reaches records keyed
+    // by them (packages/server-utils/src/dataSubject/subjectMatcher.ts). Written by every email change:
+    // verifyEmailChange and adminUpdateUser.
+    previousEmails: { type: [String], default: undefined },
     password: { type: String, required: false, select: false },
     // Credential-state flag, NOT inferred from `password` truthiness: admin/migration
     // "shell" accounts store an auto-generated, unusable password (see
@@ -2350,9 +2557,12 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // the pending-free-credits tag and nulled once granted.
     pendingCreditGrant: { type: Number, default: null },
     grantPackageId: { type: String, default: null },
+    firstLandingPath: { type: String, default: null },
     // Canonical inbox (canonicalizeEmail) this account claimed its free-credit grant under; unset
     // until a grant is claimed. Unique, so one inbox earns one grant however many aliases sign up.
     freeCreditClaimEmail: { type: String },
+    // mailboxKeyOf(email), kept in step by the save and update hooks below; see findSameMailboxPeers.
+    mailboxKey: { type: String },
     signupGrantAssessment: { type: Schema.Types.Mixed, default: undefined },
     signupGrantHeldReason: { type: String, enum: ['budget_exhausted', 'risk_review', null], default: null },
     // When the tranche was last held for an exhausted budget; the activity drip ignores older holds.
@@ -2450,6 +2660,13 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       default: undefined,
       select: false,
     },
+    activityCounterWriteFence: { type: Number, required: false, select: false, min: 0 },
+    activityInsightsReportAdmissions: {
+      type: [String],
+      default: undefined,
+      select: false,
+      validate: (ids: string[]) => ids.length <= 64,
+    },
     accountDataExportLease: {
       type: new Schema(
         {
@@ -2515,6 +2732,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     // security-relevant mutations (password reset, MFA change, OAuth unlink)
     // to invalidate every previously-issued token server-side.
     tokenVersion: { type: Number, default: 0 },
+    // Bumped only to fence OAuth client role grants against account deletion (oauthClientAdmin.ts).
+    roleAssignmentVersion: { type: Number, select: false },
     // force password change on first login (admin-created users)
     forcePasswordChangeRequired: { type: Boolean, default: false },
 
@@ -2644,6 +2863,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       web: { firstSeenAt: Date, lastSeenAt: Date, version: String },
       desktop: { firstSeenAt: Date, lastSeenAt: Date, version: String },
       cli: { firstSeenAt: Date, lastSeenAt: Date, version: String },
+      mcp: { firstSeenAt: Date, lastSeenAt: Date, version: String },
       api: { firstSeenAt: Date, lastSeenAt: Date, version: String },
     },
 
@@ -2799,9 +3019,10 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
 
 // The permissions the user's admin roles carry, resolved per request into $locals by
 // packages/server-utils/src/auth/adminRoles.ts. A virtual so toJSON() carries it to the self view
-// while save() never persists it; undefined when roles were not resolved for this read.
+// while save() never persists it; undefined when roles were not resolved for this read. A
+// lean({ virtuals: true }) read runs this getter on a plain object, which has no $locals.
 UserSchema.virtual('roleAdminPermissions').get(function () {
-  return this.$locals.roleAdminPermissions;
+  return this.$locals?.roleAdminPermissions;
 });
 
 // Dedupe key for an authProviders entry: strategy and id joined by a U+0000 delimiter, a
@@ -2823,7 +3044,7 @@ export const authProviderDedupeKey = (strategy: AuthStrategy, id: string | null)
 // the freshest tokens. Complements the same-strategy collapse in
 // oauthAccountLink.ts applyAccountLink(), which covers the updateOne link path
 // this save hook never sees.
-UserSchema.pre('save', function (next) {
+UserSchema.pre('save', function () {
   const providers = this.authProviders;
   if (Array.isArray(providers) && providers.length > 1) {
     const lastIndexByKey = new Map<string, number>();
@@ -2834,14 +3055,12 @@ UserSchema.pre('save', function (next) {
       );
     }
   }
-  next();
 });
 
 // Derived from _id, so it never changes after create; insert paths that skip document middleware
 // (insertMany, bulkWrite) are covered by the backfill migration rather than this hook.
-UserSchema.pre('save', function (next) {
+UserSchema.pre('save', function () {
   if (this.isNew && !this.providerEndUserId) this.providerEndUserId = toProviderEndUserId(String(this._id));
-  next();
 });
 
 // Stripe-customer resolution for business metrics.
@@ -2885,6 +3104,13 @@ UserSchema.index(
   }
 );
 
+// Same-mailbox account links (findSameMailboxPeers, countSameMailboxPeers). Partial so accounts with no usable email are not
+// indexed. Explicit name so migration 20261215031926 and autoIndex agree.
+UserSchema.index(
+  { mailboxKey: 1 },
+  { partialFilterExpression: { mailboxKey: { $type: 'string' } }, name: 'user_mailboxKey' }
+);
+
 // Case-insensitive email index for collation-based lookups (findByEmail).
 // The existing email_1 index is case-sensitive and won't be used by .collation() queries.
 UserSchema.index(
@@ -2901,6 +3127,12 @@ UserSchema.index(
 // by a .collation() query, and without a matching collated index that $in falls back to a
 // full collection scan.
 UserSchema.index({ username: 1 }, { collation: { locale: 'en', strength: 2 }, name: 'username_ci' });
+// Serves the data subject lookup of accounts holding an address, which queries email_ci with the same
+// collation (packages/server-utils/src/dataSubject/accountSubject.ts). Built by the ensure-user-previous-emails-index migration.
+UserSchema.index(
+  { previousEmails: 1 },
+  { collation: { locale: 'en', strength: 2 }, sparse: true, name: 'user_previousEmails_ci' }
+);
 
 // resetPasswordToken index intentionally removed - password reset flow replaced by OTC email auth
 // Non-unique multikey index for the two-stage OAuth lookup (stage-1 matches by provider identity).
@@ -3210,8 +3442,38 @@ UserSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], async function (
 
 UserSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], encryptTotpSecretInUpdate);
 
+/**
+ * Keeps mailboxKey in step with every update that writes `email` (top-level, $set, $setOnInsert or
+ * $unset). Writes that skip middleware (raw collection, insertMany) are covered by the backfill migration.
+ */
+function syncMailboxKeyInUpdate(this: Query<unknown, IUserDocument>) {
+  const update = this.getUpdate() as Record<string, unknown> | null;
+  if (!update || Array.isArray(update)) return;
+  const set = update.$set as Record<string, unknown> | undefined;
+  const unset = update.$unset as Record<string, unknown> | undefined;
+  const setOnInsert = update.$setOnInsert as Record<string, unknown> | undefined;
+  const written = 'email' in update ? update.email : set && 'email' in set ? set.email : undefined;
+  if (written !== undefined || (unset && 'email' in unset)) {
+    const key = typeof written === 'string' ? mailboxKeyOf(written) : null;
+    if (key) update.$set = { ...set, mailboxKey: key };
+    else update.$unset = { ...unset, mailboxKey: '' };
+  }
+  if (setOnInsert && typeof setOnInsert.email === 'string') {
+    const key = mailboxKeyOf(setOnInsert.email);
+    if (key) setOnInsert.mailboxKey = key;
+  }
+  this.setUpdate(update);
+}
+
+UserSchema.pre(['findOneAndUpdate', 'updateOne', 'updateMany'], syncMailboxKeyInUpdate);
+
+// The document-save counterpart of syncMailboxKeyInUpdate (User.create / doc.save()).
+UserSchema.pre('save', function () {
+  if (this.isNew || this.isModified('email')) this.mailboxKey = mailboxKeyOf(this.email) ?? undefined;
+});
+
 // The document-save counterpart of encryptTotpSecretInUpdate (User.create / doc.save()).
-UserSchema.pre('save', function (next) {
+UserSchema.pre('save', function () {
   if (this.mfa?.totpSecret && !isEncrypted(this.mfa.totpSecret) && this.isModified('mfa.totpSecret')) {
     this.mfa.totpSecret = encryptAtRest(this.mfa.totpSecret);
   }
@@ -3219,7 +3481,6 @@ UserSchema.pre('save', function (next) {
   if (pendingCodes && !isEncrypted(pendingCodes) && this.isModified('mfa.pendingBackupCodes')) {
     this.mfa!.pendingBackupCodes = encryptAtRest(pendingCodes);
   }
-  next();
 });
 
 export const User =

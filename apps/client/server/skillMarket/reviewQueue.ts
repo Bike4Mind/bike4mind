@@ -1,7 +1,12 @@
 import { SkillListing, SkillListingVersion } from '@bike4mind/database';
 import { ForbiddenError, type ISkillListing } from '@bike4mind/common';
 import type { TimeIdKeyset } from '@server/utils/cursorPagination';
-import { canReviewListing, type MarketActor, type MarketAudience } from '@bike4mind/server-utils/skillMarket/market';
+import {
+  canReviewListing,
+  versionSubmitterId,
+  type MarketActor,
+  type MarketAudience,
+} from '@bike4mind/server-utils/skillMarket/market';
 
 /** 403 unless the actor is a super-admin or administers at least one organization or Space. */
 export function requireReviewer(actor: MarketActor, adminAudience: MarketAudience) {
@@ -20,8 +25,8 @@ export async function reviewScope(actor: MarketActor, adminAudience: MarketAudie
     ? {}
     : {
         $or: [
-          { visibility: 'organization', organizationId: { $in: adminAudience.orgIds } },
-          { visibility: 'space', spaceId: { $in: adminAudience.spaceIds } },
+          { visibility: 'organization' as const, organizationId: { $in: adminAudience.orgIds } },
+          { visibility: 'space' as const, spaceId: { $in: adminAudience.spaceIds } },
         ],
       };
   const scopedListingIds = actor.isAdmin
@@ -49,8 +54,8 @@ export async function loadVersionQueue(
   const { scope, scopedListingIds } = await reviewScope(actor, adminAudience, { pendingOnly: filter !== 'audit' });
   const versionFilter =
     filter === 'audit'
-      ? { auditSample: true, auditedAt: null, reviewStatus: { $in: ['auto_approved', 'approved'] } }
-      : { reviewStatus: 'pending', scanStatus: 'passed' };
+      ? ({ auditSample: true, auditedAt: null, reviewStatus: { $in: ['auto_approved', 'approved'] } } as const)
+      : ({ reviewStatus: 'pending', scanStatus: 'passed' } as const);
   const versions = await SkillListingVersion.find({
     ...versionFilter,
     ...(scopedListingIds ? { listingId: { $in: scopedListingIds } } : {}),
@@ -82,9 +87,13 @@ export async function loadVersionQueue(
         version: v,
         listing,
         previous: prev && String(prev.id) !== String(v._id) ? prev : null,
-        // Self-approvals are audited by someone else, never by their author.
+        // Self-approvals are audited by someone else, never by the listing's author or the version's submitter.
         canDecide:
-          canReviewListing(plain, actor, adminAudience) && !(filter === 'audit' && plain.authorUserId === actor.id),
+          canReviewListing(plain, actor, adminAudience) &&
+          !(
+            filter === 'audit' &&
+            (plain.authorUserId === actor.id || versionSubmitterId(v, plain.authorUserId) === actor.id)
+          ),
       },
     ];
   });

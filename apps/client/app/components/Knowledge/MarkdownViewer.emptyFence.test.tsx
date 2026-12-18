@@ -18,6 +18,7 @@ const renderDoc = (content: string) =>
 
 describe('MarkdownViewer empty fences', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -44,5 +45,17 @@ describe('MarkdownViewer empty fences', () => {
     const { container } = renderDoc('```\n```');
     expect(container.querySelector('code')?.textContent).toBe('');
     expect(container.textContent).not.toContain('undefined');
+  });
+
+  it('leaves no copy-reset timer pending after unmount', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const { unmount } = renderDoc('```ts\nconst value = 1;\n```');
+    fireEvent.click(screen.getByTestId('markdown-code-copy-btn'));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(() => vi.advanceTimersByTime(2500)).not.toThrow();
   });
 });

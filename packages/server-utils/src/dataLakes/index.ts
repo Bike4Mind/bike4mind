@@ -25,15 +25,17 @@ import {
   readableGroupIds,
 } from '@bike4mind/common';
 import type { DataLakeConfig, DataLakeMembershipScope } from '@bike4mind/common';
-import { dataLakeService, fabFilesService } from '@bike4mind/services';
-import {
-  adminSettingsRepository,
-  dataLakeAccessGrantRepository,
-  dataLakeRepository,
-  fabFileRepository,
-  projectRepository,
-  userRepository,
-} from '@bike4mind/database';
+import { listAllDataLakes, listDataLakes } from '@bike4mind/services/dataLakeService/listDataLakes';
+import { registryMembershipScope } from '@bike4mind/services/dataLakeService/lakeMembershipScope';
+import { warnIfManyLakeMemberships } from '@bike4mind/services/dataLakeService/getDynamicDataLakeTags';
+import { generateSignedUrl } from '@bike4mind/services/fabFileService/get';
+import { search as searchFabFiles } from '@bike4mind/services/fabFileService/search';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { dataLakeAccessGrantRepository } from '@bike4mind/database/models/ai/DataLakeAccessGrantModel';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import type { EntitlementRequest } from '../entitlements/index';
 import type { Logger } from '@bike4mind/observability';
 import { fileContentUrl, signFabFileGet, type FabFileSignOptions } from '../files/browserFileSigner';
@@ -106,8 +108,8 @@ export async function resolveAccessibleLakes(
   // lake regardless, and the one grant read that adapter would trigger only feeds the `isOwn`
   // label - which this content-scope path never reads (see the return-type comment above).
   const dynamic = ctx.isAdmin
-    ? await dataLakeService.listAllDataLakes(ctx, { db: { dataLakes: dataLakeRepository } })
-    : await dataLakeService.listDataLakes(ctx, {
+    ? await listAllDataLakes(ctx, { db: { dataLakes: dataLakeRepository } })
+    : await listDataLakes(ctx, {
         ...(options?.requireCompleteAccess ? { requireCompleteAccess: true } : {}),
         logger: req.logger,
         db: {
@@ -220,11 +222,11 @@ async function buildLakeMembershipScopes(
     // doc-present branch above runs FIRST, so a shadowed row is already `owned` and never reaches
     // here. It is the ordering that makes this safe, not the classifier.
     if (STATIC_LAKE_IDS.has(lake.id)) {
-      return dataLakeService.registryMembershipScope(lake);
+      return registryMembershipScope(lake);
     }
     return { kind: 'owned', datalakeTag: lake.datalakeTag };
   });
-  dataLakeService.warnIfManyLakeMemberships(scopes, logger, surface);
+  warnIfManyLakeMemberships(scopes, logger, surface);
   return scopes;
 }
 
@@ -297,7 +299,7 @@ export async function queryDataLakeArticles(
     if (!file || grantedLakeIds.length === 0) {
       return { data: [], total: 0, hasMore: false };
     }
-    const signedFile = await fabFilesService.generateSignedUrl(file, adapter);
+    const signedFile = await generateSignedUrl(file, adapter);
     const { content, chunks, vector, ...metadata } = signedFile as unknown as Record<string, unknown>;
     // Surfaced so the caller's own access-audit attribution can reuse this SAME grantingLakes
     // result (this is the sound, single-authorized-file case) instead of recomputing it - see
@@ -320,7 +322,7 @@ export async function queryDataLakeArticles(
     await buildLakeMembershipScopes(scopedLakes, 'data-lake-articles-browse', req.logger)
   );
 
-  const result = await fabFilesService.search(
+  const result = await searchFabFiles(
     user.id,
     {
       search,

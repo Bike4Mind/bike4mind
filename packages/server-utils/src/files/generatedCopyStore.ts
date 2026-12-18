@@ -1,4 +1,5 @@
-import { questRepository, sessionRepository } from '@bike4mind/database';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import type { fabFilesService } from '@bike4mind/services';
 import { getGeneratedImageStorage } from '../utils/storage/index';
 

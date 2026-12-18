@@ -2,7 +2,7 @@ import passport from 'passport';
 import { authFailLogRepository, identityProviderRepository } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
 import { checkBlockedIP } from '@server/middlewares/checkBlockedIP';
-import { setupSamlStrategy } from '@server/auth/auth';
+import { setupSamlStrategy } from '@server/auth/passportProviders';
 import { samlResponseIssuer } from '@server/auth/samlResponseIssuer';
 import { issueBrowserSession } from '@server/auth/issueSession';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';

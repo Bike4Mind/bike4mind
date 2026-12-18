@@ -1,4 +1,6 @@
-import { memoryLedgerRepository, memoryPrincipalKeyRepository, mementoRepository } from '@bike4mind/database';
+import { memoryLedgerRepository } from '@bike4mind/database/models/ai/MemoryLedgerEventModel';
+import { memoryPrincipalKeyRepository } from '@bike4mind/database/models/ai/MemoryPrincipalKeyModel';
+import { mementoRepository } from '@bike4mind/database/models/content/MementoModel';
 import { embeddingScorer, mergeStores, recall } from '@bike4mind/memory';
 import { MEMENTO_MIN_SIMILARITY } from '@bike4mind/common';
 import { createKeyProvider } from './factCipher';

@@ -5,8 +5,8 @@ import { digestMove, tutorialContent, type TutorialOverrideState } from '../effe
 import { knownSelectorsOf } from '../validate';
 import { FIXTURE_CONTENT, FIXTURE_POLICY } from './fixture';
 
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<Record<string, unknown>>()),
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: (fn: (s: unknown) => unknown) => fn(undefined),
 }));
 

@@ -35,14 +35,18 @@ import type {
 import { describeLakeAccessChannel, lakeAccessChannelsComposeConjunctively } from '@bike4mind/common';
 import type { ColorPaletteProp } from '@mui/joy';
 import {
+  useCancelLakeGrantOffer,
   useCancelLakeOwnershipOffer,
   useGrantLakeAccess,
   useLakeAccessView,
+  useLakePendingGrantOffers,
   useLakeOwnershipCandidates,
   useRevokeLakeAccess,
   useTransferLakeOwnership,
   downloadLakeAccessCsv,
 } from '@client/app/hooks/data/dataLakes';
+import { useSpaces, type SpaceSummary } from '@client/app/hooks/data/spaces';
+import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
 import { toast } from 'sonner';
 
 /** A lake this modal can show access for - just what the entry point already holds. */
@@ -63,17 +67,26 @@ const fmtDateTime = (d: Date | string | null | undefined): string =>
  * signal count: an older server, or a response cached from before the field, must not render as a
  * blank line, which would read as "measured, nothing to report".
  */
-const describeCapPressure = (view: LakeAccessView): string => {
+interface PressureCopy {
+  label: string;
+  detail?: string;
+}
+
+const describeCapPressure = (view: LakeAccessView): PressureCopy => {
   const pressure = view.candidateCapPressure;
-  if (!pressure || pressure.turnsWithSignal === 0) return 'Candidate-cap pressure: not reported for this window.';
+  if (!pressure || pressure.turnsWithSignal === 0) {
+    return { label: 'Candidate-cap pressure: not reported for this window.' };
+  }
   const windowScope = view.historyTruncated ? ' in this window' : '';
   const lastRead = pressure.lastAtCapAt ? `, most recently ${fmtDateTime(pressure.lastAtCapAt)}` : '';
-  return (
-    `Candidate-cap pressure: ${pressure.turnsAtCap} of ${pressure.turnsWithSignal} reported turn(s)${windowScope} ` +
-    `hit the forced-retrieval candidate cap${lastRead} - a capped turn considers only part of the readable library. ` +
-    'The cap applies to the whole candidate listing for a turn, so this counts turns that searched this lake and hit ' +
-    'it, not caps this lake caused. Turns, not reads: an empty search counts here too.'
-  );
+  return {
+    label: `Search limit reached on ${pressure.turnsAtCap} of ${pressure.turnsWithSignal} turns${windowScope}.`,
+    detail:
+      `Candidate-cap pressure: ${pressure.turnsAtCap} of ${pressure.turnsWithSignal} reported turn(s)${windowScope} ` +
+      `hit the forced-retrieval candidate cap${lastRead} - a capped turn considers only part of the readable library. ` +
+      'The cap applies to the whole candidate listing for a turn, so this counts turns that searched this lake and hit ' +
+      'it, not caps this lake caused. Turns, not reads: an empty search counts here too.',
+  };
 };
 
 /**
@@ -81,18 +94,63 @@ const describeCapPressure = (view: LakeAccessView): string => {
  * sentence for the same reason - with one extra way to get there: the collapse is admin-gated and
  * ships off, so a lake whose reads never ran it is the COMMON case, not a stale-client edge.
  */
-const describeSupersessionPressure = (view: LakeAccessView): string => {
+const describeSupersessionPressure = (view: LakeAccessView): PressureCopy => {
   const pressure = view.supersessionPressure;
-  if (!pressure || pressure.turnsWithSignal === 0) return 'Superseded-version pressure: not reported for this window.';
+  if (!pressure || pressure.turnsWithSignal === 0) {
+    return { label: 'Superseded-version pressure: not reported for this window.' };
+  }
   const windowScope = view.historyTruncated ? ' in this window' : '';
   const last = pressure.lastSuppressedAt ? `, most recently ${fmtDateTime(pressure.lastSuppressedAt)}` : '';
-  return (
-    `Superseded-version pressure: ${pressure.turnsWithSuppression} of ${pressure.turnsWithSignal} reported ` +
-    `turn(s)${windowScope} withheld an older version of a document this lake also holds a newer copy of ` +
-    `(${pressure.filesSuppressed} withheld in total)${last}. A withheld version leaves the ranking, not the lake - ` +
-    'it is still retrievable by id or name. Turns, not reads: an empty search counts here too.'
-  );
+  return {
+    label:
+      `Older versions held back on ${pressure.turnsWithSuppression} of ${pressure.turnsWithSignal} ` +
+      `turns${windowScope}.`,
+    detail:
+      `Superseded-version pressure: ${pressure.turnsWithSuppression} of ${pressure.turnsWithSignal} reported ` +
+      `turn(s)${windowScope} withheld an older version of a document this lake also holds a newer copy of ` +
+      `(${pressure.filesSuppressed} withheld in total)${last}. A withheld version leaves the ranking, not the lake - ` +
+      'it is still retrievable by id or name. Turns, not reads: an empty search counts here too.',
+  };
 };
+
+/** A short pressure label with its long explanation behind a click toggle (a hover tooltip is unreachable on touch). */
+function PressureLine({ copy, testId }: { copy: PressureCopy; testId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box sx={{ mb: 1 }}>
+      <Stack direction="row" alignItems="center" gap={0.5} flexWrap="wrap">
+        <Typography level="body-xs" textColor="text.tertiary" data-testid={testId}>
+          {copy.label}
+        </Typography>
+        {copy.detail && (
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            onClick={() => setOpen(o => !o)}
+            aria-expanded={open}
+            aria-controls={`${testId}-detail`}
+            sx={{ minHeight: 0, py: 0, px: 0.5, fontSize: 'xs' }}
+            data-testid={`${testId}-detail-toggle`}
+          >
+            {open ? 'Hide details' : 'Details'}
+          </Button>
+        )}
+      </Stack>
+      {copy.detail && open && (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          id={`${testId}-detail`}
+          sx={{ mt: 0.5 }}
+          data-testid={`${testId}-detail`}
+        >
+          {copy.detail}
+        </Typography>
+      )}
+    </Box>
+  );
+}
 
 // Keyed by the role enum so a new role fails the build here rather than silently rendering blank.
 const ROLE_COLOR: Record<DataLakeAccessRole, ColorPaletteProp> = {
@@ -120,7 +178,7 @@ function GrantRow({
           {principal}
         </Typography>
         <Typography level="body-xs" textColor="text.tertiary">
-          {grant.principalType}
+          {grant.principalType === 'space' ? 'Space' : grant.principalType}
         </Typography>
       </td>
       <td>
@@ -453,6 +511,11 @@ function RevokeAccessDialog({
                 This grant covers everyone in {principal}, so every member loses the access it gives them.
               </Alert>
             )}
+            {grant.principalType === 'space' && (
+              <Alert color="warning" variant="soft" data-testid="datalake-revoke-space-warning">
+                This grant covers every member of the Space {principal}, so they all lose the access it gives them.
+              </Alert>
+            )}
             {/* Mirror of the grant form's curator disclosure - what the role carried is what revoking
                 takes back. Keep in step with isTrustedForInjection (resolveLakeReadAccess.ts). */}
             {grant.role === 'curator' && (
@@ -536,13 +599,29 @@ type ExpiryMode = 'keep' | 'never' | 'on';
 function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () => void }) {
   const grant = useGrantLakeAccess();
   const ownOrg = view.channels.find(c => c.kind === 'organization');
+  const { enabled: spacesEnabled } = useSpacesEnabled();
+  const { data: spaces = [] } = useSpaces(spacesEnabled);
   const [principalType, setPrincipalType] = useState<DataLakePrincipalType>('user');
   const [email, setEmail] = useState('');
+  const [spaceId, setSpaceId] = useState<string | null>(null);
   const [role, setRole] = useState<Exclude<DataLakeAccessRole, 'owner'>>('reader');
   const [expiryMode, setExpiryMode] = useState<ExpiryMode>('keep');
   const [expiresOn, setExpiresOn] = useState('');
 
-  const hasPrincipal = principalType === 'organization' ? !!ownOrg?.value : email.trim().length > 0;
+  // Mirrors refuseSpaceGrant (lakeGrantWriteRule.ts): an org lake goes only to a Space whose parent is
+  // that org; a personal lake may go to any of the granter's Spaces.
+  const spaceBlockedReason = (space: SpaceSummary): string | undefined =>
+    ownOrg?.value && space.parentOrganizationId !== ownOrg.value
+      ? `Only a Space in ${ownOrg.label ?? "the lake's organization"} can be given this lake`
+      : undefined;
+  const chosenSpace = spaces.find(s => s.id === spaceId);
+
+  const hasPrincipal =
+    principalType === 'organization'
+      ? !!ownOrg?.value
+      : principalType === 'space'
+        ? !!chosenSpace && !spaceBlockedReason(chosenSpace)
+        : email.trim().length > 0;
   // An `on` mode with no date would fall through to omitting the key - i.e. silently act as `keep`.
   const canSubmit = hasPrincipal && (expiryMode !== 'on' || !!expiresOn);
 
@@ -555,7 +634,9 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
   const existingGrant =
     principalType === 'organization' && ownOrg?.value
       ? view.grants.find(g => g.principalType === 'organization' && g.principalId === ownOrg.value)
-      : undefined;
+      : principalType === 'space' && spaceId
+        ? view.grants.find(g => g.principalType === 'space' && g.principalId === spaceId)
+        : undefined;
 
   const handleSubmit = async () => {
     if (!canSubmit) return;
@@ -563,7 +644,11 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
       await grant.mutateAsync({
         id: view.lakeId,
         principalType,
-        ...(principalType === 'organization' ? { principalId: ownOrg!.value } : { principalEmail: email.trim() }),
+        ...(principalType === 'organization'
+          ? { principalId: ownOrg!.value }
+          : principalType === 'space'
+            ? { principalId: spaceId! }
+            : { principalEmail: email.trim() }),
         role,
         // End of the chosen day, so a grant dated today does not lapse the instant it is written.
         // `keep` omits the key entirely; the other two are explicit, null included.
@@ -595,9 +680,9 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
                 onChange={(_e, value) => {
                   if (!value) return;
                   setPrincipalType(value);
-                  // An org grant can only be a reader, so a curator selection cannot survive the
+                  // An org or Space grant can only be a reader, so a curator selection cannot survive the
                   // switch - leaving it would submit a role the server refuses.
-                  if (value === 'organization') setRole('reader');
+                  if (value === 'organization' || value === 'space') setRole('reader');
                 }}
                 slotProps={{ button: { 'data-testid': 'datalake-grant-principal-select' } }}
               >
@@ -611,8 +696,49 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
                     Everyone in {ownOrg.label ?? 'the owning organization'}
                   </Option>
                 )}
+                {spacesEnabled && spaces.length > 0 && (
+                  <Option value="space" data-testid="datalake-grant-principal-space">
+                    A Space
+                  </Option>
+                )}
               </Select>
             </FormControl>
+
+            {principalType === 'space' && (
+              <FormControl>
+                <FormLabel>Space</FormLabel>
+                <Select
+                  value={spaceId}
+                  placeholder="Choose one of your Spaces"
+                  onChange={(_e, value) => setSpaceId(value)}
+                  slotProps={{ button: { 'data-testid': 'datalake-grant-space-select' } }}
+                >
+                  {spaces.map(space => {
+                    const blocked = spaceBlockedReason(space);
+                    return (
+                      <Option
+                        key={space.id}
+                        value={space.id}
+                        disabled={!!blocked}
+                        data-testid={`datalake-grant-space-${space.id}`}
+                      >
+                        <Stack>
+                          <Typography level="body-sm">{space.name}</Typography>
+                          {blocked && (
+                            <Typography level="body-xs" textColor="text.tertiary">
+                              {blocked}
+                            </Typography>
+                          )}
+                        </Stack>
+                      </Option>
+                    );
+                  })}
+                </Select>
+                <FormHelperText>
+                  Every member of the Space can read this lake. A Space is always a reader.
+                </FormHelperText>
+              </FormControl>
+            )}
 
             {principalType === 'user' && (
               <FormControl>
@@ -722,6 +848,50 @@ function GrantAccessForm({ view, onClose }: { view: LakeAccessView; onClose: () 
   );
 }
 
+/** Access offers sent to people outside the lake's organization that they have not answered yet. */
+function PendingGrantOffers({ lakeId }: { lakeId: string }) {
+  const { data: offers, isError, isFetching, refetch } = useLakePendingGrantOffers(lakeId);
+  const cancel = useCancelLakeGrantOffer();
+  if (!isError && (!offers || offers.length === 0)) return null;
+  return (
+    <Stack gap={0.5} sx={{ mt: 1.5 }} data-testid="datalake-access-pending-offers">
+      {isError && (
+        <Alert color="warning" variant="soft" data-testid="datalake-access-pending-offers-error">
+          Could not load pending access offers. Try again.
+          <Button size="sm" variant="plain" loading={isFetching} onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Alert>
+      )}
+      <Typography level="body-sm" fontWeight="md">
+        Waiting for a reply
+      </Typography>
+      {offers?.map(offer => (
+        <Box
+          key={offer.id}
+          sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}
+          data-testid={`datalake-access-pending-offer-${offer.id}`}
+        >
+          <Typography level="body-xs">
+            {offer.recipientName ?? offer.recipientUserId} - {offer.role}, offer expires{' '}
+            {new Date(offer.expiresAt).toLocaleDateString()}
+          </Typography>
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            loading={cancel.isPending && cancel.variables?.offerId === offer.id}
+            onClick={() => cancel.mutate({ id: lakeId, offerId: offer.id })}
+            data-testid="datalake-access-pending-offer-cancel-btn"
+          >
+            Withdraw
+          </Button>
+        </Box>
+      ))}
+    </Stack>
+  );
+}
+
 function AccessViewBody({
   view,
   canTransferOwnership,
@@ -816,6 +986,7 @@ function AccessViewBody({
             </Table>
           </Sheet>
         )}
+        <PendingGrantOffers lakeId={view.lakeId} />
         {/* The honest disclosure when the platform has grant-based reading switched off: a reader
             grant is RECORDED and admits nobody, which without this note looks identical to a live
             one. Conditional, because that setting defaults to ON - see `meta.readerGrantsEnforced`. */}
@@ -884,17 +1055,8 @@ function AccessViewBody({
           that searched this lake and got nothing back; only lake-scoped chat sessions record those, so a 0 there is not
           proof that every search found something.
         </Typography>
-        <Typography level="body-xs" textColor="text.tertiary" sx={{ mb: 1 }} data-testid="datalake-access-cap-pressure">
-          {describeCapPressure(view)}
-        </Typography>
-        <Typography
-          level="body-xs"
-          textColor="text.tertiary"
-          sx={{ mb: 1 }}
-          data-testid="datalake-access-supersession-pressure"
-        >
-          {describeSupersessionPressure(view)}
-        </Typography>
+        <PressureLine copy={describeCapPressure(view)} testId="datalake-access-cap-pressure" />
+        <PressureLine copy={describeSupersessionPressure(view)} testId="datalake-access-supersession-pressure" />
         {view.historyTruncated && (
           <Alert
             size="sm"
@@ -950,16 +1112,17 @@ function AccessViewBody({
  * the first row of the grants table this shows - and it is gated on the server's own
  * `canTransferOwnership`, which is narrower than the manage gate that opens the modal. The CSV export
  * carries the artifact only, never that per-viewer capability.
+ *
+ * `DataLakeAccessModal` wraps it in a dialog; the lake page's settings sheet mounts it inline.
  */
-export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | null; onClose: () => void }) {
-  const { data, isLoading, isError, error } = useLakeAccessView(lake?.id ?? null, !!lake);
+export function DataLakeAccessContent({ lakeId }: { lakeId: string }) {
+  const { data, isLoading, isError, error } = useLakeAccessView(lakeId);
   const [exporting, setExporting] = useState(false);
 
   const handleExport = async () => {
-    if (!lake) return;
     setExporting(true);
     try {
-      await downloadLakeAccessCsv(lake.id);
+      await downloadLakeAccessCsv(lakeId);
     } catch {
       toast.error('Could not export the access view. Please try again.');
     } finally {
@@ -967,6 +1130,51 @@ export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | 
     }
   };
 
+  if (isLoading) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }} data-testid="datalake-access-loading">
+        <CircularProgress size="sm" />
+      </Box>
+    );
+  }
+  if (isError) {
+    return (
+      <Alert color="danger" variant="soft" data-testid="datalake-access-error">
+        {/* A 403 here means the caller can read but not manage the lake - the server's manage gate. */}
+        {(error as { response?: { status?: number } })?.response?.status === 403
+          ? 'You must be able to manage this data lake to view its access.'
+          : "Couldn't load the access view. Please try again."}
+      </Alert>
+    );
+  }
+  if (!data) return null;
+  return (
+    <Stack gap={2}>
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+        <Typography level="body-xs" textColor="text.tertiary">
+          Generated {fmtDateTime(data.view.generatedAt)}
+        </Typography>
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          loading={exporting}
+          onClick={handleExport}
+          data-testid="datalake-access-export-btn"
+        >
+          Export CSV
+        </Button>
+      </Box>
+      <AccessViewBody
+        view={data.view}
+        canTransferOwnership={data.canTransferOwnership}
+        readerGrantsEnforced={data.readerGrantsEnforced}
+      />
+    </Stack>
+  );
+}
+
+export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | null; onClose: () => void }) {
   return (
     <Modal open={!!lake} onClose={onClose}>
       <ModalDialog
@@ -975,43 +1183,7 @@ export function DataLakeAccessModal({ lake, onClose }: { lake: AccessViewLake | 
       >
         <ModalClose data-testid="datalake-access-close" />
         <DialogTitle>Access and members{lake ? ` - ${lake.name}` : ''}</DialogTitle>
-        <DialogContent>
-          {isLoading ? (
-            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }} data-testid="datalake-access-loading">
-              <CircularProgress size="sm" />
-            </Box>
-          ) : isError ? (
-            <Alert color="danger" variant="soft" data-testid="datalake-access-error">
-              {/* A 403 here means the caller can read but not manage the lake - the server's manage gate. */}
-              {(error as { response?: { status?: number } })?.response?.status === 403
-                ? 'You must be able to manage this data lake to view its access.'
-                : "Couldn't load the access view. Please try again."}
-            </Alert>
-          ) : data ? (
-            <Stack gap={2}>
-              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
-                <Typography level="body-xs" textColor="text.tertiary">
-                  Generated {fmtDateTime(data.view.generatedAt)}
-                </Typography>
-                <Button
-                  size="sm"
-                  variant="outlined"
-                  color="neutral"
-                  loading={exporting}
-                  onClick={handleExport}
-                  data-testid="datalake-access-export-btn"
-                >
-                  Export CSV
-                </Button>
-              </Box>
-              <AccessViewBody
-                view={data.view}
-                canTransferOwnership={data.canTransferOwnership}
-                readerGrantsEnforced={data.readerGrantsEnforced}
-              />
-            </Stack>
-          ) : null}
-        </DialogContent>
+        <DialogContent>{lake && <DataLakeAccessContent lakeId={lake.id} />}</DialogContent>
       </ModalDialog>
     </Modal>
   );

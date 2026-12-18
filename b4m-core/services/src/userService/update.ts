@@ -5,7 +5,9 @@ import {
   IUserDocument,
   IUserPreferences,
   IUserRepository,
+  isTextSize,
   PushNotificationPreferencesSchema,
+  TEXT_SIZES,
   USERNAME_RULES_MESSAGE,
   usernameSchema,
 } from '@bike4mind/common';
@@ -103,6 +105,10 @@ export const updateUserSchema = z.object({
       showSplashCards: z.boolean().optional(),
       desktopPromoDismissed: z.boolean().optional(),
       promptCacheTtl: z.enum(['5m', '1h']).optional(),
+      textSize: z
+        .number()
+        .refine(isTextSize, { message: `textSize must be one of ${TEXT_SIZES.join(', ')}` })
+        .optional(),
       pushNotifications: PushNotificationPreferencesSchema.optional(),
     })
     .nullable()

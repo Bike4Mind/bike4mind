@@ -90,12 +90,18 @@ export const PublicFunctionDetailSchema = PublicFunctionSchema.extend({
       'How the function reaches the key owner: named, through a project or organization they belong to, or ' +
         "`signed_in` when an admin offered it to everyone signed in. Null on the key owner's own."
     ),
+  mcp_tools: z
+    .array(z.object({ server: z.string(), tools: z.array(z.string()) }))
+    .describe(
+      "The MCP tools the function may call, by server host: on the key owner's connection to that host or, " +
+        'with none, on a platform connector to it. Empty when it declares none. Covered by review_hash.'
+    ),
   review_hash: z
     .string()
     .nullable()
     .describe(
-      'The hash of the interface shown here (name, description, and schemas). Send it back to allow the function, ' +
-        "so an interface that changed since is never allowed unseen. Null on the key owner's own."
+      'The hash of the interface shown here (name, description, schemas, and MCP tools). Send it back to allow the ' +
+        "function, so an interface that changed since is never allowed unseen. Null on the key owner's own."
     ),
 });
 
@@ -224,6 +230,14 @@ export const GetFunctionCallResponseSchema = z.object({
   stamp: FunctionStampSchema.optional(),
   error: z.string().optional(),
   problems: z.array(FunctionProblemSchema).optional(),
+});
+
+export const PollFunctionCallResponseSchema = GetFunctionCallResponseSchema.extend({
+  status: GetFunctionCallResponseSchema.shape.status.describe(
+    '`queued` and `running` indicate an active call; poll again. `finished` carries how the call ended.'
+  ),
+  created_at: z.iso.datetime().optional().describe('When the call was created.'),
+  updated_at: z.iso.datetime().optional().describe('When the call record last changed.'),
 });
 
 export type PublicFunction = z.infer<typeof PublicFunctionSchema>;

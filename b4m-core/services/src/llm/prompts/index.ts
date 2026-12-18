@@ -88,7 +88,7 @@ import { LOCATION_MAP_LANGUAGE, SEARCH_RESULT_CARDS_LANGUAGE } from '@bike4mind/
  * on a resource-sizing question the model had previously refused to compute. **If this rule is ever
  * widened to cover derived or computed figures, that behaviour regresses** - and it will regress
  * silently, because the router's own tests assert only the router's text and nothing here asserts this
- * boundary. Re-measure with optihashi-eval rather than reasoning it through.
+ * boundary. Re-measure with the private eval harness rather than reasoning it through.
  */
 export const GROUNDED_NO_INVENTION_RULE =
   'Ground every specific claim in the retrieved content, or in a fact shown above under a "Memory" or ' +

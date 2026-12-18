@@ -144,14 +144,14 @@ describe('ChatService running a script written in the same session', () => {
   const write = (name: string, content = 'echo hi\n'): Round => ['file_write', { path: join(root, name), content }];
   const shell = (command: string): Round => ['bash_execute', { command, cwd: root }];
 
-  it('runs a script this session just wrote in auto mode while the reply has read nothing untrusted', async () => {
+  it('asks before a script this session just wrote runs in auto mode with no sandbox', async () => {
     const run = vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
     const id = await session('auto');
-    await reply(id, [read(), write('setup.sh'), shell('bash setup.sh')]);
+    await reply(id, [read(), write('setup.sh'), shell('bash setup.sh')], 'ask');
 
-    await settled('bash_execute');
-    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
-    expect(run).toHaveBeenCalledOnce();
+    const asked = await awaitCall('bash_execute', 'awaiting-approval');
+    expect(asked.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('names a script this session just wrote on the card', async () => {
@@ -171,7 +171,10 @@ describe('ChatService running a script written in the same session', () => {
 
     const asked = await awaitCall('bash_execute', 'awaiting-approval');
     expect(asked.approvalParts).toBeUndefined();
-    expect(asked.approvalReasons).toEqual([expect.stringContaining('deploy.sh, which was written in this session')]);
+    expect(asked.approvalReasons).toEqual([
+      expect.stringContaining('deploy.sh, which was written in this session'),
+      'Runs code set up in this session outside the sandbox.',
+    ]);
     for (const reason of asked.approvalReasons ?? []) expect(asked.approvalDetail).toContain(reason);
     expect(isQuickApproval(asked)).toBe(false);
   });
@@ -356,7 +359,7 @@ describe('ChatService running a script written in the same session', () => {
       execFileSync('git', ['-C', root, 'config', 'user.name', 'Test']);
     });
 
-    it('names a hook written in this session on the next git command, then not again', async () => {
+    it('names a hook written in this session on each later git command', async () => {
       const id = await session('auto');
       const next = await reply(
         id,
@@ -364,7 +367,7 @@ describe('ChatService running a script written in the same session', () => {
         'ask'
       );
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(asked.approvalDetail).toContain('.git or .husky folder was changed in this session');
+      expect(asked.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
       approvals.resolve(asked.approvalId!, { decision: 'once' });
       await settled('bash_execute', 2);
 
@@ -373,7 +376,8 @@ describe('ChatService running a script written in the same session', () => {
       streams[next].write(toolTurn('again', 'bash_execute', { command: 'git status', cwd: root }));
       streams[next].write(frame('[DONE]'));
       const again = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(again.approvalDetail).not.toContain('.git or .husky folder');
+      // An answer for one run does not cover the next: only an exact "always" does, until the hook is written again.
+      expect(again.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
     });
 
     it('runs a plain git commit unasked when nothing under .git was written', async () => {
@@ -410,8 +414,16 @@ describe('ChatService running a script written in the same session', () => {
     expect(run).toHaveBeenCalledExactlyOnceWith({ command, cwd: root }, expect.objectContaining({ sessionId: id }));
   });
 
-  it('asks before git told to run a program through -c, with nothing written', async () => {
+  it('asks before git told to run a program through -c in auto outside the full sandbox', async () => {
     const id = await session('auto');
+    await reply(id, [shell('git -c core.fsmonitor=./x status')], 'ask');
+
+    const asked = await awaitCall('bash_execute', 'awaiting-approval');
+    expect(asked.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
+  });
+
+  it('asks before git told to run a program through -c in ask mode, with nothing written', async () => {
+    const id = await session('ask');
     await reply(id, [shell('git -c core.fsmonitor=./x status')]);
 
     const asked = await awaitCall('bash_execute', 'awaiting-approval');
@@ -469,7 +481,10 @@ describe('ChatService running a script written in the same session', () => {
     expect(first.approvalDetail).toContain('Could not check');
     expect(first.approvalRules).toBeUndefined();
     expect(first.approvalOnceOnly).toBe(true);
-    expect(first.approvalReasons).toEqual([expect.stringContaining('Could not check')]);
+    expect(first.approvalReasons).toEqual([
+      expect.stringContaining('Could not check'),
+      'Runs code set up in this session outside the sandbox.',
+    ]);
     expect(isQuickApproval(first)).toBe(false);
     approvals.resolve(first.approvalId!, { decision: 'always' });
     await settled('bash_execute');

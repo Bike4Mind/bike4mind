@@ -56,15 +56,15 @@ describe('resolveRapidModel', () => {
     const logger = createLogger();
 
     const result = resolveRapidModel({
-      mappedModelId: BEDROCK_HAIKU_45,
-      models: [bedrockHaiku, directHaiku, gptMini],
+      mappedModelId: BEDROCK_HAIKU_55,
+      models: [bedrockHaiku55, directHaiku, gptMini],
       apiKeyTable: ALL_KEYS,
       logger,
       mappingId: 'mapping-1',
     });
 
     expect(result.status).toBe('ready');
-    expect(result).toMatchObject({ modelId: BEDROCK_HAIKU_45 });
+    expect(result).toMatchObject({ modelId: BEDROCK_HAIKU_55 });
     expect(result).not.toHaveProperty('substitutedFor');
     expect(logger.warn).not.toHaveBeenCalled();
     expect(logger.error).not.toHaveBeenCalled();

@@ -2,9 +2,9 @@ import {
   DEFAULT_PASSAGE_TOKEN_TARGET,
   type FabFileChunkPolicyConflictLake,
   type IDataLakeDocument,
+  BadRequestError,
 } from '@bike4mind/common';
-import { effectiveChunkTokenLimit } from '@bike4mind/fab-pipeline';
-import { BadRequestError } from '@bike4mind/utils';
+import { effectiveChunkTokenLimit } from '@bike4mind/fab-pipeline/chunkTokenLimit';
 import { Logger } from '@bike4mind/observability';
 import { buildLakeRequirements, findViolatedLakeRequirements } from './chunkPolicyConflict';
 import {
@@ -40,7 +40,7 @@ import {
  */
 export type AdmissionLake = Pick<
   IDataLakeDocument,
-  'id' | 'name' | 'datalakeTag' | 'requiredPassageTokenTarget' | 'createdByUserId' | 'organizationId'
+  'id' | 'name' | 'datalakeTag' | 'requiredPassageTokenTarget' | 'createdByUserId' | 'ownerKind' | 'organizationId'
 >;
 
 /** A file whose lake membership is being written, as the gate sees it. */

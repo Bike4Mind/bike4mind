@@ -45,13 +45,16 @@ vi.mock('@aws-sdk/client-sqs', () => ({
   }),
 }));
 
-vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
-  getSourceQueueUrl: vi.fn().mockReturnValue('https://sqs.us-east-1.amazonaws.com/123456789/secopsTriageQueue'),
+const QUEUE_URL = 'https://sqs.us-east-1.amazonaws.com/123456789/scanFindingsQueue';
+const mockScanFindingsQueueUrl = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/security/scanFindingsQueue', () => ({
+  scanFindingsQueueUrl: mockScanFindingsQueueUrl,
 }));
 
+const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('@bike4mind/observability', () => ({
   Logger: vi.fn(function () {
-    return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+    return mockLogger;
   }),
 }));
 
@@ -108,6 +111,7 @@ describe('cloud-prowler-ingest API', () => {
     process.env.SECOPS_PROWLER_INGEST_TOKEN = 'test-ingest-token';
     vi.clearAllMocks();
     mockSqsSend.mockResolvedValue({});
+    mockScanFindingsQueueUrl.mockReturnValue(QUEUE_URL);
     vi.mocked(securityDashboardSnapshotRepository.create).mockResolvedValue({ id: 'snapshot-id' } as never);
   });
 
@@ -216,13 +220,14 @@ describe('cloud-prowler-ingest API', () => {
     expect(createCall.findings[0].id).toBe('iam-root-mfa');
   });
 
-  it('publishes critical/high FAIL findings to SecOps Triage SQS', async () => {
+  it('publishes critical/high FAIL findings to the scan findings queue', async () => {
     const { req, res } = createMockReqRes();
 
     await handler(req, res);
 
     expect(mockSqsSend).toHaveBeenCalledTimes(1);
     const [sentCommand] = mockSqsSend.mock.calls[0];
+    expect((sentCommand as { QueueUrl: string }).QueueUrl).toBe(QUEUE_URL);
     const body = JSON.parse((sentCommand as { MessageBody: string }).MessageBody);
 
     expect(body.scanSource).toBe('cloud');
@@ -263,6 +268,19 @@ describe('cloud-prowler-ingest API', () => {
     await handler(req, res);
 
     expect(mockSqsSend).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+
+  it('skips the publish quietly, and still returns 201, when no scan findings queue is contributed', async () => {
+    mockScanFindingsQueueUrl.mockReturnValue(undefined);
+    const { req, res } = createMockReqRes();
+
+    await handler(req, res);
+
+    expect(mockSqsSend).not.toHaveBeenCalled();
+    expect(mockLogger.debug).toHaveBeenCalledTimes(1);
+    expect(mockLogger.error).not.toHaveBeenCalled();
+    expect(securityDashboardSnapshotRepository.create).toHaveBeenCalledTimes(1);
     expect(res.status).toHaveBeenCalledWith(201);
   });
 

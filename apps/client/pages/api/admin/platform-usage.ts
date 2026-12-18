@@ -36,7 +36,7 @@ const QuerySchema = z.object({
  * platform usage just because its owner is an admin. JWT/browser admins skip that
  * check and still pass the admin permission gate.
  */
-const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
+const handler = adminApi({ adminPermissions: { GET: 'analytics:read' }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
   async (req, res) => {
     const { days = 30, source, ownerType } = QuerySchema.parse(req.query);
 

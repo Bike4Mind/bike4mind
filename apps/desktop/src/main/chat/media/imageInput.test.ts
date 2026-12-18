@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { isProjectSettingsPath } from '../permissions/protectedPlaces';
 import { PathAccessDenied } from '../tools/paths';
 import type { ToolContext } from '../tools/types';
 import { MediaStore } from './MediaStore';
@@ -25,6 +27,8 @@ describe('input image secret protection', () => {
     'refuses an image alias of %s before upload',
     async relative => {
       const secret = join(sandboxedHome(), relative);
+      // The same test the sandbox profile applies, so the guard cannot drift from the deny rule.
+      if (isProjectSettingsPath(secret)) requireOutsideSandbox();
       await writeFile(secret, 'SECRET', 'utf8');
       const alias = join(root, 'frame.png');
       await symlink(secret, alias);

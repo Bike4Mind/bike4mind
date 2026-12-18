@@ -88,12 +88,21 @@ private struct ChoiceRow: View {
     if options.count == 1, control.defaultValue != nil, let only = options.first {
       Text(only.label)
         .foregroundStyle(Tokens.Palette.secondaryText)
+        .accessibilityLabel(control.spokenValue(for: only.value))
         .accessibilityIdentifier("studio-param-\(control.key.rawValue)")
     } else if options.count <= 4 && control.defaultValue != nil {
-      picker.pickerStyle(.segmented)
+      // UIKit-backed segments and the collapsed menu button read the visible option text, not the
+      // item's accessibilityLabel, so both carry the spoken selection as their value.
+      picker.pickerStyle(.segmented).accessibilityValue(spokenSelection)
     } else {
-      picker.pickerStyle(.menu)
+      picker.pickerStyle(.menu).accessibilityValue(spokenSelection)
     }
+  }
+
+  private var spokenSelection: String {
+    guard let current = value ?? control.defaultValue else { return "Default" }
+    let spoken = control.spokenValue(for: current)
+    return current == control.defaultValue ? "\(spoken), default" : spoken
   }
 
   private var picker: some View {
@@ -103,7 +112,10 @@ private struct ChoiceRow: View {
         Text("Default").tag(ParamValue?.none)
       }
       ForEach(options, id: \.value) { option in
-        Text(option.value == control.defaultValue ? "\(option.label) (default)" : option.label)
+        let isDefault = option.value == control.defaultValue
+        let spoken = control.spokenValue(for: option.value)
+        Text(isDefault ? "\(option.label) (default)" : option.label)
+          .accessibilityLabel(isDefault ? "\(spoken), default" : spoken)
           .tag(Optional(option.value))
       }
     }
@@ -125,11 +137,14 @@ private struct RangeRow: View {
       Stepper(value: number, in: bounds, step: step) {
         Text(control.label(for: .number(current)))
       }
+      .accessibilityLabel(control.title)
+      .accessibilityValue(control.spokenValue(for: .number(current)))
       .accessibilityIdentifier("studio-param-\(control.key.rawValue)")
     } else {
       VStack(alignment: .leading) {
         Text(control.label(for: .number(current)))
           .monospacedDigit()
+          .accessibilityHidden(true)
         Slider(value: number, in: bounds, step: step) {
           Text(control.title)
         } minimumValueLabel: {
@@ -137,6 +152,7 @@ private struct RangeRow: View {
         } maximumValueLabel: {
           Text(control.label(for: .number(bounds.upperBound))).font(Tokens.Typography.meta)
         }
+        .accessibilityValue(control.spokenValue(for: .number(current)))
       }
       .accessibilityIdentifier("studio-param-\(control.key.rawValue)")
     }

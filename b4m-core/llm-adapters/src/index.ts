@@ -1,7 +1,5 @@
 import {
   ChatModels,
-  IModelCatalogRow,
-  IModelPrice,
   ModelBackend,
   ModelInfo,
   SupersededModelInfo,
@@ -24,6 +22,7 @@ import { thinkingCannotBeDisabled } from './thinkingParams';
 import { providerCredentialSpec, resolveProviderCredential } from './providerAuth';
 import { alignRouteTwinNames } from './routeTwinNames';
 import { buildSupersededIndex, catalogSuccessors, updateReplacedByOverlay } from './resolveDeprecatedModel';
+import { modelDataProviders, onModelDataProviderChange, type ModelListRevisionProvider } from './modelDataProviders';
 import AnthropicBedrockBackend from './bedrockBackend/anthropic';
 import ConverseBedrockBackend, { isConverseBedrockModel } from './bedrockBackend/converse';
 import DeepSeekBedrockBackend from './bedrockBackend/deepseek';
@@ -264,16 +263,9 @@ let _modelCache: BuiltModelList | null = null;
 // Concurrent misses for one (cache key, revision) share a build instead of each reading the catalog.
 const _inFlightBuilds = new Map<string, Promise<BuiltModelList>>();
 
-/**
- * Optional model-list revision hook (packages/database/src/modelListRevision.ts). Every caller,
- * chat paths included, rebuilds once the shared revision moves, so a model the picker lists is
- * one chat accepts. Read at most once per REVISION_MEMO_MS per process.
- */
-export type ModelListRevisionProvider = () => Promise<string | null>;
 const REVISION_MEMO_MS = MODEL_LIST_REVISION_MEMO_MS;
 // A stalled Mongo must not hold up a request the cached list could serve; see CATALOG_READ_TIMEOUT_MS.
 export const MODEL_LIST_REVISION_READ_DEADLINE_MS = 1_500;
-let _revisionProvider: ModelListRevisionProvider | null = null;
 let _knownRevision: string | undefined;
 let _revisionFreshUntil = 0;
 let _revisionRead: Promise<void> | null = null;
@@ -281,15 +273,17 @@ const timedOutRevisionReads = new WeakSet<Promise<void>>();
 // Replacing the provider invalidates any read still in flight.
 let _revisionEpoch = 0;
 
-export function setModelListRevisionProvider(provider: ModelListRevisionProvider | null): void {
-  _revisionProvider = provider;
-  _knownRevision = undefined;
-  _revisionFreshUntil = 0;
-  _revisionRead = null;
-  _revisionEpoch += 1;
+// Every provider change drops the built list; a new revision provider also restarts the revision memo.
+onModelDataProviderChange(kind => {
+  if (kind === 'revision') {
+    _knownRevision = undefined;
+    _revisionFreshUntil = 0;
+    _revisionRead = null;
+    _revisionEpoch += 1;
+  }
   _modelCache = null;
   _inFlightBuilds.clear();
-}
+});
 
 async function settlesWithin(promise: Promise<void>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -323,14 +317,15 @@ async function readModelListRevision(provider: ModelListRevisionProvider): Promi
 async function resolveModelListRevision(reported: string | undefined): Promise<string | undefined> {
   if (reported !== undefined) {
     // A caller may have awaited other work since reading it, so it must not prolong the process memo.
-    if (!_revisionProvider) {
+    if (!modelDataProviders.revision) {
       _knownRevision = reported;
       _revisionFreshUntil = Date.now() + REVISION_MEMO_MS;
     }
     return reported;
   }
-  if (_revisionProvider && Date.now() >= _revisionFreshUntil) {
-    _revisionRead ??= readModelListRevision(_revisionProvider).finally(() => {
+  const revisionProvider = modelDataProviders.revision;
+  if (revisionProvider && Date.now() >= _revisionFreshUntil) {
+    _revisionRead ??= readModelListRevision(revisionProvider).finally(() => {
       _revisionRead = null;
     });
     // Past the deadline the last known revision serves; the read stays shared and lands when it lands.
@@ -346,44 +341,15 @@ async function resolveModelListRevision(reported: string | undefined): Promise<s
   return _knownRevision;
 }
 
-/**
- * Optional versioned-price-catalog hook. This package cannot depend on the
- * database, so the app layer injects a rows provider (one DB read per model
- * cache rebuild, i.e. per TTL window / cold start). Unset provider or a
- * failing fetch = adapter price literals, which keeps zero-config self-host
- * deployments working.
- */
-export type ModelPriceRowsProvider = () => Promise<IModelPrice[]>;
-let _priceRowsProvider: ModelPriceRowsProvider | null = null;
-
-export function setModelPriceRowsProvider(provider: ModelPriceRowsProvider | null): void {
-  _priceRowsProvider = provider;
-  // Rebuild on next call so freshly wired prices don't wait out a stale TTL.
-  _modelCache = null;
-  _inFlightBuilds.clear();
-}
-
-/**
- * Optional model-catalog hook, the availability/capability twin of the price
- * provider above: this package cannot depend on the database, so the app layer
- * injects the rows-in-force reader. Unset provider or a failing fetch = the
- * adapter tables alone, which is exactly today's behavior.
- */
-export type ModelCatalogProvider = () => Promise<IModelCatalogRow[]>;
-let _catalogProvider: ModelCatalogProvider | null = null;
-
-export function setModelCatalogProvider(provider: ModelCatalogProvider | null): void {
-  _catalogProvider = provider;
-  // Both providers null the same cache. That is idempotent and intentional:
-  // whichever is wired second simply rebuilds again on the next call.
-  _modelCache = null;
-  _inFlightBuilds.clear();
-}
-
-/** Whether a catalog provider is wired on THIS module instance; see esmWorkspacePackages.mjs in apps/client. */
-export function hasModelCatalogProvider(): boolean {
-  return _catalogProvider !== null;
-}
+export {
+  hasModelCatalogProvider,
+  setModelCatalogProvider,
+  setModelListRevisionProvider,
+  setModelPriceRowsProvider,
+  type ModelCatalogProvider,
+  type ModelListRevisionProvider,
+  type ModelPriceRowsProvider,
+} from './modelDataProviders';
 
 /**
  * Backends whose credential is a base URL (the cache key hashes it, since two hosts serve different
@@ -649,9 +615,10 @@ async function buildModelList(
   // catalog returns the assembled list unchanged - that is the no-behavior-change
   // property this overlay is built on.
   let merged = backendModels;
-  if (_catalogProvider) {
+  const catalogProvider = modelDataProviders.catalog;
+  if (catalogProvider) {
     try {
-      const rows = await withListingTimeout(_catalogProvider(), CATALOG_READ_TIMEOUT_MS, 'model catalog read');
+      const rows = await withListingTimeout(catalogProvider(), CATALOG_READ_TIMEOUT_MS, 'model catalog read');
       merged = mergeCatalog(backendModels, rows, gateCtx);
       // Catalog successors take precedence over the static sunset map (sec
       // 5.10). Refreshed here, so before the first catalog read - cold start,
@@ -675,9 +642,10 @@ async function buildModelList(
 
   // Overlay versioned catalog prices when the app wired a provider.
   let priced = merged;
-  if (_priceRowsProvider) {
+  const priceRowsProvider = modelDataProviders.priceRows;
+  if (priceRowsProvider) {
     try {
-      const rows = await withListingTimeout(_priceRowsProvider(), CATALOG_READ_TIMEOUT_MS, 'price catalog read');
+      const rows = await withListingTimeout(priceRowsProvider(), CATALOG_READ_TIMEOUT_MS, 'price catalog read');
       priced = applyModelPriceCatalog(merged, rows);
       const overlaid = priced.filter((m, i) => m !== merged[i]).length;
       Logger.globalInstance.info(`[getAvailableModels] price catalog applied to ${overlaid}/${merged.length} models`);
@@ -779,6 +747,7 @@ export * from './dispatchResolver';
 export * from './endUserId';
 export * from './mergeCatalog';
 export * from './openaiReasoning';
+export { matchesOpenAIResponseModel } from './openaiModelIdentity';
 export * from './providerAuth';
 export * from './routeTwinNames';
 export * from './wifTokenSource';

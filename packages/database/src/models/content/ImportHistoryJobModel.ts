@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { IMPORT_FAILED_STEP } from '@bike4mind/common';

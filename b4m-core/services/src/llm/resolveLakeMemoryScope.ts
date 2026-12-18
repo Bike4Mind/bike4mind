@@ -22,9 +22,14 @@ export const resolveLakeMemoryScope = (input: {
   retrievalTags: string[] | undefined;
   /** `session.lakeScopeExplicit` - the scope beside it is a deliberate selection, empty or not. */
   lakeScopeExplicit: boolean | undefined;
+  /**
+   * What the no-scope branch widens to; defaults to `entitledTags`. The caller passes the entitled
+   * set minus unfollowed public lakes (dropUnfollowedPublic) so the card matches ambient retrieval.
+   */
+  unscopedTags?: string[];
 }): string[] => {
   const { entitledTags, retrievalTags, lakeScopeExplicit } = input;
   if (sessionGroundsOnNoLake(retrievalTags, lakeScopeExplicit)) return [];
   if (retrievalTags?.length) return entitledTags.filter(tag => retrievalTags.includes(tag));
-  return entitledTags;
+  return input.unscopedTags ?? entitledTags;
 };

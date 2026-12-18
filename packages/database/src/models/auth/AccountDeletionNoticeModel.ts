@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { randomUUID } from 'node:crypto';
 import mongoose, { Model, model, Schema } from 'mongoose';
 
@@ -97,7 +98,7 @@ class AccountDeletionNoticeRepository {
         $or: [{ leaseExpiresAt: null }, { leaseExpiresAt: { $lte: leaseNow } }],
       },
       { $set: { leaseToken, leaseExpiresAt } },
-      { new: true, sort: { nextAttemptAt: 1 }, projection: { _id: 0 } }
+      { returnDocument: 'after', sort: { nextAttemptAt: 1 }, projection: { _id: 0 } }
     ).lean<IAccountDeletionNotice>();
     if (!notice) return null;
     return {
@@ -128,7 +129,7 @@ class AccountDeletionNoticeRepository {
     const updated = await AccountDeletionNoticeModel.findOneAndUpdate(
       { idHash, leaseToken },
       { $inc: { attempts: 1 }, $set: { nextAttemptAt, leaseExpiresAt: nextAttemptAt } },
-      { new: true, projection: { attempts: 1 } }
+      { returnDocument: 'after', projection: { attempts: 1 } }
     ).lean<{ attempts: number }>();
     return updated?.attempts ?? null;
   }

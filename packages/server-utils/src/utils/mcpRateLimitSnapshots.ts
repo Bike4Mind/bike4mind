@@ -1,4 +1,7 @@
-import { rateLimitSnapshotRepository, type IntegrationType } from '@bike4mind/database';
+import {
+  rateLimitSnapshotRepository,
+  type IntegrationType,
+} from '@bike4mind/database/models/infra/ops/RateLimitSnapshotModel';
 import { recordRateLimitEvent } from './cloudwatch';
 import {
   normalizeEndpoint,

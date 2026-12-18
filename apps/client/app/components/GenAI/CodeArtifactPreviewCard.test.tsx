@@ -5,6 +5,7 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { CodeBlockActionOutput } from '@client/app/components/common/CodeBlockActions';
 import { registerCodeBlockAction, type CodeBlockActionProps } from '@client/app/utils/codeBlockActions';
+import { ArtifactViewerAvailableProvider } from '@client/app/components/Session/ArtifactViewerContext';
 import CodeArtifactPreviewCard from './CodeArtifactPreviewCard';
 
 vi.mock('@client/app/contexts/SessionsContext', () => ({
@@ -65,5 +66,49 @@ describe('CodeArtifactPreviewCard actions', () => {
     expect(screen.getByTestId('code-block-action-output').contains(screen.getByTestId('code-block-run-output'))).toBe(
       true
     );
+  });
+});
+
+describe('CodeArtifactPreviewCard show-more label', () => {
+  const renderWithLines = (lineCount: number) => {
+    const code = Array.from({ length: lineCount }, (_, line) => `x = ${line}`).join('\n');
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <CodeArtifactPreviewCard
+          data={{ title: 'script', description: '', language: 'python', code, lineCount }}
+          artifactId={`code-python-${lineCount}`}
+        />
+      </CssVarsProvider>
+    );
+    return screen.getByTestId('code-artifact-show-more-btn');
+  };
+
+  it('says "line" when exactly one line is hidden', () => {
+    expect(renderWithLines(6).textContent).toBe('Show 1 more line');
+  });
+
+  it('says "lines" when several are hidden', () => {
+    expect(renderWithLines(8).textContent).toBe('Show 3 more lines');
+  });
+});
+
+describe('CodeArtifactPreviewCard without a viewer host', () => {
+  const card = (
+    <CssVarsProvider theme={appTheme}>
+      <CodeArtifactPreviewCard
+        data={{ title: 'script', description: '', language: 'python', code: 'x = 1', lineCount: 1 }}
+        artifactId="code-python-viewer"
+      />
+    </CssVarsProvider>
+  );
+
+  it('offers the full viewer where the page has one', () => {
+    render(card);
+    expect(screen.getByTestId('code-artifact-expand-btn')).toBeTruthy();
+  });
+
+  it('hides the full-viewer button where the page has none', () => {
+    render(<ArtifactViewerAvailableProvider available={false}>{card}</ArtifactViewerAvailableProvider>);
+    expect(screen.queryByTestId('code-artifact-expand-btn')).toBeNull();
   });
 });

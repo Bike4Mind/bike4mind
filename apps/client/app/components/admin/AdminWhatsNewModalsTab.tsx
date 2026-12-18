@@ -117,6 +117,7 @@ import {
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { DeleteModalDialog } from './DeleteModalDialog';
+import { CHIP_DECORATOR_BUTTON_SX } from '@client/app/components/common/chipDecoratorButtonSx';
 
 // Layout constants
 const MODAL_MAX_WIDTH = 600;
@@ -1491,6 +1492,7 @@ function WeeklyHighlightsSection() {
                                 <IconButton
                                   size="sm"
                                   variant="plain"
+                                  sx={CHIP_DECORATOR_BUTTON_SX}
                                   onClick={e => {
                                     e.stopPropagation();
                                     navigator.clipboard.writeText(`{{${variable}}}`);

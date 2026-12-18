@@ -6,20 +6,24 @@
 import { connectDB, generationJobRepository } from '@bike4mind/database';
 import { runGenerationJobSweep } from '@bike4mind/services/generationJobs';
 import { Logger } from '@bike4mind/observability';
+import { withCronHeartbeat } from '@bike4mind/server-utils/status/cronHeartbeat';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { enqueueGenerationJob } from '@bike4mind/server-utils/generationJobs/wiring';
 import { Resource } from 'sst';
 
 const logger = new Logger({ metadata: { service: 'generationJobSweep' } });
 
-export async function runGenerationJobSweepCron(): Promise<{ requeued: number }> {
-  await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage));
-  return runGenerationJobSweep({
-    repository: generationJobRepository,
-    enqueue: enqueueGenerationJob,
-    now: () => new Date(),
-    logger,
-  });
-}
+export const runGenerationJobSweepCron = withCronHeartbeat(
+  'generationJobSweep',
+  async (): Promise<{ requeued: number }> => {
+    await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage));
+    return runGenerationJobSweep({
+      repository: generationJobRepository,
+      enqueue: enqueueGenerationJob,
+      now: () => new Date(),
+      logger,
+    });
+  }
+);
 
 export const handler = async () => runGenerationJobSweepCron();

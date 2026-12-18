@@ -63,6 +63,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual([port['port'] for port in services['test-ws-management']['spec']['ports']], [3002])
         config = next(obj for obj in objects if obj['kind'] == 'ConfigMap' and obj['metadata']['name'] == 'test-config')
         self.assertEqual(config['data']['WEBSOCKET_MANAGEMENT_ENDPOINT'], 'http://test-ws-management:3002')
+        self.assertEqual(config['data']['APP_INTERNAL_URL'], 'http://test-app:3000')
 
     def test_mongo_guard_precedes_mongod_and_can_resolve_unready_self(self):
         objects = self.render()

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
@@ -213,7 +214,7 @@ class RapidReplyResultRepository
   }
 
   async updateResult(id: string, data: Partial<IRapidReplyResultDocument>): Promise<IRapidReplyResultDocument | null> {
-    const result = await this.model.findByIdAndUpdate(id, data, { new: true });
+    const result = await this.model.findByIdAndUpdate(id, data, { returnDocument: 'after' });
     return result?.toJSON() as unknown as IRapidReplyResultDocument | null;
   }
 
@@ -222,7 +223,7 @@ class RapidReplyResultRepository
     data: Partial<IRapidReplyResultDocument>
   ): Promise<IRapidReplyResultDocument | null> {
     try {
-      const result = await this.model.findOneAndUpdate({ questId }, data, { new: true });
+      const result = await this.model.findOneAndUpdate({ questId }, data, { returnDocument: 'after' });
       return result?.toJSON() as unknown as IRapidReplyResultDocument | null;
     } catch (error) {
       Logger.error('Failed to update rapid reply result', { questId, error });

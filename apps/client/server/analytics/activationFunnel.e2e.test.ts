@@ -15,7 +15,7 @@ vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEO
 
 let mongod: MongoMemoryServer;
 const NOW = new Date('2026-06-15T12:00:00Z');
-const viewer = { userId: 'a'.repeat(24), isAdmin: true };
+const viewer = { userId: 'a'.repeat(24), isAdmin: true, canReadPlans: true };
 const params = { page: 1, limit: 100, sortField: 'createdAt', sortOrder: 'desc' } as const;
 const query = { range: 'custom', from: '2026-05-01', to: '2026-06-15', compare: 'off' } as const;
 const signup = new Date('2026-05-10T10:00:00Z');

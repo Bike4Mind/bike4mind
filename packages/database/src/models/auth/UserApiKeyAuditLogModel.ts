@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Schema } from 'mongoose';
 
 export type UserApiKeyAuditAction = 'mint' | 'rotate' | 'revoke';

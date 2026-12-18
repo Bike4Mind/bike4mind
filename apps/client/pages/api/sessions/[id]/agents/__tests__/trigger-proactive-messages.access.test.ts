@@ -42,6 +42,10 @@ vi.mock('@bike4mind/database', () => ({
   sessionRepository: { findById: (...args: unknown[]) => mockRefs.findById(...args) },
   sessionAgentConfigRepository: { findBySessionId: (...args: unknown[]) => mockRefs.findBySessionId(...args) },
 }));
+// assertSessionAccess reads the session through the model subpath, so it has to see the same repository.
+vi.mock('@bike4mind/database/models/auth/SessionModel', async () => ({
+  sessionRepository: (await import('@bike4mind/database')).sessionRepository,
+}));
 
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({
   sendToQueue: (...args: unknown[]) => mockRefs.sendToQueue(...args),

@@ -99,6 +99,17 @@ describe('purgeDeletedNotebookMedia', () => {
     expect(deletedKeys()).toEqual([gk('dead-fork.png')]);
   });
 
+  it('keeps a key a live temporary session still shows', async () => {
+    const id = await notebook({ images: [gk('temp.png')] });
+    const temporary = await notebook({ images: [gk('temp.png')] }, false);
+    await collection(Session.modelName).updateOne(
+      { _id: new mongoose.Types.ObjectId(temporary) },
+      { $set: { retentionMode: 'temporary' } }
+    );
+    await purgeDeletedNotebookMedia([id], { logger });
+    expect(deletedKeys()).toEqual([]);
+  });
+
   it('keeps a key a live library file copied, but not one a deleted file copied', async () => {
     const id = await notebook({ images: [gk('kept.png'), gk('gone.png')] });
     await collection(FabFile.modelName).insertOne({ sourceMetadata: { generatedCopyKey: gk('kept.png') } });

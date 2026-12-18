@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
+import { CreditBalanceCapExceededError, CreditHolderType, PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
 import * as creditService from '../creditService';
 import * as stagedSignupGrant from './stagedSignupGrant';
 import { grantFreeCredits, releasePendingFreeCredits, resolveFreeCreditAmount } from './freeCredits';
@@ -32,9 +32,14 @@ describe('free credits service', () => {
 
   beforeEach(() => {
     vi.restoreAllMocks();
-    addCreditsSpy = vi
-      .spyOn(creditService, 'addCredits')
-      .mockResolvedValue({ id: 'user-1', currentCredits: 100 } as Awaited<ReturnType<typeof creditService.addCredits>>);
+    addCreditsSpy = vi.spyOn(creditService, 'addCreditsWithLedgerRow').mockImplementation(
+      async params =>
+        ({
+          creditHolder: { id: 'user-1', currentCredits: 100 },
+          creditTransactionId: 'tx-1',
+          creditsAdded: params.credits,
+        }) as Awaited<ReturnType<typeof creditService.addCreditsWithLedgerRow>>
+    );
   });
 
   describe('resolveFreeCreditAmount', () => {
@@ -126,6 +131,52 @@ describe('free credits service', () => {
         }),
         expect.objectContaining({ db: expect.objectContaining({ creditLots: adapters.db.creditLots }) })
       );
+    });
+
+    it('reports the credits that landed, and the amount it counted, when the balance cap clamped the grant', async () => {
+      addCreditsSpy.mockResolvedValueOnce({
+        creditHolder: { id: 'user-1', currentCredits: 1_666_667 },
+        creditTransactionId: 'tx-1',
+        creditsAdded: 40,
+      });
+
+      const result = await grantFreeCredits({ id: 'user-1' }, buildAdapters('100'));
+
+      expect(result).toEqual({ creditsGranted: 40, currentCredits: 1_666_667, clampedFrom: 100 });
+      expect(addCreditsSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ balanceCap: 'enforce', onBalanceCapExceeded: undefined })
+      );
+    });
+
+    it('passes a refuse policy to the credit writer and reports the refusal instead of a failure', async () => {
+      const adapters = buildAdapters('100');
+      const refusal = new CreditBalanceCapExceededError({
+        ownerType: CreditHolderType.User,
+        ownerId: 'user-1',
+        balance: 1_666_662,
+        cap: 1_666_667,
+        requestedCredits: 100,
+      });
+      addCreditsSpy.mockRejectedValueOnce(refusal);
+
+      const result = await releasePendingFreeCredits(
+        { id: 'user-1', tags: [PENDING_FREE_CREDITS_TAG] },
+        { ...adapters, onBalanceCapExceeded: 'refuse' }
+      );
+
+      expect(addCreditsSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ onBalanceCapExceeded: 'refuse' })
+      );
+      expect(result).toEqual({
+        released: false,
+        capRefusal: refusal,
+        creditsGranted: 0,
+        currentCredits: null,
+        patch: {},
+      });
+      expect(adapters.logger.error).not.toHaveBeenCalled();
     });
 
     it('grants nothing when another account already claimed the same inbox', async () => {

@@ -1,4 +1,5 @@
 import {
+  ADMIN_AI_FEATURES,
   adminAiDemotedMode,
   adminAiReadiness,
   type AdminAiClassEvidence,
@@ -180,9 +181,11 @@ export async function validateAdminAiConfigPromotion(config: AdminAiConfig) {
   const stored = await AdminSettings.findOne({ settingName: 'adminAiConfig' }).lean();
   const previous = AdminAiStoredConfigSchema.parse(stored?.settingValue ?? {});
   const rank = { off: 0, shadow: 1, recommend: 2, act: 3 };
-  for (const [feature, value] of Object.entries(config.features)) {
+  // The admin assistant has no suggestion modes, so only the suggestion features need promotion evidence.
+  for (const feature of ADMIN_AI_FEATURES) {
+    const value = config.features[feature];
     if (value.mode !== 'recommend' && value.mode !== 'act') continue;
-    if (previous.enabled && rank[value.mode] <= rank[previous.features[feature as AdminAiFeature].mode]) continue;
+    if (previous.enabled && rank[value.mode] <= rank[previous.features[feature].mode]) continue;
     const classes = await AdminAiClassModel.find({ feature }).lean();
     if (!classes.length) throw new BadRequestError(`${feature}: offline replay evidence is required`);
     for (const cls of classes) {

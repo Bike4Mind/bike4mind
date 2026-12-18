@@ -32,6 +32,19 @@ describe('Slack bot scopes required by the @datalake add surface', () => {
   });
 });
 
+describe('Slack user scopes', () => {
+  it('requests no Sign in with Slack scope, which Slack refuses to combine with other scopes', () => {
+    const signInScopes = getControlledScopes().user.filter(
+      scope => scope.startsWith('identity.') || scope === 'openid'
+    );
+    expect(signInScopes).toEqual([]);
+  });
+
+  it('still grants the scopes the user-link reminders and search features use', () => {
+    expect(getControlledScopes().user).toEqual(expect.arrayContaining(['reminders:write', 'search:read']));
+  });
+});
+
 it('provisions reaction events and permissions for opt-in feedback', () => {
   expect(getControlledScopes().bot).toEqual(expect.arrayContaining(['reactions:read', 'reactions:write']));
   expect(getControlledManifestFields('https://app.example').settings.event_subscriptions.bot_events).toContain(

@@ -54,6 +54,15 @@ vi.mock('@bike4mind/database', () => ({
     return result;
   },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: {
+    findById: (...a: unknown[]) => mockFindById(...a),
+    findByIdWithMfaSecrets: (...a: unknown[]) => mockFindFresh(...a),
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindRoles(...a) },
+}));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/adminAudit')>()),
   recordAdminActionFromRequest: (...a: unknown[]) => mockRecord(...a),

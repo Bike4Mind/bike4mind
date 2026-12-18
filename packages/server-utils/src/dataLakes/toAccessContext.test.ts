@@ -2,15 +2,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { EntitlementRequest } from '../entitlements/index';
 
 // Hoisted so the vi.mock factories (hoisted above imports) can reference them.
-const { mockGetRequestEntitlements, mockFindMembershipOrgIds, mockFindIdsWithAdminRights } = vi.hoisted(() => ({
-  mockGetRequestEntitlements: vi.fn(),
-  mockFindMembershipOrgIds: vi.fn(),
-  mockFindIdsWithAdminRights: vi.fn(),
-}));
+const { mockGetRequestEntitlements, mockFindMembershipOrgIds, mockFindIdsWithAdminRights, mockLiveSpaceIds } =
+  vi.hoisted(() => ({
+    mockGetRequestEntitlements: vi.fn(),
+    mockFindMembershipOrgIds: vi.fn(),
+    mockFindIdsWithAdminRights: vi.fn(),
+    mockLiveSpaceIds: vi.fn(),
+  }));
+vi.mock('./lakeSpaceMembership', () => ({ liveSpaceIdsForUser: mockLiveSpaceIds }));
 vi.mock('../entitlements/index', () => ({ getRequestEntitlements: mockGetRequestEntitlements }));
 // toAccessContext resolves the membership set (#1674) and the org-admin set (#1668), both of
 // which reach Mongoose - mock them so these tests don't hit a real DB.
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: {
     findMembershipOrgIds: mockFindMembershipOrgIds,
     findIdsWithAdminRights: mockFindIdsWithAdminRights,
@@ -29,6 +32,16 @@ describe('toAccessContext - organization membership (#1674)', () => {
     mockFindMembershipOrgIds.mockResolvedValue([]);
     mockFindIdsWithAdminRights.mockReset();
     mockFindIdsWithAdminRights.mockResolvedValue([]);
+    mockLiveSpaceIds.mockReset();
+    mockLiveSpaceIds.mockResolvedValue([]);
+  });
+
+  it('carries the live Space ids for the caller', async () => {
+    mockLiveSpaceIds.mockResolvedValue(['s1']);
+    const ctx = await toAccessContext(req({ id: 'u1', tags: [] }));
+
+    expect(mockLiveSpaceIds).toHaveBeenCalledWith('u1');
+    expect(ctx.spaceIds).toEqual(['s1']);
   });
 
   it('builds organizationIds from findMembershipOrgIds(user.id), NOT from user.organizationId', async () => {
@@ -72,6 +85,8 @@ describe('toMemberAccessContext', () => {
     mockFindMembershipOrgIds.mockResolvedValue(['org-a']);
     mockFindIdsWithAdminRights.mockReset();
     mockFindIdsWithAdminRights.mockResolvedValue(['org-a']);
+    mockLiveSpaceIds.mockReset();
+    mockLiveSpaceIds.mockResolvedValue([]);
   });
 
   it('turns the admin bypass off and resolves the sets an admin context skips', async () => {
@@ -83,6 +98,7 @@ describe('toMemberAccessContext', () => {
       organizationIds: ['org-a'],
       entitlementKeys: ['ent-1'],
       administeredOrgIds: ['org-a'],
+      spaceIds: [],
     });
   });
 

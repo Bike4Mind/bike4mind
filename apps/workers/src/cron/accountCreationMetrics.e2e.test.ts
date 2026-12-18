@@ -51,10 +51,15 @@ const event = { time: '2026-01-02T12:05:00Z' } as ScheduledEvent;
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.count.mockReturnValue({ maxTimeMS: mocks.maxTimeMS });
-  mocks.aggregate.mockReturnValue({ option: mocks.option });
+  // Hands the pipeline to option so the key and distinct-owner aggregates can resolve differently.
+  mocks.aggregate.mockImplementation((pipeline: unknown) => ({ option: () => mocks.option(pipeline) }));
   // clearAllMocks keeps queued once-values, so reset or unconsumed pairs leak into later tests.
   mocks.maxTimeMS.mockReset().mockResolvedValueOnce(3).mockResolvedValueOnce(5);
-  mocks.option.mockResolvedValue([{ count: 2 }]);
+  mocks.option
+    .mockReset()
+    .mockImplementation(async (pipeline: object[]) =>
+      pipeline.some(stage => '$group' in stage) ? [{ count: 1 }] : [{ count: 2 }]
+    );
   mocks.send.mockResolvedValue(undefined);
   mocks.resolvePoolBudget.mockReset().mockImplementation(async (_adapters: unknown, pool: string) => ({
     budget: pool === 'signup' ? 1000 : 400,
@@ -70,7 +75,9 @@ describe('account creation census', () => {
       until: new Date('2026-01-02T12:00:00Z'),
     });
     expect(() => accountCreationWindow('bad')).toThrow();
-    expect(accountCreationMetricData(event.time, 3, 2, 5)).toEqual(accountCreationMetricData(event.time, 3, 2, 5));
+    expect(accountCreationMetricData(event.time, 3, 2, 1, 5)).toEqual(
+      accountCreationMetricData(event.time, 3, 2, 1, 5)
+    );
   });
 
   it('counts accounts currently below zero credits, excluding system, synthetic and soft-deleted accounts', () => {
@@ -91,7 +98,9 @@ describe('account creation census', () => {
       isSystem: { $ne: true },
       createdAt: { $gte: since, $lt: until },
     });
-    expect(queries.keys[0]).toEqual({ $match: { createdAt: { $gte: since, $lt: until } } });
+    expect(queries.keys[0]).toEqual({
+      $match: { createdAt: { $gte: since, $lt: until }, 'metadata.createdFrom': { $ne: 'oauth-exchange' } },
+    });
     expect(queries.keys).toContainEqual({
       $match: {
         $or: [{ 'owner.isSynthetic': { $ne: true } }, { 'owner.isPersona': true }],
@@ -116,6 +125,12 @@ describe('account creation census', () => {
           MetricData: [
             { MetricName: 'SuccessfulSignups', Value: 3, Unit: 'Count', Timestamp: new Date('2026-01-02T11:00:00Z') },
             { MetricName: 'NewAccountApiKeys', Value: 2, Unit: 'Count', Timestamp: new Date('2026-01-02T11:00:00Z') },
+            {
+              MetricName: 'NewAccountApiKeyOwners',
+              Value: 1,
+              Unit: 'Count',
+              Timestamp: new Date('2026-01-02T11:00:00Z'),
+            },
             { MetricName: 'NegativeBalances', Value: 5, Unit: 'Count', Timestamp: new Date('2026-01-02T12:00:00Z') },
             ...[
               ['SignupGrantPoolSpent', 'signup', 250],
@@ -143,7 +158,7 @@ describe('account creation census', () => {
     mocks.option.mockResolvedValue([]);
     await handler(event);
     expect(mocks.send.mock.calls[0][0].input.MetricData.map((metric: { Value: number }) => metric.Value)).toEqual([
-      0, 0, 0, 250, 1000, 0, 100, 400, 0, 1,
+      0, 0, 0, 0, 250, 1000, 0, 100, 400, 0, 1,
     ]);
   });
 
@@ -203,6 +218,13 @@ describe('account creation census', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
+  it('shares every key filter between the key count and the distinct-owner count', () => {
+    const { since, until } = accountCreationWindow(event.time);
+    const { keys, keyOwners } = accountCreationQueries(since, until);
+    expect(keyOwners.slice(0, -2)).toEqual(keys.slice(0, -1));
+    expect(keyOwners.slice(-2)).toEqual([{ $group: { _id: '$ownerId' } }, { $count: 'count' }]);
+  });
+
   it('executes the age boundary against MongoDB, excluding missing, future, system and synthetic owners but counting personas', async () => {
     const server = await createMongoServer();
     const connection = await mongoose.createConnection(server.getUri()).asPromise();
@@ -231,7 +253,45 @@ describe('account creation census', () => {
       const { since, until } = accountCreationWindow(event.time);
       const queries = accountCreationQueries(since, until);
       expect(await db.collection('keys').aggregate(queries.keys).toArray()).toEqual([{ count: 3 }]);
+      expect(await db.collection('keys').aggregate(queries.keyOwners).toArray()).toEqual([{ count: 3 }]);
       expect(await db.collection('users').countDocuments(queries.signups)).toBe(3);
+    } finally {
+      await connection.close();
+      await server.stop();
+    }
+  });
+
+  it('excludes rotating exchange keys and counts distinct owners against MongoDB, keeping personas', async () => {
+    const server = await createMongoServer();
+    const connection = await mongoose.createConnection(server.getUri()).asPromise();
+    try {
+      const db = connection.db!;
+      const mintedAt = new Date('2026-01-02T11:30:00Z');
+      const person = { _id: new mongoose.Types.ObjectId(), createdAt: mintedAt };
+      const persona = { _id: new mongoose.Types.ObjectId(), createdAt: mintedAt, isSynthetic: true, isPersona: true };
+      const exchangeOnly = { _id: new mongoose.Types.ObjectId(), createdAt: new Date('2026-01-02T10:30:00Z') };
+      const agedOut = { _id: new mongoose.Types.ObjectId(), createdAt: new Date(mintedAt.getTime() - 86_400_000) };
+      await db.collection('users').insertMany([person, persona, exchangeOnly, agedOut]);
+      const key = (owner: { _id: mongoose.Types.ObjectId }, createdFrom: string) => ({
+        userId: String(owner._id),
+        createdAt: mintedAt,
+        metadata: { createdFrom },
+      });
+      await db
+        .collection('keys')
+        .insertMany([
+          key(person, 'dashboard'),
+          key(person, 'cli'),
+          key(person, 'oauth-exchange'),
+          key(persona, 'api'),
+          ...Array.from({ length: 4 }, () => key(persona, 'oauth-exchange')),
+          ...Array.from({ length: 4 }, () => key(exchangeOnly, 'oauth-exchange')),
+          key(agedOut, 'dashboard'),
+        ]);
+      const { since, until } = accountCreationWindow(event.time);
+      const queries = accountCreationQueries(since, until);
+      expect(await db.collection('keys').aggregate(queries.keys).toArray()).toEqual([{ count: 3 }]);
+      expect(await db.collection('keys').aggregate(queries.keyOwners).toArray()).toEqual([{ count: 2 }]);
     } finally {
       await connection.close();
       await server.stop();

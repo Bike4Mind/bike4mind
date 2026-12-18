@@ -133,7 +133,7 @@ describe('B4mApiError', () => {
   it('maps the error envelope and Retry-After', async () => {
     const { client } = setup(
       json(
-        { error: 'Slow down', errorCode: 'rate_limited', request_id: 'req-body', name: 'Deprecated' },
+        { error: 'Slow down', errorCode: 'rate_limited', request_id: 'req-body' },
         { status: 429, headers: { 'retry-after': '7', 'x-request-id': 'req-header' } }
       )
     );
@@ -266,6 +266,20 @@ describe('completions', () => {
     const events: unknown[] = [];
     for await (const event of client.completions({} as never)) events.push(event);
     expect(events).toEqual([{ type: 'error', message: 'boom' }]);
+  });
+
+  it('yields an unconfirmed accounting frame once without resend or stream-ended retry', async () => {
+    const frame = {
+      type: 'error',
+      message: 'Usage recording is unconfirmed; do not retry',
+      code: 'usage_recording_unconfirmed',
+      requestId: 'request-1',
+    };
+    const { client, fetch } = setup(new Response(`data: ${JSON.stringify(frame)}\n\n`));
+    const events: unknown[] = [];
+    for await (const event of client.completions({} as never)) events.push(event);
+    expect(events).toEqual([frame]);
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it('throws B4mApiError for a pre-stream failure', async () => {

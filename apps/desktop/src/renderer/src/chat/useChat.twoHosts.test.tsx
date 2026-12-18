@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSession, ChatSessionSummary, ChatStreamEvent } from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import type { HostConnectionState } from '@shared/hostConnection';
 import { chatBackedHostBridge, type FakeRemoteHostOptions } from '../__fixtures__/chatBackedHostBridge';
 import { sessionDirectory, summaryHostId } from '../host/sessionDirectory';
 import { sessionListCache } from '../host/sessionListCache';
@@ -132,6 +133,21 @@ describe('sessions on a second host', () => {
     ]);
   });
 
+  it('keeps the host stamp on a remote row through pin and unpin, as the host replies unstamped', async () => {
+    const { remoteRow } = stubTwoHosts('pin', {
+      answer: (method, params) =>
+        method === 'session/setPinned' ? { summary: { ...remoteRow, pinned: params.pinned } } : undefined,
+    });
+    const sessions = await render<SessionsController>(() => useSessions());
+    const remote = () => sessions().sessions.find(entry => entry.id === remoteRow.id);
+
+    await act(async () => sessions().togglePin(remote() as ChatSessionSummary));
+    expect(remote()).toMatchObject({ pinned: true, hostId: DEVBOX });
+
+    await act(async () => sessions().togglePin(remote() as ChatSessionSummary));
+    expect(remote()).toMatchObject({ pinned: false, hostId: DEVBOX });
+  });
+
   it('keeps an offline host rows from the cache, marked stale, and goes live again on reconnect', async () => {
     const { remote, remoteRow } = stubTwoHosts('offline');
     const sessions = await render<SessionsController>(() => useSessions());
@@ -247,6 +263,19 @@ describe('sessions on a second host', () => {
     expect(sessions().hostListings.get(DEVBOX)).toBe('stale');
   });
 
+  it.each<[string, HostConnectionState]>([
+    ['failed', { status: 'failed', failure: { kind: 'sshFailed', detail: 'no route', stderrTail: '' } }],
+    ['needsInstall', { status: 'needsInstall' }],
+    ['needsSignIn', { status: 'needsSignIn' }],
+    ['needsUpdate', { status: 'needsUpdate', required: true }],
+  ])('leaves pending once a connecting host lands in %s, so no skeleton stays', async (_name, landed) => {
+    const { remote } = stubTwoHosts(`landed-${_name}`, { connected: 'connecting' });
+    const sessions = await render<SessionsController>(() => useSessions());
+    expect(sessions().hostListings.get(DEVBOX)).toBe('pending');
+    await act(async () => remote.setState(landed));
+    expect(sessions().hostListings.get(DEVBOX)).toBe('stale');
+  });
+
   it('pages two hosts of different density without a hole in the merged list', async () => {
     // A busy local host: a session a minute. A quiet remote one: a session an hour.
     const local = rowsEvery('dense', '/work/repo', SESSION_PAGE_SIZE + 50, 60_000);
@@ -297,14 +326,17 @@ describe('sessions on a second host', () => {
       { connected: false },
       { getSessionStatuses, listTaskDecisions, onTaskDecisions: () => () => undefined }
     );
-    await render(() => [useSettledTurns(), useTaskDecisions()]);
+    const feeds = await render(() => ({ settled: useSettledTurns(), decisions: useTaskDecisions() }));
     expect(getSessionStatuses).toHaveBeenCalledTimes(1);
     expect(listTaskDecisions).toHaveBeenCalledTimes(1);
 
     await act(async () => remote.setConnected(true));
+    expect(feeds().settled).toBe(0);
     await act(async () => remote.setConnected(false));
     await act(async () => remote.setConnected(true));
     await act(async () => undefined);
+    // Back from away, it may have settled turns unheard in sessions now idle.
+    expect(feeds().settled).toBe(1);
     expect(getSessionStatuses).toHaveBeenCalledTimes(1);
     expect(listTaskDecisions).toHaveBeenCalledTimes(1);
     const remoteReads = remote.requests.filter(

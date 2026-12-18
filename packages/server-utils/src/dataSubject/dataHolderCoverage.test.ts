@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mongoose } from '@bike4mind/database';
+import { ADMIN_AUDIT_CATALOGUE } from '@bike4mind/common';
 import { DATA_HOLDER_REGISTRY, assertContributedRegistryValid, findUnclassifiedModels } from './registry/index';
 import {
   listSchemaLeaves,
@@ -86,7 +87,7 @@ describe('data holder registry', () => {
   it.each(classifiedModels.filter(name => registeredModels.includes(name)))(
     '%s: every path the registry names is declared by the schema',
     modelName => {
-      const { schema } = mongoose.model(modelName);
+      const { schema } = mongoose.model<unknown>(modelName);
       const undeclared = declaredPathsOf(DATA_HOLDER_REGISTRY[modelName]).filter(
         path => !schemaDeclaresPath(schema, path)
       );
@@ -105,7 +106,7 @@ describe('data holder registry', () => {
     )
   )('%s: every path that looks like a user reference is classified', modelName => {
     const acknowledged = acknowledgedPathsOf(DATA_HOLDER_REGISTRY[modelName]);
-    const unclassified = userReferenceLikePaths(mongoose.model(modelName).schema).filter(
+    const unclassified = userReferenceLikePaths(mongoose.model<unknown>(modelName).schema).filter(
       path => !acknowledged.has(path)
     );
     expect(
@@ -119,7 +120,7 @@ describe('data holder registry', () => {
     modelName => {
       const holder = DATA_HOLDER_REGISTRY[modelName];
       const secrets = new Set('secretPaths' in holder ? (holder.secretPaths ?? []) : []);
-      const unlisted = listSchemaLeaves(mongoose.model(modelName).schema)
+      const unlisted = listSchemaLeaves(mongoose.model<unknown>(modelName).schema)
         .filter(leaf => looksLikeSecret(leaf) && !secrets.has(leaf.path))
         .map(leaf => leaf.path);
       expect(unlisted, 'Add each path to secretPaths so a data subject export never includes it').toEqual([]);
@@ -134,7 +135,7 @@ describe('data holder registry', () => {
       const holder = DATA_HOLDER_REGISTRY[modelName];
       const secrets = 'secretPaths' in holder ? (holder.secretPaths ?? []) : [];
       const acknowledged = new Set([...acknowledgedPathsOf(holder), ...secrets]);
-      const unlisted = listSchemaLeaves(mongoose.model(modelName).schema)
+      const unlisted = listSchemaLeaves(mongoose.model<unknown>(modelName).schema)
         .filter(leaf => leaf.hiddenByDefault && !acknowledged.has(leaf.path))
         .map(leaf => leaf.path);
       expect(unlisted, 'Add each path to secretPaths, or to unrelatedPaths if it is safe to export').toEqual([]);
@@ -145,7 +146,7 @@ describe('data holder registry', () => {
     // The person's own fields are covered by deleting the User document; a field naming another
     // user is the person recorded on someone else's account, which outlives this erasure.
     const acknowledged = acknowledgedPathsOf(DATA_HOLDER_REGISTRY.User);
-    const unclassified = listSchemaLeaves(mongoose.model('User').schema)
+    const unclassified = listSchemaLeaves(mongoose.model<unknown>('User').schema)
       .filter(leaf => leaf.refsUser && !acknowledged.has(leaf.path))
       .map(leaf => leaf.path);
     expect(unclassified).toEqual([]);
@@ -159,14 +160,14 @@ describe('data holder registry', () => {
   )('%s: adds no user-reference field its base %s does not already cover', (modelName, base) => {
     // A discriminator shares its base's collection and entry, so a field only it declares is
     // invisible to the base entry's checks.
-    const basePaths = new Set(listSchemaPaths(mongoose.model(base).schema));
-    const added = userReferenceLikePaths(mongoose.model(modelName).schema).filter(path => !basePaths.has(path));
+    const basePaths = new Set(listSchemaPaths(mongoose.model<unknown>(base).schema));
+    const added = userReferenceLikePaths(mongoose.model<unknown>(modelName).schema).filter(
+      path => !basePaths.has(path)
+    );
     expect(added).toEqual([]);
   });
 
-  it('sets exportScope and identifies only on retain references', () => {
-    // An `anonymize` already exports only its match, with `alsoRedact` repeating the person, and
-    // erasure clears those fields; the two export-only fields would silently mean nothing there.
+  it('sets exportScope and identifies only where the action uses them', () => {
     const misplaced = classifiedModels.flatMap(name =>
       referencesOf(DATA_HOLDER_REGISTRY[name])
         .filter(hasMisplacedExportFields)
@@ -181,7 +182,7 @@ describe('data holder registry', () => {
     const collisions = classifiedModels.flatMap(name => {
       const holder = DATA_HOLDER_REGISTRY[name];
       if (holder.kind === 'noUserData') return [];
-      const unique = uniqueIndexPaths(mongoose.model(name).schema);
+      const unique = uniqueIndexPaths(mongoose.model<unknown>(name).schema);
       return referencesOf(holder).flatMap(reference =>
         alsoRedactOf(reference)
           .filter(path => unique.has(path))
@@ -199,6 +200,14 @@ describe('data holder registry', () => {
     )
   )('%s: where %s = %s is a value the schema allows', (modelName, key, value) => {
     expect(whereValueProblem(modelName, key, value)).toBeUndefined();
+  });
+
+  it('AdminAuditLog where.action values are catalogued admin audit actions', () => {
+    const actions = referencesOf(DATA_HOLDER_REGISTRY.AdminAuditLog).flatMap(reference =>
+      reference.where?.action === undefined ? [] : [String(reference.where.action)]
+    );
+    expect(actions.length).toBeGreaterThan(0);
+    expect(actions.filter(action => !(action in ADMIN_AUDIT_CATALOGUE))).toEqual([]);
   });
 
   it.each(
@@ -222,7 +231,7 @@ describe('data holder registry', () => {
     })
   )('%s: its parent %s is itself a holder and declares %s', (_modelName, parent, parentKey) => {
     expect(DATA_HOLDER_REGISTRY[parent]?.kind).toMatch(/^(holder|viaParent)$/);
-    expect(schemaDeclaresPath(mongoose.model(parent).schema, parentKey)).toBe(true);
+    expect(schemaDeclaresPath(mongoose.model<unknown>(parent).schema, parentKey)).toBe(true);
   });
 
   it.each(classifiedModels.filter(name => DATA_HOLDER_REGISTRY[name].kind === 'viaParent'))(
@@ -241,7 +250,7 @@ describe('data holder registry', () => {
         .map(reference => [name, reference.path] as const);
     })
   )('%s: pullFromArray path %s is an array or a key inside one', (modelName, path) => {
-    const { schema } = mongoose.model(modelName);
+    const { schema } = mongoose.model<unknown>(modelName);
     expect(isArrayOrArrayKey(schema, path)).toBe(true);
   });
 });

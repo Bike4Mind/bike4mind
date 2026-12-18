@@ -1,4 +1,4 @@
-import { lakeMembershipRemovalRepository } from '@bike4mind/database';
+import { lakeMembershipRemovalRepository } from '@bike4mind/database/models/ai/LakeMembershipRemovalModel';
 import { lakeConfigAuditDb } from './lakeConfigAuditDb';
 import { lakeMembershipAuditDb } from './lakeMembershipAuditDb';
 

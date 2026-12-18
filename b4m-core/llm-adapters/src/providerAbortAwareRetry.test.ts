@@ -141,7 +141,7 @@ describe('completion SDKs with injected fake fetch', () => {
 
   it.each(sdkBackends.filter(({ name }) => ['OpenAI', 'DeepSeek', 'Kimi'].includes(name)))(
     '$name reports the actual non-streaming provider turn if the reply arrives after abort',
-    async ({ make, model }) => {
+    async ({ name, make, model }) => {
       const controller = new AbortController();
       const deadline = new Error('deadline');
       const fetch = vi.fn(async () => {
@@ -161,7 +161,9 @@ describe('completion SDKs with injected fake fetch', () => {
 
       const measured = { inputTokens: 780, cacheReadInputTokens: 23, outputTokens: 11 };
       expect(fetch).toHaveBeenCalledOnce();
-      expect(callback).toHaveBeenCalledExactlyOnceWith([], { ...measured, turnUsage: [measured] });
+      const turn =
+        name === 'DeepSeek' ? { ...measured, startedAt: expect.any(Number), finishedAt: expect.any(Number) } : measured;
+      expect(callback).toHaveBeenCalledExactlyOnceWith([], { ...measured, turnUsage: [turn] });
     }
   );
 

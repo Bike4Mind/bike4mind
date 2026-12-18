@@ -167,3 +167,64 @@ describe('month window', () => {
     expect(adminAiMonthWindowMs(now)).toBe(2 * 60 * 60 * 1000);
   });
 });
+
+describe('admin assistant per-admin windows', () => {
+  const ASSISTANT: AdminAiSpendLimits = {
+    monthlyCapUsd: 10,
+    dailyBudgetUsd: 1,
+    maxCallsPerDay: 10,
+    perActorDailyUsd: 0.3,
+  };
+  const reserveAs = (actorId: string, maxCostUsd: number, limits: Partial<AdminAiSpendLimits> = {}) =>
+    reserveAdminAiSpend({ feature: 'adminAssistant', maxCostUsd, limits: { ...ASSISTANT, ...limits }, actorId });
+  const refusal = (promise: Promise<unknown>) =>
+    promise.then(
+      () => null,
+      (error: unknown) => (error instanceof AdminAiSkip ? (error.budget ?? null) : null)
+    );
+
+  it('caps one admin without touching another admin or the feature', async () => {
+    await (await reserveAs('admin-a', 0.25)).settle(0.25);
+    const refused = await refusal(reserveAs('admin-a', 0.1));
+    expect(refused?.limit).toBe('actor_daily');
+    expect(refused?.resetsAt?.getTime()).toBeGreaterThan(Date.now());
+    // The refused attempt held nothing: another admin still has the feature's room.
+    await expect(reserveAs('admin-b', 0.3)).resolves.toBeDefined();
+    const spend = await readAdminAiSpend('adminAssistant');
+    expect(spend.spentTodayUsd).toBeCloseTo(0.55, 6);
+    expect(spend.callsToday).toBe(2);
+  });
+
+  it('caps the feature across admins each under their own cap', async () => {
+    await (await reserveAs('admin-a', 0.3, { dailyBudgetUsd: 0.5 })).settle(0.3);
+    expect((await refusal(reserveAs('admin-b', 0.3, { dailyBudgetUsd: 0.5 })))?.limit).toBe('feature_daily');
+  });
+
+  it('caps feature turns per day', async () => {
+    await reserveAs('admin-a', 0.01, { maxCallsPerDay: 1 });
+    expect((await refusal(reserveAs('admin-b', 0.01, { maxCallsPerDay: 1 })))?.limit).toBe('feature_calls');
+  });
+
+  it('shares the global monthly cap with the other features and resets at the next UTC month', async () => {
+    await (await reserve(0.5, { monthlyCapUsd: 0.5, dailyBudgetUsd: 1 })).settle(0.5);
+    const refused = await refusal(reserveAs('admin-a', 0.01, { monthlyCapUsd: 0.5 }));
+    expect(refused?.limit).toBe('monthly');
+    const now = new Date();
+    expect(refused?.resetsAt?.toISOString()).toBe(
+      new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString()
+    );
+  });
+
+  it('refuses with no reset when a limit is configured to 0, holding nothing', async () => {
+    expect(await refusal(reserveAs('admin-a', 0.01, { perActorDailyUsd: 0 }))).toEqual({
+      limit: 'actor_daily',
+      resetsAt: undefined,
+    });
+    expect(await totalDocs()).toBe(0);
+  });
+
+  it('refund releases the per-admin hold too', async () => {
+    await (await reserveAs('admin-a', 0.3)).refund();
+    await expect(reserveAs('admin-a', 0.3)).resolves.toBeDefined();
+  });
+});

@@ -63,6 +63,31 @@ export function resolveSessionRef(ref: string, candidates: readonly ChatSessionS
   };
 }
 
+/**
+ * The agent `ref` names by its scene name (case-insensitive), or null when none has it so the
+ * caller can try other forms. `names` maps the caller's own agents to their names; past 48 agents
+ * names repeat, which is an ambiguity.
+ */
+export function resolveAgentName(
+  ref: string,
+  candidates: readonly ChatSessionSummary[],
+  names: ReadonlyMap<string, string>
+): SessionRefResult | null {
+  const wanted = ref.trim().replace(/^@/, '');
+  const lower = wanted.toLowerCase();
+  if (!lower) return null;
+  const matches = candidates.filter(session => names.get(session.id)?.toLowerCase() === lower);
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return { ok: true, session: matches[0] };
+  const listed = matches.slice(0, MAX_LISTED_CANDIDATES).map(describeCandidate);
+  const more = matches.length > listed.length ? ` and ${matches.length - listed.length} more` : '';
+  return {
+    ok: false,
+    reason: 'ambiguous',
+    message: `"${wanted}" names ${matches.length} of your agents: ${listed.join('; ')}${more}. Use the id.`,
+  };
+}
+
 const MODE_RANK: Record<ChatApprovalMode, number> = { ask: 0, auto: 1, full: 2 };
 
 /**
@@ -81,8 +106,8 @@ export function relayHoldReason(
   to: Pick<ChatSession, 'id' | 'project' | 'approvalMode'>
 ): ChatRelayHoldReason | null {
   if (from.project?.directory !== to.project?.directory) return 'other-project';
-  // A child is spawned at 'auto' even under a 'full' parent, so a full parent receives its
-  // children's session_send unheld by design; loosening the child later only adds to that.
+  // A child starts on its parent's mode, so its session_send to the parent is unheld by design;
+  // a later change to either mode does not hold it either.
   if (from.origin?.parentSessionId === to.id) return null;
   // `?? 'ask'` for a session stored before the mode existed, which is what it is relaunched at.
   if (MODE_RANK[to.approvalMode ?? 'ask'] > MODE_RANK[from.approvalMode ?? 'ask']) return 'looser-mode';

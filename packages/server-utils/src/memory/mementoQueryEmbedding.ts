@@ -1,5 +1,5 @@
-import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
-import { mementoService } from '@bike4mind/services';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
 
 /**
  * Thin app-side wrapper around the core `embedMementoQuery` (`@bike4mind/services`): supplies this
@@ -8,7 +8,9 @@ import { mementoService } from '@bike4mind/services';
  * place regardless of which package a given recall path lives in.
  */
 export async function embedMementoQuery(userId: string, query: string): Promise<{ vector: number[]; model: string }> {
-  return mementoService.embedMementoQuery(userId, query, {
+  // Loaded at first recall: the embedding providers carry their SDKs and the fab-pipeline root.
+  const core = await import('@bike4mind/services/mementoService/embedMementoQuery');
+  return core.embedMementoQuery(userId, query, {
     db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
   });
 }

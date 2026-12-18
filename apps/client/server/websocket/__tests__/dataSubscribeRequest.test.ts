@@ -81,6 +81,15 @@ vi.mock('@bike4mind/database', () => ({
   User: { findById: vi.fn(), collection: { collectionName: 'users' } },
   adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: { collection: { collectionName: 'organizations' }, findById: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: vi.fn(), collection: { collectionName: 'users' } },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
+}));
 
 const mockSessionFind = vi.fn();
 vi.mock('@bike4mind/database/auth', () => ({
@@ -120,7 +129,7 @@ vi.mock('@bike4mind/server-utils/auth/ability', () => ({
 }));
 
 const mockFindByKeyName = vi.fn();
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', () => ({
   secretRotationRepository: { findByKeyNameWithSecret: (...args: unknown[]) => mockFindByKeyName(...args) },
 }));
 
@@ -226,6 +235,24 @@ describe('catalog signal initial delivery ordering', () => {
     mockCloseConnection.mockResolvedValue(undefined);
   });
 
+  it.each([false, true])(
+    'does not expose an internal activity report collection through registration (admin=%s)',
+    async isAdmin => {
+      vi.mocked(User.findById).mockResolvedValue({
+        _id: 'caller-1',
+        id: 'caller-1',
+        isAdmin,
+        tokenVersion: undefined,
+      } as never);
+      await expect(
+        invoke({ collectionName: 'activityinsightsreports', query: {}, initialDataAfterSubscribe: false })
+      ).rejects.toThrow('Invalid collectionName: activityinsightsreports');
+      expect(mockFindModelByCollectionName).not.toHaveBeenCalled();
+      expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+      expect(find).not.toHaveBeenCalled();
+    }
+  );
+
   it.each([false, true])('preserves generic order and opts signal delivery in explicitly (flag=%s)', async flag => {
     await invoke({ initialDataAfterSubscribe: flag });
     expect(trace).toEqual(flag ? ['find', 'upsert', 'send'] : ['find', 'send', 'upsert']);
@@ -290,6 +317,46 @@ describe('catalog signal initial delivery ordering', () => {
     await expect(pending).rejects.toBeInstanceOf(UnauthorizedError);
     expect(sendToConnection).toHaveBeenCalledTimes(50);
     expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+    // One failed check ends the delivery: the rows still queued are not each checked and backed out.
+    expect(mockRemoveConnectionSubscribers).toHaveBeenCalledTimes(1);
+    expect(mockCloseConnection).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { rowCount: 0, batchChecks: 0 },
+    { rowCount: 50, batchChecks: 0 },
+    { rowCount: 51, batchChecks: 1 },
+    { rowCount: 200, batchChecks: 3 },
+  ])(
+    'checks the connection per batch of initial rows, not per row: $rowCount rows',
+    async ({ rowCount, batchChecks }) => {
+      rows = Promise.resolve(
+        Array.from({ length: rowCount }, (_, index) => {
+          const id = index.toString(16).padStart(24, '0');
+          return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+        })
+      );
+      await invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+      expect(sendToConnection).toHaveBeenCalledTimes(rowCount);
+      // On entry, after the initial read, then before and after the registration write.
+      expect(mockConnectionFindOne).toHaveBeenCalledTimes(4 + batchChecks);
+      expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('delivers every initial row when one send fails', async () => {
+    rows = Promise.resolve(
+      Array.from({ length: 120 }, (_, index) => {
+        const id = index.toString(16).padStart(24, '0');
+        return { _id: id, id, toJSON: () => ({ _id: id, id, modelPolicy: null }) };
+      })
+    );
+    vi.mocked(sendToConnection).mockImplementationOnce(async () => {
+      throw new Error('transport unavailable');
+    });
+    await invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+    expect(sendToConnection).toHaveBeenCalledTimes(120);
+    expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
   });
 
   it('removes a registration that raced revocation before sending the initial signal', async () => {

@@ -9,6 +9,7 @@ import { StringDecoder } from 'node:string_decoder';
 import {
   isPeerIdentity,
   isPeerRequest,
+  MAX_REGISTERED_PEERS,
   peerReceiptStatusSchema,
   peerInboundPolicySchema,
   PEER_FRAME_LIMIT,
@@ -23,7 +24,6 @@ import {
 const DEADLINE_MS = 5_000;
 const MAX_CONNECTIONS = 8;
 const MAX_REGISTRY_ENTRIES = 4096;
-const MAX_REGISTERED_PEERS = 1024;
 const idPattern = /^[a-zA-Z0-9_-]{1,128}$/;
 const secretPattern = /^[a-f0-9]{64}$/;
 

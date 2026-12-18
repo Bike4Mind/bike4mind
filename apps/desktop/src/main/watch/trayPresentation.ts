@@ -46,6 +46,7 @@ export function needsYouTitle(count: number): string {
 }
 
 function headline(snapshot: WatchSnapshot): string {
+  if (snapshot.hostUnavailable) return "Connecting to this computer's sessions\u2026";
   const states = snapshot.orchestrations.flatMap(orchestration => orchestration.agents.map(agent => agent.state));
   if (snapshot.orchestrations.length === 0) return 'No orchestrations running';
   const parentsNeedingYou = snapshot.orchestrations.reduce(

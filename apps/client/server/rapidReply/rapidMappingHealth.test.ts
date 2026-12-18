@@ -27,7 +27,7 @@ describe('findRottedRapidModelIds', () => {
   });
 
   it('does not flag a mapping whose model is listed and enabled', () => {
-    const rotted = findRottedRapidModelIds([{ rapidModelId: BEDROCK_HAIKU_45 }], [bedrockHaiku, directHaiku]);
+    const rotted = findRottedRapidModelIds([{ rapidModelId: bedrockHaiku55.id }], [bedrockHaiku55, directHaiku]);
 
     expect(rotted).toEqual([]);
   });

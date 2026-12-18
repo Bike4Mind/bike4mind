@@ -25,6 +25,11 @@ on:
         type: string
         default: 'false'
         required: false
+      sha:
+        description: 'Internal: commit a deploy-triggered gate run tested (leave blank for manual runs)'
+        type: string
+        required: false
+        default: ''
 
 jobs:
   prepare-preview:
@@ -163,6 +168,7 @@ jobs:
       pr_number:          ${{ inputs.pr_number }}
       e2e_test_id:        ${{ inputs.e2e_test_id }}
       gate_run:           ${{ inputs.gate_run }}
+      tested_sha:         ${{ inputs.sha }}
       playwright_args:    '--project=unauthenticated --project=notebook --project=prompts'
       status_context:     'e2e/core'
       suite_name:         'Core'

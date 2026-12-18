@@ -3,6 +3,7 @@ import {
   emptyResearchRunTotals,
   researchFeedFingerprint,
   RESEARCH_FEED_MAX_BYTES,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   spendFrozenError,
 } from '@bike4mind/common';
 import type { ResearchFeedCursor } from '@bike4mind/common';
@@ -33,6 +34,7 @@ const h = vi.hoisted(() => ({
   findConfig: vi.fn(),
   recordFeedCursor: vi.fn(),
   ssrfSafeDownload: vi.fn(),
+  assertPlatformBudget: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -55,6 +57,19 @@ vi.mock('@bike4mind/database', () => ({
     recordProgress: h.recordProgress,
   },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
   const real = actual.dataLakeResearchService;
@@ -67,6 +82,9 @@ vi.mock('@bike4mind/services', async importOriginal => {
       autoApproveDataLakeProposal: h.autoApprove,
       loadActiveLakeGrants: h.loadActiveLakeGrants,
       resolveEffectiveOwnerIds: h.resolveEffectiveOwnerIds,
+      // Real: the author check is the manage rule itself.
+      canManageLake: actual.dataLakeService.canManageLake,
+      isPlatformLake: actual.dataLakeService.isPlatformLake,
     },
     dataLakeResearchService: {
       executeResearchRun: h.executeResearchRun,
@@ -78,6 +96,8 @@ vi.mock('@bike4mind/services', async importOriginal => {
         evaluate = h.evaluateRules;
       },
       RELEVANCE_JUDGE_DEFAULT_MODEL: 'default-judge-model',
+      assertPlatformResearchBudget: h.assertPlatformBudget,
+      isPlatformBudgetExhaustedError: real.isPlatformBudgetExhaustedError,
       // Real: the live source rules are what these tests exercise.
       normalizeResearchLevers: real.normalizeResearchLevers,
       feedFingerprintLevers: real.feedFingerprintLevers,
@@ -87,6 +107,7 @@ vi.mock('@bike4mind/services', async importOriginal => {
       trustedEntryForUrl: real.trustedEntryForUrl,
       resolveSearchRedirect: (url: string, opts?: unknown) => h.resolveSearchRedirect(url, opts),
       isRetryableUnresolved: real.isRetryableUnresolved,
+      displayHostDropVerdict: real.displayHostDropVerdict,
     },
     recordOperationalUsage: h.recordOperationalUsage,
   };
@@ -111,7 +132,9 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
 
 vi.mock('@bike4mind/server-utils/dataLakes/proposalAdmissionDeps', () => ({ admitProposedSource: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/serializeLakeClaim', () => ({ serializeLakeClaim: vi.fn() }));
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({ keySpendMeterDb: { meter: 'keys' } }));
 
+import { getSettingsByNames } from '@bike4mind/utils';
 import { runLakeResearch } from './runLakeResearch';
 
 const logger = {
@@ -149,11 +172,13 @@ const liveConfig = (overrides: Record<string, unknown> = {}) => ({
   query: 'coastal erosion',
   autoAdmitTrusted: true,
   trustedDomains: ['example.com'],
+  createdByUserId: 'owner-1',
   ...overrides,
 });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(getSettingsByNames).mockResolvedValue({});
   h.claimForExecution.mockResolvedValue(claimedRun());
   h.recordProgress.mockResolvedValue(undefined);
   h.findLakeById.mockResolvedValue({ id: 'lake-1', createdByUserId: 'owner-1' });
@@ -178,6 +203,7 @@ beforeEach(() => {
   h.findConfig.mockResolvedValue(liveConfig());
   h.autoApprove.mockResolvedValue({ outcome: 'admitted' });
   h.recordFeedCursor.mockResolvedValue(true);
+  h.assertPlatformBudget.mockResolvedValue(undefined);
 });
 
 describe('runLakeResearch', () => {
@@ -561,6 +587,21 @@ describe('runLakeResearch', () => {
 
     // The debit alone cannot cover the balance - a run started below its ceiling must not debit at
     // all, which is what makes the startResearchRun pre-flight the thing that bounds cross-run spend.
+    it('meters the spend on the key that started the run', async () => {
+      h.claimForExecution.mockResolvedValue(claimedRun({ apiKeyId: 'key-1' }));
+
+      await runLakeResearch('run-1', logger);
+
+      expect(h.recordOperationalUsage.mock.calls[0][0].apiKeyId).toBe('key-1');
+      expect(h.recordOperationalUsage.mock.calls[0][1].db.keySpend).toEqual({ meter: 'keys' });
+    });
+
+    it('meters no key for a run started without one', async () => {
+      await runLakeResearch('run-1', logger);
+
+      expect(h.recordOperationalUsage.mock.calls[0][0].apiKeyId).toBeUndefined();
+    });
+
     it('no longer bypasses credit billing', async () => {
       await runLakeResearch('run-1', logger);
 
@@ -672,7 +713,8 @@ describe('runLakeResearch', () => {
       expect.objectContaining({ maxProposals: 2 }),
       'run-1',
       expect.anything(),
-      null
+      null,
+      'config-1'
     );
   });
 
@@ -707,6 +749,33 @@ describe('runLakeResearch', () => {
       expect(hits()).toEqual([{ title: 'Backup', url: 'https://backup.example', snippet: 's' }]);
       expect(backup.search).toHaveBeenCalledWith('q', 5, expect.objectContaining({ recencyDays: 30 }));
       expect(h.settleRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ status: 'completed' }));
+    });
+
+    it('pages a larger request through the provider and returns every page once', async () => {
+      const lead = {
+        name: 'serpapi',
+        search: vi.fn(async (_q: string, _n?: number, options?: { pageOffset?: number }) => {
+          const offset = options?.pageOffset ?? 0;
+          return Array.from({ length: 10 }, (_, i) => ({
+            title: 't',
+            url: `https://paged.example/${offset + i}`,
+            snippet: 's',
+          }));
+        }),
+      };
+      h.resolveWebSearchProviders.mockResolvedValue([lead, null]);
+      let hits: unknown[] = [];
+      h.executeResearchRun.mockImplementation(
+        async (_l: unknown, _r: string, ports: { search: (q: string, n: number) => Promise<unknown[]> }) => {
+          hits = await ports.search('q', 30);
+          return { totals: emptyResearchRunTotals(), spentMicroUsd: 0, stopReason: 'exhausted' };
+        }
+      );
+
+      await runLakeResearch('run-1', logger);
+
+      expect(lead.search).toHaveBeenCalledTimes(3);
+      expect(hits).toHaveLength(30);
     });
 
     it('maps lead hits to candidates when no backup is configured', async () => {
@@ -915,6 +984,58 @@ describe('runLakeResearch', () => {
         expect(hits()).toEqual([{ title: 'T0', url: 'https://arxiv.org/abs/1', snippet: 's' }]);
       });
 
+      describe('display host from the provider', () => {
+        const provideWithHosts = (hosts: Array<string | undefined>) =>
+          h.resolveWebSearchProviders.mockResolvedValue([
+            {
+              name: 'serpapi',
+              search: vi.fn(async () =>
+                hosts.map((displayHost, i) => ({
+                  title: `T${i}`,
+                  url: link(i + 1),
+                  snippet: 's',
+                  ...(displayHost ? { displayHost } : {}),
+                }))
+              ),
+            },
+            null,
+          ]);
+
+        it('makes no retry wait when every display host would be dropped, and passes the host on', async () => {
+          h.claimForExecution.mockResolvedValue(
+            claimedRun({ levers: levers({ blockedDomains: ['spam.net'], unlistedSources: 'drop' }) })
+          );
+          provideWithHosts(['spam.net', 'other.com']);
+          const hits = searchOnce();
+          h.resolveSearchRedirect.mockImplementation(async (url: string) => waiting(url));
+          const { sleep, done } = run();
+          await done;
+
+          expect(sleep).not.toHaveBeenCalled();
+          expect(h.resolveSearchRedirect).toHaveBeenCalledTimes(2);
+          expect(hits()).toEqual([
+            { title: 'T0', url: link(1), snippet: 's', unresolvedRedirect: true, displayHost: 'spam.net' },
+            { title: 'T1', url: link(2), snippet: 's', unresolvedRedirect: true, displayHost: 'other.com' },
+          ]);
+        });
+
+        it('still retries a link whose display host is trusted, and does not trust it by that host', async () => {
+          h.claimForExecution.mockResolvedValue(
+            claimedRun({ levers: levers({ trustedDomains: ['example.com'], unlistedSources: 'drop' }) })
+          );
+          provideWithHosts(['example.com', undefined]);
+          const hits = searchOnce();
+          h.resolveSearchRedirect.mockImplementation(async (url: string) => waiting(url));
+          const { sleep, done } = run();
+          await done;
+
+          expect(sleep.mock.calls.map(c => c[0])).toContain(60_000);
+          expect(hits()[0]).toMatchObject({ unresolvedRedirect: true, displayHost: 'example.com' });
+          expect(hits()[0].url).toBe(link(1));
+          expect(h.resolveSearchRedirect.mock.calls.filter(c => c[0] === link(1)).length).toBeGreaterThan(1);
+        });
+      });
+
       it('sleeps the wait before the round and the spacing between links', async () => {
         provide([link(1), link(2), link(3)]);
         searchOnce();
@@ -1030,6 +1151,7 @@ describe('runLakeResearch', () => {
         {
           runId: 'run-1',
           provider: 'searxng',
+          searchCalls: 1,
           query: 'q',
           maxResults: 5,
           recencyDays: 30,
@@ -1237,6 +1359,21 @@ describe('runLakeResearch', () => {
       expect((await judgeWith(undefined))?.model).toBe('default-judge-model');
     });
 
+    it("uses the admin's default judge when the config names no model", async () => {
+      vi.mocked(getSettingsByNames).mockResolvedValue({ ResearchJudgeDefaultModel: 'gpt-4.1-mini' });
+      expect((await judgeWith(undefined))?.model).toBe('gpt-4.1-mini');
+    });
+
+    it("falls back to the admin's default judge when the configured model is gone", async () => {
+      vi.mocked(getSettingsByNames).mockResolvedValue({ ResearchJudgeDefaultModel: 'gpt-4.1-mini' });
+      expect((await judgeWith('a-retired-model'))?.model).toBe('gpt-4.1-mini');
+    });
+
+    it("keeps the code default when the admin's default judge is not offered here", async () => {
+      vi.mocked(getSettingsByNames).mockResolvedValue({ ResearchJudgeDefaultModel: 'claude-haiku-5-5' });
+      expect((await judgeWith(undefined))?.model).toBe('default-judge-model');
+    });
+
     // The run spends against the LAKE, and a scheduled v2 run has no human behind it at all.
     it('attributes the spend to the lake owner, not to whoever pressed Run', async () => {
       expect((await judgeWith('gpt-4.1-mini'))?.endUserId).toBe('owner-1');
@@ -1284,6 +1421,12 @@ describe('runLakeResearch', () => {
         title: 'A report',
         text: undefined,
       });
+    });
+
+    it('reports a page whose fetch held only site chrome as unreadable, not as a failed fetch', async () => {
+      expect(
+        await fetchVia({ title: 'A page', textContent: 'Home About', mimeType: 'text/plain', chromeOnly: true })
+      ).toEqual({ unreadable: true });
     });
 
     it('fails soft on a dead link, costing the candidate rather than the run', async () => {
@@ -1401,6 +1544,113 @@ describe('runLakeResearch', () => {
         expect.stringMatching(/stopped by the live config/),
         expect.objectContaining({ reason: 'auto_admit_off' })
       );
+    });
+
+    describe('config author', () => {
+      const expectStoppedForAuthor = (result: string | undefined) => {
+        expect(result).toBe('left_pending');
+        expect(h.autoApprove).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledWith(
+          expect.stringMatching(/stopped by the live config/),
+          expect.objectContaining({ reason: 'author_cannot_manage' })
+        );
+      };
+
+      it('leaves the proposal pending when the author no longer manages the lake', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'former-curator' }));
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.findIdsWithAdminRights.mockResolvedValue([]);
+
+        expectStoppedForAuthor((await runWithPort()).result);
+      });
+
+      it('judges the last editor rather than the creator', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ lastUpdatedByUserId: 'former-curator' }));
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.findIdsWithAdminRights.mockResolvedValue([]);
+
+        expectStoppedForAuthor((await runWithPort()).result);
+      });
+
+      it('leaves the proposal pending when the author account is gone', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'deleted-user' }));
+        h.findUserById.mockImplementation(async (id: string) => (id === 'deleted-user' ? null : { id }));
+
+        expectStoppedForAuthor((await runWithPort()).result);
+      });
+
+      it('leaves the proposal pending when the author account is blocked', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.findUserById.mockImplementation(async (id: string) =>
+          id === 'curator-1' ? { id, organizationId: null, isBanned: true } : { id }
+        );
+        h.loadActiveLakeGrants.mockResolvedValue([
+          { principalType: 'user', principalId: 'curator-1', role: 'curator' },
+        ]);
+
+        expectStoppedForAuthor((await runWithPort()).result);
+      });
+
+      const runTwoAdmits = async () => {
+        h.claimForExecution.mockResolvedValue(claimedRun({ levers: levers({ autoAdmitTrusted: true }) }));
+        const results: (string | undefined)[] = [];
+        h.executeResearchRun.mockImplementation(async (_l: unknown, _r: string, ports: AutoPorts) => {
+          for (const id of ['prop-1', 'prop-2']) {
+            results.push(await ports.autoAdmit?.({ id, sourceUrl: 'https://example.com/a' }, rule));
+          }
+          return { totals: emptyResearchRunTotals(), spentMicroUsd: 0, stopReason: 'exhausted' };
+        });
+        await runLakeResearch('run-1', logger);
+        return results;
+      };
+
+      it('reuses the owner lookups when the owner is the author', async () => {
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.findUserById.mockClear();
+        h.findIdsWithAdminRights.mockClear();
+
+        expect(await runTwoAdmits()).toEqual(['admitted', 'admitted']);
+        expect(h.findIdsWithAdminRights).toHaveBeenCalledTimes(2);
+      });
+
+      it('resolves a non-owner author once per run while still checking live grants per admit', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.loadActiveLakeGrants
+          .mockResolvedValueOnce([{ principalType: 'user', principalId: 'curator-1', role: 'curator' }])
+          .mockResolvedValueOnce([]);
+        h.findUserById.mockClear();
+
+        expect(await runTwoAdmits()).toEqual(['admitted', 'left_pending']);
+        expect(h.findUserById.mock.calls.filter(([id]) => id === 'curator-1')).toHaveLength(1);
+      });
+
+      it('retries a non-owner author lookup that failed earlier in the run', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.loadActiveLakeGrants.mockResolvedValue([
+          { principalType: 'user', principalId: 'curator-1', role: 'curator' },
+        ]);
+        let failed = false;
+        h.findUserById.mockImplementation(async (id: string) => {
+          if (id === 'curator-1' && !failed) {
+            failed = true;
+            throw new Error('mongo blip');
+          }
+          return { id, organizationId: null };
+        });
+
+        expect(await runTwoAdmits()).toEqual(['left_pending', 'admitted']);
+      });
+
+      it('admits while the author still holds a curator grant', async () => {
+        h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: 'curator-1' }));
+        h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+        h.loadActiveLakeGrants.mockResolvedValue([
+          { principalType: 'user', principalId: 'curator-1', role: 'curator' },
+        ]);
+
+        expect((await runWithPort()).result).toBe('admitted');
+      });
     });
 
     it('leaves the proposal pending when the config was deleted mid-run', async () => {
@@ -1585,7 +1835,13 @@ describe('runLakeResearch', () => {
 
       await runLakeResearch('run-1', logger);
 
-      expect(h.executeResearchRun).toHaveBeenCalledWith(expect.anything(), 'run-1', expect.anything(), cursor);
+      expect(h.executeResearchRun).toHaveBeenCalledWith(
+        expect.anything(),
+        'run-1',
+        expect.anything(),
+        cursor,
+        'config-1'
+      );
     });
 
     describe('an unreadable feed settles failed with a reason and is not rethrown', () => {
@@ -1858,5 +2114,126 @@ describe('runLakeResearch', () => {
         expect(h.recordFeedCursor).not.toHaveBeenCalled();
       });
     });
+  });
+
+  describe('a platform lake', () => {
+    const PLATFORM_LAKE = { id: 'lake-1', createdByUserId: 'creator-1', ownerKind: 'platform' };
+
+    beforeEach(() => {
+      h.findLakeById.mockResolvedValue(PLATFORM_LAKE);
+      h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null }));
+    });
+
+    it('never reads the creator, the billed org or the spend freeze', async () => {
+      await runLakeResearch('run-1', logger);
+
+      expect(h.findUserById).not.toHaveBeenCalledWith('creator-1');
+      expect(h.findOrgById).not.toHaveBeenCalled();
+      expect(h.findActiveFreeze).not.toHaveBeenCalled();
+      expect(h.settleRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ status: 'completed' }));
+    });
+
+    it('resolves provider keys with no user, so only platform keys apply', async () => {
+      await runLakeResearch('run-1', logger);
+
+      expect(h.getEffectiveLLMApiKeys).toHaveBeenCalledWith(null, expect.anything(), expect.anything());
+    });
+
+    it('sends the principal, not the creator, to the provider as the end user', async () => {
+      h.executeResearchRun.mockImplementationOnce(
+        async (_l: unknown, _r: string, ports: { judge: (c: unknown) => Promise<unknown> }) => {
+          await ports.judge({ title: 'T', url: 'https://example.com', snippet: 'S' });
+          return { totals: emptyResearchRunTotals(), spentMicroUsd: 0, stopReason: 'exhausted' };
+        }
+      );
+      h.judge.mockResolvedValue({ outcome: 'judged', relevance: 0.9, inputTokens: 1, outputTokens: 1 });
+
+      await runLakeResearch('run-1', logger);
+
+      expect(h.judge).toHaveBeenCalledWith(expect.objectContaining({ endUserId: PLATFORM_LAKES_SYSTEM_USER_ID }));
+    });
+
+    it('records the spend record-only under the principal, debiting nobody', async () => {
+      await runLakeResearch('run-1', logger);
+
+      expect(h.recordOperationalUsage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          requestId: 'run-1',
+          user: { id: PLATFORM_LAKES_SYSTEM_USER_ID },
+          organization: null,
+          dataLakeId: 'lake-1',
+          source: 'system',
+          bypassCreditBilling: true,
+        }),
+        expect.objectContaining({ db: expect.not.objectContaining({ creditTransactions: expect.anything() }) })
+      );
+      expect(h.recordOperationalUsage.mock.calls[0][0].forceCreditBilling).toBeUndefined();
+      expect(h.findUserById).not.toHaveBeenCalledWith('creator-1');
+    });
+
+    it('re-checks the budget for this run excluding its own row, before any search', async () => {
+      await runLakeResearch('run-1', logger);
+
+      expect(h.assertPlatformBudget).toHaveBeenCalledWith(PLATFORM_LAKE, 50_000, expect.anything(), 'run-1');
+      expect(h.assertPlatformBudget.mock.invocationCallOrder[0]).toBeLessThan(
+        h.resolveWebSearchProviders.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('fails a run the budget no longer covers, spending and recording nothing', async () => {
+      const { platformBudgetExhaustedError } = await vi
+        .importActual<typeof import('@bike4mind/services')>('@bike4mind/services')
+        .then(m => m.dataLakeResearchService);
+      h.assertPlatformBudget.mockRejectedValue(platformBudgetExhaustedError('budget used up'));
+
+      const outcome = await runLakeResearch('run-1', logger);
+
+      expect(outcome).toEqual({ claimed: true });
+      expect(h.settleRun).toHaveBeenCalledWith(
+        'run-1',
+        expect.objectContaining({ status: 'failed', spentMicroUsd: 0, error: 'budget used up' })
+      );
+      expect(h.executeResearchRun).not.toHaveBeenCalled();
+      expect(h.recordOperationalUsage).not.toHaveBeenCalled();
+    });
+
+    it('settles failed and rethrows when the budget read itself fails', async () => {
+      h.assertPlatformBudget.mockRejectedValue(new Error('mongo down'));
+
+      await expect(runLakeResearch('run-1', logger)).rejects.toThrow('mongo down');
+      expect(h.settleRun).toHaveBeenCalledWith('run-1', expect.objectContaining({ status: 'failed' }));
+    });
+
+    it('auto-admits on the principal, the lake effective owner', async () => {
+      h.resolveEffectiveOwnerIds.mockReturnValue([PLATFORM_LAKES_SYSTEM_USER_ID]);
+      h.findConfig.mockResolvedValue(liveConfig({ createdByUserId: PLATFORM_LAKES_SYSTEM_USER_ID }));
+      h.findUserById.mockImplementation(async (id: string) => ({ id, organizationId: null, isAdmin: true }));
+      h.claimForExecution.mockResolvedValue(claimedRun({ levers: levers({ autoAdmitTrusted: true }) }));
+      let result: string | undefined;
+      h.executeResearchRun.mockImplementation(
+        async (_l: unknown, _r: string, ports: { autoAdmit?: (p: unknown, r: unknown) => Promise<string> }) => {
+          result = await ports.autoAdmit?.(
+            { id: 'prop-1', sourceUrl: 'https://example.com/a' },
+            { isTrusted: (u: string) => new URL(u).hostname }
+          );
+          return { totals: emptyResearchRunTotals(), spentMicroUsd: 0, stopReason: 'exhausted' };
+        }
+      );
+
+      await runLakeResearch('run-1', logger);
+
+      expect(result).toBe('admitted');
+      expect(h.autoApprove.mock.calls[0][1]).toMatchObject({
+        owner: { userId: PLATFORM_LAKES_SYSTEM_USER_ID },
+      });
+    });
+  });
+
+  it('still reads the creator and debits through the credit path on an ordinary lake', async () => {
+    await runLakeResearch('run-1', logger);
+
+    expect(h.assertPlatformBudget).not.toHaveBeenCalled();
+    expect(h.getEffectiveLLMApiKeys).toHaveBeenCalledWith('owner-1', expect.anything(), expect.anything());
+    expect(h.findUserById).toHaveBeenCalledWith('owner-1');
   });
 });

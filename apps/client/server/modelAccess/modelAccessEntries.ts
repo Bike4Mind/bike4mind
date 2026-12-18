@@ -8,6 +8,8 @@ import {
 import { BASE_ENTITLEMENT_KEY } from '@bike4mind/server-utils/lib/entitlements/registry';
 
 export const ACCESS_SETTING_NAME = 'llmModelConfigurations';
+// The row lives outside the SettingKey registry (its value is an object), so IAdminSettings cannot type this filter.
+export const ACCESS_SETTING_FILTER: Record<string, unknown> = { settingName: ACCESS_SETTING_NAME };
 
 export type AccessFields = {
   enabled: boolean;

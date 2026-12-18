@@ -22,6 +22,7 @@ const AgentQuickActions: FC<AgentQuickActionsProps> = ({ agentId, onDelete, isVo
     agentId,
     onDeleteSuccess: onDelete,
   });
+  const nameSuffix = agentName ? ` ${agentName}` : '';
 
   return (
     <>
@@ -32,6 +33,7 @@ const AgentQuickActions: FC<AgentQuickActionsProps> = ({ agentId, onDelete, isVo
       >
         <IconButton
           data-testid="agent-quick-action-edit"
+          aria-label={isVoiceAgent ? `Customize agent${nameSuffix}` : `Edit agent${nameSuffix}`}
           variant="plain"
           color="neutral"
           size="sm"
@@ -55,6 +57,7 @@ const AgentQuickActions: FC<AgentQuickActionsProps> = ({ agentId, onDelete, isVo
         {!isVoiceAgent && (
           <IconButton
             data-testid="agent-quick-action-delete"
+            aria-label={`Delete agent${nameSuffix}`}
             variant="plain"
             color="danger"
             size="sm"

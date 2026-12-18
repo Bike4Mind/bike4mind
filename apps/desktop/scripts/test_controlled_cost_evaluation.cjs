@@ -30,3 +30,26 @@ test('forwards final phase only after paid opt-in and preserves explicit recover
   assert.ok(forwarded.includes('--controlled-cost-evaluation-recover-run=known'));
   assert.equal(main(['--final']), 2);
 });
+
+test('runs the orchestration dry run only with a single known suite flag', () => {
+  let call;
+  const spy = (...args) => {
+    call = args;
+    return { status: 0 };
+  };
+  assert.equal(main(['--dry-run', '--suite=orchestration'], spy), 0);
+  assert.ok(call[1].includes('src/main/chat/ChatService.orchestrationEvaluation.test.ts'));
+  assert.equal(call[2].env.B4M_CONTROLLED_COST_DRY_RUN, undefined);
+  assert.equal(main([], spy), 0);
+  assert.ok(call[1].includes('src/main/chat/ChatService.usage.test.ts'));
+  assert.equal(main(['--dry-run'], spy), 0);
+  assert.ok(call[1].includes('src/main/chat/ChatService.usage.test.ts'));
+  for (const args of [
+    ['--dry-run', '--suite=unknown'],
+    ['--dry-run', '--suite=orchestration', '--suite=orchestration'],
+    ['--suite=orchestration'],
+    ['--dry-run', '--dry-run'],
+  ]) {
+    assert.equal(main(args, spy), 2);
+  }
+});

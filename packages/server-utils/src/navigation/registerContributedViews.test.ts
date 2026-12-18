@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { registerContributedViews, resetContributedViews } from '@bike4mind/common';
+import {
+  buildWorkspaceSurfaces,
+  registerContributedViews,
+  resetContributedViews,
+  type ContributedWorkspaceSurface,
+} from '@bike4mind/common';
 import { premiumNavigableViews } from '../premium-generated/premiumNavigableViews.generated';
+import { premiumWorkspaceSurfaces } from '../premium-generated/premiumWorkspaceSurfaces.generated';
 
 const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock('@bike4mind/observability', async importOriginal => ({
@@ -23,9 +29,12 @@ const view = (name: string, overrides: Record<string, unknown> = {}) => ({
 
 // Loads the registration module against a stand-in for the generated contribution list, in a
 // fresh module graph so its registry starts empty.
-async function loadRegistrationWith(views: unknown[]) {
+async function loadRegistrationWith(views: unknown[], contributedSurfaces: ContributedWorkspaceSurface[] = []) {
   vi.resetModules();
   vi.doMock('../premium-generated/premiumNavigableViews.generated', () => ({ premiumNavigableViews: views }));
+  vi.doMock('../premium-generated/premiumWorkspaceSurfaces.generated', () => ({
+    premiumWorkspaceSurfaces: buildWorkspaceSurfaces(contributedSurfaces),
+  }));
   await import('./registerContributedViews');
   return import('@bike4mind/common');
 }
@@ -35,8 +44,10 @@ describe('contributed navigation views', () => {
     resetContributedViews();
   });
 
+  // Only meaningful with an overlay hydrated before codegen; CI's open-core checkout generates an
+  // empty list. The workspace shape is pinned in common's viewRegistry.test.ts instead.
   it('no contributed view fails registration', () => {
-    const result = registerContributedViews(premiumNavigableViews);
+    const result = registerContributedViews(premiumNavigableViews, premiumWorkspaceSurfaces);
     expect(result.rejected).toEqual([]);
     expect(result.registered.length + result.duplicates.length).toBe(premiumNavigableViews.length);
   });
@@ -49,6 +60,30 @@ describe('registerContributedViews module', () => {
 
   afterEach(() => {
     vi.doUnmock('../premium-generated/premiumNavigableViews.generated');
+    vi.doUnmock('../premium-generated/premiumWorkspaceSurfaces.generated');
+  });
+
+  it('registers a workspace view against the generated workspace table', async () => {
+    const workspace: ContributedWorkspaceSurface = {
+      id: 'lab',
+      label: 'Lab',
+      iconKey: 'lab',
+      requiredEntitlement: null,
+      movable: false,
+      routePrefix: '/lab',
+      sessionHref: '/lab/{sessionId}',
+      hideable: true,
+    };
+    const labView = view('unused', {
+      id: 'lab.bench',
+      section: 'lab',
+      surface: 'lab',
+      target: '/lab/bench',
+      requiresAdmin: undefined,
+    });
+    const common = await loadRegistrationWith([labView], [workspace]);
+    expect(common.getViewById('lab.bench')?.target).toBe('/lab/bench');
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('registers the generated contributions when it loads, without warning', async () => {

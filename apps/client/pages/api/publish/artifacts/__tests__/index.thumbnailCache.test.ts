@@ -18,15 +18,21 @@ vi.mock('@server/middlewares/baseApi', () => ({
       {
         use: () => chain,
         get: (...fns: ((req: unknown, res: unknown) => unknown)[]) => ((h.GET = fns[fns.length - 1]), chain),
+        delete: (...fns: ((req: unknown, res: unknown) => unknown)[]) => ((h.DELETE = fns[fns.length - 1]), chain),
       }
     );
     return chain;
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: { aggregate: (...a: unknown[]) => aggregate(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   Project: { find: () => ({ select: () => ({ lean: () => Promise.resolve([]) }) }) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: { find: () => ({ select: () => ({ lean: () => Promise.resolve([]) }) }) },
 }));
 
 vi.mock('@server/services/publish', () => ({

@@ -18,6 +18,12 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: mocks.userFindById },
   adminRoleRepository: { findByIds: mocks.findRoles },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: { findById: mocks.userFindById },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: mocks.findRoles },
+}));
 
 vi.mock('@bike4mind/database/auth', () => ({
   Session: { findOne: mocks.sessionFindOne },

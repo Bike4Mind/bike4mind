@@ -14,4 +14,8 @@ redirectHomedir(home);
 // Throws before any test runs when the redirect did not take.
 sandboxedHome();
 
+// No test reaches this machine's session bus: on a Linux desktop the host's default key store
+// would otherwise create items in the user's real keyring. Tests that need a bus pass their own.
+process.env.DBUS_SESSION_BUS_ADDRESS = 'disabled:';
+
 afterAll(() => removeRoot(root));

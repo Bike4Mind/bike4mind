@@ -43,6 +43,12 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
   aiImageService: () => ({ generate: m.generate }),
 }));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: async () => ({}),
+  getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/services', () => ({
   creditService: {
     holdCredits: m.hold,

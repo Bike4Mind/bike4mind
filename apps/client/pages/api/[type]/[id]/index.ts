@@ -1,7 +1,7 @@
 // GET /api/:type/:id - Retrieves a single invitation by its redemption key
 
-import { inviteRepository } from '@bike4mind/database';
-import { sharingService } from '@bike4mind/services';
+import { inviteRepository } from '@bike4mind/database/models/social/InviteModel';
+import * as sharingService from '@bike4mind/services/sharingService';
 import { canViewInvite, getInviteDetails, filterInviteRecipientsToSelf } from '@server/managers/inviteManager';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';

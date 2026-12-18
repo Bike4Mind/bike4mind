@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IAuthSessionDocument, IAuthSessionRepository, IAuthSessionStepUpEmailChallenge } from '@bike4mind/common';
 import mongoose, { Schema, model, Model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
@@ -122,7 +123,7 @@ class AuthSessionRepository extends BaseRepository<IAuthSessionDocument> impleme
           expiresAt: params.newExpiresAt,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).exec();
   }
 
@@ -163,7 +164,7 @@ class AuthSessionRepository extends BaseRepository<IAuthSessionDocument> impleme
         // Never reset here: only rotateHash (possession of the current secret) clears this.
         $inc: { recoveries: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).exec();
   }
 
@@ -186,7 +187,7 @@ class AuthSessionRepository extends BaseRepository<IAuthSessionDocument> impleme
         replayUses: { $not: { $gte: maxUses } },
       },
       { $inc: { replayUses: 1 }, $set: { lastUsedAt: now } },
-      { new: true }
+      { returnDocument: 'after' }
     ).exec();
   }
 
@@ -194,7 +195,7 @@ class AuthSessionRepository extends BaseRepository<IAuthSessionDocument> impleme
     return AuthSessionModel.findOneAndUpdate(
       { sid, userId, revokedAt: null, expiresAt: { $gt: at } },
       { $set: { stepUpAt: at, stepUpPasswordFailures: 0 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).exec();
   }
 
@@ -203,7 +204,7 @@ class AuthSessionRepository extends BaseRepository<IAuthSessionDocument> impleme
     const session = await AuthSessionModel.findOneAndUpdate(
       { sid, userId, revokedAt: null, expiresAt: { $gt: now } },
       { $inc: { stepUpPasswordFailures: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).exec();
     return session ? (session.stepUpPasswordFailures ?? 0) : null;
   }
@@ -238,7 +239,7 @@ class AuthSessionRepository extends BaseRepository<IAuthSessionDocument> impleme
     const session = await AuthSessionModel.findOneAndUpdate(
       { sid, revokedAt: null, 'stepUpEmailChallenge.tokenHash': tokenHash },
       { $inc: { 'stepUpEmailChallenge.attempts': 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     )
       .select('+stepUpEmailChallenge')
       .exec();
@@ -266,7 +267,7 @@ class AuthSessionRepository extends BaseRepository<IAuthSessionDocument> impleme
         'stepUpEmailChallenge.expiresAt': { $gt: at },
       },
       { $set: { stepUpAt: at, stepUpEmailChallenge: null } },
-      { new: true }
+      { returnDocument: 'after' }
     ).exec();
   }
 
@@ -274,7 +275,7 @@ class AuthSessionRepository extends BaseRepository<IAuthSessionDocument> impleme
     const revoked = await AuthSessionModel.findOneAndUpdate(
       { sid, revokedAt: null },
       { $set: { revokedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     ).exec();
     // Pruned even when the row was already revoked, so a token registered in the gap is still cleared.
     // Here rather than in each route/service: every revoke path (logout, refresh-reuse, admin, impersonation

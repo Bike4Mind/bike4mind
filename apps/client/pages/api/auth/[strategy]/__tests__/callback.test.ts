@@ -48,7 +48,7 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 // the mock lets each test drive the (err, user, info) triple passport would normally supply.
 const mockAuthenticate = vi.fn();
 const registeredStrategies = vi.hoisted(() => ({ names: new Set<string>() }));
-vi.mock('passport', () => ({
+vi.mock('@server/auth/passportProviders', () => ({
   default: {
     authenticate: (...args: unknown[]) => mockAuthenticate(...args),
     // passport's own registry lookup, read by isPassportStrategyRegistered.
@@ -111,6 +111,11 @@ vi.mock('@server/utils/auth/oauthSourceTag', () => ({
   stampOAuthSourceTag: (...a: unknown[]) => mockStampSourceTag(...a),
 }));
 
+const mockConsumeLanding = vi.fn().mockResolvedValue(null);
+vi.mock('@server/auth/firstLandingPath', () => ({
+  consumeFirstLandingPath: (...a: unknown[]) => mockConsumeLanding(...a),
+}));
+
 // Import after mocks are registered.
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { verifyStateToken, type VerifyResult, type BaseStatePayload } from '@bike4mind/server-utils/auth/jwtStateStore';
@@ -162,6 +167,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   registeredStrategies.names = new Set(['google', 'github']);
   mockResolveSecondFactor.mockResolvedValue({ kind: 'satisfied', trustedDevice: null });
+  mockConsumeLanding.mockResolvedValue(null);
 });
 
 describe('[strategy]/callback - unavailable provider and empty callback', () => {
@@ -770,6 +776,45 @@ describe('[strategy]/callback - second factor gate', () => {
       trustedDevice,
     });
     expect(res._getRedirectUrl()).toMatch(/^\/auth\/success#token=/);
+  });
+});
+
+describe('[strategy]/callback - one-time first landing', () => {
+  const stateWithRedirect = (redirectTo: string) =>
+    vi.mocked(verifyStateToken).mockReturnValueOnce({
+      valid: true,
+      payload: { handle: 'h', createdAt: 0, aud: 'github-oauth-state', iss: 'test', redirectTo },
+    });
+
+  it('lands on the stamped path when the state names no redirectTo', async () => {
+    mockConsumeLanding.mockResolvedValue('/some/route');
+
+    const res = await runCallback(null, { id: 'u-ok', isBanned: false }, undefined);
+
+    expect(mockConsumeLanding).toHaveBeenCalledWith('u-ok');
+    expect(res._getRedirectUrl()).toMatch(
+      new RegExp(`^/auth/success\\?redirectTo=${encodeURIComponent('/some/route')}#token=`)
+    );
+  });
+
+  it('keeps the redirectTo from the state ahead of the landing', async () => {
+    mockConsumeLanding.mockResolvedValue('/some/route');
+    stateWithRedirect('/projects/p1');
+
+    const res = await runCallback(null, { id: 'u-ok', isBanned: false }, undefined);
+
+    const location = res._getRedirectUrl();
+    expect(location).toContain(`redirectTo=${encodeURIComponent('/projects/p1')}`);
+    expect(location).not.toContain(encodeURIComponent('/some/route'));
+  });
+
+  it('leaves the landing stamped when the user is handed to the MFA challenge', async () => {
+    mockResolveSecondFactor.mockResolvedValue({ kind: 'challenge', mfaToken: 'pending-tok', passkeyAvailable: false });
+
+    const res = await runCallback(null, { id: 'u-mfa', isBanned: false }, undefined);
+
+    expect(mockConsumeLanding).not.toHaveBeenCalled();
+    expect(res._getRedirectUrl()).not.toContain('redirectTo=');
   });
 });
 

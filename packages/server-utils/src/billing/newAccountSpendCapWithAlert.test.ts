@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ alertFraudBlock: vi.fn(async () => undefined), personalSpendSince: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({
   newAccountSpendCapAdapters: { adminSettings: { name: 'settings' }, personalSpendSince: mocks.personalSpendSince },
+}));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
 }));
 vi.mock('./fraudBlockAlert', () => ({ alertFraudBlock: mocks.alertFraudBlock }));
 

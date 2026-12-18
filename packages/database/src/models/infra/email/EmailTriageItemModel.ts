@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import { BRIEF_LIMITS, type BriefDraftReply } from '@bike4mind/common';
 import { withTransaction } from '@bike4mind/db-core';

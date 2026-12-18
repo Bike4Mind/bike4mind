@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import { IOrgWebhookConfigDocument, IOrgWebhookConfigRepository, IMongoDocument } from '@bike4mind/common';
 import mongoose, { Schema, Model, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
@@ -73,7 +74,11 @@ class OrgWebhookConfigRepository
    * @returns Updated document
    */
   async updateLastDelivery(id: string): Promise<(IOrgWebhookConfigDocument & IMongoDocument) | null> {
-    return this.model.findByIdAndUpdate(id, { $set: { lastDeliveryAt: new Date().toISOString() } }, { new: true });
+    return this.model.findByIdAndUpdate(
+      id,
+      { $set: { lastDeliveryAt: new Date().toISOString() } },
+      { returnDocument: 'after' }
+    );
   }
 }
 

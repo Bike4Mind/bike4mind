@@ -10,7 +10,7 @@ const { configuration, configurationError, findRotation } = vi.hoisted(() => ({
   findRotation: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', () => ({
   secretRotationRepository: { findByKeyNameWithSecret: findRotation },
 }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({

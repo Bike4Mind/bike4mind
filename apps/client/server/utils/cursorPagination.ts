@@ -77,3 +77,26 @@ export function paginateById<T extends { id: string }>(
   const hasMore = remaining.length > limit;
   return { items: page, nextCursor: hasMore ? encodeCursor(scope, page[page.length - 1].id) : null };
 }
+
+/** Position in a list ordered by (name, ObjectId), where names can tie. */
+export type NameIdKeyset = { name: string; id: string };
+
+const NameIdTupleSchema = z.tuple([z.string(), z.string().regex(OBJECT_ID)]);
+
+export function encodeNameIdCursor(scope: string, { name, id }: NameIdKeyset): string {
+  return encodeCursor(scope, JSON.stringify([name, id]));
+}
+
+/** Throws a 422 unless the cursor carries a name and a 24-hex ObjectId. */
+export function decodeNameIdCursor(cursor: string, scope: string): NameIdKeyset {
+  const after = decodeCursor(cursor, scope);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(after);
+  } catch {
+    throw new UnprocessableEntityError('Invalid cursor');
+  }
+  const tuple = NameIdTupleSchema.safeParse(parsed);
+  if (!tuple.success) throw new UnprocessableEntityError('Invalid cursor');
+  return { name: tuple.data[0], id: tuple.data[1] };
+}

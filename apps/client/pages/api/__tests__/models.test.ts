@@ -32,6 +32,26 @@ vi.mock('@bike4mind/database', () => ({
     createOrUpdate: (...a: unknown[]) => mockCacheCreateOrUpdate(...a),
   },
 }));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: (...a: unknown[]) => mockFindOrg(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: {
+    find: (...a: unknown[]) => mockCacheFind(...a),
+    createOrUpdate: (...a: unknown[]) => mockCacheCreateOrUpdate(...a),
+  },
+}));
+vi.mock('@bike4mind/auth/apiKeyService', () => ({
+  getEffectiveLLMApiKeys: (...a: unknown[]) => mockGetEffectiveLLMApiKeys(...a),
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsByNames: vi.fn(),
+  getSettingsMap: vi.fn(async () => ({})),
+  getSettingsValue: vi.fn(() => false),
+}));
 vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({
   resolveActiveOrg: (...a: unknown[]) => mockResolveActiveOrg(...a),
 }));

@@ -59,6 +59,19 @@ describe('chartData', () => {
     expect(d.rows.map(r => r['Core . staging'])).toEqual([null, null, 1]);
   });
 
+  it('keeps unknown (0) durations out of the daily median, and a day with only those is a gap', () => {
+    const d = durationData(
+      [
+        point({ runId: 'a', durationMs: 0, startedAt: iso(local(27, 9)) }),
+        point({ runId: 'b', durationMs: 0, startedAt: iso(local(28, 9)) }),
+        point({ runId: 'c', durationMs: 480_000, startedAt: iso(local(28, 10)) }),
+      ],
+      '30d'
+    );
+    expect(d.rows.map(r => r['Core . staging'])).toEqual([null, 8]);
+    expect(d.runs[local(28)]).toBe(2);
+  });
+
   it('keys metrics by model and label, and collects distinct thresholds', () => {
     const d = metricData(
       [

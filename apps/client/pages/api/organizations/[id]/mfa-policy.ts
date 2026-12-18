@@ -1,4 +1,4 @@
-import { hasOrgPermission, orgAclRowConfersMembership, toSafeOrganization } from '@bike4mind/common';
+import { hasOrgPermission, orgAclRowConfersMembership, orgViewerOf, toSafeOrganization } from '@bike4mind/common';
 import { Organization, organizationRepository } from '@bike4mind/database/infra';
 import { User } from '@bike4mind/database/auth';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -51,7 +51,11 @@ const handler = baseApi({ auth: 'jwtOnly' })
           required,
           graceEndsAt: required ? new Date(Date.now() + graceDays * 86_400_000) : null,
         };
-        const result = await Organization.findByIdAndUpdate(organization.id, { $set: { mfaPolicy } }, { new: true });
+        const result = await Organization.findByIdAndUpdate(
+          organization.id,
+          { $set: { mfaPolicy } },
+          { returnDocument: 'after' }
+        );
         if (!result) throw new NotFoundError('Organization not found');
         await recordOrganizationAuditEvent({
           organizationId: organization.id,
@@ -61,7 +65,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         });
         return result;
       });
-      return res.json(toSafeOrganization(updated, { userId: req.user!.id, isAdmin: req.user!.isAdmin }));
+      return res.json(toSafeOrganization(updated, orgViewerOf(req.user!)));
     })
   );
 

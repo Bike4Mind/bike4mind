@@ -81,6 +81,7 @@ beforeEach(() => {
       getRunSpend: vi.fn().mockResolvedValue({ status: 'unattributed' }),
       onQueueChanged: vi.fn(() => () => undefined),
       onStreamEvent: vi.fn(() => () => undefined),
+      onAttachmentUploadProgress: vi.fn(() => () => undefined),
       answerTaskDecision,
     },
   };
@@ -218,10 +219,15 @@ describe('presenter', () => {
     credits: 1234,
     plan: { done: 1, total: 3, current: `${SECRET} current`, next: `${SECRET} next` },
     pr: { number: 4242, state: 'open', repo: `${SECRET}/repo` },
+    review: {
+      kind: 'unposted',
+      pr: { owner: SECRET, repo: 'repo', number: 4243, url: `https://github.com/${SECRET}/repo/pull/4243` },
+    },
     branch: `${SECRET}-branch`,
     background: { running: 1, label: `${SECRET} command` },
     oneClickDecision: true,
     redacted: true,
+    debug: { effort: 'high', approvalMode: 'ask', workingFolder: `/${SECRET}/folder`, messageCount: 1 },
   };
 
   const FULL_PARENT: { [K in keyof Required<ParentView>]: ParentView[K] } = {
@@ -358,9 +364,11 @@ describe('presenter', () => {
     updatedAt: 'keep',
     // Derived from activity and the last reply, both dropped; only a setup step's fixed label could remain.
     now: 'drop',
+    verifying: 'drop',
     decision: 'replace',
     plan: 'drop',
     pr: 'drop',
+    review: 'drop',
     usdCost: 'drop',
     credits: 'drop',
   } as const satisfies Record<keyof ViewAgent, FieldRedaction>;

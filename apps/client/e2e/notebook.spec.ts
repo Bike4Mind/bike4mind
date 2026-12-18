@@ -29,6 +29,7 @@ function buildCreditsSummary(
     return {
       model,
       avgCredits,
+      runCredits: modelRuns.map(r => r.credits),
       avgDuration: avgDuration ? `${avgDuration} secs.` : null,
       successRate: `${successful.length}/${RUNS_PER_MODEL}`,
     };

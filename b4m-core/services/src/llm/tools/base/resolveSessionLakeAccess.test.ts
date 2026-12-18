@@ -171,6 +171,41 @@ describe('sessionExcludesLibrary', () => {
     expect(await sessionExcludesLibrary(ctx(overrides as Partial<ToolContext>), owner)).toBe(expected);
   });
 
+  describe('follow filter', () => {
+    const WITH_PUBLIC: ResolvedLakeAccessSet = {
+      ...RESOLVED,
+      dataLakeTags: [...RESOLVED.dataLakeTags, 'datalake:pub'],
+      scopedTagPrefixes: [...RESOLVED.scopedTagPrefixes, 'pub:'],
+      lakes: [
+        ...RESOLVED.lakes,
+        { ...RESOLVED.lakes[0], id: 'pub', datalakeTag: 'datalake:pub', fileTagPrefix: 'pub:', publicOnlyReach: true },
+      ] as ResolvedLakeAccessSet['lakes'],
+    };
+
+    it('drops an unfollowed public lake when the session names no lake', async () => {
+      getDynamicDataLakeAccessMock.mockResolvedValue(WITH_PUBLIC);
+      const out = await resolveSessionLakeAccess(makeContext({ followedLakeIds: [] }));
+      expect(out.dataLakeTags).toEqual(['datalake:alpha']);
+      expect(out.scopedTagPrefixes).toEqual(['alpha:']);
+    });
+
+    it('keeps a followed public lake, and every lake when the context carries no follow set', async () => {
+      getDynamicDataLakeAccessMock.mockResolvedValue(WITH_PUBLIC);
+      const followed = await resolveSessionLakeAccess(makeContext({ followedLakeIds: ['pub'] }));
+      expect(followed.dataLakeTags).toEqual(['datalake:alpha', 'datalake:pub']);
+      const gateOff = await resolveSessionLakeAccess(makeContext());
+      expect(gateOff.lakes).toEqual(WITH_PUBLIC.lakes);
+    });
+
+    it('keeps an unfollowed public lake the session names', async () => {
+      getDynamicDataLakeAccessMock.mockResolvedValue(WITH_PUBLIC);
+      const out = await resolveSessionLakeAccess(
+        makeContext({ followedLakeIds: [], sessionRetrievalTags: ['datalake:pub'] })
+      );
+      expect(out.dataLakeTags).toEqual(['datalake:pub']);
+    });
+  });
+
   it('does not resolve lake access when the answer cannot depend on it', async () => {
     const loader = vi.fn(owner);
     await sessionExcludesLibrary(

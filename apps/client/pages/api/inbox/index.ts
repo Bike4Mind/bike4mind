@@ -1,7 +1,7 @@
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { IUserDocument } from '@bike4mind/common';
-import { inboxRepository } from '@bike4mind/database/social';
+import { inboxRepository } from '@bike4mind/database/models/social/InboxModel';
 
 // Returns the current user's inbox messages
 const handler = baseApi().get(

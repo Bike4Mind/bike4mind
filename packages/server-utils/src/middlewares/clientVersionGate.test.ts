@@ -3,9 +3,9 @@ import { settingsMap, UpgradeRequiredError, type SettingKey } from '@bike4mind/c
 
 const { getSettingsMapMock } = vi.hoisted(() => ({ getSettingsMapMock: vi.fn() }));
 
-vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 // getSettingsValue stands in for the real scoped read: the setting's own schema, default on a bad row.
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: getSettingsMapMock,
   getSettingsValue: (key: SettingKey, settings: Record<string, string>) => {
     const setting = settingsMap[key as keyof typeof settingsMap];

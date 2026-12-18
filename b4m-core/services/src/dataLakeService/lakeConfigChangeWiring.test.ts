@@ -111,7 +111,7 @@ describe('updateDataLake', () => {
   });
 
   // A concurrent writer's change must never be attributed to THIS caller. `BaseModel.update` is a
-  // `findOneAndUpdate` with `new: true`, so its result carries whatever else landed on the document
+  // `findOneAndUpdate` with `returnDocument: 'after'`, so its result carries whatever else landed on the document
   // between our read and our write. Diffing that result would put another principal's field change
   // in our audit row, under our rung - an audit naming the wrong person, which is worse than a
   // missing one. The diff is therefore taken over the keys THIS caller supplied.
@@ -476,6 +476,7 @@ describe('transferLakeOwnership', () => {
   const transferDb = (existing: IDataLakeDocument) => ({
     dataLakes: { update: echoUpdate(existing) },
     dataLakeAccessGrants: { upsertGrant: vi.fn().mockResolvedValue({}) },
+    grantOffers: { findPendingFor: vi.fn().mockResolvedValue(null), resolve: vi.fn() },
     users: { findById: vi.fn().mockResolvedValue({ id: 'newOwner' }) },
     organizations: {
       findById: vi.fn().mockResolvedValue({

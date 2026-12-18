@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';
 import {
@@ -73,7 +74,7 @@ class ImageGenerationTemplateRepository
     if (!mongoose.isValidObjectId(id)) return null;
     // Scope the update to (id, owner) so a forged id can't touch another user's template.
     const result = await this.templateModel
-      .findOneAndUpdate({ _id: id, userId, deletedAt: null }, { $set: patch }, { new: true })
+      .findOneAndUpdate({ _id: id, userId, deletedAt: null }, { $set: patch }, { returnDocument: 'after' })
       .lean<LeanDoc>();
     return result ? withId(result) : null;
   }
@@ -90,7 +91,7 @@ class ImageGenerationTemplateRepository
   async incrementUsage(id: string, userId: string): Promise<IImageGenerationTemplateDocument | null> {
     if (!mongoose.isValidObjectId(id)) return null;
     const result = await this.templateModel
-      .findOneAndUpdate({ _id: id, userId, deletedAt: null }, { $inc: { usageCount: 1 } }, { new: true })
+      .findOneAndUpdate({ _id: id, userId, deletedAt: null }, { $inc: { usageCount: 1 } }, { returnDocument: 'after' })
       .lean<LeanDoc>();
     return result ? withId(result) : null;
   }

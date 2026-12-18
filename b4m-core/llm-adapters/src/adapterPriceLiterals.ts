@@ -40,8 +40,9 @@ let cached: Promise<ReadonlyMap<string, IModelPriceTier>> | undefined;
 let cachedLadders: Promise<ReadonlyMap<string, Readonly<Record<string, IModelPriceTier>>>> | undefined;
 let cachedBuildPriced: Promise<ReadonlySet<string>> | undefined;
 let cachedIds: Promise<ReadonlySet<string>> | undefined;
+let cachedScheduled: Promise<ReadonlySet<string>> | undefined;
 
-/** Every static table read once; the four accessors below are views of it. */
+/** Every static table read once; the accessors below are views of it. */
 function staticModelInfo(): Promise<ModelInfo[]> {
   cachedTables ??= Promise.all(staticPriceBackends().map(backend => backend.getModelInfo())).then(tables =>
     tables.flat()
@@ -74,6 +75,14 @@ export async function adapterBuildPricedModelIds(): Promise<ReadonlySet<string>>
       )
   );
   return cachedBuildPriced;
+}
+
+/** Models whose adapter literal carries an off-peak schedule, so the price it ships is the peak rate. */
+export async function adapterScheduledModelIds(): Promise<ReadonlySet<string>> {
+  cachedScheduled ??= staticModelInfo().then(
+    models => new Set(models.filter(model => model.offPeak).map(model => String(model.id)))
+  );
+  return cachedScheduled;
 }
 
 /**

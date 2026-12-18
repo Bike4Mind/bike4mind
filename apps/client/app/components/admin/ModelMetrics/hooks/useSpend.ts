@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
+import { AdminTab } from '../../adminSidebarConfig';
+import { canOpenAdminTab } from '../../adminTabPermissions';
 import type { SpendData, SpendServerPayload } from '@bike4mind/common';
 import { spendPeriodLabels } from '../utils/spendPeriodLabels';
 
@@ -30,7 +32,8 @@ export const fetchSpend = async (filters?: SpendFilters, recache = false): Promi
 };
 
 export const useSpend = (filters?: SpendFilters, options?: { enabled?: boolean }) => {
-  const isAdmin = useUser(s => s.isAdmin);
+  // The tab gate, so a delegate the Model metrics tab opens to also loads its data.
+  const canRead = useUser(s => canOpenAdminTab(s.currentUser, AdminTab.ModelMetrics));
   const queryClient = useQueryClient();
 
   const query = useQuery({
@@ -38,7 +41,7 @@ export const useSpend = (filters?: SpendFilters, options?: { enabled?: boolean }
     queryFn: () => fetchSpend(filters),
     staleTime: 1000 * 60 * 60, // 1 hour
     // Gate on the caller (e.g. only the active Spend tab) so the query stays lazy.
-    enabled: isAdmin && (options?.enabled ?? true),
+    enabled: canRead && (options?.enabled ?? true),
   });
 
   // Force a server-side recache (bypasses the 12h response cache) and refresh the

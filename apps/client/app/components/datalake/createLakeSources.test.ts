@@ -21,8 +21,8 @@ const orgMember: CreateLakeScope = { organizationId: 'org-1', isOrgOwnerOrManage
 const personal: CreateLakeScope = { isOrgOwnerOrManager: false };
 
 describe('CREATE_LAKE_SOURCES', () => {
-  it('offers upload, Drive and GitHub in that order', () => {
-    expect(CREATE_LAKE_SOURCES.map(source => source.kind)).toEqual(['upload', 'googleDrive', 'github']);
+  it('offers topic, upload, Drive and GitHub in that order', () => {
+    expect(CREATE_LAKE_SOURCES.map(source => source.kind)).toEqual(['topic', 'upload', 'googleDrive', 'github']);
   });
 });
 
@@ -34,6 +34,7 @@ describe('CREATE_LAKE_SOURCES', () => {
 describe('createLakeOrigin', () => {
   it('declares an upload lake curated and every connector lake connector-fed', () => {
     expect(createLakeOrigin('upload')).toBe('curated');
+    expect(createLakeOrigin('topic')).toBe('curated');
     expect(createLakeOrigin('googleDrive')).toBe('connector-fed');
     expect(createLakeOrigin('github')).toBe('connector-fed');
   });
@@ -44,6 +45,7 @@ describe('createSourceRequiresUpload', () => {
     expect(createSourceRequiresUpload('upload')).toBe(true);
     expect(createSourceRequiresUpload('googleDrive')).toBe(false);
     expect(createSourceRequiresUpload('github')).toBe(false);
+    expect(createSourceRequiresUpload('topic')).toBe(false);
   });
 });
 

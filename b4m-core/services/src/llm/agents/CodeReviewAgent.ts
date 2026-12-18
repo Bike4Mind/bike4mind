@@ -4,8 +4,8 @@ import { ChatModels } from '@bike4mind/common';
 export const CodeReviewAgent = (config?: ServerAgentConfig): ServerAgentDefinition => ({
   name: 'code_review',
   description: 'Code review specialist for analyzing code quality, bugs, and improvements',
-  model: config?.model ?? ChatModels.CLAUDE_4_6_SONNET_BEDROCK,
-  fallbackModels: [ChatModels.CLAUDE_4_6_SONNET, ChatModels.GPT4_1, ChatModels.GPT4_1_MINI],
+  model: config?.model ?? ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
+  fallbackModels: [ChatModels.CLAUDE_4_6_SONNET, ChatModels.GPT6_1_TERRA, ChatModels.GPT6_LUNA],
   defaultThoroughness: config?.defaultThoroughness ?? 'medium',
   maxIterations: { quick: 3, medium: 8, very_thorough: 15 },
   deniedTools: [

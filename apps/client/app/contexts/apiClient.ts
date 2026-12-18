@@ -5,6 +5,8 @@ import { getOrCreateIdempotencyKeyWithUUID } from '@client/lib/utils/idempotency
 import { generateRequestId } from '@bike4mind/common';
 import { observeDeployedRevision } from '../utils/deployRevision';
 import { useClientOutdatedStore } from '../stores/useClientOutdatedStore';
+import { version } from '../../package.json';
+import { installClientDiagnostics, recordFailedRequest } from '../utils/clientDiagnostics';
 
 /**
  * The axios instance and the request-side interceptors, split out as a LEAF module.
@@ -46,6 +48,8 @@ api.interceptors.request.use(config => {
 
   const requestId = config.headers['X-Request-ID'] || generateRequestId();
   config.headers['X-Request-ID'] = requestId;
+  config.headers['X-Client-Name'] = 'b4m-web';
+  config.headers['X-Client-Version'] = version;
 
   // Idempotency key for mutations (server middleware currently disabled).
   if (config.method && IDEMPOTENT_METHODS.includes(config.method.toLowerCase()) && config.url) {
@@ -98,6 +102,19 @@ const noteDeployedRevision = (headers: unknown): void => {
   }
 };
 
+installClientDiagnostics();
+
+/** Keeps the newest failed calls for bug reports. Skips cancels: an abort is the user moving on, not a fault. */
+const noteFailedRequest = (error: unknown): void => {
+  if (!axios.isAxiosError(error) || axios.isCancel(error) || error.code === 'ERR_CANCELED') return;
+  recordFailedRequest({
+    method: error.config?.method,
+    url: error.config?.url,
+    status: error.response?.status,
+    requestId: error.config?.headers?.['X-Request-ID'],
+  });
+};
+
 api.interceptors.response.use(
   response => {
     noteDeployedRevision(response.headers);
@@ -105,6 +122,7 @@ api.interceptors.response.use(
   },
   (error: unknown) => {
     noteDeployedRevision((error as { response?: { headers?: unknown } } | null)?.response?.headers);
+    noteFailedRequest(error);
     return Promise.reject(error);
   }
 );

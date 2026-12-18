@@ -9,6 +9,7 @@ import {
   Brain,
   BookMarked,
   BookOpen,
+  Boxes,
   Building2,
   ChartColumn,
   ChartLine,
@@ -51,6 +52,7 @@ import {
   Package,
   Plug,
   Radar,
+  RadioTower,
   Scale,
   ScanSearch,
   ScrollText,
@@ -157,6 +159,8 @@ export enum AdminTab {
   SpendExplorer = 82,
   SpendMonitor = 83,
   TextModerationReview = 84,
+  Spaces = 85,
+  StatusPage = 86,
 }
 
 /**
@@ -250,6 +254,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
     items: [
       { Icon: Users, tab: AdminTab.Users, label: 'Users', testid: 'admin-users-tab-btn' },
       { Icon: Building2, tab: AdminTab.Organizations, label: 'Organizations', testid: 'admin-organizations-tab-btn' },
+      { Icon: Boxes, tab: AdminTab.Spaces, label: 'Spaces', testid: 'admin-spaces-tab-btn' },
       {
         Icon: Inbox,
         tab: AdminTab.Waitlist,
@@ -277,6 +282,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
         tab: AdminTab.ShadowDetections,
         label: 'Detections',
         testid: 'admin-shadow-detections-btn',
+        badge: 'likelyAbuseDetections',
       },
       {
         Icon: Gavel,
@@ -394,6 +400,7 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
     label: 'Platform',
     items: [
       { Icon: Radar, tab: AdminTab.SreAgent, label: 'SRE agent', testid: 'admin-sre-agent-btn', badge: 'sreAgent' },
+      { Icon: RadioTower, tab: AdminTab.StatusPage, label: 'Status page', testid: 'admin-status-page-btn' },
       { Icon: Plug, tab: AdminTab.IntegrationHealth, label: 'Integrations', testid: 'admin-integration-health-btn' },
       {
         Icon: Database,

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Skeleton } from '@mui/joy';
 import { useNavigate } from '@tanstack/react-router';
-import { SETTING_TABS, settingsMap } from '@bike4mind/common';
+import { SETTING_TABS, missingAdminPermissionMessage, settingsMap } from '@bike4mind/common';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { Dash, ErrorState, StatStrip, StatTile, formatUtc, relativeTime } from './shared';
 import { AnomalyBanner } from './shared/AnomalyBanner';
@@ -13,17 +13,31 @@ import {
   type AdminSearch,
 } from './adminTabParams';
 import type { ModerationIncidentSummary } from '@client/app/hooks/data/moderationIncidents';
+import { AdminTab } from './adminSidebarConfig';
+import { DELEGATED_ADMIN_TAB_PERMISSIONS } from './adminTabPermissions';
+import { AdminTabAction } from './Models/AdminTabAction';
 
 type ReviewerListSetting = 'ImageModerationReviewerEmails' | 'ImageModerationEscalationEmails';
 
 const plural = (count: number, one: string, many: string) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+
+const settingsRequirement = DELEGATED_ADMIN_TAB_PERMISSIONS[AdminTab.AdminSettings];
+const wrapSettingsAction = (action: (disabled: boolean) => React.ReactElement) => (
+  <AdminTabAction
+    tab={AdminTab.AdminSettings}
+    message={settingsRequirement ? missingAdminPermissionMessage(settingsRequirement) : undefined}
+    testId="moderation-incidents-settings-blocked-action"
+  >
+    {action}
+  </AdminTabAction>
+);
 
 const settingPlace = (key: ReviewerListSetting) =>
   `${settingsMap[key].name} in Admin settings, ${settingsMap[key].category}`;
 
 /**
  * One banner per reviewer list that is empty while incidents wait for it. The action opens Admin
- * settings on the section holding that list, filtered to it.
+ * settings on the section holding that list, filtered to it; it is disabled for an admin who cannot open that tab.
  */
 export const ModerationReviewerBanners: React.FC<{ summary: ModerationIncidentSummary | undefined }> = ({
   summary,
@@ -54,6 +68,7 @@ export const ModerationReviewerBanners: React.FC<{ summary: ModerationIncidentSu
           detail={`No reviewer is emailed until ${settingPlace('ImageModerationReviewerEmails')} has an address.`}
           actionLabel="Add reviewer emails"
           onAction={() => openSetting('ImageModerationReviewerEmails')}
+          wrapAction={wrapSettingsAction}
           dismissKey={String(summary.needsReview)}
           testId="moderation-incidents-no-reviewers-banner"
           actionTestId="moderation-incidents-no-reviewers-action-btn"
@@ -66,6 +81,7 @@ export const ModerationReviewerBanners: React.FC<{ summary: ModerationIncidentSu
           detail={`No second reviewer is emailed until ${settingPlace('ImageModerationEscalationEmails')} has an address.`}
           actionLabel="Add escalation emails"
           onAction={() => openSetting('ImageModerationEscalationEmails')}
+          wrapAction={wrapSettingsAction}
           dismissKey={String(summary.escalated)}
           testId="moderation-incidents-no-escalation-reviewers-banner"
           actionTestId="moderation-incidents-no-escalation-reviewers-action-btn"

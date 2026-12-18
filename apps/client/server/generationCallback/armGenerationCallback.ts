@@ -1,4 +1,5 @@
-import { questRepository, userApiKeyRepository } from '@bike4mind/database';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import type { IQuestCallback } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import type { Request } from 'express';

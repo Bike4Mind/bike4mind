@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Box, IconButton, Typography } from '@mui/joy';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
-import { ANALYTICS_EVENTS } from '@bike4mind/server-utils/types/analytics/index';
-import { IModal } from '@bike4mind/common';
+import { IModal, ModalEvents } from '@bike4mind/common';
 
 interface ConfigurableBannerProps {
   bannerId: IModal['_id'];
@@ -52,7 +51,7 @@ const ConfigurableBanner: React.FC<ConfigurableBannerProps> = ({
       setIsVisible(false);
       setIsClosing(false);
 
-      logEvent.mutate({ type: ANALYTICS_EVENTS.VIEW_BANNER, metadata: { id: bannerId } });
+      logEvent.mutate({ type: ModalEvents.VIEW_BANNER, metadata: { id: bannerId } });
       onClose();
     }, 300);
   };

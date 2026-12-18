@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { createHash, randomUUID } from 'crypto';
 import mongoose, { Schema } from 'mongoose';
 import { BadRequestError, CompletionEvaluationStateSchema, CreditHolderType, HTTPError } from '@bike4mind/common';
@@ -91,6 +92,11 @@ function toCompletionRun(record: CompletionRunRecord): ICompletionRun {
   };
 }
 
+// CreateOptions types only a top-level `w`, which driver 7 ignores; mongoose still forwards `writeConcern`.
+const MAJORITY_CREATE: mongoose.CreateOptions & { writeConcern: { w: 'majority' } } = {
+  writeConcern: { w: 'majority' },
+};
+
 export class CompletionRunRepository {
   async create(input: CreateCompletionRunInput): Promise<ICompletionRun> {
     if (input.evaluation && !input.rootSessionId)
@@ -118,7 +124,7 @@ export class CompletionRunRepository {
             ...(input.budgetCredits !== undefined && { budgetCredits: input.budgetCredits, committedCredits: 0 }),
           },
         ],
-        { writeConcern: { w: 'majority' } }
+        MAJORITY_CREATE
       );
       return toCompletionRun(created[0].toObject());
     } catch (error) {
@@ -207,7 +213,7 @@ export class CompletionRunRepository {
       },
       [{ $set: { committedCredits: { $add: ['$committedCredits', { $min: [wantedCredits, remaining, shareCap] }] } } }],
       // update-validators-off: an aggregation pipeline update, which Mongoose cannot validate
-      { new: false }
+      { returnDocument: 'before', updatePipeline: true }
     ).lean<CompletionRunRecord>();
     if (before?.budgetCredits !== undefined) {
       const remainingCredits = before.budgetCredits - (before.committedCredits ?? 0);
@@ -250,7 +256,7 @@ export class CompletionRunRepository {
     const record = await CompletionRunModel.findOneAndUpdate(
       { _id: runId, budgetCredits: { $exists: true, $lt: budgetCredits } },
       { $set: { budgetCredits } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<CompletionRunRecord>();
     if (record) return { kind: 'raised', run: toCompletionRun(record) };
 

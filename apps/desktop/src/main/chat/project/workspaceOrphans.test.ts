@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -97,6 +98,33 @@ describe('listAppWorktrees', () => {
       reason: '1 commit not pushed or merged',
     });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'reads the last commit date without running a signature verifier the repository names',
+    async () => {
+      const directory = await repo();
+      const checkout = await addWorktree(directory, 'signed');
+      const tree = (await git(checkout.path, ['rev-parse', 'HEAD^{tree}'])).trim();
+      const signed = execFileSync('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], {
+        cwd: checkout.path,
+        encoding: 'utf8',
+        input:
+          `tree ${tree}\nauthor A <a@example.com> 1700000000 +0000\ncommitter A <a@example.com> 1700000000 +0000\n` +
+          'gpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\nsigned\n',
+      }).trim();
+      await git(checkout.path, ['update-ref', `refs/heads/${checkout.branch}`, signed]);
+      await mkdir(join(directory, '.b4m'), { recursive: true });
+      const marker = join(directory, '.b4m', 'verifier-ran');
+      const verifier = join(directory, '.b4m', 'verifier.sh');
+      await writeFile(verifier, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+      await git(directory, ['config', 'log.showSignature', 'true']);
+      await git(directory, ['config', 'gpg.program', verifier]);
+
+      const listed = await listAppWorktrees(directory, []);
+      await expect(stat(marker)).rejects.toThrow();
+      expect(Date.parse(byName(listed, 'signed')?.lastCommit ?? '')).toBe(1700000000000);
+    }
+  );
 
   it('holds every checkout while a workspace is being prepared', async () => {
     const directory = await repo();

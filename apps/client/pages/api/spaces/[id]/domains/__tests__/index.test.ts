@@ -26,11 +26,17 @@ vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   requireFeatureEnabled: (name: string) => ({ flag: name }),
 }));
 
-const mocks = vi.hoisted(() => ({ loadManagedSpace: vi.fn(), listBySpace: vi.fn(), addSpaceDomainClaim: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  loadManagedSpace: vi.fn(),
+  listBySpace: vi.fn(),
+  addSpaceDomainClaim: vi.fn(),
+  inheritedName: vi.fn(),
+}));
 vi.mock('@bike4mind/database', () => ({ orgDomainClaimRepository: { listBySpace: mocks.listBySpace } }));
 vi.mock('@server/spaces/spaceAccess', () => ({ loadManagedSpace: mocks.loadManagedSpace }));
 vi.mock('@server/organizations/orgDomainClaims', () => ({
   addSpaceDomainClaim: mocks.addSpaceDomainClaim,
+  inheritedDomainJoinOrganizationName: mocks.inheritedName,
   toOrgDomainClaimView: (claim: { id: string; domain: string }) => ({ id: claim.id, domain: claim.domain }),
 }));
 
@@ -51,6 +57,7 @@ describe('/api/spaces/[id]/domains', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.loadManagedSpace.mockResolvedValue({ id: SPACE_ID });
+    mocks.inheritedName.mockResolvedValue(null);
   });
 
   it('sits behind the EnableSpaces flag', () => {
@@ -61,8 +68,16 @@ describe('/api/spaces/[id]/domains', () => {
     mocks.listBySpace.mockResolvedValue([{ id: 'c1', domain: 'acme.com' }]);
     const res = await call('get');
     expect(mocks.listBySpace).toHaveBeenCalledWith(SPACE_ID);
-    expect(res._getJSONData()).toEqual({ claims: [{ id: 'c1', domain: 'acme.com' }] });
+    expect(res._getJSONData()).toEqual({ claims: [{ id: 'c1', domain: 'acme.com' }], inheritedFrom: null });
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
+  });
+
+  it('reports only the parent organization name when its domain join also reaches the Space', async () => {
+    mocks.listBySpace.mockResolvedValue([]);
+    mocks.inheritedName.mockResolvedValue('Acme Org');
+    const res = await call('get');
+    expect(mocks.inheritedName).toHaveBeenCalledWith({ id: SPACE_ID });
+    expect(res._getJSONData()).toEqual({ claims: [], inheritedFrom: { organizationName: 'Acme Org' } });
   });
 
   it('adds a claim and answers 201', async () => {
@@ -74,6 +89,11 @@ describe('/api/spaces/[id]/domains', () => {
 
   it('rejects a body without a domain before claiming', async () => {
     await expect(call('post', {})).rejects.toBeTruthy();
+    expect(mocks.addSpaceDomainClaim).not.toHaveBeenCalled();
+  });
+
+  it('answers a malformed domain with a plain message, not the schema dump', async () => {
+    await expect(call('post', { domain: 'a@b' })).rejects.toThrow('Enter a bare domain like example.com');
     expect(mocks.addSpaceDomainClaim).not.toHaveBeenCalled();
   });
 

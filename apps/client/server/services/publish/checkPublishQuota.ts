@@ -1,4 +1,4 @@
-import { PublishedArtifact } from '@bike4mind/database';
+import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { PUBLISH_QUOTAS, type PublishScopeTier } from '@bike4mind/common';
 
 /**

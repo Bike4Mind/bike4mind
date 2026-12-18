@@ -1,9 +1,4 @@
-import {
-  convertPipelineForDocumentDB,
-  mongoose,
-  revenueSnapshotRepository,
-  type IRevenueSnapshotDocument,
-} from '@bike4mind/database';
+import { mongoose, revenueSnapshotRepository, type IRevenueSnapshotDocument } from '@bike4mind/database';
 import {
   NO_PRICE_PLAN_KEY,
   REVENUE_AT_RISK_LIMIT,
@@ -52,9 +47,9 @@ async function atRiskSubscriptions(now: Date, catalog: PlanCatalog): Promise<Adm
       .limit(AT_RISK_SCAN_LIMIT)
       .maxTimeMS(READ_MAX_TIME_MS)
       .lean<SubscriptionDoc[]>(),
-    Subscription.aggregate<MrrGroup>(
-      convertPipelineForDocumentDB(mrrGroupStages(atRisk) as unknown as mongoose.PipelineStage[])
-    ).option({ maxTimeMS: READ_MAX_TIME_MS }),
+    Subscription.aggregate<MrrGroup>(mrrGroupStages(atRisk) as unknown as mongoose.PipelineStage[]).option({
+      maxTimeMS: READ_MAX_TIME_MS,
+    }),
   ]);
   const largest = [...docs].sort((left, right) => usdMrrOf(right) - usdMrrOf(left)).slice(0, REVENUE_AT_RISK_LIMIT);
   return {

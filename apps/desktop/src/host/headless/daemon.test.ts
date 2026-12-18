@@ -13,6 +13,7 @@ import {
   type HostNotification,
   type HostRequest,
 } from '@shared/hostProtocol';
+import type { SecretProtection } from '../auth/hostSecretCipher';
 import type { HeadlessHost } from './composeHeadlessHost';
 import { startDaemon, type RunningDaemon } from './daemon';
 import { DaemonAlreadyRunningError, daemonPaths, inspectDaemon, type LockRecord } from './daemonFiles';
@@ -28,7 +29,7 @@ const describePosix = process.platform === 'win32' ? describe.skip : describe;
  * A stand-in host: answers every request with the method it was asked, holds `slow` until
  * released, and lets a test push a notification to every connection.
  */
-function fakeHost() {
+function fakeHost(protection: SecretProtection = { kind: 'file-permissions' }) {
   const listeners = new Set<(notification: HostNotification) => void>();
   const slow: Array<() => void> = [];
   const dispose = vi.fn();
@@ -44,7 +45,8 @@ function fakeHost() {
       };
     },
   };
-  const host = { hostId: 'host-1', server, dispose } as unknown as HeadlessHost;
+  const auth = { secretProtection: () => protection };
+  const host = { hostId: 'host-1', server, auth, dispose } as unknown as HeadlessHost;
   return {
     host,
     dispose,
@@ -311,6 +313,30 @@ describePosix('startDaemon', () => {
     const later = await client(daemon.paths.socket);
     later.send('session/list');
     await vi.waitFor(() => expect(later.received).toEqual([hostResult(1, { method: 'session/list' })]));
+  });
+
+  it.each([
+    [{ kind: 'os-key', backend: 'secret-service' } as const, 'HOST: secret storage: os-key (secret-service)'],
+    [
+      { kind: 'unavailable', backend: 'secret-service', reason: 'locked', detail: 'collection locked' } as const,
+      'HOST: secret storage: unavailable (secret-service: locked)',
+    ],
+    [
+      { kind: 'file-permissions', osKeyStore: { backend: 'secret-service', state: 'absent' } } as const,
+      'HOST: secret storage: file-permissions (secret-service absent)',
+    ],
+  ])('logs the secret protection once at start-up (%o)', async (protection, line) => {
+    const log = logger();
+    const daemon = await startDaemon({
+      dataDirectory: await dataDirectory(),
+      version: '1.0.0',
+      logger: log,
+      compose: async () => fakeHost(protection).host,
+    });
+    daemons.push(daemon);
+
+    const storageLines = log.warn.mock.calls.filter(([message]) => String(message).startsWith('HOST: secret storage'));
+    expect(storageLines).toEqual([[line]]);
   });
 
   it('logs an error on the socket server and keeps serving', async () => {

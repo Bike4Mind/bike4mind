@@ -1,15 +1,12 @@
 // The chat IPC registrations, one describe per module, kept in one file because every test file pays its own import and setup.
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IpcMain } from 'electron';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { ComposerDraftStore } from './ComposerDraftStore';
 import { registerComposerDraftsIpc, SESSION_ID_MAX_LENGTH } from './composerDraftsIpc';
-import { registerGenerationIpc } from './generationIpc';
-import { SessionStore } from './SessionStore';
-import { registerHistoryIpc } from './historyIpc';
 import { LocalContextPreference } from './LocalContextPreference';
 import { registerLocalContextIpc } from './localContextIpc';
 import { inheritancePolicy } from '@shared/orchestration';
@@ -89,123 +86,6 @@ describe('composerDraftsIpc', () => {
   });
 });
 
-describe('generationIpc', () => {
-  const roots: string[] = [];
-  afterEach(async () => {
-    await Promise.all(roots.splice(0).map(directory => rm(directory, { recursive: true, force: true })));
-  });
-
-  async function setup() {
-    const directory = await mkdtemp(join(tmpdir(), 'b4m-generation-ipc-'));
-    roots.push(directory);
-    const store = new SessionStore(directory, 'test-model');
-    const handlers = new Map<string, (...args: unknown[]) => unknown>();
-    registerGenerationIpc(
-      {
-        handle: (channel: string, listener: (...args: never[]) => unknown) =>
-          void handlers.set(channel, listener as never),
-      },
-      { setSessionGeneration: (id, generation) => store.setGeneration(id, generation) }
-    );
-    const set = (...args: unknown[]) => handlers.get(IPC_CHANNELS.chatSetSessionGeneration)?.({ sender: {} }, ...args);
-    const session = await store.create();
-    await store.setGeneration(session.id, { temperature: 0.4, topK: 40 });
-    return { store, set, id: session.id };
-  }
-
-  describe('registerGenerationIpc', () => {
-    it('stores a valid set and clears on an empty one', async () => {
-      const { store, set, id } = await setup();
-      expect(await set(id, { topP: 0.9 })).toMatchObject({ id, generation: { topP: 0.9 } });
-      await set(id, {});
-      expect((await store.get(id))?.generation).toBeUndefined();
-    });
-
-    it.each([null, 'hot', { temperature: 50 }, { topK: 1e9 }, { temperature: 0.2, topP: '0.9' }, { temperatur: 0.5 }])(
-      'leaves the stored overrides alone for %j',
-      async generation => {
-        const { store, set, id } = await setup();
-        expect(await set(id, generation)).toBeNull();
-        expect((await store.get(id))?.generation).toEqual({ temperature: 0.4, topK: 40 });
-      }
-    );
-
-    it('answers null for a session id that is not a string', async () => {
-      const { set } = await setup();
-      expect(await set(42, { topP: 0.9 })).toBeNull();
-    });
-  });
-});
-
-describe('historyIpc', () => {
-  function setup(available = true) {
-    const service = {
-      setSessionHistory: vi.fn(async () => null),
-      searchHistory: vi.fn(() => []),
-    };
-    const history = { clear: vi.fn(() => ({ entries: 0 })), state: vi.fn(() => ({ entries: 7 })) };
-    const handlers = new Map<string, (...args: unknown[]) => unknown>();
-    registerHistoryIpc(
-      {
-        handle: (channel, listener) => {
-          handlers.set(channel, listener as (...args: unknown[]) => unknown);
-        },
-      },
-      service,
-      available ? history : undefined
-    );
-    const call = (channel: string, ...args: unknown[]) => {
-      const handler = handlers.get(channel);
-      if (!handler) throw new Error(`Handler not registered: ${channel}`);
-      return handler({}, ...args);
-    };
-    return { service, history, call };
-  }
-
-  describe('local history IPC', () => {
-    it('forwards opt-in and opt-out to the service with their exact session identity', async () => {
-      const { service, call } = setup();
-      await call(IPC_CHANNELS.chatSetSessionHistory, 'first', true);
-      expect(service.setSessionHistory).toHaveBeenLastCalledWith('first', true);
-      await call(IPC_CHANNELS.chatSetSessionHistory, 'second', false);
-      expect(service.setSessionHistory).toHaveBeenLastCalledWith('second', false);
-    });
-
-    it('rejects malformed input without changing the session or coercing objects into searches', () => {
-      const { service, call } = setup();
-      expect(() => call(IPC_CHANNELS.chatSetSessionHistory, 'first', 'false')).toThrow();
-      expect(() => call(IPC_CHANNELS.chatSetSessionHistory, '', true)).toThrow();
-      expect(() => call(IPC_CHANNELS.chatSearchHistory, {})).toThrow();
-      expect(service.setSessionHistory).not.toHaveBeenCalled();
-      expect(service.searchHistory).not.toHaveBeenCalled();
-    });
-
-    it('forwards queries and exposes the real scoped count and clear result', () => {
-      const { service, history, call } = setup();
-      expect(call(IPC_CHANNELS.chatSearchHistory, 'moon launch')).toEqual([]);
-      expect(service.searchHistory).toHaveBeenLastCalledWith('moon launch');
-      expect(call(IPC_CHANNELS.chatHistoryState)).toEqual({ entries: 7 });
-      expect(history.state).toHaveBeenCalledTimes(1);
-      expect(call(IPC_CHANNELS.chatClearHistory)).toEqual({ entries: 0 });
-      expect(history.clear).toHaveBeenCalledTimes(1);
-    });
-
-    it('reports unavailable storage instead of claiming a successful clear or an empty index', () => {
-      const { call } = setup(false);
-      expect(() => call(IPC_CHANNELS.chatClearHistory)).toThrow('Local history is unavailable');
-      expect(() => call(IPC_CHANNELS.chatHistoryState)).toThrow('Local history is unavailable');
-    });
-
-    it('propagates storage failures instead of reporting success', () => {
-      const { history, call } = setup();
-      history.clear.mockImplementation(() => {
-        throw new Error('disk failure');
-      });
-      expect(() => call(IPC_CHANNELS.chatClearHistory)).toThrow('disk failure');
-    });
-  });
-});
-
 describe('localContextIpc', () => {
   async function setup() {
     const file = join(await mkdtemp(join(tmpdir(), 'b4m-local-context-ipc-')), 'local-context.json');
@@ -258,13 +138,11 @@ describe('localContextIpc', () => {
 });
 
 describe('orchestrationIpc', () => {
-  it('validates policy and task actions at the renderer boundary and keeps model reports out of IPC', async () => {
+  it('validates the role policy at the renderer boundary', async () => {
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     const service = {
       getRolePolicy: vi.fn(async () => inheritancePolicy()),
       setRolePolicy: vi.fn(async () => inheritancePolicy()),
-      actOnTask: vi.fn(),
-      listTaskDecisions: vi.fn(async () => []),
     };
     registerOrchestrationIpc(
       {
@@ -280,17 +158,6 @@ describe('orchestrationIpc', () => {
     expect(service.setRolePolicy).toHaveBeenLastCalledWith(policy);
     expect(() => call(IPC_CHANNELS.chatSetRolePolicy, { ...policy, version: 2 })).toThrow();
     expect(service.setRolePolicy).toHaveBeenCalledTimes(1);
-    const id = 'f3708bc5-9424-4d0c-8a18-41f166cb43a1';
-    await call(IPC_CHANNELS.chatTaskAction, id, { kind: 'cancel', reason: 'Canceled' });
-    expect(service.actOnTask).toHaveBeenLastCalledWith(null, id, { kind: 'cancel', reason: 'Canceled' });
-    expect(() => call(IPC_CHANNELS.chatTaskAction, '../other', { kind: 'cancel', reason: 'Invalid' })).toThrow();
-    expect(() =>
-      call(IPC_CHANNELS.chatTaskAction, id, {
-        kind: 'report',
-        report: { status: 'blocked', reason: 'Forged', evidence: ['Model text'] },
-      })
-    ).toThrow(/worker/);
-    expect(service.actOnTask).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -363,8 +230,9 @@ describe('sessionExportIpc', () => {
     const deps = {
       sessions: { get: vi.fn(async (id: string) => (id === SESSION.id ? SESSION : null)) },
       pickSavePath: vi.fn(async (_sender: unknown, _options: unknown): Promise<string | null> => null),
-      writeFile: vi.fn(async (_path: string, _content: string) => {}),
+      writeFile: vi.fn(async (_path: string, _content: string | Buffer) => {}),
       downloadsDirectory: () => join(directory, 'Downloads'),
+      reveal: vi.fn((_path: string) => {}),
     };
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     registerSessionExportIpc(
@@ -374,9 +242,16 @@ describe('sessionExportIpc', () => {
       },
       deps
     );
-    const exportSession = (sessionId: unknown) =>
-      handlers.get(IPC_CHANNELS.chatExportSession)!({ sender: {} }, sessionId) as Promise<ChatSessionExportResult>;
-    return { directory, deps, exportSession };
+    const exportSession = (sessionId: unknown, format: unknown = 'md') =>
+      handlers.get(IPC_CHANNELS.chatExportSession)!(
+        { sender: {} },
+        sessionId,
+        format
+      ) as Promise<ChatSessionExportResult>;
+    const revealExport = (path: unknown) => handlers.get(IPC_CHANNELS.chatRevealExport)!({}, path) as void;
+    const sessionMarkdown = (sessionId: unknown) =>
+      handlers.get(IPC_CHANNELS.chatSessionMarkdown)!({}, sessionId) as Promise<string>;
+    return { directory, deps, exportSession, revealExport, sessionMarkdown };
   }
 
   describe('chat:export-session', () => {
@@ -385,52 +260,115 @@ describe('sessionExportIpc', () => {
       ctx = await setup();
     });
 
-    it('offers a sanitized .md name in Downloads with both formats', async () => {
-      await ctx.exportSession(SESSION.id);
-      expect(ctx.deps.pickSavePath).toHaveBeenCalledWith(expect.anything(), {
-        defaultPath: join(ctx.directory, 'Downloads', 'A-B notes.md'),
-        filters: [
-          { name: 'Markdown', extensions: ['md'] },
-          { name: 'JSON', extensions: ['json'] },
-        ],
-      });
-    });
+    it.each([
+      ['docx', 'Word document'],
+      ['html', 'Web page'],
+      ['md', 'Markdown'],
+      ['txt', 'Plain text'],
+      ['json', 'JSON'],
+    ] as const)(
+      'offers only the %s filter, a sanitized name in Downloads and a titled dialog',
+      async (format, name) => {
+        await ctx.exportSession(SESSION.id, format);
+        expect(ctx.deps.pickSavePath).toHaveBeenCalledWith(expect.anything(), {
+          title: 'Export "A/B notes"',
+          defaultPath: join(ctx.directory, 'Downloads', `A-B notes.${format}`),
+          filters: [{ name, extensions: [format] }],
+        });
+      }
+    );
 
     it('writes nothing and reports not saved when the dialog is cancelled', async () => {
       await expect(ctx.exportSession(SESSION.id)).resolves.toEqual({ saved: false });
       expect(ctx.deps.writeFile).not.toHaveBeenCalled();
     });
 
-    it('writes the stored record as JSON for a .json path', async () => {
-      const path = join(ctx.directory, 'out.JSON');
-      ctx.deps.pickSavePath.mockResolvedValueOnce(path);
-      ctx.deps.writeFile.mockImplementationOnce(async (to, content) => {
-        const { writeFile } = await import('node:fs/promises');
-        await writeFile(to, content, 'utf8');
-      });
-      await expect(ctx.exportSession(SESSION.id)).resolves.toEqual({ saved: true, path });
-      expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(SESSION);
+    it('writes the renderer view of the record as JSON', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/out.json');
+      await expect(ctx.exportSession(SESSION.id, 'json')).resolves.toEqual({ saved: true, path: '/x/out.json' });
+      const [, content] = ctx.deps.writeFile.mock.calls[0];
+      expect(JSON.parse(content as string)).toEqual(SESSION);
     });
 
-    it('writes Markdown for a .md path and for any other extension', async () => {
-      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/notes.md').mockResolvedValueOnce('/x/notes.txt');
-      await ctx.exportSession(SESSION.id);
-      await ctx.exportSession(SESSION.id);
-      for (const [, content] of ctx.deps.writeFile.mock.calls) {
-        expect(content.startsWith('# A/B notes\n')).toBe(true);
-        expect(content).toContain('## User\n\nhello there');
-      }
+    it('writes Markdown and plain text as strings, HTML as a page, and Word as a zip', async () => {
+      ctx.deps.pickSavePath.mockResolvedValue('/x/out');
+      await ctx.exportSession(SESSION.id, 'md');
+      await ctx.exportSession(SESSION.id, 'txt');
+      await ctx.exportSession(SESSION.id, 'html');
+      await ctx.exportSession(SESSION.id, 'docx');
+      const [md, txt, html, docx] = ctx.deps.writeFile.mock.calls.map(([, content]) => content);
+      expect((md as string).startsWith('# A/B notes\n')).toBe(true);
+      expect(md).toContain('## User\n\nhello there');
+      expect(txt).toContain('A/B notes\n\nCreated 2026-10-01');
+      expect(txt).not.toContain('#');
+      expect(html).toContain('<h1>A/B notes</h1>');
+      expect(html).toContain('<p>hello there</p>');
+      expect(Buffer.isBuffer(docx)).toBe(true);
+      expect((docx as Buffer).subarray(0, 2).toString()).toBe('PK');
     });
 
-    it('rejects an unknown session, a malformed id, and a failed write', async () => {
+    it('rejects an unknown session, a malformed id, an unknown format, and a failed write', async () => {
       await expect(ctx.exportSession('missing')).rejects.toThrow('no longer exists');
       await expect(ctx.exportSession(42)).rejects.toThrow('Not a notebook id');
       await expect(ctx.exportSession('../etc')).rejects.toThrow('Not a notebook id');
+      await expect(ctx.exportSession(SESSION.id, 'pdf')).rejects.toThrow('Not an export format');
+      await expect(ctx.exportSession(SESSION.id, null)).rejects.toThrow('Not an export format');
       expect(ctx.deps.pickSavePath).not.toHaveBeenCalled();
 
       ctx.deps.pickSavePath.mockResolvedValueOnce('/x/notes.md');
       ctx.deps.writeFile.mockRejectedValueOnce(new Error('disk full'));
       await expect(ctx.exportSession(SESSION.id)).rejects.toThrow('disk full');
+    });
+  });
+
+  describe('chat:reveal-export', () => {
+    it('reveals a path this handler saved and refuses any other', async () => {
+      const ctx = await setup();
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/notes.md');
+      await ctx.exportSession(SESSION.id);
+      ctx.revealExport('/x/notes.md');
+      expect(ctx.deps.reveal).toHaveBeenCalledWith('/x/notes.md');
+      expect(() => ctx.revealExport('/etc/passwd')).toThrow('Not an exported file');
+      expect(() => ctx.revealExport(7)).toThrow('Not an exported file');
+      expect(ctx.deps.reveal).toHaveBeenCalledTimes(1);
+    });
+
+    it('forgets the oldest saved paths past its limit', async () => {
+      const ctx = await setup();
+      for (let index = 0; index < 21; index += 1) {
+        ctx.deps.pickSavePath.mockResolvedValueOnce(`/x/${index}.md`);
+        await ctx.exportSession(SESSION.id);
+      }
+      expect(() => ctx.revealExport('/x/0.md')).toThrow('Not an exported file');
+      ctx.revealExport('/x/20.md');
+      expect(ctx.deps.reveal).toHaveBeenCalledWith('/x/20.md');
+    });
+    it('treats a path saved again as the newest', async () => {
+      const ctx = await setup();
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/0.md');
+      await ctx.exportSession(SESSION.id);
+      for (let index = 1; index < 20; index += 1) {
+        ctx.deps.pickSavePath.mockResolvedValueOnce(`/x/${index}.md`);
+        await ctx.exportSession(SESSION.id);
+      }
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/0.md');
+      await ctx.exportSession(SESSION.id);
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/20.md');
+      await ctx.exportSession(SESSION.id);
+      ctx.revealExport('/x/0.md');
+      expect(ctx.deps.reveal).toHaveBeenCalledWith('/x/0.md');
+      expect(() => ctx.revealExport('/x/1.md')).toThrow('Not an exported file');
+    });
+  });
+
+  describe('chat:session-markdown', () => {
+    it('returns the same Markdown the .md export writes', async () => {
+      const ctx = await setup();
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/notes.md');
+      await ctx.exportSession(SESSION.id, 'md');
+      await expect(ctx.sessionMarkdown(SESSION.id)).resolves.toBe(ctx.deps.writeFile.mock.calls[0][1]);
+      await expect(ctx.sessionMarkdown('missing')).rejects.toThrow('no longer exists');
+      await expect(ctx.sessionMarkdown('../etc')).rejects.toThrow('Not a notebook id');
     });
   });
 });

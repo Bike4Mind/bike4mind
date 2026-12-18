@@ -97,7 +97,7 @@ export const allAtlasVectorIndexDefinitions = (): AtlasVectorIndexDefinition[] =
  * `updateDatabase`/`createDatabase` rather than a numbered migration - see
  * `apps/workers/src/database/manageDatabase.ts`.
  *
- * No-ops entirely on a non-Atlas backend (DocumentDB/self-host), since `createSearchIndex`
+ * No-ops entirely on a non-Atlas backend (self-host), since `createSearchIndex`
  * is an Atlas-only server command and would otherwise throw on every deploy.
  *
  * Every stage (including preview) shares one Atlas cluster (see `infra/database.ts`), so a

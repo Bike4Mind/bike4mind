@@ -37,6 +37,15 @@ describe('admin role templates', () => {
     }
   });
 
+  it('offers incident-communications as support lookups plus status:manage', () => {
+    const template = ADMIN_ROLE_TEMPLATES.find(candidate => candidate.id === 'incident-communications');
+    expect(template?.permissions).toEqual(['support:read', 'status:manage']);
+    const holders = ADMIN_ROLE_TEMPLATES.filter(candidate =>
+      (candidate.permissions as readonly AdminPermissionId[]).includes('status:manage')
+    );
+    expect(holders.map(candidate => candidate.id)).toEqual(['incident-communications']);
+  });
+
   it('is a valid create body as is', () => {
     for (const template of ADMIN_ROLE_TEMPLATES) {
       expect(
@@ -185,5 +194,12 @@ describe('adminPermissionSources', () => {
       { permission: 'support:read', direct: true, roles: [] },
     ]);
     expect(adminPermissionSources([], [])).toEqual([]);
+  });
+});
+
+describe('Billing template', () => {
+  it('includes analytics:read beside its support and credit permissions', () => {
+    const billing = ADMIN_ROLE_TEMPLATES.find(template => template.id === 'billing');
+    expect(billing?.permissions).toEqual(['support:read', 'credits:adjust', 'analytics:read']);
   });
 });

@@ -227,6 +227,17 @@ describe('buildEditJobRequest', () => {
     expect(request.aspectRatio).toBeUndefined();
   });
 
+  it('resolves a sunset generation model before it becomes the Gemini edit fallback', () => {
+    vi.useFakeTimers({ now: new Date('2027-04-01T00:00:00Z'), toFake: ['Date'] });
+    try {
+      expect(resolveEditJobModel(selectionOf({ model: ImageModels.GEMINI_2_5_FLASH_IMAGE }), true)).toBe(
+        ImageModels.GEMINI_3_1_FLASH_IMAGE
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('prefers the selection edit model', () => {
     expect(
       resolveEditJobModel(selectionOf({ model: ImageModels.GPT_IMAGE_2, editModel: ImageModels.GPT_IMAGE_2 }), true)

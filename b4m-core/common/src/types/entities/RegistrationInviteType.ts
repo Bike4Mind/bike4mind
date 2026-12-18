@@ -9,6 +9,7 @@ export enum RegInviteStatusType {
 
 export enum RegInviteSource {
   referral = 'referral',
+  delegated = 'delegated',
 }
 
 export interface RegInviteUsageEntry {
@@ -26,7 +27,7 @@ export type IRegistrationInvite = {
   email?: undefined | string;
   title?: undefined | string;
   description?: undefined | string;
-  source?: undefined | RegInviteSource; // set only on invites a user sent through the refer flow
+  source?: undefined | RegInviteSource; // set only on invites a user sent through the refer or delegated flow
   unlimitedUse?: boolean; // allow reuse until expiration
   usageHistory?: RegInviteUsageEntry[]; // record of each usage event
   tags?: string[];
@@ -34,6 +35,12 @@ export type IRegistrationInvite = {
   startingStorage?: number;
   /** GrantPackage this code redeems; when set it supplies the credits, storage and tags. */
   grantPackageId?: string;
+  /** Overrides the grant package's landing path for this invite; null or unset defers to the package. */
+  landingPath?: string | null;
+  /** Admin who sent a delegated invite on the inviter's behalf; `userId` stays the inviter of record. */
+  sentByAdminId?: string;
+  /** Set when the inviter cancelled the invite; the close itself is `used` plus `status: used`. */
+  cancelledAt?: Date;
 };
 
 export interface IRegInviteDocument extends IRegistrationInvite, IMongoDocument {}

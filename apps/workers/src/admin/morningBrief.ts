@@ -1,5 +1,5 @@
 import { morningBriefHrefSchema } from '@bike4mind/server-utils/shared/adminMorningBrief';
-import { AdminAiConfigSchema } from '@bike4mind/common';
+import { ADMIN_SHADOW_DETECTIONS_TAB_SLUG, AdminAiConfigSchema } from '@bike4mind/common';
 import {
   AdminAiSuggestionModel,
   adminMorningBriefRepository,
@@ -11,6 +11,7 @@ import { postMessageToSlackWithOutcome } from '@bike4mind/server-utils/integrati
 import {
   ADMIN_ACTION_COUNT_LABELS,
   ADMIN_ACTION_COUNT_CAP,
+  type AdminActionCountKey,
 } from '@bike4mind/server-utils/app/components/admin/adminActionCounts';
 import { computeAdminActionCounts, computeAdminActionOldest } from '@bike4mind/server-utils/admin/actionCounts';
 import { adminAiTextOutputSchema, runAdminAi } from '@bike4mind/server-utils/admin/ai/runAdminAi';
@@ -26,6 +27,7 @@ const QUEUE_TABS = {
   heldSignupGrants: 'held-signup-grants',
   signupDomainHolds: 'signup-domain-holds',
   signupRiskReview: 'signup-risk-review',
+  likelyAbuseDetections: ADMIN_SHADOW_DETECTIONS_TAB_SLUG,
   approvals: 'approvals',
   publishedPages: 'published-pages',
   stripeDisputes: 'disputes',
@@ -33,7 +35,7 @@ const QUEUE_TABS = {
   sreAgent: 'sre-agent',
   feedback: 'feedback',
   deadLetters: 'dlq-replay',
-} as const;
+} as const satisfies Partial<Record<AdminActionCountKey, string>>;
 
 export type BriefFacts = Pick<AdminMorningBrief, 'facts' | 'needsHuman'>;
 export type MorningBriefDeps = {

@@ -3,10 +3,10 @@
  * /api/v1/skills routes, so both validate and write identically.
  */
 import type { RequestHandler } from 'express';
-import { skillRepository } from '@bike4mind/database';
-import type { RepositoryUpdateOptions } from '@bike4mind/common';
+import { skillRepository } from '@bike4mind/database/models/ai/SkillModel';
+import type { ApiKeyExposureCeiling, RepositoryUpdateOptions } from '@bike4mind/common';
 import type { ISkill, ISkillDocument } from '@bike4mind/common';
-import { BadRequestError } from '@bike4mind/utils';
+import { BadRequestError } from '@bike4mind/common';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import { ensureAdmin } from '@bike4mind/server-utils/utils/errors';
 import { verifyOrgPermission } from '@bike4mind/server-utils/utils/orgAccess';
@@ -21,8 +21,7 @@ import {
   validateSkillClaudeCodeModel,
 } from '@server/utils/skillValidation';
 import { ShareableSkill, globalSkillScanFor } from '@server/utils/skillAccess';
-import { scanGlobalSkillUpdate } from '@server/skillMarket/globalSkillUpdate';
-import { getOperationsClassifierLlm } from '@server/skillMarket/classifySkill';
+import { enforceSkillExposureCeiling, requestExposureCeiling, skillAudience } from '@server/skills/exposureCeiling';
 
 /** Scope fields written to the new skill - exactly one is set (model invariant). */
 export type SkillScope = { userId: string } | { organizationId: string } | { isSystem: true };
@@ -33,11 +32,13 @@ export type SkillCreateBody = Partial<ISkill> & { scope?: { organizationId?: str
  * Resolve and authorize the scope for a new skill from the optional
  * `scope` payload. Defaults to user-scoped (backward compatible). Org-scoped
  * creation requires the caller to be an admin/owner/manager of that org;
- * system-scoped creation requires a super-admin.
+ * system-scoped creation requires a super-admin. An organization skill is seen by others, so an API key's
+ * `exposureCeiling` must admit `organization`.
  */
 export async function resolveCreateScope(
   body: Pick<SkillCreateBody, 'scope'>,
-  user: { id: string; isAdmin: boolean }
+  user: { id: string; isAdmin: boolean },
+  exposureCeiling?: ApiKeyExposureCeiling
 ): Promise<SkillScope> {
   const scope = body.scope;
   if (!scope || (!scope.organizationId && !scope.isSystem)) {
@@ -55,6 +56,7 @@ export async function resolveCreateScope(
 
   // `manageContent` admits the same set that can later manage the skill (skillAccess.isOrgAdminFor).
   await verifyOrgPermission(user, scope.organizationId as string, 'manageContent');
+  await enforceSkillExposureCeiling(exposureCeiling, 'Creating a skill in an organization', 'organization');
   return { organizationId: scope.organizationId as string };
 }
 
@@ -104,9 +106,23 @@ export async function insertSkill(
   }
 }
 
+// The scan and its classifier bring the LLM backends, which only a global skill's update needs.
+// Concurrent updates share one in-flight load; a failed load is retried by the next update.
+let skillScanModules: ReturnType<typeof importSkillScan> | undefined;
+function importSkillScan() {
+  return Promise.all([import('@server/skillMarket/globalSkillUpdate'), import('@server/skillMarket/classifySkill')]);
+}
+function loadSkillScan() {
+  return (skillScanModules ??= importSkillScan().catch(error => {
+    skillScanModules = undefined;
+    throw error;
+  }));
+}
+
 /**
  * Validates `body` as a partial update of `skill` and writes it, running the global-skill content
- * scan when the skill is shared with everyone. The caller has already checked edit access.
+ * scan when the skill is shared with everyone. The caller has already checked edit access. An API key's
+ * exposure ceiling must admit everyone the skill reaches, its live listings included.
  */
 export async function applySkillUpdate(
   skill: ShareableSkill,
@@ -131,8 +147,11 @@ export async function applySkillUpdate(
   }
   if (body.files !== undefined) patch.files = validateSkillFiles(body.files) ?? [];
 
+  await enforceSkillExposureCeiling(requestExposureCeiling(req), 'Updating this skill', () => skillAudience(skill));
+
   const scanMode = globalSkillScanFor(skill, patch, actor);
   if (scanMode !== 'none') {
+    const [{ scanGlobalSkillUpdate }, { getOperationsClassifierLlm }] = await loadSkillScan();
     await scanGlobalSkillUpdate({ ...skill, ...patch }, scanMode, req, res, {
       getClassifier: () => getOperationsClassifierLlm(req.logger, actor.id),
       logger: req.logger,
@@ -147,7 +166,7 @@ export async function applySkillUpdate(
   const isGlobal = Boolean(skill.isGlobalRead || skill.isGlobalWrite);
   // An undefined $set value is ignored by Mongoose; explicitly unset a cleared hint.
   const updateOptions: RepositoryUpdateOptions<ISkill> = {
-    new: true,
+    returnDocument: 'after',
     ...(body.argumentHint !== undefined && patch.argumentHint === undefined ? { unset: ['argumentHint'] } : {}),
   };
 

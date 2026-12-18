@@ -81,7 +81,7 @@ const handler = baseApi()
         },
         $unset: { toolSchemas: '', toolSchemasFetchedAt: '' },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updatedServer) {

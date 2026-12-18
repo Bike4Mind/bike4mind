@@ -15,6 +15,7 @@ import {
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import type { TutorialStep } from '@bike4mind/common';
 import { ABOVE_COACH_CARD } from './CoachMark';
+import { coachAbove } from './coachCover';
 
 export interface JourneyModule {
   id: string;
@@ -93,7 +94,12 @@ export function JourneyPanel({
     });
 
   return (
-    <Drawer open={open} onClose={onClose} size="sm" slotProps={{ root: { sx: { zIndex: ABOVE_COACH_CARD } } }}>
+    <Drawer
+      open={open}
+      onClose={onClose}
+      size="sm"
+      slotProps={{ root: { sx: { zIndex: ABOVE_COACH_CARD }, ...coachAbove } }}
+    >
       <Box data-testid="tutorial-journey-panel" sx={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <ModalClose data-testid="tutorial-journey-close" sx={{ top: 14, right: 12 }} />
         <DialogTitle sx={{ px: 2, pt: 2, pb: 1 }}>Tutorials</DialogTitle>

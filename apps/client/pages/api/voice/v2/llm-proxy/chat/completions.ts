@@ -5,7 +5,13 @@
 // and ElevenLabs appends "/chat/completions" when making the actual request,
 // so the file lives at that suffix. This is the canonical (and only) location
 // of the handler.
-import { DATA_LAKE_TOOL_NAMES, isTerminalCreditRefusal, NotFoundError, questGenerationJobs } from '@bike4mind/common';
+import {
+  DATA_LAKE_TOOL_NAMES,
+  isTerminalCreditRefusal,
+  ModerationThrottleError,
+  NotFoundError,
+  questGenerationJobs,
+} from '@bike4mind/common';
 import { checkBlockedIP } from '@server/middlewares/checkBlockedIP';
 import { adminSettingsRepository, questRepository, sessionRepository, userRepository } from '@bike4mind/database';
 import {
@@ -218,6 +224,7 @@ async function runFullPipeline(
     apiKeyId: sessionCtx.apiKeyId,
     fileInputsAllowed: sessionCtx.fileInputsAllowed,
     apiKeyBillingOwnerType: sessionCtx.apiKeyBillingOwnerType,
+    ...(sessionCtx.publicLakeScope ? { publicLakeScope: sessionCtx.publicLakeScope } : {}),
     contributedToolNames: premiumLlmToolNames,
   });
   if (!quest) throw new Error('Voice v2: failed to create quest');
@@ -237,6 +244,7 @@ async function runFullPipeline(
       apiKeyId: sessionCtx.apiKeyId,
       fileInputsAllowed: sessionCtx.fileInputsAllowed,
       apiKeyBillingOwnerType: sessionCtx.apiKeyBillingOwnerType,
+      ...(sessionCtx.publicLakeScope ? { publicLakeScope: sessionCtx.publicLakeScope } : {}),
       embeddingModel,
       queryComplexity: 'simple',
       dashboardParams: undefined,
@@ -452,14 +460,14 @@ const handler = ipGatedApi.post(async (req, res) => {
     }
     // Flat strings next to `err`: the alert sink prints each field with `${value}`, which turned
     // the nested error object into `[object Object]`.
-    // A credit refusal or a missing session is an expected outcome, not a pipeline fault; the spoken fallback below still runs.
+    // A credit refusal, the moderation throttle or a missing session is an expected outcome, not a pipeline fault; the spoken fallback below still runs.
     const failureFields = {
       err,
       errorName: err instanceof Error ? err.name : typeof err,
       errorMessage: err instanceof Error ? err.message : String(err),
       errorCause: describeErrorCause(err),
     };
-    if (isTerminalCreditRefusal(err) || err instanceof NotFoundError) {
+    if (isTerminalCreditRefusal(err) || err instanceof ModerationThrottleError || err instanceof NotFoundError) {
       req.logger.warn(failureFields, '[voice-v2/llm-proxy] full pipeline failed');
     } else {
       req.logger.error(failureFields, '[voice-v2/llm-proxy] full pipeline failed');

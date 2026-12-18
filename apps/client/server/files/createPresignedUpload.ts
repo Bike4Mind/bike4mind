@@ -25,6 +25,7 @@ import {
   resolveSupportedMimeType,
 } from '@bike4mind/utils';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
+import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { assertDataLakeTagWriteScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { createFabFile } from '@bike4mind/server-utils/managers/fabFileManager';
 import { consumeFileUploadBudget } from '@server/files/fileUploadBudget';
@@ -118,6 +119,10 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
   // fabFileService.createFabFile door that gates the static-registry namespace centrally -
   // so it needs its own check, same as the meta-tag one above.
   dataLakeService.assertCanWriteStaticRegistryTags({ userId, isAdmin: !!req.user.isAdmin }, requestedTagNames);
+  // Same reason: the prefix-arm join gate in prepareFabFile does not run on this door.
+  await dataLakeService.gateNewFilePrefixArmJoins(ctx, userId, requestedTagNames, {
+    db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: dataLakeAccessGrantRepository },
+  });
 
   // Same owner rule as fabFileService.createFabFile, which this direct create bypasses. Resolved
   // before the quota gate so the bytes are checked against the pool they will be billed to.
@@ -198,6 +203,10 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
     },
     req.ability!
   );
+  await dataLakeService.recordCreatedFileJoins(ctx, targetLakes, file, {
+    db: lakeMembershipAuditDb,
+    logger: req.logger,
+  });
 
   const expiresIn = provenance ? BARE_PRESIGNED_UPLOAD_EXPIRES_IN : PRESIGNED_UPLOAD_EXPIRES_IN;
   // The presigner leaves these headers unsigned by default, so they must be opted in for the bound

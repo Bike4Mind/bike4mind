@@ -1,4 +1,4 @@
-import type { AuthOrigin } from '@bike4mind/common';
+import type { AuthOrigin, PublicLakeScope } from '@bike4mind/common';
 import type { ApiKeyInfo } from '../cli/auth';
 
 /** How a request-driven turn was authenticated, as handed to invoke() / process() / the tool builder. */
@@ -29,4 +29,16 @@ export function executionTurnAuth(execution: { authOrigin?: AuthOrigin; apiKeyId
 } {
   const authOrigin = execution.authOrigin ?? (execution.apiKeyId ? 'apiKey' : 'internal');
   return execution.apiKeyId ? { authOrigin, apiKeyId: execution.apiKeyId } : { authOrigin };
+}
+
+/**
+ * A persisted agent run's public lake scope. A key-started run created before the scope was persisted
+ * defaults to `all`, as a new one does when its caller sends no `public_lakes`.
+ */
+export function executionPublicLakeScope(execution: {
+  publicLakeScope?: PublicLakeScope;
+  authOrigin?: AuthOrigin;
+  apiKeyId?: string;
+}): PublicLakeScope | undefined {
+  return execution.publicLakeScope ?? (executionTurnAuth(execution).authOrigin === 'apiKey' ? 'all' : undefined);
 }

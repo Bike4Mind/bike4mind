@@ -1,7 +1,77 @@
+import type { SceneDialogueTokens } from '@shared/mods';
 import type { SceneDefinition, ScenePoint } from '../scene/sceneDefinition';
 import { AQUARIUM_BACKDROP, FISH_CAST, FISH_POSES, KEEPER_ART } from './aquariumArt';
 
 const row = (y: number, xs: readonly number[]): ScenePoint[] => xs.map(x => ({ x, y }));
+
+/** Glass and water: a pale teal panel, rounded, sans-serif, with a round portrait. */
+const AQUARIUM_DIALOGUE: SceneDialogueTokens = {
+  light: {
+    panel: 'linear-gradient(#eef6f7, #dbe9eb)',
+    frame: '#a9bec3',
+    inner: '#a9bec3',
+    accent: '#2b7a8a',
+    accentInk: '#fff',
+    accentEdge: '#1d4a55',
+    name: '#1d4a55',
+    ink: '#25444c',
+    muted: '#587a83',
+    button: '#fff',
+    buttonInk: '#1d4a55',
+    keyBg: '#dbe9eb',
+    codeBg: '#fff',
+    codeInk: '#1d3a42',
+    gutter: '#7e9aa2',
+    note: '#f3fafb',
+    noteInk: '#1d4a55',
+    noteEdge: '#a9bec3',
+    pin: '#2b7a8a',
+    pinEdge: '#1d4a55',
+    cork: '#6f9fa8',
+  },
+  dark: {
+    panel: '#1d2c31',
+    frame: '#49616a',
+    inner: '#49616a',
+    accent: '#3a8fa0',
+    accentInk: '#fff',
+    accentEdge: '#9fd3dc',
+    name: '#bfe9ef',
+    ink: '#d7e8eb',
+    muted: '#93b0b8',
+    button: '#27393f',
+    buttonInk: '#d7e8eb',
+    keyBg: '#142126',
+    codeBg: '#121c20',
+    codeInk: '#d7e8eb',
+    gutter: '#6a868f',
+    note: '#e6f2f4',
+    noteInk: '#1d4a55',
+    noteEdge: '#8fa9b0',
+    pin: '#3a8fa0',
+    pinEdge: '#1d4a55',
+    cork: '#2c4650',
+  },
+  font: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+  radius: 10,
+  edge: 'flat',
+  rule: 0,
+  portrait: 'round',
+  shadow: '#0a1a1e',
+  bubble: {
+    fill: 'rgba(238, 246, 247, 0.96)',
+    border: '#1d4a55',
+    ink: '#1d4a55',
+    hover: '#fff',
+    strong: '#2b7a8a',
+    replyFill: 'rgba(238, 246, 247, 0.98)',
+    link: '#2b7a8a',
+    linkActive: '#1d4a55',
+    chipFill: 'rgba(10, 26, 30, 0.85)',
+    chipInk: '#e6f6f4',
+    option: 'rgba(255, 255, 255, 0.7)',
+  },
+};
 
 /**
  * The Aquarium as a scene definition: a quiet tank meant to sit on a second monitor. The bands match
@@ -92,6 +162,7 @@ export const AQUARIUM_SCENE: SceneDefinition = {
       ink: '#e6f6f4',
     },
     finale: 'tavern',
+    dialogue: AQUARIUM_DIALOGUE,
   },
   copy: {
     name: 'Aquarium',

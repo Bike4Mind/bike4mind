@@ -28,7 +28,8 @@ import { skillQuery } from './skillMenu';
 import { caretInCode, codeRanges, fenceKeyAction, type ComposerEdit } from './composerMarkdown';
 import type { ComposerDrafts } from '@shared/composerDrafts';
 import type { ChatAttachment } from '@shared/chat';
-import { AttachmentRow } from './Attachments';
+import { AttachmentRow, WebUploadsContext } from './Attachments';
+import { WEB_UPLOAD_NOTICE_KEY } from './webUploadState';
 
 /**
  * Two kinds of test in one file. The indicator is answerable from static markup, so it is
@@ -39,6 +40,11 @@ const draft: AttachmentDraft = {
   attachments: [],
   busy: false,
   rejected: [],
+  uploads: [],
+  failed: [],
+  cancel: () => undefined,
+  retry: async () => undefined,
+  dismissFailed: () => undefined,
   dismissRejected: () => {},
   add: async () => {},
   pick: async () => {},
@@ -46,6 +52,7 @@ const draft: AttachmentDraft = {
   attachFilePath: async () => {},
   remove: () => {},
   clear: () => {},
+  restore: () => {},
 };
 
 const usage: ComposerUsage = {
@@ -148,6 +155,7 @@ window.matchMedia ??= ((query: string) => ({
 
 // Joy's popups (menus, selects, tooltips, modals) read every ancestor's computed style on each update,
 // and jsdom resolves that against every emotion sheet with no layout to find; the inline style will do.
+const readComputedStyle = window.getComputedStyle.bind(window);
 window.getComputedStyle = ((element: Element) => (element as HTMLElement).style) as typeof getComputedStyle;
 
 // jsdom implements no layout, so the picker's scroll-the-highlight-into-view has nothing to call.
@@ -261,6 +269,18 @@ describe('the composer command menu', () => {
       'loop',
     ]);
     expect(rows()[3].textContent).toContain('[path]');
+  });
+
+  it('anchors the slash picker above the input without taking up layout space', () => {
+    mount({ onRunCommand: () => {} });
+    type('/');
+
+    const overlay = host?.querySelector('[data-testid="skill-picker"]')?.parentElement;
+    expect(overlay).toBeDefined();
+    const style = readComputedStyle(overlay!);
+    expect(style.position).toBe('absolute');
+    expect(style.bottom).toBe('100%');
+    expect(overlay!.parentElement?.contains(input())).toBe(true);
   });
 
   it('leaves the Code-only commands out of a Chat conversation', () => {
@@ -494,6 +514,7 @@ describe('skills mid-sentence', () => {
     untrustedProject: null,
     refresh: async () => {},
     trustProject: async () => {},
+    unavailable: false,
   };
   const skillRows = () => Array.from(host?.querySelectorAll('[data-testid="skill-picker-option"]') ?? []);
   const marks = () =>
@@ -506,6 +527,14 @@ describe('skills mid-sentence', () => {
     expect(skillRows().map(row => row.textContent)).toEqual([expect.stringContaining('review')]);
     // A command run from here would throw away the sentence before it.
     expect(rows()).toHaveLength(0);
+  });
+
+  it('tells the user the host cannot list skills when the controller says so', () => {
+    mount({ skills: { ...skills, skills: [], projectDirectory: null, unavailable: true } });
+    type('/');
+
+    expect(host?.querySelector('[data-testid="skill-picker-unavailable-text"]')).not.toBeNull();
+    expect(host?.querySelector('[data-testid="skill-picker-empty-text"]')).toBeNull();
   });
 
   it('puts the picked skill in place and keeps the words before it', () => {
@@ -943,6 +972,24 @@ describe('the "+" menu', () => {
     mount({ addFolder: null });
     expect(plus()).toBeNull();
     expect(host?.querySelector('[data-testid="composer-attach-btn"]')).not.toBeNull();
+  });
+
+  it('hides attaching for a host that takes no uploads, keeping Add folder', () => {
+    const pick = vi.fn(async () => {});
+    mount({ attachments: { ...draft, pick }, canAttach: false, addFolder: null });
+    expect(plus()).toBeNull();
+    expect(host?.querySelector('[data-testid="composer-attach-btn"]')).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, metaKey: true }));
+    });
+    expect(pick).not.toHaveBeenCalled();
+
+    act(() => root?.unmount());
+    host?.remove();
+    mount({ attachments: { ...draft, pick }, canAttach: false, addFolder: { onClick: vi.fn() } });
+    open();
+    expect(item('composer-attach-item')).toBeNull();
+    expect(item('composer-add-folder-item')).not.toBeNull();
   });
 
   it('offers Attach a file and Add folder, each running its own action', () => {
@@ -1658,16 +1705,44 @@ const PDF: ChatAttachment = {
   pages: 3,
 };
 
-/**
- * readAttachment is what the tile awaits for its bytes. Static rendering never runs the effect,
- * so the stub only has to exist; the markup under test is the pre-bytes tile either way.
- */
+/** Static rendering never runs the effect that reads a tile's bytes, so this is the pre-bytes tile. */
 function markup(attachments: readonly ChatAttachment[]): string {
-  vi.stubGlobal('window', { b4m: { chat: { readAttachment: () => Promise.resolve(null) } } });
   return renderToStaticMarkup(<AttachmentRow sessionId="s1" attachments={attachments} />);
 }
 
 describe('AttachmentRow', () => {
+  it("shows a sent file's web upload state, but never on a tile still in the composer", () => {
+    const uploads = { [TEXT.id]: 'scanning' as const, [PDF.id]: 'sent' as const };
+    const sent = renderToStaticMarkup(
+      <WebUploadsContext.Provider value={uploads}>
+        <AttachmentRow sessionId="s1" attachments={[TEXT, PDF, IMAGE]} />
+      </WebUploadsContext.Provider>
+    );
+    expect(sent.match(/data-testid="attachment-web-upload-state"/g)).toHaveLength(2);
+    expect(sent).toContain('data-state="scanning"');
+    expect(sent).toContain('Checking...');
+    expect(sent).toContain('Sent');
+    const drafting = renderToStaticMarkup(
+      <WebUploadsContext.Provider value={uploads}>
+        <AttachmentRow sessionId="s1" attachments={[TEXT]} onRemove={() => {}} />
+      </WebUploadsContext.Provider>
+    );
+    expect(drafting).not.toContain('attachment-web-upload-state');
+  });
+
+  it('notes once that files sent in a synced chat go to the web files', () => {
+    const withFile = { ...draft, attachments: [TEXT] };
+    expect(statusMarkup({ webLinked: true, attachments: withFile })).toContain('composer-web-upload-notice');
+    expect(statusMarkup({ attachments: withFile })).not.toContain('composer-web-upload-notice');
+    expect(statusMarkup({ webLinked: true })).not.toContain('composer-web-upload-notice');
+    window.localStorage.setItem(WEB_UPLOAD_NOTICE_KEY, '1');
+    try {
+      expect(statusMarkup({ webLinked: true, attachments: withFile })).not.toContain('composer-web-upload-notice');
+    } finally {
+      window.localStorage.removeItem(WEB_UPLOAD_NOTICE_KEY);
+    }
+  });
+
   it('keeps a text attachment inert - there is nothing cropped to reveal', () => {
     const html = markup([TEXT]);
     expect(html).toContain('server.log');

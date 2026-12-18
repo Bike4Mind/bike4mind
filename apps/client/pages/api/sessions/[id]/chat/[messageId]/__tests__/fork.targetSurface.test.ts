@@ -31,6 +31,13 @@ vi.mock('@client/app/premium-generated/premiumWorkspaceCopyEntitlements.generate
 }));
 vi.mock('@bike4mind/server-utils/services/gears/stampGear', () => ({ stampGear: vi.fn() }));
 vi.mock('@bike4mind/services', () => ({ sessionService: { forkSession: h.forkSession } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   agentRepository: {},
   fabFileRepository: {},
@@ -54,7 +61,7 @@ describe('POST /api/sessions/[id]/chat/[messageId]/fork - targetSurface', () => 
   beforeEach(() => {
     vi.clearAllMocks();
     h.forkSession.mockResolvedValue({ id: 'fork-1', name: 'Forked' });
-    h.getRequestEntitlements.mockResolvedValue(['optihashi:pro']);
+    h.getRequestEntitlements.mockResolvedValue(['acme:pro']);
   });
 
   it('inherits when the body names no target', async () => {
@@ -72,7 +79,7 @@ describe('POST /api/sessions/[id]/chat/[messageId]/fork - targetSurface', () => 
 
     const [, params, adapters] = h.forkSession.mock.calls[0];
     expect(params).toEqual({ sessionId: 'session-1', messageId: 'm1', targetSurface: null });
-    await expect(adapters.resolveSurfaceAccess()).resolves.toMatchObject({ entitlements: ['optihashi:pro'] });
+    await expect(adapters.resolveSurfaceAccess()).resolves.toMatchObject({ entitlements: ['acme:pro'] });
   });
 
   // Fork, snip and clone are the only callers of the copy-aware resolver. Without the grant table a

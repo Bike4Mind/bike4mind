@@ -65,9 +65,9 @@ describe('reasoningEffortsFor', () => {
     expect(reasoningEffortsFor(model(ChatModels.GPT5_5, ModelBackend.OpenAI))).toEqual([]);
   });
 
-  it('honours effort on Kimi K3 only, and never advertises none since K3 always reasons', () => {
+  it('honours effort on Kimi K3 and K3.1 Pro only, and never advertises none since they always reason', () => {
     for (const id of KIMI_MODELS) {
-      const expected = id === ChatModels.KIMI_K3 ? ALL_BUT_NONE : [];
+      const expected = id === ChatModels.KIMI_K3 || id === ChatModels.KIMI_K3_1_PRO ? ALL_BUT_NONE : [];
       expect(reasoningEffortsFor(model(id, ModelBackend.Kimi, { can_think: true })), id).toEqual(expected);
     }
   });
@@ -117,7 +117,7 @@ describe('reasoningEffortsFor', () => {
       const efforts = reasoningEffortsFor(row);
       if (REASONING_SUPPORTED_MODELS.has(row.id) && row.backend === ModelBackend.OpenAI) {
         expect(efforts, row.id).toEqual(OPENAI_LEVELS);
-      } else if (row.id === ChatModels.KIMI_K3 || DEEPSEEK_MODELS.has(row.id)) {
+      } else if (row.id === ChatModels.KIMI_K3 || row.id === ChatModels.KIMI_K3_1_PRO || DEEPSEEK_MODELS.has(row.id)) {
         expect(efforts, row.id).toEqual(ALL_BUT_NONE);
       } else if (claudeServed(row) && row.can_think) {
         expect(efforts, row.id).toEqual(expect.arrayContaining(ALL_BUT_NONE));

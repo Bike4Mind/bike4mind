@@ -1,13 +1,15 @@
 import { Logger } from '@bike4mind/observability';
-import { IFabFileRepository, IProjectRepository, IUserRepository, isImageServeable } from '@bike4mind/common';
 import {
+  IFabFileRepository,
+  IProjectRepository,
+  IUserRepository,
+  isImageServeable,
   NotFoundError,
   secureParameters,
-  BaseStorage,
-  fileUrlSigningDate,
-  fileContentExp,
-  FILE_URL_TTL_SECONDS,
-} from '@bike4mind/utils';
+} from '@bike4mind/common';
+import { BaseStorage } from '@bike4mind/fab-pipeline/storage';
+import { fileUrlSigningDate, FILE_URL_TTL_SECONDS } from '@bike4mind/utils/signedUrlWindow';
+import { fileContentExp } from '@bike4mind/utils/fileContentToken';
 import { z } from 'zod';
 import { storageReadOverrides } from '@bike4mind/utils/contentDisposition';
 import { signedUrlExpiresAt, type GetFabFileAdapter } from '../fabFileService/get';

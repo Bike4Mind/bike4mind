@@ -12,11 +12,13 @@ export type TeamTab =
   | 'Analysis'
   | 'Integrations'
   | 'Domains'
+  | 'Spaces'
   | 'Billing'
   | 'API keys'
   | 'Audit'
   | 'Settings';
 
+/** Every tab an owner can see. Spaces is rendered only while the EnableSpaces admin setting is on. */
 export const ALL_TEAM_TABS: TeamTab[] = [
   'Overview',
   'Members',
@@ -26,6 +28,7 @@ export const ALL_TEAM_TABS: TeamTab[] = [
   'Analysis',
   'Integrations',
   'Domains',
+  'Spaces',
   'Billing',
   'API keys',
   'Audit',

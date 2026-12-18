@@ -175,4 +175,19 @@ describe('FileBrowserContent - locked and initial filters', () => {
 
     expect(lastSearch().filters).toMatchObject({ generated: true, model: 'veo-3' });
   });
+
+  it('words an empty result under a locked filter as filtered, not as having no files', () => {
+    renderContent({ lockedFilters: { type: 'image' }, initialViewMode: 'list' });
+
+    expect(screen.getByTestId('file-browser-empty-state')).toHaveTextContent('No files match your filters');
+    expect(screen.getByText(/Matching Files - 0/)).toBeInTheDocument();
+    expect(screen.queryByText(/You have no files/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Total Files/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the tag filter row following the user filters only when a filter is locked', () => {
+    renderContent({ lockedFilters: { type: 'image' }, initialViewMode: 'list' });
+
+    expect(screen.queryByTestId('stub-tag-filters')).not.toBeInTheDocument();
+  });
 });

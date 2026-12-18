@@ -1,8 +1,14 @@
 import crypto from 'crypto';
-import type { OverwatchUtm } from '@bike4mind/common';
+import type { OverwatchAnalyticsEvent, OverwatchUtm } from '@bike4mind/common';
 import type { AcquisitionTouch, AcquisitionTouches } from '../lib/subscriptions/acquisition';
 import { minorUnitsPerMajor } from '../integrations/stripe/currency';
-import { emitProductEvent, HOST_PRODUCT_ID, ingestKeyFor } from './emitActiveEvent';
+import {
+  buildProductEvent,
+  emitProductEvent,
+  HOST_PRODUCT_ID,
+  ingestKeyFor,
+  type ProductEventOptions,
+} from './emitActiveEvent';
 import { pseudonymizeUserId } from './pseudonymize';
 import { laneMetadata, type LaneAccount } from './lane';
 import { Logger } from '@bike4mind/observability';
@@ -201,58 +207,13 @@ export type BillingEvent =
  * Awaited by its callers but never throws and never rejects: a webhook must not fail, or be
  * retried, over analytics. Resolves to the products it ATTEMPTED, like the signup emit.
  */
-export async function emitBillingEvent(opts: {
-  user: PurchaseCreditUser | null | undefined;
-  event: BillingEvent;
-  occurrence: string;
-  metadata: Record<string, string | number | boolean>;
-  visitId?: string;
-}): Promise<string[]> {
+export async function emitBillingEvent(opts: BillingEventInput): Promise<string[]> {
   try {
-    const { user, event, occurrence, visitId } = opts;
-    if (!user?.id || user.isSynthetic || !occurrence) return [];
-    // The credit marks, userAction and the lane marks are this emitter's to set. Dropped from the
-    // caller's metadata, not just overridden: the host copy adds no credit marks, so a caller's
-    // `attribution` or `touch` would otherwise reach it and dress an observed event as credited,
-    // and a caller's `internal` would mark a customer's payment as the team's.
-    const {
-      attribution: _attribution,
-      touch: _touch,
-      userAction: _userAction,
-      internal: _internal,
-      lane: _lane,
-      ...callerMetadata
-    } = opts.metadata;
-    const acquisition = user.acquisition ?? undefined;
-    const hostUtm = acquisition?.firstTouch;
-    const copies: Array<{
-      productId: string;
-      utm?: OverwatchUtm;
-      sessionId?: string;
-      credit?: { touch: string; attribution: string };
-    }> = [
-      ...(ingestKeyFor(HOST_PRODUCT_ID)
-        ? [{ productId: HOST_PRODUCT_ID, ...(hostUtm && { utm: hostUtm }), ...(visitId && { sessionId: visitId }) }]
-        : []),
-      ...[...sourceProducts(acquisition).entries()].map(([productId, { touch, utm }]) => ({
-        productId,
-        utm,
-        credit: { touch, attribution: ATTRIBUTION },
-      })),
-    ];
+    const copies = billingEventCopies(opts);
     await Promise.all(
-      copies.map(({ productId, utm, sessionId, credit }) =>
-        emitProductEvent({
-          productId,
-          event,
-          eventId: stableEventId(event, productId, occurrence),
-          reportFailure: true,
-          userId: user.id,
-          ...(sessionId && { sessionId }),
-          ...(utm && { utm }),
-          metadata: { ...callerMetadata, ...credit, userAction: false, ...laneMetadata(user) },
-        }).catch(() => {
-          Logger.warn('[b4m-analytics] billing event emit failed', { productId, event });
+      copies.map(copy =>
+        emitProductEvent(copy).catch(() => {
+          Logger.warn('[b4m-analytics] billing event emit failed', { productId: copy.productId, event: copy.event });
         })
       )
     );
@@ -261,6 +222,75 @@ export async function emitBillingEvent(opts: {
     Logger.warn('[b4m-analytics] billing event failed', { event: opts.event });
     return [];
   }
+}
+
+/** One billing or account event about a user, as emitBillingEvent takes it. */
+export type BillingEventInput = {
+  user: PurchaseCreditUser | null | undefined;
+  event: BillingEvent;
+  occurrence: string;
+  metadata: Record<string, string | number | boolean>;
+  visitId?: string;
+};
+
+/**
+ * The emits emitBillingEvent sends for `opts`, one per copy (see emitBillingEvent for who gets
+ * one). Empty for no user, a synthetic user or no occurrence. May throw; emitBillingEvent is the
+ * never-throws boundary.
+ */
+export function billingEventCopies(opts: BillingEventInput): ProductEventOptions[] {
+  const { user, event, occurrence, visitId } = opts;
+  if (!user?.id || user.isSynthetic || !occurrence) return [];
+  const userId = user.id;
+  // The credit marks, userAction and the lane marks are this emitter's to set. Dropped from the
+  // caller's metadata, not just overridden: the host copy adds no credit marks, so a caller's
+  // `attribution` or `touch` would otherwise reach it and dress an observed event as credited,
+  // and a caller's `internal` would mark a customer's payment as the team's.
+  const {
+    attribution: _attribution,
+    touch: _touch,
+    userAction: _userAction,
+    internal: _internal,
+    lane: _lane,
+    ...callerMetadata
+  } = opts.metadata;
+  const acquisition = user.acquisition ?? undefined;
+  const hostUtm = acquisition?.firstTouch;
+  const copies: Array<{
+    productId: string;
+    utm?: OverwatchUtm;
+    sessionId?: string;
+    credit?: { touch: string; attribution: string };
+  }> = [
+    ...(ingestKeyFor(HOST_PRODUCT_ID)
+      ? [{ productId: HOST_PRODUCT_ID, ...(hostUtm && { utm: hostUtm }), ...(visitId && { sessionId: visitId }) }]
+      : []),
+    ...[...sourceProducts(acquisition).entries()].map(([productId, { touch, utm }]) => ({
+      productId,
+      utm,
+      credit: { touch, attribution: ATTRIBUTION },
+    })),
+  ];
+  return copies.map(({ productId, utm, sessionId, credit }) => ({
+    productId,
+    event,
+    eventId: stableEventId(event, productId, occurrence),
+    reportFailure: true,
+    userId,
+    ...(sessionId && { sessionId }),
+    ...(utm && { utm }),
+    metadata: { ...callerMetadata, ...credit, userAction: false, ...laneMetadata(user) },
+  }));
+}
+
+/**
+ * The events emitBillingEvent would post for `opts` had it run at `at`: the same copies, ids and
+ * fields, for a replay of ones that never arrived (packages/scripts replayOverwatchBillingEvents.ts).
+ */
+export function buildBillingEvents(opts: BillingEventInput, at: Date): OverwatchAnalyticsEvent[] {
+  return billingEventCopies(opts)
+    .map(copy => buildProductEvent(copy, at))
+    .filter((event): event is OverwatchAnalyticsEvent => event !== undefined);
 }
 
 /**
@@ -285,7 +315,13 @@ export async function emitBillingEvent(opts: {
  * in ISO 8601 UTC. Sent for a subscription only (a credit pack buys no period), and left out when
  * the caller has none or passes an invalid date.
  */
-export async function emitPurchaseEvents(opts: {
+export async function emitPurchaseEvents(opts: PurchaseEventInput): Promise<string[]> {
+  const input = purchaseBillingEvent(opts);
+  return input ? emitBillingEvent(input) : [];
+}
+
+/** A collected payment, as emitPurchaseEvents takes it. */
+export type PurchaseEventInput = {
   user: PurchaseCreditUser | null | undefined;
   /** The Stripe invoice id or payment intent id the money was collected on. */
   paymentId: string;
@@ -299,17 +335,20 @@ export async function emitPurchaseEvents(opts: {
   visitId?: string;
   /** When the period this subscription payment bought ends. Ignored for a credit pack. */
   periodEnd?: Date | null;
-}): Promise<string[]> {
+};
+
+/** The billing event emitPurchaseEvents sends for `opts`, or undefined when it sends none. */
+export function purchaseBillingEvent(opts: PurchaseEventInput): BillingEventInput | undefined {
   const { user, paymentId, kind, amountMinor, currency, billingReason, periodEnd } = opts;
-  if (!paymentId || !currency) return [];
-  if (typeof amountMinor !== 'number' || !Number.isFinite(amountMinor) || amountMinor <= 0) return [];
+  if (!paymentId || !currency) return undefined;
+  if (typeof amountMinor !== 'number' || !Number.isFinite(amountMinor) || amountMinor <= 0) return undefined;
   const startedInVisit = kind === 'credits' || billingReason === 'subscription_create';
   // An invalid Date would make toISOString throw, and this must never throw.
   const coveredUntil =
     kind === 'subscription' && periodEnd instanceof Date && Number.isFinite(periodEnd.getTime())
       ? periodEnd.toISOString()
       : undefined;
-  return emitBillingEvent({
+  return {
     user,
     event: PURCHASE_EVENT,
     occurrence: paymentId,
@@ -321,5 +360,5 @@ export async function emitPurchaseEvents(opts: {
       ...(coveredUntil && { periodEnd: coveredUntil }),
     },
     ...(startedInVisit && opts.visitId && { visitId: opts.visitId }),
-  });
+  };
 }

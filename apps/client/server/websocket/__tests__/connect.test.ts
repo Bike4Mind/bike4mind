@@ -114,7 +114,7 @@ describe('web $connect ticket path', () => {
 
     await call(eventWith({ ticket: 't-abc' }));
 
-    expect(h.assertRealtimeSessionActive).toHaveBeenCalledWith('sid-1');
+    expect(h.assertRealtimeSessionActive).toHaveBeenCalledWith('sid-1', 'u1');
     expect(h.connectionCreate).toHaveBeenCalledWith(
       expect.objectContaining({ sid: 'sid-1', tokenVersion: 5, authExpiresAt })
     );

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import { IMongoDocument } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
@@ -95,7 +96,7 @@ export class TeamMetricsCacheRepository extends BaseRepository<ITeamMetricsCache
     return this.teamMetricsCacheModel.findOneAndUpdate(
       { userId: new mongoose.Types.ObjectId(userId) },
       { $set: data },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 

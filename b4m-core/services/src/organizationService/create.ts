@@ -4,8 +4,9 @@ import {
   IUserDocument,
   IUserRepository,
   ConflictError,
+  secureParameters,
+  NotFoundError,
 } from '@bike4mind/common';
-import { secureParameters, NotFoundError } from '@bike4mind/utils';
 import { z } from 'zod';
 
 const createSchema = z.object({

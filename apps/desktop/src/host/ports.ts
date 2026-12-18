@@ -3,7 +3,9 @@ import type { LoopState } from '@shared/loop';
 import type { PendingTaskDecision } from '@shared/orchestration';
 import type { AuthService } from '../main/auth/AuthService';
 import type { ChatServiceDeps } from '../main/chat/ChatService';
+import type { IndexingProgress, MessageSearchControl, MessageSearchState } from '../main/chat/MessageIndexer';
 import type { PrMonitor } from '../main/pr/PrMonitor';
+import type { ReviewTracker } from '../main/pr/ReviewTracker';
 import type { ProtectedLocations } from '../main/chat/protectedLocations';
 
 /** The facts about the machine a runtime runs on that it cannot learn without the app shell. */
@@ -13,6 +15,10 @@ export type HostEnvironment = {
   homeDirectory: string;
   appName: string;
   platform: NodeJS.Platform;
+  /** A prerelease build: the default for the sandbox network preference. */
+  prerelease?: boolean;
+  /** This build's full version, canary suffix included; stamped on every approval-log entry. */
+  appVersion?: string;
 };
 
 /**
@@ -26,7 +32,15 @@ export type HostEventSink = {
   sessionStatus(event: ChatSessionStatusEvent, statusChanged: boolean): void;
   queueChanged(event: ChatQueueEvent): void;
   taskDecisions(decisions: PendingTaskDecision[]): void;
-  loopChanged(sessionId: string, state: LoopState | null): void;
+  /** A session's loop changed, null once it stopped; a sink with no window to tell leaves it out. */
+  loopChanged?(sessionId: string, state: LoopState | null): void;
+  /** The local history index changed; a sink that has no window to tell leaves it out. */
+  historyChanged?(): void;
+  /** Message search backfill progress; a final one with done equal to total ends it. */
+  historyIndexing?(progress: IndexingProgress): void;
+  messageSearchChanged?(state: MessageSearchState): void;
+  /** A background process of the session started, ended or was stopped; a sink with no window to tell leaves it out. */
+  backgroundChanged?(sessionId: string): void;
 };
 
 /**
@@ -55,6 +69,7 @@ export type HostAuth = Pick<AuthService, 'getApiClient' | 'getState'>;
 export type HostMachineTools = {
   browser?: ChatServiceDeps['browser'];
   screen?: ChatServiceDeps['screen'];
+  clientTools?: ChatServiceDeps['clientTools'];
   simulator?: ChatServiceDeps['simulator'];
   model?: ChatServiceDeps['model'];
   prepareImage?: ChatServiceDeps['prepareImage'];
@@ -72,7 +87,10 @@ export type HostProtection = {
   permission: ProtectedLocations;
 };
 
-export type HostPullRequests = Pick<PrMonitor, 'bindForAgent' | 'dismiss' | 'forget'>;
+export type HostPullRequests = Pick<PrMonitor, 'bindForAgent' | 'dismiss' | 'forget' | 'bindingOf'> & {
+  /** Review sub-sessions' records, which the archive guard reads; see archiveFromSidebar. */
+  readonly reviews?: Pick<ReviewTracker, 'recordOf'>;
+};
 
 /**
  * Collaborators the app still builds and the runtime only passes through to the chat service.
@@ -90,6 +108,7 @@ export type HostCollaborators = Pick<
   | 'capabilities'
   | 'media'
   | 'videoJobs'
+  | 'directModes'
   | 'sidebarSections'
   | 'mcp'
   | 'history'
@@ -98,11 +117,14 @@ export type HostCollaborators = Pick<
   | 'skills'
   | 'spareWorktrees'
   | 'shareableUnderProtected'
+  | 'discardUnsentWebNotebook'
 > & {
   /** Read per call: the monitor is built from the runtime's own store and service, so it exists only after them. */
   pullRequests?(): HostPullRequests;
+  /** The "search message text" preference and its index; present only when `history` is. */
+  messageSearch?: MessageSearchControl;
+  /** Saved model servers' names by id, for the local usage breakdown; see LocalUsageService. */
+  modelServerNames?(): Promise<ReadonlyMap<string, string>>;
 };
 
-export type HostHooks = Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'> & {
-  observeStream?(event: ChatStreamEvent): void;
-};
+export type HostHooks = Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'>;

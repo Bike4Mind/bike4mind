@@ -6,6 +6,7 @@ import {
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
+  NOTEBOOK_NOT_OWNED_ERROR_CODE,
   REQUEST_TIMEOUT_ERROR_CODE,
   UPGRADE_REQUIRED_ERROR_CODE,
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,
@@ -28,6 +29,7 @@ import { FallbackInfoSchema } from './llm';
 import { SystemPromptDetailSchema } from './contextTelemetry';
 import { ASSISTANT_PREFILL_UNSUPPORTED_ERROR_CODE, COMPLETION_TOOL_ERROR_CODES } from './cliCompletions';
 import { ChatToolModeSchema } from './promptMeta';
+import { PUBLIC_LAKES_RETRIEVAL_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 
 /**
  * OpenAI's minimum output budget (it rejects `max_output_tokens` below 16 with a 400), the
@@ -167,6 +169,7 @@ export const SimplifiedChatRequestSchema = z.object({
         'defer to organization, session and data-lake guidance. Over the cap is a 422, never ' +
         'truncated.'
     ),
+  public_lakes: PublicLakeScopeSchema.optional().describe(PUBLIC_LAKES_RETRIEVAL_DESCRIPTION),
 });
 
 export type SimplifiedChatRequest = z.infer<typeof SimplifiedChatRequestSchema>;
@@ -176,8 +179,8 @@ export type SimplifiedChatRequest = z.infer<typeof SimplifiedChatRequestSchema>;
  * `type`/`errorCode` pair below is the same classifier the `wait: true` body and
  * the polled quest (`GET /api/v1/quests/{id}`) carry, so it is modelled once here.
  * The rest of the `wait: true` body is ChatWaitResponseSchema below. The
- * handler assembles the ack body inline (apps/client/pages/api/chat.ts), so
- * this schema MUST stay in sync with that `res.json({...})` shape.
+ * handler assembles the ack body inline (apps/client/server/chatCompletion/turns/chatTurnRoute.ts),
+ * so this schema MUST stay in sync with that `res.json({...})` shape.
  */
 export const ChatAckSchema = z.object({
   id: z.string(),
@@ -213,7 +216,8 @@ export const ChatAckSchema = z.object({
   // both the async ACK and the `wait: true` body, and modelled here so the spec and the typed
   // client carry it - the request field's description points callers at `unrecognizedTools` as the
   // only way to discover a mistyped tool id, and a documented discovery mechanism has to be in the
-  // contract rather than in prose. Built by `buildToolMeta` in apps/client/pages/api/chat.ts.
+  // contract rather than in prose. Built by `buildToolMeta` in
+  // apps/client/server/chatCompletion/turns/chatTurnRoute.ts.
   tools: z
     .object({
       // Absent when the caller named tools without sending a mode.
@@ -255,8 +259,8 @@ const SystemPromptTextDisclosureSchema = z.object({
 
 /**
  * The completed-turn body POST /api/chat returns with `wait: true`. Like the ACK it is
- * assembled inline in apps/client/pages/api/chat.ts and MUST stay in sync with that
- * `res.json({...})` shape.
+ * assembled inline in apps/client/server/chatCompletion/turns/chatTurnRoute.ts and MUST
+ * stay in sync with that `res.json({...})` shape.
  */
 export const ChatWaitResponseSchema = ChatAckSchema.extend({
   type: z.enum(CHAT_HISTORY_ITEM_TYPES),
@@ -343,13 +347,6 @@ export type ChatQuestPollResult = z.infer<typeof ChatQuestPollResultSchema>;
 export const ApiErrorSchema = z.object({
   error: z.string(),
   request_id: z.string().optional(),
-  /**
-   * Deprecated, sunset 2026-12-01. The `name` of whatever was thrown - our own error
-   * classes usually, a library/driver class name on an unhandled 500 - added to every
-   * body by apps/client's errorHandler. Documented here so the runtime and the spec
-   * agree while it is still served; do not build on it. See CONVENTIONS.md section 1.
-   */
-  name: z.string().optional(),
 });
 
 /**
@@ -360,8 +357,8 @@ export const ApiErrorSchema = z.object({
  *
  * Derived from `ApiErrorSchema` rather than re-declaring `error`/`request_id`:
  * both of those 422s are *thrown*, so errorHandler serves the body and adds
- * `name`. Extending is what keeps that documented here (and what drops it again
- * on the sunset date) instead of leaving a bespoke copy behind to drift.
+ * `request_id`. Extending is what keeps that documented here instead of leaving a
+ * bespoke copy behind to drift.
  *
  * Also covers `spend_cap_exceeded`; the name is a published OpenAPI component, so it stays.
  */
@@ -557,12 +554,16 @@ export const ModelPolicyForbiddenErrorSchema = MeteredForbiddenErrorSchema.exten
     .optional(),
 });
 
-/** 403 on POST /api/chat: the completions refusals, or a built-in tool the organization policy does not allow. */
+/**
+ * 403 on POST /api/chat: the completions refusals, a built-in tool the organization policy does not allow, or a
+ * call made with an MCP key naming a notebook the caller does not own.
+ */
 export const ChatForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
   errorCode: z
     .enum([
       ACCOUNT_SUSPENDED_ERROR_CODE,
       MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+      NOTEBOOK_NOT_OWNED_ERROR_CODE,
       ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
       ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
       SPEND_FROZEN_ERROR_CODE,

@@ -10,6 +10,7 @@ const mockCapCheck = vi.hoisted(() => vi.fn());
 const mockFindActiveFreeze = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 const mockRecordFirstChatValue = vi.hoisted(() => vi.fn(async () => false));
 const mockLiveActivityEnd = vi.hoisted(() => vi.fn(async () => undefined));
+const mockSettleFeatureOperation = vi.hoisted(() => vi.fn(async () => undefined));
 const mockResolveCallableFunctions = vi.hoisted(() => vi.fn(async (_user: unknown) => true));
 
 // This exercises only the db-adapter assembly in getStaticOptions: the surface
@@ -24,6 +25,9 @@ const benignStub: ProxyHandler<object> = {
   },
 };
 
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  settleFeatureOperationFromQuest: mockSettleFeatureOperation,
+}));
 vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, {
     get() {
@@ -170,6 +174,13 @@ describe('questProcessor getStaticOptions', () => {
     const { operationalBillingAdapters } = await import('@bike4mind/server-utils/billing/operationalBilling');
 
     expect(getStaticOptions().db.operationalBilling).toBe(operationalBillingAdapters);
+  }, 120_000);
+
+  it('wires Space membership so Space lake grants resolve in chat turns', async () => {
+    const { getStaticOptions } = await import('./questProcessor');
+    const { lakeSpaceMembership } = await import('@bike4mind/server-utils/dataLakes/lakeSpaceMembership');
+
+    expect(getStaticOptions().db.spaceMembership).toBe(lakeSpaceMembership);
   }, 120_000);
 
   it('wires the save_content_to_data_lake audit adapters', async () => {
@@ -407,6 +418,7 @@ describe('processQuest', () => {
       mockProcess.mockClear();
       mockCapCheck.mockClear();
       mockLiveActivityEnd.mockClear();
+      mockSettleFeatureOperation.mockClear();
 
       await expect(run()).resolves.toBeUndefined();
 
@@ -419,6 +431,7 @@ describe('processQuest', () => {
       expect(mockCapCheck).not.toHaveBeenCalled();
       expect(mockProcess).not.toHaveBeenCalled();
       expect(mockLiveActivityEnd.mock.calls).toEqual([['failed']]);
+      expect(mockSettleFeatureOperation).toHaveBeenCalledWith('quest-1', expect.anything());
       settle.mockRestore();
     }, 120_000);
 

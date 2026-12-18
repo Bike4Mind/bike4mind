@@ -86,6 +86,7 @@ it('parses reasoned catalog entries without counting comments', () => {
 describe('mandatory full-history CI gate', () => {
   const workflow = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
   const job = workflow.slice(workflow.indexOf('\n  repo-guards:'), workflow.indexOf('\n  secret-scan:'));
+  const guards = readFileSync(resolve(root, 'scripts/repo-guards.sh'), 'utf8');
   const gate = readFileSync(resolve(root, 'scripts/check-contract-gate.sh'), 'utf8');
   const filter = readFileSync(resolve(root, '.github/actions/changes-filter/action.yml'), 'utf8');
   const exclusions = filter
@@ -97,8 +98,9 @@ describe('mandatory full-history CI gate', () => {
   it('runs the inventory check from the existing blocking full-history job', () => {
     expect(job).toContain("if: needs.changes.outputs.deployable == 'true'");
     expect(job).toContain('fetch-depth: 0');
-    expect(job).toContain('run: bash scripts/check-contract-gate.sh');
-    expect(job).toMatch(/^ {8}run: node scripts\/check-provider-call-inventory\.mjs$/m);
+    expect(job).toMatch(/^ {8}run: bash scripts\/repo-guards\.sh /m);
+    expect(guards).toMatch(/^check \S+ bash scripts\/check-contract-gate\.sh$/m);
+    expect(guards).toMatch(/^\s*check \S+ node scripts\/check-provider-call-inventory\.mjs$/m);
     expect(gate).not.toContain('check-provider-call-inventory.mjs');
     expect(gate).toContain('set -euo pipefail');
   });

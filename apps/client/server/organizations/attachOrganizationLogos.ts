@@ -1,4 +1,4 @@
-import { AppFile } from '@bike4mind/database/content';
+import { AppFile } from '@bike4mind/database/models/content/AppFileModel';
 
 type OrgWithLogo = { logoFileId?: unknown; logo?: unknown };
 

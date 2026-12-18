@@ -1,4 +1,10 @@
-import { DATALAKE_TAG_PREFIX, DATALAKE_TAG_STRENGTH, prefixArmTagNames } from '@bike4mind/common';
+import {
+  DATALAKE_TAG_PREFIX,
+  DATALAKE_TAG_STRENGTH,
+  prefixArmTagNames,
+  BadRequestError,
+  NotFoundError,
+} from '@bike4mind/common';
 import type {
   DataLakeMembershipScope,
   IDataLakeAccessGrantRepository,
@@ -7,11 +13,11 @@ import type {
   IFabFileRepository,
   LakeMembershipChangeOrigin,
 } from '@bike4mind/common';
-import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { assertLakeWritable } from './assertLakeAccess';
 import { type ManageActor } from './manageRule';
 import { resolveCanManageLake } from './authorizeLakeManage';
 import { lakeMembershipScope } from './lakeMembershipScope';
+import { lakeMemoryOwnerId } from './lakeMemoryOwnerId';
 import { recordLakeMembershipChange, type LakeMembershipAuditAdapters } from './recordLakeMembershipChange';
 import { storedTagNames } from '../tagService/bulkTagNames';
 import {
@@ -63,7 +69,14 @@ export type MembershipLake = Pick<
   IDataLakeDocument,
   // `name` and `requiredPassageTokenTarget` are carried for the admission contract (#1680), which
   // the join path consults before a file becomes a member - not used by the writes themselves.
-  'id' | 'name' | 'datalakeTag' | 'fileTagPrefix' | 'createdByUserId' | 'organizationId' | 'requiredPassageTokenTarget'
+  | 'id'
+  | 'name'
+  | 'datalakeTag'
+  | 'fileTagPrefix'
+  | 'createdByUserId'
+  | 'ownerKind'
+  | 'organizationId'
+  | 'requiredPassageTokenTarget'
 >;
 
 // Membership decides who a file's bytes are billed to (reassignStorageOwner), so both doors take the
@@ -221,7 +234,7 @@ export const removeFileFromLake = async (
   // not membership in this lake, and unaffected by this write.
   const { inLake, tagsToPull, contentTags } = lakeMembershipSignals(lake, file);
   if (!file || !inLake) {
-    if (file) await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lake.createdByUserId, file.id);
+    if (file) await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lakeMemoryOwnerId(lake), file.id);
     // LOAD-BEARING for #2248's restore door: this refusal is the entire reason a removal record
     // (see removeFileFromDataLake) can never be minted for a file this lake never held - there is
     // no way to bootstrap one, since the only paths that make a file `inLake` in the first place
@@ -238,7 +251,7 @@ export const removeFileFromLake = async (
   // One atomic $pull for both signals. Two writes would leave a window - and on a crash, a
   // permanent state - where the meta-tag is gone but a prefixed tag still matches this lake.
   const pulled = await db.fabFiles.pullTagsByFabFileId(file.id, tagsToPull);
-  await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lake.createdByUserId, file.id);
+  await db.memoryLedger.markSourceShredded('lake', lake.datalakeTag, lakeMemoryOwnerId(lake), file.id);
   // Recorded AFTER the write lands, matching the auto-activate config event: the membership
   // change is the artifact, and it has already happened by the time this runs.
   //

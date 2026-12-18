@@ -1,5 +1,5 @@
 import { AdminRoleIdSchema, sortAdminPermissions, type AdminPermissionId, type AdminRole } from '@bike4mind/common';
-import { adminRoleRepository } from '@bike4mind/database';
+import { adminRoleRepository } from '@bike4mind/database/models/infra/admin/AdminRoleModel';
 
 type RoleHolder = {
   adminRoleIds?: readonly unknown[] | null;

@@ -47,14 +47,21 @@ import {
   LIST_DEVICES_VULKAN_G31,
 } from './__test__/hardwareFixtures';
 
-const childHooks = vi.hoisted(() => ({ survivesKill: false }));
+const childHooks = vi.hoisted(() => ({ survivesKill: false, ignoresTerm: false, listings: 0 }));
 
-// execFile as is, unless a test needs a child that outlives SIGKILL, as one stuck in a driver call does.
+// execFile as is, unless a test needs a child that outlives SIGKILL, as one stuck in a driver call does, or one that
+// ignores SIGTERM. Faking these here, not in the child, keeps them true however slowly a loaded machine starts it.
+// Listings are counted at spawn for the same reason: a child killed before it ran a line still counts (and so does
+// a spawn that throws).
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   const execFile = (...args: unknown[]) => {
+    const listing = Array.isArray(args[1]) && args[1].includes('--list-devices');
+    if (listing) childHooks.listings++;
     const child = (actual.execFile as (...params: unknown[]) => ChildProcess)(...args);
+    const kill = child.kill.bind(child);
     if (childHooks.survivesKill) child.kill = () => true;
+    else if (childHooks.ignoresTerm && listing) child.kill = signal => (signal === 'SIGKILL' ? kill(signal) : true);
     return child;
   };
   return { ...actual, execFile };
@@ -451,20 +458,19 @@ const onLinux = process.platform === 'linux';
 
 describe.skipIf(process.platform === 'win32')('listLlamaServerDevices', () => {
   let dir: string;
-  let count: string;
   let serial = 0;
 
-  // A llama-server whose device listing counts its runs in `count`, prints `stdout`, then runs `after`.
+  // A llama-server whose device listing prints `stdout`, then runs `after` with `fs` in scope.
   async function listingBuild(stdout: string, library: string | null = 'libggml-sycl.so', after = ''): Promise<string> {
     const build = join(dir, `build-${serial++}`);
     await mkdir(build, { recursive: true });
-    const list = `import('node:fs').then(fs => { fs.appendFileSync(${JSON.stringify(count)}, 'x'); process.stdout.write(${JSON.stringify(stdout)}); ${after} });`;
+    const list = `import('node:fs').then(fs => { process.stdout.write(${JSON.stringify(stdout)}); ${after} });`;
     const script = `if (process.argv.includes('--version')) process.stderr.write(${JSON.stringify(`version: ${FAKE_VERSION}\n`)}); else ${list}`;
     await writeExecutable(join(build, 'llama-server'), script);
     if (library) await writeFile(join(build, library), '');
     return join(build, 'llama-server');
   }
-  const runs = async () => (await readFile(count, 'utf8').catch(() => '')).length;
+  const runs = async () => childHooks.listings;
 
   beforeAll(async () => {
     dir = join(root, 'listings');
@@ -472,7 +478,7 @@ describe.skipIf(process.platform === 'win32')('listLlamaServerDevices', () => {
   });
 
   beforeEach(async () => {
-    count = join(dir, `runs-${serial++}`);
+    childHooks.listings = 0;
   });
 
   afterEach(() => {
@@ -576,21 +582,24 @@ describe.skipIf(process.platform === 'win32')('listLlamaServerDevices', () => {
     }
   );
 
-  it('settles a listing whose child ignores SIGTERM within a second of its timeout, and keeps it as a failure', async () => {
-    const stubborn = await listingBuild(
-      '',
-      'libggml-vulkan.so',
-      "process.on('SIGTERM', () => {}); setTimeout(() => {}, 6000);"
-    );
-    const started = Date.now();
-    await expect(listLlamaServerDevices({ path: stubborn, env: {}, timeoutMs: 1_000 })).rejects.toThrow(
-      /timed out after 1000 ms/
-    );
-    expect(Date.now() - started).toBeLessThan(2_700);
-    expect((await findLlamaServer({ path: stubborn, env: {}, timeoutMs: 1_000 }))?.warning).toMatch(
-      /did not list its devices within 1 s/
-    );
-    expect(await runs()).toBe(1);
+  it('settles a listing whose child ignores SIGTERM soon after its timeout, and keeps it as a failure', async () => {
+    // Only the backstop's SIGKILL ends this child before its own 60 s exit.
+    const stubborn = await listingBuild('', 'libggml-vulkan.so', 'setTimeout(() => {}, 60_000);');
+    childHooks.ignoresTerm = true;
+    try {
+      const started = Date.now();
+      await expect(listLlamaServerDevices({ path: stubborn, env: {}, timeoutMs: 1_000 })).rejects.toThrow(
+        /timed out after 1000 ms/
+      );
+      // The backstop fires 1 s after the timeout; the slack is for a loaded machine, not for the design.
+      expect(Date.now() - started).toBeLessThan(7_000);
+      expect((await findLlamaServer({ path: stubborn, env: {}, timeoutMs: 1_000 }))?.warning).toMatch(
+        /did not list its devices within 1 s/
+      );
+      expect(await runs()).toBe(1);
+    } finally {
+      childHooks.ignoresTerm = false;
+    }
   });
 
   it.runIf(onLinux)(

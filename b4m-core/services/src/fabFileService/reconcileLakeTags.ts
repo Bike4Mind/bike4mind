@@ -18,6 +18,7 @@ import {
 import { makeLakeGrantResolver } from '../dataLakeService/authorizeLakeManage';
 import { canColdAddFileToLake } from '../dataLakeService/manageRule';
 import { reconcileDataLakeFallbackTags } from '../dataLakeService/fallbackLakeTags';
+import { prefixArmJoinRefusal } from '../dataLakeService/prefixArmJoinGate';
 import type { MembershipActor, MembershipLake } from '../dataLakeService/lakeMembership';
 import { findPrefixArmChanges, loadPrefixArmCandidateLakes } from '../dataLakeService/prefixArmMembership';
 import { recomputeLakeStats } from '../dataLakeService/recomputeLakeStats';
@@ -71,6 +72,12 @@ interface ReconcileLakeTagsAdapters extends LakeConfigAuditAdapters, LakeMembers
    * same convention as `assertDataLakeWriteScope` letting through a caller with no `apiKeyInfo`.
    */
   assertWriteScope?: () => void;
+  /**
+   * Drop the newly added content tags behind a refused prefix-arm join instead of throwing. For a
+   * caller carrying tags forward rather than acting on a user's request (session summarization),
+   * where a deterministic refusal would fail every retry of an otherwise valid write.
+   */
+  dropRefusedPrefixArmJoins?: boolean;
 }
 
 export interface LakeTagReconciliation {
@@ -110,12 +117,11 @@ const isMetaTag = (name: string): boolean => name.toLowerCase().startsWith(DATAL
  * have DROPPED are force-carried too - see the `unmanagedPreservedLakes` and
  * `unmanagedDroppedPrefixNames` force-carries below. Without that, a mere file-share recipient
  * could use this whole-array door to strip another user's lake's content tags despite having no
- * rights over the lake itself. This protection is asymmetric by design and only covers REMOVAL:
- * adding a new content tag under a lake's prefix, or resending an existing one at a different
- * strength, stays ungated for any actor - that already was, and remains, today's "automatic
- * membership" model for content tags (see the mirror-case comment below). An unmanaged "rename"
- * (old name dropped, new name added) is therefore only half-blocked: the old tag is force-carried
- * back rather than lost, but the new one is still added alongside it.
+ * rights over the lake itself. A content tag that newly makes the file a prefix-arm member is a
+ * join and is gated on manage rights (see the mirror-case comment below). Adding another tag
+ * under a prefix the file already satisfies, or resending one at a different strength, is not a
+ * join and stays ungated, so an unmanaged "rename" (old name dropped, new name added) is only
+ * half-blocked: the old tag is force-carried back, but the new one is still added alongside it.
  *
  * Because a JOIN needs no write beyond persisting the array itself (the caller's `tagsToPersist`
  * already carries the canonical meta-tag or content tag), `commit()` only ever recomputes stats -
@@ -153,7 +159,14 @@ export const reconcileLakeTags = async (
   fabFileId: string,
   currentTagNames: string[],
   desiredTags: { name: string; strength: number }[],
-  { db, logger, fileOwnerUserId, fileChunkedPassageTokenTarget, assertWriteScope }: ReconcileLakeTagsAdapters
+  {
+    db,
+    logger,
+    fileOwnerUserId,
+    fileChunkedPassageTokenTarget,
+    assertWriteScope,
+    dropRefusedPrefixArmJoins,
+  }: ReconcileLakeTagsAdapters
 ): Promise<LakeTagReconciliation> => {
   // `primaryTag` (a separate string field on the route, gated there against `datalake:*` meta-tags
   // alongside `tags`) is deliberately absent from `ordinaryTags`: no lake read arm consults
@@ -259,7 +272,7 @@ export const reconcileLakeTags = async (
   ];
   // previousTags only needs names: the tagger reads nothing else off it, and the departed-lake
   // set it computes is what the doc comment above notes never actually finds anything to retract.
-  const reconciledTags = await reconcileDataLakeFallbackTags(tagsToPersist, {
+  let reconciledTags = await reconcileDataLakeFallbackTags(tagsToPersist, {
     db,
     logger,
     previousTags: currentTagNames.map(name => ({ name })),
@@ -294,19 +307,33 @@ export const reconcileLakeTags = async (
   // Only the prefix arm reaches here with no route-level scope check yet - see
   // assertWriteScope's own doc comment.
   if (prefixArmJoins.length > 0) assertWriteScope?.();
-  // The mirror case: a write that newly satisfies a lake's prefix arm is automatic MEMBERSHIP
-  // (today's accepted model for content tags - the read-side predicate grants it purely on the
-  // tag, with no permission check either). `joins`/`statsOnlyJoins` used to also decide whether a
-  // recompute could publish a draft lake (activateIfDraft) - that side effect is gone, so
-  // the split below is now only a bookkeeping convenience (managed vs predicate-only membership),
-  // not a gate: both arrays get the same stats recompute in commit() below.
+  // The mirror case: a write that newly satisfies a lake's prefix arm is membership, gated on
+  // current manage rights and the cold-add ownership rule, as in toggleTags.
   // Prime grants for the prefix-arm lakes (the unmanaged-dropped-prefix check further down
   // consults them), reusing the cached meta-tag lakes.
   await grantResolver.prime([...prefixArmJoins.map(j => j.lake), ...prefixArmCandidateLakes]);
-  const statsOnlyJoins: MembershipLake[] = [];
+  const allowedPrefixArmJoins: typeof prefixArmJoins = [];
+  const refusedSignalTags = new Set<string>();
   for (const j of prefixArmJoins) {
-    if (canManage(j.lake)) joins.push(j.lake);
-    else statsOnlyJoins.push(j.lake);
+    const mayJoin = canManage(j.lake) && canColdAddFileToLake(j.lake, actor, grantResolver.get(j.lake.id), owner);
+    if (mayJoin) {
+      assertLakeWritable(j.lake);
+      allowedPrefixArmJoins.push(j);
+      continue;
+    }
+    if (!dropRefusedPrefixArmJoins) throw prefixArmJoinRefusal(j.signalTags[0]);
+    for (const name of j.signalTags) refusedSignalTags.add(name);
+  }
+  if (refusedSignalTags.size > 0) {
+    logger?.warn?.(
+      `reconcileLakeTags: dropped tag(s) that would join a data lake the actor cannot manage: ${[...refusedSignalTags].join(', ')}`,
+      fabFileId
+    );
+    reconciledTags = reconciledTags.filter(tag => !refusedSignalTags.has(tag.name));
+  }
+  // Two lakes can share a prefix, so a dropped tag may have been an allowed lake's only signal too.
+  for (const j of allowedPrefixArmJoins) {
+    if (j.signalTags.some(name => !refusedSignalTags.has(name))) joins.push(j.lake);
   }
 
   // The admission contract (#1680) over EVERY lake this write joins - meta-tag and prefix-arm,
@@ -318,7 +345,7 @@ export const reconcileLakeTags = async (
   // An unresolvable owner joins nothing (see the owner warning above), so there is nothing to grade.
   if (owner !== undefined) {
     await assertLakeAdmission(
-      [...joins, ...statsOnlyJoins],
+      joins,
       [
         {
           id: fabFileId,
@@ -354,9 +381,8 @@ export const reconcileLakeTags = async (
   // above. (b)/(c) matter because the meta-tag preserve only protects membership, not the lake's
   // curated content-tag taxonomy - a mere file-share recipient (findAccessibleById admits a read/
   // write share) could otherwise use this whole-array door to silently strip or rewrite another
-  // user's lake's content tags despite having no rights over that lake at all. (This does not
-  // extend to a NEW content tag under a lake's prefix - adding one is today's accepted "automatic
-  // membership" model for content tags, unchanged by this fix.) Restores each tag's ORIGINAL
+  // user's lake's content tags despite having no rights over that lake at all. (A NEW content tag
+  // under a lake's prefix is a join, refused above for an actor who cannot manage it.) Restores each tag's ORIGINAL
   // strength (a content tag's strength is user-meaningful, unlike a meta-tag's fixed
   // DATALAKE_TAG_STRENGTH; a stored tag with none defaults to 0, matching every other content-tag
   // write in this codebase - never the meta-tag constant), so re-fetch the stored doc only on this
@@ -407,7 +433,7 @@ export const reconcileLakeTags = async (
       // Recorded BEFORE the stats recompute, not after: the join is already persisted by the time
       // `commit()` runs, and recording is best-effort while `recomputeLakeStats` can throw - a
       // throw there would otherwise lose this lake's event AND every later join's in one go.
-      for (const lake of [...joins, ...statsOnlyJoins]) {
+      for (const lake of joins) {
         if (recomputed.has(lake.id)) continue;
         await recordLakeMembershipChange({ actor, lake, fabFileId, action: 'added', origin: 'person' }, { db, logger });
         await recomputeLakeStats(lake, { db, logger });

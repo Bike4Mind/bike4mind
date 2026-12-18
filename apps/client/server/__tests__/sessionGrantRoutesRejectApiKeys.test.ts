@@ -41,6 +41,7 @@ const MINTING_HELPERS: Record<string, RegExp> = {
   generateAuthCode: /\bgenerateAuthCode\(/,
   mintRefreshFamily: /\bmintRefreshFamily\(/,
   mintDesktopWebSessionCode: /\bmintDesktopWebSessionCode\(/,
+  authorizeConnector: /\bauthorizeConnector\(/,
 };
 const SESSION_GRANT_MARKERS = [
   ...Object.values(MINTING_HELPERS),

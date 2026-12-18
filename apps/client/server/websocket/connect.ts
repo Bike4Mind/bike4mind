@@ -200,7 +200,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2 & APIGa
     if (!ticketIdentity && !auth.apiKeyId && (await isMfaEnrollmentOwed(user))) {
       throw new ForbiddenError(MFA_ENROLLMENT_REQUIRED_MESSAGE);
     }
-    await assertRealtimeSessionActive(auth.sid);
+    await assertRealtimeSessionActive(auth.sid, user.id);
     // Completions and agent runs stream over this socket, so an admin's `all` IP block refuses the connection.
     if (!user.isAdmin) {
       // No CloudFront fronts the WebSocket API, so every forwarding header on the upgrade request is

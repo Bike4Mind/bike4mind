@@ -3,6 +3,7 @@ import { createModalVideoSchema } from '../types/entities/ModalTypes';
 import {
   fromPublicReleaseNoteImage,
   PublicReleaseNoteSchema,
+  ReleaseNotesJobPayloadSchema,
   ReleaseNoteMediaParamsSchema,
   ReleaseNoteSchema,
   releaseNoteMediaUrl,
@@ -107,5 +108,27 @@ describe('release note image', () => {
     expect(releaseNoteMediaUrl(note, 'image-landscape')).toBe('i');
     expect(releaseNoteMediaUrl(note, 'image-portrait')).toBeNull();
     expect(releaseNoteMediaUrl({ video: null }, 'image-landscape')).toBeNull();
+  });
+});
+
+describe('release-note generation identity', () => {
+  const payload = {
+    kind: 'release-notes',
+    schemaVersion: 1,
+    releaseTag: 'v1',
+    deployedSha: 'sha',
+    deployedAt: '2026-01-01',
+    releaseUrl: 'https://example.com/release',
+    previousTag: null,
+    prs: [],
+  };
+  it('accepts existing queued payloads and an explicitly supplied intent', () => {
+    expect(ReleaseNotesJobPayloadSchema.parse(payload).generationId).toBeUndefined();
+    expect(ReleaseNotesJobPayloadSchema.parse({ ...payload, generationId: 'explicit-intent' }).generationId).toBe(
+      'explicit-intent'
+    );
+  });
+  it.each(['', 'x'.repeat(129), ' ', 'bad/id', 'bad\nid'])('rejects an invalid generation identity', generationId => {
+    expect(ReleaseNotesJobPayloadSchema.safeParse({ ...payload, generationId }).success).toBe(false);
   });
 });

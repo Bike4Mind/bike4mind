@@ -22,8 +22,8 @@ import {
 } from './modelAdmission';
 
 const { getSettingsMap } = vi.hoisted(() => ({ getSettingsMap: vi.fn() }));
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap,
 }));
 
@@ -582,7 +582,7 @@ describe('organization model policy', () => {
   it('admits the successor of an allowlisted retired model', async () => {
     const successor = {
       ...priced,
-      id: 'global.anthropic.claude-sonnet-4-6',
+      id: 'global.anthropic.claude-sonnet-5-5',
       backend: ModelBackend.Bedrock,
     } as ModelInfo;
     const admission = createModelAdmission({

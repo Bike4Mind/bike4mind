@@ -84,6 +84,60 @@ describe('createProductionAudio', () => {
     await expect(audio.speech({ text: 'hello' })).resolves.toMatchObject({ ok: false, code: 'pending' });
   });
 
+  it('leaves a clip pending without stepping it once the call deadline has passed', async () => {
+    const jobs = makeJobs();
+    const audio = createProductionAudio(makeContext(), { jobs }, { deadlineAt: Date.now() - 1 });
+    await expect(audio.speech({ text: 'hello' })).resolves.toMatchObject({ ok: false, code: 'pending' });
+    expect(jobs.createSpeechJob).toHaveBeenCalledTimes(1);
+    expect(jobs.runInline).not.toHaveBeenCalled();
+  });
+
+  it('places a replayed speech clip the worker already finished, even past the call deadline', async () => {
+    const jobs = makeJobs({
+      createSpeechJob: vi.fn(async () => ({
+        ok: true,
+        created: false,
+        job: finished('speech', { fileId: FILE_ID, durationSeconds: 2 }),
+      })),
+    } as never);
+    const context = makeContext();
+    const audio = createProductionAudio(context, { jobs }, { deadlineAt: Date.now() - 1 });
+    await expect(audio.speech({ text: 'hello' })).resolves.toEqual({
+      ok: true,
+      fileId: FILE_ID,
+      durationMs: 2000 - MP3_TAIL_MARGIN_MS,
+    });
+    expect(jobs.runInline).not.toHaveBeenCalled();
+    expect((context as { statusUpdate: ReturnType<typeof vi.fn> }).statusUpdate).not.toHaveBeenCalled();
+  });
+
+  it('places a replayed sound effect the worker already finished, even past the call deadline', async () => {
+    const jobs = makeJobs({
+      createSoundEffectJob: vi.fn(async () => ({
+        ok: true,
+        created: false,
+        job: finished('sound_effect', { fileId: FILE_ID, durationSeconds: 1 }),
+      })),
+    } as never);
+    const audio = createProductionAudio(makeContext(), { jobs }, { deadlineAt: Date.now() - 1 });
+    await expect(audio.soundEffect({ prompt: 'a cap pops', durationSeconds: 1 })).resolves.toEqual({
+      ok: true,
+      fileId: FILE_ID,
+      durationMs: 1000 - MP3_TAIL_MARGIN_MS,
+    });
+    expect(jobs.runInline).not.toHaveBeenCalled();
+  });
+
+  it('keys the job by the job scope in place of the Quest', async () => {
+    const jobs = makeJobs();
+    await createProductionAudio(makeContext(), { jobs }, { jobScope: 'action:run-1' }).speech({ text: 'hello' });
+    await createProductionAudio(makeContext(), { jobs }, { jobScope: 'action:run-2' }).speech({ text: 'hello' });
+    await createProductionAudio(makeContext(), { jobs }).speech({ text: 'hello' });
+    const keys = vi.mocked(jobs.createSpeechJob).mock.calls.map(([input]) => input.idempotencyKey);
+    expect(keys[0]).toContain('action:run-1');
+    expect(new Set(keys).size).toBe(3);
+  });
+
   it('reports a finished clip that was not saved to Files', async () => {
     const jobs = makeJobs({ runInline: vi.fn(async () => finished('speech', { durationSeconds: 1 })) });
     const audio = createProductionAudio(makeContext(), { jobs });

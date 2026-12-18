@@ -16,8 +16,8 @@ const mocks = vi.hoisted(() => ({
   logger: { warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ImageModerationIncidentModel', () => ({
   imageModerationIncidentRepository: {
     record: mocks.record,
     markAlerted: mocks.markAlerted,
@@ -26,7 +26,7 @@ vi.mock('@bike4mind/database', () => ({
     markEscalationAlertQueued: mocks.markEscalationAlertQueued,
   },
 }));
-vi.mock('@bike4mind/utils', () => ({ getSettingsMap: mocks.getSettingsMap }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsMap: mocks.getSettingsMap }));
 vi.mock('@bike4mind/observability', () => ({
   Logger: { globalInstance: mocks.logger, error: mocks.queueFailureLog },
 }));

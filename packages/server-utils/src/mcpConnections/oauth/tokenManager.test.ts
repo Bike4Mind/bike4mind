@@ -14,8 +14,8 @@ const h = vi.hoisted(() => ({
   dropRegistration: vi.fn(async () => undefined),
 }));
 
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/database')>()),
+vi.mock('@bike4mind/database/models/ai/McpConnectionModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/ai/McpConnectionModel')>()),
   mcpConnectionRepository: h.repo,
 }));
 vi.mock('@bike4mind/mcp/remote', async importOriginal => ({

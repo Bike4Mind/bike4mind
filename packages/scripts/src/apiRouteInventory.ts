@@ -63,7 +63,7 @@ export type ScopeTable = {
 };
 
 const ROUTE_FILE_PATTERN = /\.(ts|tsx)$/;
-const OPTIONAL_AUTH_PATTERN = /\b(optionalAuth|optionalJwtAuth)\b/;
+const OPTIONAL_AUTH_PATTERN = /\b(optionalAuth|optionalJwtAuth|createOptionalAuth)\b/;
 
 function parse(fileName: string, text: string): ts.SourceFile {
   return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -257,7 +257,9 @@ function readBaseApiOptions(call: ts.CallExpression, { table, objects, optionalA
     } else if (ts.isPropertyAssignment(property) && ts.isIdentifier(property.name)) {
       if (property.name.text === 'auth') auth = readAuthOption(unwrap(property.initializer), optionalAuth);
       if (property.name.text === 'requiredScopes') scopes = resolveScopes(property.initializer, table);
-      if (property.name.text === 'adminPermissions') permissions = readAdminPermissions(property.initializer, objects);
+      if (property.name.text === 'adminPermissions') {
+        permissions = readAdminPermissions(property.initializer, objects, table);
+      }
     }
   }
   return { auth, scopes, permissions };
@@ -265,7 +267,8 @@ function readBaseApiOptions(call: ts.CallExpression, { table, objects, optionalA
 
 function readAdminPermissions(
   value: ts.Expression,
-  objects: ReadonlyMap<string, ts.ObjectLiteralExpression>
+  objects: ReadonlyMap<string, ts.ObjectLiteralExpression>,
+  table: ScopeTable
 ): MethodPermission[] {
   const unwrapped = unwrap(value);
   const declared = ts.isIdentifier(unwrapped) ? objects.get(unwrapped.text) : unwrapped;
@@ -273,17 +276,21 @@ function readAdminPermissions(
   return declared.properties.map(property => {
     if (!ts.isPropertyAssignment(property)) return { method: '?', requirement: '?' };
     if (!ts.isIdentifier(property.name) && !ts.isStringLiteral(property.name)) return { method: '?', requirement: '?' };
-    return { method: property.name.text, requirement: readRequirement(property.initializer) };
+    return { method: property.name.text, requirement: readRequirement(property.initializer, table) };
   });
 }
 
-/** A literal permission, or a literal list any one of which admits; anything else is `?`. */
-function readRequirement(value: ts.Expression): string {
+/**
+ * A literal permission, or a list (literal or a named constant such as ANALYTICS_PAGE_READ) any one of
+ * which admits. Anything that does not resolve to permission strings is `?`.
+ */
+function readRequirement(value: ts.Expression, table: ScopeTable): string {
   const unwrapped = unwrap(value);
   if (ts.isStringLiteralLike(unwrapped)) return unwrapped.text;
-  if (!ts.isArrayLiteralExpression(unwrapped) || unwrapped.elements.length === 0) return '?';
-  const names = unwrapped.elements.map(element => (ts.isStringLiteralLike(element) ? element.text : '?'));
-  return names.join(' | ');
+  if (!ts.isArrayLiteralExpression(unwrapped) && !ts.isIdentifier(unwrapped)) return '?';
+  const names = resolveScopes(unwrapped, table);
+  if (names.length === 0) return '?';
+  return names.map(name => (name.startsWith('?') ? '?' : name)).join(' | ');
 }
 
 function readAuthOption(value: ts.Expression, optionalAuth: boolean): AuthMode {
@@ -444,6 +451,11 @@ export function analyzeRouteSource(
       } else if (callee.text === 'nextRouteForContract') {
         usesRouter = true;
         contracted = true;
+      } else if (callee.text === 'createChatTurnRoute') {
+        // Wraps nextRouteForContract(chatContract).post(...) in server/chatCompletion/turns/chatTurnRoute.ts.
+        usesRouter = true;
+        contracted = true;
+        methods.add('POST');
       } else if (callee.text === 'dispatchByMethod') {
         dispatchedMethods(node).forEach(method => methods.add(method));
       }
@@ -670,6 +682,9 @@ export function isFallbackRoute(route: string): boolean {
   return segments.length === 2 || (segments.length === 3 && /^v\d+$/.test(segments[1]));
 }
 
+/** A call to an overlay route (`/api/premium-<name>/...`), served by gitignored stubs that the inventory leaves out. */
+export const isOverlayCallerPath = (caller: CallerPath) => caller[1]?.startsWith('premium-') === true;
+
 /** `['api', 'sessions', null]` -> `/api/sessions/:param`. */
 export const formatCallerPath = (caller: CallerPath) =>
   `/${caller.map(segment => (segment === null ? ':param' : segment)).join('/')}`;
@@ -796,7 +811,11 @@ function countBy<T>(items: readonly T[], key: (item: T) => string): Map<string, 
 const countWhere = (records: readonly RouteRecord[], predicate: (record: RouteRecord) => boolean) =>
   records.filter(predicate).length;
 
-/** Deterministic output (sorted, no timestamps) so a regenerated file diffs only on real change. */
+/**
+ * Deterministic output (sorted, no timestamps) so a regenerated file diffs only on real change. No line
+ * may depend on more than one route (no totals, no per-area counts): independent route additions then
+ * touch disjoint lines and merge without conflicts. Counts go to inventorySummary instead.
+ */
 export function renderInventoryMarkdown(
   records: readonly RouteRecord[],
   unresolved: readonly UnresolvedCall[] = []
@@ -812,7 +831,8 @@ export function renderInventoryMarkdown(
     'and deprecation candidates; the runtime code stays the source of truth. Endpoints served outside',
     '`pages/api` (Lambda routes such as `/api/ai/v1/completions`) and overlay routes are not listed.',
     '',
-    `Regenerate with \`${INVENTORY_REGENERATE_COMMAND}\`.`,
+    `Regenerate with \`${INVENTORY_REGENERATE_COMMAND}\`, which also prints route counts per area. The counts`,
+    'are left out of this file so that branches adding different routes do not conflict on it.',
     '',
     '## Columns',
     '',
@@ -840,28 +860,6 @@ export function renderInventoryMarkdown(
     '  Other packages, the CLI and external API clients are not counted. A path that only the `/api` or',
     '  `/api/v1` 404 catch-all would answer is listed under "Client paths with no route" instead.',
     '',
-    '## Summary',
-    '',
-    `${sorted.length} routes: ${countWhere(sorted, record => record.contracted && !record.aliasOf)} contracted, ` +
-      `${countWhere(sorted, record => Boolean(record.aliasOf))} aliases of another route, ` +
-      `${countWhere(sorted, record => record.callers.length === 0)} with no static caller in \`apps/client/app\`.`,
-    '',
-    '| Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- |',
-    ...[...areas].map(([area, group]) => {
-      const has = (mode: AuthMode) => countWhere(group, record => record.auth.includes(mode));
-      return `| ${[
-        area,
-        group.length,
-        countWhere(group, record => record.contracted && !record.aliasOf),
-        has('jwt+key'),
-        has('jwt'),
-        has('optional'),
-        has('handler'),
-        countWhere(group, record => record.callers.length === 0),
-      ].join(' | ')} |`;
-    }),
-    '',
     '## Routes',
   ];
   for (const [area, group] of areas) {
@@ -876,6 +874,39 @@ export function renderInventoryMarkdown(
   }
   lines.push(...unresolvedSection(unresolved));
   return `${lines.join('\n')}\n`;
+}
+
+/** Route counts, overall and per area. Printed by the generator, never committed (see renderInventoryMarkdown). */
+export function inventorySummary(records: readonly RouteRecord[]): string {
+  const areas = countBy(records, record => routeArea(record.route));
+  const header = ['Area', 'Routes', 'Contracted', 'jwt+key', 'jwt', 'optional', 'handler', 'No static caller'];
+  const rows = [...areas].map(([area, group]) => {
+    const has = (mode: AuthMode) => countWhere(group, record => record.auth.includes(mode));
+    return [
+      area,
+      group.length,
+      countWhere(group, record => record.contracted && !record.aliasOf),
+      has('jwt+key'),
+      has('jwt'),
+      has('optional'),
+      has('handler'),
+      countWhere(group, record => record.callers.length === 0),
+    ].map(String);
+  });
+  const widths = header.map((title, column) => Math.max(title.length, ...rows.map(row => row[column].length)));
+  const format = (cells: readonly string[]) =>
+    cells
+      .map((cell, column) => cell.padEnd(widths[column]))
+      .join('  ')
+      .trimEnd();
+  return [
+    `${records.length} routes: ${countWhere(records, record => record.contracted && !record.aliasOf)} contracted, ` +
+      `${countWhere(records, record => Boolean(record.aliasOf))} aliases of another route, ` +
+      `${countWhere(records, record => record.callers.length === 0)} with no static caller in apps/client/app.`,
+    '',
+    format(header),
+    ...rows.map(format),
+  ].join('\n');
 }
 
 function unresolvedSection(unresolved: readonly UnresolvedCall[]): string[] {

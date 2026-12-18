@@ -1,10 +1,15 @@
 import { CreditHolderType, REFERRAL_REWARD_REASON, settingsMap, type SignupGrant } from '@bike4mind/common';
 import { buildCreditRewardAdapters } from '../credits/creditRewardAdapters';
-import { adminSettingsRepository, CreditTransaction, User } from '@bike4mind/database';
-import { creditService } from '@bike4mind/services';
-import { isRewardRecipientBlocked, REFERRED_USER_ID_METADATA_KEY } from '@bike4mind/services/creditService';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { CreditTransaction } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import {
+  isRewardRecipientBlocked,
+  payCreditReward,
+  REFERRED_USER_ID_METADATA_KEY,
+} from '@bike4mind/services/creditService';
 import type { AccountStateFields } from '@bike4mind/services/userService/accountState';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { postMessageToSlack } from '../integrations/slack/slack';
 import { Logger } from '@bike4mind/observability';
 import { readReferralMilestones } from './activeFriends';
@@ -71,7 +76,7 @@ export async function rewardInviterForFirstAnswer(friendId: string): Promise<voi
 
     if (amount > 0) {
       // Paid from the trickle pool; a dry pool queues it for the hourly release.
-      const result = await creditService.payCreditReward(
+      const result = await payCreditReward(
         {
           transactionId: `referral-first-answer:${inviterId}:${friendId}`,
           userId: inviterId,

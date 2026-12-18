@@ -17,6 +17,7 @@ export * from './AdminGateReservationModel';
 export * from './AdminAiSuggestionModel';
 export * from './OrgDomainClaimModel';
 export * from './SpaceModel';
+export * from './SpaceAuditEventModel';
 export * from './AdminMorningBriefModel';
 export * from './AdminAiOperationsModel';
 

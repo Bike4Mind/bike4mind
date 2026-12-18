@@ -53,7 +53,7 @@ const Invites: React.FC = () => {
   const [removed, setRemoved] = React.useState<string[]>([]);
   const queryClient = useQueryClient();
   const sharedSearch = useInbox(useShallow(s => s.sharedSearch));
-  const invitesQuery = useGetUserInvites(currentUser!.id);
+  const invitesQuery = useGetUserInvites(currentUser!.id, { refetchOnMount: 'always' });
   const [fakeInvites] = React.useState<any[]>([]);
 
   const acceptInvite = useAcceptDocument({

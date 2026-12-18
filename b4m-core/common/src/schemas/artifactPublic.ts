@@ -39,6 +39,13 @@ export const ArtifactResourceSchema = z.object({
   session_id: z.string().nullable(),
   project_id: z.string().nullable(),
   visibility: z.enum(ARTIFACT_VISIBILITIES),
+  published: z
+    .boolean()
+    .describe("Whether you have a published page for this artifact. Only your own pages count, never another owner's."),
+  published_url: z
+    .string()
+    .nullable()
+    .describe('The absolute URL of your published page for this artifact, or `null` when `published` is false.'),
   created_at: z.string().describe('ISO 8601 timestamp.'),
   updated_at: z.string().describe('ISO 8601 timestamp.'),
   content: z
@@ -170,6 +177,14 @@ export const PublishArtifactRequestSchema = z
   })
   .strict();
 export type PublishArtifactRequest = z.infer<typeof PublishArtifactRequestSchema>;
+
+export const RepublishArtifactQuerySchema = z.object({
+  public_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('The page to refresh, one of your pages for this artifact. Omitted: your newest page for it.'),
+});
 
 export const PublishedArtifactResourceSchema = z.object({
   artifact_id: z.string(),

@@ -37,6 +37,21 @@ vi.mock('@bike4mind/server-utils/websocket/utils', () => ({
   withWebSocketContext: (handler: (...args: unknown[]) => unknown) => (event: unknown) => handler(event, {}, logger),
   sendToClient,
 }));
+const keySpend = vi.hoisted(() => ({
+  findSpendState: vi.fn(),
+  incrementSpend: vi.fn(),
+}));
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: keySpend,
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@server/websocket/connectionScope', () => ({ connectionHoldsScope: () => true }));
 vi.mock('@server/voice/realtimeVoicePricing', () => ({ pickRealtimeVoiceTier: () => ({ tier: {} }) }));
 vi.mock('@bike4mind/common', async importOriginal => ({
@@ -123,6 +138,36 @@ vi.mock('@bike4mind/database', () => ({
     },
   },
 }));
+// settleVoiceHold imports these from their own modules: hand it the root mock's objects, as before.
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  withTransaction: (await import('@bike4mind/database')).withTransaction,
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sessionRepository: (await import('@bike4mind/database')).sessionRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  creditTransactionRepository: (await import('@bike4mind/database')).creditTransactionRepository,
+}));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  usageEventRepository: (await import('@bike4mind/database')).usageEventRepository,
+}));
+vi.mock('@bike4mind/database/models/billing/exchangeAttribution', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  warmExchangeAttribution: (await import('@bike4mind/database')).warmExchangeAttribution,
+}));
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // The root mock has none, so the settle path sees none, as before.
+  newAccountSpendCapAdapters: undefined,
+}));
 
 import { adminSettingsRepository } from '@bike4mind/database';
 import { func } from './voiceSessionEnded';
@@ -173,6 +218,8 @@ describe('voiceSessionEnded realtime billing', () => {
     sendToClient.mockClear();
     getSettingsMap.mockClear();
     logger.error.mockClear();
+    keySpend.findSpendState.mockReset().mockResolvedValue(null);
+    keySpend.incrementSpend.mockReset().mockResolvedValue(undefined);
   });
 
   it('reads fresh credit enforcement for each settlement frame', async () => {
@@ -356,6 +403,67 @@ describe('voiceSessionEnded realtime billing', () => {
 
     expect(state.transactions).toHaveLength(2);
     expect(state.transactions.map(t => t.apiKeyId)).toEqual(['key-1', 'key-1']);
+  });
+
+  describe('per-key spend meter', () => {
+    const PERIOD = /^\d{4}-\d{2}$/;
+
+    it('meters each response frame and the close frame onto the key that opened the hold', async () => {
+      state.session.voiceHoldApiKeyId = 'key-1';
+
+      await send(30, 'resp-1');
+      await send(5);
+
+      expect(keySpend.incrementSpend.mock.calls).toEqual([
+        ['key-1', 30, expect.stringMatching(PERIOD)],
+        ['key-1', 5, expect.stringMatching(PERIOD)],
+      ]);
+    });
+
+    it('meters what the response row carries, after the shortfall', async () => {
+      state.session.voiceHoldApiKeyId = 'key-1';
+      state.balance = 10;
+
+      await send(HOLD + 50, 'resp-1');
+
+      expect(keySpend.incrementSpend).toHaveBeenCalledExactlyOnceWith(
+        'key-1',
+        HOLD + 10,
+        expect.stringMatching(PERIOD)
+      );
+    });
+
+    it('meters what the close row carries, after the shortfall', async () => {
+      state.session.voiceHoldApiKeyId = 'key-1';
+      await send(HOLD, 'resp-1');
+      state.balance = 5;
+      keySpend.incrementSpend.mockClear();
+
+      await send(30);
+
+      expect(keySpend.incrementSpend).toHaveBeenCalledExactlyOnceWith('key-1', 5, expect.stringMatching(PERIOD));
+    });
+
+    it('meters nothing for a replayed response or close frame', async () => {
+      state.session.voiceHoldApiKeyId = 'key-1';
+
+      await send(30, 'resp-1');
+      await send(30, 'resp-1');
+      await send(5);
+      await send(5);
+
+      expect(keySpend.incrementSpend.mock.calls.map(call => call.slice(0, 2))).toEqual([
+        ['key-1', 30],
+        ['key-1', 5],
+      ]);
+    });
+
+    it('meters nothing for a hold a JWT caller opened', async () => {
+      await send(30, 'resp-1');
+      await send(5);
+
+      expect(keySpend.incrementSpend).not.toHaveBeenCalled();
+    });
   });
 
   it('attributes no API key to the rows of a hold a JWT caller opened', async () => {

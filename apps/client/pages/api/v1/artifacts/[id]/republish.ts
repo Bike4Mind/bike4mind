@@ -9,6 +9,7 @@ import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import { republishStoredArtifact } from '@server/services/publish/publishStoredArtifact';
 import { loadArtifactForPublish, toPublishedArtifactResource } from '@server/artifacts/publishStoredArtifactHelpers';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 const handler = nextRouteForContract(republishArtifactContract, {
   rateLimit: perUserRateLimit('POST /api/v1/artifacts/[id]/republish'),
@@ -16,7 +17,14 @@ const handler = nextRouteForContract(republishArtifactContract, {
   await assertOutboundActionAllowed(req.user, req);
   const { artifact, content } = await loadArtifactForPublish(String(req.user.id), req.validatedParams.id);
 
-  const page = await republishStoredArtifact({ user: req.user, artifact, content, logger: req.logger });
+  const page = await republishStoredArtifact({
+    user: req.user,
+    artifact,
+    content,
+    logger: req.logger,
+    credential: publicationCredential(req),
+    publicId: req.validatedQuery.public_id,
+  });
 
   res.setHeader('Cache-Control', 'private, no-store');
   return res.status(200).json(toPublishedArtifactResource(artifact.id, page));

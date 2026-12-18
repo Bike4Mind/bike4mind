@@ -43,6 +43,14 @@ export interface ContributedQueueSpec extends BuildQueuePairOptions {
   replayNote?: string;
   /** An area name, never a person. */
   owner?: string;
+  /** Names the entity a DLQ message is about, for the admin DLQ view's entity link. */
+  entity?: ContributedQueueEntity;
+}
+
+/** A message body's entity: `type`, identified by the first of `paths` (dotted) holding an id. */
+export interface ContributedQueueEntity {
+  type: string;
+  paths: string[];
 }
 
 export interface InfraResourceContributions {
@@ -94,7 +102,6 @@ const RESERVED_ENV_NAMES = new Set([
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
   // Core reads these from process.env but infra/ never sets them, so the core-name scan misses them.
-  'DOCUMENTDB_CA_BUNDLE_BASE64',
   'AGENT_EXECUTOR_INTERNAL_SECRET',
   'INTERNAL_WS_SECRET',
   'INTERNAL_S3_WEBHOOK_SECRET',
@@ -172,8 +179,11 @@ function isValidVisibilityTimeout(value: unknown): boolean {
 const isIntBetween = (value: unknown, min: number, max: number): boolean =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
 
-// Mirrored by QUEUE_HELP_MAX in apps/client/scripts/generate-premium-glue.mjs; keep in sync.
+// Mirrored by QUEUE_HELP_MAX and QUEUE_ENTITY_* in apps/client/scripts/generate-premium-glue.mjs; keep in sync.
 const QUEUE_HELP_MAX = { description: 200, replayNote: 400, owner: 64 } as const;
+const QUEUE_ENTITY_TYPE_MAX = 64;
+const QUEUE_ENTITY_MAX_PATHS = 4;
+const QUEUE_ENTITY_PATH_PATTERN = /^[A-Za-z0-9_]{1,64}(\.[A-Za-z0-9_]{1,64}){0,7}$/;
 // One line, no control characters, no leading or trailing whitespace.
 const QUEUE_HELP_PATTERN = /^\S(?:[^\p{Cc}\p{Zl}\p{Zp}]*\S)?$/u;
 const QUEUE_REPLAY_VALUES: Record<NonNullable<ContributedQueueSpec['replay']>, true> = {
@@ -186,8 +196,23 @@ const isOptionalHelpText = (value: unknown, max: number): boolean =>
   value === undefined ||
   (typeof value === 'string' && value.length <= max && QUEUE_HELP_PATTERN.test(value) && !/\p{Cc}/u.test(value));
 
+function isValidQueueEntity(entity: unknown): boolean {
+  if (entity === undefined) return true;
+  if (typeof entity !== 'object' || entity === null) return false;
+  const { type, paths } = entity as Partial<ContributedQueueEntity>;
+  return (
+    typeof type === 'string' &&
+    isOptionalHelpText(type, QUEUE_ENTITY_TYPE_MAX) &&
+    Array.isArray(paths) &&
+    paths.length >= 1 &&
+    paths.length <= QUEUE_ENTITY_MAX_PATHS &&
+    paths.every(path => typeof path === 'string' && QUEUE_ENTITY_PATH_PATTERN.test(path))
+  );
+}
+
 function isValidQueueHelp(spec: ContributedQueueSpec): boolean {
   return (
+    isValidQueueEntity(spec.entity) &&
     isOptionalHelpText(spec.description, QUEUE_HELP_MAX.description) &&
     isOptionalHelpText(spec.replayNote, QUEUE_HELP_MAX.replayNote) &&
     isOptionalHelpText(spec.owner, QUEUE_HELP_MAX.owner) &&
@@ -229,6 +254,7 @@ export interface CoreQueueNames {
  */
 export interface GeneratedInfraResources {
   contributedInfraResources: InfraResourceContributions;
+  contributedContractLevels?: readonly number[];
   coreResourceNames: readonly string[] | null;
   coreEnvNames: readonly string[] | null;
   coreDlqLabels: readonly string[] | null;
@@ -311,4 +337,22 @@ export function partitionContributedQueues(
     }
   }
   return result;
+}
+
+/** Lowest contract level core accepts from a package that contributes secrets (codegen records no level for others); raise it when that contract changes shape. */
+export const REQUIRED_CONTRACT_LEVEL = 3;
+
+/** Throws during stage evaluation when a package was written against an older contract. */
+export function assertContractLevels(levels: readonly number[] | undefined, required = REQUIRED_CONTRACT_LEVEL): void {
+  // A generated file written before the levels list existed must not pass the gate by default.
+  if (levels === undefined) {
+    throw new Error('[infra] contributed contract levels missing from the generated file; re-run pnpm codegen.');
+  }
+  // The generated file carries no package names, so point at the field to check instead.
+  const stale = levels.filter(level => level < required);
+  if (stale.length === 0) return;
+  throw new Error(
+    `[infra] ${stale.length} contributed package(s) at level(s) ${stale.join(', ')} predate contract level ` +
+      `${required}; raise b4mContributions.contractLevel in each after updating it, then re-run pnpm codegen.`
+  );
 }

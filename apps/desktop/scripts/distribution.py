@@ -12,6 +12,43 @@ import zlib
 import yaml
 
 
+APP_ID = 'com.bike4mind.desktop'
+# Base64 SPKI DER of an uncompressed ECDSA P-256 public key: the fixed algorithm header, then 64 key bytes.
+P256_PUBLIC_KEY = re.compile(r'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE[A-Za-z0-9+/]{86}==')
+
+
+def mac_requirement(mode, team_id='', cert_sha1=''):
+    """The codesign requirement install.sh holds the app to; empty for ad-hoc builds, which name no signer."""
+    if mode == 'signed':
+        if not re.fullmatch(r'[A-Z0-9]{10}', team_id):
+            raise ValueError('DESKTOP_APPLE_TEAM_ID must be the 10-character Apple Team ID')
+        return f'anchor apple generic and identifier "{APP_ID}" and certificate leaf[subject.OU] = "{team_id}"'
+    if mode == 'selfsigned':
+        sha1 = cert_sha1.lower()
+        if not re.fullmatch(r'[0-9a-f]{40}', sha1):
+            raise ValueError('DESKTOP_MAC_SELFSIGNED_CERT_SHA1 must be a 40-character SHA-1')
+        return f'identifier "{APP_ID}" and certificate leaf = H"{sha1}"'
+    if mode == 'adhoc':
+        return ''
+    raise ValueError('Invalid macOS release mode')
+
+
+def bake_install(path, release_key, requirement):
+    """Write the release key and macOS requirement into install.sh's placeholders."""
+    if release_key and not P256_PUBLIC_KEY.fullmatch(release_key):
+        raise ValueError('DESKTOP_RELEASE_PUBLIC_KEY must be a base64 SPKI ECDSA P-256 public key')
+    if "'" in requirement or '\n' in requirement:
+        raise ValueError('Invalid macOS requirement')
+    path = Path(path)
+    text = path.read_text()
+    for name, value in (('RELEASE_KEY', release_key), ('MAC_REQUIREMENT', requirement)):
+        placeholder = f"\n{name}=''\n"
+        if text.count(placeholder) != 1:
+            raise ValueError(f'install.sh must hold exactly one empty {name} line')
+        text = text.replace(placeholder, f"\n{name}='{value}'\n")
+    path.write_text(text)
+
+
 def feed_url(repository, source):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*', repository):
         raise ValueError('DESKTOP_RELEASE_REPOSITORY must be owner/repo')
@@ -117,8 +154,9 @@ def prune(folder):
     keep = {line.split('  ', 1)[1] for line in (folder / 'SHA256SUMS.txt').read_text().splitlines() if line}
     # A published manifest keeps its detached signature from the sign job; see sign-update-manifests.mjs.
     keep |= {name + '.sig' for name in keep if name.endswith('.yml')}
+    keep |= {'SHA256SUMS.txt', 'SHA256SUMS.txt.sig'}
     for path in folder.iterdir():
-        if path.name != 'SHA256SUMS.txt' and path.name not in keep:
+        if path.name not in keep:
             path.unlink()
 
 
@@ -130,6 +168,10 @@ if __name__ == '__main__':
         print('Builder Linux metadata matches embedded AppImage metadata')
     elif sys.argv[1] == 'prune':
         prune(sys.argv[2])
+    elif sys.argv[1] == 'bake-install':
+        bake_install(sys.argv[2], os.environ.get('DESKTOP_RELEASE_PUBLIC_KEY', '').strip(),
+                     mac_requirement(os.environ['MAC_RELEASE_MODE'], os.environ.get('DESKTOP_APPLE_TEAM_ID', '').strip(),
+                                     os.environ.get('DESKTOP_MAC_SELFSIGNED_CERT_SHA1', '').strip()))
     elif sys.argv[1] == 'feed':
         url = feed_url(repository, source)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as output:

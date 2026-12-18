@@ -461,6 +461,27 @@ describe('DataLakeResearchRunRepository', () => {
       expect(await repo.countStartedSince(LAKE, new Date(Date.now() + 60_000))).toBe(0);
       expect(await repo.countStartedSince('lake-2', new Date(Date.now() - 60_000))).toBe(0);
     });
+
+    it('counts started runs per trigger group', async () => {
+      const since = new Date(Date.now() - 60_000);
+      await repo.createRun(input({ trigger: 'on_demand' }));
+      await repo.createRun(input({ trigger: 'periodic' }));
+      await repo.createRun(input({ trigger: 'periodic' }));
+
+      expect(await repo.countStartedSince(LAKE, since)).toBe(3);
+      expect(await repo.countStartedSince(LAKE, since, ['on_demand'])).toBe(1);
+      expect(await repo.countStartedSince(LAKE, since, ['periodic', 'scheduled'])).toBe(2);
+    });
+
+    it('returns the trigger of the active run, bounded by age like the active count', async () => {
+      expect(await repo.findActiveRunTrigger(LAKE)).toBeNull();
+      const created = await repo.createRun(input({ trigger: 'periodic' }));
+      expect(await repo.findActiveRunTrigger(LAKE)).toBe('periodic');
+      expect(await repo.findActiveRunTrigger('lake-2')).toBeNull();
+
+      await backdate(created.id, RESEARCH_RUN_STALE_AFTER_MS + 60_000);
+      expect(await repo.findActiveRunTrigger(LAKE)).toBeNull();
+    });
   });
 
   it('sweeps only the named lake on delete', async () => {
@@ -514,5 +535,53 @@ describe('DataLakeResearchRunRepository', () => {
 
       expect((await repo.findByIdInLake(run.id, LAKE))?.feedBacklog).toBe(0);
     });
+  });
+
+  describe('listFinishedBefore', () => {
+    const settle = (id: string, status: 'completed' | 'failed') =>
+      repo.settleRun(id, { status, completedAt: new Date(), spentMicroUsd: 0, totals: emptyResearchRunTotals() });
+
+    it('returns only finished runs of this lake, newest first by createdAt, paged before the cursor', async () => {
+      const oldest = await repo.createRun(input());
+      await settle(oldest.id, 'failed');
+      await tick();
+      await repo.createRun(input());
+      await tick();
+      const newest = await repo.createRun(input());
+      await settle(newest.id, 'completed');
+      const other = await repo.createRun(input({ dataLakeId: 'lake-2' }));
+      await settle(other.id, 'completed');
+
+      const all = await repo.listFinishedBefore(LAKE, { limit: 10 });
+      expect(all.map(r => r.id)).toEqual([newest.id, oldest.id]);
+
+      const rest = await repo.listFinishedBefore(LAKE, {
+        limit: 10,
+        before: { createdAt: all[0].createdAt, id: all[0].id },
+      });
+      expect(rest.map(r => r.id)).toEqual([oldest.id]);
+    });
+  });
+});
+
+describe('listBudgetLedgerRows', () => {
+  setupMongoTest();
+
+  it('returns this lake runs created since the cutoff, minus the excluded run', async () => {
+    const since = new Date('2026-03-01T00:00:00.000Z');
+    const keep = await DataLakeResearchRunModel.create({
+      ...input({ levers: levers({ costCeilingMicroUsd: 7_000 }) }),
+      createdAt: new Date('2026-03-01T00:00:00.000Z'),
+    });
+    await DataLakeResearchRunModel.create({ ...input(), createdAt: new Date('2026-02-28T23:59:59.999Z') });
+    await DataLakeResearchRunModel.create({ ...input({ dataLakeId: 'other' }), createdAt: since });
+    const excluded = await DataLakeResearchRunModel.create({ ...input(), createdAt: new Date('2026-03-05T00:00:00Z') });
+
+    const rows = await repo.listBudgetLedgerRows(LAKE, since, String(excluded._id));
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ costCeilingMicroUsd: 7_000, spentMicroUsd: 0 });
+    expect(String(keep._id)).toBeTruthy();
+    expect(await repo.listBudgetLedgerRows(LAKE, since)).toHaveLength(2);
   });
 });

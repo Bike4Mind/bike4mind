@@ -17,6 +17,7 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { ForbiddenError, NotFoundError, UnprocessableEntityError } from '@bike4mind/server-utils/utils/errors';
 import { createArtifactSourceRefsGuard } from '@bike4mind/server-utils/utils/artifactSourceRefsGuards';
 import { toPublicArtifact } from '@server/artifacts/toPublicArtifact';
+import { loadPublishedUrls } from '@server/artifacts/loadPublishedUrls';
 import { ARTIFACT_DB } from '@bike4mind/server-utils/artifacts/artifactAccess';
 
 const CURSOR_SCOPE = 'v1.artifacts';
@@ -35,10 +36,14 @@ const listRoute = nextRouteForContract(listArtifactsContract, {
 
   const page = await artifactRepository.listOwnedBeforeId(req.user.id, { beforeId, limit });
   const lastId = page.data.at(-1)?._id;
+  const publishedUrls = await loadPublishedUrls(
+    req.user.id,
+    page.data.map(artifact => artifact.id)
+  );
 
   res.setHeader('Cache-Control', 'private, no-store');
   return res.json({
-    data: page.data.map(artifact => toPublicArtifact(artifact, null)),
+    data: page.data.map(artifact => toPublicArtifact(artifact, null, publishedUrls.get(artifact.id) ?? null)),
     next_cursor: page.hasMore && lastId ? encodeCursor(CURSOR_SCOPE, String(lastId)) : null,
   });
 });
@@ -87,7 +92,7 @@ const createRoute = nextRouteForContract(createArtifactContract, {
     { assertSourceRefsAccessible, db: ARTIFACT_DB }
   );
 
-  return res.status(201).json(toPublicArtifact(artifact, content));
+  return res.status(201).json(toPublicArtifact(artifact, content, null));
 });
 
 export const config = {

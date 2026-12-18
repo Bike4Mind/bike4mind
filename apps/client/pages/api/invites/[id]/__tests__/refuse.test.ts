@@ -39,6 +39,21 @@ vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
   Group: {},
 }));
+vi.mock('@bike4mind/services/sharingService', () => ({ refuseWholeInvite, resolveAddressedInvite }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
+  FabFile: {},
+  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {},
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
 vi.mock('@bike4mind/server-utils/websocket/utils', () => ({ sendToClient }));
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'ws://test' } } }));
 vi.mock('@server/credits/orgInviteBonus', () => ({ payOrgInviteBonus: vi.fn() }));

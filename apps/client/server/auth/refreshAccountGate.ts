@@ -1,7 +1,9 @@
 import type { Logger } from '@bike4mind/observability';
 import { accountSuspendedError, type HTTPError } from '@bike4mind/common';
-import { User, authSessionRepository, realtimeConnectionRepository } from '@bike4mind/database';
-import { authSessionService } from '@bike4mind/services';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
+import { realtimeConnectionRepository } from '@bike4mind/database/models/social/realtimeConnectionRepository';
+import * as authSessionService from '@bike4mind/services/authSessionService';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
 
 type AccountStateUser = Parameters<typeof assertAccountStateUsable>[0];

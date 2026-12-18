@@ -1,6 +1,7 @@
 import type { INetworkMeta } from '@bike4mind/common';
 import { ForbiddenError, ja4FingerprintSchema } from '@bike4mind/common';
-import { authEventRepository, User } from '@bike4mind/database';
+import { authEventRepository } from '@bike4mind/database/models/auth/AuthEventModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import { isDeployedStage } from '@bike4mind/server-utils/utils/config';
 import { getClientIp, getClientNetwork, type ClientIpRequest } from '@bike4mind/server-utils/utils/ip';
 import { CLOUDFRONT_VIEWER_JA4_HEADER } from '@bike4mind/server-utils/utils/trustedClientIpHeaders';

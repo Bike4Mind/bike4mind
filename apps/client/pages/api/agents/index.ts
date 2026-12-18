@@ -2,7 +2,7 @@
 import { Request } from 'express';
 import { baseApi } from '@client/server/middlewares/baseApi';
 import { assertAgentsReadScope, assertAgentsWriteScope, AGENTS_READ_OR_WRITE_SCOPES } from '@server/agents/agentScopes';
-import { agentRepository } from '@bike4mind/database';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
 import { IAgent } from '@bike4mind/common';
 import { presentAgentsForViewer } from '@server/agents/presentAgentsForViewer';
 import { createAgent } from '@server/agents/createAgent';

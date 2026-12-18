@@ -23,6 +23,14 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => {
   return { ...actual, recordAdminActionFromRequest: vi.fn().mockResolvedValue(null) };
 });
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'ws-endpoint' } } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: { findById: async (id: string) => ({ id, userId: 'owner-1' }) },
   userRepository: { findById: async (id: string) => ({ id }) },

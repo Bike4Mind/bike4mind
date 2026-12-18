@@ -50,6 +50,7 @@ import 'prismjs/components/prism-markup';
 import 'prismjs/components/prism-css';
 import 'prismjs/components/prism-json';
 import { ContextHelpButton } from '@client/app/components/help';
+import { CHIP_DECORATOR_BUTTON_SX } from '@client/app/components/common/chipDecoratorButtonSx';
 
 // Types
 interface ArtifactType {
@@ -555,7 +556,7 @@ export const ArtifactEditor: React.FC<ArtifactEditorProps> = ({ artifact, onClos
                           key={tag}
                           variant="soft"
                           endDecorator={
-                            <IconButton size="sm" onClick={() => removeTag(tag)}>
+                            <IconButton size="sm" onClick={() => removeTag(tag)} sx={CHIP_DECORATOR_BUTTON_SX}>
                               <RemoveIcon />
                             </IconButton>
                           }

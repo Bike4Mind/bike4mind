@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IConnection, IConnectionDocument } from '@bike4mind/common';
 import mongoose, { HydratedDocument } from 'mongoose';
 

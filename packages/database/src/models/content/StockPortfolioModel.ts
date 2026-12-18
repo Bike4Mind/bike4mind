@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 
 const ModelName = 'StockPortfolio';
@@ -75,7 +76,7 @@ export const stockPortfolioRepository = {
           totalInvested: 0,
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     ).lean();
     return doc;
   },
@@ -149,7 +150,7 @@ export const stockPortfolioRepository = {
     const existingResult = await StockPortfolio.findOneAndUpdate(
       { agentId, cashBalance: { $gte: totalCost }, 'holdings.symbol': upperSymbol },
       updateExistingPipeline,
-      { new: true }
+      { returnDocument: 'after', updatePipeline: true }
     ).lean();
     if (existingResult) return existingResult;
 
@@ -161,7 +162,7 @@ export const stockPortfolioRepository = {
         $inc: { cashBalance: -totalCost, totalInvested: totalCost },
         $push: { holdings: { symbol: upperSymbol, shares, avgCostBasis: pricePerShare } },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
     if (newResult) return newResult;
 
@@ -169,7 +170,7 @@ export const stockPortfolioRepository = {
     return StockPortfolio.findOneAndUpdate(
       { agentId, cashBalance: { $gte: totalCost }, 'holdings.symbol': upperSymbol },
       updateExistingPipeline,
-      { new: true }
+      { returnDocument: 'after', updatePipeline: true }
     ).lean();
   },
 
@@ -204,7 +205,7 @@ export const stockPortfolioRepository = {
           $inc: { cashBalance: totalProceeds },
           $pull: { holdings: { symbol: upperSymbol } },
         },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean();
       return result;
     } else {
@@ -214,7 +215,7 @@ export const stockPortfolioRepository = {
         {
           $inc: { cashBalance: totalProceeds, 'holdings.$.shares': -shares },
         },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean();
       return result;
     }

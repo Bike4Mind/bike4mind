@@ -117,4 +117,17 @@ export type IInvite = IBaseInvite | IDocumentInvite;
 
 export type IInviteDocument = IInvite & IMongoDocument;
 
-export type IInviteDocumentWithDetails = IInviteDocument;
+export interface SpaceInvitePreview {
+  name: string;
+  description: string | null;
+  ownerName: string | null;
+  memberCount: number;
+  viewerIsMember: boolean;
+}
+
+export type IInviteDocumentWithDetails = IInviteDocument & {
+  /** Present on a single-invite read of a Space invite the caller may redeem. */
+  spacePreview?: SpaceInvitePreview | null;
+  /** Display name of whoever minted the invite; null on invites minted before `inviterId` was recorded. */
+  inviterName?: string | null;
+};

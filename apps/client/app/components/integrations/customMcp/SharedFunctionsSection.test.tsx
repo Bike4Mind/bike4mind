@@ -45,6 +45,7 @@ const SHARED: ICallableFunctionShared = {
     additionalProperties: false,
     properties: { deflection: { type: 'number', unit: 'mm' } },
   },
+  mcp: [],
   reviewHash: HASH,
   review: null,
   dataPins: ['loads.csv'],
@@ -132,8 +133,29 @@ describe('SharedFunctionsSection', () => {
       'Data file: loads.csv',
       'Source: https://data.example.com',
     ]);
-    expect(card.textContent).toContain('A review covers the name, description, and schemas, not the code.');
+    expect(card.textContent).toContain(
+      'A review covers the name, description, schemas, and the MCP tools it may call, not the code.'
+    );
+    expect(screen.getByTestId('shared-function-mcp').textContent).toBe('MCP tools it calls on your connectionsNone.');
     expect(screen.queryByTestId('shared-function-enabled')).toBeNull();
+  });
+
+  it('names each MCP server and tool the function may call on the recipient connections', () => {
+    h.shared = [
+      {
+        ...SHARED,
+        mcp: [
+          { server: 'mcp.example.org', tools: ['describe_tool', 'search_tools'] },
+          { server: 'tools.example.org', tools: ['lambert'] },
+        ],
+      },
+    ];
+    renderSection();
+    fireEvent.click(screen.getByTestId('shared-function-open-btn'));
+    expect(screen.getAllByTestId('shared-function-mcp-item').map(item => item.textContent)).toEqual([
+      'mcp.example.org: describe_tool, search_tools',
+      'tools.example.org: lambert',
+    ]);
   });
 
   it('reviews the hash it shows, under the approval mode chosen', () => {
@@ -153,7 +175,7 @@ describe('SharedFunctionsSection', () => {
     renderSection();
     expect(screen.getByTestId('shared-function-status').textContent).toBe('Pending review');
     expect(screen.getByTestId('shared-function-summary').textContent).toContain(
-      'Its name, description, or schemas changed since your review'
+      'Its name, description, schemas, or MCP tools changed since your review'
     );
     expect(screen.queryByTestId('shared-function-changes')).toBeNull();
   });
@@ -175,6 +197,13 @@ describe('SharedFunctionsSection', () => {
             before: 'm',
             after: 'mm',
           },
+          {
+            path: 'mcp.mcp.example.org/describe_tool',
+            side: null,
+            field: '',
+            kind: 'mcp_tool_added',
+            after: 'mcp.example.org/describe_tool',
+          },
         ],
       },
     ];
@@ -186,6 +215,7 @@ describe('SharedFunctionsSection', () => {
       'the function changed its description',
       'input factor was added',
       'output deflection changed unit from m to mm',
+      'the function may now call the MCP tool mcp.example.org/describe_tool',
     ]);
   });
 

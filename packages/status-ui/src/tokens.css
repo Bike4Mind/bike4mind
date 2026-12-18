@@ -1,0 +1,94 @@
+.status-ui {
+  color-scheme: light;
+  --su-bg: #ffffff;
+  --su-surface: #f6f7f9;
+  --su-text: #1b2130;
+  --su-muted: #4a5368;
+  --su-border: #cfd4de;
+  --su-link: #0b57d0;
+  --su-focus: #0b57d0;
+  --su-maint-fg: #1d4ba8;
+  --su-maint-bg: #e6eefc;
+  --su-auto-fg: #8a3100;
+  --su-auto-bg: #fff4ec;
+  --su-operational-fg: #12602b;
+  --su-operational-bg: #e3f4e8;
+  --su-degraded-fg: #6b4700;
+  --su-degraded-bg: #fff1c7;
+  --su-partial_outage-fg: #8a3100;
+  --su-partial_outage-bg: #ffe0cc;
+  --su-major_outage-fg: #9b1111;
+  --su-major_outage-bg: #fbdcdc;
+  --su-unknown-fg: #3d4658;
+  --su-unknown-bg: #e6e9ef;
+  --su-bar-o: #2e9e57;
+  --su-bar-d: #b07d00;
+  --su-bar-p: #e8710a;
+  --su-bar-m: #d12f2f;
+  --su-bar-x: #3b78e7;
+  --su-bar-n: #8a93a6;
+}
+
+.status-ui[data-theme='dark'] {
+  color-scheme: dark;
+  --su-bg: #11151d;
+  --su-surface: #1a1f2a;
+  --su-text: #e8ecf4;
+  --su-muted: #aeb7c8;
+  --su-border: #394152;
+  --su-link: #8ab4ff;
+  --su-focus: #8ab4ff;
+  --su-maint-fg: #a9c6ff;
+  --su-maint-bg: #1b2a4a;
+  --su-auto-fg: #ffb98a;
+  --su-auto-bg: #2b1a10;
+  --su-operational-fg: #86e3a6;
+  --su-operational-bg: #123a22;
+  --su-degraded-fg: #ffd666;
+  --su-degraded-bg: #3d3000;
+  --su-partial_outage-fg: #ffb98a;
+  --su-partial_outage-bg: #4a2108;
+  --su-major_outage-fg: #ffa8a8;
+  --su-major_outage-bg: #4d1616;
+  --su-unknown-fg: #c5cddc;
+  --su-unknown-bg: #2a3140;
+  --su-bar-o: #3fbf72;
+  --su-bar-d: #e0b020;
+  --su-bar-p: #f08a32;
+  --su-bar-m: #ef5a5a;
+  --su-bar-x: #5b92f0;
+  --su-bar-n: #6b7488;
+}
+
+@media (prefers-color-scheme: dark) {
+  .status-ui:not([data-theme]) {
+    color-scheme: dark;
+    --su-bg: #11151d;
+    --su-surface: #1a1f2a;
+    --su-text: #e8ecf4;
+    --su-muted: #aeb7c8;
+    --su-border: #394152;
+    --su-link: #8ab4ff;
+    --su-focus: #8ab4ff;
+    --su-maint-fg: #a9c6ff;
+    --su-maint-bg: #1b2a4a;
+    --su-auto-fg: #ffb98a;
+    --su-auto-bg: #2b1a10;
+    --su-operational-fg: #86e3a6;
+    --su-operational-bg: #123a22;
+    --su-degraded-fg: #ffd666;
+    --su-degraded-bg: #3d3000;
+    --su-partial_outage-fg: #ffb98a;
+    --su-partial_outage-bg: #4a2108;
+    --su-major_outage-fg: #ffa8a8;
+    --su-major_outage-bg: #4d1616;
+    --su-unknown-fg: #c5cddc;
+    --su-unknown-bg: #2a3140;
+    --su-bar-o: #3fbf72;
+    --su-bar-d: #e0b020;
+    --su-bar-p: #f08a32;
+    --su-bar-m: #ef5a5a;
+    --su-bar-x: #5b92f0;
+    --su-bar-n: #6b7488;
+  }
+}

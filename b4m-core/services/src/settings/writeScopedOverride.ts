@@ -6,7 +6,7 @@ import {
   SettingScopeLevel,
   settingsMap,
 } from '@bike4mind/common';
-import { invalidateScopedSettingsCache } from '@bike4mind/utils';
+import { invalidateScopedSettingsCache } from '@bike4mind/utils/settings';
 import { Logger } from '@bike4mind/observability';
 import {
   claimScopedSettingChange,

@@ -1,5 +1,6 @@
 // Keep in sync with packages/subscriber-fanout/src/querySubscription.ts
 
+import '../../registerMongoosePlugins';
 import { IMongoDocument } from '@bike4mind/common';
 import mongoose from 'mongoose';
 

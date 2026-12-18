@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  dropUnfollowedPublic,
   narrowLakeAccessToSession,
+  scopeLakeAccessToSession,
   sessionGroundsOnNoLake,
   type ResolvedLakeAccessSet,
 } from './narrowLakeAccessToSession';
@@ -188,5 +190,69 @@ describe('sessionGroundsOnNoLake', () => {
     ['a non-lake tag with the marker - still names something, not nothing', ['course-2026'], true, false],
   ])('%s', (_label, tags, explicit, expected) => {
     expect(sessionGroundsOnNoLake(tags as string[] | undefined, explicit as boolean | undefined)).toBe(expected);
+  });
+});
+
+describe('dropUnfollowedPublic / scopeLakeAccessToSession', () => {
+  const publicLake = (id: string) => ({
+    ...lake(id, 'dynamic'),
+    publicOnlyReach: true as const,
+  });
+  const withPublic = (): ResolvedLakeAccessSet => ({
+    dataLakeTags: ['datalake:alpha', 'datalake:beta', 'datalake:pub', 'datalake:fol'],
+    dataLakeTagPrefixes: ['alpha:'],
+    scopedTagPrefixes: ['beta:', 'pub:', 'fol:'],
+    lakes: [
+      lake('alpha', 'registry'),
+      lake('beta', 'dynamic'),
+      publicLake('pub'),
+      publicLake('fol'),
+    ] as ResolvedLakeAccessSet['lakes'],
+    excludedByAccessCount: 2,
+    lakeViewComplete: true,
+  });
+
+  it('returns the same object when the follow set is undefined (gate off)', () => {
+    const input = withPublic();
+    expect(dropUnfollowedPublic(input, undefined)).toBe(input);
+  });
+
+  it('returns the same object when every public-only lake is followed', () => {
+    const input = withPublic();
+    expect(dropUnfollowedPublic(input, ['pub', 'fol'])).toBe(input);
+  });
+
+  it('drops an unfollowed public-only lake from every bucket and keeps the followed one', () => {
+    const out = dropUnfollowedPublic(withPublic(), ['fol']);
+    expect(out.lakes.map(l => l.id)).toEqual(['alpha', 'beta', 'fol']);
+    expect(out.dataLakeTags).toEqual(['datalake:alpha', 'datalake:beta', 'datalake:fol']);
+    expect(out.scopedTagPrefixes).toEqual(['beta:', 'fol:']);
+    expect(out.dataLakeTagPrefixes).toEqual(['alpha:']);
+    expect(out.lakeViewComplete).toBe(true);
+    expect(out.excludedByAccessCount).toBe(2);
+  });
+
+  it('never drops a lake without the publicOnlyReach label, followed or not', () => {
+    const out = dropUnfollowedPublic(withPublic(), []);
+    expect(out.lakes.map(l => l.id)).toEqual(['alpha', 'beta']);
+  });
+
+  it('keeps a value a retained lake still holds when a dropped lake shares it', () => {
+    const input = withPublic();
+    const twin = { ...publicLake('twin'), fileTagPrefix: 'beta:' };
+    input.lakes.push(twin as ResolvedLakeAccessSet['lakes'][number]);
+    const out = dropUnfollowedPublic(input, ['pub', 'fol']);
+    expect(out.lakes.map(l => l.id)).not.toContain('twin');
+    expect(out.scopedTagPrefixes).toContain('beta:');
+  });
+
+  it('narrows instead of filtering when the session names an unfollowed public lake', () => {
+    const out = scopeLakeAccessToSession(withPublic(), ['datalake:pub'], []);
+    expect(out.lakes.map(l => l.id)).toEqual(['pub']);
+  });
+
+  it('filters unfollowed public lakes when the session names no lake', () => {
+    const out = scopeLakeAccessToSession(withPublic(), undefined, ['fol']);
+    expect(out.lakes.map(l => l.id)).toEqual(['alpha', 'beta', 'fol']);
   });
 });

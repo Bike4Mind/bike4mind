@@ -12,7 +12,7 @@ const { config, mockCreate, mockRedeem, mockBind, mockEmitProductEvent } = vi.ho
 }));
 
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: config }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/analytics/AnalyticsHopModel', () => ({
   analyticsHopRepository: { create: mockCreate, redeem: mockRedeem, bindToSignup: mockBind },
 }));
 vi.mock('@bike4mind/server-utils/analytics/emitActiveEvent', () => ({

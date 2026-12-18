@@ -1,6 +1,7 @@
 import { buildDataLakeAccessContext, type AccessContext, type AccessContextOptions } from '@bike4mind/common';
-import { organizationRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { getCompleteRequestEntitlements, getRequestEntitlements, type EntitlementRequest } from '../entitlements/index';
+import { liveSpaceIdsForUser } from './lakeSpaceMembership';
 import { getRequestMembershipOrgIds } from './requestMembership';
 
 /**
@@ -57,6 +58,7 @@ function buildAccessContext(
       membershipOrgIds: () => getRequestMembershipOrgIds(req),
       entitlementKeys: () => (requireComplete ? getCompleteRequestEntitlements(req) : getRequestEntitlements(req)),
       administeredOrgIds: () => organizationRepository.findIdsWithAdminRights(user.id),
+      spaceIds: () => liveSpaceIdsForUser(user.id),
     },
     options
   );

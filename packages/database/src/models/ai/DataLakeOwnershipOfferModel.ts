@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import type {
   DataLakeOwnershipOfferStatus,
@@ -102,7 +103,7 @@ class DataLakeOwnershipOfferRepository
     const doc = await this.offerModel.findOneAndUpdate(
       { _id: id, status: fromStatus },
       { $set: { status: toStatus, resolvedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     // null means the offer was already resolved (or never existed) - the caller must treat that as
     // lost-the-race, not as success. Ownership is applied only after this returns non-null.

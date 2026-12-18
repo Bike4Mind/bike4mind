@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type { DataLakeStatus, LakeMemoryState, PredicateTally } from '@bike4mind/common';
 import { IMongoDocument } from '@bike4mind/common';

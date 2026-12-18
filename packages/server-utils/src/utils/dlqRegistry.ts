@@ -46,7 +46,10 @@ export type DlqStaleWhen = (typeof DLQ_STALE_WHEN)[number];
 /** Limits staleWhen to bodies whose EventBridge detail-type is listed, for a queue shared by several jobs. */
 export type DlqStaleScope = { staleWhen?: DlqStaleWhen; staleDetailTypes?: readonly string[] };
 
-/** restrictedBody: message bodies carry user content (e.g. full emails); only full admins see them in listings. */
+/**
+ * restrictedBody: message bodies carry user content (e.g. full emails); listings show them to full admins and,
+ * per message, to logs:read_restricted delegates (readableRestrictedDlqBodies in apps/client/server/utils).
+ */
 export type DlqBodyAccess = { restrictedBody?: true };
 
 export type CoreDlqDescriptor = InspectableDlqDescriptor &
@@ -136,17 +139,6 @@ export function missingQueueHelp(entry: Partial<Record<keyof DlqQueueHelp, unkno
  * - dlqUrls and sourceQueueUrls Linkables in infra/web.ts
  */
 const DLQ_REGISTRY = [
-  {
-    label: 'cloud-security-scan',
-    displayName: 'Cloud Security Scan',
-    application: 'Security',
-    sourceQueue: null,
-    replay: 'unsafe',
-    description: 'Retains failed cloud security scan invocations for inspection.',
-    replayNote: 'No SQS replay destination; inspect the failure and request a new scan from the security dashboard.',
-    owner: 'Security',
-    describe: noEntity,
-  },
   {
     label: 'fab-file-vectorize',
     displayName: 'FabFile Vectorize',
@@ -467,18 +459,6 @@ const DLQ_REGISTRY = [
     describe: entityAt('Agent', 'agentId'),
   },
   {
-    label: 'secops-triage',
-    displayName: 'SecOps Triage',
-    application: 'SecOpsTriage',
-    sourceQueue: 'secopsTriageQueue',
-    description: 'Triages recent security alerts into issue tracker tickets.',
-    replay: 'unsafe',
-    replayNote:
-      'Matching open issues are updated rather than duplicated, but a replay runs a fresh triage and can post the Slack summary again.',
-    owner: 'Security ops',
-    describe: entityAt('Scan snapshot', 'snapshotId'),
-  },
-  {
     label: 'overwatch-analytics',
     displayName: 'Overwatch Analytics',
     application: 'OverwatchAnalytics',
@@ -487,6 +467,19 @@ const DLQ_REGISTRY = [
     replay: 'unsafe',
     replayNote: 'Handled by a premium module; confirm with the owner before replaying.',
     owner: 'Premium integrations',
+    describe: entityAt('Analytics event', 'eventId'),
+  },
+  {
+    label: 'overwatch-analytics-emit',
+    displayName: 'Overwatch Analytics Emit',
+    application: 'OverwatchAnalytics',
+    sourceQueue: 'overwatchAnalyticsQueue',
+    description:
+      'Billing and hop analytics events that Overwatch ingest refused after retries. No consumer reads this queue; replay moves them into Overwatch Analytics.',
+    replay: 'safe',
+    replayNote:
+      'Each body is one raw analytics event with a stable eventId, which the Overwatch Analytics consumer dedups on, so a replay of an event already counted is a no-op. Replay skips the ingest endpoint checks, so inspect events that ingest rejected with a 400 (invalid schema or key) before replaying, and replay only when ingest is this deployment.',
+    owner: 'Analytics',
     describe: entityAt('Analytics event', 'eventId'),
   },
   {
@@ -500,17 +493,6 @@ const DLQ_REGISTRY = [
       'The execution is claimed atomically from a resumable status, so a replay of a run that moved on exits; otherwise the agent resumes and spends credits.',
     owner: 'Agents',
     describe: entityAt('Agent execution', 'childExecutionId', 'executionId'),
-  },
-  {
-    label: 'optihashi-run-completion',
-    displayName: 'OptiHashi Run Completion',
-    application: 'OptiHashiIntegration',
-    sourceQueue: 'optihashiRunCompletionQueue',
-    description: 'Processes queued OptiHashi Run Completion messages.',
-    replay: 'unsafe',
-    replayNote: 'Handled by a premium module; confirm with the owner before replaying.',
-    owner: 'Premium integrations',
-    describe: entityAt('Run', 'runId'),
   },
   {
     label: 'bob-run',
@@ -686,6 +668,18 @@ const DLQ_REGISTRY = [
     describe: noEntity,
   },
   {
+    label: 'detection-clear-case-digest',
+    displayName: 'Detection Clear-Case Digest',
+    application: 'Security',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed daily detection clear-case digest invocations for inspection.',
+    replayNote:
+      "No SQS replay destination. Each run covers the 24h before its scheduled time, so a failed day's cases are not in the next digest: review them on the Detections page.",
+    owner: 'Security ops',
+    describe: noEntity,
+  },
+  {
     label: 'image-moderation-review-sweep',
     displayName: 'Image Moderation Review Sweep',
     application: 'Moderation',
@@ -694,6 +688,18 @@ const DLQ_REGISTRY = [
     description: 'Retains failed image moderation review sweep invocations for inspection.',
     replayNote: 'No SQS replay destination; inspect the failed invocation before manual recovery.',
     owner: 'Moderation',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
+    label: 'feedback-escalation-sweep',
+    displayName: 'Feedback Escalation Sweep',
+    application: 'Support',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed feedback escalation sweep invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next hourly run is the retry.',
+    owner: 'Support',
     describe: noEntity,
     staleWhen: 'superseded-schedule',
   },
@@ -756,6 +762,19 @@ const DLQ_REGISTRY = [
     staleWhen: 'superseded-schedule',
   },
   {
+    label: 'lake-digest',
+    displayName: 'Lake Digest',
+    application: 'DataLakes',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed lake digest invocations for inspection.',
+    replayNote:
+      'No SQS replay destination; the next daily run re-covers the window, so inspect the failure before acting.',
+    owner: 'Data Lakes',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
     label: 'organization-retention',
     displayName: 'Organization Retention',
     application: 'Organization',
@@ -764,6 +783,18 @@ const DLQ_REGISTRY = [
     description: 'Retains failed organization retention sweep invocations for inspection.',
     replayNote: 'No SQS replay destination; inspect the failed invocation before manual recovery.',
     owner: 'Organizations',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
+    label: 'data-retention-enforcement',
+    displayName: 'Data Retention Enforcement',
+    application: 'Users',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed data-subject retention enforcement invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next daily run re-derives the same work.',
+    owner: 'Accounts',
     describe: noEntity,
     staleWhen: 'superseded-schedule',
   },
@@ -893,6 +924,29 @@ const DLQ_REGISTRY = [
     describe: noEntity,
   },
   {
+    label: 'status-tick',
+    displayName: 'Status Tick',
+    application: 'StatusPage',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed or expired status tick invocations for inspection.',
+    replayNote:
+      'No SQS replay destination; the next minute tick recomputes everything, so inspect the failure instead.',
+    owner: 'Platform ops',
+    describe: noEntity,
+  },
+  {
+    label: 'integration-health-check',
+    displayName: 'Integration Health Check',
+    application: 'Integrations',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed integration health probe invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next run re-probes, so inspect the failure instead.',
+    owner: 'Platform ops',
+    describe: noEntity,
+  },
+  {
     label: 'alarm-handler',
     displayName: 'DLQ Alarm Handler',
     application: 'AlarmPipeline',
@@ -952,7 +1006,7 @@ const resolvers: DlqResolvers = {
 // infra/queues.ts partitions the same specs against the same reservedQueueNames, so the
 // registry lists exactly the pairs that deploy. Registers nothing when codegen could not read
 // the core names, or read names this file's DLQ_REGISTRY contradicts (a stale generated file).
-function contributedDescriptors(): (DlqDescriptor & Partial<DlqQueueHelp>)[] {
+function contributedDescriptors(): (DlqDescriptor & Partial<DlqQueueHelp> & { describe?: DlqDescribe })[] {
   const specs = generatedInfraResources.contributedInfraResources.queues;
   if (specs.length === 0) return [];
   const reserved = reservedQueueNames(generatedInfraResources);
@@ -976,17 +1030,20 @@ function contributedDescriptors(): (DlqDescriptor & Partial<DlqQueueHelp>)[] {
   }
   const result = partitionContributedQueues(specs, reserved);
   for (const line of describeDroppedContributions('contributed queue', result)) Logger.warn(`[dlqRegistry] ${line}`);
-  return result.registered.map(({ label, displayName, application, name, description, replay, replayNote, owner }) => ({
-    label,
-    displayName,
-    application,
-    sourceQueue: name,
-    // Only declared help keys, so an entry without help stays exactly as it was.
-    ...(description === undefined ? {} : { description }),
-    ...(replay === undefined ? {} : { replay }),
-    ...(replayNote === undefined ? {} : { replayNote }),
-    ...(owner === undefined ? {} : { owner }),
-  }));
+  return result.registered.map(
+    ({ label, displayName, application, name, description, replay, replayNote, owner, entity }) => ({
+      label,
+      displayName,
+      application,
+      sourceQueue: name,
+      // Only declared help keys, so an entry without help stays exactly as it was.
+      ...(description === undefined ? {} : { description }),
+      ...(replay === undefined ? {} : { replay }),
+      ...(replayNote === undefined ? {} : { replayNote }),
+      ...(owner === undefined ? {} : { owner }),
+      ...(entity === undefined ? {} : { describe: entityAt(entity.type, ...entity.paths) }),
+    })
+  );
 }
 
 let registry: ReturnType<typeof createInspectableDlqRegistry<readonly InspectableDlqDescriptor[]>> | undefined;

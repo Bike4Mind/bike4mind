@@ -4,9 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
 import { LOCAL_HOST_ID, type HostBridgeApi, type HostNotificationDelivery } from '@shared/hostBridge';
-import { HOST_ERROR_CODES, hostNotification } from '@shared/hostProtocol';
+import type { HostEntry } from '@shared/hostConnection';
+import { hostNotification } from '@shared/hostProtocol';
 import { SESSION_PAGE_SIZE } from '@shared/sessionPage';
-import { sessionEvents } from '../host/sessionEvents';
 import {
   useConversation,
   useSessionStatusFeed,
@@ -49,14 +49,34 @@ function stubHost(results: Record<string, unknown>, chat: Record<string, unknown
       return () => listeners.delete(listener);
     },
   };
+  const connections = localHostConnections();
+  const stateListeners = new Set<(hosts: HostEntry[]) => void>();
   vi.stubGlobal('b4m', {
-    host: { ...localHostConnections(), ...host },
+    host: {
+      ...connections,
+      onStateChanged: (listener: (hosts: HostEntry[]) => void) => {
+        stateListeners.add(listener);
+        return () => stateListeners.delete(listener);
+      },
+      ...host,
+    },
     chat: { onStreamEvent: () => () => undefined, ...chat },
     claudeImport: { onSessionsChanged: () => () => undefined },
   });
   const push = (hostId: string, method: string, params: unknown) =>
     act(() => listeners.forEach(listener => listener({ hostId, notification: hostNotification(method, params) })));
-  return { host, push, listeners };
+  const publish = (hosts: HostEntry[]) =>
+    act(async () => {
+      for (const listener of [...stateListeners]) listener(hosts);
+    });
+  // The local host dropping and coming back, as main reports it to the host registry; apart, as
+  // they are in the app, so the window renders the host away in between.
+  const reconnect = async () => {
+    const [local] = await connections.list();
+    await publish([{ ...local, state: { status: 'offline', reason: 'unreachable', lastSeenAt: null } }]);
+    await publish([local]);
+  };
+  return { host, push, listeners, reconnect };
 }
 
 const roots: Array<{ root: Root; element: HTMLElement }> = [];
@@ -262,11 +282,9 @@ describe('a held context notice across a reconnect', () => {
     });
   }
 
-  const reconnect = () => act(async () => sessionEvents.resumeHost(LOCAL_HOST_ID));
-
   it('takes the banner from session/contextNotice, then re-seeds it from session/get after a reconnect', async () => {
     const held = { notices: [] as (typeof budgetWarning)[] };
-    const { push } = stubConversationHost(held);
+    const { push, reconnect } = stubConversationHost(held);
     const conversation = await render<ConversationController>(() => useConversation('s1', () => undefined));
 
     // The host holds the warning from the moment it sends it.
@@ -289,30 +307,35 @@ describe('a held context notice across a reconnect', () => {
     expect(conversation().notice).toBe(budgetWarning.message);
   });
 
-  it('reads the session and its queue again when a resumed subscription needs a snapshot', async () => {
-    const { host } = stubConversationHost({ notices: [] });
-    const answer = vi.mocked(host.request).getMockImplementation();
+  it('reads the session and its queue again when main could not resume its subscription', async () => {
+    const { host, push } = stubConversationHost({ notices: [] });
     await render<ConversationController>(() => useConversation('s1', () => undefined));
     const reads = (method: string) =>
       vi.mocked(host.request).mock.calls.filter(([, called]) => called === method).length;
-    const snapshot = () => ({ session: reads('session/get'), queue: reads('queue/list') });
+    const subscribes = reads('session/subscribe');
+    const queueReads = reads('queue/list');
+    const sessionReads = reads('session/get');
 
-    // A plain resume announces a resync of host-wide state; it is the baseline.
-    const start = snapshot();
+    push(LOCAL_HOST_ID, 'session/resyncRequired', { sessionId: 's1' });
+    await act(async () => undefined);
+
+    expect(reads('session/subscribe')).toBe(subscribes + 1);
+    expect(reads('queue/list')).toBe(queueReads + 1);
+    expect(reads('session/get')).toBeGreaterThan(sessionReads);
+  });
+
+  it('reads the open session and its queue again once when its host comes back, without subscribing again', async () => {
+    const { host, reconnect } = stubConversationHost({ notices: [] });
+    await render<ConversationController>(() => useConversation('s1', () => undefined));
+    const reads = (method: string) =>
+      vi.mocked(host.request).mock.calls.filter(([, called]) => called === method).length;
+    const before = { subscribe: reads('session/subscribe'), get: reads('session/get'), queue: reads('queue/list') };
+
     await reconnect();
-    const plain = snapshot();
 
-    vi.mocked(host.request).mockImplementation(async (hostId, method, params) =>
-      method === 'session/subscribe' && (params as { after?: unknown }).after
-        ? { ok: false as const, error: { code: HOST_ERROR_CODES.snapshotRequired, message: 'gone' } }
-        : answer!(hostId, method, params)
-    );
-    await reconnect();
-    const resynced = snapshot();
-
-    // The open session's own resync adds a read of it and of its queue on top of the baseline.
-    expect(resynced.session - plain.session).toBeGreaterThan(plain.session - start.session);
-    expect(resynced.queue - plain.queue).toBeGreaterThan(plain.queue - start.queue);
+    expect(reads('session/subscribe')).toBe(before.subscribe);
+    expect(reads('session/get')).toBe(before.get + 1);
+    expect(reads('queue/list')).toBe(before.queue + 1);
   });
 
   it('ignores a notice inside session/event, which a host still sends for 1.2 clients', async () => {
@@ -342,15 +365,6 @@ describe('settled turns through the local host', () => {
     expect(conversation().settledTurns).toBe(0);
     push(LOCAL_HOST_ID, 'session/statusChanged', { event: { sessionId: 's1', status: 'done', settledTurns: 3 } });
     push(LOCAL_HOST_ID, 'session/statusChanged', { event: { sessionId: 's1', status: 'done', settledTurns: 3 } });
-    expect(conversation().settledTurns).toBe(1);
-  });
-
-  it('counts a reconnect as a turn that may have settled unheard', async () => {
-    stubHost({ 'session/statuses': { statuses: [] } });
-    const conversation = await render<ConversationController>(() => useConversation(null, () => undefined));
-
-    await act(async () => sessionEvents.resumeHost(LOCAL_HOST_ID));
-
     expect(conversation().settledTurns).toBe(1);
   });
 });

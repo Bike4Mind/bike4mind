@@ -481,16 +481,19 @@ export function findFolders(
 
 /**
  * The paths `find` over `folders` prints with `tests` (see findSelected), less `select`, that xargs would not pass
- * whole: those holding a blank, a quote or a backslash, or a part starting with `-`.
+ * whole: those holding a blank, a quote or a backslash, or a part starting with `-`; with `globs`, also those holding a
+ * character bash globs (globbedInShell).
  */
 export function findOddPaths(
   cwd: string,
   folders: readonly string[],
   tests: readonly string[],
   roots: readonly string[],
-  select: readonly string[] = []
+  select: readonly string[] = [],
+  globs = false
 ): Promise<string[] | null> {
-  const odd = ['*[[:space:]]*', "*'*", '*"*', '*\\\\*', '*/-*'].flatMap((pattern, index) => [
+  const globbed = globs ? ['*\\**', '*\\?*', '*\\[*'] : [];
+  const odd = ['*[[:space:]]*', "*'*", '*"*', '*\\\\*', ...globbed, '*/-*'].flatMap((pattern, index) => [
     ...(index > 0 ? ['-o'] : []),
     '-path',
     pattern,
@@ -503,6 +506,9 @@ export function findOddPaths(
  * printable ASCII, xargs splits at blanks and quotes, and a part starting with `-` may read as an option.
  */
 export const oddForXargs = (path: string): boolean => /[^\x21-\x7e]|['"\\]|(^|\/)-/.test(path);
+
+/** Whether bash may glob a path it splits out of an unquoted substitution, which xargs passes as it is. */
+export const globbedInShell = (path: string): boolean => /[*?[]/.test(path);
 
 /** The links `find` over `folders` prints with `tests` (see findSelected). */
 export function findLinks(
@@ -686,6 +692,14 @@ export async function findRepositoryRoot(directory: string): Promise<string | nu
     if (await stat(join(current, '.git')).catch(() => null)) return current;
     if (dirname(current) === current) return null;
   }
+}
+
+/** Whether git takes `folder` for a git dir when it searches from it: HEAD beside objects and refs folders. */
+export async function isGitDirectory(folder: string): Promise<boolean> {
+  const [head, objects, refs] = await Promise.all(
+    ['HEAD', 'objects', 'refs'].map(name => stat(join(folder, name)).catch(() => null))
+  );
+  return head?.isFile() === true && objects?.isDirectory() === true && refs?.isDirectory() === true;
 }
 
 /** The folder holding `.git` at or above `directory`, else `directory` itself. */
@@ -964,6 +978,71 @@ export async function gitDirectories(directory: string): Promise<string[] | null
   // git exits 128 outside a repository.
   if (plain.code !== 0) return plain.code === 128 ? [] : null;
   return lines(plain.stdout).map(line => resolve(directory, line));
+}
+
+/** A setting git reads in a folder, and the config file it came from (a host path), null when not from a file. */
+export interface GitConfigOrigin {
+  key: string;
+  value: string | null;
+  file: string | null;
+}
+
+/**
+ * Every setting git reads in `directory`, from every config file it reads (system, global, local, worktree and the
+ * files they include), with the file each came from; the query's own command-line settings are left out. Null when
+ * git could not say.
+ */
+export async function gitConfigOrigins(directory: string, gitDir?: string): Promise<GitConfigOrigin[] | null> {
+  // A bare git dir is named outright: gitRun's own git does not discover one (`safe.bareRepository`).
+  const named = gitDir === undefined ? [] : [`--git-dir=${gitArgumentPath(directory, gitDir)}`];
+  const result = await gitRun(directory, [...named, 'config', '--show-scope', '--show-origin', '-z', '--list']);
+  if (result?.code !== 0) return null;
+  const location = wslLocation(directory);
+  const fields = result.stdout.split('\0');
+  const settings: GitConfigOrigin[] = [];
+  // `-z` prints `scope\0origin\0key\nvalue\0` per entry, and the key alone for one set with no value.
+  for (let at = 0; at + 2 < fields.length; at += 3) {
+    const [scope, origin = '', entry = ''] = fields.slice(at, at + 3);
+    if (scope === 'command') continue;
+    const newline = entry.indexOf('\n');
+    const key = newline === -1 ? entry : entry.slice(0, newline);
+    const value = newline === -1 ? null : entry.slice(newline + 1);
+    const path = origin.startsWith('file:') ? origin.slice('file:'.length) : null;
+    const file =
+      path === null ? null : location && path.startsWith('/') ? wslUncPath(location, path) : resolve(directory, path);
+    settings.push({ key, value, file });
+  }
+  return settings;
+}
+
+/**
+ * The folder git runs hooks from in `directory`, as a host path, from `settings` (gitConfigOrigins): the last
+ * `core.hooksPath` from any config file (`~/` from the home folder, a relative one from the work tree root), else
+ * `hooks` in the common git dir. Null outside a repository, when git could not say, or for a value it cannot place.
+ */
+export async function gitHooksFolder(
+  directory: string,
+  settings: readonly GitConfigOrigin[] | null
+): Promise<string | null> {
+  if (settings === null) return null;
+  const location = wslLocation(directory);
+  // Linux git answers with Linux paths.
+  const host = (path: string): string => (location && path.startsWith('/') ? wslUncPath(location, path) : path);
+  const configured = settings.filter(({ key }) => key.toLowerCase() === 'core.hookspath').at(-1)?.value;
+  const directories = await gitDirectories(directory);
+  const commonDir = directories?.at(-1);
+  if (commonDir === undefined) return null;
+  if (configured === undefined) return join(host(commonDir), 'hooks');
+  if (!configured) return null;
+  if (configured === '~' || configured.startsWith('~/')) {
+    return location ? null : join(homedir(), configured.slice(1));
+  }
+  if (isAbsolute(configured) || (location && configured.startsWith('/'))) return host(configured);
+  const top = await gitRun(directory, ['rev-parse', '--show-toplevel']);
+  if (top === null) return null;
+  // A bare repository has no work tree; its hooks run from the git dir.
+  const from = top.code === 0 ? top.stdout.split(/\r?\n/)[0] : directories?.[0];
+  return from ? join(host(from), configured) : null;
 }
 
 /** Whether `program` is in one of `entries`, folders a script put on PATH, as host paths. */
@@ -2020,6 +2099,8 @@ export interface IndexListed {
   links: string[];
   /** Whether a listed path is one xargs may not pass whole (oddForXargs). */
   odd: boolean;
+  /** Whether a listed path is one bash may glob (globbedInShell). */
+  globbed: boolean;
 }
 
 /**
@@ -2046,7 +2127,7 @@ export async function indexListed(
   }
   const paths = entries.map(({ path }) => path);
   const links = await workTreeLinks(top, paths, stopped);
-  return links === null ? null : { settings, links, odd: paths.some(oddForXargs) };
+  return links === null ? null : { settings, links, odd: paths.some(oddForXargs), globbed: paths.some(globbedInShell) };
 }
 
 /** git's looks_like_pathspec: an unescaped `*`, `?` or `[`, or long pathspec magic. */
@@ -2175,7 +2256,7 @@ export async function diffListed(
   worktree: boolean,
   written: readonly string[],
   stopped: () => boolean
-): Promise<{ settings: string[]; links: string[]; odd: boolean } | null> {
+): Promise<{ settings: string[]; links: string[]; odd: boolean; globbed: boolean } | null> {
   const pathspecs = withoutExcludes(written);
   if (pathspecs === null) return null;
   const listed = await gitQuery(top, ['ls-files', '-s', '-z', '--full-name', '--', ...pathspecs]);
@@ -2238,6 +2319,7 @@ export async function diffListed(
     links: [...links],
     // The work tree may differ from the index at any entry, which only settings and links are compared for.
     odd: [...printed, ...(worktree ? entries.map(({ path }) => path) : [])].some(oddForXargs),
+    globbed: [...printed, ...(worktree ? entries.map(({ path }) => path) : [])].some(globbedInShell),
   };
 }
 

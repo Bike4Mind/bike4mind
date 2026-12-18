@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ANALYTICS_PAGE_READ } from '@bike4mind/common';
 import {
   SIGNUP_TIMESERIES_RANGES,
   SIGNUP_TZ_OFFSET_MESSAGE,
@@ -12,7 +13,7 @@ const querySchema = z.object({
   tzOffset: signupTzOffsetSchema,
 });
 
-export default adminApi({ adminPermissions: { GET: 'support:read' }, auth: 'jwtOnly' }).get(async (req, res) => {
+export default adminApi({ adminPermissions: { GET: ANALYTICS_PAGE_READ }, auth: 'jwtOnly' }).get(async (req, res) => {
   const parsed = querySchema.safeParse(req.query);
   if (!parsed.success) {
     const message =

@@ -68,7 +68,7 @@ final class MarkdownTextTests: XCTestCase {
 }
 
 final class TranscriptLinkPolicyTests: XCTestCase {
-  func testWebLinksOpenInTheInAppBrowser() throws {
+  func testWebLinksAreAllowed() throws {
     for text in ["https://example.com/a?b=c", "HTTP://example.com"] {
       let url = try XCTUnwrap(URL(string: text))
       XCTAssertEqual(TranscriptLinkPolicy.webPage(for: url), url)
@@ -83,6 +83,35 @@ final class TranscriptLinkPolicyTests: XCTestCase {
       let url = try XCTUnwrap(URL(string: text), text)
       XCTAssertNil(TranscriptLinkPolicy.webPage(for: url), text)
     }
+  }
+
+  func testOpenURLRouteSendsWebPagesToTheChosenBrowser() throws {
+    let url = try XCTUnwrap(URL(string: "https://example.com/a"))
+    XCTAssertEqual(TranscriptLinkPolicy.route(for: url, inApp: true), .inApp(url))
+    XCTAssertEqual(TranscriptLinkPolicy.route(for: url, inApp: false), .system(url))
+  }
+
+  func testOpenURLRouteDropsEveryOtherLinkInBothModes() throws {
+    for text in [
+      "tel:5551234", "sms:5551234", "facetime:someone@example.com", "shortcuts://run-shortcut?name=x",
+      "myapp://open", "javascript:alert(1)", "https:relative",
+    ] {
+      let url = try XCTUnwrap(URL(string: text), text)
+      XCTAssertEqual(TranscriptLinkPolicy.route(for: url, inApp: true), .discarded, text)
+      XCTAssertEqual(TranscriptLinkPolicy.route(for: url, inApp: false), .discarded, text)
+    }
+  }
+
+  @MainActor
+  func testOpenURLActionHandsOnlyWebPagesToTheInAppBrowser() throws {
+    var opened: [URL] = []
+    let action = TranscriptLinkPolicy.openURLAction { opened.append($0) }
+    let page = try XCTUnwrap(URL(string: "https://example.com/a"))
+    for text in ["tel:5551234", "sms:5551234", "shortcuts://run-shortcut?name=x", "https:relative"] {
+      action(try XCTUnwrap(URL(string: text), text))
+    }
+    action(page)
+    XCTAssertEqual(opened, [page])
   }
 }
 

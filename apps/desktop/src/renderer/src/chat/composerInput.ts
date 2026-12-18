@@ -88,8 +88,12 @@ export type ComposerSubmit =
  * `/etc/hosts`, `/review src/x.ts` and `/nonsense` are all messages, and sending them is this
  * function returning 'send' rather than any caller remembering to check.
  */
-export function composerSubmitAction(text: string, mode: ChatSessionMode): ComposerSubmit {
-  const invocation = parseCommandInvocation(text, mode);
+export function composerSubmitAction(
+  text: string,
+  mode: ChatSessionMode,
+  offered?: ReadonlySet<string>
+): ComposerSubmit {
+  const invocation = parseCommandInvocation(text, mode, offered);
   return invocation ? { kind: 'command', invocation } : { kind: 'send' };
 }
 

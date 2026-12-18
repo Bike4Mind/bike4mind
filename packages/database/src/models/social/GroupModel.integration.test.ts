@@ -120,7 +120,7 @@ describe('GroupRepository', () => {
   });
 
   it('delete() is a soft delete (row survives with deletedAt set)', async () => {
-    const g = await Group.create({ name: 'G', description: 'd', type: 'customer', organizationId: 'org-3' });
+    const g = await Group.create({ name: 'G', description: 'd', type: 'research', organizationId: 'org-3' });
 
     await groupRepository.delete(g.id);
 

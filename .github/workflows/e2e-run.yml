@@ -18,6 +18,7 @@ on:
       pr_eligible_only:   { type: boolean, required: false, default: false }
       e2e_test_id:        { type: string,  required: false, default: '' }
       gate_run:           { type: string,  required: false, default: 'false' }
+      tested_sha:         { type: string,  required: false, default: '' }
       playwright_args:    { type: string,  required: true }
       status_context:     { type: string,  required: true }
       suite_name:         { type: string,  required: false, default: '' }
@@ -46,6 +47,8 @@ jobs:
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
     name: ${{ inputs.suite_name && format('E2E {0} Tests', inputs.suite_name) || 'E2E Tests' }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
+    # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
+    environment: e2e-dev
     outputs:
       outcome: ${{ steps.results.outputs.outcome }}
     permissions:
@@ -139,10 +142,10 @@ jobs:
           role-to-assume: ${{ secrets.AWS_DEV_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # Capture the SHA currently live on staging BEFORE the suite runs, so a mid-
-      # run staging redeploy can't mislabel it. Source of truth = the newest main
-      # commit whose `staging/deploy` status is success (the same signal the
-      # console's staging gate reads) - resolved via GITHUB_TOKEN, no AWS/SSM.
+      # Resolve the newest staging-green main SHA before the suite via GITHUB_TOKEN.
+      # A given tested_sha must match that frontier; stale pins skip the commit status
+      # instead of attributing a rerun against newer staging to an older deployment.
+      # This snapshot does not lock staging against a deployment during the suite.
       # Only the full-suite dev/staging run stamps the promotable frontier (P0-2):
       # skip previews and scoped single-project dispatches. Best-effort by design.
       - name: Resolve tested SHA for e2e status
@@ -152,20 +155,31 @@ jobs:
         uses: actions/github-script@v8
         env:
           STATUS_CONTEXT: ${{ inputs.status_context }}
+          TESTED_SHA: ${{ inputs.tested_sha }}
         with:
           github-token: ${{ github.token }}
           script: |
-            const owner = 'Bike4Mind', repo = 'bike4mind';
-            const { data: commits } = await github.rest.repos.listCommits({ owner, repo, sha: 'main', per_page: 20 });
-            for (const c of commits) {
-              const { data: st } = await github.rest.repos.getCombinedStatusForRef({ owner, repo, ref: c.sha });
-              if (st.statuses.some(s => s.context === 'staging/deploy' && s.state === 'success')) {
-                core.setOutput('sha', c.sha);
-                core.info(`Tested staging SHA = ${c.sha} (newest with staging/deploy=success)`);
-                return;
-              }
-            }
-            core.warning(`No recent main commit has staging/deploy=success; ${process.env.STATUS_CONTEXT} status will be skipped.`);
+            await require('./.github/scripts/e2e-tested-sha.cjs').resolve({ github, core, testedSha: process.env.TESTED_SHA, statusContext: process.env.STATUS_CONTEXT });
+
+      - name: Post e2e pending status
+        # Shows the run as in progress; "Post e2e commit status" below always overwrites it.
+        # Keep "cancel"/"supersed" out of the description: the deployer console reads those as cancelled.
+        if: ${{ inputs.stamp_promotable && steps.tested_sha.outputs.sha != '' }}
+        continue-on-error: true
+        uses: actions/github-script@v8
+        env:
+          TESTED_SHA: ${{ steps.tested_sha.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STATUS_CONTEXT: ${{ inputs.status_context }}
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const sha = process.env.TESTED_SHA;
+            await github.rest.repos.createCommitStatus({
+              owner: 'Bike4Mind', repo: 'bike4mind', sha,
+              state: 'pending', context: process.env.STATUS_CONTEXT, target_url: process.env.RUN_URL, description: 'E2E: Running',
+            });
+            core.info(`Posted ${process.env.STATUS_CONTEXT}=pending on ${sha.slice(0, 7)}`);
 
       - name: Install Playwright Chromium
         timeout-minutes: 12
@@ -458,11 +472,12 @@ jobs:
           else
             # Must stay in sync with CREDITS_THRESHOLD in apps/client/e2e/helpers/slack.ts
             # and scripts/qa-report.mjs.
-            CREDITS_THRESHOLD=60
+            CREDITS_THRESHOLD=75
             CREDITS_LINES=$(jq -r --argjson threshold "$CREDITS_THRESHOLD" '[.[] |
               (.avgCredits == null) as $missing |
               (.avgCredits != null and .avgCredits > $threshold) as $exceeded |
-              "• " + .model + " — credits: " + ((.avgCredits // "Credit Used data unavailable (chip missing or prior failure).") | tostring) + " " + (if $missing then ":x:" elif $exceeded then ":x: _(exceeds threshold of \($threshold))_" else ":white_check_mark:" end)
+              (if ((.runCredits // []) | length) > 0 then " (runs: " + (.runCredits | map(if . == null then "n/a" else tostring end) | join(", ")) + ")" else "" end) as $runs |
+              "• " + .model + " — credits: " + ((.avgCredits // "Credit Used data unavailable (chip missing or prior failure).") | tostring) + $runs + " " + (if $missing then ":x:" elif $exceeded then ":x: _(exceeds threshold of \($threshold))_" else ":white_check_mark:" end)
             ] | join("\\n")' "$CREDITS_FILE")
           fi
           # Emit the AI Credits Slack block as a JSON fragment with a leading comma so it

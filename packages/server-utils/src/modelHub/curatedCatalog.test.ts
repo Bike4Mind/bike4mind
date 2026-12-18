@@ -347,6 +347,7 @@ describe('curatedServerKeyring', () => {
     const on = { MODEL_HUB_CURATED_DEV_KEYS: '1' };
     expect(curatedDevKeysEnabled(on, 'dev', false)).toBe(true);
     expect(curatedDevKeysEnabled(on, 'pr6349', true)).toBe(true);
+    expect(curatedDevKeysEnabled(on, 'pr-demo-123', true)).toBe(true);
     expect(curatedDevKeysEnabled(on, 'staging', true)).toBe(false);
     expect(curatedDevKeysEnabled(on, 'staging', false)).toBe(false);
     expect(curatedDevKeysEnabled(on, 'production', false)).toBe(false);

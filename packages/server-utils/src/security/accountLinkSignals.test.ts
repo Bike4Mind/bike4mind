@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountLinkKeys, emailPatternSignals, groupLinkedAccounts, sharedLinkKinds } from './accountLinkSignals';
+import { accountLinkKeys, emailPatternSignals, sharedLinkKinds } from './accountLinkSignals';
 
 describe('emailPatternSignals', () => {
   it('reads a plus-addressed webmail address with a random-looking tag', () => {
@@ -94,22 +94,6 @@ describe('sharedLinkKinds', () => {
 
   it('never links on a shared JA4 alone', () => {
     expect(sharedLinkKinds({ ...base, signupJa4: 'ja4_a' }, { ...base, signupJa4: 'ja4_a' })).toEqual([]);
-  });
-});
-
-describe('groupLinkedAccounts', () => {
-  it('joins accounts transitively and leaves unrelated ones alone', () => {
-    const groups = groupLinkedAccounts([
-      { id: 'a', email: 'x+1@outlook.com', signupIp: '198.51.100.4', signupJa4: null },
-      { id: 'b', email: 'solo@gmail.com', signupIp: '192.0.2.9', signupJa4: null },
-      { id: 'c', email: 'x+2@outlook.com', signupIp: null, signupJa4: 'ja4_z' },
-      { id: 'd', email: 'other@gmail.com', signupIp: null, signupJa4: 'ja4_z' },
-    ]);
-    expect(groups).toEqual([
-      { memberIds: ['a', 'c'], kinds: ['mailbox'] },
-      { memberIds: ['b'], kinds: [] },
-      { memberIds: ['d'], kinds: [] },
-    ]);
   });
 });
 

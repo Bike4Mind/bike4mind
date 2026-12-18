@@ -1,3 +1,4 @@
+import { hasAdminPermission } from '@bike4mind/common';
 import { organizationService } from '@bike4mind/services';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -16,9 +17,9 @@ const handler = baseApi().post(
     const orgId = req.query.id;
     if (!orgId) throw new BadRequestError('Organization ID is required');
 
-    // Platform admins only, checked before any lookup: owners and managers add people through
-    // invitations the person accepts. Same rule as POST /api/organizations/[id]/members.
-    if (!req.user.isAdmin) {
+    // Full admins and orgs:manage delegates only, checked before any lookup: owners and managers add
+    // people through invitations the person accepts. Same rule as POST /api/organizations/[id]/members.
+    if (!hasAdminPermission(req.user, 'orgs:manage')) {
       throw new ForbiddenError('Members join an organization by accepting an invitation');
     }
 

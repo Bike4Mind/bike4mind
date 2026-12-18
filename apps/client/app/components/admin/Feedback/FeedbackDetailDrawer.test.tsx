@@ -21,6 +21,7 @@ vi.mock('@client/app/utils/feedbackAPICalls', () => ({
   getFeedbackReporterSummaryFromServer: mocks.getFeedbackReporterSummaryFromServer,
 }));
 vi.mock('./FeedbackHistory', () => ({ default: () => <div data-testid="feedback-history-stub" /> }));
+vi.mock('./FeedbackRouting', () => ({ FeedbackOwnerControl: () => null }));
 vi.mock('./FeedbackSimilarReports', () => ({ default: () => <div data-testid="feedback-similar-stub" /> }));
 vi.mock('@client/app/hooks/useHelpPanel', () => ({
   openHelpPanel: mocks.openHelpPanel,
@@ -288,6 +289,44 @@ describe('FeedbackDetailDrawer', () => {
     await userEvent.click(await screen.findByTestId('feedback-detail-open-article-btn'));
     expect(mocks.openHelpPanel).toHaveBeenCalledWith('features/export');
     expect(screen.queryByTestId('feedback-detail-open-conversation-btn')).not.toBeInTheDocument();
+  });
+
+  it("shows the reporter's bug reason, unsaved-reply state and the client diagnostics newest first", async () => {
+    mocks.getFeedbackByIdFromServer.mockResolvedValue(
+      makeRecord({
+        bugReason: 'error_shown',
+        turnState: { clientId: 'optimistic-quest-9', errorText: 'Request timed out', timedOut: true },
+        diagnostics: [
+          {
+            kind: 'failed_request',
+            at: 1000,
+            method: 'POST',
+            route: '/api/sessions/:id',
+            status: 502,
+            requestId: 'req-old',
+          },
+          { kind: 'console_error', at: 3000, message: 'Axios Error:' },
+        ],
+      })
+    );
+
+    renderDrawer();
+
+    expect(await screen.findByTestId('feedback-detail-bug-reason')).toHaveTextContent('Error shown');
+    expect(screen.getByTestId('feedback-detail-turn-state')).toHaveTextContent('optimistic-quest-9');
+    const entries = screen.getAllByTestId('feedback-detail-diagnostic-entry');
+    expect(entries[0]).toHaveTextContent('Axios Error:');
+    expect(entries[1]).toHaveTextContent('POST /api/sessions/:id -> 502 (request req-old)');
+  });
+
+  it('renders no diagnostics card for a report without a buffer', async () => {
+    mocks.getFeedbackByIdFromServer.mockResolvedValue(makeRecord());
+
+    renderDrawer();
+
+    await screen.findByTestId('feedback-detail-content');
+    expect(screen.queryByTestId('feedback-detail-diagnostics')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('feedback-detail-bug-reason')).not.toBeInTheDocument();
   });
 
   it('summarizes the turn instead of dumping promptMeta', async () => {

@@ -5,7 +5,13 @@ import {
   FEEDBACK_ID_PARAM,
   MODERATION_INCIDENT_ID_PARAM,
 } from '@bike4mind/common';
-import { ADMIN_GLOBAL_PARAMS, ADMIN_TAB_PARAMS, adminSearchForTab, parseAdminSearch } from './adminTabParams';
+import {
+  ADMIN_GLOBAL_PARAMS,
+  ADMIN_TAB_PARAMS,
+  adminSearchForTab,
+  parseAdminSearch,
+  usersCountrySearch,
+} from './adminTabParams';
 import { adminTabFromSlug } from './adminTabSlugs';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -15,7 +21,7 @@ import { SIGNUP_DOMAIN_HOLDS_SEARCH_KEYS } from './signupDomainHoldsSearch';
 import { EVENTS_SEARCH_KEYS } from './EventMetrics/eventsTabSearch';
 import { INTEGRATION_DEMAND_SEARCH_KEYS } from './integrationDemandSearch';
 import { ANALYTICS_SEARCH_KEYS } from './Analytics/analyticsTabSearch';
-import { PENDING_SEARCH_KEYS } from './inviteCenterSearch';
+import { PACKAGES_SEARCH_KEYS, PENDING_SEARCH_KEYS } from './inviteCenterSearch';
 import { STRIPE_DISPUTE_SEARCH_KEYS } from './stripeDisputeSearch';
 import { MODEL_METRICS_SEARCH_KEYS } from './ModelMetrics/modelMetricsSearch';
 import { MODELS_LIST_SEARCH_KEYS } from './Models/modelsSearch';
@@ -378,6 +384,13 @@ describe('Security tab params', () => {
       securityScan: undefined,
       securityRange: undefined,
     });
+    expect(parseAdminSearch({ securityScan: 'cloud' }).securityScan).toBeUndefined();
+  });
+
+  it('accepts the abuse controls view', () => {
+    expect(parseAdminSearch({ tab: 'security-dashboard', securityView: 'abuse-controls' })).toMatchObject({
+      securityView: 'abuse-controls',
+    });
   });
 
   it('keeps them on the security tab and drops them on a switch away', () => {
@@ -438,6 +451,7 @@ describe('useAdminListUrlState keys', () => {
     EVENTS_SEARCH_KEYS,
     INTEGRATION_DEMAND_SEARCH_KEYS,
     ANALYTICS_SEARCH_KEYS,
+    PACKAGES_SEARCH_KEYS,
     PENDING_SEARCH_KEYS,
     STRIPE_DISPUTE_SEARCH_KEYS,
     MODEL_METRICS_SEARCH_KEYS,
@@ -463,6 +477,8 @@ describe('useAdminListUrlState keys', () => {
     'eventsSavedView',
     'analyticsQuery',
     'analyticsView',
+    'packagesQuery',
+    'packagesView',
     'pendingQuery',
     'pendingView',
     'disputeQuery',
@@ -532,5 +548,24 @@ describe('Rate Limits params', () => {
       rateIntegration: undefined,
       rateView: undefined,
     });
+  });
+});
+
+describe('sideApp param ownership', () => {
+  const search = parseAdminSearch({ tab: 'credit-analytics', creditTab: 'side-apps', sideApp: 'app-a' });
+
+  it('is kept on credit-analytics and stripped when leaving it', () => {
+    expect(adminSearchForTab(search, 'credit-analytics')).toMatchObject({ creditTab: 'side-apps', sideApp: 'app-a' });
+    const switched = adminSearchForTab(search, 'users');
+    expect(switched.sideApp).toBeUndefined();
+    expect(switched.creditTab).toBeUndefined();
+  });
+});
+
+describe('usersCountrySearch', () => {
+  it('opens the Users tab on one country with the previous tab and other Users filters cleared', () => {
+    const search = usersCountrySearch({ range: '30d', status: 'active', country: 'US' }, 'jp');
+    expect(search).toMatchObject({ tab: 'users', country: 'JP', status: undefined, range: undefined });
+    expect(parseAdminSearch(search).country).toBe('JP');
   });
 });

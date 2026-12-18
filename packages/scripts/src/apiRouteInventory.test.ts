@@ -1,3 +1,7 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeRouteSource,
@@ -5,8 +9,10 @@ import {
   contractIndexFromOpenApi,
   extractApiPaths,
   formatCallerPath,
+  inventorySummary,
   isFallbackRoute,
   isInsideRepo,
+  isOverlayCallerPath,
   matchCallerPath,
   reexportedDefault,
   renderInventoryMarkdown,
@@ -21,6 +27,12 @@ const scopeTable = buildScopeTable({
   'projectScopes.ts': `
     export const PROJECTS_READ_SCOPES: ApiKeyScope[] = [ApiKeyScope.READ_PROJECTS];
     export const PROJECTS_READ_OR_WRITE_SCOPES = [...PROJECTS_READ_SCOPES, ApiKeyScope.WRITE_PROJECTS] as const;
+  `,
+});
+const permissionTable = buildScopeTable({
+  'adminPermissions.ts': `
+    export const CREDITS_PAGE_READ = ['support:read', 'credits:adjust'] as const satisfies readonly AdminPermissionId[];
+    export const CREDITS_ANALYTICS_READ = [...CREDITS_PAGE_READ, 'analytics:read'] as const;
   `,
 });
 const noContracts: ContractIndex = new Map();
@@ -94,6 +106,18 @@ describe('analyzeRouteSource', () => {
     ]);
     expect(analyze(`adminApi({ adminPermissions: { GET: SETTINGS_PAGE_READ } }).get(a)`).permissions).toEqual([
       { method: 'GET', requirement: '?' },
+    ]);
+    expect(
+      analyzeRouteSource(
+        'route.ts',
+        `adminApi({ adminPermissions: { GET: CREDITS_ANALYTICS_READ, POST: [...CREDITS_PAGE_READ, UNKNOWN] } }).get(a)`,
+        '/api/thing',
+        permissionTable,
+        noContracts
+      ).permissions
+    ).toEqual([
+      { method: 'GET', requirement: 'support:read | credits:adjust | analytics:read' },
+      { method: 'POST', requirement: 'support:read | credits:adjust | ?' },
     ]);
     expect(analyze(`adminApi({ adminPermissions }).get(a)`).permissions).toEqual([{ method: '*', requirement: '?' }]);
     expect(analyze(`baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).get(a)`).permissions).toBeUndefined();
@@ -275,6 +299,15 @@ describe('matchCallerPath', () => {
   it('does not let a parameter stand in for a static segment', () => {
     expect(match(`\`/api/\${kind}\``)).toEqual(['/api/[...unmatched]']);
   });
+
+  it('recognises a call to an overlay route by its premium- prefix', () => {
+    const overlay = (text: string) => isOverlayCallerPath(extractApiPaths('c.ts', text)[0]);
+    expect(overlay(`'/api/premium-example/status'`)).toBe(true);
+    expect(overlay(`\`/api/premium-example/\${id}\``)).toBe(true);
+    expect(overlay(`'/api/premium'`)).toBe(false);
+    expect(overlay(`'/api/admin/premium-example'`)).toBe(false);
+    expect(overlay(`\`/api/\${kind}/status\``)).toBe(false);
+  });
 });
 
 describe('isInsideRepo', () => {
@@ -311,12 +344,22 @@ describe('renderInventoryMarkdown', () => {
     ];
     const markdown = renderInventoryMarkdown(records);
     expect(markdown).toBe(renderInventoryMarkdown([...records].reverse()));
-    expect(markdown).toContain('3 routes: 0 contracted, 1 aliases of another route, 2 with no static caller');
+    expect(markdown).not.toContain('3 routes');
     expect(markdown.indexOf('### quests')).toBeLessThan(markdown.indexOf('### sessions'));
     expect(markdown).toContain('| `/api/quests/[id]` | GET | jwt+key | - | - | yes | `/api/v1/quests/[id]` | 0 |');
     expect(markdown).toContain('| `/api/sessions` | any |');
     expect(markdown).toContain('4: `a.ts`, `b.ts`, `c.ts` +1 more');
-    expect(markdown).toContain('| quests | 1 | 0 |');
+  });
+
+  it('keeps the counts in a summary that is printed, not written', () => {
+    const summary = inventorySummary([
+      record({ route: '/api/sessions/[id]', callers: ['a.ts'] }),
+      record({ route: '/api/quests/[id]', aliasOf: '/api/v1/quests/[id]', contracted: true }),
+      record({ route: '/api/sessions', auth: ['handler'] }),
+    ]);
+    expect(summary).toContain('3 routes: 0 contracted, 1 aliases of another route, 2 with no static caller');
+    expect(summary).toMatch(/^quests +1 +0 +1 +0 +0 +0 +1$/m);
+    expect(summary).toMatch(/^sessions +2 +0 +1 +0 +0 +1 +1$/m);
   });
 
   it('shows per-verb scopes when the verbs disagree', () => {
@@ -349,6 +392,23 @@ describe('renderInventoryMarkdown', () => {
     expect(markdown).toMatch(/\| `\/api\/plain` \|[^\n]*\| - \| - \| no \|/);
   });
 
+  it('lets two branches that each add a route in the same area merge cleanly', () => {
+    // Every line that a route addition changes must belong to that route alone, or each open PR that
+    // adds a route conflicts with main whenever main gains one.
+    const base = ['/api/admin/alpha', '/api/admin/kilo', '/api/admin/tango', '/api/admin/zulu'].map(route =>
+      record({ route })
+    );
+    const ours = [...base, record({ route: '/api/admin/delta' })];
+    const theirs = [...base, record({ route: '/api/admin/whiskey', contracted: true })];
+    const merged = threeWayMerge(
+      renderInventoryMarkdown(base),
+      renderInventoryMarkdown(ours),
+      renderInventoryMarkdown(theirs)
+    );
+    expect(merged.conflicts).toBe(0);
+    expect(merged.text).toBe(renderInventoryMarkdown([...ours, theirs[theirs.length - 1]]));
+  });
+
   it('lists client paths with no route once each', () => {
     const markdown = renderInventoryMarkdown(
       [record({})],
@@ -360,3 +420,23 @@ describe('renderInventoryMarkdown', () => {
     expect(markdown.match(/\| `\/api\/gone` \| `hooks\/gone.ts` \|/g)).toHaveLength(1);
   });
 });
+
+/** Runs git's own three-way text merge (the one GitHub's mergeability check uses) on three versions. */
+function threeWayMerge(base: string, ours: string, theirs: string): { conflicts: number; text: string } {
+  const dir = mkdtempSync(path.join(tmpdir(), 'route-inventory-merge-'));
+  try {
+    const files = Object.entries({ ours, base, theirs }).map(([name, text]) => {
+      const file = path.join(dir, name);
+      writeFileSync(file, text);
+      return file;
+    });
+    // Exit status is the number of conflicts; a negative status (shown as >127) is an error.
+    const result = spawnSync('git', ['merge-file', '-p', ...files], { encoding: 'utf8' });
+    if (result.error || result.status === null || result.status > 127) {
+      throw new Error(`git merge-file failed: ${result.error?.message ?? result.stderr}`);
+    }
+    return { conflicts: result.status, text: result.stdout };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

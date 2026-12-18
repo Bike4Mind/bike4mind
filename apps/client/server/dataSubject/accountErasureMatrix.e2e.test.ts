@@ -129,7 +129,7 @@ function schemaPathFor(model: string, segments: readonly string[]) {
 
 type SchemaType = NonNullable<ReturnType<typeof schemaPathFor>>['type'] & {
   schema?: mongoose.Schema;
-  caster?: { instance?: string };
+  embeddedSchemaType?: { instance?: string };
 };
 
 const castLeaf = (instance: string | undefined, value: string) =>
@@ -153,7 +153,7 @@ function build(model: string, schema: mongoose.Schema, segments: readonly string
   let inner: unknown;
   if (type.schema) inner = build(model, type.schema, rest, leaf);
   else if (rest.length > 0) inner = rest.reduceRight<unknown>((value, key) => ({ [key]: value }), leaf);
-  else inner = castLeaf(isArray ? type.caster?.instance : type.instance, leaf);
+  else inner = castLeaf(isArray ? type.embeddedSchemaType?.instance : type.instance, leaf);
   const out: Doc = {};
   setPath(out, segments.slice(0, split).join('.'), isArray ? [inner] : inner);
   return out;
@@ -350,7 +350,8 @@ type Source = 'self' | 'admin' | 'delete';
 async function seedSubject(source: Source, inputCase: 'canonical' | 'uppercase' = 'canonical') {
   const userId = inputCase === 'uppercase' ? new ObjectId('abcdef0123456789abcdef01') : new ObjectId();
   const adminId = new ObjectId();
-  const subject = { userId: String(userId), email: 'subject@example.test' };
+  // `email` seeds the email-keyed rows; `emails` is the DataSubject the walks read.
+  const subject = { userId: String(userId), email: 'subject@example.test', emails: ['subject@example.test'] };
   await raw('User').insertOne({
     _id: userId,
     email: subject.email,
@@ -506,6 +507,13 @@ describe.each([
     await expectSeededOutcomes(subject, seeded);
     expect(seeded.some(row => row.model === 'OAuthClientSignIn' && row.outcome === 'deleted')).toBe(true);
     expect(await raw('OAuthClientSignIn').countDocuments({ userId: subject.userId })).toBe(0);
+    expect(seeded.some(row => row.model === 'OAuthClientRoleAssignment' && row.outcome === 'deleted')).toBe(true);
+    expect(await raw('OAuthClientRoleAssignment').countDocuments({ userId: subject.userId })).toBe(0);
+    expect(
+      seeded.some(
+        row => row.model === 'AdminAuditLog' && row.ref?.path === 'details.removedUserIds' && row.outcome === 'retained'
+      )
+    ).toBe(true);
     expect(await raw('User').countDocuments({ _id: new ObjectId(subject.userId) })).toBe(0);
 
     const records = await raw('ErasureRecord')

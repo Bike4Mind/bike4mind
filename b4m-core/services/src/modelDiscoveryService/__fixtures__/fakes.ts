@@ -88,6 +88,12 @@ export class FakeCatalogRepository {
     );
     return { rows, rejected: 0, rejectedModelIds: [] };
   }
+
+  async historyForModel(modelId: string): Promise<IModelCatalogRow[]> {
+    return this.rows
+      .filter(row => row.modelId === modelId)
+      .sort((a, b) => b.effectiveFrom.getTime() - a.effectiveFrom.getTime());
+  }
 }
 
 export class FakePriceRepository {

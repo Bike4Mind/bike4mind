@@ -21,6 +21,8 @@ export const GROUNDED_ANSWERS_STEPS: TutorialStep[] = [
     prompt: GROUNDED_ANSWERS_PROMPT,
     // The whole composer, not Send: a phone shows Send only once the box has text.
     anchor: 'session-bottom-container',
+    // With the status line above it, so the card leaves the "1 notebook file" chip there in view.
+    anchorScope: '[data-testid="session-bottom"]',
     placement: 'above',
     title: 'Ask about it',
     body: 'A question about the file is waiting in the message box. Press Send.',

@@ -32,6 +32,25 @@ describe('resolveNativeTheme', () => {
     expect(theme.accentRole).toBe(role('accent'));
   });
 
+  // The web composer keeps Joy's primary solid fill in dark mode, the brand blue of the New Chat icon.
+  it('fills the dark send button with the brand blue', () => {
+    expect(role('sendButton')?.dark).toEqual({ red: 0x0b, green: 0x6b, blue: 0xcb, alpha: 1 });
+  });
+
+  it('draws the send glyph white, at 3:1 or more on the dark fill', () => {
+    expect(role('sendButtonGlyph')?.light).toEqual({ red: 0xff, green: 0xff, blue: 0xff, alpha: 1 });
+    expect(role('sendButtonGlyph')?.dark).toEqual({ red: 0xff, green: 0xff, blue: 0xff, alpha: 1 });
+    // WCAG 2 relative luminance.
+    const luminance = ({ red, green, blue }: { red: number; green: number; blue: number }) => {
+      const lin = (c: number) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(red) + 0.7152 * lin(green) + 0.0722 * lin(blue);
+    };
+    const [lo, hi] = [luminance(role('sendButton')!.dark), luminance(role('sendButtonGlyph')!.dark)].sort(
+      (a, b) => a - b
+    );
+    expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(3);
+  });
+
   it('carries the web radius scale and an 8pt spacing ramp', () => {
     expect(theme.radii).toEqual([
       { name: 'xs', value: 2 },

@@ -21,6 +21,7 @@ vi.mock('next/server', () => {
 });
 
 import { proxy } from './proxy';
+import { bypassesServiceWorker } from './app/swRoutes';
 import type { NextRequest } from 'next/server';
 
 function makeRequest(url: string, headers: Record<string, string> = {}): NextRequest {
@@ -87,6 +88,27 @@ describe('proxy CSP header', () => {
     }
   });
 
+  // The service worker re-fetches cross-origin requests, and a worker fetch is checked against
+  // connect-src, not script-src: a host on script-src alone loads on a first visit, then fails with
+  // no CSP report on every page the worker controls (see bypassesServiceWorker in app/swRoutes.ts).
+  it('lets every script-src host load on a page the service worker controls', () => {
+    const csp = proxy(makeRequest('https://app.bike4mind.com/new')).headers.get('Content-Security-Policy') ?? '';
+    const sources = (name: string) => (csp.match(new RegExp(`${name} ([^;]*)`))?.[1] ?? '').split(/\s+/);
+    const connectSrc = sources('connect-src');
+    const workerMayFetch = (origin: string) => {
+      const { hostname } = new URL(origin);
+      return connectSrc.some(
+        src => src === origin || (src.startsWith('https://*.') && hostname.endsWith(src.slice('https://*'.length)))
+      );
+    };
+
+    const scriptHosts = sources('script-src').filter(src => src.startsWith('https://'));
+    expect(scriptHosts).toContain('https://connect.facebook.net');
+    expect(scriptHosts.filter(origin => !workerMayFetch(origin) && !bypassesServiceWorker(new URL(origin)))).toEqual(
+      []
+    );
+  });
+
   // connect-src too: the service worker's image cache re-fetches tiles, and a worker fetch is
   // checked against connect-src, so img-src alone leaves the map blank once the SW is active.
   it.each(['img-src', 'connect-src'])('%s allows the OpenStreetMap tiles the inline location map loads', directive => {
@@ -112,6 +134,15 @@ describe('proxy CSP header', () => {
     const csp = response.headers.get('Content-Security-Policy') ?? '';
     const values = (csp.match(new RegExp(`${directive} ([^;]*)`))?.[1] ?? '').split(/\s+/);
     expect(values).toContain('https://*.elevenlabs.io');
+  });
+
+  // A voice call opens a socket to api.elevenlabs.io, or to ElevenLabs' LiveKit host
+  // (livekit.rtc.elevenlabs.io) when it connects over WebRTC. An https: source does not cover wss:.
+  it('connect-src allows the ElevenLabs sockets a voice call opens', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/dashboard'));
+    const csp = response.headers.get('Content-Security-Policy') ?? '';
+    const values = (csp.match(/connect-src ([^;]*)/)?.[1] ?? '').split(/\s+/);
+    expect(values).toContain('wss://*.elevenlabs.io');
   });
 
   // Social post thumbnails load straight from each network's image CDN. connect-src as well, for

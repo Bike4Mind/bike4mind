@@ -9,6 +9,8 @@ export default defineConfig([
       'src/atlassian/constants.ts',
       'src/github/constants.ts',
       'src/notion/constants.ts',
+      // The env-key checks on the MCP server routes, without the SDK client the index loads.
+      'src/childEnv.ts',
     ],
     format: ['esm', 'cjs'],
     dts: true,

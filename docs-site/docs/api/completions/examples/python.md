@@ -1,41 +1,37 @@
 ---
 title: Python Examples
-description: Production-ready Python code examples for the B4M Completions API
+description: Stream a Bike4Mind completion from Python with requests, retry failures that happen before the stream opens, and run a tool-calling loop.
 sidebar_position: 2
+last_reviewed: 2026-12-16
 ---
 
 # Python Examples
 
-Production-ready Python code examples for integrating the B4M Completions API. The first two sections define the stream loop, the error type and the retry helper once. Every later sample imports them and shows only what it adds.
+Call `POST /api/ai/v1/completions` from Python 3.9 or later with `requests`.
 
-## Installation
+Run these on a server. An API key is a secret, so do not put it in client-side code.
 
-```bash
-pip install requests sseclient-py
-```
+## Prerequisites
 
-The async example also needs `pip install aiohttp`.
-
----
+- An API key with the `ai:chat` or `ai:generate` scope, in an environment variable: `export B4M_API_KEY="<your-api-key>"`. [Create an API key](../../../tutorials/call-the-api-from-a-script.md#1-create-an-api-key) shows how to select scopes.
+- A model id your account can use. `claude-sonnet-5` is used below. If a request fails with `unknown_model`, pick an `id` from `GET /api/v1/models`.
+- The `requests` package: `pip install requests`.
 
 ## Basic Streaming Example
 
-Save this as `b4m_stream.py`. It is the one stream loop and the one error type that the other samples reuse:
+Save this as `b4m_stream.py`. It is the one stream loop and the one error type that the later samples reuse:
 
 ```python
 import json
 import time
-from email.utils import parsedate_to_datetime
-from typing import Any, Callable, Dict, Optional
 
 import requests
-from sseclient import SSEClient
 
 BASE_URL = "https://app.bike4mind.com"
 
 
 class CompletionError(Exception):
-    """A failed request: HTTP status, in-band error code, request id, Retry-After seconds."""
+    """A failed request: HTTP status, error code, request id and Retry-After seconds."""
 
     def __init__(self, message, status=None, code=None, request_id=None, retry_after=None):
         super().__init__(message)
@@ -45,232 +41,130 @@ class CompletionError(Exception):
         self.retry_after = retry_after
 
 
-def retry_after_seconds(value: Optional[str]) -> Optional[float]:
-    if not value or not value.strip():
-        return None
-    if value.strip().isdigit():
-        return int(value)
-    try:
-        return max(0, parsedate_to_datetime(value).timestamp() - time.time())
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def http_error(status: int, text: str, retry_after: Optional[str]) -> CompletionError:
-    try:
-        body = json.loads(text)
-    except ValueError:
-        body = None
-    if not isinstance(body, dict):
-        body = {}
-    return CompletionError(
-        body.get("error") or text,
-        status=status,
-        code=body.get("errorCode"),
-        request_id=body.get("request_id"),
-        retry_after=retry_after_seconds(retry_after),
-    )
-
-
-def parse_event(data: str, status: int) -> Dict[str, Any]:
-    """Parse one SSE data payload; raise CompletionError for a malformed or in-band error event."""
-    try:
-        event = json.loads(data)
-    except json.JSONDecodeError as e:
-        raise CompletionError(f"Malformed stream event: {data!r}") from e
-
-    # The HTTP status is already 200, so a failure arrives as an event
-    if event.get("type") == "error":
-        raise CompletionError(
-            event["message"],
-            status=status,
-            code=event.get("code"),
-            request_id=event.get("requestId"),
-        )
-    return event
-
-
-INCOMPLETE_STOP_REASONS = {"max_tokens", "degenerate_repetition", "refusal", "pause_turn"}
-
-
-def assert_complete_stop_reason(stop_reason, request_id):
-    # Older servers and some providers omit this field; absence alone is not failure.
-    if stop_reason not in INCOMPLETE_STOP_REASONS:
-        return
-    message = (
-        "Reply truncated: max_tokens reached"
-        if stop_reason == "max_tokens"
-        else f"Reply did not finish: {stop_reason}"
-    )
-    raise CompletionError(message, code=stop_reason, request_id=request_id)
-
-
-def stream_completion(
-    api_key: str,
-    payload: Dict[str, Any],
-    on_event: Callable[[Dict[str, Any]], None],
-    base_url: str = BASE_URL,
-    session: Optional[requests.Session] = None,
-) -> None:
-    """
-    Stream a completion and call on_event for every event before [DONE].
-
-    Raises:
-        CompletionError: On an HTTP error, an in-band error event, a malformed
-            event, a known incomplete stop reason, or a stream that ends without [DONE]
-    """
-    with (session or requests).post(
+def stream_completion(api_key, payload, on_event, base_url=BASE_URL):
+    """Stream a completion and call on_event for each event before [DONE]."""
+    # The server sends a ": keep-alive" comment every 10 seconds, so a read timeout of
+    # 60 seconds only fires on a dead connection.
+    with requests.post(
         f"{base_url}/api/ai/v1/completions",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {api_key}"},
         json=payload,
         stream=True,
+        timeout=(10, 60),
     ) as response:
+        # Before the stream opens, a failure is JSON with a real status
         if not response.ok:
-            raise http_error(response.status_code, response.text, response.headers.get("Retry-After"))
+            try:
+                body = response.json()
+            except ValueError:
+                body = {}
+            retry_after = response.headers.get("Retry-After")
+            raise CompletionError(
+                body.get("error") or f"HTTP {response.status_code}",
+                status=response.status_code,
+                code=body.get("errorCode"),
+                request_id=body.get("request_id"),
+                retry_after=int(retry_after) if retry_after and retry_after.isdigit() else None,
+            )
 
-        stop_reason = None
-        request_id = None
-        for sse in SSEClient(response).events():
-            if sse.data == "[DONE]":
-                assert_complete_stop_reason(stop_reason, request_id)
+        # chunk_size=None yields data as it arrives. Decode as UTF-8 yourself: requests
+        # assumes ISO-8859-1 for a text/* response without a charset.
+        for raw_line in response.iter_lines(chunk_size=None):
+            line = raw_line.decode("utf-8")
+            if not line.startswith("data: "):
+                continue  # skips ": keep-alive" comments
+            data = line[len("data: "):]
+            if data == "[DONE]":
                 return
-            event = parse_event(sse.data, response.status_code)
-            request_id = event.get("requestId") or request_id
-            stop_reason = event.get("stopReason") or stop_reason
+
+            event = json.loads(data)
+            # The status is already 200, so a failure arrives as an event
+            if event["type"] == "error":
+                raise CompletionError(event["message"], code=event.get("code"), request_id=event.get("requestId"))
             on_event(event)
 
-        raise CompletionError("Stream ended without [DONE] or an error event")
+    raise CompletionError("Stream ended without [DONE]")
 ```
 
 Use it:
 
 ```python
 import os
+import sys
 
-from b4m_stream import stream_completion
+from b4m_stream import CompletionError, stream_completion
+
+stop_reason = None
 
 
-def print_text(event):
+def on_event(event):
+    global stop_reason
     if event["type"] == "content":
         print(event["text"], end="", flush=True)
+    stop_reason = event.get("stopReason") or stop_reason
 
 
-stream_completion(
-    os.environ["B4M_API_KEY"],
-    {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "Write a haiku about Python"}]},
-    print_text,
-)
+try:
+    stream_completion(
+        os.environ["B4M_API_KEY"],
+        {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "Write a haiku about Python"}]},
+        on_event,
+    )
+    print("\n[truncated: raise max_tokens]" if stop_reason == "max_tokens" else "\nDone")
+except CompletionError as error:
+    sys.exit(f"Error: {error.code or error.status} {error.request_id} {error}")
 ```
+
+`[DONE]` only ends the stream. The final `content` event carries `stopReason`, and `max_tokens` means the reply was cut off. The other event types are described in [Streaming](../streaming.md).
 
 ---
 
 ## Retry Helper
 
-Add this to `b4m_stream.py`. It is the one retry policy; see the [retry table](../errors.md) for which failures are worth retrying:
+Add this to `b4m_stream.py`. A `429`, `500` or `503` arrives before the stream opens, so no partial output exists and a retry is safe. The [retry table](../errors.md#retry-guidance) lists which failures are worth retrying:
 
 ```python
-def retry_delay(error: CompletionError, attempt: int, max_attempts: int) -> Optional[float]:
-    """Seconds to wait before the next attempt, or None if the error should be raised."""
-    # Retry only 429, 500, 503 and in-band provider_error
-    retryable = error.status in (429, 500, 503) or error.code == "provider_error"
-    if not retryable or attempt >= max_attempts - 1:
-        return None
-    # Honor Retry-After when present; otherwise back off 1s, 2s, 4s
-    return error.retry_after if error.retry_after is not None else 2 ** attempt
-
-
-def with_retry(fn: Callable[[], Any], max_attempts: int = 3) -> Any:
-    for attempt in range(max_attempts):
+def with_retry(fn, max_attempts=3):
+    for attempt in range(1, max_attempts + 1):
         try:
             return fn()
-        except CompletionError as e:
-            delay = retry_delay(e, attempt, max_attempts)
-            if delay is None:
+        except CompletionError as error:
+            if error.status not in (429, 500, 503) or attempt == max_attempts:
                 raise
-            time.sleep(delay)
+            # Wait Retry-After when the server sent it, otherwise back off 2s, 4s, ...
+            time.sleep(error.retry_after if error.retry_after is not None else 2**attempt)
 ```
 
 ```python
-def attempt():
+import os
+
+from b4m_stream import stream_completion, with_retry
+
+
+def ask():
     parts = []
     stream_completion(
-        api_key, payload, lambda event: parts.append(event["text"]) if event["type"] == "content" else None
+        os.environ["B4M_API_KEY"],
+        {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "Hello!"}]},
+        lambda event: parts.append(event["text"]) if event["type"] == "content" else None,
     )
     return "".join(parts)
 
 
-print(with_retry(attempt))
+print(with_retry(ask))
 ```
 
-A retry restarts the stream from the beginning. Reset accumulators inside `fn` on every attempt, and publish buffered output only after success. Do not automatically retry a callback that executes tools or performs other side effects.
-
----
-
-## Client Class
-
-A session-reusing wrapper over `stream_completion`. Its `complete()` method returns the full text and retries the whole request on a transient failure:
-
-```python
-import os
-from typing import Any, Callable, Dict, List, Optional
-
-import requests
-
-from b4m_stream import BASE_URL, stream_completion, with_retry
-
-
-class B4MCompletionClient:
-    def __init__(self, api_key: str, base_url: str = BASE_URL, max_retries: int = 3):
-        if not api_key:
-            raise ValueError("API key is required")
-        self.api_key = api_key
-        self.base_url = base_url
-        self.max_retries = max_retries
-        self.session = requests.Session()
-
-    def stream_completion(
-        self,
-        model: str,
-        messages: List[Dict[str, Any]],
-        options: Optional[Dict[str, Any]] = None,
-        on_event: Callable[[Dict], None] = lambda event: None,
-    ) -> None:
-        """options (temperature, max_tokens, tools, ...) are merged into the request body."""
-        payload = {"model": model, "messages": messages, **(options or {})}
-        stream_completion(self.api_key, payload, on_event, self.base_url, self.session)
-
-    def complete(self, model: str, messages: List[Dict[str, Any]], options: Optional[Dict[str, Any]] = None) -> str:
-        def attempt() -> str:
-            parts: List[str] = []
-            self.stream_completion(
-                model, messages, options, lambda e: parts.append(e["text"]) if e["type"] == "content" else None
-            )
-            return "".join(parts)
-
-        return with_retry(attempt, self.max_retries)
-
-    def close(self) -> None:
-        self.session.close()
-
-
-if __name__ == "__main__":
-    client = B4MCompletionClient(os.environ["B4M_API_KEY"])
-    try:
-        print(client.complete("claude-sonnet-5", [{"role": "user", "content": "What is 2+2?"}]))
-    finally:
-        client.close()
-```
+Keep the accumulator inside the function you retry. A failure after the stream opens, such as an in-band `error` event, has no status, so `with_retry` does not retry it.
 
 ---
 
 ## Tool Calling Example
 
-Complete tool calling loop. B4M returns each tool call with an `id` and `arguments` as a JSON string:
+A complete loop. The API never runs your tools: a `tool_use` event carries each call as `id`, `name` and `arguments`, a JSON string. You run the tool, echo the assistant turn, and send the result in the next request. See [Tools](../tools.md) for the format.
 
 ```python
 import json
 import os
-from typing import Any, Dict
 
 from b4m_stream import stream_completion
 
@@ -289,247 +183,68 @@ TOOLS = [
 ]
 
 
-def execute_tool(name: str, input_data: Dict[str, Any]) -> Dict[str, Any]:
+def run_tool(name, tool_input):
     if name == "get_weather":
-        # Mock weather API call
-        return {"location": input_data["location"], "temperature": 72, "condition": "Sunny"}
+        return {"location": tool_input["location"], "temperature": 72, "condition": "Sunny"}
     raise ValueError(f"Unknown tool: {name}")
 
 
-def completion_with_tools(api_key: str, user_query: str) -> str:
-    messages = [{"role": "user", "content": user_query}]
+messages = [{"role": "user", "content": "What is the weather in San Francisco?"}]
 
-    while True:
-        tool_calls = []
-        response_text = ""
-        thinking = []
+while True:
+    state = {"text": "", "tool_calls": [], "thinking": []}
 
-        def handle_event(event):
-            nonlocal tool_calls, response_text, thinking
-            if event["type"] in ("content", "tool_use"):
-                response_text += event["text"]
-            if event["type"] == "tool_use":
-                tool_calls = event.get("tools", [])
-            if event.get("thinking"):
-                thinking = event["thinking"]
+    def on_event(event):
+        if event["type"] in ("content", "tool_use"):
+            state["text"] += event["text"]
+        if event["type"] == "tool_use":
+            state["tool_calls"] = event.get("tools", [])
+        if event.get("thinking"):
+            state["thinking"] = event["thinking"]
 
-        stream_completion(
-            api_key, {"model": "claude-sonnet-5", "messages": messages, "tools": TOOLS}, handle_event
-        )
-
-        if not tool_calls:
-            return response_text
-
-        calls = [(t, json.loads(t.get("arguments") or "{}")) for t in tool_calls]
-
-        messages.append({
-            "role": "assistant",
-            "content": [
-                *thinking,  # Replay signed thinking/redacted_thinking blocks unchanged
-                *([{"type": "text", "text": response_text}] if response_text else []),
-                *[{"type": "tool_use", "id": t["id"], "name": t["name"], "input": args} for t, args in calls],
-            ],
-        })
-        messages.append({
-            "role": "user",
-            "content": [
-                {"type": "tool_result", "tool_use_id": t["id"], "content": json.dumps(execute_tool(t["name"], args))}
-                for t, args in calls
-            ],
-        })
-
-
-print(completion_with_tools(os.environ["B4M_API_KEY"], "What is the weather in San Francisco?"))
-```
-
----
-
-## Async Implementation
-
-An aiohttp client for concurrent requests. It reuses `CompletionError`, `http_error`, `parse_event` and `retry_delay` from `b4m_stream.py`, and keeps one `ClientSession` for its lifetime:
-
-```python
-import asyncio
-import codecs
-import os
-from typing import Any, Callable, Dict, List, Optional
-
-import aiohttp
-
-from b4m_stream import BASE_URL, CompletionError, assert_complete_stop_reason, http_error, parse_event, retry_delay
-
-
-class AsyncB4MCompletionClient:
-    def __init__(self, api_key: str, base_url: str = BASE_URL, max_retries: int = 3):
-        if not api_key:
-            raise ValueError("API key is required")
-        self.api_key = api_key
-        self.base_url = base_url
-        self.max_retries = max_retries
-        self._session: Optional[aiohttp.ClientSession] = None
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc_info) -> None:
-        await self.close()
-
-    async def close(self) -> None:
-        if self._session:
-            await self._session.close()
-
-    async def stream_completion(
-        self,
-        model: str,
-        messages: List[Dict[str, Any]],
-        options: Optional[Dict[str, Any]] = None,
-        on_event: Callable[[Dict], None] = lambda event: None,
-    ) -> None:
-        if self._session is None:
-            self._session = aiohttp.ClientSession()
-
-        payload = {"model": model, "messages": messages, **(options or {})}
-        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
-        async with self._session.post(f"{self.base_url}/api/ai/v1/completions", headers=headers, json=payload) as response:
-            if not response.ok:
-                raise http_error(response.status, await response.text(), response.headers.get("Retry-After"))
-
-            # An incremental decoder keeps a multibyte character that is split across chunks intact
-            decoder = codecs.getincrementaldecoder("utf-8")()
-            buffer = ""
-            stop_reason = None
-            request_id = None
-
-            async for chunk in response.content.iter_any():
-                buffer += decoder.decode(chunk)
-                *events, buffer = buffer.split("\n\n")
-
-                for raw_event in events:
-                    for line in raw_event.splitlines():
-                        if not line.startswith("data: "):
-                            continue
-                        data = line[6:].strip()
-                        if data == "[DONE]":
-                            assert_complete_stop_reason(stop_reason, request_id)
-                            return
-                        event = parse_event(data, response.status)
-                        request_id = event.get("requestId") or request_id
-                        stop_reason = event.get("stopReason") or stop_reason
-                        on_event(event)
-
-        raise CompletionError("Stream ended without [DONE] or an error event")
-
-    async def complete(self, model: str, messages: List[Dict[str, Any]], options: Optional[Dict[str, Any]] = None) -> str:
-        for attempt in range(self.max_retries):
-            parts: List[str] = []
-            try:
-                await self.stream_completion(
-                    model, messages, options, lambda e: parts.append(e["text"]) if e["type"] == "content" else None
-                )
-                return "".join(parts)
-            except CompletionError as e:
-                delay = retry_delay(e, attempt, self.max_retries)
-                if delay is None:
-                    raise
-                await asyncio.sleep(delay)
-
-
-async def main():
-    async with AsyncB4MCompletionClient(os.environ["B4M_API_KEY"]) as client:
-        results = await asyncio.gather(*[
-            client.complete("claude-sonnet-5", [{"role": "user", "content": f"Count to {i}"}])
-            for i in range(1, 4)
-        ])
-        for i, result in enumerate(results, 1):
-            print(f"\nResult {i}: {result}")
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
-```
-
----
-
-## Rate Limiting
-
-Client-side sliding-window limiter. Set the limit to your own plan's limit, listed in the [in-app API reference](https://app.bike4mind.com/api/v1/docs):
-
-```python
-import time
-from collections import deque
-from typing import Deque
-
-
-class RateLimiter:
-    def __init__(self, requests_per_minute: int):
-        if not isinstance(requests_per_minute, int) or requests_per_minute < 1:
-            raise ValueError("requests_per_minute must be a positive integer")
-        self.requests_per_minute = requests_per_minute
-        self.requests: Deque[float] = deque()
-
-    def wait_for_slot(self) -> None:
-        while True:
-            now = time.time()
-            while self.requests and self.requests[0] < now - 60:
-                self.requests.popleft()
-
-            if len(self.requests) < self.requests_per_minute:
-                self.requests.append(now)
-                return
-            time.sleep(max(60 - (now - self.requests[0]), 0.01))
-```
-
----
-
-## Production Example
-
-Combine the pieces: the limiter in front of the client class, plus logging. Each retry waits for a limiter slot again:
-
-```python
-import logging
-import os
-
-from b4m_stream import CompletionError
-
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-logger = logging.getLogger(__name__)
-
-
-class ProductionB4MClient(B4MCompletionClient):
-    def __init__(self, api_key: str, requests_per_minute: int, **kwargs):
-        super().__init__(api_key, **kwargs)
-        self.rate_limiter = RateLimiter(requests_per_minute)
-
-    def stream_completion(self, model, messages, options=None, on_event=lambda event: None) -> None:
-        self.rate_limiter.wait_for_slot()
-
-        def log_usage(event):
-            if event.get("usage"):
-                logger.info("Tokens: %s", event["usage"])
-            on_event(event)
-
-        try:
-            super().stream_completion(model, messages, options, log_usage)
-        except CompletionError as e:
-            logger.error("Error: %s (status=%s, code=%s, request_id=%s)", e, e.status, e.code, e.request_id)
-            raise
-
-
-if __name__ == "__main__":
-    client = ProductionB4MClient(
-        os.environ["B4M_API_KEY"], requests_per_minute=int(os.environ["B4M_REQUESTS_PER_MINUTE"])
+    stream_completion(
+        os.environ["B4M_API_KEY"],
+        {"model": "claude-sonnet-5", "messages": messages, "tools": TOOLS},
+        on_event,
     )
-    try:
-        print(client.complete("claude-sonnet-5", [{"role": "user", "content": "Hello!"}]))
-    finally:
-        client.close()
+
+    if not state["tool_calls"]:
+        print(state["text"])
+        break
+
+    calls = [(call, json.loads(call.get("arguments") or "{}")) for call in state["tool_calls"]]
+    messages.append({
+        "role": "assistant",
+        "content": [
+            # Thinking blocks go back unchanged; some providers send bare strings, which are not blocks
+            *[block for block in state["thinking"] if isinstance(block, dict) and "type" in block],
+            *([{"type": "text", "text": state["text"]}] if state["text"] else []),
+            *[
+                {
+                    "type": "tool_use",
+                    "id": call["id"],
+                    "name": call["name"],
+                    "input": args,
+                    **({"thought_signature": call["thought_signature"]} if call.get("thought_signature") else {}),
+                }
+                for call, args in calls
+            ],
+        ],
+    })
+    messages.append({
+        "role": "user",
+        "content": [
+            {"type": "tool_result", "tool_use_id": call["id"], "content": json.dumps(run_tool(call["name"], args))}
+            for call, args in calls
+        ],
+    })
 ```
 
 ---
 
 ## Next Steps
 
-- **[JavaScript Examples](./javascript.md)** - See JavaScript implementations
-- **[curl Examples](./curl.md)** - Quick testing
-- **[Best Practices](../best-practices.md)** - Production patterns
-- **[Error Handling](../errors.md)** - Handle errors properly
+- **[JavaScript Examples](./javascript.md)** - The same samples in JavaScript, with the typed SDK
+- **[curl Examples](./curl.md)** - Try the endpoint from a shell
+- **[Streaming](../streaming.md)** - Every event type in the stream
+- **[Error Handling](../errors.md)** - Statuses, error codes and retry guidance

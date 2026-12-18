@@ -4,7 +4,7 @@ import { attachOrganizationLogos } from './attachOrganizationLogos';
 const find = vi.hoisted(() => vi.fn());
 const files = vi.hoisted(() => ({ value: [] as { _id: string; path: string }[] }));
 
-vi.mock('@bike4mind/database/content', () => ({
+vi.mock('@bike4mind/database/models/content/AppFileModel', () => ({
   AppFile: {
     find: (...args: unknown[]) => {
       find(...args);

@@ -2,11 +2,20 @@ import {
   CreditHolderType,
   OAUTH_DEVICE_CLIENT_IDS,
   hasDeveloperUserTag,
+  isNonSpendingApiKeyScope,
   type AdminApiKeyAccess,
+  type ApiKeyExposureCeiling,
 } from '@bike4mind/common';
-import { adminSettingsRepository, authSessionRepository, oauthClientRepository } from '@bike4mind/database';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { ForbiddenError, UnauthorizedError } from './errors';
+import { oauthClientRepository } from '@bike4mind/database/models/auth/OAuthClientModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { ForbiddenError } from './errors';
+import {
+  apiKeyUpgradeUrl,
+  NON_SPENDING_ONLY_MESSAGE,
+  PAID_EXPOSURE_CEILING_MESSAGE,
+  paidScopesRefusal,
+} from './apiKeyNonSpendingScopes';
 import { SubscriptionOwnerType } from '../lib/subscriptions/types';
 import { subscriptionRepository } from '../models/Subscription';
 import { getActiveSubscriptionsForUser, type ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
@@ -138,8 +147,8 @@ async function hasPaidApiKeyAccess(
 /**
  * Admins, developers and trusted admin-provisioned keys bypass the switch. Paid mode admits paid
  * standing (`packages/server-utils/src/entitlements/paidStanding.ts`), a key billed to an org on a paid plan, or a
- * federated exchange key whose OAuth client has not opted out of unpaid accounts. Read
- * failures propagate so clients get a retryable 5xx.
+ * federated exchange key whose OAuth client has not opted out of unpaid accounts. That opt-out also
+ * applies in open mode. Read failures propagate so clients get a retryable 5xx.
  */
 export async function isApiKeyAccessAllowed(
   user: ApiKeyAccessUser,
@@ -149,8 +158,15 @@ export async function isApiKeyAccessAllowed(
   if (user.isAdmin || hasDeveloperUserTag(user.tags) || billing?.createdByUserId) return true;
 
   const mode = await readMode();
-  if (mode === 'all') return true;
   if (mode === 'disabled') return false;
+
+  if (mode === 'all') {
+    // Client first, so an admitting client skips the subscription read. The paid path below
+    // orders the checks the other way on purpose.
+    const clientId = billing?.oauthExchangeClientId;
+    if (!clientId || (await exchangeClientAdmitsUnpaid(clientId))) return true;
+    return hasPurchasedCredits(user) || (await hasPaidApiKeyAccess(user, billing, req));
+  }
 
   if (hasPurchasedCredits(user) || (await hasPaidApiKeyAccess(user, billing, req))) return true;
 
@@ -185,6 +201,67 @@ export async function assertApiKeyAccessAllowed(
   }
 }
 
+/**
+ * What an API key of this owner may do right now. `full`: every scope it holds. `nonSpending`: the paid-only
+ * switch refuses the owner, but an MCP key may still use its non-spending scopes
+ * (`NON_SPENDING_API_KEY_SCOPES`) with a private exposure ceiling. `none`: refused outright.
+ * `explicitScopeOnly` and `oauthExchangeClientId` are trusted key metadata, never request input.
+ */
+export type ApiKeyAccessTier = 'full' | 'nonSpending' | 'none';
+
+export type ApiKeyAccessTierRef = ApiKeyBillingRef & { explicitScopeOnly?: boolean };
+
+export async function resolveApiKeyAccessTier(
+  user: ApiKeyAccessUser,
+  key?: ApiKeyAccessTierRef,
+  req?: ActiveSubscriptionsRequest
+): Promise<ApiKeyAccessTier> {
+  if (await isApiKeyAccessAllowed(user, key, req)) return 'full';
+  return key?.explicitScopeOnly && (await unpaidMcpKeyAdmitted(key)) ? 'nonSpending' : 'none';
+}
+
+/** Whether an MCP key billed this way keeps the nonSpending tier once isApiKeyAccessAllowed refuses its owner. */
+async function unpaidMcpKeyAdmitted(billing: ApiKeyBillingRef | undefined): Promise<boolean> {
+  // An exchange key's unpaid access is its OAuth client's call (`unpaidAccountsAllowed`), decided by the full check.
+  return !billing?.oauthExchangeClientId && (await readMode()) === 'paid';
+}
+
+function accessDenied(message: string): ForbiddenError {
+  return new ForbiddenError(message, { upgrade_url: apiKeyUpgradeUrl() });
+}
+
+export type MintedKeyShape = {
+  scopes: readonly string[];
+  explicitScopeOnly?: boolean;
+  exposureCeiling?: ApiKeyExposureCeiling;
+};
+
+/**
+ * The mint half of the per-scope switch: a full-tier owner mints anything, a nonSpending one only an MCP key whose
+ * scopes are all non-spending and whose ceiling is private (absent defaults to private at mint). The request half
+ * is apiKeyAuth, through `narrowKeyToNonSpending` (apiKeyNonSpendingScopes.ts).
+ */
+export async function assertApiKeyMintAllowed(
+  user: ApiKeyAccessUser,
+  billing: ApiKeyBillingRef | undefined,
+  key: MintedKeyShape,
+  req?: ActiveSubscriptionsRequest
+): Promise<void> {
+  const tier = await resolveApiKeyAccessTier(user, { ...billing, explicitScopeOnly: key.explicitScopeOnly }, req);
+  if (tier === 'full') return;
+  if (tier === 'none') {
+    // Point a refused non-MCP mint at the MCP key it could still have.
+    const mcpKeyWouldPass = !key.explicitScopeOnly && (await unpaidMcpKeyAdmitted(billing));
+    throw accessDenied(mcpKeyWouldPass ? NON_SPENDING_ONLY_MESSAGE : API_KEY_ACCESS_DENIED_MESSAGE);
+  }
+
+  const paidScopes = key.scopes.filter(scope => !isNonSpendingApiKeyScope(scope));
+  if (paidScopes.length > 0) throw paidScopesRefusal(paidScopes);
+  if (key.exposureCeiling !== undefined && key.exposureCeiling !== 'private') {
+    throw accessDenied(PAID_EXPOSURE_CEILING_MESSAGE);
+  }
+}
+
 /** True for a session minted by the device flow, i.e. the CLI or desktop app. */
 function isDeviceClientSession(session: { createdVia?: string; clientId?: string | null } | null): boolean {
   if (!session) return false;
@@ -195,21 +272,18 @@ function isDeviceClientSession(session: { createdVia?: string; clientId?: string
 
 /**
  * Shared web surfaces gate device sessions; dedicated API/CLI surfaces gate every JWT,
- * including browser tokens and legacy sidless tokens. Session metadata comes from the server.
+ * including browser tokens and legacy sidless tokens. `session` is the token's AuthSession row,
+ * already loaded and liveness-checked by the caller (cli/auth.ts verifyJwtToken); null for a
+ * sid-less token.
  */
 export async function assertCliSessionAllowed(
   user: ApiKeyAccessUser,
-  sid: string | undefined,
+  session: { createdVia?: string; clientId?: string | null } | null,
   options: { requireApiAccess?: boolean } = {}
 ): Promise<void> {
   if (user.isAdmin || hasDeveloperUserTag(user.tags)) return;
 
-  if (!options.requireApiAccess) {
-    if (!sid) return;
-    const session = await authSessionRepository.findBySid(sid);
-    if (!session) throw new UnauthorizedError('Session expired');
-    if (!isDeviceClientSession(session)) return;
-  }
+  if (!options.requireApiAccess && !isDeviceClientSession(session)) return;
 
   if (!(await isApiKeyAccessAllowed(user))) {
     throw new ForbiddenError(CLI_ACCESS_DENIED_MESSAGE);

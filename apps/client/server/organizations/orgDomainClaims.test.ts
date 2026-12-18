@@ -22,14 +22,17 @@ const orgs = vi.hoisted(() => ({ findById: vi.fn() }));
 const txOrder = vi.hoisted(() => ({ events: [] as string[] }));
 const notifyEmail = vi.hoisted(() => vi.fn());
 
-vi.mock('@bike4mind/database', () => ({
-  orgDomainClaimRepository: claims,
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({ orgDomainClaimRepository: claims }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
   partnerSignupRuleRepository: partnerRules,
-  disposableDomainRepository: disposable,
-  inboxRepository: inbox,
-  spaceRepository: spaces,
-  userRepository: users,
-  organizationRepository: orgs,
+}));
+vi.mock('@bike4mind/database/models/auth/DisposableDomainModel', () => ({ disposableDomainRepository: disposable }));
+vi.mock('@bike4mind/database/models/social/InboxModel', () => ({ inboxRepository: inbox }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: spaces }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: users }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: orgs }));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: async (fn: () => Promise<unknown>) => {
     txOrder.events.push('begin');
     const result = await fn();
@@ -48,6 +51,7 @@ import {
   addDomainClaim,
   addSpaceDomainClaim,
   getTxtResolver,
+  inheritedDomainJoinOrganizationName,
   isDomainJoinable,
   joinableSpaceIdsForEmail,
   verifySpaceDomainClaim,
@@ -55,6 +59,7 @@ import {
   recordNameFor,
   recordValueFor,
   verifyDomainClaim,
+  loadOrgForDomainAdmin,
 } from './orgDomainClaims';
 
 const ORG = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -396,6 +401,53 @@ describe('org verify releases Space claims', () => {
   });
 });
 
+describe('inheritedDomainJoinOrganizationName', () => {
+  const childSpace = { id: SPACE, ownerUserId: 'owner1', parentOrganizationId: ORG } as never;
+  const verified = (policy: string) => ({
+    id: 'c1',
+    domain: 'acme.com',
+    organizationId: ORG,
+    status: 'verified',
+    policy,
+  });
+
+  beforeEach(() => {
+    claims.listByOrganization = vi.fn().mockResolvedValue([verified('suggest')]);
+    users.findById.mockResolvedValue({ id: 'owner1' });
+    orgs.findById.mockResolvedValue({ id: ORG, name: 'Acme Org', userId: 'owner1', adminUserIds: [] });
+  });
+
+  it('is null for a Space with no parent org', async () => {
+    await expect(
+      inheritedDomainJoinOrganizationName({ id: SPACE, parentOrganizationId: null } as never)
+    ).resolves.toBeNull();
+  });
+
+  it('is null once the owner no longer administers the parent', async () => {
+    orgs.findById.mockResolvedValue({ id: ORG, name: 'Acme Org', userId: 'someone-else', adminUserIds: [] });
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBeNull();
+  });
+
+  it('is null when every parent claim is off or unverified', async () => {
+    claims.listByOrganization.mockResolvedValue([verified('off'), { ...verified('suggest'), status: 'pending' }]);
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBeNull();
+  });
+
+  it('is null when a partner rule routes every joinable domain to another org', async () => {
+    partnerRules.findByDomain.mockResolvedValueOnce({ enabled: true, organizationId: 'other-org' });
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBeNull();
+  });
+
+  it('returns the org name when the partner rule routes the domain to the parent', async () => {
+    partnerRules.findByDomain.mockResolvedValueOnce({ enabled: true, organizationId: ORG });
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBe('Acme Org');
+  });
+
+  it('returns the org name when a verified claim is joinable', async () => {
+    await expect(inheritedDomainJoinOrganizationName(childSpace)).resolves.toBe('Acme Org');
+  });
+});
+
 describe('isDomainJoinable and joinableSpaceIdsForEmail', () => {
   const childSpace = { id: SPACE, ownerUserId: 'owner1', parentOrganizationId: ORG } as never;
   const orgClaim = { id: 'c1', organizationId: ORG, domain: 'acme.com', status: 'verified', policy: 'suggest' };
@@ -459,7 +511,44 @@ describe('isDomainJoinable and joinableSpaceIdsForEmail', () => {
     claims.findVerifiedSpaceClaimByDomain.mockResolvedValue({ spaceId: OTHER_SPACE });
     claims.findVerifiedJoinableByDomain.mockResolvedValue(orgClaim);
     spaces.listLiveByParentOrganization.mockResolvedValue([childSpace]);
-    await expect(joinableSpaceIdsForEmail('a@acme.com')).resolves.toEqual([OTHER_SPACE, SPACE]);
-    await expect(joinableSpaceIdsForEmail('nonsense')).resolves.toEqual([]);
+    orgs.findById.mockResolvedValue({ id: ORG, userId: 'owner1', adminUserIds: [], users: [{ userId: 'member1' }] });
+    await expect(joinableSpaceIdsForEmail('a@acme.com', 'member1')).resolves.toEqual([OTHER_SPACE, SPACE]);
+    await expect(joinableSpaceIdsForEmail('nonsense', 'member1')).resolves.toEqual([]);
+  });
+
+  it('holds back inherited children while the user is not in the parent org, keeping the own-claim Space', async () => {
+    claims.findVerifiedSpaceClaimByDomain.mockResolvedValue({ spaceId: OTHER_SPACE });
+    claims.findVerifiedJoinableByDomain.mockResolvedValue(orgClaim);
+    spaces.listLiveByParentOrganization.mockResolvedValue([childSpace]);
+    await expect(joinableSpaceIdsForEmail('a@acme.com', 'outsider')).resolves.toEqual([OTHER_SPACE]);
+  });
+});
+
+describe('loadOrgForDomainAdmin', () => {
+  const organization = {
+    id: ORG,
+    userId: 'owner1',
+    adminUserIds: ['mgr'],
+    users: [{ userId: 'mgr', permissions: ['read'] }],
+  };
+
+  beforeEach(() => {
+    orgs.findById.mockResolvedValue(organization);
+  });
+
+  it('refuses an orgs:manage delegate', async () => {
+    await expect(
+      loadOrgForDomainAdmin({ id: 'delegate', isAdmin: false, adminPermissions: ['orgs:manage'] }, ORG)
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('admits the billing owner, an appointed manager and a full administrator', async () => {
+    for (const actor of [
+      { id: 'owner1', isAdmin: false },
+      { id: 'mgr', isAdmin: false },
+      { id: 'root', isAdmin: true },
+    ]) {
+      await expect(loadOrgForDomainAdmin(actor, ORG)).resolves.toBe(organization);
+    }
   });
 });

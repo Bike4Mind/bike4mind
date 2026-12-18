@@ -1,4 +1,5 @@
-import { userApiKeyService, dataLakeService } from '@bike4mind/services';
+import { dataLakeService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import {
   agentRepository,
@@ -238,7 +239,8 @@ const handler = adminApi({ auth: true, requiredScopes: [ApiKeyScope.ADMIN], admi
       }
 
       // A contributed scope is only ever minted for a holder of its requiredEntitlement, so the
-      // target must hold it. Built-in product scopes stay admin-grantable without that check.
+      // target must hold it. Built-in product scopes stay admin-grantable without that check; an
+      // overlay's product scopes are contributed, so they are held to the target's entitlement.
       const contributedScopes = requestedScopes.filter(s => !isBuiltInApiKeyScope(s));
       if (contributedScopes.length > 0) {
         const targetAccess = await resolveApiKeyScopeAccessForUser(toEntitlementUser(targetUser));

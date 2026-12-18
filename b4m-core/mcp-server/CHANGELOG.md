@@ -1,0 +1,188 @@
+# @bike4mind/mcp-server
+
+## 0.9.1
+
+### Patch Changes
+
+- Updated dependencies [[`7800bfb`](https://github.com/Bike4Mind/bike4mind/commit/7800bfbcf3b66901503a78074278e40e633d1fdc), [`1eac81a`](https://github.com/Bike4Mind/bike4mind/commit/1eac81a325b85ca1634eada313bbc286b38d5f85), [`43b9e71`](https://github.com/Bike4Mind/bike4mind/commit/43b9e71dc936fd508c66459729f35c170a247474), [`85e2c17`](https://github.com/Bike4Mind/bike4mind/commit/85e2c17a260bd2addd14cfdaeee75a81c7a611ce)]:
+  - @bike4mind/common@35.11.0
+  - @bike4mind/sdk@7.11.0
+
+## 0.9.0
+
+### Minor Changes
+
+- [#10434](https://github.com/Bike4Mind/bike4mind/pull/10434) [`4d52865`](https://github.com/Bike4Mind/bike4mind/commit/4d528657b2d7487e949a32408eb6f0149ae87db1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - serve MCP protocol 2026-07-28 and the Tasks extension
+
+- [#10497](https://github.com/Bike4Mind/bike4mind/pull/10497) [`2fe0d21`](https://github.com/Bike4Mind/bike4mind/commit/2fe0d2152da067acb8ad5dd6e2b288cb9cae2d97) Thanks [@jjmarfa](https://github.com/jjmarfa)! - agents toolset with list_agents and run_agent
+
+- [#10619](https://github.com/Bike4Mind/bike4mind/pull/10619) [`b8fbb11`](https://github.com/Bike4Mind/bike4mind/commit/b8fbb118a2a565723d712c92e5706334aac9b478) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in bob toolset
+
+### Patch Changes
+
+- Updated dependencies [[`dcd757b`](https://github.com/Bike4Mind/bike4mind/commit/dcd757b2b19172f618243b8282fd865c746bf992), [`4d52865`](https://github.com/Bike4Mind/bike4mind/commit/4d528657b2d7487e949a32408eb6f0149ae87db1), [`4024522`](https://github.com/Bike4Mind/bike4mind/commit/4024522842401ae073c771c9956689fe6b66d464), [`1f64c74`](https://github.com/Bike4Mind/bike4mind/commit/1f64c74a219d5b0812f522a0d8242ed0116d4ca2), [`2fe0d21`](https://github.com/Bike4Mind/bike4mind/commit/2fe0d2152da067acb8ad5dd6e2b288cb9cae2d97), [`49dc379`](https://github.com/Bike4Mind/bike4mind/commit/49dc379cab1739202e636a4ffa6683adc2e81a8c), [`1348083`](https://github.com/Bike4Mind/bike4mind/commit/1348083958dc52be3a8b0e0382f8830875d014b7), [`959aaeb`](https://github.com/Bike4Mind/bike4mind/commit/959aaebbd835eed2b78711c1e5e153f952d4ea7e), [`53930d5`](https://github.com/Bike4Mind/bike4mind/commit/53930d5c6c3b84ce659d806aa3db708b15dee83f), [`5b46f27`](https://github.com/Bike4Mind/bike4mind/commit/5b46f27f5bade7c990022856576cee053842139c), [`0cad697`](https://github.com/Bike4Mind/bike4mind/commit/0cad697ba0706a6a517485ceb46266eb23f88cc4), [`f88229b`](https://github.com/Bike4Mind/bike4mind/commit/f88229b306a893ec710b9d5c102e6de34f3c9f2b), [`6cba8a8`](https://github.com/Bike4Mind/bike4mind/commit/6cba8a8248320aab126647afc7425f8ea0fb21ad), [`24d5ea7`](https://github.com/Bike4Mind/bike4mind/commit/24d5ea796d3e1fb24409a5230bb56b649f489bde), [`6fd1179`](https://github.com/Bike4Mind/bike4mind/commit/6fd11794a2f93f45d2c6bed7a5fb438848333cbb), [`37ebe79`](https://github.com/Bike4Mind/bike4mind/commit/37ebe79daed19e908203905299d5409414b30a6d), [`b8fbb11`](https://github.com/Bike4Mind/bike4mind/commit/b8fbb118a2a565723d712c92e5706334aac9b478)]:
+  - @bike4mind/common@35.10.0
+  - @bike4mind/sdk@7.10.0
+
+## 0.8.3
+
+### Patch Changes
+
+- Updated dependencies [[`ca221ff`](https://github.com/Bike4Mind/bike4mind/commit/ca221ffb5bab6c39b62588d953318c30b1604ffa), [`4e070cc`](https://github.com/Bike4Mind/bike4mind/commit/4e070cc2e0d7b07209c50e9b3d9715e9af8d2911), [`a6fece0`](https://github.com/Bike4Mind/bike4mind/commit/a6fece0755399d8e146eed047c1b4e7add6804aa), [`c046b35`](https://github.com/Bike4Mind/bike4mind/commit/c046b356e982b25ce7aa097687088bf8eb0f266b), [`46f05fc`](https://github.com/Bike4Mind/bike4mind/commit/46f05fcc22bbde4b809bc53698e8a6cbf4c3771d), [`decfb32`](https://github.com/Bike4Mind/bike4mind/commit/decfb3209ec2f0ff655a8983f310c4af0961a65a), [`a7642f5`](https://github.com/Bike4Mind/bike4mind/commit/a7642f55a6f442e2b58f2547037226c4a724e714), [`fae5306`](https://github.com/Bike4Mind/bike4mind/commit/fae5306b8707604135acf3172bee741ca3891e4a), [`418bbbe`](https://github.com/Bike4Mind/bike4mind/commit/418bbbe41c894d09b5220784bfdd782eea519233), [`ce6ff8e`](https://github.com/Bike4Mind/bike4mind/commit/ce6ff8eb2e4d23ca7f85a8b18e235806794f3893), [`8a9d9a7`](https://github.com/Bike4Mind/bike4mind/commit/8a9d9a7b49129dd8f134a59d7aef0ee8b916d766)]:
+  - @bike4mind/common@35.9.0
+  - @bike4mind/sdk@7.9.0
+
+## 0.8.2
+
+### Patch Changes
+
+- Updated dependencies [[`a84a287`](https://github.com/Bike4Mind/bike4mind/commit/a84a28734b15c1f820f1fcc930bcaa5de049d801)]:
+  - @bike4mind/common@35.8.1
+
+## 0.8.1
+
+### Patch Changes
+
+- Updated dependencies [[`b1bb456`](https://github.com/Bike4Mind/bike4mind/commit/b1bb456b4db70c1410f0428f44a72b4c52087c4f), [`589689b`](https://github.com/Bike4Mind/bike4mind/commit/589689bd37925f32cf811a7cac9a9fee15ec842f)]:
+  - @bike4mind/common@35.8.0
+
+## 0.8.0
+
+### Minor Changes
+
+- [#10346](https://github.com/Bike4Mind/bike4mind/pull/10346) [`b2ac69b`](https://github.com/Bike4Mind/bike4mind/commit/b2ac69b5d6c77fa27ae3029c6f4c8a16c4fbdf20) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in toolsets on the hosted endpoint
+
+### Patch Changes
+
+- Updated dependencies [[`b2ac69b`](https://github.com/Bike4Mind/bike4mind/commit/b2ac69b5d6c77fa27ae3029c6f4c8a16c4fbdf20), [`ee15ab2`](https://github.com/Bike4Mind/bike4mind/commit/ee15ab2e7d462ed5e413a5e15e85ca2d44b73347), [`2d4d155`](https://github.com/Bike4Mind/bike4mind/commit/2d4d155ed15c8edf18e68ac6b8e0eba1a659d47a), [`e8c0fd9`](https://github.com/Bike4Mind/bike4mind/commit/e8c0fd915dec0d90c1f4a1f0a98391109a068b00), [`1eaab93`](https://github.com/Bike4Mind/bike4mind/commit/1eaab93b430707db3c96f959c2828d27041d5c9c)]:
+  - @bike4mind/common@35.7.0
+  - @bike4mind/sdk@7.8.0
+
+## 0.7.2
+
+### Patch Changes
+
+- Updated dependencies [[`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce)]:
+  - @bike4mind/common@35.6.1
+
+## 0.7.1
+
+### Patch Changes
+
+- Updated dependencies [[`be6ce61`](https://github.com/Bike4Mind/bike4mind/commit/be6ce61e58f8decf4aca6f9df206aa5850482ed4)]:
+  - @bike4mind/common@35.6.0
+
+## 0.7.0
+
+### Minor Changes
+
+- [#10327](https://github.com/Bike4Mind/bike4mind/pull/10327) [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae) Thanks [@jjmarfa](https://github.com/jjmarfa)! - `b4m mcp serve` now runs on `@bike4mind/mcp-server`, the package behind the hosted `/api/mcp` endpoint, so stdio and the hosted server offer the same core tools. New `--toolsets` option picks them (comma-separated ids, `all` or `default`); an unknown id is an error printed to stderr before the server starts. The CLI's own tools come only when the selection covers the default set, so naming specific toolsets narrows the whole list; `--local` refuses `--toolsets`.
+
+  Renamed tools. The old names still work over stdio as deprecated aliases and are removed in the next minor release:
+
+  - `list_notebooks` -> `search_notebooks`. `limit` still works; `search` and `page` > 1 are refused (use `query` or `next_cursor`).
+  - `search_knowledge_base` -> `search_notebooks`. `query`, `limit` and `minSimilarity` still work.
+  - `publish_artifact` -> `publish_live_artifact`. `artifactId`, `visibility` and `title` still work.
+
+  Behaviour changes:
+
+  - `publish_artifact` / `publish_live_artifact` now publish **private** by default; pass `visibility: 'public'` to share. `publish_artifact` on an artifact that already has a page republishes your newest page for it in place, keeping its visibility unless you pass one; `publish_live_artifact` asks for that `page`.
+  - `send_message` takes `notebook_id` (`notebookId` still works over stdio), refuses `systemPrompt`, and returns a job after `wait_seconds` that `wait_for_job` waits on.
+  - `generate_image` requires `model`.
+  - `list_lakes` returns snake_case fields (`can_manage`, `access_reason`, `is_followed`) with `cursor` paging.
+  - The `b4m://notebook/{id}` resource now reads the notebook's latest turns as Markdown.
+  - A stored login that belongs to an administrator, or whose role the server does not report, gets read-only toolsets only (plus `stop_job` for its own jobs) and a stderr notice; pass `--api-key` or set `B4M_API_KEY` to use a scoped key.
+  - `--http` mode also hides tools outside the API key's scopes.
+
+  - Over stdio, a key holding any scope a tool's routes accept sees the tool (e.g. `send_message` with `ai:generate`, `search_notebooks` with `notebooks:write`, `list_lakes` with `datalake:query`), as the old CLI tools did.
+
+  `@bike4mind/mcp-server` adds stdio aliases that map old arguments, `stdioLegacyArgs`, `stdioAlternateScopes`, `hosted: false` for stdio-only tools, `readCaller` and `readOnlyToolsets`. `search_notebooks` takes `min_similarity`.
+
+- [#10327](https://github.com/Bike4Mind/bike4mind/pull/10327) [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae) Thanks [@jjmarfa](https://github.com/jjmarfa)! - run b4m mcp serve on the shared mcp-server package
+
+### Patch Changes
+
+- Updated dependencies [[`94849d0`](https://github.com/Bike4Mind/bike4mind/commit/94849d0469b217e2357a68fb27d2ef6c09c58927), [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae)]:
+  - @bike4mind/common@35.5.0
+  - @bike4mind/sdk@7.7.0
+
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [[`052bfef`](https://github.com/Bike4Mind/bike4mind/commit/052bfefa6c273300dbd1ee6d9582f66f1e5e46ea), [`c78f39d`](https://github.com/Bike4Mind/bike4mind/commit/c78f39d546e2bd22bd2f68b24c21be11646ab134), [`6c3f040`](https://github.com/Bike4Mind/bike4mind/commit/6c3f040e89eba9c5ea3115c32458a95b5b2647ff), [`9e65d9f`](https://github.com/Bike4Mind/bike4mind/commit/9e65d9fbbfd4eb1b3dee2ed197ab4ab297c4e41c), [`dca5c31`](https://github.com/Bike4Mind/bike4mind/commit/dca5c31213f59427414ddc778d567cb24c18ed3b), [`07c0afe`](https://github.com/Bike4Mind/bike4mind/commit/07c0afeae14525753a7ebe8232f00b155871df53)]:
+  - @bike4mind/common@35.4.0
+  - @bike4mind/sdk@7.6.1
+
+## 0.6.0
+
+### Minor Changes
+
+- [#10238](https://github.com/Bike4Mind/bike4mind/pull/10238) [`866beb7`](https://github.com/Bike4Mind/bike4mind/commit/866beb7b215776d16f85aeff8b773c0f45c9ebf9) Thanks [@cgtorniado](https://github.com/cgtorniado)! - add skill tools for updating a skill and submitting a market version
+
+### Patch Changes
+
+- Updated dependencies [[`55d3dbe`](https://github.com/Bike4Mind/bike4mind/commit/55d3dbe1f9822590549842e095cbe4db99fff8d0), [`866beb7`](https://github.com/Bike4Mind/bike4mind/commit/866beb7b215776d16f85aeff8b773c0f45c9ebf9)]:
+  - @bike4mind/common@35.3.0
+  - @bike4mind/sdk@7.6.0
+
+## 0.5.1
+
+### Patch Changes
+
+- Updated dependencies [[`217e9d8`](https://github.com/Bike4Mind/bike4mind/commit/217e9d89ed8d1a32fedb8ef823b1076fba9d1906), [`42d9b79`](https://github.com/Bike4Mind/bike4mind/commit/42d9b7986a24e2d4a67f4fe3cd6c0d0c7691b602), [`6da0884`](https://github.com/Bike4Mind/bike4mind/commit/6da0884d5a43ce191f9b59706c6078146f7fc986), [`31302d2`](https://github.com/Bike4Mind/bike4mind/commit/31302d25d9274359962efa923db1cca15eb90cd5), [`d4c469b`](https://github.com/Bike4Mind/bike4mind/commit/d4c469b18ca57a0fa3dae4ecb9694cd850c77201), [`be7f081`](https://github.com/Bike4Mind/bike4mind/commit/be7f081860b039453cc8dbee28fc6fa8f0d6c535), [`ee140a5`](https://github.com/Bike4Mind/bike4mind/commit/ee140a590ab72e907617656eb2119b2adfb37dcf), [`86c0f56`](https://github.com/Bike4Mind/bike4mind/commit/86c0f56f1ef3e8c89fd4eab3ff2f071b49dedee2)]:
+  - @bike4mind/common@35.2.0
+
+## 0.5.0
+
+### Minor Changes
+
+- [#10107](https://github.com/Bike4Mind/bike4mind/pull/10107) [`fd252e3`](https://github.com/Bike4Mind/bike4mind/commit/fd252e3f6091980a3bb918810a6bd0b513eeb9de) Thanks [@onoya](https://github.com/onoya)! - per-key monthly spend meter and cap at every settlement site
+
+- [#9997](https://github.com/Bike4Mind/bike4mind/pull/9997) [`46f5689`](https://github.com/Bike4Mind/bike4mind/commit/46f56890a8dd1f0d3ea5878a3067fe7b8e4887d5) Thanks [@jjmarfa](https://github.com/jjmarfa)! - add live artifact read and comment tools, triage prompt and resources
+
+### Patch Changes
+
+- Updated dependencies [[`67ff09d`](https://github.com/Bike4Mind/bike4mind/commit/67ff09df2cbe79975590321175f54500f1b81198), [`7d44569`](https://github.com/Bike4Mind/bike4mind/commit/7d445691d525f68840a7ea7a5a3af70a859ce95e), [`4898920`](https://github.com/Bike4Mind/bike4mind/commit/4898920936fa9b0cb167674e8d6e03449c80f9ba), [`6a449f9`](https://github.com/Bike4Mind/bike4mind/commit/6a449f9d75aedd432ea3cd344512e125c4794049), [`b6063ce`](https://github.com/Bike4Mind/bike4mind/commit/b6063ce07f06914f1298932bb5126d85ee2b0006), [`68be393`](https://github.com/Bike4Mind/bike4mind/commit/68be39372c2dcd2175f3a35f7b0cfea6702b5720), [`4f9b03c`](https://github.com/Bike4Mind/bike4mind/commit/4f9b03c9593ef6d8d640ccc9123d81e64cc5661d), [`84bf4ff`](https://github.com/Bike4Mind/bike4mind/commit/84bf4ffd26680662dffd93f6b8de4efa3f340194), [`47f4d6e`](https://github.com/Bike4Mind/bike4mind/commit/47f4d6e4b5930aeb076deed12d587981b6e6c68a), [`fd8b384`](https://github.com/Bike4Mind/bike4mind/commit/fd8b3847c2ebc26465df93077b2256ebba7efc96), [`60a4ee2`](https://github.com/Bike4Mind/bike4mind/commit/60a4ee2ff8e2bcd7d3b32f4be98103839f60d5c1), [`f546872`](https://github.com/Bike4Mind/bike4mind/commit/f5468726ffe15e163663ca5244585060c4f97cbf), [`fd252e3`](https://github.com/Bike4Mind/bike4mind/commit/fd252e3f6091980a3bb918810a6bd0b513eeb9de), [`6354162`](https://github.com/Bike4Mind/bike4mind/commit/635416252dc3d634e914a314cceb9657a88aa6d5), [`e0c0470`](https://github.com/Bike4Mind/bike4mind/commit/e0c0470e0aeaa10f64b21db4df00f63d8eed7041), [`1eaa43a`](https://github.com/Bike4Mind/bike4mind/commit/1eaa43a755f0ab5f4bc51adc5d18f52d844ce003), [`7565c69`](https://github.com/Bike4Mind/bike4mind/commit/7565c69bbb3376f9afbc65c455c2f7a082835bc6), [`7c82426`](https://github.com/Bike4Mind/bike4mind/commit/7c82426ea25db71b80991260d3bd37cd36ca28f2), [`916ed63`](https://github.com/Bike4Mind/bike4mind/commit/916ed635845e5889db28f974f106c294d0cffe9a), [`9f05b53`](https://github.com/Bike4Mind/bike4mind/commit/9f05b53b627fc8228975bf437d35cdcd66f692e3), [`8149f1f`](https://github.com/Bike4Mind/bike4mind/commit/8149f1f1c3d10f2315e8dfa6f5f4d289b04aceb3), [`55c734d`](https://github.com/Bike4Mind/bike4mind/commit/55c734d5d44eb9d382a26be141ed0e1d0b9b7a07), [`feec964`](https://github.com/Bike4Mind/bike4mind/commit/feec964d52d0e7b083b037249e2ac3a01159f7cb), [`46f5689`](https://github.com/Bike4Mind/bike4mind/commit/46f56890a8dd1f0d3ea5878a3067fe7b8e4887d5)]:
+  - @bike4mind/common@35.1.0
+  - @bike4mind/sdk@7.5.0
+
+## 0.4.0
+
+### Minor Changes
+
+- [#9804](https://github.com/Bike4Mind/bike4mind/pull/9804) [`66e9049`](https://github.com/Bike4Mind/bike4mind/commit/66e90497e574c766fa85b7c2d7695e5c58c5bbff) Thanks [@jjmarfa](https://github.com/jjmarfa)! - read tools for lakes, notebooks and artifacts
+
+- [#9808](https://github.com/Bike4Mind/bike4mind/pull/9808) [`863a253`](https://github.com/Bike4Mind/bike4mind/commit/863a2533c2067ef320b6ed3ba02c4e9a149ad7e1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - generate_image, send_message and job kinds
+
+- [#9998](https://github.com/Bike4Mind/bike4mind/pull/9998) [`508162e`](https://github.com/Bike4Mind/bike4mind/commit/508162ef2d09ff6f250e5525bcaf51e7e5b64bc8) Thanks [@jjmarfa](https://github.com/jjmarfa)! - show a Claude Code install command for MCP keys
+
+### Patch Changes
+
+- Updated dependencies [[`f21e848`](https://github.com/Bike4Mind/bike4mind/commit/f21e84859703b69364c7f64a7b9b774147b44b9c), [`6f1561a`](https://github.com/Bike4Mind/bike4mind/commit/6f1561a653c0443dfe05c19bcee502fc208d98b9), [`863a253`](https://github.com/Bike4Mind/bike4mind/commit/863a2533c2067ef320b6ed3ba02c4e9a149ad7e1), [`374fe19`](https://github.com/Bike4Mind/bike4mind/commit/374fe1980dc1cd2dc07227c496e36a90b9509f99), [`1fbb37b`](https://github.com/Bike4Mind/bike4mind/commit/1fbb37bc03502f3a9863acb3eb865945fe1f04dd), [`a495999`](https://github.com/Bike4Mind/bike4mind/commit/a4959992eb88ccb54b46e6e761f885e3019a187c), [`b6bc915`](https://github.com/Bike4Mind/bike4mind/commit/b6bc91570e56d57686fc114a2922e44afc054b41), [`1f2fc94`](https://github.com/Bike4Mind/bike4mind/commit/1f2fc94a56b0c37819860848c659d6e92b47f288)]:
+  - @bike4mind/common@35.0.0
+  - @bike4mind/sdk@7.4.0
+
+## 0.3.0
+
+### Minor Changes
+
+- [#9760](https://github.com/Bike4Mind/bike4mind/pull/9760) [`7874a0d`](https://github.com/Bike4Mind/bike4mind/commit/7874a0d0444b267602c8cf68c4a197fa8215c282) Thanks [@jjmarfa](https://github.com/jjmarfa)! - Live Artifact write tools, publish prompt and rules resource
+
+### Patch Changes
+
+- Updated dependencies [[`7874a0d`](https://github.com/Bike4Mind/bike4mind/commit/7874a0d0444b267602c8cf68c4a197fa8215c282), [`0b7cfcd`](https://github.com/Bike4Mind/bike4mind/commit/0b7cfcd69aeadc95553c14a14eea142cd6a6e8b7)]:
+  - @bike4mind/common@34.2.0
+  - @bike4mind/sdk@7.3.0
+
+## 0.2.0
+
+### Minor Changes
+
+- [#8874](https://github.com/Bike4Mind/bike4mind/pull/8874) [`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504) Thanks [@jjmarfa](https://github.com/jjmarfa)! - hosted MCP server for Live Artifacts and Bike4Mind context
+
+### Patch Changes
+
+- Updated dependencies [[`a926b54`](https://github.com/Bike4Mind/bike4mind/commit/a926b54bf38ce083d18e224c10b57c7cb0003504), [`035820d`](https://github.com/Bike4Mind/bike4mind/commit/035820d7ba5536ebe1f5cdd9fab0c149666e80c2), [`af04a73`](https://github.com/Bike4Mind/bike4mind/commit/af04a7380dd34c7b19983c8965e57603d262e211)]:
+  - @bike4mind/common@34.1.0
+  - @bike4mind/sdk@7.2.0

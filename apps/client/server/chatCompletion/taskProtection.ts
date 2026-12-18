@@ -24,15 +24,24 @@ export const AGENT_REQUEST_TIMEOUT_MS = 5_000;
 // `armedAt` is stamped when the agent call returns, after the refresh timer's phase. Without
 // this slack every tick finds the refresh just short of due and only every other tick refreshes.
 export const REFRESH_TOLERANCE_MS = 30_000;
-// One retry of a transient failure (timeout, network, throttling, 5xx) before giving up until
-// the next update() or timer tick.
+// One retry of a transient failure (timeout, network, throttling, 5xx, deployment block) before
+// giving up until the next update() or timer tick.
 export const MAX_TRANSIENT_ATTEMPTS = 2;
 export const TRANSIENT_RETRY_DELAY_MS = 1_000;
 
 // The agent's reason when the task is already being stopped: protection can no longer be set and
 // the SIGTERM drain covers in-flight work, so this is expected rather than a fault.
 const TASK_STOPPING_REASON = 'TASK_STOPPING_OR_STOPPED';
-const TRANSIENT_REASONS = new Set(['ThrottlingException', 'ServerException']);
+// Codes the ECS docs describe as self-clearing: throttling, a server fault, the agent timing out
+// calling ECS, and DEPLOYMENT_BLOCKED (protected tasks are holding a deployment back from steady
+// state; it clears once the deployment settles or protection expires).
+const TRANSIENT_REASONS = new Set([
+  'ThrottlingException',
+  'ServerException',
+  'RequestCanceled',
+  'RequestTimeout',
+  'DEPLOYMENT_BLOCKED',
+]);
 
 type FailureKind = 'stopping' | 'transient' | 'fatal';
 

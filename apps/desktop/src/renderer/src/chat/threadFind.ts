@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatToolCall } from '@shared/chat';
+import { delegatedTaskParts } from '@shared/taskPreamble';
 import { noticeChildId } from './childCardLayout';
 import { presentReply } from './codeStream';
 import { displayText } from './relayRows';
@@ -42,6 +43,10 @@ export const MAX_FIND_MATCHES = 5000;
 
 export function messageScope(messageId: string): string {
   return `message:${messageId}`;
+}
+
+export function delegatedContextScope(messageId: string): string {
+  return `message:${messageId}:context`;
 }
 
 export function roundScope(messageId: string, round: number): string {
@@ -94,18 +99,30 @@ function messageSegments(message: ChatMessage, messageIndex: number): FindSegmen
   return segments;
 }
 
-export function threadSegments(messages: readonly ChatMessage[]): FindSegment[] {
-  return messages.flatMap((message, index) => messageSegments(message, index));
+export function threadSegments(messages: readonly ChatMessage[], openingTask?: ChatMessage): FindSegment[] {
+  return messages.flatMap((message, messageIndex) => {
+    if (message !== openingTask) return messageSegments(message, messageIndex);
+    const { task, context } = delegatedTaskParts(message);
+    const base = { messageId: message.id, messageIndex };
+    return [
+      { ...base, scope: messageScope(message.id), text: task },
+      ...(context ? [{ ...base, scope: delegatedContextScope(message.id), text: context }] : []),
+    ];
+  });
 }
 
 /**
  * The query as a global pattern, or null when there is nothing to look for. Case-insensitive
  * through the `i` flag rather than by lowercasing both sides, so an offset in the text is an
  * offset in what was drawn: lowercasing can change a string's length.
+ *
+ * A typed space also matches a non-breaking one, as the browser's own find does: the drawing
+ * swaps the space before a citation marker for one (see markdown/citations.ts), while the data
+ * counted here keeps the plain space. Both are one character, so offsets still line up.
  */
 export function findPattern(query: string, caseSensitive: boolean): RegExp | null {
   if (!query) return null;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[ \u00a0]/g, '[ \\u00a0]');
   return new RegExp(escaped, caseSensitive ? 'gu' : 'giu');
 }
 

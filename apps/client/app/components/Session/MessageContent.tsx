@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import ConfirmActionModal from '@client/app/components/ConfirmActionModal';
 import CopyTextButton from '@client/app/components/Session/CopyTextButton';
 import { chatActionButtonSx } from '@client/app/components/Session/chatActionButtonSx';
@@ -10,7 +11,9 @@ import ReasoningDisclosure from '@client/app/components/Session/AgentExecution/R
 import AutoRouteBadge from '@client/app/components/Session/AgentExecution/AutoRouteBadge';
 import FallbackModelNote from '@client/app/components/Session/FallbackModelNote';
 import UserPrompt from '@client/app/components/Session/UserPrompt';
+import PromptAuthor from './PromptAuthor';
 import ResearchModeResponseDisplay from '@client/app/components/Session/ResearchModeResponseDisplay';
+import { parametersForResult } from '@client/app/components/Session/researchModeResults';
 import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
@@ -46,8 +49,10 @@ import StartIcon from '@mui/icons-material/Start';
 import BugReportOutlinedIcon from '@mui/icons-material/BugReportOutlined';
 import { useNavigate } from '@tanstack/react-router';
 import BugReportModal from '@client/app/components/BugReportModal';
+import { buildUnsavedTurnState } from '@client/app/utils/feedbackReportTurn';
 import EditNoteIcon from '@mui/icons-material/EditNote';
 import { CorrectionComposer } from './CorrectionComposer';
+import { useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
 import { useSubscribeChatCompletion } from '@client/app/hooks/useSubscribeChatCompletion';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
@@ -62,6 +67,7 @@ import { useSendToDataLakeStore } from '@client/app/stores/useSendToDataLakeStor
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
 import { usePromptMetaInspector } from '@client/app/components/Session/PromptMetaInspector';
 import { AnswerFeedbackPrompt } from '@client/app/components/Session/AnswerFeedbackPrompt';
+import ProductionSuggestionCard from '@client/app/components/Studio/productions/ProductionSuggestionCard';
 import HiveIcon from '@mui/icons-material/Hive';
 import FingerprintIcon from '@mui/icons-material/Fingerprint';
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
@@ -177,7 +183,6 @@ export interface ContentProps {
   onDelete: (messageData: IChatHistoryItem) => void;
   onPinToggle: (messageData: IChatHistoryItem) => void;
   onSendMessage: (messageData: Partial<IChatHistoryItem>, options: SendMessageOptions) => Promise<void>;
-  search?: string;
   isLastMessage: boolean;
   model: string;
   totalMessages: number;
@@ -195,7 +200,6 @@ const MessageContent: React.FC<ContentProps> = memo(
     onPinToggle,
     onSendMessage,
     isLastMessage,
-    search,
     sessionId,
     totalMessages,
     chatCompletion,
@@ -233,6 +237,11 @@ const MessageContent: React.FC<ContentProps> = memo(
     // to a quest, so it is submitted and labelled as a notebook-level report instead of silently
     // sending a questId that resolveFeedbackContext drops (feedbackContext.ts).
     const isPersistedMessage = !isOptimisticId(messageData.id);
+    const unsavedTurnState = useMemo(
+      () => (isPersistedMessage ? undefined : buildUnsavedTurnState(messageData)),
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- only these fields feed the turn state
+      [isPersistedMessage, messageData.id, messageData.type, messageData.reply, messageData.promptMeta?.finishReason]
+    );
     // Backs the persistent Report button's "already reported" state and the in-thread
     // "Reported" annotation - see hooks/data/feedback.ts for why this is safe to call once per
     // rendered message.
@@ -311,6 +320,7 @@ const MessageContent: React.FC<ContentProps> = memo(
     const contextBreakdownAvailable = !!messageData.id && userSettings.contextTelemetryLevel !== 'none';
     const triggerEdit = useMessageEditMode(s => s.triggerEdit);
     const readOnly = useSessionReadOnly();
+    const exportActionsDisabled = useSessionExportActionsDisabled();
 
     const [isBugReportModalOpen, setIsBugReportModalOpen] = useState(false);
     const [isCorrecting, setIsCorrecting] = useState(false);
@@ -553,7 +563,7 @@ const MessageContent: React.FC<ContentProps> = memo(
           ...(target ? { targetSurface: target.id } : {}),
         });
         // Open the fork in its home workspace; an unregistered or unshipped one keeps the notebook route.
-        const registered = getWorkspaceSurface(data?.surface);
+        const registered = getWorkspaceSurface(data?.surface, premiumWorkspaceSurfaces);
         const home = registered && presentWorkspace(registered);
         if (home && surfaceRouteExists(home) && data?.id) navigate({ href: home.sessionHref(data.id) });
         else navigate({ to: '/notebooks/$id', params: { id: data?.id || '' } });
@@ -785,7 +795,7 @@ const MessageContent: React.FC<ContentProps> = memo(
               <ListItemDecorator>{messageData.pinned ? <PushPinIcon /> : <PushPinOutlinedIcon />}</ListItemDecorator>
               {messageData.pinned ? 'Unpin' : 'Pin'}
             </MenuItem>
-            {canUseAdminTools && (
+            {canUseAdminTools && !exportActionsDisabled && (
               <MenuItem onClick={() => handlePreviewAsBlog(messageData)}>
                 <ListItemDecorator>
                   <ArticleIcon />
@@ -793,13 +803,17 @@ const MessageContent: React.FC<ContentProps> = memo(
                 Publish
               </MenuItem>
             )}
-            {forkMenuItems}
-            <MenuItem data-testid="message-menu-quickstart" onClick={() => setShowSnipModal(true)}>
-              <ListItemDecorator>
-                <StartIcon />
-              </ListItemDecorator>
-              Quickstart
-            </MenuItem>
+            {!exportActionsDisabled && (
+              <>
+                {forkMenuItems}
+                <MenuItem data-testid="message-menu-quickstart" onClick={() => setShowSnipModal(true)}>
+                  <ListItemDecorator>
+                    <StartIcon />
+                  </ListItemDecorator>
+                  Quickstart
+                </MenuItem>
+              </>
+            )}
             <MenuItem
               data-testid="message-menu-try-again"
               onClick={() => onSendMessage(messageData, { isRetry: true })}
@@ -826,13 +840,15 @@ const MessageContent: React.FC<ContentProps> = memo(
           </ListItemDecorator>
           Toggle Code View
         </MenuItem>
-        <MenuItem onClick={() => handleSaveAsFile(messageData)}>
-          <ListItemDecorator>
-            <SaveIcon />
-          </ListItemDecorator>
-          Save as {detectChatContentType(messageData.replies?.[0] || '')}
-        </MenuItem>
-        {!readOnly && isFeatureEnabled('EnableDataLakes') && (
+        {!exportActionsDisabled && (
+          <MenuItem data-testid="message-menu-save-as-file" onClick={() => handleSaveAsFile(messageData)}>
+            <ListItemDecorator>
+              <SaveIcon />
+            </ListItemDecorator>
+            Save as {detectChatContentType(messageData.replies?.[0] || '')}
+          </MenuItem>
+        )}
+        {!readOnly && !exportActionsDisabled && isFeatureEnabled('EnableDataLakes') && (
           <MenuItem onClick={() => handleSendReplyToDataLake(messageData)} data-testid="message-send-to-datalake">
             <ListItemDecorator>
               <DataLakeIcon />
@@ -868,7 +884,6 @@ const MessageContent: React.FC<ContentProps> = memo(
 
     return (
       <Stack
-        key={index}
         className="message-content-stack"
         sx={{
           gap: 2,
@@ -961,14 +976,15 @@ const MessageContent: React.FC<ContentProps> = memo(
           />
         )}
         {messageData.prompt && (
-          <UserPrompt
-            prompt={messageData.prompt}
-            messageFiles={messageFiles}
-            onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
-            onSendMessage={onSendMessage}
-            search={search}
-            messageId={messageData.id}
-          />
+          <PromptAuthor senderId={messageData.promptMeta?.session?.userId}>
+            <UserPrompt
+              prompt={messageData.prompt}
+              messageFiles={messageFiles}
+              onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
+              onSendMessage={onSendMessage}
+              messageId={messageData.id}
+            />
+          </PromptAuthor>
         )}
         {/* Rapid reply - the instant acknowledgement, above the streaming reply body
             it precedes. Only the streaming message is handed a chatCompletion. */}
@@ -988,6 +1004,7 @@ const MessageContent: React.FC<ContentProps> = memo(
             quest={messageData}
             configurations={researchMode?.configurations || []}
             results={messageData.researchModeResults}
+            getModelDisplayName={getModelDisplayName}
             onExport={results => {
               console.log('Research Mode results exported:', results);
             }}
@@ -1021,7 +1038,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                 }
               }
             }}
-            onSelectResponse={async (_configId, response, modelInfo) => {
+            onSelectResponse={async (configId, response, modelInfo) => {
               // Update the original message to show which response was selected
               if (messageData.id) {
                 try {
@@ -1035,8 +1052,12 @@ const MessageContent: React.FC<ContentProps> = memo(
                     },
                   });
 
-                  // Find the selected research configuration to use its settings
-                  const selectedConfig = researchMode?.configurations?.find(config => config.model === modelInfo.model);
+                  const parameters = parametersForResult(researchMode?.configurations, {
+                    configurationId: configId,
+                    model: modelInfo.model,
+                    parameters: messageData.researchModeResults?.find(result => result.configurationId === configId)
+                      ?.parameters,
+                  });
 
                   // Disable Research Mode and switch to selected model/parameters
                   setLLM({
@@ -1044,18 +1065,20 @@ const MessageContent: React.FC<ContentProps> = memo(
                       ...researchMode,
                       enabled: false,
                     },
-                    model: modelInfo.model,
-                    ...(selectedConfig?.parameters && {
-                      temperature: selectedConfig.parameters.temperature,
-                      max_tokens: selectedConfig.parameters.maxTokens,
-                      top_p: selectedConfig.parameters.topP,
-                      ...(selectedConfig.parameters.frequencyPenalty !== undefined && {
-                        frequency_penalty: selectedConfig.parameters.frequencyPenalty,
+                    ...(modelInfo.model ? { model: modelInfo.model } : {}),
+                    ...(parameters && {
+                      temperature: parameters.temperature,
+                      max_tokens: parameters.maxTokens,
+                      top_p: parameters.topP,
+                      ...(parameters.frequencyPenalty !== undefined && {
+                        frequency_penalty: parameters.frequencyPenalty,
                       }),
                     }),
                   });
 
-                  toast.success(`Selected ${modelInfo.label || modelInfo.model} response. Research Mode disabled.`);
+                  toast.success(
+                    `Selected ${modelInfo.label || modelInfo.model || 'the'} response. Research Mode disabled.`
+                  );
 
                   queryClient.invalidateQueries({ queryKey: ['quests', 'session', sessionId] });
                 } catch (error) {
@@ -1097,7 +1120,6 @@ const MessageContent: React.FC<ContentProps> = memo(
             messageData={messageData}
             onSendMessage={onSendMessage}
             showSyntaxHighlight={showSyntaxHighlight}
-            search={search}
             isExpandable={isExpandable}
             messageId={messageData.id}
             onEdit={
@@ -1165,7 +1187,7 @@ const MessageContent: React.FC<ContentProps> = memo(
         {/* Proactive feedback ask, gated on the turn's own diagnosis (#1873). Restricted to one
             turn: that is the frequency cap that matters, since a notebook whose retrieval is broken
             produces a whole column of failing turns. Note `isLastMessage` is last of the RENDERED
-            list, which buildChatHistory has already filtered by search text and the pinned-only
+            list, which buildChatHistory has already filtered by the pinned-only
             toggle - so under an active filter this can be an older turn rather than the newest one.
             Still exactly one banner either way, and still a genuinely failing turn, so the cap
             holds; it is only the "the turn you are still thinking about" part that weakens.
@@ -1182,6 +1204,14 @@ const MessageContent: React.FC<ContentProps> = memo(
             onReport={handleOpenBugReportModal}
           />
         )}
+        {/* A directed notebook's own first prompt reads as a video request, so it is not offered there. */}
+        {!readOnly &&
+          !isProcessingPrompt &&
+          isLastMessage &&
+          isPersistedMessage &&
+          !sourceSession?.productionCompositionId && (
+            <ProductionSuggestionCard prompt={messageData.prompt} questId={messageData.id} />
+          )}
 
         <Box
           className="message-footer"
@@ -1246,7 +1276,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                   </Dropdown>
 
                   {/* Always visible primary action */}
-                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} />
+                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} testId="message-copy-btn" />
                   <DownloadMenu
                     content={extractedReplies ? extractedReplies[0] : ''}
                     fileName={`${messageData.id}.md`}
@@ -1255,26 +1285,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                   />
                   {!readOnly && reportButton}
                   {correctAndRetryButton}
-                  {!readOnly && hasShareableReply && shareButton}
-
-                  {/* Keep the modals */}
-                  <BugReportModal
-                    className="session-middle-bug-report-modal"
-                    open={isBugReportModalOpen}
-                    onClose={handleCloseBugReportModal}
-                    promptMeta={messageData.promptMeta || null}
-                    sessionId={sessionId}
-                    questId={isPersistedMessage ? messageData.id : undefined}
-                    onSubmitted={handleReportSubmitted}
-                  />
-                  <ContentPreviewModal
-                    open={showBlogPreviewModal}
-                    onClose={() => setShowBlogPreviewModal(false)}
-                    initialTitle={blogPreviewTitle}
-                    initialContent={blogPreviewContent}
-                    initialSummary={blogPreviewSummary}
-                    initialTags={blogPreviewTags}
-                  />
+                  {!readOnly && !exportActionsDisabled && hasShareableReply && shareButton}
                 </>
               )}
             </Stack>
@@ -1297,7 +1308,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                     </IconButton>
                   </Tooltip>
                   {/* The one action kept in the row: the most common thing done with an answer. */}
-                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} />
+                  <CopyTextButton text={extractedReplies ? extractedReplies[0] : ''} testId="message-copy-btn" />
                   {/* Reporting lives in the sheet; a reported answer keeps its orange mark here. */}
                   {!readOnly && isReported && reportButton}
 
@@ -1332,7 +1343,7 @@ const MessageContent: React.FC<ContentProps> = memo(
                             Correct and retry
                           </MenuItem>
                         )}
-                        {!readOnly && hasShareableReply && (
+                        {!readOnly && !exportActionsDisabled && hasShareableReply && (
                           <MenuItem data-testid="message-menu-share" onClick={handleShareReply}>
                             <ListItemDecorator>
                               <ShareOutlinedIcon />
@@ -1368,28 +1379,33 @@ const MessageContent: React.FC<ContentProps> = memo(
                       </MenuList>
                     )}
                   </BottomSheet>
-
-                  {/* Keep the modals */}
-                  <BugReportModal
-                    className="session-middle-bug-report-modal"
-                    open={isBugReportModalOpen}
-                    onClose={handleCloseBugReportModal}
-                    promptMeta={messageData.promptMeta || null}
-                    sessionId={sessionId}
-                    questId={isPersistedMessage ? messageData.id : undefined}
-                    onSubmitted={handleReportSubmitted}
-                  />
-                  <ContentPreviewModal
-                    open={showBlogPreviewModal}
-                    onClose={() => setShowBlogPreviewModal(false)}
-                    initialTitle={blogPreviewTitle}
-                    initialContent={blogPreviewContent}
-                    initialSummary={blogPreviewSummary}
-                    initialTags={blogPreviewTags}
-                  />
                 </>
               )}
             </Stack>
+          )}
+          {/* Outside the desktop/mobile branches: crossing the breakpoint swaps those subtrees, and a
+              modal inside one would remount and drop what was typed into it while staying open. */}
+          {!isProcessingPrompt && (
+            <>
+              <BugReportModal
+                className="session-middle-bug-report-modal"
+                open={isBugReportModalOpen}
+                onClose={handleCloseBugReportModal}
+                promptMeta={messageData.promptMeta || null}
+                sessionId={sessionId}
+                questId={isPersistedMessage ? messageData.id : undefined}
+                turnState={unsavedTurnState}
+                onSubmitted={handleReportSubmitted}
+              />
+              <ContentPreviewModal
+                open={showBlogPreviewModal}
+                onClose={() => setShowBlogPreviewModal(false)}
+                initialTitle={blogPreviewTitle}
+                initialContent={blogPreviewContent}
+                initialSummary={blogPreviewSummary}
+                initialTags={blogPreviewTags}
+              />
+            </>
           )}
 
           <Box className="message-info" sx={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>

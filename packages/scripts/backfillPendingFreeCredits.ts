@@ -179,7 +179,11 @@ class BackfillPendingFreeCredits {
               reason: 'backfill: stranded by pre-c2c1b5e6 verify atomicity bug',
               description: 'Signup credits (backfill)',
             },
-            { db: { creditTransactions: creditTransactionRepository }, creditHolderMethods: userRepository }
+            {
+              db: { creditTransactions: creditTransactionRepository },
+              creditHolderMethods: userRepository,
+              balanceCap: 'enforce',
+            }
           );
           granted++;
         }

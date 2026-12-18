@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import {
   CreditHolderType,
@@ -106,7 +107,7 @@ const CANCELLABLE: GenerationJobState[] = ['pending', 'running'];
 const toJob = (doc: { toJSON(): unknown } | null) => (doc ? (doc.toJSON() as IGenerationJobDocument) : null);
 const unleased = (now: Date) => ({ $or: [{ leaseUntil: null }, { leaseUntil: { $lt: now } }] });
 
-const commitGuardFilter = (guard: GenerationJobCommitGuard) =>
+const commitGuardFilter = (guard: GenerationJobCommitGuard): mongoose.QueryFilter<IGenerationJobDocument> =>
   guard.kind === 'lease'
     ? { leaseUntil: guard.leaseToken }
     : { state: 'pending', submitAttemptedAt: null, ...unleased(guard.now) };
@@ -159,7 +160,7 @@ class GenerationJobRepository extends BaseRepository<IGenerationJobDocument> imp
           $and: [unleased(now), { $or: [{ state: { $in: NON_TERMINAL } }, { terminalHandledAt: null }] }],
         },
         { $set: { leaseUntil } },
-        { new: true }
+        { returnDocument: 'after' }
       )
     );
   }
@@ -169,7 +170,7 @@ class GenerationJobRepository extends BaseRepository<IGenerationJobDocument> imp
       await this.jobModel.findOneAndUpdate(
         { _id: id, cancelRequested: { $ne: true } },
         { $set: { submitAttemptedAt: at, ...(markRunning && { state: 'running' }) } },
-        { new: true }
+        { returnDocument: 'after' }
       )
     );
   }
@@ -180,20 +181,20 @@ class GenerationJobRepository extends BaseRepository<IGenerationJobDocument> imp
       await this.jobModel.findOneAndUpdate(
         { _id: id, ...commitGuardFilter(guard) },
         { $set: { ...update, leaseUntil: null } },
-        { new: true }
+        { returnDocument: 'after' }
       )
     );
   }
 
   async requestCancel(id: string, { beforeSubmitOnly }: { beforeSubmitOnly: boolean }) {
-    const cancellable = beforeSubmitOnly
+    const cancellable: mongoose.QueryFilter<IGenerationJobDocument> = beforeSubmitOnly
       ? { state: 'pending', submitAttemptedAt: null }
       : { state: { $in: CANCELLABLE } };
     return toJob(
       await this.jobModel.findOneAndUpdate(
         { _id: id, ...cancellable },
         { $set: { cancelRequested: true } },
-        { new: true }
+        { returnDocument: 'after' }
       )
     );
   }

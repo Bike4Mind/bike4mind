@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import type { Request } from 'express';
-import { AdminSupportAccessAction, assertCanActOnAdminTarget, ISessionDocument } from '@bike4mind/common';
+import {
+  AdminSupportAccessAction,
+  assertCanActOnAdminTarget,
+  assertFullAdmin,
+  isFullAdmin,
+  ISessionDocument,
+  type AdminPermissionRequirement,
+} from '@bike4mind/common';
 import { adminSupportAccessAuditLogRepository, sessionRepository, userRepository } from '@bike4mind/database';
 import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
@@ -16,7 +23,8 @@ import { SUPPORT_CASE_MAX_LENGTH, SUPPORT_CASE_MIN_LENGTH } from '@client/shared
  * These are admin reads of customer content with a MANDATORY reason code and a
  * blocking audit write, so the rules live in one place:
  *
- * - full admins and `support:read` delegates only;
+ * - full admins and delegates holding the route's permission only (`support:read`
+ *   for notebooks; `logs:read_restricted` for a model log's content);
  * - a `supportCase` reference is required, so the audit log says *why* the read
  *   happened without needing a second system to cross-reference;
  * - every read is recorded, and the audit write is awaited before the content is
@@ -30,8 +38,9 @@ import { SUPPORT_CASE_MAX_LENGTH, SUPPORT_CASE_MIN_LENGTH } from '@client/shared
  * Read-only by construction: nothing here grants an admin write path. Support
  * remediation needs a separate, consent-aware mechanism (see the sibling issue).
  *
- * Gated on the `support:read` admin permission, the same one the routes declare
- * through `adminApi`; checked here too so this helper stays a gate on its own.
+ * Gated on the admin permission the route declares through `adminApi` (`support:read`
+ * by default, passed as `requirement` otherwise); checked here too so this helper stays
+ * a gate on its own.
  * (`User.role` and `InternalTeamMember.role` are NOT authz sources - neither is
  * read by any access check.)
  *
@@ -75,11 +84,14 @@ interface SupportReadRequest {
   apiKeyInfo?: { keyId: string; scopes: readonly string[] };
 }
 
-function assertSupportReader(req: SupportReadRequest): asserts req is SupportReadRequest & { user: { id: string } } {
+function assertSupportReader(
+  req: SupportReadRequest,
+  requirement: AdminPermissionRequirement = 'support:read'
+): asserts req is SupportReadRequest & { user: { id: string } } {
   if (!req.user) {
     throw new ForbiddenError('Authentication required');
   }
-  requireAdminPermission(req, 'support:read');
+  requireAdminPermission(req, requirement);
 }
 
 function toActorContext(req: SupportReadRequest & { user: { id: string } }, supportCase: string): SupportActorContext {
@@ -97,17 +109,21 @@ function toActorContext(req: SupportReadRequest & { user: { id: string } }, supp
 }
 
 /**
- * Authorize a support read that is not scoped to one notebook: the caller must hold
- * `support:read` and name a `supportCase`. Throws before any customer content is touched.
+ * Authorize a support read that is not scoped to one notebook: the caller must meet `requirement`
+ * (`support:read` by default) and name a `supportCase`. Throws before any customer content is touched.
  */
-export function authorizeSupportCase(req: SupportReadRequest, supportCase: unknown): SupportActorContext {
-  assertSupportReader(req);
+export function authorizeSupportCase(
+  req: SupportReadRequest,
+  supportCase: unknown,
+  requirement: AdminPermissionRequirement = 'support:read'
+): SupportActorContext {
+  assertSupportReader(req, requirement);
   return toActorContext(req, SupportCaseSchema.parse(supportCase));
 }
 
 /**
  * Whose content a support read may serve, whichever route serves it: not an account in its deletion
- * grace period, and, for a delegated reader, not an account with admin access. Call it once the
+ * grace period, and, for a delegated reader, only a resolved account without admin access. Call it once the
  * content's owner is known, before the read is recorded or served.
  */
 export async function assertSupportReadableOwner(
@@ -115,10 +131,24 @@ export async function assertSupportReadableOwner(
   ownerUserId: string
 ): Promise<void> {
   const owner = await userRepository.findById(ownerUserId);
+  if (!owner) assertFullAdmin(actor, 'read content whose owner cannot be resolved');
   if (owner?.deletion) {
     throw new ForbiddenError('This account is scheduled for deletion');
   }
   assertCanActOnAdminTarget(actor, owner, 'read the content of');
+}
+
+/**
+ * assertSupportReadableOwner for a delegated reader only: a full admin may read any owner's content,
+ * including during the deletion grace period (moderation reporting does not pause for it).
+ */
+export async function assertDelegateCanReadOwner(
+  actor: SupportReadRequest['user'],
+  ownerUserId: string
+): Promise<void> {
+  if (isFullAdmin(actor)) return;
+  if (!isValidObjectId(ownerUserId)) assertFullAdmin(actor, 'read content whose owner cannot be resolved');
+  await assertSupportReadableOwner(actor, ownerUserId);
 }
 
 /**

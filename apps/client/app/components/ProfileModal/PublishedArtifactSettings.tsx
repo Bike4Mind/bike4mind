@@ -10,6 +10,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
 import { toast } from 'sonner';
 import {
+  isAgentUpdatePermissionLive,
   normalizePublishTag,
   normalizePublishTags,
   PUBLISH_TAGS_MAX,
@@ -54,6 +55,8 @@ export interface PublishedArtifactSettingsProps {
   onTagsChange: (tags: string[]) => void;
   onVisibilityChange: (visibility: PublishVisibility) => void;
   onCommentsChange: (on: boolean) => void;
+  /** Grant (at the current visibility) or revoke the standing permission for agent updates. */
+  onAgentUpdatesChange: (on: boolean) => void;
   onExport: (format: 'md' | 'html', action: 'copy' | 'download') => void;
   onPrint: () => void;
   /** Called after the owner confirms. */
@@ -82,6 +85,7 @@ export function PublishedArtifactSettings({
   onTagsChange,
   onVisibilityChange,
   onCommentsChange,
+  onAgentUpdatesChange,
   onExport,
   onPrint,
   onRefresh,
@@ -189,6 +193,28 @@ export function PublishedArtifactSettings({
             />
           </Box>
         )}
+
+        <Tooltip
+          title={
+            a.agentUpdatePermission && !isAgentUpdatePermissionLive(a)
+              ? 'Paused while the visibility differs from the one you allowed it at, and resumes if it goes back. Turn it on again to allow it at the current visibility.'
+              : 'Your API keys can republish, restore and comment without asking while the visibility stays the same. Unpublishing, sharing and widening always ask.'
+          }
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+            <Typography level="body-xs" textColor="text.tertiary">
+              Agent updates
+            </Typography>
+            <Switch
+              size="sm"
+              checked={isAgentUpdatePermissionLive(a)}
+              disabled={busy}
+              onChange={e => onAgentUpdatesChange(e.target.checked)}
+              data-testid={`published-artifact-agent-updates-${a.publicId}`}
+              slotProps={{ input: { 'aria-label': 'Let agents update this page' } }}
+            />
+          </Box>
+        </Tooltip>
 
         <Box sx={{ flex: 1 }} />
 

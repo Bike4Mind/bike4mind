@@ -206,6 +206,19 @@ describe('OAuthAuthorizePage consent screen', () => {
     expect(url.searchParams.get('state')).toBe('xyz-state');
   });
 
+  it('shows no host, delta or ceiling picker to a relying party', async () => {
+    global.fetch = vi.fn();
+    primeConsentThenCode();
+    renderPage();
+
+    await screen.findByTestId('oauth-consent-scopes');
+    expect(screen.queryByTestId('oauth-consent-client-host')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('oauth-consent-ceiling-select')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('oauth-consent-allow-btn'));
+    await waitFor(() => expect(window.location.href).not.toBe(''));
+    expect(JSON.parse((global.fetch as unknown as Mock).mock.calls[1][1].body)).not.toHaveProperty('exposure_ceiling');
+  });
+
   it('on Deny, redirects to the client with error=access_denied and preserved state, minting nothing', async () => {
     global.fetch = vi.fn().mockResolvedValueOnce({
       ok: true,
@@ -225,6 +238,228 @@ describe('OAuthAuthorizePage consent screen', () => {
     expect(url.searchParams.get('code')).toBeNull();
     // Deny does not call /code again.
     expect((global.fetch as unknown as Mock).mock.calls).toHaveLength(1);
+  });
+});
+
+describe('OAuthAuthorizePage MCP connector parameters', () => {
+  let originalLocation: Location;
+  const ISS = 'https://app.example';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    searchParams = {
+      client_id: 'https://claude.example/client.json',
+      redirect_uri: REDIRECT,
+      response_type: 'code',
+      state: 'xyz-state',
+      code_challenge: 'chal',
+      code_challenge_method: 'S256',
+      resource: `${ISS}/mcp`,
+    };
+    originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { href: '', pathname: '/oauth/authorize', search: '' },
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
+  });
+
+  it('passes resource through, leaves scope to the server, and returns iss with the code (RFC 9207)', async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 'c1', iss: ISS }) });
+
+    renderPage();
+    await waitFor(() => expect(window.location.href).not.toBe(''));
+
+    const body = JSON.parse((global.fetch as unknown as Mock).mock.calls[0][1].body);
+    expect(body.resource).toBe(`${ISS}/mcp`);
+    expect(body.scope).toBeUndefined();
+    const url = new URL(window.location.href);
+    expect(url.searchParams.get('code')).toBe('c1');
+    expect(url.searchParams.get('iss')).toBe(ISS);
+  });
+
+  it('returns iss on a denial too', async () => {
+    global.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ consent_required: true, client_name: 'Claude', scopes: ['me:read'], iss: ISS }),
+    });
+
+    renderPage();
+    fireEvent.click(await screen.findByTestId('oauth-consent-deny-btn'));
+
+    const url = new URL(window.location.href);
+    expect(url.searchParams.get('error')).toBe('access_denied');
+    expect(url.searchParams.get('iss')).toBe(ISS);
+  });
+
+  const connectorConsent = (overrides: Record<string, unknown> = {}) => ({
+    consent_required: true,
+    client_name: 'Claude',
+    client_host: 'claude.example',
+    scopes: ['me:read', 'artifacts:publish'],
+    granted_scopes: [],
+    exposure_ceiling: 'private',
+    ceiling_options: ['private', 'organization', 'public'],
+    iss: ISS,
+    ...overrides,
+  });
+  const primeConnector = (overrides: Record<string, unknown> = {}) => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => connectorConsent(overrides) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ code: 'c1', iss: ISS }) });
+  };
+
+  it('shows the client host before the name the client gives itself', async () => {
+    primeConnector();
+    renderPage();
+
+    const host = await screen.findByTestId('oauth-consent-client-host');
+    const name = screen.getByTestId('oauth-consent-client-name');
+    expect(host).toHaveTextContent('claude.example');
+    expect(name).toHaveTextContent('Claude');
+    expect(host.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId('oauth-consent-scopes')).toHaveTextContent(
+      'Publish, republish and unpublish your artifacts as web pages'
+    );
+  });
+
+  it('splits a step-up into new and already allowed permissions', async () => {
+    primeConnector({ scopes: ['me:read', 'notebooks:read'], granted_scopes: ['me:read'] });
+    renderPage();
+
+    const added = await screen.findByTestId('oauth-consent-new-scopes');
+    const existing = screen.getByTestId('oauth-consent-existing-scopes');
+    expect(added).toHaveTextContent('notebooks:read');
+    expect(added).not.toHaveTextContent('me:read');
+    expect(existing).toHaveTextContent('me:read');
+    expect(screen.queryByTestId('oauth-consent-scopes')).not.toBeInTheDocument();
+  });
+
+  it('lists a scope the grant already holds even when this request does not ask for it', async () => {
+    primeConnector({ scopes: ['me:read', 'notebooks:read'], granted_scopes: ['artifacts:publish'] });
+    renderPage();
+
+    const added = await screen.findByTestId('oauth-consent-new-scopes');
+    const existing = screen.getByTestId('oauth-consent-existing-scopes');
+    expect(added).toHaveTextContent('me:read');
+    expect(added).toHaveTextContent('notebooks:read');
+    expect(existing).toHaveTextContent('artifacts:publish');
+  });
+
+  it('shows only the already allowed list when every requested scope is granted', async () => {
+    primeConnector({ scopes: ['me:read'], granted_scopes: ['me:read', 'artifacts:publish'] });
+    renderPage();
+
+    const existing = await screen.findByTestId('oauth-consent-existing-scopes');
+    expect(existing).toHaveTextContent('me:read');
+    expect(existing).toHaveTextContent('artifacts:publish');
+    expect(screen.queryByTestId('oauth-consent-new-scopes')).not.toBeInTheDocument();
+    expect(screen.queryByText('New permissions')).not.toBeInTheDocument();
+  });
+
+  it('defaults the ceiling to private and posts the chosen one with consent', async () => {
+    primeConnector();
+    renderPage();
+
+    const priv = (await screen.findByTestId('oauth-consent-ceiling-private')) as HTMLInputElement;
+    expect(priv.checked).toBe(true);
+    fireEvent.click(screen.getByTestId('oauth-consent-ceiling-organization'));
+    fireEvent.click(screen.getByTestId('oauth-consent-allow-btn'));
+    await waitFor(() => expect(window.location.href).not.toBe(''));
+
+    const body = JSON.parse((global.fetch as unknown as Mock).mock.calls[1][1].body);
+    expect(body).toMatchObject({ consent: true, exposure_ceiling: 'organization' });
+  });
+
+  it('preselects the ceiling the grant already holds', async () => {
+    primeConnector({ exposure_ceiling: 'public' });
+    renderPage();
+    expect(((await screen.findByTestId('oauth-consent-ceiling-public')) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('disables the ceilings above private for an account without paid standing', async () => {
+    primeConnector({ ceiling_options: ['private'], exposure_ceiling: 'organization' });
+    renderPage();
+
+    const priv = (await screen.findByTestId('oauth-consent-ceiling-private')) as HTMLInputElement;
+    expect(priv.checked).toBe(true);
+    expect(screen.getByTestId('oauth-consent-ceiling-organization')).toBeDisabled();
+    expect(screen.getByTestId('oauth-consent-ceiling-public')).toBeDisabled();
+    expect(screen.getByTestId('oauth-consent-ceiling-upgrade-note')).toBeInTheDocument();
+  });
+  describe('credit-spending opt-in', () => {
+    const spendingConsent = (overrides: Record<string, unknown> = {}) =>
+      primeConnector({
+        scopes: ['me:read', 'ai:chat', 'ai:generate'],
+        spending_scopes: ['ai:chat', 'ai:generate'],
+        monthly_spend_cap: null,
+        ...overrides,
+      });
+    const postedBody = () => JSON.parse((global.fetch as unknown as Mock).mock.calls[1][1].body);
+
+    it('shows each spending scope unchecked and keeps it out of the plain list', async () => {
+      spendingConsent();
+      renderPage();
+
+      const chat = (await screen.findByTestId('oauth-consent-spending-ai:chat')) as HTMLInputElement;
+      const generate = screen.getByTestId('oauth-consent-spending-ai:generate') as HTMLInputElement;
+      expect(chat.checked).toBe(false);
+      expect(generate.checked).toBe(false);
+      expect(screen.getByTestId('oauth-consent-scopes')).not.toHaveTextContent('ai:chat');
+      expect(screen.queryByTestId('oauth-consent-spend-cap-input')).not.toBeInTheDocument();
+    });
+
+    it('posts no spending scope on a bare Allow', async () => {
+      spendingConsent();
+      renderPage();
+
+      fireEvent.click(await screen.findByTestId('oauth-consent-allow-btn'));
+      await waitFor(() => expect((global.fetch as unknown as Mock).mock.calls).toHaveLength(2));
+      expect(postedBody()).not.toHaveProperty('spending_scopes');
+      expect(postedBody()).not.toHaveProperty('monthly_spend_cap');
+    });
+
+    it('asks for a cap once a spending scope is ticked and holds Allow until it is valid', async () => {
+      spendingConsent();
+      renderPage();
+
+      fireEvent.click(await screen.findByTestId('oauth-consent-spending-ai:chat'));
+      const capInput = screen.getByTestId('oauth-consent-spend-cap-input');
+      const allow = screen.getByTestId('oauth-consent-allow-btn');
+      expect(allow).toBeDisabled();
+
+      fireEvent.change(capInput, { target: { value: '0' } });
+      expect(allow).toBeDisabled();
+
+      fireEvent.change(capInput, { target: { value: '750' } });
+      expect(allow).not.toBeDisabled();
+      fireEvent.click(allow);
+      await waitFor(() => expect((global.fetch as unknown as Mock).mock.calls).toHaveLength(2));
+      expect(postedBody()).toMatchObject({ consent: true, spending_scopes: ['ai:chat'], monthly_spend_cap: 750 });
+    });
+
+    it('prefills the cap the grant already has', async () => {
+      spendingConsent({ monthly_spend_cap: 300 });
+      renderPage();
+
+      fireEvent.click(await screen.findByTestId('oauth-consent-spending-ai:generate'));
+      expect(screen.getByTestId('oauth-consent-spend-cap-input')).toHaveValue(300);
+      expect(screen.getByTestId('oauth-consent-allow-btn')).not.toBeDisabled();
+    });
+
+    it('holds Allow when the request asks only for spending scopes and none is ticked', async () => {
+      spendingConsent({ scopes: ['ai:chat'], spending_scopes: ['ai:chat'] });
+      renderPage();
+
+      expect(await screen.findByTestId('oauth-consent-allow-btn')).toBeDisabled();
+    });
   });
 });
 

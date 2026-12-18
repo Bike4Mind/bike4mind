@@ -11,7 +11,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: 'analytics:read' },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 })

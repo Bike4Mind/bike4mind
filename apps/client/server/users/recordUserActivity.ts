@@ -1,4 +1,4 @@
-import { User } from '@bike4mind/database';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import type { Logger } from '@bike4mind/observability';
 
 /** At most one `lastActiveAt` write per user in this window (ms). */

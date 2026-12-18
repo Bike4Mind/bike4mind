@@ -55,7 +55,7 @@ describe('SubscriberForm challenge gate', () => {
     vi.clearAllMocks();
     solveMock.mockReset();
     postMock.mockReset();
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: '' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: '' } });
     createSubscriberMock.mockResolvedValue({ message: 'ok' });
   });
 
@@ -75,7 +75,7 @@ describe('SubscriberForm challenge gate', () => {
   });
 
   it('solves the subscribe challenge and sends the token with the signup', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockResolvedValue('token-1');
     render(<SubscriberForm />, { wrapper: Wrapper });
     fillAndSubmit();
@@ -86,7 +86,7 @@ describe('SubscriberForm challenge gate', () => {
   });
 
   it('does not submit when the challenge fails, and shows why', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValue(new Error('turnstile-error'));
     postMock.mockResolvedValue({ data: undefined });
     render(<SubscriberForm />, { wrapper: Wrapper });

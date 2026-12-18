@@ -11,6 +11,7 @@ import {
   projectRepository,
   inviteRepository,
   spaceRepository,
+  spaceAuditRepository,
   Organization,
 } from '@bike4mind/database';
 import { sharingService } from '@bike4mind/services';
@@ -136,6 +137,7 @@ export async function createDocumentInvite(
           projects: projectRepository,
           organizations: organizationRepository,
           spaces: spaceRepository,
+          spaceAudit: spaceAuditRepository,
           groups: Group,
         },
       }

@@ -77,7 +77,11 @@ export const SubscriptionDetailHeader: React.FC<SubscriptionDetailHeaderProps> =
             />
           )}
           {detail.mismatch && (
-            <StatusChip tone="warn" label="Mismatch" data-testid="subscription-detail-mismatch-chip" />
+            <StatusChip
+              tone="warn"
+              label={detail.mismatch.kind === 'duplicate_live' ? 'Duplicate Stripe subscription' : 'Mismatch'}
+              data-testid="subscription-detail-mismatch-chip"
+            />
           )}
         </>
       }

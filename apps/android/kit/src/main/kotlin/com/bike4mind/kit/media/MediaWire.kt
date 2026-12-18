@@ -13,6 +13,7 @@ import io.ktor.http.isSuccess
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
@@ -44,6 +45,19 @@ class MediaWire(private val environment: ServerEnvironment, private val http: Ht
         return decode(response, WireFile.serializer()).toItem() ?: throw MalformedMediaException()
     }
 
+    /** `GET /api/v1/files/{id}/lineage` (public contract `getFileLineage`), decoded loosely like apps/ios MediaWire. */
+    override suspend fun lineage(id: String): FileLineage {
+        if (!Route.isValidId(id)) throw ApiException(404)
+        val response = http.get("${environment.baseUrl}$LINEAGE_PATH/$id/lineage")
+        val body = decode(response, WireLineage.serializer())
+        return FileLineage(
+            fileId = body.fileId,
+            ancestors = body.ancestors.map(WireLineageNode::toNode),
+            children = body.children.map(WireLineageNode::toNode),
+            edges = body.edges.map { LineageEdge(it.parentId, it.childId, LineageRole.fromWire(it.role)) },
+        )
+    }
+
     private suspend fun <T> decode(response: HttpResponse, serializer: KSerializer<T>): T {
         if (!response.status.isSuccess()) throw ApiException(response.status.value)
         return try {
@@ -57,6 +71,7 @@ class MediaWire(private val environment: ServerEnvironment, private val http: Ht
 
     companion object {
         const val FILES_PATH = "/api/files"
+        const val LINEAGE_PATH = "/api/v1/files"
 
         fun listQuery(kind: MediaKind?, page: Int, limit: Int): List<Pair<String, String>> = buildList {
             add("filters[generated]" to "true")
@@ -70,6 +85,43 @@ class MediaWire(private val environment: ServerEnvironment, private val http: Ht
         }
     }
 }
+
+@Serializable
+private data class WireLineage(
+    @SerialName("file_id") val fileId: String,
+    val ancestors: List<WireLineageNode> = emptyList(),
+    val children: List<WireLineageNode> = emptyList(),
+    val edges: List<WireLineageEdge> = emptyList(),
+)
+
+@Serializable
+private data class WireLineageNode(
+    @SerialName("file_id") val fileId: String,
+    val redacted: Boolean = false,
+    @SerialName("file_name") val fileName: String? = null,
+    @SerialName("mime_type") val mimeType: String? = null,
+    val prompt: String? = null,
+    @SerialName("download_url") val downloadUrl: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+) {
+    fun toNode() = LineageNode(
+        id = fileId,
+        redacted = redacted,
+        kind = mimeType?.let(MediaKind::fromMimeType),
+        fileName = fileName.orEmpty(),
+        mimeType = mimeType.orEmpty(),
+        prompt = prompt?.takeIf { it.isNotEmpty() },
+        url = downloadUrl?.takeIf { it.isNotEmpty() },
+        createdAt = instant(createdAt),
+    )
+}
+
+@Serializable
+private data class WireLineageEdge(
+    @SerialName("parent_id") val parentId: String,
+    @SerialName("child_id") val childId: String,
+    val role: String? = null,
+)
 
 @Serializable
 private data class WireList(val data: List<WireFile>, val hasMore: Boolean? = null)

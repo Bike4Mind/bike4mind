@@ -2,10 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { getEffectiveApiKey } = vi.hoisted(() => ({ getEffectiveApiKey: vi.fn() }));
 
-vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { getEffectiveApiKey: (...args: unknown[]) => getEffectiveApiKey(...args) },
+vi.mock('@bike4mind/auth/apiKeyService', () => ({
+  getEffectiveApiKey: (...args: unknown[]) => getEffectiveApiKey(...args),
 }));
-vi.mock('@bike4mind/database', () => ({ apiKeyRepository: {}, adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 
 import { ApiKeyType } from '@bike4mind/common';
 import { listUsableAudioProviders } from './listUsableAudioProviders';

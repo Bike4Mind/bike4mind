@@ -17,39 +17,40 @@ const h = vi.hoisted(() => ({
   countDistinctDataLakeFilesByMembership: vi.fn(),
 }));
 
-vi.mock('@bike4mind/services', () => ({
-  fabFilesService: { search: vi.fn() },
-  dataLakeService: {
-    isFallbackLake: vi.fn(),
-    listDataLakes: vi.fn(),
-    listAllDataLakes: vi.fn(),
-    // The real shape, not a stub: these tests assert the emitted scope, so a vi.fn() returning
-    // undefined would let a broken classifier pass.
-    registryMembershipScope: (config: { datalakeTag: string; fileTagPrefix?: string | null }) => ({
-      kind: 'registry' as const,
-      datalakeTag: config.datalakeTag,
-      fileTagPrefix: config.fileTagPrefix,
-    }),
-    warnIfManyLakeMemberships: vi.fn(),
-  },
+vi.mock('@bike4mind/services/fabFileService/search', () => ({ search: vi.fn() }));
+vi.mock('@bike4mind/services/dataLakeService/listDataLakes', () => ({
+  listDataLakes: vi.fn(),
+  listAllDataLakes: vi.fn(),
+}));
+vi.mock('@bike4mind/services/dataLakeService/lakeMembershipScope', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  // The real shape, not a stub: these tests assert the emitted scope, so a vi.fn() returning
+  // undefined would let a broken classifier pass.
+  registryMembershipScope: (config: { datalakeTag: string; fileTagPrefix?: string | null }) => ({
+    kind: 'registry' as const,
+    datalakeTag: config.datalakeTag,
+    fileTagPrefix: config.fileTagPrefix,
+  }),
+}));
+vi.mock('@bike4mind/services/dataLakeService/getDynamicDataLakeTags', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  warnIfManyLakeMemberships: vi.fn(),
 }));
 
-// Spread the real module: the barrel re-exports mongoose and much else that the import chain
-// pulls in, and a bare object mock only surfaces that as an unrelated "no export defined" error.
-vi.mock('@bike4mind/database', async () => {
-  const actual = await vi.importActual<typeof import('@bike4mind/database')>('@bike4mind/database');
-  return {
-    ...actual,
-    dataLakeRepository: { findByDatalakeTags: h.findByDatalakeTags },
-    fabFileRepository: {
-      countDataLakeTagsByPrefix: h.countDataLakeTagsByPrefix,
-      countDataLakeUniqueFilesByPrefix: h.countDataLakeUniqueFilesByPrefix,
-      countDataLakeFilesByMembership: h.countDataLakeFilesByMembership,
-      countDataLakeFilesByMembershipArm: h.countDataLakeFilesByMembershipArm,
-      countDistinctDataLakeFilesByMembership: h.countDistinctDataLakeFilesByMembership,
-    },
-  };
-});
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  dataLakeRepository: { findByDatalakeTags: h.findByDatalakeTags },
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  fabFileRepository: {
+    countDataLakeTagsByPrefix: h.countDataLakeTagsByPrefix,
+    countDataLakeUniqueFilesByPrefix: h.countDataLakeUniqueFilesByPrefix,
+    countDataLakeFilesByMembership: h.countDataLakeFilesByMembership,
+    countDataLakeFilesByMembershipArm: h.countDataLakeFilesByMembershipArm,
+    countDistinctDataLakeFilesByMembership: h.countDistinctDataLakeFilesByMembership,
+  },
+}));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getFilesStorage: () => ({ getSignedUrl: vi.fn() }) }));
 

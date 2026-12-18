@@ -20,13 +20,14 @@ const chord = (code: string, modifiers: Partial<Record<'metaKey' | 'ctrlKey' | '
 describe('on macOS', () => {
   const mac = true;
 
-  it('picks places with Cmd+1..4', () => {
+  it('picks places with Cmd+1..6, in rail order', () => {
     expect(matchPlaceShortcut(chord('Digit1', { metaKey: true }), mac)).toBe('chat');
     expect(matchPlaceShortcut(chord('Digit2', { metaKey: true }), mac)).toBe('code');
     expect(matchPlaceShortcut(chord('Digit3', { metaKey: true }), mac)).toBe('studio');
-    expect(matchPlaceShortcut(chord('Digit4', { metaKey: true }), mac)).toBe('agents');
-    expect(matchPlaceShortcut(chord('Digit5', { metaKey: true }), mac)).toBe('library');
-    expect(matchPlaceShortcut(chord('Digit6', { metaKey: true }), mac)).toBeNull();
+    expect(matchPlaceShortcut(chord('Digit4', { metaKey: true }), mac)).toBe('artifacts');
+    expect(matchPlaceShortcut(chord('Digit5', { metaKey: true }), mac)).toBe('agents');
+    expect(matchPlaceShortcut(chord('Digit6', { metaKey: true }), mac)).toBe('library');
+    expect(matchPlaceShortcut(chord('Digit7', { metaKey: true }), mac)).toBeNull();
   });
 
   it('opens the nth session with Ctrl+1..9, no longer with Cmd', () => {

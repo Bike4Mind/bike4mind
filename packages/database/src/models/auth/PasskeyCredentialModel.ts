@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Document, Model } from 'mongoose';
 import type { IPasskeyCredential, IPasskeyCredentialRepository } from '@bike4mind/common';
 import { withTransaction } from '@bike4mind/db-core';

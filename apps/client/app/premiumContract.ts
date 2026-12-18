@@ -4,7 +4,12 @@ import type { AdminSidebarSectionKey } from './components/admin/adminSidebarSect
 
 // Moved to @bike4mind/common so server and workers code can name them without importing this
 // React-typed module. Re-exported here because overlays import them from this path.
-export type { PremiumApiKeyScope, PremiumEntitlementGrants } from '@bike4mind/common';
+export type {
+  PremiumApiKeyScope,
+  PremiumEntitlementGrants,
+  PremiumMcpTool,
+  PremiumMcpToolParam,
+} from '@bike4mind/common';
 
 /**
  * Core-owned contract for premium overlay contributions (Open Core).
@@ -92,7 +97,7 @@ export interface PremiumRouteDescriptor {
   edgeToEdge?: boolean;
   /**
    * STRUCTURAL field, meaningful only with `appShell: true`. A registered workspace id (see
-   * `WORKSPACE_SURFACES` in @bike4mind/common): the notebook sidebar on this route draws that
+   * the workspace table, `premiumWorkspaceSurfaces`): the notebook sidebar on this route draws that
    * workspace's conversation list - the `notebookSidenavExport` component - in place of the default
    * notebook list, as it does on the workspace's own route. Omitted -> the default list. An id this
    * repo does not register is inert. Matched against the route's `path`, where a `$param` segment
@@ -163,11 +168,13 @@ export interface PremiumNavDescriptor {
   useSidebarTag?: () => string | null;
   /**
    * Names the target a sign-in `redirectTo` into this item carries in its query (for example the site a
-   * product was asked to read), or null for none. Gets the redirect's query params. The sign-in and register
-   * hints then say "Sign in and <label> reads <name>". It runs for a signed-out visitor on untrusted input, so
-   * it must validate the value and return a short plain-text name (rendered as text, never a link), or null.
+   * product was asked to read), or null for none. Gets the redirect's query params and its pathname (resolved,
+   * e.g. `/product/sub`), so an item whose sub-paths do not read the query can name nothing for them. The
+   * sign-in and register hints then say "Sign in and <label> reads <name>". It runs for a signed-out visitor on
+   * untrusted input, so it must validate the value and return a short plain-text name (rendered as text, never
+   * a link), or null.
    */
-  redirectTargetName?: (params: URLSearchParams) => string | null;
+  redirectTargetName?: (params: URLSearchParams, pathname: string) => string | null;
 }
 
 /**
@@ -180,7 +187,7 @@ export interface PremiumNavDescriptor {
  * Contributed via `b4mContributions.notebookSidenavExport` (a module default-exporting the
  * component) and consumed by the Notebook layout's `Sidenav` through the generated
  * `premiumNotebookSidenavs.generated.ts`. `path` is matched against `location.pathname` exactly;
- * the exact route wins, otherwise - for a workspace core registers in `WORKSPACE_SURFACES` - the
+ * the exact route wins, otherwise - for a registered workspace (`premiumWorkspaceSurfaces`) - the
  * entry whose `path` is its `routePrefix` on any app-shell route that declares `hostsWorkspace`
  * (see `hostedWorkspaceAt`). No match means the default sidenav.
  *
@@ -320,7 +327,7 @@ export type PremiumWorkspaceDeniedTools = WorkspaceDeniedToolsTable;
  * Contributed via `b4mContributions.workspaceSessionSettingsExport` (`{ "<surface id>": "<module>" }`,
  * each module exporting `workspaceSessionSettings: WorkspaceSessionSettingsEntry`). A fork, clone or
  * snip drops the owned fields and a move unsets them, so a session takes on its current workspace's
- * values. One overlay per workspace id. The id must be registered in `WORKSPACE_SURFACES` or in
+ * values. One overlay per workspace id. The id must be registered in a `workspaceSurfaces` contribution or in
  * the same package's `b4mContributions.workspaceSurfaceIds` (an array of lowercase surface ids).
  * Guarded workspaces declare their ids there so their identity stays out of shared core.
  * Unknown ids fail codegen rather than silently emitting an entry no session can match.

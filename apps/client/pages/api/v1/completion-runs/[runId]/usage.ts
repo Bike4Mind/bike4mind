@@ -21,7 +21,8 @@ export default nextRouteForContract(getCompletionRunUsageContract, {
     req.validatedParams.runId,
     await resolveCompletionRunCaller(
       { userId: req.user.id, apiKeyInfo: req.apiKeyInfo },
-      req.validatedQuery.organization_id
+      req.validatedQuery.organization_id,
+      null
     )
   );
   const spend = await creditTransactionRepository.completionRunSpend(run.runId, {

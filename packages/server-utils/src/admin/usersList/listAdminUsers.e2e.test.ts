@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { ApiKeyStatus, CreditHolderType } from '@bike4mind/common';
+import { ApiKeyStatus, CreditHolderType, Permission } from '@bike4mind/common';
 import {
   AbuseAssessmentModel,
   AnalyticsUserDay,
+  AuthEventModel,
   CreditTransaction,
   Organization,
   ShadowDetectionModel,
@@ -26,13 +27,15 @@ import {
   exportAdminUsers,
   listAdminUsers,
 } from './listAdminUsers';
+import { planUserIds } from './adminUserPlans';
+import { loginCountryUserIds } from '../../analytics/countryRollup';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
 let mongoServer: MongoMemoryServer;
 const NOW = new Date('2026-06-15T12:00:00Z');
 const DAY = 86_400_000;
-const viewer = { userId: 'a'.repeat(24), isAdmin: true };
+const viewer = { userId: 'a'.repeat(24), isAdmin: true, canReadPlans: true };
 const logError = vi.fn();
 const params = { page: 1, limit: 25, sortField: 'createdAt', sortOrder: 'desc' } as const;
 
@@ -101,7 +104,9 @@ describe('listAdminUsers', () => {
     const org = await Organization.create({ name: 'Acme Corp', userId: 'b'.repeat(24), systemPrompt: 'secret prompt' });
     await seedUser('member', { organizationId: org._id });
     const find = async (v: { userId: string; isAdmin: boolean }) =>
-      (await listAdminUsers(params, v, { logError }, NOW)).users.find(user => user.username === 'member');
+      (await listAdminUsers(params, { ...v, canReadPlans: true }, { logError }, NOW)).users.find(
+        user => user.username === 'member'
+      );
 
     const delegate = await find({ userId: viewer.userId, isAdmin: false });
     expect(delegate?.organizationId).toEqual({ id: String(org._id), name: 'Acme Corp' });
@@ -179,27 +184,6 @@ describe('listAdminUsers', () => {
     expect(withKey.totalUsers).toBe(1);
     expect(withoutKey.users.map(user => user.username).sort()).toEqual(['dead', 'none']);
   });
-
-  it('selects the same key holders on the list, export and domain groups in DocumentDB mode', async () => {
-    const live = await seedUser('live');
-    const dead = await seedUser('dead');
-    await seedKey(String(live._id), 'k1', ApiKeyStatus.ACTIVE);
-    await seedKey(String(dead._id), 'k2', ApiKeyStatus.DISABLED);
-    // The domain groups read hints createdAt indexes on both collections; autoIndex may not have built them.
-    await Promise.all([User.createIndexes(), UserApiKey.createIndexes()]);
-    vi.stubEnv('USE_DOCUMENTDB_COMPATIBILITY', 'true');
-    try {
-      const list = await listAdminUsers({ ...params, hasApiKey: 'yes' }, viewer, { logError }, NOW);
-      const exported = await exportAdminUsers({ hasApiKey: 'yes' }, NOW);
-      const grouped = await adminUsersDomainGroups({ hasApiKey: 'yes' }, NOW);
-
-      expect(list.users.map(user => user.username)).toEqual(['live']);
-      expect(exported.users.map(user => user.username)).toEqual(['live']);
-      expect(grouped.groups.flatMap(group => group.userIds)).toEqual([String(live._id)]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
 });
 
 describe('analytics drill-down filters', () => {
@@ -223,7 +207,7 @@ describe('analytics drill-down filters', () => {
       { logError },
       NOW
     );
-    const day = await exportAdminUsers({ activeFrom: '2026-06-05', activeTo: '2026-06-05' }, NOW);
+    const day = await exportAdminUsers({ activeFrom: '2026-06-05', activeTo: '2026-06-05' }, viewer, NOW);
 
     expect(usernames(week)).toEqual(['early', 'late']);
     expect(week.totalUsers).toBe(2);
@@ -255,7 +239,11 @@ describe('analytics drill-down filters', () => {
     await seedActiveDay(late._id, '2026-06-05');
     await seedActiveDay(before._id, '2026-05-31');
 
-    const { users, truncated } = await exportAdminUsers({ activeFrom: '2026-06-01', activeTo: '2026-06-05' }, NOW);
+    const { users, truncated } = await exportAdminUsers(
+      { activeFrom: '2026-06-01', activeTo: '2026-06-05' },
+      viewer,
+      NOW
+    );
 
     expect(users.map(user => user.username).sort()).toEqual(['early', 'late']);
     expect(truncated).toBe(false);
@@ -278,7 +266,7 @@ describe('analytics drill-down filters', () => {
       statusCode: 422,
       message: expect.stringMatching(/Narrow the active range/),
     });
-    await expect(exportAdminUsers(active, NOW)).rejects.toMatchObject({
+    await expect(exportAdminUsers(active, viewer, NOW)).rejects.toMatchObject({
       statusCode: 422,
       message: expect.stringMatching(/Narrow the active range/),
     });
@@ -376,7 +364,7 @@ describe('analytics drill-down filters', () => {
 
     const suspected = await listAdminUsers({ ...params, ...window, verdict: 'suspected' }, viewer, { logError }, NOW);
     const legit = await listAdminUsers({ ...params, ...window, verdict: 'legit' }, viewer, { logError }, NOW);
-    const grouped = await adminUsersDomainGroups({ ...window, verdict: 'suspected' }, NOW);
+    const grouped = await adminUsersDomainGroups({ ...window, verdict: 'suspected' }, viewer, NOW);
 
     expect(suspected.totalUsers).toBe(12);
     expect(usernames(legit)).toEqual(['regular']);
@@ -399,13 +387,210 @@ describe('analytics drill-down filters', () => {
   });
 });
 
+describe('plan from live subscriptions', () => {
+  let rowCount = 0;
+  const seedSubscription = (
+    ownerType: 'User' | 'Organization',
+    ownerId: string,
+    fields: Record<string, unknown> = {}
+  ) =>
+    Subscription.collection.insertOne({
+      ownerType,
+      ownerId,
+      subscriptionId: `sub_${rowCount++}`,
+      priceId: 'price_1',
+      status: 'active',
+      source: 'stripe',
+      quantity: 1,
+      periodStartsAt: new Date(NOW.getTime() - 10 * DAY),
+      periodEndsAt: new Date(NOW.getTime() + 20 * DAY),
+      ...fields,
+    });
+  const idOf = async (name: string, fields: Record<string, unknown> = {}) => String((await seedUser(name, fields))._id);
+  const plansByName = (result: { users: { username?: string; plan: string | null }[] }) =>
+    Object.fromEntries(result.users.map(user => [user.username, user.plan]));
+  const namesFor = async (plan: 'paid' | 'comped' | 'free') =>
+    (await listAdminUsers({ ...params, plan }, viewer, { logError }, NOW)).users.map(user => user.username).sort();
+
+  beforeEach(async () => {
+    await Promise.all([User.createIndexes(), Organization.createIndexes(), Subscription.createIndexes()]);
+    const payer = await idOf('payer', { level: 'DemoUser' });
+    await seedSubscription('User', payer);
+    await seedSubscription('User', await idOf('dunning'), { status: 'past_due' });
+    await seedSubscription('User', await idOf('canceled', { level: 'PaidUser' }), { status: 'canceled' });
+    await seedSubscription('User', await idOf('expired', { level: 'PaidUser' }), { status: 'incomplete_expired' });
+    await seedSubscription('User', await idOf('trialing'), { status: 'trialing' });
+    const comped = await idOf('comped');
+    await seedSubscription('User', comped, { source: 'admin_grant', subscriptionId: 'admin_grant_1' });
+    const compedPayer = await idOf('compedPayer');
+    await seedSubscription('User', compedPayer, { source: 'admin_grant', subscriptionId: 'admin_grant_2' });
+    await seedSubscription('User', compedPayer);
+    await idOf('legacyPaid', { level: 'PaidUser' });
+
+    const [seatOwner, seatMember, seatManager, noAccess] = await Promise.all(
+      ['seatOwner', 'seatMember', 'seatManager', 'noAccess'].map(name => idOf(name))
+    );
+    const team = await Organization.create({
+      name: 'Team',
+      userId: seatOwner,
+      users: [
+        { userId: seatMember, permissions: [Permission.read] },
+        { userId: noAccess, permissions: [] },
+      ],
+      adminUserIds: [seatManager],
+    });
+    await seedSubscription('Organization', String(team._id));
+
+    const compedTeamMember = await idOf('compedTeamMember');
+    const compedTeam = await Organization.create({
+      name: 'Comped team',
+      userId: 'f'.repeat(24),
+      users: [{ userId: compedTeamMember, permissions: [Permission.read] }],
+    });
+    await seedSubscription('Organization', String(compedTeam._id), {
+      source: 'admin_grant',
+      subscriptionId: 'admin_grant_3',
+    });
+
+    const lapsedTeamMember = await idOf('lapsedTeamMember');
+    const lapsedTeam = await Organization.create({
+      name: 'Lapsed team',
+      userId: 'e'.repeat(24),
+      users: [{ userId: lapsedTeamMember, permissions: [Permission.read] }],
+    });
+    await seedSubscription('Organization', String(lapsedTeam._id), { status: 'canceled' });
+  });
+
+  it('labels each row from the subscriptions that reach it, personal or through an organization', async () => {
+    const list = await listAdminUsers({ ...params, limit: 100 }, viewer, { logError }, NOW);
+
+    expect(plansByName(list)).toEqual({
+      payer: 'paid',
+      dunning: 'paid',
+      seatOwner: 'paid',
+      seatMember: 'paid',
+      seatManager: 'paid',
+      compedPayer: 'paid',
+      comped: 'comped',
+      compedTeamMember: 'comped',
+      canceled: 'free',
+      expired: 'free',
+      trialing: 'free',
+      legacyPaid: 'free',
+      noAccess: 'free',
+      lapsedTeamMember: 'free',
+    });
+    expect(logError).not.toHaveBeenCalled();
+  });
+
+  it('filters to the same plans the rows show', async () => {
+    expect(await namesFor('paid')).toEqual([
+      'compedPayer',
+      'dunning',
+      'payer',
+      'seatManager',
+      'seatMember',
+      'seatOwner',
+    ]);
+    expect(await namesFor('comped')).toEqual(['comped', 'compedTeamMember']);
+    expect(await namesFor('free')).toEqual([
+      'canceled',
+      'expired',
+      'lapsedTeamMember',
+      'legacyPaid',
+      'noAccess',
+      'trialing',
+    ]);
+  });
+
+  it('keeps the list up with no plan when the subscription read fails', async () => {
+    vi.spyOn(Subscription, 'find').mockImplementation(() => {
+      throw new Error('subscriptions unavailable');
+    });
+
+    const list = await listAdminUsers({ ...params, limit: 100 }, viewer, { logError }, NOW);
+
+    expect(list.totalUsers).toBe(14);
+    expect(new Set(list.users.map(user => user.plan))).toEqual(new Set([null]));
+    expect(logError).toHaveBeenCalledWith('Users list plan lookup failed', expect.any(Error));
+  });
+
+  it('shows no plan and refuses the Plan filter with 403 for a viewer who cannot read subscriptions', async () => {
+    const find = vi.spyOn(Subscription, 'find');
+    const moderator = { ...viewer, isAdmin: false, canReadPlans: false };
+
+    const list = await listAdminUsers({ ...params, limit: 100 }, moderator, { logError }, NOW);
+
+    expect(new Set(list.users.map(user => user.plan))).toEqual(new Set([null]));
+    expect(find).not.toHaveBeenCalled();
+    const forbidden = { statusCode: 403 };
+    await expect(listAdminUsers({ ...params, plan: 'paid' }, moderator, { logError }, NOW)).rejects.toMatchObject(
+      forbidden
+    );
+    await expect(exportAdminUsers({ plan: 'free' }, moderator, NOW)).rejects.toMatchObject(forbidden);
+    await expect(adminUsersDomainGroups({ plan: 'comped' }, moderator, NOW)).rejects.toMatchObject(forbidden);
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('refuses the Plan filter with 422 past its cap on subscriptions or plan holders', async () => {
+    // The seed holds 7 live plan subscriptions reaching 9 plan holders, the comped team's unseeded owner included.
+    await expect(planUserIds(NOW, 10_000, 6)).rejects.toMatchObject({ statusCode: 422 });
+    await expect(planUserIds(NOW, 10_000, 8)).rejects.toMatchObject({ statusCode: 422 });
+    const ids = await planUserIds(NOW, 10_000, 9);
+    expect([ids.paid.length, ids.comped.length]).toEqual([6, 3]);
+  });
+});
+
+describe('country filter', () => {
+  const seedLogin = (userId: string, country: string, daysAgo: number, type = 'login') =>
+    AuthEventModel.collection.insertOne({
+      userId,
+      type,
+      method: 'password',
+      country,
+      createdAt: new Date(NOW.getTime() - daysAgo * DAY),
+    });
+
+  const signupFrom = (country: string) => ({ country, capturedAt: NOW });
+
+  const namesFor = async (country: string) =>
+    (await listAdminUsers({ ...params, country }, viewer, { logError }, NOW)).users.map(user => user.name).sort();
+
+  const seed = async () => {
+    const jp = await seedUser('jp-login', { signupMeta: signupFrom('US') });
+    const stale = await seedUser('us-signup-old-login', { signupMeta: signupFrom('us') });
+    const noCountryLogin = await seedUser('us-signup-xx-login', { signupMeta: signupFrom(' US ') });
+    await seedUser('us-signup-only', { signupMeta: signupFrom('US') });
+    await seedUser('xx-signup', { signupMeta: signupFrom('XX') });
+    await seedUser('no-signup');
+    await seedLogin(String(jp._id), 'JP', 1);
+    await seedLogin(String(jp._id), 'US', 5);
+    await seedLogin(String(stale._id), 'JP', 120);
+    await seedLogin(String(noCountryLogin._id), 'XX', 1);
+    await seedLogin(String(noCountryLogin._id), 'US', 3, 'signup');
+  };
+
+  it('filters on the last sign-in country, else the signup country', async () => {
+    await seed();
+    expect(await namesFor('JP')).toEqual(['jp-login']);
+    expect(await namesFor('US')).toEqual(['us-signup-old-login', 'us-signup-only', 'us-signup-xx-login']);
+    expect(await namesFor('unknown')).toEqual(['no-signup', 'xx-signup']);
+  });
+
+  it('refuses a lookback holding more signed-in users than it can resolve', async () => {
+    await seed();
+    await expect(loginCountryUserIds(NOW, 10_000, 0)).rejects.toMatchObject({ statusCode: 422 });
+    expect([...(await loginCountryUserIds(NOW, 10_000, 1)).values()]).toEqual(['JP']);
+  });
+});
+
 describe('exportAdminUsers', () => {
   it('joins organization names and derives login figures', async () => {
     const org = await Organization.create({ name: 'Acme Corp', userId: viewer.userId });
     await seedUser('member', { organizationId: org._id });
     await seedUser('loner');
 
-    const { users, truncated } = await exportAdminUsers({}, NOW);
+    const { users, truncated } = await exportAdminUsers({}, viewer, NOW);
 
     expect(truncated).toBe(false);
     expect(users.find(user => user.username === 'member')).toMatchObject({
@@ -427,7 +612,7 @@ describe('exportAdminUsers', () => {
       }))
     );
 
-    const { users, truncated } = await exportAdminUsers({}, NOW);
+    const { users, truncated } = await exportAdminUsers({}, viewer, NOW);
 
     expect(truncated).toBe(true);
     expect(users).toHaveLength(USERS_EXPORT_MAX_ROWS);
@@ -443,7 +628,7 @@ describe('adminUsersDomainGroups', () => {
     await seedUser('a2', { email: 'a2@alpha.test', createdAt: NOW });
     await seedUser('b1', { email: 'b1@beta.test', createdAt: NOW });
 
-    const result = await adminUsersDomainGroups({ emailDomain: 'alpha.test' }, NOW);
+    const result = await adminUsersDomainGroups({ emailDomain: 'alpha.test' }, viewer, NOW);
 
     expect(result.groupsTruncated).toBe(false);
     expect(result.keysTruncated).toBe(false);

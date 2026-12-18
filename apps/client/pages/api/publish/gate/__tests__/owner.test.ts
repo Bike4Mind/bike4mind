@@ -14,7 +14,14 @@ import { createMocks } from 'node-mocks-http';
  */
 
 const { mocks } = vi.hoisted(() => ({
-  mocks: { findOne: vi.fn(), select: vi.fn(), lean: vi.fn(), setCookie: vi.fn(() => true), parse: vi.fn() },
+  mocks: {
+    findOne: vi.fn(),
+    select: vi.fn(),
+    lean: vi.fn(),
+    setCookie: vi.fn(() => true),
+    parse: vi.fn(),
+    org: vi.fn(),
+  },
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -33,7 +40,9 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_r: unknown, _s: unknown, n: () => void) => n(),
 }));
-vi.mock('@server/middlewares/optionalAuth', () => ({ optionalAuth: (_r: unknown, _s: unknown, n: () => void) => n() }));
+vi.mock('@server/middlewares/optionalAuth', () => ({
+  createOptionalAuth: () => (_r: unknown, _s: unknown, n: () => void) => n(),
+}));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -49,6 +58,9 @@ vi.mock('@bike4mind/database', () => ({
     },
   },
   shareTokenFilter: (token: string) => ({ __shareFilterFor: token }),
+  Organization: {
+    findById: () => ({ select: () => ({ lean: () => Promise.resolve(mocks.org()) }) }),
+  },
 }));
 vi.mock('@server/services/publish/parsePublishPath', () => ({
   segmentsFromViewerPathname: (p: string) => (p === '/bad' ? null : ['u', 'scope', 'slug']),
@@ -199,6 +211,31 @@ describe('POST /api/publish/gate/owner - who is admitted', () => {
     expect(mocks.findOne.mock.calls[0][0]).toEqual({ __shareFilterFor: 'tok123', deletedAt: null });
     expect(res._getStatusCode()).toBe(404);
     expect(mocks.setCookie).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/publish/gate/owner - org-tier pages', () => {
+  const orgPage = () => gated({ tier: 'organization', scopeId: 'b'.repeat(24) });
+
+  it('403s an owner who has left the org the page was published into', async () => {
+    orgPage();
+    mocks.org.mockResolvedValue({ userId: 'boss', users: [{ userId: 'mgr' }], adminUserIds: ['mgr'] });
+
+    const { res, promise } = run({ path: '/p/o/scope/slug' }, { id: 'owner1' });
+    await promise;
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(mocks.setCookie).not.toHaveBeenCalled();
+  });
+
+  it('mints for an owner who is still a member of that org', async () => {
+    orgPage();
+    mocks.org.mockResolvedValue({ userId: 'boss', users: [{ userId: 'owner1' }], adminUserIds: [] });
+
+    const { res, promise } = run({ path: '/p/o/scope/slug' }, { id: 'owner1' });
+    await promise;
+
+    expect(res._getStatusCode()).toBe(204);
   });
 });
 

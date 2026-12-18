@@ -3,8 +3,10 @@ import { api } from '@client/app/contexts/ApiContext';
 import { SKILL_SHARE_TOKEN_HEADER } from '@bike4mind/common';
 import type {
   ISkillBundle,
+  ISkillFile,
   ISkillHonestSummary,
   ISkillListing,
+  ISkillListingProposal,
   ISkillListingVersion,
   ISkillSnapshot,
   SkillListingReportReason,
@@ -30,6 +32,8 @@ export type MarketVersionView = {
   /** The listing's author approved it themselves; no second reviewer. */
   selfApproved?: boolean;
   reviewStatus?: SkillReviewStatus;
+  /** Set when someone other than the listing's author submitted this version. */
+  submittedByName?: string;
   createdAt: string;
 };
 
@@ -42,6 +46,10 @@ export type ListingDetail = {
     stars?: number;
     review?: string;
     skill: { id: string; name: string } | null;
+    /** The copy was edited since it was imported. */
+    locallyModified?: boolean;
+    /** The copy is already the live or the waiting version, so there is nothing to submit. */
+    matchesListing?: boolean;
   } | null;
   viewer: {
     isAuthor: boolean;
@@ -50,6 +58,15 @@ export type ListingDetail = {
     canRestore: boolean;
     canImport: boolean;
     canRate: boolean;
+    /** An administrator of the listing's audience, with an imported copy to submit from. */
+    canSubmitVersion?: boolean;
+    /** The live version came from a maintainer and the author's source skill has not caught up. */
+    liveBehindAuthor?: boolean;
+    /** The author's source skill was edited since it last synced with the listing. */
+    sourceModified?: boolean;
+    /** A member of the listing's audience, with an edited copy, who cannot submit versions directly. */
+    canPropose?: boolean;
+    myOpenProposal?: { id: string; status: 'open'; note?: string; createdAt: string } | null;
   };
   similar: MarketListing[];
 };
@@ -65,13 +82,18 @@ export type MarketFilters = {
   tags: string[];
 };
 
-export type MyListing = MarketListing & { versions: ISkillListingVersion[] };
+export type MyListing = MarketListing & {
+  versions: Array<ISkillListingVersion & { submittedByName?: string }>;
+  openProposals?: number;
+};
 
 export type MarketMe = {
   organizations: Array<{ id: string; name: string }>;
   spaces?: Array<{ id: string; name: string }>;
   isReviewer: boolean;
   isAdmin: boolean;
+  /** The caller maintains a hosted listing, so proposals can reach them even when they are not a reviewer. */
+  canDecideProposals?: boolean;
 };
 
 export type SubmitResult = { listing: MarketListing; version: ISkillListingVersion };
@@ -126,12 +148,85 @@ export const useListingDetail = (args: { id?: string; token?: string }) =>
     retry: false,
   });
 
+const myListingsQuery = (opts?: { enabled?: boolean }) => ({
+  queryKey: ['skill-market', 'mine'],
+  queryFn: async () => (await api.get<{ data: MyListing[]; maintaining: MyListing[] }>('/api/skills/market/mine')).data,
+  enabled: opts?.enabled,
+});
+
 export const useMyListings = (opts?: { enabled?: boolean }) =>
+  useQuery({ ...myListingsQuery(opts), select: body => body.data });
+
+/** Organization and Space listings the caller administers but did not write. */
+export const useMaintainedListings = (opts?: { enabled?: boolean }) =>
+  useQuery({ ...myListingsQuery(opts), select: body => body.maintaining ?? [] });
+
+export type MarketProposal = Omit<ISkillListingProposal, 'snapshot'> & {
+  proposerName: string;
+  snapshot: Pick<
+    ISkillSnapshot,
+    | 'name'
+    | 'description'
+    | 'body'
+    | 'files'
+    | 'claudeCodeModel'
+    | 'allowedTools'
+    | 'claudeCodeAllowedTools'
+    | 'argumentHint'
+    | 'disableModelInvocation'
+  >;
+};
+
+export type ProposalQueueItem = {
+  proposal: MarketProposal;
+  listing: { id: string; name: string; visibility: ISkillListing['visibility'] };
+  live: {
+    version: number;
+    body: string;
+    description?: string;
+    claudeCodeModel?: string;
+    argumentHint?: string;
+    disableModelInvocation?: boolean;
+    allowedTools: string[];
+    claudeCodeAllowedTools: string[];
+    files?: ISkillFile[];
+  } | null;
+  baseVersion: number | null;
+  /** The live version is not the one the proposal's copy was imported from. */
+  stale: boolean;
+};
+
+/** Open proposals on every listing the caller can decide, for the review page. */
+export const useProposalQueue = (opts?: { enabled?: boolean }) =>
   useQuery({
-    queryKey: ['skill-market', 'mine'],
-    queryFn: async () => (await api.get<{ data: MyListing[] }>('/api/skills/market/mine')).data.data,
+    queryKey: ['skill-market', 'proposal-queue'],
+    queryFn: async () => (await api.get<{ data: ProposalQueueItem[] }>('/api/skills/market/proposal-queue')).data.data,
     enabled: opts?.enabled,
   });
+
+/** Propose the caller's edited imported copy as an update to a Space or organization listing. */
+export const useProposeUpdate = () => {
+  const invalidate = useInvalidateMarket();
+  return useMutation({
+    mutationFn: async ({ listingId, ...body }: { listingId: string; skillId: string; note?: string }) =>
+      (await api.post<{ proposal: MarketProposal }>(`/api/skills/market/${listingId}/proposals`, body)).data.proposal,
+    onSuccess: invalidate,
+  });
+};
+
+export type ProposalAction =
+  | { action: 'accept'; contentHash: string; overwrite?: boolean }
+  | { action: 'decline'; contentHash: string; note: string }
+  | { action: 'withdraw' };
+
+export const useDecideProposal = () => {
+  const invalidate = useInvalidateMarket();
+  return useMutation({
+    mutationFn: async ({ proposalId, ...body }: { proposalId: string } & ProposalAction) =>
+      (await api.post<{ proposal: MarketProposal }>(`/api/skills/market/proposals/${proposalId}`, body)).data.proposal,
+    onSuccess: invalidate,
+  });
+};
 
 export type ReviewQueueFilter = 'pending' | 'audit' | 'reports' | 'legacy';
 
@@ -216,8 +311,32 @@ export const usePublishSkill = () => {
 export const useSubmitNewVersion = () => {
   const invalidate = useInvalidateMarket();
   return useMutation({
-    mutationFn: async ({ listingId, tags }: { listingId: string; tags?: string[] }) =>
-      (await api.post<SubmitResult>(`/api/skills/market/${listingId}/versions`, tags ? { tags } : {})).data,
+    mutationFn: async ({
+      listingId,
+      ...body
+    }: {
+      listingId: string;
+      tags?: string[];
+      /** A maintainer's imported copy to submit instead of the author's source skill. */
+      fromSkillId?: string;
+      /** Confirms replacing a live or waiting version that someone else submitted. */
+      overwrite?: boolean;
+    }) => (await api.post<SubmitResult>(`/api/skills/market/${listingId}/versions`, body)).data,
+    onSuccess: invalidate,
+  });
+};
+
+/** The author copies the live version into their source skill. */
+export const usePullLiveVersion = () => {
+  const invalidate = useInvalidateMarket();
+  return useMutation({
+    mutationFn: async ({ listingId, confirmed }: { listingId: string; confirmed?: boolean }) =>
+      (
+        await api.post<{ skill: { id: string; name: string }; version: number }>(
+          `/api/skills/market/${listingId}/pull-live`,
+          confirmed ? { confirmed: true } : {}
+        )
+      ).data,
     onSuccess: invalidate,
   });
 };
@@ -345,6 +464,15 @@ export const conflictInfo = (error: unknown): { code?: string; suggestedName?: s
   const res = (error as { response?: { status?: number; data?: { code?: string; suggestedName?: string } } })?.response;
   return res?.status === 409 ? (res.data ?? {}) : null;
 };
+
+/** The 409 codes of a version submit that `overwrite: true` clears after the user confirms. */
+export const isOverwriteConflict = (error: unknown): boolean => {
+  const code = conflictInfo(error)?.code;
+  return code === 'stale_base' || code === 'pending_by_other';
+};
+
+/** The 409 of a proposal decision whose content was replaced after the reviewer loaded it. */
+export const isProposalChanged = (error: unknown): boolean => conflictInfo(error)?.code === 'proposal_changed';
 
 /** An org's Claude Code skill bundles (pages/api/skills/market/bundles) and the listings they may hold. */
 export type SkillBundlesView = {

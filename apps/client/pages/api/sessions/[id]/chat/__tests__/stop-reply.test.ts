@@ -33,6 +33,9 @@ vi.mock('@bike4mind/server-utils/managers/sessionManager', () => ({ stopReply })
 
 const dispatchQuestCallback = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@bike4mind/server-utils/generationCallback/dispatchQuestCallback', () => ({ dispatchQuestCallback }));
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  settleFeatureOperationFromQuest: vi.fn(),
+}));
 
 vi.mock('@bike4mind/observability', () => ({
   Logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },

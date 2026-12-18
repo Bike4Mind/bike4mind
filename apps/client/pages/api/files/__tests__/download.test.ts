@@ -29,21 +29,10 @@ vi.mock('@server/middlewares/baseApi', () => ({
 
 // The REAL accessibleBy plus the REAL defineAbilitiesFor: stubbing accessibleBy is how this suite
 // used to pass while production zipped an empty archive (no builder granted `export` on FabFile).
-// The share arm is the real implementation - it takes the resource list as a parameter, so it
-// registers rules against the stub classes below and CASL still matches them.
-vi.mock('@bike4mind/database', async () => ({
-  applySharedShareableRules: (
-    await vi.importActual<typeof import('../../../../../../packages/database/src/utils/ability')>(
-      '../../../../../../packages/database/src/utils/ability'
-    )
-  ).applySharedShareableRules,
-  applyOrganizationShareableRules: (
-    await vi.importActual<typeof import('../../../../../../packages/database/src/utils/ability')>(
-      '../../../../../../packages/database/src/utils/ability'
-    )
-  ).applyOrganizationShareableRules,
+// The share arm (@bike4mind/database/ability, left unmocked) takes the resource list as a parameter,
+// so it registers rules against the stub classes below and CASL still matches them.
+const models = vi.hoisted(() => ({
   AdminSettings: class AdminSettings {},
-  adminSettingsRepository: {},
   CounterLog: class CounterLog {},
   Session: class Session {
     static find() {
@@ -62,8 +51,31 @@ vi.mock('@bike4mind/database', async () => ({
   },
   Memento: class Memento {},
   Project: class Project {},
+}));
+vi.mock('@bike4mind/database', () => ({
+  ...models,
+  adminSettingsRepository: {},
   QuestMasterPlan: class QuestMasterPlan {},
 }));
+// The ability imports these per model; the route reads FabFile through the root mock above.
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: models.Session }));
+vi.mock('@bike4mind/database/models/auth/UserActivityCounterModel', () => ({
+  UserActivityCounter: models.UserActivityCounter,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: models.User }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: models.FabFile }));
+vi.mock('@bike4mind/database/models/content/MementoModel', () => ({ Memento: models.Memento }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ Project: models.Project }));
+vi.mock('@bike4mind/database/models/content/PromptModel', () => ({ Prompt: models.Prompt }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ Organization: models.Organization }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  AdminSettings: models.AdminSettings,
+  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/CounterLogModel', () => ({ CounterLog: models.CounterLog }));
+vi.mock('@bike4mind/database/models/social/FeedbackModel', () => ({ FeedbackModel: models.FeedbackModel }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ Invite: models.Invite }));
+vi.mock('@bike4mind/database/models/social/ModalModel', () => ({ ModalModel: models.ModalModel }));
 
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({
   Subscription: class Subscription {},

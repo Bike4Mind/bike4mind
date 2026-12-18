@@ -15,8 +15,10 @@ import {
   PERSONA_LOGIN_PAGE_PATH,
   mintPersonaContract,
 } from '@bike4mind/common';
-import { AdminSettings, isTransientTransactionError, userRepository, withTransaction } from '@bike4mind/database';
-import { userService } from '@bike4mind/services';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { isTransientTransactionError, withTransaction } from '@bike4mind/db-core';
+import { createUser } from '@bike4mind/services/userService/create';
 import { isPersonaExpired } from '@bike4mind/services/userService/accountState';
 import { isProduction } from '@bike4mind/server-utils/utils/config';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
@@ -39,6 +41,9 @@ import {
 
 const isDuplicateKeyError = (error: unknown) =>
   typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 11000;
+
+// The stored value is a boolean, which IAdminSettings (a string settingValue) cannot type.
+const MINT_ENABLED_FILTER: Record<string, unknown> = { settingName: 'PersonaMintEnabled', settingValue: true };
 
 const route = nextRouteForContract(mintPersonaContract, {
   rateLimit: perUserRateLimit('POST /api/v1/personas'),
@@ -90,10 +95,7 @@ const route = nextRouteForContract(mintPersonaContract, {
   for (let cleanupAttempt = 0; cleanupAttempt < 3; cleanupAttempt++) {
     try {
       const outcome = await withTransaction(async () => {
-        const guard = await AdminSettings.updateOne(
-          { settingName: 'PersonaMintEnabled', settingValue: true },
-          { $inc: { __v: 1 } }
-        );
+        const guard = await AdminSettings.updateOne(MINT_ENABLED_FILTER, { $inc: { __v: 1 } });
         if (guard.matchedCount !== 1) return { kind: 'off' as const };
         const attemptNow = new Date();
         const existing = await findPersonaByName(name);
@@ -113,7 +115,7 @@ const route = nextRouteForContract(mintPersonaContract, {
         });
         if (!identity) return { kind: 'unconfigured' as const };
         const expiresAt = personaExpiresAt(attemptNow, settings.ttlDays);
-        const created = await userService.createUser(
+        const created = await createUser(
           {
             username: identity.username,
             email: identity.email,

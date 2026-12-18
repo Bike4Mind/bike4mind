@@ -1,6 +1,8 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Model, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import type { ArenaChoice, ArenaGoldRecord, ArenaRejectReason, IMongoDocument } from '@bike4mind/common';
+import { assertUniqueIndexes } from '../../utils/uniqueIndexes';
 
 export type ArenaVoteStatus = 'served' | 'voted';
 
@@ -103,8 +105,8 @@ export class ArenaVoteRepository extends BaseRepository<IArenaVoteDocument> {
     swapped: boolean;
     isGold: boolean;
   }): Promise<IArenaVoteDocument | null> {
-    // autoIndex builds lazily; the partial unique index must exist before the first insert.
-    await this.model.init();
+    // The duplicate key from the partial unique index is what returns null for an outstanding pair.
+    await assertUniqueIndexes(this.model, [{ userId: 1 }, { userId: 1, pairId: 1 }]);
     try {
       const created = await this.model.create({
         ...data,
@@ -157,7 +159,7 @@ export class ArenaVoteRepository extends BaseRepository<IArenaVoteDocument> {
       },
       // The first claimant's choice sticks, so a retry cannot diverge from what the ledger paid for.
       choice ? [{ $set: { claimedAt, choice: { $ifNull: ['$choice', choice] } } }] : { $set: { claimedAt } },
-      { new: true }
+      { returnDocument: 'after', updatePipeline: true }
     );
     return claimed?.toObject() ?? null;
   }
@@ -185,7 +187,7 @@ export class ArenaVoteRepository extends BaseRepository<IArenaVoteDocument> {
     const updated = await this.model.findOneAndUpdate(
       { userId, pairId, status: 'served', claimedAt },
       { $set: { status: 'voted', ...outcome } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return updated?.toObject() ?? null;
   }

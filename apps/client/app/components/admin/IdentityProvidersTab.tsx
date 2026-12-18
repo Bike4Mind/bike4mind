@@ -39,7 +39,7 @@ import {
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { RowActionsMenu } from './shared/RowActionsMenu';
-import { AdminPermissionAction, useFullAdminOnlyReason } from './shared/MissingPermission';
+import { AdminPermissionAction, useFullAdminOnlyReason, FULL_ADMIN_ONLY } from './shared/MissingPermission';
 
 interface IdentityProvider {
   id: string;
@@ -96,7 +96,7 @@ function ProviderRowMenu({
           View SP metadata
         </MenuItem>
       )}
-      <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+      <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={writeBlocked}>
         {disabled => (
           <MenuItem disabled={disabled} onClick={onEdit} data-testid={`identity-provider-edit-${idp.id}`}>
             Edit provider
@@ -104,9 +104,18 @@ function ProviderRowMenu({
         )}
       </AdminPermissionAction>
       <ListDivider />
-      <MenuItem color="danger" onClick={onDelete} data-testid={`identity-provider-delete-${idp.id}`}>
-        Delete provider
-      </MenuItem>
+      <AdminPermissionAction requirement="settings:manage">
+        {disabled => (
+          <MenuItem
+            color="danger"
+            disabled={disabled}
+            onClick={onDelete}
+            data-testid={`identity-provider-delete-${idp.id}`}
+          >
+            Delete provider
+          </MenuItem>
+        )}
+      </AdminPermissionAction>
     </RowActionsMenu>
   );
 }
@@ -323,7 +332,7 @@ const IdentityProvidersTab: React.FC = () => {
         actions={
           <>
             <ContextHelpButton helpId="admin/identity-providers" tooltipText="Identity providers help" />
-            <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+            <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={writeBlocked}>
               {disabled => (
                 <Button
                   size="sm"
@@ -355,7 +364,7 @@ const IdentityProvidersTab: React.FC = () => {
             title="No identity providers yet"
             description="Add a SAML or Okta provider to route an email domain to single sign-on."
             action={
-              <AdminPermissionAction requirement="settings:manage" blockedReason={writeBlocked}>
+              <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={writeBlocked}>
                 {disabled => (
                   <Button
                     size="sm"

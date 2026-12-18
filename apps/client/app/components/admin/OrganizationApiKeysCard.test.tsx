@@ -27,6 +27,13 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
+const adminUser = vi.hoisted(() => ({
+  current: { id: 'admin-1', isAdmin: true, adminPermissions: [] as string[], roleAdminPermissions: [] as string[] },
+}));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: adminUser.current }) }));
+const FULL_ADMIN = adminUser.current;
+const DELEGATE = { id: 'delegate-1', isAdmin: false, adminPermissions: ['orgs:manage'], roleAdminPermissions: [] };
+
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: ReactNode }) => (
   <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
@@ -35,12 +42,15 @@ const Wrapper = ({ children }: { children: ReactNode }) => (
 const renderCard = () => render(<OrganizationApiKeysCard orgId="org-1" />, { wrapper: Wrapper });
 
 describe('OrganizationApiKeysCard', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    adminUser.current = FULL_ADMIN;
+    vi.clearAllMocks();
+  });
 
   it('links to the service account profile Keys tab', () => {
     mocks.account.mockReturnValue({ data: 'svc-1', isPending: false, isError: false });
     renderCard();
-    expect(mocks.account).toHaveBeenCalledWith('org-1');
+    expect(mocks.account).toHaveBeenCalledWith('org-1', { enabled: true });
     expect(screen.getByTestId('org-api-keys-link')).toHaveAttribute('href', '/admin/users/svc-1?tab=keys');
   });
 
@@ -55,5 +65,13 @@ describe('OrganizationApiKeysCard', () => {
     mocks.account.mockReturnValue({ data: undefined, isPending: false, isError: true });
     renderCard();
     expect(screen.getByTestId('org-api-keys-card')).toHaveTextContent('API keys could not be loaded.');
+  });
+
+  it('does not load the service account for a delegate without support:read', () => {
+    adminUser.current = DELEGATE;
+    mocks.account.mockReturnValue({ data: undefined, isPending: true, isError: false });
+    renderCard();
+    expect(mocks.account).toHaveBeenCalledWith('org-1', { enabled: false });
+    expect(screen.getByTestId('org-api-keys-card')).toHaveTextContent('Missing permission');
   });
 });

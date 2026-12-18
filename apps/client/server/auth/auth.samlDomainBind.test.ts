@@ -10,13 +10,19 @@ vi.mock('@server/utils/auth/verifyCallback', () => ({
   verifyCallback: () => mockAuthenticate,
 }));
 
-// auth.ts wires every strategy at import time; none of those collaborators are exercised here.
+// auth.ts and passportProviders.ts wire every strategy at import time; none of those collaborators are exercised here.
 vi.mock('@bike4mind/database', () => ({
   User: { findOne: vi.fn(), updateOne: vi.fn(), create: vi.fn(), findById: (...a: unknown[]) => mockFindById(...a) },
   SamlRequestId: { findOne: vi.fn(), updateOne: vi.fn(), findOneAndDelete: vi.fn() },
   authSessionRepository: { revokeAllByUserId: vi.fn() },
 }));
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findOne: vi.fn(), updateOne: vi.fn(), create: vi.fn(), findById: (...a: unknown[]) => mockFindById(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
+  authSessionRepository: { revokeAllByUserId: vi.fn() },
+}));
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', () => ({
   secretRotationRepository: { findBySecretName: vi.fn() },
 }));
 // auth.ts pulls in the CASL ability, which drags the whole Mongoose model graph behind it.
@@ -25,7 +31,8 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
   Config: { GOOGLE_CLIENT_ID: '', GITHUB_CLIENT_ID: '', JWT_SECRET: 'test-secret' },
 }));
 
-import { setupSamlStrategy } from './auth';
+import './auth';
+import { setupSamlStrategy } from './passportProviders';
 import { samlRequestCache } from './samlRequestCache';
 
 const SAML_CONFIG = {

@@ -1,4 +1,10 @@
-import { isTurnBudgetStop, type ChatMessage, type ChatSession, type ChatSessionSummary } from './chat';
+import {
+  HOST_STOPPED_STOP,
+  isTurnBudgetStop,
+  type ChatMessage,
+  type ChatSession,
+  type ChatSessionSummary,
+} from './chat';
 import { mentionedRefs } from './githubRefs';
 import { latestTodos, todoProgress } from './todos';
 
@@ -44,7 +50,8 @@ export function classifyMessagesOutcome(messages: readonly ChatMessage[]): Child
   if (isTurnBudgetStop(last.stopReason)) return 'turn-budget';
   if (last.stopReason === 'context_limit') return 'context-limit';
   if (last.stopReason === 'max_tokens') return 'max-tokens';
-  if (last.stopReason === 'aborted') return 'aborted';
+  // A turn the host stopped under is reported as stopped, never as finished: it did not get to answer.
+  if (last.stopReason === 'aborted' || last.stopReason === HOST_STOPPED_STOP) return 'aborted';
   return 'finished';
 }
 
@@ -58,6 +65,18 @@ export function snippetOf(text: string, max: number = SNIPPET_MAX): string {
 }
 
 /**
+ * The model the last assistant reply ran on, which can differ from the session's selected model.
+ * A continued reply keeps its start model in `model`, so its last round's model wins.
+ */
+export function lastRanModelOf(messages: readonly ChatMessage[]): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role === 'assistant') return message.rounds?.at(-1)?.model || message.model || undefined;
+  }
+  return undefined;
+}
+
+/**
  * A session's sidebar and roster summary. The one place it is built, shared by main's SessionStore
  * and the renderer's own push after a send, so neither drops the derived fields.
  */
@@ -65,6 +84,7 @@ export function summarizeSession(session: ChatSession): ChatSessionSummary {
   const { messages, spawnSuggestions: _suggestions, ...summary } = session;
   const lastAssistant = [...messages].reverse().find(message => message.role === 'assistant');
   const lastSnippet = lastAssistant ? snippetOf(plainText(closingText(lastAssistant))) : '';
+  const lastModel = lastRanModelOf(messages);
   const totalUsdCost = sumUsage(messages, 'usdCost');
   const totalCredits = sumUsage(messages, 'creditsUsed');
   const githubRefs = mentionedRefs(messages);
@@ -73,6 +93,7 @@ export function summarizeSession(session: ChatSession): ChatSessionSummary {
   return {
     ...summary,
     messageCount: messages.length,
+    ...(lastModel ? { lastModel } : {}),
     ...(lastAssistant ? { lastOutcome: classifyMessagesOutcome(messages) } : {}),
     ...(lastSnippet ? { lastSnippet } : {}),
     ...(totalUsdCost !== undefined ? { totalUsdCost } : {}),

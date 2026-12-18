@@ -13,6 +13,10 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
   getSettingsMap: async () => ({ ReferralLinkSignupsPerMonth: controls.cap }),
 }));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: async () => ({ ReferralLinkSignupsPerMonth: controls.cap }),
+}));
 vi.mock('@bike4mind/server-utils/analytics/emitActiveEvent', () => ({
   HOST_PRODUCT_ID: 'bike4mind',
   emitProductEvent: controls.emit,

@@ -24,8 +24,14 @@ export const oauthClientUnpaidAccountLimitsSchema = z
 
 export type OAuthClientUnpaidAccountLimits = z.infer<typeof oauthClientUnpaidAccountLimitsSchema>;
 
-export const OAUTH_CLIENT_TYPES = ['first-party', 'relying-party'] as const;
+/**
+ * `mcp-connector` is an MCP host signing in to the hosted MCP endpoint: it gets resource-bound opaque tokens, never a
+ * session or an id_token. It is set by the connector registration paths (a Client ID Metadata Document today), never
+ * by the admin create form, which offers {@link OAUTH_ADMIN_CLIENT_TYPES}.
+ */
+export const OAUTH_CLIENT_TYPES = ['first-party', 'relying-party', 'mcp-connector'] as const;
 export type OAuthClientType = (typeof OAUTH_CLIENT_TYPES)[number];
+export const OAUTH_ADMIN_CLIENT_TYPES = ['first-party', 'relying-party'] as const satisfies readonly OAuthClientType[];
 
 export const OAUTH_FEDERATED_SUBJECT_SOURCES = ['identities', 'sub'] as const;
 
@@ -162,7 +168,7 @@ export const createOAuthClientSchema = z
     name: z.string().trim().min(1, 'Name is required').max(100, 'Name is too long'),
     redirectUris: redirectUrisSchema,
     postLogoutRedirectUris: postLogoutRedirectUrisSchema.optional(),
-    clientType: z.enum(OAUTH_CLIENT_TYPES).default('relying-party'),
+    clientType: z.enum(OAUTH_ADMIN_CLIENT_TYPES).default('relying-party'),
     federatedIdp: oauthFederatedIdpInputSchema.optional(),
     rateLimit: oauthClientRateLimitSchema.optional(),
     unpaidAccountLimits: oauthClientUnpaidAccountLimitsSchema.optional(),
@@ -226,9 +232,10 @@ export interface OAuthClientView {
   federatedIdp?: OAuthFederatedIdpConfig;
   rateLimit?: IUserApiKeyRateLimit;
   unpaidAccountLimits?: OAuthClientUnpaidAccountLimits;
-  /** Unset means allowed. False keeps the app's exchange keys paid-only under the paid API key switch. */
+  /** Unset means allowed. False keeps the app's exchange keys paid-only. */
   unpaidAccountsAllowed?: boolean;
   overwatchProductId?: string;
+  roles: OAuthClientRole[];
   // Null for legacy documents written before timestamps were enabled.
   createdAt: string | null;
   updatedAt: string | null;
@@ -254,4 +261,62 @@ export interface AdminUserOAuthApps {
 export interface OAuthClientWithSecret {
   client: OAuthClientView;
   clientSecret: string;
+}
+
+export const OAUTH_CLIENT_MAX_ROLES = 20;
+
+/** A role key as the app will read it from its claims: short, lower-case and stable. */
+export const oauthClientRoleKeySchema = z
+  .string()
+  .trim()
+  .min(1, 'Role key is required')
+  .max(32, 'Role key is too long')
+  .regex(/^[a-z][a-z0-9_-]*$/, 'Use lower-case letters, digits, - and _, starting with a letter');
+
+export const oauthClientRoleSchema = z
+  .object({
+    key: oauthClientRoleKeySchema,
+    label: z.string().trim().min(1, 'Label is required').max(64, 'Label is too long'),
+  })
+  .strict();
+
+export type OAuthClientRole = z.infer<typeof oauthClientRoleSchema>;
+
+/** Assign or remove one role for one user; `clientId` is the OAuth client_id, not the record id. */
+export const oauthClientRoleAssignmentInputSchema = z
+  .object({
+    clientId: z.string().trim().min(1, 'Client is required').max(200),
+    role: oauthClientRoleKeySchema,
+  })
+  .strict();
+
+export type OAuthClientRoleAssignmentInput = z.infer<typeof oauthClientRoleAssignmentInputSchema>;
+
+/** A user holding a role on a client, as the OAuth clients admin page lists it. */
+export interface OAuthClientRoleHolderView {
+  userId: string;
+  role: string;
+  email: string | null;
+  name: string | null;
+  assignedBy: string;
+  assignedAt: string;
+}
+
+/** How many holders of each role the admin page lists; `holderCounts` has the full number. */
+export const OAUTH_CLIENT_ROLE_HOLDERS_SHOWN = 50;
+
+/** A client's roles plus who holds each: the earliest OAUTH_CLIENT_ROLE_HOLDERS_SHOWN per role. */
+export interface OAuthClientRolesView {
+  roles: OAuthClientRole[];
+  holders: OAuthClientRoleHolderView[];
+  holderCounts: Record<string, number>;
+}
+
+/** One client's roles held by a user, as admin user detail lists them. */
+export interface UserOAuthClientRolesView {
+  clientId: string;
+  clientName: string;
+  isActive: boolean;
+  roles: OAuthClientRole[];
+  assigned: Array<{ role: string; label: string; assignedBy: string; assignedAt: string }>;
 }

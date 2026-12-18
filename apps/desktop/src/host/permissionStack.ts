@@ -40,13 +40,18 @@ export function createHostPermissionStack(options: HostPermissionStackOptions): 
   // App-wide like the approval mode. Claude Code's files are only ever read; the protected roots
   // are folders no allow rule may cover, since a call writing there would grant itself more.
   const home = environment.homeDirectory;
-  const claudeCode = new ClaudeCodeSettings({ home, logger, onChange: () => permissions.invalidate() });
+  const claudeCode = new ClaudeCodeSettings({
+    home,
+    logger,
+    onChange: () => permissions.invalidate(),
+    mainCheckoutOf,
+  });
   const permissions: PermissionService = new PermissionService({
     store: new PermissionRuleStore(permissionRulesPath(dataDirectory)),
     claudeCode,
     isTrusted: directory => projectTrust.isTrusted(directory),
     home,
-    protectedRoots: () => protection.permission.paths(),
+    protectedRoots: () => protection.permission.roots(),
     unresolvedProtected: () => protection.permission.unresolved(),
     mainCheckoutOf,
     logger,

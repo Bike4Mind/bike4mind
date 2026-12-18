@@ -39,22 +39,31 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => h.validate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => h.validate(...a),
+}));
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
   return {
     ...actual,
     connectDB: vi.fn().mockResolvedValue(undefined),
+    User: Object.assign(Object.create(RealUser), {
+      findById: (...a: unknown[]) => h.findUser(...a),
+      updateMany: vi.fn().mockResolvedValue(undefined),
+    }),
+    userRepository: { findById: (...a: unknown[]) => h.findUser(...a) },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
     User: Object.assign(Object.create(RealUser), {
       findById: (...a: unknown[]) => h.findUser(...a),
       updateMany: vi.fn().mockResolvedValue(undefined),
@@ -108,6 +117,7 @@ import {
 } from '@bike4mind/common';
 import { serializeListing } from '@bike4mind/server-utils/skillMarket/market';
 import { encodeCursor } from '@server/utils/cursorPagination';
+import { ExposureCeilingError } from '@server/skills/exposureCeiling';
 import listingsHandler from '../listings/index';
 import mineHandler from '../listings/mine';
 import byIdHandler from '../listings/[id]/index';
@@ -374,7 +384,8 @@ describe('/api/v1/skills/market wire shapes', () => {
     expect(h.publish).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'user-1' }),
       { skillId: 'skill-1', visibility: 'organization', organizationId: ORG_ID, tags: undefined },
-      expect.anything()
+      expect.anything(),
+      { exposureCeiling: undefined }
     );
   });
 
@@ -599,7 +610,40 @@ describe('/api/v1/skills/market wire shapes', () => {
       query: byId,
     });
     expect(res._getStatusCode()).toBe(201);
-    expect(h.submit).toHaveBeenCalledWith(expect.anything(), LISTING_ID, undefined, expect.anything());
+    expect(h.submit).toHaveBeenCalledWith(
+      expect.anything(),
+      LISTING_ID,
+      { tags: undefined, fromSkillId: undefined, overwrite: undefined },
+      expect.anything(),
+      { exposureCeiling: undefined }
+    );
+  });
+
+  it('new version passes from_skill_id and overwrite to the shared logic', async () => {
+    const res = await fire(versionsHandler, {
+      method: 'POST',
+      url: `/api/v1/skills/market/listings/${LISTING_ID}/versions`,
+      query: byId,
+      body: { from_skill_id: 'copy-1', overwrite: true },
+    });
+    expect(res._getStatusCode()).toBe(201);
+    expect(h.submit).toHaveBeenCalledWith(
+      expect.anything(),
+      LISTING_ID,
+      { tags: undefined, fromSkillId: 'copy-1', overwrite: true },
+      expect.anything(),
+      { exposureCeiling: undefined }
+    );
+  });
+
+  it("new version publishes the shared logic's 409 `code` as `errorCode`", async () => {
+    h.submit.mockRejectedValue(
+      new ConflictError('Dana published v2 since your last base.', { code: 'stale_base', liveVersion: 2 })
+    );
+    const res = await ROUTES.versions();
+    expect(res._getStatusCode()).toBe(409);
+    expect(res._getJSONData()).toMatchObject({ errorCode: 'stale_base' });
+    expect(res._getJSONData()).not.toHaveProperty('code');
   });
 
   it('import refreshing an earlier copy answers 200', async () => {
@@ -642,6 +686,40 @@ describe('/api/v1/skills/market wire shapes', () => {
 
   it('withdraw passes the listing id to the shared logic', async () => {
     expect((await ROUTES.withdraw())._getStatusCode()).toBe(204);
-    expect(h.withdraw).toHaveBeenCalledWith('user-1', LISTING_ID);
+    expect(h.withdraw).toHaveBeenCalledWith('user-1', LISTING_ID, { exposureCeiling: undefined });
+  });
+});
+
+describe('/api/v1/skills/market API key exposure ceiling', () => {
+  beforeEach(() => {
+    h.validate.mockResolvedValue({
+      isValid: true,
+      keyId: 'k1',
+      userId: 'user-1',
+      scopes: [ApiKeyScope.SKILLS_WRITE],
+      explicitScopeOnly: true,
+      exposureCeiling: 'private',
+      rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+    });
+  });
+
+  it.each(['publish', 'versions', 'rescan', 'withdraw'] as const)(
+    "%s hands the key's ceiling to the shared logic",
+    async route => {
+      await ROUTES[route]();
+      expect(DOMAIN_CALL[route].mock.calls[0].at(-1)).toEqual({ exposureCeiling: 'private' });
+    }
+  );
+
+  it('answers a refusal as a 403 naming the ceiling and the audience', async () => {
+    h.submit.mockRejectedValue(new ExposureCeilingError('private', 'Submitting a version of this listing', 'public'));
+    const res = await ROUTES.versions();
+    expect(res._getStatusCode()).toBe(403);
+    expect(res._getJSONData()).toMatchObject({
+      errorCode: 'exposure_ceiling_exceeded',
+      exposure_ceiling: 'private',
+      audience: 'public',
+      error: expect.stringMatching(/exposure ceiling \(private\)/),
+    });
   });
 });

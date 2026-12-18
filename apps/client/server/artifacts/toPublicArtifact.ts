@@ -27,9 +27,13 @@ export interface PublicArtifactVersionSource {
 /**
  * Allowlist projection onto schemas/artifactPublic.ts. Built field by field, never by spreading the
  * document, so permissions, owner ids, content pointers and metadata cannot leak. `content` is null
- * on list items.
+ * on list items. `publishedUrl` is the caller's own page for the artifact, or null (see loadPublishedUrls).
  */
-export function toPublicArtifact(artifact: PublicArtifactSource, content: string | null): ArtifactResource {
+export function toPublicArtifact(
+  artifact: PublicArtifactSource,
+  content: string | null,
+  publishedUrl: string | null
+): ArtifactResource {
   return {
     id: artifact.id,
     type: artifact.type,
@@ -42,6 +46,8 @@ export function toPublicArtifact(artifact: PublicArtifactSource, content: string
     session_id: artifact.sessionId ?? null,
     project_id: artifact.projectId ?? null,
     visibility: (artifact.visibility ?? 'private') as ArtifactResource['visibility'],
+    published: publishedUrl !== null,
+    published_url: publishedUrl,
     created_at: new Date(artifact.createdAt).toISOString(),
     updated_at: new Date(artifact.updatedAt).toISOString(),
     content,

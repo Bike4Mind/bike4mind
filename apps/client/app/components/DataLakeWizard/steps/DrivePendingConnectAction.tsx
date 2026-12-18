@@ -9,6 +9,7 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { saveDriveConnectHandoff, takeDrivePickerResume } from '@client/app/utils/driveConnectHandoff';
 import { DATA_LAKE } from '@client/app/components/datalake/dataLakeBranding';
 import DriveAccessDisclosure from './DriveAccessDisclosure';
+import { CHIP_DECORATOR_BUTTON_SX } from '@client/app/components/common/chipDecoratorButtonSx';
 
 /**
  * Pick a Google Drive folder while CREATING a data lake. There is no lake id to bind to yet, so the
@@ -69,7 +70,7 @@ export default function DrivePendingConnectAction() {
               color="neutral"
               aria-label="Remove the selected Google Drive folder"
               onClick={() => setPendingDriveFolder(null)}
-              sx={{ minHeight: 0, minWidth: 0, p: 0.25 }}
+              sx={{ ...CHIP_DECORATOR_BUTTON_SX, minHeight: 0, minWidth: 0, p: 0.25 }}
             >
               <CloseIcon sx={{ fontSize: 14 }} />
             </Button>

@@ -1,5 +1,5 @@
 import type { HostAccount, HostConnectionState, HostInfo, HostKind, HostOfflineReason } from '@shared/hostConnection';
-import { HostConnectError, type HostTransport } from '@shared/hostProtocol';
+import { HostConnectError, type HostRequestHandler, type HostTransport } from '@shared/hostProtocol';
 import { backoffDelay, DEFAULT_BACKOFF, type BackoffPolicy } from './backoff';
 import { initializeHost, measureHost, outcomeForError, type ClientIdentity, type ConnectOutcome } from './handshake';
 
@@ -36,6 +36,17 @@ export const DEFAULT_HOST_LINK_TUNING: HostLinkTuning = {
   connectTimeoutMs: 60_000,
 };
 
+/**
+ * How this link's connections serve the requests a host sends its clients (since 1.6). Every
+ * connection gets `handler` before its handshake; only a window's lists `capabilities()` in it,
+ * and null leaves the field out.
+ */
+export type HostLinkClientRequests = {
+  capabilities(): readonly string[] | null;
+  /** `windowId` is null for the link's own control connection. */
+  handler(windowId: number | null): HostRequestHandler;
+};
+
 export type HostLinkOptions = {
   hostId: string;
   kind: HostKind;
@@ -43,6 +54,7 @@ export type HostLinkOptions = {
   lastSeenAt?: number | null;
   connector: HostConnector;
   client: ClientIdentity;
+  clientRequests?: HostLinkClientRequests;
   /** Desktop's own account; a remote host must be signed in to the same one. */
   desktopAccount(): HostAccount;
   isOnline(): boolean;
@@ -187,9 +199,15 @@ export class HostLink {
    * Opens a further connection for a window and checks its protocol; rejects with HostConnectError,
    * or HostNeedsUserError when the connector finds the host needs an install or update first.
    */
-  async openClient(): Promise<HostTransport> {
-    const transport = await this.openTransport();
-    const handshake = await initializeHost(transport, this.options.client, this.options.tuning.requestTimeoutMs);
+  async openClient(windowId: number, { offerClientRequests = true } = {}): Promise<HostTransport> {
+    const transport = await this.openTransport(windowId);
+    const handshake = await initializeHost(
+      transport,
+      this.options.client,
+      this.options.tuning.requestTimeoutMs,
+      offerClientRequests ? (this.options.clientRequests?.capabilities() ?? null) : null,
+      this.desktopEnvironmentUrl()
+    );
     if (handshake.ok) return transport;
     transport.close();
     const detail =
@@ -207,7 +225,7 @@ export class HostLink {
     this.attempting = true;
     let transport: HostTransport;
     try {
-      transport = await this.openTransport();
+      transport = await this.openTransport(null);
     } catch (error) {
       if (stale()) return;
       this.attempting = false;
@@ -238,7 +256,7 @@ export class HostLink {
    * The connector's prepare, then its connect bounded by connectTimeoutMs; a connection that opens
    * after that is closed.
    */
-  private async openTransport(): Promise<HostTransport> {
+  private async openTransport(windowId: number | null): Promise<HostTransport> {
     await this.options.connector.prepare?.();
     const { connectTimeoutMs } = this.options.tuning;
     return new Promise((resolve, reject) => {
@@ -251,8 +269,13 @@ export class HostLink {
       this.options.connector.connect().then(
         transport => {
           clearTimeout(timer);
-          if (timedOut) transport.close();
-          else resolve(transport);
+          if (timedOut) {
+            transport.close();
+            return;
+          }
+          const serve = this.options.clientRequests?.handler(windowId);
+          if (serve) transport.onRequest(serve);
+          resolve(transport);
         },
         (error: unknown) => {
           clearTimeout(timer);
@@ -270,13 +293,25 @@ export class HostLink {
     transport: HostTransport
   ): Promise<{ ok: true; info: HostInfo; latencyMs: number } | { ok: false; outcome: ConnectOutcome }> {
     const { requestTimeoutMs } = this.options.tuning;
-    const handshake = await initializeHost(transport, this.options.client, requestTimeoutMs);
+    const handshake = await initializeHost(
+      transport,
+      this.options.client,
+      requestTimeoutMs,
+      null,
+      this.desktopEnvironmentUrl()
+    );
     if (!handshake.ok) return handshake;
     try {
       return { ok: true, ...(await measureHost(transport, requestTimeoutMs, this.options.now)) };
     } catch (error) {
       return { ok: false, outcome: outcomeForError(error) };
     }
+  }
+
+  /** The server a remote host must sign in to so its account can match Desktop's; null for the local host. */
+  private desktopEnvironmentUrl(): string | null {
+    if (this.options.kind !== 'remote') return null;
+    return this.options.desktopAccount()?.environmentUrl ?? null;
   }
 
   private adopt(transport: HostTransport): void {
@@ -337,15 +372,25 @@ export class HostLink {
   private lose(detail: string): void {
     this.options.log(`HOST ${this.options.hostId}: connection lost: ${detail}`);
     this.dropControl();
-    this.fail({ retry: true, failure: { kind: 'lost', detail, stderrTail: '' } });
+    // A drop says no more than Reconnecting does, and is often a sleep or wake the next try fixes.
+    this.fail({ retry: true, failure: { kind: 'lost', detail, stderrTail: '' } }, { record: false });
   }
 
-  private fail(outcome: ConnectOutcome): void {
+  /** `record`: whether the failure is kept on the retrying state, for the user to see why. */
+  private fail(outcome: ConnectOutcome, { record = true } = {}): void {
     if (!outcome.retry) {
       this.setState(outcome.state);
       return;
     }
     this.attempt += 1;
+    const { failure } = outcome;
+    // lose() has already logged its drop.
+    if (record) {
+      this.options.log(
+        `HOST ${this.options.hostId}: attempt ${this.attempt} failed: ${failure.kind}: ${failure.detail}`
+      );
+    }
+    const lastFailure = record ? { lastFailure: failure } : {};
     const { tuning } = this.options;
     const delay = backoffDelay(this.attempt, tuning.backoff, this.options.random);
     // Armed even with no network: a short drop the online poll never saw must not strand the host.
@@ -354,15 +399,16 @@ export class HostLink {
       this.retryTimer = undefined;
       void this.run();
     }, delay);
-    // The local host needs no network, so only a remote one reports its absence.
+    // The local host needs no network, so only a remote one reports its absence. No lastFailure:
+    // without a network ssh's own error (a name that does not resolve) is expected and misleads.
     if (this.options.kind === 'remote' && !this.options.isOnline()) {
       this.setState({ status: 'offline', reason: 'noNetwork', lastSeenAt: this.lastSeenAt });
       return;
     }
     this.setState(
       this.attempt > tuning.offlineAfterAttempts
-        ? { status: 'offline', reason: 'unreachable', lastSeenAt: this.lastSeenAt }
-        : { status: 'reconnecting', attempt: this.attempt, nextRetryAt: this.options.now() + delay }
+        ? { status: 'offline', reason: 'unreachable', lastSeenAt: this.lastSeenAt, ...lastFailure }
+        : { status: 'reconnecting', attempt: this.attempt, nextRetryAt: this.options.now() + delay, ...lastFailure }
     );
   }
 

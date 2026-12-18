@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   CALLABLE_FUNCTION_CALL_OPS,
   CALLABLE_FUNCTION_CALL_ROW_OUTCOMES,
@@ -94,7 +95,7 @@ class CallableFunctionCallRepository extends BaseRepository<ICallableFunctionCal
     const updated = await this.model.findOneAndUpdate(
       { _id: id, outcome: { $ne: 'cancelled' } },
       { $set: row },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (updated) return updated;
     const cancelled = await this.model.findOne({ _id: id, outcome: 'cancelled' });
@@ -116,7 +117,7 @@ class CallableFunctionCallRepository extends BaseRepository<ICallableFunctionCal
     const match = {
       functionId,
       ownerUserId,
-      op: 'call',
+      op: 'call' as const,
       reason: { $ne: 'not_caller' },
       startedAt: { $gte: since },
     };

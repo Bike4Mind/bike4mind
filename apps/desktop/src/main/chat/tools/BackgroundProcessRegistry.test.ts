@@ -152,6 +152,21 @@ describe('BackgroundProcessRegistry', () => {
     }
   }, 20_000);
 
+  it("reads output for a panel by its own cursor, leaving the model's cursor alone", async () => {
+    const info = await start('echo one; sleep 0.1; echo two; sleep 20');
+    await vi.waitFor(() => expect(registry.tail(info.id, 'session-a', 5_000)).toContain('two'), {
+      timeout: 8_000,
+      interval: 20,
+    });
+
+    const tail = registry.readForPanel(info.id, 'session-a', undefined, 5_000);
+    expect(tail?.text).toContain('one');
+    expect(registry.readForPanel(info.id, 'session-a', tail?.cursor, 5_000)).toMatchObject({ text: '', missed: 0 });
+    expect(registry.readForPanel(info.id, 'other-session', undefined, 5_000)).toBeNull();
+    // The model has read nothing yet, so it still gets everything.
+    expect(registry.readForModel(info.id, 'session-a', 5_000)?.text).toContain('one');
+  }, 20_000);
+
   it('hands the model only new output on a second read', async () => {
     const info = await start('echo one; sleep 0.1; echo two; sleep 20');
     await vi.waitFor(() => expect(registry.tail(info.id, 'session-a', 5_000)).toContain('two'), {
@@ -212,6 +227,20 @@ describe('BackgroundProcessRegistry', () => {
       await registry.settle(quiet.id, 3_000);
 
       expect(exits).toEqual([]);
+    }, 20_000);
+
+    it('does not count a long-running server as a job the agent waits on', async () => {
+      const server = await registry.start({
+        sessionId: 'session-a',
+        command: 'sleep 30 # server',
+        cwd: root,
+        roots: [root],
+        protectedPaths: [],
+        wakeOnExit: true,
+        longRunning: true,
+      });
+      expect(registry.wakingJobs('session-a')).toBeUndefined();
+      await registry.kill(server.id, 'session-a');
     }, 20_000);
 
     it('counts only running wake-on-exit jobs for the session, labelled by the newest', async () => {
@@ -307,6 +336,19 @@ describe('BackgroundProcessRegistry', () => {
     await registry.killSession('doomed');
 
     expect(await waitUntilGone(marker)).toBe(true);
+    expect(registry.list('doomed')).toHaveLength(0);
+  }, 30_000);
+
+  it('announces the emptied list when a conversation is deleted, and stays quiet when it had none', async () => {
+    const changed = vi.fn();
+    (events as { changed?: (sessionId: string) => void }).changed = changed;
+    await start('sleep 60', 'doomed');
+
+    await registry.killSession('nothing-here');
+    expect(changed).not.toHaveBeenCalled();
+
+    await registry.killSession('doomed');
+    expect(changed).toHaveBeenCalledExactlyOnceWith('doomed');
     expect(registry.list('doomed')).toHaveLength(0);
   }, 30_000);
 

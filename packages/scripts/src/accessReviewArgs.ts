@@ -13,7 +13,7 @@ Options:
   --all-keys          List every active API key, not only admin-owned and admin-scoped ones.
   -h, --help          Show this help.
 
-Runbook: docs/security/quarterly-access-review.md`;
+Runbook: quarterly access review runbook (internal docs)`;
 
 export interface AccessReviewArgs {
   help: boolean;

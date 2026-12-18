@@ -1,5 +1,6 @@
-import { Quest, cacheRepository } from '@bike4mind/database';
-import { cacheService } from '@bike4mind/services';
+import { Quest } from '@bike4mind/database/models/content/QuestModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { getCachedData } from '@bike4mind/services/cacheService/getCachedData';
 import { CacheKeys } from '@server/utils/cacheKeys';
 import { baseApi } from '@server/middlewares/baseApi';
 
@@ -46,7 +47,7 @@ async function fetchModelStats(): Promise<ModelStatsResponse> {
 
 const handler = baseApi().get(async (req, res) => {
   const cacheKey = CacheKeys.modelStats();
-  const stats = await cacheService.getCachedData(cacheKey, fetchModelStats, {
+  const stats = await getCachedData(cacheKey, fetchModelStats, {
     db: { caches: cacheRepository },
     expiry: 12 * 60 * 60 * 1000, // 12 hours
     logger: req.logger,

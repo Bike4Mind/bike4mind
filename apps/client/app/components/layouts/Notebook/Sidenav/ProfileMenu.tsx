@@ -14,6 +14,8 @@ import { useTranslation } from 'react-i18next';
 import { UiNavigationEvents } from '@bike4mind/common';
 import { canEnterAdminConsole } from '@client/app/components/admin/adminTabPermissions';
 import CreditIcon from '@client/app/components/svgs/icons/CreditIcon';
+import { MenuControlRow, MenuPill, menuPillButtonSx } from './MenuControlRow';
+import { TextSizeStepper } from '@client/app/components/TextSize/TextSizeStepper';
 import { useReferralModal } from '@client/app/components/referrals/ReferralModal';
 import { useBillingView } from '@client/app/components/subscription/BillingDeepLinkModals';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -27,11 +29,14 @@ import { useAppVersion } from '@client/app/hooks/useAppVersion';
 import { useDesktopPromoEnabled } from '@client/app/hooks/useDesktopPromoEnabled';
 import { usePreferenceArenaEnabled } from '@client/app/hooks/usePreferenceArenaEnabled';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
-import { useIsTablet } from '@client/app/hooks/useIsMobile';
+import { useHasRoomBeside } from '@client/app/hooks/useHasRoomBeside';
+import { useIsMobile, useIsTablet } from '@client/app/hooks/useIsMobile';
+import { VIEWPORT_ABOVE_COOKIE_BANNER } from '@client/app/utils/cookieBannerSpace';
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
 import { filterVisiblePremiumNavItems } from '@client/app/utils/premiumNav';
 import { premiumNavItems } from '@client/app/premium-generated/premiumNavItems.generated';
-import { openExternalLinkByKey } from '@client/app/utils/externalLinks';
+import { openExternalLinkByKey, openInNewTab } from '@client/app/utils/externalLinks';
+import { useStatusPageHref } from '@client/app/components/status/statusData';
 import { useCookieSettings } from '@client/app/components/CookieConsentBanner';
 import { greenAlpha } from '@client/app/utils/themes/colors';
 import { formatCreditAmount } from '@client/app/utils/formatCredits';
@@ -55,6 +60,7 @@ import MonetizationOnIcon from '@mui/icons-material/MonetizationOnOutlined';
 import Brightness4Icon from '@mui/icons-material/Brightness4Outlined';
 import DarkModeIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeIcon from '@mui/icons-material/LightModeOutlined';
+import FormatSizeIcon from '@mui/icons-material/FormatSizeOutlined';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import PersonAddIcon from '@mui/icons-material/PersonAddOutlined';
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettingsOutlined';
@@ -71,6 +77,7 @@ import ThumbsUpDownOutlinedIcon from '@mui/icons-material/ThumbsUpDownOutlined';
 import LocalFireDepartmentOutlinedIcon from '@mui/icons-material/LocalFireDepartmentOutlined';
 import LogoDevIcon from '@mui/icons-material/LogoDev';
 import ApiIcon from '@mui/icons-material/Api';
+import MonitorHeartOutlinedIcon from '@mui/icons-material/MonitorHeartOutlined';
 import LogoutIcon from '@mui/icons-material/LogoutOutlined';
 import RefreshIcon from '@mui/icons-material/RefreshOutlined';
 import { useNotebookLayout } from '..';
@@ -260,6 +267,15 @@ export const AccountCard = ({ name, typeLabel, credits, selected, onSelect, bare
   </Box>
 );
 
+const MORE_FLYOUT_GAP = 16;
+/** Fits every built-in label; a longer overlay label truncates rather than pushing the flyout off screen. */
+const MORE_FLYOUT_MAX_WIDTH = 260;
+
+const MORE_CHEVRON_ROTATION = {
+  inline: { open: 'rotate(90deg)', closed: 'rotate(-90deg)' },
+  side: { open: 'rotate(0deg)', closed: 'rotate(180deg)' },
+} as const;
+
 /**
  * Bottom-of-sidebar profile control: an always-visible card (avatar + name + account type) that
  * expands upward into the account switcher and account menu (Profile, Teams, Invite, Billing,
@@ -314,12 +330,16 @@ const ProfileMenu = () => {
   const appVersion = useAppVersion();
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const isPhone = useIsMobile();
+  const hasRoomForFlyout = useHasRoomBeside(rootRef, MORE_FLYOUT_GAP + MORE_FLYOUT_MAX_WIDTH);
+  const isMoreInline = isPhone || !hasRoomForFlyout;
   const triggerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const flyoutRef = useRef<HTMLDivElement>(null);
   const focusOnOpenRef = useRef<'first' | 'last'>('first');
   const [open, setOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const statusHref = useStatusPageHref();
   // Re-read on each open, not on select, so the card you just clicked does not jump while the menu is up.
   const orderedAccounts = useMemo(
     () => orderAccountsByRecentTeams(accounts, currentUser ? readTeamPreference(recentTeamsKey(currentUser.id)) : []),
@@ -459,248 +479,204 @@ const ProfileMenu = () => {
             left: 0,
             right: 0,
             zIndex: 10001,
+            // Scroll rather than push the top off a short screen or a large text size: the whole panel
+            // when More expands inline, else only the rows above More, whose flyout it would clip.
+            // 96px clears the 8px gap, the 56px account chip and the footer's bottom padding (24px in a PWA).
+            maxHeight: `calc(${VIEWPORT_ABOVE_COOKIE_BANNER} - 96px)`,
+            ...(isMoreInline ? { overflowY: 'auto' } : { display: 'flex', flexDirection: 'column' }),
           })}
         >
-          <Stack sx={{ gap: 1, p: 0.5 }}>
-            {orderedAccounts.map(account => (
-              <AccountCard
-                key={account.id}
-                name={stripPersonalSuffix(account.name)}
-                typeLabel={showAccountType ? (account.personal ? '(Personal)' : '(Team)') : null}
-                credits={account.credits}
-                selected={selectedAccount?.id === account.id}
-                onSelect={() => {
-                  setSelectedAccount(account);
-                  if (currentUser && !account.personal) rememberTeam(currentUser.id, account.id);
+          <Box data-testid="profile-menu-scroll" sx={isMoreInline ? undefined : { minHeight: 0, overflowY: 'auto' }}>
+            <Stack sx={{ gap: 1, p: 0.5 }}>
+              {orderedAccounts.map(account => (
+                <AccountCard
+                  key={account.id}
+                  name={stripPersonalSuffix(account.name)}
+                  typeLabel={showAccountType ? (account.personal ? '(Personal)' : '(Team)') : null}
+                  credits={account.credits}
+                  selected={selectedAccount?.id === account.id}
+                  onSelect={() => {
+                    setSelectedAccount(account);
+                    if (currentUser && !account.personal) rememberTeam(currentUser.id, account.id);
+                  }}
+                  bare={accounts.length === 1}
+                  showCredits={isCreditsEnabled}
+                />
+              ))}
+            </Stack>
+
+            <Divider sx={{ my: 1 }} />
+
+            {canOpenAdmin && (
+              <MenuRow
+                testId="profile-menu-admin"
+                icon={<AdminPanelSettingsIcon sx={{ fontSize: '18px' }} />}
+                label={t('admin.title', 'Admin')}
+                onClick={() => {
+                  navigateFromMenu('/admin', () => navigate({ to: '/admin' }));
                 }}
-                bare={accounts.length === 1}
-                showCredits={isCreditsEnabled}
               />
-            ))}
-          </Stack>
-
-          <Divider sx={{ my: 1 }} />
-
-          {canOpenAdmin && (
-            <MenuRow
-              testId="profile-menu-admin"
-              icon={<AdminPanelSettingsIcon sx={{ fontSize: '18px' }} />}
-              label={t('admin.title', 'Admin')}
-              onClick={() => {
-                navigateFromMenu('/admin', () => navigate({ to: '/admin' }));
-              }}
-            />
-          )}
-          <MenuRow
-            testId="profile-menu-profile"
-            icon={<ManageAccountsIcon sx={{ fontSize: '18px' }} />}
-            label={t('profile.title', 'Profile')}
-            endDecorator={
-              friendRequests?.length ? (
-                <Chip size="sm" color="danger" variant="solid">
-                  {friendRequests.length}
-                </Chip>
-              ) : undefined
-            }
-            onClick={() => {
-              navigateFromMenu('/profile', () => navigate({ to: '/profile' }));
-            }}
-          />
-          <MenuRow
-            testId="profile-menu-skills"
-            icon={<ExtensionIcon sx={{ fontSize: '18px' }} />}
-            label={t('skills.title', 'Skills')}
-            onClick={() => {
-              navigateFromMenu('/skills', () => navigate({ to: '/skills' }));
-            }}
-          />
-          <Tooltip
-            placement="right"
-            describeChild
-            title={t(
-              'connections.menuTooltip',
-              'Integrations like Google Drive and Slack, plus API keys for your own code'
             )}
-          >
             <MenuRow
-              testId="profile-menu-connections"
-              icon={<PowerOutlinedIcon sx={{ fontSize: '18px' }} />}
-              label={t('connections.title', 'Connections')}
+              testId="profile-menu-profile"
+              icon={<ManageAccountsIcon sx={{ fontSize: '18px' }} />}
+              label={t('profile.title', 'Profile')}
+              endDecorator={
+                friendRequests?.length ? (
+                  <Chip size="sm" color="danger" variant="solid">
+                    {friendRequests.length}
+                  </Chip>
+                ) : undefined
+              }
               onClick={() => {
-                navigateFromMenu('/integrations', () =>
-                  navigate({ to: '/integrations', search: { source: 'profile_menu' } })
-                );
+                navigateFromMenu('/profile', () => navigate({ to: '/profile' }));
               }}
             />
-          </Tooltip>
-          <MenuRow
-            testId="profile-menu-teams"
-            icon={<BusinessIcon sx={{ fontSize: '18px' }} />}
-            label={t('organization.organizations')}
-            onClick={() => {
-              navigateFromMenu('/organizations', () => navigate({ to: '/organizations' }));
-            }}
-          />
-          <MenuRow
-            testId="profile-menu-invite"
-            icon={<PersonAddIcon sx={{ fontSize: '18px' }} />}
-            label={t('inviteLong', 'Invite a friend')}
-            onClick={() => {
-              closeToTrigger();
-              toggleReferralModal();
-            }}
-          />
-          {isPreferenceArenaEnabled && (
             <MenuRow
-              testId="profile-menu-arena"
-              icon={<ThumbsUpDownOutlinedIcon sx={{ fontSize: '18px' }} />}
-              label={t('preferenceArena.menuLabel', 'Rate answers, earn credits')}
+              testId="profile-menu-skills"
+              icon={<ExtensionIcon sx={{ fontSize: '18px' }} />}
+              label={t('skills.title', 'Skills')}
               onClick={() => {
-                navigateFromMenu('/arena', () => navigate({ to: '/arena' }));
+                navigateFromMenu('/skills', () => navigate({ to: '/skills' }));
               }}
             />
-          )}
-          {isDesktopPromoEnabled && (
-            <MenuRow
-              testId="profile-menu-desktop-app"
-              icon={<DesktopMacOutlinedIcon sx={{ fontSize: '18px' }} />}
-              label={t('desktopApp.getTheApp', 'Get the desktop app')}
-              onClick={() => {
-                navigateFromMenu('/desktop', () => navigate({ to: '/desktop' }));
-              }}
-            />
-          )}
-          {isCreditsEnabled && (
-            <MenuRow
-              testId="profile-menu-billing"
-              icon={<MonetizationOnIcon sx={{ fontSize: '18px' }} />}
-              label={t('billing.title', 'Billing')}
-              onClick={() => {
-                // Billing also covers plans, so this event now counts every Billing open, not just credit purchases.
-                logEvent.mutate({ type: UiNavigationEvents.MORE_CREDITS_CLICKED });
-                closeToTrigger();
-                // A general open: Billing starts at the top on the balance and plan, not on a section.
-                openBillingView('credits', { focusSection: false });
-              }}
-            />
-          )}
-          <MenuRow
-            testId="profile-menu-send-feedback"
-            icon={<FeedbackOutlinedIcon sx={{ fontSize: '18px' }} />}
-            label={t('feedback.send', 'Send Feedback')}
-            onClick={() => {
-              closeToTrigger();
-              // Set, not toggle: the row must open the form even when it is already showing.
-              updatePreferences({ showHelp: true });
-            }}
-          />
-          {tutorialsEnabled && (
-            <MenuRow
-              testId="profile-menu-tutorials"
-              icon={<SchoolOutlinedIcon sx={{ fontSize: '18px' }} />}
-              label={t('tutorials.menuLabel', 'Tutorials')}
-              onClick={() => {
-                closeNavigation();
-                openTutorials(true);
-              }}
-            />
-          )}
-          {modeToggleEnabled && (
-            <Box
-              role="group"
-              aria-label={t('theme.title', 'Theme')}
-              sx={theme2 => ({
-                display: 'flex',
-                alignItems: 'center',
-                gap: '12px',
-                px: '10px',
-                height: '40px',
-                color: theme2.palette.sidenav?.navItemText,
-              })}
+            <Tooltip
+              placement="right"
+              describeChild
+              title={t(
+                'connections.menuTooltip',
+                'Integrations like Google Drive and Slack, plus API keys for your own code'
+              )}
             >
-              <Box
-                sx={theme2 => ({
-                  width: 22,
-                  height: 22,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  '--Icon-color': theme2.palette.text.tertiary,
-                })}
+              <MenuRow
+                testId="profile-menu-connections"
+                icon={<PowerOutlinedIcon sx={{ fontSize: '18px' }} />}
+                label={t('connections.title', 'Connections')}
+                onClick={() => {
+                  navigateFromMenu('/integrations', () =>
+                    navigate({ to: '/integrations', search: { source: 'profile_menu' } })
+                  );
+                }}
+              />
+            </Tooltip>
+            <MenuRow
+              testId="profile-menu-teams"
+              icon={<BusinessIcon sx={{ fontSize: '18px' }} />}
+              label={t('organization.organizations')}
+              onClick={() => {
+                navigateFromMenu('/organizations', () => navigate({ to: '/organizations' }));
+              }}
+            />
+            <MenuRow
+              testId="profile-menu-invite"
+              icon={<PersonAddIcon sx={{ fontSize: '18px' }} />}
+              label={t('inviteLong', 'Invite a friend')}
+              onClick={() => {
+                closeToTrigger();
+                toggleReferralModal();
+              }}
+            />
+            {isPreferenceArenaEnabled && (
+              <MenuRow
+                testId="profile-menu-arena"
+                icon={<ThumbsUpDownOutlinedIcon sx={{ fontSize: '18px' }} />}
+                label={t('preferenceArena.menuLabel', 'Rate answers, earn credits')}
+                onClick={() => {
+                  navigateFromMenu('/arena', () => navigate({ to: '/arena' }));
+                }}
+              />
+            )}
+            {isDesktopPromoEnabled && (
+              <MenuRow
+                testId="profile-menu-desktop-app"
+                icon={<DesktopMacOutlinedIcon sx={{ fontSize: '18px' }} />}
+                label={t('desktopApp.getTheApp', 'Get the desktop app')}
+                onClick={() => {
+                  navigateFromMenu('/desktop', () => navigate({ to: '/desktop' }));
+                }}
+              />
+            )}
+            {isCreditsEnabled && (
+              <MenuRow
+                testId="profile-menu-billing"
+                icon={<MonetizationOnIcon sx={{ fontSize: '18px' }} />}
+                label={t('billing.title', 'Billing')}
+                onClick={() => {
+                  // Billing also covers plans, so this event now counts every Billing open, not just credit purchases.
+                  logEvent.mutate({ type: UiNavigationEvents.MORE_CREDITS_CLICKED });
+                  closeToTrigger();
+                  // A general open: Billing starts at the top on the balance and plan, not on a section.
+                  openBillingView('credits', { focusSection: false });
+                }}
+              />
+            )}
+            <MenuRow
+              testId="profile-menu-send-feedback"
+              icon={<FeedbackOutlinedIcon sx={{ fontSize: '18px' }} />}
+              label={t('feedback.send', 'Send Feedback')}
+              onClick={() => {
+                closeToTrigger();
+                // Set, not toggle: the row must open the form even when it is already showing.
+                updatePreferences({ showHelp: true });
+              }}
+            />
+            {tutorialsEnabled && (
+              <MenuRow
+                testId="profile-menu-tutorials"
+                icon={<SchoolOutlinedIcon sx={{ fontSize: '18px' }} />}
+                label={t('tutorials.menuLabel', 'Tutorials')}
+                onClick={() => {
+                  closeNavigation();
+                  openTutorials(true);
+                }}
+              />
+            )}
+            {modeToggleEnabled && (
+              <MenuControlRow
+                icon={<Brightness4Icon sx={{ fontSize: '18px' }} />}
+                label={t('theme.title', 'Theme')}
+                testId="profile-menu-theme"
               >
-                <Brightness4Icon sx={{ fontSize: '18px' }} />
-              </Box>
-              <Typography level="body-sm" sx={{ flex: 1, color: 'inherit', fontSize: '14px', fontWeight: 400 }}>
-                {t('theme.title', 'Theme')}
-              </Typography>
-              <Box
-                sx={theme2 => ({
-                  display: 'flex',
-                  gap: '2px',
-                  p: '2px',
-                  border: `1px solid ${theme2.palette.neutral.outlinedBorder}`,
-                  borderRadius: '999px',
-                })}
-              >
-                <IconButton
-                  size="sm"
-                  variant="plain"
-                  color="neutral"
-                  role="menuitemradio"
-                  aria-checked={mode === 'dark'}
-                  tabIndex={-1}
-                  onClick={() => setMode('dark')}
-                  // Selected circle matches a selected notebook/project; non-selected uses the same
-                  // hover background as a notebook row.
-                  sx={theme2 => ({
-                    borderRadius: '999px',
-                    minHeight: 26,
-                    minWidth: 26,
-                    ...(mode === 'dark'
-                      ? {
-                          backgroundColor: theme2.palette.notebooklist.focusedBackground,
-                          '&:hover': { backgroundColor: theme2.palette.notebooklist.focusedBackground },
-                        }
-                      : {
-                          '&:hover': { backgroundColor: theme2.palette.notebooklist.hoverBg },
-                        }),
-                  })}
-                  aria-label="Dark mode"
-                >
-                  <DarkModeIcon sx={{ fontSize: '15px' }} />
-                </IconButton>
-                <IconButton
-                  size="sm"
-                  variant="plain"
-                  color="neutral"
-                  role="menuitemradio"
-                  aria-checked={mode === 'light'}
-                  tabIndex={-1}
-                  onClick={() => setMode('light')}
-                  // Selected circle matches a selected notebook/project; non-selected uses the same
-                  // hover background as a notebook row.
-                  sx={theme2 => ({
-                    borderRadius: '999px',
-                    minHeight: 26,
-                    minWidth: 26,
-                    ...(mode === 'light'
-                      ? {
-                          backgroundColor: theme2.palette.notebooklist.focusedBackground,
-                          '&:hover': { backgroundColor: theme2.palette.notebooklist.focusedBackground },
-                        }
-                      : {
-                          '&:hover': { backgroundColor: theme2.palette.notebooklist.hoverBg },
-                        }),
-                  })}
-                  aria-label="Light mode"
-                >
-                  <LightModeIcon sx={{ fontSize: '15px' }} />
-                </IconButton>
-              </Box>
-            </Box>
-          )}
+                <MenuPill>
+                  <IconButton
+                    size="sm"
+                    variant="plain"
+                    color="neutral"
+                    role="menuitemradio"
+                    aria-checked={mode === 'dark'}
+                    tabIndex={-1}
+                    onClick={() => setMode('dark')}
+                    sx={menuPillButtonSx(mode === 'dark')}
+                    aria-label="Dark mode"
+                  >
+                    <DarkModeIcon sx={{ fontSize: '15px' }} />
+                  </IconButton>
+                  <IconButton
+                    size="sm"
+                    variant="plain"
+                    color="neutral"
+                    role="menuitemradio"
+                    aria-checked={mode === 'light'}
+                    tabIndex={-1}
+                    onClick={() => setMode('light')}
+                    sx={menuPillButtonSx(mode === 'light')}
+                    aria-label="Light mode"
+                  >
+                    <LightModeIcon sx={{ fontSize: '15px' }} />
+                  </IconButton>
+                </MenuPill>
+              </MenuControlRow>
+            )}
+            <MenuControlRow
+              icon={<FormatSizeIcon sx={{ fontSize: '18px' }} />}
+              label={t('textSize.title', 'Text size')}
+              testId="profile-menu-text-size"
+            >
+              <TextSizeStepper testId="profile-menu-text-size" inMenu />
+            </MenuControlRow>
+          </Box>
 
-          <Box sx={{ position: 'relative' }}>
+          <Box sx={{ position: 'relative', flexShrink: 0 }}>
             <MenuRow
               testId="profile-menu-more"
               icon={<FormatListBulletedIcon sx={{ fontSize: '18px' }} />}
@@ -711,8 +687,8 @@ const ProfileMenu = () => {
                     fontSize: '18px',
                     color: 'text.tertiary',
                     transition: 'transform 0.2s ease',
-                    // Points right when closed; rotates to the open (left) state on expand.
-                    transform: moreOpen ? 'rotate(0deg)' : 'rotate(180deg)',
+                    // Beside: points right, turning left on expand. Inline: down/up.
+                    transform: MORE_CHEVRON_ROTATION[isMoreInline ? 'inline' : 'side'][moreOpen ? 'open' : 'closed'],
                   }}
                 />
               }
@@ -727,20 +703,25 @@ const ProfileMenu = () => {
                 aria-label={t('common.more', 'More')}
                 onKeyDown={handleFlyoutKeyDown}
                 sx={theme2 => ({
-                  // 12px, one step softer than the main panel's 8px: the flyout floats clear of
-                  // the panel rather than reading as part of it.
+                  // 12px, one step softer than the main panel's 8px, so the flyout reads as its own
+                  // surface whether it floats beside the panel or sits inline inside it.
                   ...menuSurfaceSx(theme2, '12px'),
-                  position: 'absolute',
-                  left: 'calc(100% + 16px)',
-                  bottom: 0,
-                  minWidth: 220,
-                  zIndex: 10002,
+                  ...(isMoreInline
+                    ? { position: 'static', mt: 0.5 }
+                    : {
+                        position: 'absolute',
+                        left: `calc(100% + ${MORE_FLYOUT_GAP}px)`,
+                        bottom: 0,
+                        minWidth: 220,
+                        maxWidth: MORE_FLYOUT_MAX_WIDTH,
+                        zIndex: 10002,
+                      }),
                 })}
               >
                 <MenuRow
                   testId="profile-more-about"
                   icon={<InfoOutlinedIcon sx={{ fontSize: '18px' }} />}
-                  label={t('intro.title', 'About Us')}
+                  label={t('about.title', 'About Us')}
                   onClick={() => {
                     closeToTrigger();
                     openExternalLinkByKey('about');
@@ -827,6 +808,17 @@ const ProfileMenu = () => {
                     openExternalLinkByKey('changelog');
                   }}
                 />
+                {statusHref && (
+                  <MenuRow
+                    testId="profile-more-status"
+                    icon={<MonitorHeartOutlinedIcon sx={{ fontSize: '18px' }} />}
+                    label={t('system_status', 'System status')}
+                    onClick={() => {
+                      closeToTrigger();
+                      openInNewTab(statusHref);
+                    }}
+                  />
+                )}
               </Box>
             )}
           </Box>

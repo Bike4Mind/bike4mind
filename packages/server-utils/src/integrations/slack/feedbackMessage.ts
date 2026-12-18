@@ -1,4 +1,4 @@
-import { escapeSlackText } from '@bike4mind/services';
+import { escapeSlackText } from '@bike4mind/common';
 import { FEEDBACK_LINK_LABELS, type FeedbackDeepLinks } from '../../utils/feedbackDeepLinks';
 
 /**

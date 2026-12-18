@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   createGrantPackageSchema,
+  grantPackageInviterCapConflict,
   grantPackageCapsConflict,
   grantPackageExposure,
   grantPackageRefusalMessage,
+  grantPackageUserTags,
   isGrantPackageExpired,
   requiresGrantReason,
   signupDomainGrantRefusalNotice,
@@ -132,5 +134,78 @@ describe('package expiry in the admin schemas', () => {
     );
     expect(updateGrantPackageSchema.parse({ expiresAt: null }).expiresAt).toBeNull();
     expect(updateGrantPackageSchema.safeParse({ expiresAt: '' }).success).toBe(false);
+  });
+});
+
+describe('grant package landingPath', () => {
+  it('accepts a same-origin path, null, and its absence', () => {
+    expect(createGrantPackageSchema.safeParse({ ...base, landingPath: '/some/route?x=1' }).success).toBe(true);
+    expect(createGrantPackageSchema.safeParse({ ...base, landingPath: null }).success).toBe(true);
+    expect(createGrantPackageSchema.safeParse(base).success).toBe(true);
+  });
+
+  it.each(['//evil.example', 'https://evil.example', '/login', 'relative/path', '/a\\b'])('rejects %j', landingPath => {
+    expect(createGrantPackageSchema.safeParse({ ...base, landingPath }).success).toBe(false);
+    expect(updateGrantPackageSchema.safeParse({ landingPath }).success).toBe(false);
+  });
+
+  it('lets an update clear the landing with null', () => {
+    expect(updateGrantPackageSchema.safeParse({ landingPath: null }).success).toBe(true);
+  });
+});
+
+describe('inviterDefaultPendingCap', () => {
+  it('accepts a positive integer or null and refuses zero or a fraction', () => {
+    expect(createGrantPackageSchema.safeParse({ ...base, dailyCap: 5, inviterDefaultPendingCap: 3 }).success).toBe(
+      true
+    );
+    expect(createGrantPackageSchema.safeParse({ ...base, inviterDefaultPendingCap: null }).success).toBe(true);
+    expect(createGrantPackageSchema.safeParse({ ...base, inviterDefaultPendingCap: 0 }).success).toBe(false);
+    expect(createGrantPackageSchema.safeParse({ ...base, inviterDefaultPendingCap: 1.5 }).success).toBe(false);
+  });
+
+  it('flags an assignable package that has no daily cap', () => {
+    expect(grantPackageInviterCapConflict({ inviterDefaultPendingCap: 3, dailyCap: null })).toBeTruthy();
+    expect(grantPackageInviterCapConflict({ inviterDefaultPendingCap: 3, dailyCap: 5 })).toBeFalsy();
+    expect(grantPackageInviterCapConflict({ inviterDefaultPendingCap: null, dailyCap: null })).toBeFalsy();
+  });
+});
+
+describe('grant package entitlements', () => {
+  it('accepts entitlement keys, lowercasing and deduping them', () => {
+    const parsed = createGrantPackageSchema.parse({ ...base, entitlements: ['Partner:Pro', 'partner:pro', 'beta:x'] });
+    expect(parsed.entitlements).toEqual(['partner:pro', 'beta:x']);
+  });
+
+  it('leaves entitlements absent when omitted, so a partial edit never clears them', () => {
+    expect(createGrantPackageSchema.parse(base).entitlements).toBeUndefined();
+    expect(updateGrantPackageSchema.parse({ name: 'Renamed' })).not.toHaveProperty('entitlements');
+  });
+
+  it('rejects an empty key, a non-array and more than 20 keys', () => {
+    expect(() => createGrantPackageSchema.parse({ ...base, entitlements: [' '] })).toThrow();
+    expect(() => createGrantPackageSchema.parse({ ...base, entitlements: 'partner:pro' })).toThrow();
+    const many = Array.from({ length: 21 }, (_, i) => `key:${i}`);
+    expect(() => createGrantPackageSchema.parse({ ...base, entitlements: many })).toThrow(/Too many entitlements/);
+  });
+});
+
+describe('grantPackageUserTags', () => {
+  it('returns the tags, then the entitlement keys', () => {
+    expect(grantPackageUserTags({ tags: ['beta-cohort'], entitlements: ['partner:pro'] })).toEqual([
+      'beta-cohort',
+      'partner:pro',
+    ]);
+  });
+
+  it('handles a package with neither field', () => {
+    expect(grantPackageUserTags({})).toEqual([]);
+    expect(grantPackageUserTags({ tags: null, entitlements: null })).toEqual([]);
+  });
+
+  it('keeps tag spellings exact but skips a key already held as a tag in any case', () => {
+    expect(
+      grantPackageUserTags({ tags: ['Partner:Pro', 'DEV', 'Dev', 'DEV'], entitlements: ['partner:pro', 'x:y', 'X:Y'] })
+    ).toEqual(['Partner:Pro', 'DEV', 'Dev', 'x:y']);
   });
 });

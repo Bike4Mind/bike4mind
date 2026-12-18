@@ -31,7 +31,7 @@ vi.mock('@server/middlewares/baseApi', () => {
 const repoFindById = vi.hoisted(() => vi.fn());
 const orgFindById = vi.hoisted(() => vi.fn());
 const orgUpdateOne = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findById: repoFindById },
   Organization: { findById: orgFindById, updateOne: orgUpdateOne },
 }));

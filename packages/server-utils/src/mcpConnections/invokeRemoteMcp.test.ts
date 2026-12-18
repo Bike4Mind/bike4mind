@@ -85,8 +85,8 @@ const tryIncrement = vi.hoisted(() =>
   }))
 );
 
-vi.mock('@bike4mind/database', () => ({
-  mcpConnectionRepository: repo,
+vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({ mcpConnectionRepository: repo }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: { tryIncrementWithinLimitFixedWindow: tryIncrement },
 }));
 vi.mock('sst', () => ({ Resource: state.resource }));
@@ -266,6 +266,22 @@ describe('invokeRemoteMcp - round trips against the fixture', () => {
     expect((entry!.context.metadata as Record<string, unknown>).argsSha256).toMatch(/^[0-9a-f]{64}$/);
     expect((entry!.extra as Record<string, number>).resultBytes).toBeGreaterThan(0);
     expect(JSON.stringify(state.audits)).not.toContain('TOPSECRET');
+  });
+
+  it('hands the caller the decrypted URL it sends', async () => {
+    const id = seed('/mcp?key=url-key-0123456789');
+    const urls: string[] = [];
+    const seen: string[] = [];
+    const recording: typeof runner = async payload => {
+      seen.push(payload.url);
+      return runner(payload);
+    };
+    await invokeRemoteMcp(
+      { action: 'listTools', connectionId: id, userId: 'user-1' },
+      { runner: recording, context: context(), onRequestUrl: url => urls.push(url) }
+    );
+    expect(urls).toEqual([`http://fixture.test:${fixture.port}/mcp?key=url-key-0123456789`]);
+    expect(urls).toEqual(seen);
   });
 
   it('lists tools and reuses the stored transport on a call', async () => {
@@ -488,11 +504,13 @@ describe('invokeRemoteMcp - round trips against the fixture', () => {
         if (seen.length === 1) throw new RemoteMcpAuthRequiredError({});
         return listed;
       });
+      const sent: string[][] = [];
       await invokeRemoteMcp(
         { action: 'listTools', connectionId: id, userId: 'user-1' },
-        { runner: flaky, context: context() }
+        { runner: flaky, context: context(), onAuthHeaders: values => sent.push(values) }
       );
       expect(seen).toEqual(['Bearer stale', 'Bearer fresh']);
+      expect(sent).toEqual([['Bearer stale'], ['Bearer fresh']]);
       expect(tokenManager.getOAuthAccessToken).toHaveBeenNthCalledWith(
         1,
         expect.anything(),
@@ -965,6 +983,12 @@ describe('invokeRemoteMcp - checks before any network', () => {
         { runner, context: strict }
       )
     ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { reason: 'write_tools_not_allowed' } });
+    expect(fixture.requests).toHaveLength(0);
+
+    const required = { action: 'callTool' as const, connectionId: writeTool, userId: 'user-1', toolName: 'echo' };
+    await expect(
+      invokeRemoteMcp({ ...required, approved: true, requireReadOnly: true }, { runner, context: context() })
+    ).rejects.toMatchObject({ statusCode: 409, additionalInfo: { code: 'tool_not_read_only' } });
     expect(fixture.requests).toHaveLength(0);
 
     const readOnly = seed('/mcp');

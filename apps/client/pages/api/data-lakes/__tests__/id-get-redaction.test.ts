@@ -39,6 +39,7 @@ vi.mock('@bike4mind/database', () => ({
     findAll: vi.fn().mockResolvedValue([]),
   },
   dataLakeBatchRepository: {},
+  dataLakeProposalRepository: { countPendingByLakes: vi.fn().mockResolvedValue({}) },
   fabFileRepository: { computeDataLakeStats: h.computeDataLakeStats },
   dataLakeAccessGrantRepository: {
     listByLake: vi.fn().mockResolvedValue([]),
@@ -53,6 +54,32 @@ vi.mock('@bike4mind/database', () => ({
   // Stubbed FALSE (not defaulted - the setting ships on) to keep these redaction tests on the
   // legacy report-only path, which is what they were written against.
   adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(false) },
+}));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
+vi.mock('@server/dataLakes/resolveLakeAccessReasonCaller', () => ({
+  resolveLakeAccessReasonCaller: vi.fn().mockResolvedValue({
+    caller: {
+      organizationIds: [],
+      userTags: [],
+      entitlementKeys: [],
+      grantedLakeIds: [],
+      orgGrantedLakes: {},
+      followedLakeIds: new Set(),
+    },
+    followedLakeIds: undefined,
+  }),
 }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 vi.mock('@bike4mind/services', async () => {

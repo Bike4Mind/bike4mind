@@ -57,6 +57,19 @@ vi.mock('@bike4mind/database', () => ({
   lakeMembershipChangeEventRepository: {},
   adminSettingsRepository: {},
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
 vi.mock('@server/dataLakes/assertLakeResearchManage', () => ({
   assertLakeResearchManage: h.assertLakeResearchManage,
 }));
@@ -403,7 +416,7 @@ describe('/api/data-lakes/[id]/research/configs', () => {
   it('refuses a cadence the scheduler does not know', async () => {
     const { res } = makeRes();
     await expect(
-      call(indexHandler, req('POST', { id: 'l' }, { name: 'n', query: 'q', cadence: 'hourly' }), res)
+      call(indexHandler, req('POST', { id: 'l' }, { name: 'n', query: 'q', cadence: 'every_2_hours' }), res)
     ).rejects.toThrow();
     expect(h.createResearchConfig).not.toHaveBeenCalled();
   });

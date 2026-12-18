@@ -4,9 +4,10 @@ import {
   ISessionRepository,
   IUserDocument,
   sanitizeSessionTitle,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { stripToolOutputMarker } from '@bike4mind/utils/artifactParser';
 import { z } from 'zod';
 

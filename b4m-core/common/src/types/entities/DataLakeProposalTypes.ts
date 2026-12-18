@@ -47,6 +47,8 @@ export interface DataLakeProposalProvenance {
   producer: string;
   /** The producing run, when the producer has one. The join key back to why this was proposed. */
   runId?: string;
+  /** The research configuration the run executed. Absent on rows proposed before it was recorded. */
+  configId?: string;
   /** The question the run was answering, when it had one. Shown to the reviewer as context. */
   query?: string;
   /** The feed the candidate was read from, when it came from one. Never copied onto an admitted file. */
@@ -187,7 +189,15 @@ export interface ReviewDataLakeProposalInput {
   autoAdmission?: { configId: string };
 }
 
+/** Human rulings on one lake's research proposals, per source host (www stripped, lowercase). */
+export type DataLakeProposalHostCounts = Record<string, { approved: number; declined: number }>;
+
 export interface IDataLakeProposalRepository extends IBaseRepository<IDataLakeProposalDocument> {
+  /**
+   * Approved and declined research proposals per source host. Rows a trusted-site rule admitted are
+   * left out: no human ruled on them. Bounded to the most-ruled hosts so a huge lake stays cheap.
+   */
+  countDecisionsByHost(dataLakeId: string): Promise<DataLakeProposalHostCounts>;
   /**
    * Insert a candidate, always as `pending` - the status is the server's to set, never a caller's.
    * ATOMIC in the one way that matters: at most one pending row per source per lake, enforced by a

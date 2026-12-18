@@ -352,6 +352,22 @@ describe('createTaskProtection', () => {
       () => new Response(JSON.stringify({ failure: { Reason: 'ThrottlingException' } }), { status: 200 }),
     ],
     ['throttling', () => new Response(JSON.stringify({ error: { Code: 'ThrottlingException' } }), { status: 400 })],
+    [
+      'a DEPLOYMENT_BLOCKED failure body',
+      () => new Response(JSON.stringify({ failure: { Reason: 'DEPLOYMENT_BLOCKED' } }), { status: 200 }),
+    ],
+    [
+      'a DEPLOYMENT_BLOCKED error',
+      () => new Response(JSON.stringify({ error: { Code: 'DEPLOYMENT_BLOCKED' } }), { status: 400 }),
+    ],
+    [
+      'a RequestCanceled error',
+      () => new Response(JSON.stringify({ error: { Code: 'RequestCanceled' } }), { status: 400 }),
+    ],
+    [
+      'a RequestTimeout error',
+      () => new Response(JSON.stringify({ error: { Code: 'RequestTimeout' } }), { status: 400 }),
+    ],
   ])('retries %s response once', async (_label, transientResponse) => {
     const fetchFn = vi
       .fn()
@@ -385,6 +401,40 @@ describe('createTaskProtection', () => {
     expect(logger.warn.mock.calls[0][1]).toMatchObject({
       enabled: true,
       error: 'The operation was aborted due to timeout',
+    });
+
+    protection.update(2);
+    await protection.idle();
+
+    expect(sentBodies(fetchFn)).toEqual([ENABLE, ENABLE, ENABLE]);
+    expect(logger.info).toHaveBeenCalledWith('Task scale-in protection calls recovered', { enabled: true });
+  });
+
+  it('logs a deployment block at warn, not error, when the retry is also blocked, and recovers on the next update', async () => {
+    const deploymentBlocked = () =>
+      new Response(
+        JSON.stringify({
+          failure: { Reason: 'DEPLOYMENT_BLOCKED', Detail: 'protected tasks are blocking a deployment' },
+        }),
+        { status: 200 }
+      );
+    const fetchFn = vi
+      .fn()
+      .mockImplementationOnce(async () => deploymentBlocked())
+      .mockImplementationOnce(async () => deploymentBlocked())
+      .mockImplementation(async () => okResponse());
+    const logger = makeLogger();
+    const protection = createTaskProtection({ agentUri: AGENT_URI, logger, fetchFn, retryDelayMs: 0 });
+
+    protection.update(1);
+    await protection.idle();
+
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0][1]).toMatchObject({
+      enabled: true,
+      error: 'DEPLOYMENT_BLOCKED: protected tasks are blocking a deployment',
     });
 
     protection.update(2);

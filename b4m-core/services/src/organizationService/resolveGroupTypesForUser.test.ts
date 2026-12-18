@@ -2,6 +2,22 @@ import { describe, it, expect, vi } from 'vitest';
 import type { IGroupDocument, IUserDocument } from '@bike4mind/common';
 import { resolveGroupTypesForUser } from './resolveGroupTypesForUser';
 
+// Besides the self-serve team type the real catalog holds one type, so these tests use a generic
+// two-type catalog to exercise priority ordering and multi-type diffs.
+vi.mock('@bike4mind/common', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/common')>();
+  const TEST_CATALOG: Record<string, { key: string; label: string; description: string; priority: number }> = {
+    sales: { key: 'sales', label: 'Sales', description: '', priority: 10 },
+    support: { key: 'support', label: 'Support', description: '', priority: 20 },
+  };
+  return {
+    ...actual,
+    getGroupType: (key: string) => TEST_CATALOG[key],
+    isKnownGroupType: (key: string) => key in TEST_CATALOG,
+    unknownGroupTypeKeys: (keys: readonly string[]) => keys.filter(k => !(k in TEST_CATALOG)),
+  };
+});
+
 const ORG = 'org-1';
 
 // Minimal live-group shape as findByOrganization returns it (plain objects with the `id` virtual).
@@ -28,18 +44,18 @@ describe('resolveGroupTypesForUser (#1235)', () => {
   });
 
   it("maps the user's group ids to the catalog type keys of the org's live groups", async () => {
-    const { adapters } = makeAdapters([group('g-sales', 'sales'), group('g-research', 'research')]);
+    const { adapters } = makeAdapters([group('g-sales', 'sales'), group('g-support', 'support')]);
     await expect(
-      resolveGroupTypesForUser({ user: user(['g-sales', 'g-research']), organizationId: ORG }, adapters)
-    ).resolves.toEqual(['sales', 'research']);
+      resolveGroupTypesForUser({ user: user(['g-sales', 'g-support']), organizationId: ORG }, adapters)
+    ).resolves.toEqual(['sales', 'support']);
   });
 
   it('sorts by catalog priority (lower first), not membership order', async () => {
-    // customer=30, sales=10 -> sales must come first regardless of the order held.
-    const { adapters } = makeAdapters([group('g-customer', 'customer'), group('g-sales', 'sales')]);
+    // support=20, sales=10 -> sales must come first regardless of the order held.
+    const { adapters } = makeAdapters([group('g-support', 'support'), group('g-sales', 'sales')]);
     await expect(
-      resolveGroupTypesForUser({ user: user(['g-customer', 'g-sales']), organizationId: ORG }, adapters)
-    ).resolves.toEqual(['sales', 'customer']);
+      resolveGroupTypesForUser({ user: user(['g-support', 'g-sales']), organizationId: ORG }, adapters)
+    ).resolves.toEqual(['sales', 'support']);
   });
 
   it('excludes group ids the user holds that do not belong to this org (cross-tenant / stale)', async () => {
@@ -51,18 +67,18 @@ describe('resolveGroupTypesForUser (#1235)', () => {
   });
 
   it('drops a group whose type is not in the catalog (e.g. a retired type)', async () => {
-    const { adapters } = makeAdapters([group('g-sales', 'sales'), group('g-legacy', 'optihashi:compute')]);
+    const { adapters } = makeAdapters([group('g-sales', 'sales'), group('g-legacy', 'retired:type')]);
     await expect(
       resolveGroupTypesForUser({ user: user(['g-sales', 'g-legacy']), organizationId: ORG }, adapters)
     ).resolves.toEqual(['sales']);
   });
 
   it('returns membership only for groups the user is actually in', async () => {
-    // Org has both types, but the user is only in research.
-    const { adapters } = makeAdapters([group('g-sales', 'sales'), group('g-research', 'research')]);
+    // Org has both types, but the user is only in support.
+    const { adapters } = makeAdapters([group('g-sales', 'sales'), group('g-support', 'support')]);
     await expect(
-      resolveGroupTypesForUser({ user: user(['g-research']), organizationId: ORG }, adapters)
-    ).resolves.toEqual(['research']);
+      resolveGroupTypesForUser({ user: user(['g-support']), organizationId: ORG }, adapters)
+    ).resolves.toEqual(['support']);
   });
 
   describe('platform-admin override (#1236)', () => {
@@ -74,11 +90,11 @@ describe('resolveGroupTypesForUser (#1235)', () => {
           {
             user: admin([]),
             organizationId: ORG,
-            override: { organizationId: ORG, groupTypes: ['customer', 'sales'] },
+            override: { organizationId: ORG, groupTypes: ['support', 'sales'] },
           },
           adapters
         )
-      ).resolves.toEqual(['sales', 'customer']);
+      ).resolves.toEqual(['sales', 'support']);
       expect(findByOrganization).not.toHaveBeenCalled();
     });
 
@@ -97,13 +113,13 @@ describe('resolveGroupTypesForUser (#1235)', () => {
     });
 
     it('ignores the override for a non-admin, falling back to real membership', async () => {
-      const { adapters } = makeAdapters([group('g-research', 'research')]);
+      const { adapters } = makeAdapters([group('g-support', 'support')]);
       await expect(
         resolveGroupTypesForUser(
-          { user: user(['g-research']), organizationId: ORG, override: { organizationId: ORG, groupTypes: ['sales'] } },
+          { user: user(['g-support']), organizationId: ORG, override: { organizationId: ORG, groupTypes: ['sales'] } },
           adapters
         )
-      ).resolves.toEqual(['research']);
+      ).resolves.toEqual(['support']);
     });
 
     it('logs the applied override, naming the org and the resolved types', async () => {
@@ -133,27 +149,27 @@ describe('resolveGroupTypesForUser (#1235)', () => {
     });
 
     it('logs nothing when the override is ignored', async () => {
-      const { adapters } = makeAdapters([group('g-research', 'research')]);
+      const { adapters } = makeAdapters([group('g-support', 'support')]);
       const info = vi.fn();
       await resolveGroupTypesForUser(
-        { user: user(['g-research']), organizationId: ORG, override: { organizationId: ORG, groupTypes: ['sales'] } },
+        { user: user(['g-support']), organizationId: ORG, override: { organizationId: ORG, groupTypes: ['sales'] } },
         { ...adapters, logger: { info } }
       );
       expect(info).not.toHaveBeenCalled();
     });
 
     it('ignores an override scoped to a different org, falling back to real membership', async () => {
-      const { adapters } = makeAdapters([group('g-research', 'research')]);
+      const { adapters } = makeAdapters([group('g-support', 'support')]);
       await expect(
         resolveGroupTypesForUser(
           {
-            user: admin(['g-research']),
+            user: admin(['g-support']),
             organizationId: ORG,
             override: { organizationId: 'org-other', groupTypes: ['sales'] },
           },
           adapters
         )
-      ).resolves.toEqual(['research']);
+      ).resolves.toEqual(['support']);
     });
   });
 });

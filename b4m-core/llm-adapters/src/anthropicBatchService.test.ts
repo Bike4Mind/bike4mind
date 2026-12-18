@@ -71,6 +71,17 @@ describe('AnthropicBatchService', () => {
       expect('system' in submitted.requests[1].params).toBe(false);
     });
 
+    it('sends effort as output_config.effort, and nothing when the request has none', async () => {
+      const create = vi.fn().mockResolvedValue({ id: 'msgbatch_xyz' });
+      const svc = new AnthropicBatchService(fakeAnthropic({ create }));
+
+      await svc.submitBatch([{ ...sampleRequests[0], model: 'claude-opus-5-5', effort: 'low' }, sampleRequests[1]]);
+
+      const [withEffort, without] = create.mock.calls[0][0].requests;
+      expect(withEffort.params.output_config).toEqual({ effort: 'low' });
+      expect('output_config' in without.params).toBe(false);
+    });
+
     it('throws on an empty request list', async () => {
       const svc = new AnthropicBatchService(fakeAnthropic({}));
       await expect(svc.submitBatch([])).rejects.toThrow(/no requests/);

@@ -13,7 +13,7 @@ import {
   type IUserRepository,
   type StorageOwner,
 } from '@bike4mind/common';
-import { checkStorageLimitForOwner } from '@bike4mind/utils';
+import { checkStorageLimitForOwner } from '@bike4mind/utils/user';
 import { storedTagNames } from '../tagService/bulkTagNames';
 import { adjustOwnerStorage } from './ownerStorage';
 import { pickOwnerOrganizationId } from './resolveOwnerOrganization';

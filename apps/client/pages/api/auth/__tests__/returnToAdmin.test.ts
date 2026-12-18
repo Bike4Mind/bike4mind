@@ -66,6 +66,18 @@ vi.mock('@bike4mind/database', () => ({
     findBySid: (...args: any[]) => mockFindBySid(...args),
   },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: { findById: (...args: unknown[]) => mockUserFindById(...args) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindRoles(...args) },
+}));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', () => ({
+  authSessionRepository: {
+    revokeBySid: (...args: unknown[]) => mockRevokeBySid(...args),
+    findBySid: (...args: unknown[]) => mockFindBySid(...args),
+  },
+}));
 
 import { hasAdminPermission } from '@bike4mind/common';
 import handler from '../returnToAdmin';

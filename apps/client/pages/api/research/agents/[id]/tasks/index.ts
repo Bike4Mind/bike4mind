@@ -1,3 +1,6 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
+import { AGENTS_READ_OR_WRITE_SCOPES } from '@server/agents/agentScopes';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { researchTaskService } from '@bike4mind/services';
@@ -5,7 +8,6 @@ import {
   researchAgentRepository,
   withTransaction,
   researchTaskRepository,
-  researchDataRepository,
   taskScheduleRepository,
 } from '@bike4mind/database';
 import { researchTaskJobs } from '@bike4mind/server-utils/utils/researchTasks';
@@ -40,7 +42,20 @@ const taskCreateBodySchema = z.object({
   maxDepth: z.number().min(1).max(10).optional(),
 });
 
-const handler = baseApi({ auth: true })
+// Research agents are agents: reads take agents:read, creating takes agents:write.
+function assertResearchWriteScope(req: Parameters<typeof assertApiKeyScope>[0]): void {
+  assertApiKeyScope(
+    req,
+    [ApiKeyScope.WRITE_AGENTS, ApiKeyScope.ADMIN],
+    'This API key is read-only for agents; agents:write is required',
+    { grandfatherLegacyKeys: true }
+  );
+}
+
+const handler = baseApi({
+  requiredScopes: [...AGENTS_READ_OR_WRITE_SCOPES, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .get(
     asyncHandler(async (req, res) => {
       const { id } = idParamSchema.parse(req.query);
@@ -59,6 +74,7 @@ const handler = baseApi({ auth: true })
   )
   .post(
     asyncHandler(async (req, res) => {
+      assertResearchWriteScope(req);
       const { id } = idParamSchema.parse(req.query);
       const body = taskCreateBodySchema.parse(req.body);
       if (body.executionType === ResearchTaskExecutionType.ON_DEMAND) {
@@ -78,23 +94,6 @@ const handler = baseApi({ auth: true })
           },
           jobs: {
             researchTasks: researchTaskJobs,
-          },
-        }
-      );
-
-      return res.json(result);
-    })
-  )
-  .delete(
-    asyncHandler(async (req, res) => {
-      const { id } = idParamSchema.parse(req.query);
-      const result = await researchTaskService.remove(
-        req.user as any,
-        { id },
-        {
-          db: {
-            researchTasks: researchTaskRepository,
-            researchDatas: researchDataRepository,
           },
         }
       );

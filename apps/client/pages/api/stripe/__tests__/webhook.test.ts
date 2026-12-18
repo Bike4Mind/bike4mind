@@ -119,7 +119,7 @@ vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
 }));
 vi.mock('@bike4mind/server-utils/integrations/stripe/stripe', () => ({
   CustomerType: {},
-  customerExists: vi.fn(),
+  shouldKeepCustomer: vi.fn(),
   isStripeConfigured: () => true,
   stripe: { webhooks: { constructEvent: mocks.constructEvent }, charges: { retrieve: mocks.retrieveCharge } },
 }));

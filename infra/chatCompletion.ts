@@ -12,7 +12,7 @@ import { imageProcessor } from './imageProcessor';
 import { withDirectPathSourceIp } from './listenerRuleConditions';
 import {
   PREVIEW_SHARED_STAGE_TAG,
-  previewStageNumber,
+  sharedPrioritySlot,
   sharedRuleConditions,
   sharedRulePriorities,
 } from './previewSharedChatOrigin';
@@ -30,7 +30,14 @@ import {
   routePrefix,
 } from './router';
 import { searxngUrl } from './searxng';
-import { allSecrets, contributedSecretEnvironment, secrets } from './secrets';
+import {
+  allSecrets,
+  contributedSecretEnvironment,
+  contributedSecretRouting,
+  contributedSecrets,
+  secrets,
+} from './secrets';
+import { secretsAtRestDecryptPermission, secretsAtRestKey } from './secretsAtRestKey';
 import { cluster, resolvedVpcId, vpc, vpcId } from './vpc';
 import { websocketApi } from './websocket';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
@@ -92,6 +99,7 @@ const ecsSecretNames = [
   'SESSION_SECRET',
   'SECRET_ENCRYPTION_KEY',
   'SECRET_ENCRYPTION_KEY_PREVIOUS',
+  'SECRET_DATA_KEY_WRAPPED',
   'HMAC_SIGNING_SECRET',
   'HMAC_SIGNING_SECRET_PREVIOUS',
   'MEMORY_KEY_SECRET',
@@ -105,6 +113,7 @@ const ecsSecretNames = [
   'GOOGLE_CLIENT_SECRET',
   'GITHUB_CLIENT_SECRET',
   'APPLE_PRIVATE_KEY',
+  'RELAY_TICKET_SIGNING_KEY',
   'GITHUB_LAKE_APP_CLIENT_SECRET',
   'GITHUB_LAKE_APP_PRIVATE_KEY',
   'GITHUB_LAKE_APP_WEBHOOK_SECRET',
@@ -122,10 +131,8 @@ const ecsSecretNames = [
   'NPM_TOKEN',
   'SLACK_SIGNING_SECRET',
   'SLACK_CLIENT_SECRET',
-  'SECOPS_ZAP_DISPATCH_TOKEN',
   'SECOPS_ZAP_INGEST_TOKEN',
   'SECOPS_PROWLER_INGEST_TOKEN',
-  'SECOPS_PROWLER_WORKFLOW_TOKEN',
   'SECOPS_ATTACK_SIMULATION_INGEST_TOKEN',
   'RATE_LIMIT_INGEST_TOKEN',
   'NCMEC_API_KEY',
@@ -133,10 +140,6 @@ const ecsSecretNames = [
   'GA_SERVICE_ACCOUNT_KEY',
   'YOUTUBE_API_KEY',
   'LINKEDIN_CLIENT_SECRET',
-  'OPTIHASHI_API_TOKEN',
-  'OPTIHASHI_WEBHOOK_SECRET',
-  'OPTIHASHI_WEBHOOK_SECRET_PREVIOUS',
-  'OPTIHASHI_INSTANCE_SERVICE_TOKEN_PREVIOUS',
   'OVERWATCH_INGEST_KEY',
   'SLACK_WEBHOOK_URL',
   'SLACK_ERROR_REPORTING_WEBHOOK_URL',
@@ -145,11 +148,11 @@ const ecsSecretNames = [
   'OVERWATCH_PRODUCT_INGEST_KEYS',
   'OVERWATCH_PSEUDONYM_SALT',
   'QA_ALARM_SLACK_WEBHOOKS',
+  'STATUS_ATLAS_CLIENT_ID',
+  'STATUS_ATLAS_CLIENT_SECRET',
+  'STATUS_ATLAS_PROJECT_ID',
 ] as const;
-const ecsSecretResources: sst.Secret[] = [
-  ...ecsSecretNames.map(n => secrets[n]),
-  secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN,
-];
+const ecsSecretResources: sst.Secret[] = [...ecsSecretNames.map(n => secrets[n]), ...Object.values(contributedSecrets)];
 const linkedSecrets = $dev ? allSecrets : allSecrets.filter(s => !ecsSecretResources.includes(s));
 // PEM and service-account JSON sizes are operator-chosen and may exceed the 4 KB Standard tier limit.
 const ecsAdvancedSecretNames = [
@@ -163,13 +166,21 @@ const originVerifyEnabled = !$dev && process.env.DISABLE_ORIGIN_VERIFY !== 'true
 const ecsSecretGroups = $dev
   ? undefined
   : [
-      ecsResourceSecrets('ChatCompletion', Object.fromEntries(ecsSecretNames.map(n => [n, secrets[n]])), {
-        advanced: ecsAdvancedSecretNames,
-      }),
-      ecsEnvSecret(
+      ecsResourceSecrets(
         'ChatCompletion',
-        'OPTIHASHI_INSTANCE_SERVICE_TOKEN',
-        secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN.value
+        {
+          ...Object.fromEntries(ecsSecretNames.map(n => [n, secrets[n]])),
+          ...Object.fromEntries(contributedSecretRouting.plain.map(n => [n, contributedSecrets[n]])),
+        },
+        { advanced: ecsAdvancedSecretNames }
+      ),
+      // SSM rejects an empty value, so a blank placeholder falls back to a non-empty one.
+      ...contributedSecretRouting.env.map(n =>
+        ecsEnvSecret(
+          'ChatCompletion',
+          n,
+          contributedSecrets[n].value.apply(v => v || 'not-configured')
+        )
       ),
       ...(originVerifyEnabled
         ? [ecsEnvSecret('ChatCompletion', 'ORIGIN_VERIFY_SECRET', originVerifySecret.result)]
@@ -192,11 +203,11 @@ function originDomainFor(appDomain: string) {
 const originDomain = !$dev && managedAppDomain ? originDomainFor(managedAppDomain) : undefined;
 
 // A load balancer every preview shares instead of creating its own; the stage adds only a target group and
-// host-based rules on its HTTPS listener. Needs the shared certificate's host name. See
-// infra/preview-shared-chat-origin-alb.md.
-const previewNumber = previewStageNumber($app.stage);
+// host-based rules on its HTTPS listener. Needs the shared certificate's host name. A tagged preview shares it
+// only when its tag has a band. See infra/preview-shared-chat-origin-alb.md.
+const prioritySlot = sharedPrioritySlot($app.stage, process.env.PREVIEW_CHAT_SHARED_TAG_BANDS);
 const sharedListenerArn =
-  sharedOriginCertificateArn && originDomain && previewNumber !== undefined
+  sharedOriginCertificateArn && originDomain && prioritySlot !== undefined
     ? process.env.PREVIEW_CHAT_SHARED_LISTENER_ARN || undefined
     : undefined;
 const originDns = sst.aws.dns({ override: true });
@@ -282,7 +293,7 @@ if (originVerifyEnabled) {
   });
 }
 
-function createSharedListenerTarget(listenerArn: string, host: string, prNumber: number) {
+function createSharedListenerTarget(listenerArn: string, host: string, slot: number) {
   const tags = { [PREVIEW_SHARED_STAGE_TAG]: $app.stage };
   const targetGroup = new aws.lb.TargetGroup('ChatCompletionSharedTarget', {
     // Target group names cap at 32 characters, too short for an autoname.
@@ -311,7 +322,7 @@ function createSharedListenerTarget(listenerArn: string, host: string, prNumber:
         natCidrs: cidrs,
       })
     );
-  const priorities = sharedRulePriorities(prNumber);
+  const priorities = sharedRulePriorities(slot);
   const forward = [{ type: 'forward', targetGroupArn: targetGroup.arn }];
   const rules = [
     new aws.lb.ListenerRule('ChatCompletionSharedRuleCloudfront', {
@@ -339,8 +350,8 @@ function createSharedListenerTarget(listenerArn: string, host: string, prNumber:
 }
 
 const sharedListenerTarget =
-  sharedListenerArn && originDomain && previewNumber !== undefined
-    ? createSharedListenerTarget(sharedListenerArn, originDomain, previewNumber)
+  sharedListenerArn && originDomain && prioritySlot !== undefined
+    ? createSharedListenerTarget(sharedListenerArn, originDomain, prioritySlot)
     : undefined;
 
 export const chatCompletion = new sst.aws.Service('ChatCompletion', {
@@ -431,22 +442,16 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
       resources: ['*'],
     },
     ...providerFederation.permissions,
+    ...(secretsAtRestKey ? [secretsAtRestDecryptPermission(secretsAtRestKey.arn, $app.stage)] : []),
     ...callableFunctionRuntimeForCallers.permissions,
   ],
   environment: {
     // First, so a core variable of the same name always wins.
-    ...contributedSecretEnvironment(),
+    ...contributedSecretEnvironment({ except: $dev ? [] : contributedSecretRouting.env }),
     ...DEFAULT_LAMBDA_ENVIRONMENT,
     ...mailBodyEnvironment(appFilesBucket),
     ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
     NEXT_PUBLIC_CDN_URL: cdnUrlForLambdaEnv(),
-    // External instance-service, consumed by a premium overlay tool that reads these as
-    // plain env (linking alone only exposes SST_RESOURCE_*). URL + bearer resolve from
-    // secrets; both default 'not-configured', so the consumer degrades to its fallback
-    // until ops sets them. No dependency on the service resource (which is created later)
-    // — the URL is a secret, sidestepping any creation-order coupling.
-    OPTIHASHI_INSTANCE_SERVICE_URL: secrets.OPTIHASHI_INSTANCE_SERVICE_URL.value,
-    ...($dev ? { OPTIHASHI_INSTANCE_SERVICE_TOKEN: secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN.value } : {}),
     ...(ecsSecretGroups ? { ECS_SECRETS_VERSION: ecsSecretsVersion(...ecsSecretGroups) } : {}),
     // Internal SearXNG (infra/searxng.ts), only where it is deployed. Set only on the VPC Lambdas
     // that run web search (also infra/agentExecutor.ts, infra/queues.ts); the URL resolves only

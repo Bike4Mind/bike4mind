@@ -24,6 +24,14 @@ const erasureKey = () => (cachedKey ??= deriveErasureKey(Config.JWT_SECRET));
 /** Keyed hash of a user id: recognises a restored row without the record holding the id. */
 export const erasureIdHash = (userId: string): string => erasureIdHashWith(erasureKey(), userId);
 
+/** Keyed hash of a set of email addresses, normalised and in any order: names an accountless person in an audit entry. */
+export const erasureEmailsHash = (emails: readonly string[]): string => {
+  const normalised = [...new Set(emails.map(email => email.trim().toLowerCase()))].sort();
+  return createHmac('sha256', erasureKey())
+    .update(`emails:${normalised.join('\n')}`)
+    .digest('hex');
+};
+
 /** Fingerprint of the current key, stored on each record. */
 export const erasureKeyId = (): string => erasureKeyIdWith(erasureKey());
 

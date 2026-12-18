@@ -1,4 +1,5 @@
-import { PublishedArtifact, User } from '@bike4mind/database';
+import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 
@@ -26,7 +27,7 @@ export interface LiveOwner {
 }
 
 // The Mongo form of loadLiveOwner's check; the two must agree on what makes an owner live.
-const LIVE_OWNER_QUERY = { isBanned: { $ne: true }, 'moderation.status': { $ne: 'suspended' } };
+const LIVE_OWNER_QUERY = { isBanned: { $ne: true }, 'moderation.status': { $ne: 'suspended' } } as const;
 
 /**
  * The owner of a published artifact, or null when nothing should be served on their behalf: the

@@ -1,4 +1,5 @@
 import { execFileSync, type ExecFileOptions } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import * as fs from 'node:fs';
 import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -418,7 +419,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
   let proj: string;
   let userData: string;
   let rules: PermissionRuleSet;
-  let roots: readonly string[];
+  let roots: readonly ProtectedRoot[];
 
   const file = (path: string, text: string, mode = 0o644): void => {
     mkdirSync(dirname(path), { recursive: true });
@@ -554,7 +555,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
     file(join(proj, 'hm2', '.gitconfig'), '[user]\n\tname = x\n[color]\n\tui = never\n');
     file(join(proj, 'xdg', 'git', 'config'), '[core]\n\tpager = ./x.sh\n');
     file(join(proj, 'xdg2', 'git', 'config'), '[core]\n\tpager = cat\n');
-    roots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).paths();
+    roots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).roots();
     const compiled: CompiledRule[] = [];
     for (const program of [
       'git',
@@ -1389,7 +1390,7 @@ describe('shell approval of git programs, sourced files and fresh folders', () =
       'git switch -c feat && git add -A && git commit -m x',
       'git checkout -b x && git commit -m x',
       'git init && git add . && git commit -m init',
-      'git checkout -- a.ts && git commit -m x',
+      'git restore --staged a.ts && git commit -m x',
       'git config user.email a@b && git commit -m x',
       'git rebase main && git commit -m x',
       'git clone origin.git cl && cd cl && git log -1',

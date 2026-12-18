@@ -12,6 +12,7 @@ import {
 import { ACCOUNT, FakeHost, sessionEvent } from './__fixtures__/fakeHost';
 import { ConnectionManager, LOCAL_HOST_ID, type HostClientEndpoint } from './ConnectionManager';
 import type { HostLinkTuning } from './HostLink';
+import { hostEntryServes } from '@shared/hostServes';
 
 const CLIENT = { clientId: 'client-1', clientName: 'Desktop', clientVersion: '1.0.0' };
 const TUNING: HostLinkTuning = {
@@ -69,6 +70,7 @@ type SetUpOptions = {
   /** Failures the first connects reject with; connect() runs as soon as the host is registered. */
   failures?: HostConnectFailure[];
   online?: boolean;
+  label?: string;
 };
 
 function setUp(options: SetUpOptions = {}) {
@@ -79,8 +81,10 @@ function setUp(options: SetUpOptions = {}) {
   const accountListeners = new Set<(account: HostAccount) => void>();
   const wakeListeners = new Set<() => void>();
   const onlineListeners = new Set<() => void>();
+  const logs: string[] = [];
   const manager = new ConnectionManager({
     client: CLIENT,
+    log: message => logs.push(message),
     account: {
       current: () => account,
       onChanged: listener => {
@@ -109,7 +113,7 @@ function setUp(options: SetUpOptions = {}) {
     if (state && history.at(-1) !== state.status) history.push(state.status);
   });
   manager.register('devbox', host.connector, {
-    label: 'devbox',
+    label: options.label ?? 'devbox',
     kind: options.kind ?? 'remote',
     ...(options.connect === undefined ? {} : { connect: options.connect }),
   });
@@ -118,6 +122,7 @@ function setUp(options: SetUpOptions = {}) {
     host,
     manager,
     history,
+    logs,
     state,
     setAccount(next: HostAccount) {
       account = next;
@@ -152,7 +157,11 @@ describe('ConnectionManager: connection states', () => {
     });
     expect(history).toEqual(['connecting', 'connected']);
     expect(host.connections[0].requests.map(request => request.method)).toEqual(['host/initialize', 'host/info']);
-    expect(host.connections[0].requests[0].params).toEqual({ ...CLIENT, protocol: HOST_PROTOCOL_VERSION });
+    expect(host.connections[0].requests[0].params).toEqual({
+      ...CLIENT,
+      protocol: HOST_PROTOCOL_VERSION,
+      environmentUrl: ACCOUNT.environmentUrl,
+    });
     expect(manager.list()).toEqual([{ hostId: 'devbox', label: 'devbox', kind: 'remote', state: state() }]);
   });
 
@@ -198,6 +207,22 @@ describe('ConnectionManager: connection states', () => {
     expect(host.connections).toHaveLength(0);
   });
 
+  it('connects a 1.5 client to a 1.4 host, serving uploads but not truncated ones', async () => {
+    const { state, host, manager } = setUp();
+    host.protocol = { major: 1, minor: 4 };
+    host.capabilities = ['attachments'];
+    await settle();
+
+    expect(state()).toMatchObject({ status: 'connected', info: { protocol: { major: 1, minor: 4 } } });
+    expect(hostEntryServes('devbox', 'attachment/uploadBegin', manager.list())).toBe(true);
+    expect(hostEntryServes('devbox', 'attachment/uploadBeginTruncated', manager.list())).toBe(false);
+    host.protocol = { major: 1, minor: 5 };
+    manager.disconnect('devbox');
+    manager.connect('devbox');
+    await settle();
+    expect(hostEntryServes('devbox', 'attachment/uploadBeginTruncated', manager.list())).toBe(true);
+  });
+
   it('asks for a host update when the host speaks an older protocol major', async () => {
     const { state, host } = setUp();
     host.protocol = { major: HOST_PROTOCOL_VERSION.major - 1, minor: 0 };
@@ -219,7 +244,12 @@ describe('ConnectionManager: connection states', () => {
   it('retries transient failures with capped exponential backoff, then shows the host offline', async () => {
     const { state, host } = setUp({ failures: Array.from({ length: 5 }, () => failure('sshFailed')) });
     await settle();
-    expect(state()).toEqual({ status: 'reconnecting', attempt: 1, nextRetryAt: Date.now() + 1_000 });
+    expect(state()).toEqual({
+      status: 'reconnecting',
+      attempt: 1,
+      nextRetryAt: Date.now() + 1_000,
+      lastFailure: failure('sshFailed'),
+    });
 
     const attemptsAfter = async (ms: number) => {
       await vi.advanceTimersByTimeAsync(ms);
@@ -227,12 +257,22 @@ describe('ConnectionManager: connection states', () => {
     };
     expect(await attemptsAfter(999)).toBe(1);
     expect(await attemptsAfter(1)).toBe(2);
-    expect(state()).toEqual({ status: 'reconnecting', attempt: 2, nextRetryAt: Date.now() + 2_000 });
+    expect(state()).toEqual({
+      status: 'reconnecting',
+      attempt: 2,
+      nextRetryAt: Date.now() + 2_000,
+      lastFailure: failure('sshFailed'),
+    });
     expect(await attemptsAfter(2_000)).toBe(3);
     expect(state()).toMatchObject({ status: 'reconnecting', attempt: 3 });
     expect(await attemptsAfter(4_000)).toBe(4);
     // Past offlineAfterAttempts the host shows as offline, and keeps retrying at the cap.
-    expect(state()).toEqual({ status: 'offline', reason: 'unreachable', lastSeenAt: null });
+    expect(state()).toEqual({
+      status: 'offline',
+      reason: 'unreachable',
+      lastSeenAt: null,
+      lastFailure: failure('sshFailed'),
+    });
     expect(await attemptsAfter(7_999)).toBe(4);
     expect(await attemptsAfter(1)).toBe(5);
     await vi.advanceTimersByTimeAsync(8_000);
@@ -258,6 +298,26 @@ describe('ConnectionManager: connection states', () => {
     expect(state()).toMatchObject({ status: 'connected' });
   });
 
+  it('keeps why the latest attempt failed while retrying, and drops it on a connect', async () => {
+    const resolveFailure: HostConnectFailure = {
+      kind: 'sshFailed',
+      detail: 'ssh: Could not resolve hostname devbox',
+      stderrTail: 'ssh: Could not resolve hostname devbox: nodename nor servname provided\n',
+    };
+    const { state, manager, logs } = setUp({ failures: [failure('sshFailed'), resolveFailure] });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(state()).toMatchObject({ status: 'reconnecting', attempt: 2, lastFailure: resolveFailure });
+    // One line per attempt, without the stderr tail.
+    expect(logs).toContain(`HOST devbox: attempt 2 failed: sshFailed: ${resolveFailure.detail}`);
+    expect(logs.join('\n')).not.toContain('nodename');
+
+    manager.disconnect('devbox');
+    expect(state()).not.toHaveProperty('lastFailure');
+    manager.connect('devbox');
+    await settle();
+    expect(state()).toMatchObject({ status: 'connected' });
+  });
+
   it('never shows the local host offline for want of network', async () => {
     const { state } = setUp({ kind: 'local', online: false, failures: [failure('lost')] });
     await settle();
@@ -277,7 +337,12 @@ describe('ConnectionManager: connection states', () => {
     manager.connect('devbox');
     await settle();
     expect(host.connectFailures).toHaveLength(0);
-    expect(state()).toEqual({ status: 'reconnecting', attempt: 1, nextRetryAt: Date.now() + 1_000 });
+    expect(state()).toEqual({
+      status: 'reconnecting',
+      attempt: 1,
+      nextRetryAt: Date.now() + 1_000,
+      lastFailure: failure('sshFailed'),
+    });
   });
 
   it('counts a connector that does not answer in time as a failed attempt, and closes what it opens late', async () => {
@@ -344,6 +409,8 @@ describe('ConnectionManager: connection states', () => {
     host.silent = true;
     await vi.advanceTimersByTimeAsync(TUNING.heartbeatMs + TUNING.requestTimeoutMs);
     expect(state()).toMatchObject({ status: 'reconnecting', attempt: 1 });
+    // A drop says no more than Reconnecting does, so it records no failure to show.
+    expect(state()).not.toHaveProperty('lastFailure');
     expect(host.connections[0].closedBy).toBe('client');
 
     host.silent = false;
@@ -464,18 +531,28 @@ describe('ConnectionManager: requests', () => {
     expect(host.connections).toHaveLength(1);
   });
 
-  it('fails fast with capabilityUnavailable when the host is not connected', async () => {
-    const { manager, host } = setUp({ failures: [failure('notInstalled')] });
+  it('fails fast with capabilityUnavailable when the host is not connected, naming the host by its label', async () => {
+    const { manager, host } = setUp({ failures: [failure('notInstalled')], label: 'staging-alias' });
     await settle();
     await expect(manager.request(fakeWindow(1).endpoint, 'devbox', 'session/list', undefined)).resolves.toEqual({
       ok: false,
       error: {
         code: HOST_ERROR_CODES.capabilityUnavailable,
-        message: 'Host devbox is not connected (needsInstall)',
+        message: 'staging-alias is not connected (needsInstall)',
         data: { state: 'needsInstall' },
       },
     });
     expect(host.connections).toHaveLength(0);
+  });
+
+  it('names a relabeled host by its new label when it is not connected', async () => {
+    const { manager } = setUp({ failures: [failure('notInstalled')], label: 'staging-alias' });
+    await settle();
+    manager.relabel('devbox', 'staging-renamed');
+    await expect(manager.request(fakeWindow(1).endpoint, 'devbox', 'session/list', undefined)).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'staging-renamed is not connected (needsInstall)' },
+    });
   });
 
   it('lets the host/* methods through to a host that waits for sign-in, and nothing else', async () => {
@@ -676,6 +753,77 @@ describe('ConnectionManager: resuming across a cut', () => {
     host.emit('s1');
     expect(window.seqs('s1')).toEqual([1, 2, 3, 4, 5, 6]);
     expect([...manager.subscriptions(1, 'devbox')]).toEqual(['s1']);
+  });
+
+  it('resumes from the epoch an event carried, not the one the subscribe answered with', async () => {
+    const { host, window } = await subscribedWindow();
+    host.open[1].push(
+      hostNotification('session/event', {
+        sessionId: 's1',
+        seq: 3,
+        epoch: 'epoch-2',
+        event: { type: 'text', sessionId: 's1', seq: 3 },
+      })
+    );
+    expect(window.seqs('s1')).toEqual([1, 2, 3]);
+    host.open[1].cut();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(host.open[1].requests.at(-1)).toEqual({
+      method: 'session/subscribe',
+      params: { sessionId: 's1', after: { epoch: 'epoch-2', seq: 3 } },
+    });
+  });
+
+  // A restarted host numbers from 1 under a new epoch: the event must still reach the renderer,
+  // which reads the session again on the epoch change.
+  it('delivers an event under a new epoch even when its seq is not past the old cursor', async () => {
+    const { host, window } = await subscribedWindow();
+    host.open[1].push(
+      hostNotification('session/event', {
+        sessionId: 's1',
+        seq: 1,
+        epoch: 'epoch-2',
+        event: { type: 'text', sessionId: 's1', seq: 1 },
+      })
+    );
+    expect(window.seqs('s1')).toEqual([1, 2, 1]);
+    host.open[1].cut();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(host.open[1].requests.at(-1)).toEqual({
+      method: 'session/subscribe',
+      params: { sessionId: 's1', after: { epoch: 'epoch-2', seq: 1 } },
+    });
+  });
+
+  it('moves every window watching a session to the epoch an edit in one of them rotated', async () => {
+    const { manager, host } = setUp();
+    await settle();
+    const first = fakeWindow(1);
+    const second = fakeWindow(2);
+    await manager.request(first.endpoint, 'devbox', 'session/subscribe', { sessionId: 's1' });
+    await manager.request(second.endpoint, 'devbox', 'session/subscribe', { sessionId: 's1' });
+    host.emit('s1');
+    const rotated = (seq: number) =>
+      hostNotification('session/event', {
+        sessionId: 's1',
+        seq,
+        epoch: 'epoch-2',
+        event: { type: 'text', sessionId: 's1', seq },
+      });
+    // The host fans the rotated event out to each window's own connection.
+    host.open[1].push(rotated(2));
+    host.open[2].push(rotated(2));
+    expect(first.seqs('s1')).toEqual([1, 2]);
+    expect(second.seqs('s1')).toEqual([1, 2]);
+
+    host.open[2].cut();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(host.open[2].requests.at(-1)).toEqual({
+      method: 'session/subscribe',
+      params: { sessionId: 's1', after: { epoch: 'epoch-2', seq: 2 } },
+    });
   });
 
   it('loses and repeats no event when the resubscribe answer overtakes the replay', async () => {

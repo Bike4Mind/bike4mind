@@ -1,8 +1,10 @@
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tanstack/react-router', async () => (await import('../__tests__/fakeAdminRouter')).fakeRouterModule);
 
+import type { IUserDocument } from '@bike4mind/common';
+import { useUser } from '@client/app/contexts/UserContext';
 import { fakeAdminRouter } from '../__tests__/fakeAdminRouter';
 import { DEFAULT_USERS_PARAMS, useUsersParams, useUsersTab, useUsersTabUrlSync } from './useUsersTabParams';
 
@@ -175,5 +177,26 @@ describe('Users tab URL precedence', () => {
 
     expect(fakeAdminRouter.navigate).not.toHaveBeenCalled();
     expect(fakeAdminRouter.search).toEqual({});
+  });
+});
+
+describe('Users tab plan filter permission', () => {
+  const signInAs = (user: Partial<IUserDocument> | null) =>
+    act(() => useUser.setState({ currentUser: user as IUserDocument | null }));
+
+  afterEach(() => signInAs(null));
+
+  it('drops a plan from a link for an admin without the subscription read', () => {
+    signInAs({ id: 'moderator', isAdmin: false, adminPermissions: ['users:moderate'] });
+    act(() => fakeAdminRouter.reset({ tab: 'users', page: 1, plan: 'paid' }));
+    const { result } = renderUsersTab();
+    expect(result.current[0].plan).toBeUndefined();
+  });
+
+  it('keeps a plan from a link for an admin who can read subscriptions', () => {
+    signInAs({ id: 'support', isAdmin: false, adminPermissions: ['support:read'] });
+    act(() => fakeAdminRouter.reset({ tab: 'users', page: 1, plan: 'paid' }));
+    const { result } = renderUsersTab();
+    expect(result.current[0].plan).toBe('paid');
   });
 });

@@ -1,14 +1,11 @@
 import { isAxiosError } from 'axios';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
-  ErrorCode,
-  GetPromptRequestSchema,
-  ListPromptsRequestSchema,
-  McpError,
+  ProtocolError,
+  ProtocolErrorCode,
   type GetPromptResult,
   type ListPromptsResult,
   type Prompt,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/server';
 import {
   BRIEFCASE_CATALOG_QUERIES,
   BriefcasePromptIdSchema,
@@ -16,6 +13,7 @@ import {
   replacePromptVariables,
   type IPromptContext,
 } from '@bike4mind/common';
+import type { UpstreamPrompts } from '@bike4mind/mcp-server';
 import type { B4mApiClient, RawBriefcasePrompt } from './b4mApiClient.js';
 import { mapApiError } from './b4mApiClient.js';
 import { logger } from '../utils/Logger.js';
@@ -85,7 +83,7 @@ async function getPrompt(
   args: Record<string, string> | undefined,
   now: Date
 ): Promise<GetPromptResult> {
-  const notFound = new McpError(ErrorCode.InvalidParams, `Prompt ${name} not found`);
+  const notFound = new ProtocolError(ProtocolErrorCode.InvalidParams, `Prompt ${name} not found`);
   const id = BriefcasePromptIdSchema.safeParse(name);
   if (!id.success) throw notFound;
 
@@ -107,17 +105,13 @@ async function getPrompt(
 }
 
 /**
- * Expose the Briefcase prompt catalog as MCP prompts. Wired on the low-level
- * server rather than through `registerPrompt`: the catalog is per-caller server
- * data that changes at runtime, so it is fetched on every prompts/list instead
- * of being frozen at build time. Requires the `prompts` capability to be declared
- * on the server (see buildMcpServer). Claims prompts/list and prompts/get on the
- * low-level server, so do not also call McpServer.registerPrompt on this server
- * (a claimed method makes it throw "already exists" at startup).
+ * The Briefcase prompt catalog as upstream prompts for the package's registerBike4MindPrompts, which claims
+ * prompts/list and prompts/get and lists these first. The catalog is per-caller server data that changes at runtime,
+ * so it is fetched on every list instead of being frozen at build time.
  */
-export function registerPrompts(server: McpServer, client: B4mApiClient, now: () => Date = () => new Date()): void {
-  server.server.setRequestHandler(ListPromptsRequestSchema, () => listPrompts(client));
-  server.server.setRequestHandler(GetPromptRequestSchema, request =>
-    getPrompt(client, request.params.name, request.params.arguments, now())
-  );
+export function briefcasePrompts(client: B4mApiClient, now: () => Date = () => new Date()): UpstreamPrompts {
+  return {
+    list: async () => (await listPrompts(client)).prompts,
+    get: (name, args) => getPrompt(client, name, args, now()),
+  };
 }

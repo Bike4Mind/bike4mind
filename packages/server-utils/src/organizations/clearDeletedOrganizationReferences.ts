@@ -1,4 +1,6 @@
-import { integrationRequestRepository, inviteRepository, partnerSignupRuleRepository } from '@bike4mind/database';
+import { integrationRequestRepository } from '@bike4mind/database/models/infra/integrations/IntegrationRequestModel';
+import { inviteRepository } from '@bike4mind/database/models/social/InviteModel';
+import { partnerSignupRuleRepository } from '@bike4mind/database/models/auth/PartnerSignupRuleModel';
 import { InviteType } from '@bike4mind/common';
 import { invalidatePartnerRuleCache } from '../entitlements/partnerRules';
 

@@ -20,6 +20,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 
 import OrchestrationSection from './OrchestrationSection';
@@ -159,6 +160,25 @@ describe('OrchestrationSection', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     const next = onChange.mock.calls[0][0] as AgentOrchestration;
     expect(next.defaultVariables.map(v => v.id)).toEqual(['row-0', 'row-2']);
+  });
+
+  // userEvent, not fireEvent: only userEvent refuses to click through the `pointer-events: none`
+  // that Joy puts on the Chip end decorator hosting the remove button.
+  it('removes a fallback model chip on a pointer click', async () => {
+    const value: AgentOrchestration = { ...emptyOrchestration(), fallbackModels: ['model-a', 'model-b'] };
+
+    render(
+      <TestWrapper>
+        <OrchestrationSection value={value} onChange={onChange} />
+      </TestWrapper>
+    );
+    fireEvent.click(screen.getByTestId('orchestration-section-toggle'));
+
+    await userEvent.click(screen.getByTestId('orchestration-fallback-models-remove-model-a'));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const next = onChange.mock.calls[0][0] as AgentOrchestration;
+    expect(next.fallbackModels).toEqual(['model-b']);
   });
 
   it('disables iteration inputs when no orchestration field is configured', () => {

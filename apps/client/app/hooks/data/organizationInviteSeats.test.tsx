@@ -4,10 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { useOrganizationInvites, useOrganizationSeats } from './organizations';
 
-const { get, organizationUsers } = vi.hoisted(() => ({ get: vi.fn(), organizationUsers: vi.fn() }));
+const { get, organizationUsers, viewer } = vi.hoisted(() => ({
+  get: vi.fn(),
+  organizationUsers: vi.fn(),
+  viewer: { current: { id: 'owner' } as { id: string; isAdmin?: boolean } },
+}));
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get } }));
 vi.mock('./user', () => ({ useGetOrganizationUsers: organizationUsers }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: viewer.current }) }));
 
 function createWrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -19,6 +24,7 @@ function createWrapper() {
 beforeEach(() => {
   get.mockReset();
   organizationUsers.mockReset();
+  viewer.current = { id: 'owner' };
   organizationUsers.mockReturnValue({ data: [{ id: 'member' }, { id: 'owner' }] });
 });
 
@@ -40,7 +46,7 @@ describe('organization invitation seats', () => {
               recipients: { pending: ['expired@example.test'] },
             },
           ]
-        : { id: 'organization', seats: 5 },
+        : { id: 'organization', userId: 'owner', seats: 5 },
     }));
 
     const { result } = renderHook(() => useOrganizationSeats('organization'), { wrapper: createWrapper() });
@@ -52,6 +58,18 @@ describe('organization invitation seats', () => {
     expect(result.current.currentSeats).toBe(4);
     expect(result.current.availableSeats).toBe(1);
     expect(get).toHaveBeenCalledWith('/api/organizations/organization/invites');
+  });
+
+  it('does not read invitations for a viewer outside the organization', async () => {
+    viewer.current = { id: 'delegate' };
+    get.mockResolvedValue({ data: { id: 'organization', userId: 'owner', seats: 5 } });
+
+    const { result } = renderHook(() => useOrganizationSeats('organization'), { wrapper: createWrapper() });
+
+    await waitFor(() => expect(result.current.maxSeats).toBe(5));
+    expect(result.current.pendingSeatsKnown).toBe(false);
+    expect(result.current.pendingSeats).toBe(0);
+    expect(get).not.toHaveBeenCalledWith('/api/organizations/organization/invites');
   });
 
   it('drops a cached invitation after expiry on rerender without refetching', async () => {

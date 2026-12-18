@@ -35,7 +35,9 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/server-utils/integrations/stripe/stripe', () => ({
   stripe: { prices: { list: mocks.list, retrieve: mocks.retrieve } },
 }));
-vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: { getSettingsValue: mocks.setting } }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { getSettingsValue: mocks.setting },
+}));
 vi.mock('@bike4mind/common', () => ({
   isEnforceCreditsLocked: mocks.locked,
   MIN_PRICE_PER_CREDIT_USD: 0.0006,

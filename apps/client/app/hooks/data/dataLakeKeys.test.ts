@@ -60,4 +60,13 @@ describe('dataLakeKeys parity', () => {
     expect(dataLakeKeys.articles('datalakes', { page: 1 })).toEqual(['dataLakeArticles', 'datalakes', { page: 1 }]);
     expect(dataLakeKeys.articlesRoot).toEqual(['dataLakeArticles']);
   });
+
+  it('panel scope keys are siblings of the unscoped keys, so the manager and panel caches never collide', () => {
+    expect(dataLakeKeys.tagCounts('datalakes', 'panel')).toEqual(['dataLakeTagCounts', 'datalakes', 'panel']);
+    expect(dataLakeKeys.tagCounts('datalakes', 'panel')).not.toEqual(dataLakeKeys.tagCounts('datalakes'));
+    expect(dataLakeKeys.listWithRetrievability('s', 'panel')).toEqual(['data-lakes', 'retrievability', 's', 'panel']);
+    expect(dataLakeKeys.listWithRetrievability('s', 'panel')).not.toEqual(dataLakeKeys.listWithRetrievability('s'));
+    expect(dataLakeKeys.tagCounts('datalakes')).toEqual(['dataLakeTagCounts', 'datalakes']);
+    expect(dataLakeKeys.listWithRetrievability('s')).toEqual(['data-lakes', 'retrievability', 's']);
+  });
 });

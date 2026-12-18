@@ -21,7 +21,6 @@ function makeParams(overrides: Partial<CollectionSearchParams> = {}): Collection
 function makeDeps(overrides: Partial<CollectionSearchDeps> = {}): CollectionSearchDeps {
   return {
     findSessionIdsByUserId: mockFindSessionIds,
-    useDocumentDB: false,
     ...overrides,
   };
 }
@@ -232,38 +231,6 @@ describe('buildCollectionSearchPipeline', () => {
     it('starts with empty-result $match stage', async () => {
       const { pipeline } = await buildCollectionSearchPipeline(makeParams(), makeDeps());
       expect(pipeline[0]).toEqual({ $match: { _id: null } });
-    });
-  });
-
-  // ── 9. DocumentDB compatibility for quests pipeline ───────────────
-  describe('DocumentDB compatibility', () => {
-    it('passes quests pipeline through convertPipelineForDocumentDB when useDocumentDB is true', async () => {
-      mockFindSessionIds.mockResolvedValue(['sess1']);
-
-      // When useDocumentDB is false, the pipeline is passed through as-is
-      const { pipeline: pipelineNormal } = await buildCollectionSearchPipeline(
-        makeParams({ type: CollectionType.AI_IMAGE }),
-        makeDeps({ useDocumentDB: false })
-      );
-
-      const { pipeline: pipelineDocDB } = await buildCollectionSearchPipeline(
-        makeParams({ type: CollectionType.AI_IMAGE }),
-        makeDeps({ useDocumentDB: true })
-      );
-
-      // Both should have quests union
-      expect(findUnionWith(pipelineNormal, 'quests')).toBeDefined();
-      expect(findUnionWith(pipelineDocDB, 'quests')).toBeDefined();
-
-      // The quest pipeline contents should be functionally equivalent
-      // (convertPipelineForDocumentDB is a no-op for stages without $lookup/$facet)
-      const normalQuestPipeline = (findUnionWith(pipelineNormal, 'quests') as Record<string, Record<string, unknown>>)
-        .$unionWith.pipeline;
-      const docDBQuestPipeline = (findUnionWith(pipelineDocDB, 'quests') as Record<string, Record<string, unknown>>)
-        .$unionWith.pipeline;
-
-      expect(normalQuestPipeline).toBeDefined();
-      expect(docDBQuestPipeline).toBeDefined();
     });
   });
 

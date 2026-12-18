@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useCopySessionMarkdown } from './useCopySessionMarkdown';
@@ -163,5 +163,59 @@ describe('useCopySessionMarkdown', () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+
+  describe('copied reset timer', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('clears the pending reset when unmounted inside the 2s window', async () => {
+      const { result, unmount } = renderHook(() => useCopySessionMarkdown(() => 'CHAT'), { wrapper });
+      await act(() => result.current.copyMarkdown());
+      expect(vi.getTimerCount()).toBe(1);
+
+      unmount();
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('arms no reset timer when the clipboard write finishes after unmount', async () => {
+      let finishWrite!: () => void;
+      writeText.mockReturnValueOnce(new Promise<void>(resolve => (finishWrite = resolve)));
+      const { result, unmount } = renderHook(() => useCopySessionMarkdown(() => 'CHAT'), { wrapper });
+
+      let copy!: Promise<void>;
+      act(() => {
+        copy = result.current.copyMarkdown();
+      });
+      await act(async () => {});
+      expect(writeText).toHaveBeenCalledTimes(1);
+      unmount();
+
+      await act(async () => {
+        finishWrite();
+        await copy;
+      });
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('restarts the 2s window on a repeated copy', async () => {
+      const { result } = renderHook(() => useCopySessionMarkdown(() => 'CHAT'), { wrapper });
+      await act(() => result.current.copyMarkdown());
+      act(() => vi.advanceTimersByTime(1500));
+      await act(() => result.current.copyMarkdown());
+      expect(vi.getTimerCount()).toBe(1);
+
+      act(() => vi.advanceTimersByTime(1500));
+      expect(result.current.copied).toBe(true);
+
+      act(() => vi.advanceTimersByTime(500));
+      expect(result.current.copied).toBe(false);
+    });
   });
 });

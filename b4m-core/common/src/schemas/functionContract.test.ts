@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FUNCTION_CONTRACT_LIMITS,
+  MAX_CONTRACT_DEPTH,
   compareFunctionOutput,
   hasFunctionEntryPoint,
   parseFunctionContract,
@@ -59,6 +60,45 @@ describe('parseFunctionContract', () => {
   it('leaves tests out of the contract when FUNCTION declares none', () => {
     const result = parseFunctionContract(sampleContract());
     expect(result.ok && 'tests' in result.contract).toBe(false);
+    expect(result.ok && 'mcp' in result.contract).toBe(false);
+  });
+
+  it('keeps the MCP servers and tools a function declares', () => {
+    const mcp = [
+      { server: 'mcp.example.org', tools: ['describe_tool', 'search_tools'] },
+      { server: 'tools.example.net', tools: ['geo.inverse'] },
+    ];
+    const result = parseFunctionContract({ ...sampleContract(), mcp });
+    expect(result.ok && result.contract.mcp).toEqual(mcp);
+  });
+
+  it.each([
+    ['not a list', { server: 'mcp.example.org', tools: ['a'] }, 'mcp'],
+    ['an empty list', [], 'mcp'],
+    ['too many servers', Array.from({ length: 5 }, (_, i) => ({ server: `s${i}.example.org`, tools: ['a'] })), 'mcp'],
+    ['a URL for a server', [{ server: 'https://mcp.example.org/mcp', tools: ['a'] }], 'mcp.0.server'],
+    ['an uppercase server', [{ server: 'MCP.example.org', tools: ['a'] }], 'mcp.0.server'],
+    ['a server with a port', [{ server: 'mcp.example.org:8443', tools: ['a'] }], 'mcp.0.server'],
+    ['a single-label server', [{ server: 'localhost', tools: ['a'] }], 'mcp.0.server'],
+    [
+      'a repeated server',
+      [
+        { server: 'mcp.example.org', tools: ['a'] },
+        { server: 'mcp.example.org', tools: ['b'] },
+      ],
+      'mcp.1.server',
+    ],
+    ['no tools', [{ server: 'mcp.example.org', tools: [] }], 'mcp.0.tools'],
+    [
+      'too many tools',
+      [{ server: 'mcp.example.org', tools: Array.from({ length: 17 }, (_, i) => `t${i}`) }],
+      'mcp.0.tools',
+    ],
+    ['a tool name with a space', [{ server: 'mcp.example.org', tools: ['run tool'] }], 'mcp.0.tools.0'],
+    ['a repeated tool', [{ server: 'mcp.example.org', tools: ['a', 'a'] }], 'mcp.0.tools.1'],
+    ['an unknown key', [{ server: 'mcp.example.org', tools: ['a'], url: 'x' }], 'mcp.0.url'],
+  ])('refuses an mcp declaration with %s', (_label, mcp, path) => {
+    expect(paths({ ...sampleContract(), mcp })).toContain(path);
   });
 
   it('refuses a value that is not a dict', () => {
@@ -275,12 +315,45 @@ describe('parseFunctionContract', () => {
     expect(problemsOf(contract)).toEqual([]);
   });
 
-  it('reports nesting too deep to serialize as too deep, not as invalid JSON', () => {
-    let deep = '1';
-    for (let i = 0; i < 5000; i++) deep = `{"a":${deep}}`;
+  // Builds an object nested `levels` deep iteratively, so the helper itself is stack-safe.
+  const nestedValue = (levels: number): unknown => {
+    let value: unknown = 1;
+    for (let i = 0; i < levels; i++) value = { a: value };
+    return value;
+  };
+  const withDescriptionDepth = (levels: number) => {
     const contract = sampleContract();
-    inputProperties(contract).span.description = JSON.parse(deep);
-    expect(problemsOf(contract)).toEqual([{ path: '', message: 'FUNCTION is nested too deeply to read' }]);
+    inputProperties(contract).span.description = nestedValue(levels);
+    return contract;
+  };
+  const tooDeep = [{ path: '', message: 'FUNCTION is nested too deeply to read' }];
+
+  it('does not flag nesting at the depth limit as too deep', () => {
+    // contract > inputs > properties > span > description already takes 4 levels.
+    expect(problemsOf(withDescriptionDepth(MAX_CONTRACT_DEPTH - 4))).not.toEqual(tooDeep);
+  });
+
+  it('flags nesting one level past the depth limit as too deep', () => {
+    expect(problemsOf(withDescriptionDepth(MAX_CONTRACT_DEPTH - 3))).toEqual(tooDeep);
+  });
+
+  it('reports very deep nesting as too deep on every host', () => {
+    expect(problemsOf(withDescriptionDepth(100000))).toEqual(tooDeep);
+  });
+
+  it('walks nodes shared by many paths once, so a branching chain cannot stall the depth check', () => {
+    // 2^40 paths over 40 distinct nodes, with the over-deep branch last so the whole shared chain is walked first.
+    let shared: unknown = 1;
+    for (let i = 0; i < 40; i++) shared = { a: shared, b: shared };
+    const contract = sampleContract();
+    inputProperties(contract).span.description = { a: shared, b: nestedValue(MAX_CONTRACT_DEPTH + 1) };
+    expect(problemsOf(contract)).toEqual(tooDeep);
+  });
+
+  it('still reports a cyclic contract as not valid JSON', () => {
+    const contract = sampleContract() as Record<string, unknown>;
+    contract.self = contract;
+    expect(problemsOf(contract)).toEqual([{ path: '', message: 'FUNCTION is not valid JSON' }]);
   });
 
   it('returns every problem together', () => {

@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   userWrite: vi.fn(),
   aiDecision: vi.fn(),
   releaseAfterVerdict: vi.fn(),
+  loadCaseBriefs: vi.fn(),
+  accountActivity: vi.fn(),
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 // The permission gate itself is adminApi's (covered by its own tests); these assert each route declares it.
@@ -58,6 +60,11 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   recordAdminActionFromRequest: h.record,
 }));
 vi.mock('@server/admin/ai/assessmentSuggestion', () => ({ recordDetectionAssessmentDecision: h.aiDecision }));
+vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs', () => ({
+  loadCaseBriefs: h.loadCaseBriefs,
+}));
+vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: { update: h.userWrite } }));
+vi.mock('@server/admin/detectionAccountActivity', () => ({ findDetectionAccountActivity: h.accountActivity }));
 vi.mock('@server/security/interventionRelease', () => ({ releaseHoldsAfterVerdict: h.releaseAfterVerdict }));
 vi.mock('@server/admin/ai/audit', () => ({
   withAiSuggestionId: (details: Record<string, unknown>, aiSuggestionId: string) => ({ ...details, aiSuggestionId }),
@@ -78,7 +85,7 @@ const REASON = 'Same cohort as last week';
 
 const request = (method: 'GET' | 'POST', options: { body?: unknown; query?: Record<string, string> } = {}) => {
   const { req, res } = createMocks({ method, body: options.body, query: options.query });
-  Object.assign(req, { user: { id: ADMIN_ID, isAdmin: true }, logger: { error: vi.fn() } });
+  Object.assign(req, { user: { id: ADMIN_ID, isAdmin: true }, logger: { error: vi.fn(), warn: vi.fn() } });
   return { req, res };
 };
 
@@ -119,6 +126,8 @@ beforeEach(async () => {
   h.record.mockReset().mockResolvedValue(null);
   h.userWrite.mockReset();
   h.releaseAfterVerdict.mockReset().mockResolvedValue(undefined);
+  h.loadCaseBriefs.mockReset().mockResolvedValue({ caseAccounts: [], briefs: [] });
+  h.accountActivity.mockReset().mockResolvedValue([]);
   if (!h.handlers.list) await loadRoutes();
 });
 
@@ -163,7 +172,16 @@ describe('GET /api/admin/shadow-detections', () => {
   });
 
   it('returns the accounts, burst peers and reviewers of the listed detections', async () => {
-    const accounts = [{ userId: 'u1', status: 'suspended', signupMethod: 'google', currentCredits: 0 }];
+    const accounts = [
+      {
+        userId: 'u1',
+        status: 'suspended',
+        signupMethod: 'google',
+        currentCredits: 0,
+        activeApiKeys: 2,
+        sameMailboxAccounts: 0,
+      },
+    ];
     const burstPeers = [{ detectionId: DETECTION_ID, userIds: ['u2'], truncated: false }];
     const reviewers = [{ userId: 'u3', name: 'Test Admin' }];
     h.list.mockResolvedValue({ data: [item()], truncated: false });
@@ -174,6 +192,146 @@ describe('GET /api/admin/shadow-detections', () => {
 
     expect(h.listContext).toHaveBeenCalledWith([expect.objectContaining({ id: DETECTION_ID })]);
     expect(res._getJSONData()).toMatchObject({ accounts, burstPeers, reviewers });
+  });
+
+  it('builds the case briefs once for the whole page from the listed detections and their context', async () => {
+    const accounts = [
+      {
+        userId: 'u1',
+        status: 'active',
+        signupMethod: 'otc',
+        currentCredits: 0,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      },
+      {
+        userId: 'u2',
+        status: 'active',
+        signupMethod: 'otc',
+        currentCredits: 0,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      },
+    ];
+    const burstPeers = [{ detectionId: DETECTION_ID, userIds: ['u2'], truncated: false }];
+    const caseAccount = {
+      userId: 'u1',
+      status: 'active',
+      maskedEmail: 'pe***@example.test',
+      username: 'person',
+      signedUpAt: new Date('2026-09-30T00:00:00Z'),
+      spent30d: 0,
+      grantCredits: 2000,
+      balance: 0,
+      activeApiKeys: 0,
+      shape: {
+        randomPlusTag: false,
+        dottedGmail: false,
+        disposableDomain: false,
+        aliasDomain: false,
+        generatedLocalPart: false,
+        keyboardMashUsername: false,
+      },
+    };
+    const brief = {
+      conclusion: 'needs_review',
+      headline: 'Network match only, no shared device',
+      reasons: [{ key: 'ip_only_match', text: 'Linked by network only, with no shared device' }],
+      members: [{ userId: 'u1', role: 'named', gapMinutes: 3, sharesDevice: false }],
+      recommendedVerdict: null,
+      recommendedAction: { kind: 'none' },
+    };
+    h.list.mockResolvedValue({ data: [item()], truncated: false });
+    h.listContext.mockResolvedValue({ accounts, burstPeers, reviewers: [] });
+    h.loadCaseBriefs.mockResolvedValue({ caseAccounts: [caseAccount], briefs: [{ detectionId: DETECTION_ID, brief }] });
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(h.loadCaseBriefs).toHaveBeenCalledTimes(1);
+    expect(h.loadCaseBriefs).toHaveBeenCalledWith({
+      items: [expect.objectContaining({ id: DETECTION_ID })],
+      burstPeers,
+      accounts,
+      onDeviceSpreadError: expect.any(Function),
+    });
+    const { onDeviceSpreadError } = h.loadCaseBriefs.mock.calls[0][0] as { onDeviceSpreadError: (e: unknown) => void };
+    onDeviceSpreadError(new TypeError('baseline timed out'));
+    expect((req as unknown as { logger: { warn: ReturnType<typeof vi.fn> } }).logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/device baseline/i),
+      { errorName: 'TypeError' }
+    );
+    expect(res._getJSONData()).toMatchObject({
+      caseAccounts: [{ userId: 'u1', maskedEmail: 'pe***@example.test', spent30d: 0 }],
+      briefs: [{ detectionId: DETECTION_ID, brief: { conclusion: 'needs_review', recommendedVerdict: null } }],
+    });
+  });
+
+  it('still lists the detections when the case briefs cannot be built', async () => {
+    h.list.mockResolvedValue({ data: [item()], truncated: false });
+    h.loadCaseBriefs.mockRejectedValue(new Error('aggregate timed out'));
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], caseAccounts: [], briefs: [] });
+    expect((req as unknown as { logger: { warn: ReturnType<typeof vi.fn> } }).logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/case briefs/i),
+      { errorName: 'Error' }
+    );
+  });
+
+  it('returns the API key use and signup grant of every listed account', async () => {
+    const accounts = [
+      {
+        userId: 'u1',
+        status: 'active',
+        signupMethod: 'google',
+        currentCredits: 377,
+        activeApiKeys: 1,
+        sameMailboxAccounts: 0,
+      },
+      {
+        userId: 'u2',
+        status: 'active',
+        signupMethod: 'otc',
+        currentCredits: 0,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      },
+    ];
+    const keyUse = new Date('2026-12-15T11:56:00Z');
+    h.list.mockResolvedValue({ data: [item()], truncated: false });
+    h.listContext.mockResolvedValue({ accounts, burstPeers: [], reviewers: [] });
+    h.accountActivity.mockResolvedValue([
+      { userId: 'u1', lastApiKeyUseAt: keyUse, receivedSignupGrant: true },
+      { userId: 'u2', lastApiKeyUseAt: null, receivedSignupGrant: false },
+    ]);
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(h.accountActivity).toHaveBeenCalledWith(['u1', 'u2'], expect.any(Object));
+    expect(res._getJSONData().accountActivity).toEqual([
+      { userId: 'u1', lastApiKeyUseAt: keyUse.toISOString(), receivedSignupGrant: true },
+      { userId: 'u2', lastApiKeyUseAt: null, receivedSignupGrant: false },
+    ]);
+  });
+
+  it('still lists the detections without account activity when that read fails', async () => {
+    h.list.mockResolvedValue({ data: [item()], truncated: false });
+    h.accountActivity.mockRejectedValue(new Error('aggregate timed out'));
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], accountActivity: [] });
+    expect((req as unknown as { logger: { warn: ReturnType<typeof vi.fn> } }).logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/account activity/i),
+      { errorName: 'Error' }
+    );
   });
 
   it('rejects an unknown filter', async () => {

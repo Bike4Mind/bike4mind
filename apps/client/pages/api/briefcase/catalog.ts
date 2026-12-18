@@ -1,3 +1,5 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { baseApi } from '@server/middlewares/baseApi';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
@@ -23,10 +25,14 @@ const toCaller = (req: Request): ICaller => ({
  * The read gate + visibility scoping + personal caller-scoping all live in the
  * service. Personal sub-queries return nothing for API-key callers.
  */
-const handler = baseApi()
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+})
   .use(requireFeatureEnabled('EnableBriefcase'))
   .use(rateLimit({ limit: 30, windowMs: 60 * 1000 }))
   .post(csrfProtection(), async (req, res) => {
+    if (refuseExchangeKey(req, res)) return;
     const parsed = BriefcaseBatchRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid batch request', details: parsed.error.flatten() });

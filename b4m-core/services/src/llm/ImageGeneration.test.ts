@@ -1,3 +1,4 @@
+const imageUsageWire = vi.hoisted(() => ({ enabled: false, generate: vi.fn(), edit: vi.fn() }));
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ImageGenerationBodySchema, ImageGenerationService } from './ImageGeneration';
 import type { SaveGeneratedAssetFn } from './saveGeneratedImage';
@@ -11,6 +12,7 @@ import {
   ModelBackend,
   type ISessionDocument,
   type ModelInfo,
+  monthlySpendPeriod,
   insufficientCreditsError,
   usdToCredits,
 } from '@bike4mind/common';
@@ -31,6 +33,15 @@ import { moderateImageOrThrow } from './imageModerationGate';
 import { startQuestHeartbeat } from './questHeartbeat';
 
 const notFrozen = { findActiveForSubject: async () => null };
+const noKeySpend = {
+  userApiKeys: { findSpendState: async () => null, incrementSpend: async () => undefined },
+  oauthGrants: {
+    findSpendState: async () => null,
+    findSpendStateById: async () => null,
+    incrementMonthlySpend: async () => undefined,
+    incrementMonthlySpendById: async () => undefined,
+  },
+};
 
 // The real stochastic rounding, with its draw pinned so the final debit is assertable.
 const { settlementDraw } = vi.hoisted(() => ({ settlementDraw: vi.fn(() => 0.5) }));
@@ -62,11 +73,15 @@ vi.mock('@bike4mind/utils', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/utils')>();
   return {
     ...actual,
-    aiImageService: vi.fn(() => ({
-      edit: mockGeminiEdit,
-      generate: mockGeminiGenerate,
-      transform: mockKontextTransform,
-    })),
+    aiImageService: vi.fn((...args: Parameters<typeof actual.aiImageService>) =>
+      imageUsageWire.enabled
+        ? actual.aiImageService(args[0], args[1], { ...args[2], log: vi.fn() } as Logger, args[3], args[4])
+        : {
+            edit: mockGeminiEdit,
+            generate: mockGeminiGenerate,
+            transform: mockKontextTransform,
+          }
+    ),
     getSettingsMap: vi.fn().mockResolvedValue({}),
     getSettingsValue: vi.fn(actual.getSettingsValue),
     ClientMessageSender: vi.fn().mockImplementation(function () {
@@ -563,6 +578,7 @@ describe('ImageGenerationService.invoke (image-parameter passthrough)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById },
         quests: { create, update, getMostRecentChatHistory, findById: questsFindById },
       },
@@ -714,6 +730,7 @@ describe('ImageGenerationService.process (Gemini provider-dispatch parameter pas
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById, update, updateMany },
         users: { findById: vi.fn(async () => ({ id: 'user1', currentCredits: 1_000_000 })) },
         organizations: { findById: vi.fn(async () => null) },
@@ -790,6 +807,7 @@ describe('ImageGenerationService.process (Gemini edit-path model passthrough)', 
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById, update, updateMany },
         users: { findById: vi.fn(async () => ({ id: 'user1', currentCredits: 1_000_000 })) },
         organizations: { findById: vi.fn(async () => null) },
@@ -858,6 +876,7 @@ describe('ImageGenerationService.process (prompt truncation)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById: vi.fn(async () => quest as any), update: vi.fn(), updateMany: vi.fn() },
         users: { findById: vi.fn(async () => ({ id: 'user1', currentCredits: 1_000_000 })) },
         organizations: { findById: vi.fn(async () => null) },
@@ -961,6 +980,7 @@ describe('ImageGenerationService.process (usage event on a charged generation)',
       creditHolds,
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: {
           findById: vi.fn(async () => quest),
           update: vi.fn(),
@@ -1016,6 +1036,50 @@ describe('ImageGenerationService.process (usage event on a charged generation)',
   afterEach(async () => {
     const actual = await vi.importActual<typeof import('@bike4mind/utils')>('@bike4mind/utils');
     vi.mocked(getSettingsValue).mockImplementation(actual.getSettingsValue);
+  });
+
+  it('records native Images aggregate usage once for a real OpenAI batch without changing financials', async () => {
+    imageUsageWire.enabled = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        const expected = 'https://api.openai.com/v1/images/generations';
+        if (url !== expected) throw new Error('External network disabled in image usage tests');
+        return new Response(JSON.stringify(await imageUsageWire.generate()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      })
+    );
+    imageUsageWire.generate.mockResolvedValue({
+      data: [{ b64_json: 'AAAA' }, { b64_json: 'AAAA' }],
+      usage: { input_tokens: 7, output_tokens: 12, total_tokens: 19 },
+    });
+    vi.mocked(getAvailableModels).mockResolvedValue([gptImageModelInfo]);
+    vi.mocked(getEffectiveLLMApiKeys).mockResolvedValueOnce({ openai: 'test-key' } as never);
+    const record = vi.fn().mockResolvedValue(null);
+    try {
+      const quest = await runCharged(record, { model: ImageModels.GPT_IMAGE_2, n: 2 });
+      expect(record.mock.calls, JSON.stringify(quest)).toHaveLength(1);
+      expect(record.mock.calls[0][0]).toMatchObject({
+        imageProviderUsage: {
+          api: 'images',
+          method: 'generate',
+          input: { status: 'reported', value: 7 },
+          output: { status: 'reported', value: 12 },
+        },
+        units: 2,
+        costUsd: 0.02,
+        outputTokens: 0,
+        cacheWriteTokens: 0,
+      });
+      expect(imageUsageWire.generate).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(record.mock.calls[0][0].imageProviderUsage)).not.toContain('AAAA');
+    } finally {
+      imageUsageWire.enabled = false;
+      vi.unstubAllGlobals();
+    }
   });
 
   it('has landed the usage event by the time process() returns', async () => {
@@ -1315,6 +1379,7 @@ describe('ImageGenerationService.process (GPT-Image omitted-quality pin)', () =>
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById: vi.fn(async () => quest as any), update: vi.fn(), updateMany: vi.fn() },
         users: { findById: vi.fn(async () => ({ id: 'user1', currentCredits: 1_000_000 })) },
         organizations: { findById: vi.fn(async () => null) },
@@ -1387,6 +1452,7 @@ describe('ImageGenerationService.process (size normalization)', () => {
       creditHolds: makeCreditHolds(),
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: {
           findById: vi.fn(async () => quest as any),
           update: vi.fn(),
@@ -1661,6 +1727,7 @@ describe('ImageGenerationService.invoke (retry quest bound to its session)', () 
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' }) as ISessionDocument) },
         quests: {
           update,
@@ -1739,6 +1806,7 @@ describe('ImageGenerationService quest partial writes', () => {
       startImageGenerationProcess?: ReturnType<typeof vi.fn>;
       saveGeneratedAsset?: SaveGeneratedAssetFn;
       spendFreezes?: { findActiveForSubject: ReturnType<typeof vi.fn> };
+      keySpend?: typeof noKeySpend;
     } = {}
   ) => {
     const quest: Record<string, unknown> = {
@@ -1756,6 +1824,7 @@ describe('ImageGenerationService quest partial writes', () => {
       creditHolds,
       db: {
         spendFreezes: opts.spendFreezes ?? notFrozen,
+        keySpend: opts.keySpend ?? noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' }) as ISessionDocument) },
         quests: {
           findById: vi.fn(async () => quest as never),
@@ -2018,6 +2087,40 @@ describe('ImageGenerationService quest partial writes', () => {
     expect(creditHolds.hold).not.toHaveBeenCalled();
     expect(creditHolds.settle).not.toHaveBeenCalled();
     expect(callArgs(update).find(arg => arg.status === 'done')?.creditsUsed).toBe(7);
+  });
+
+  it('refuses a key at its monthly spend cap with spend_cap_exceeded before the hold and the provider call', async () => {
+    vi.mocked(getAvailableModels).mockResolvedValue([geminiModelInfo]);
+    mockGeminiEdit.mockReset();
+    const findSpendState = vi.fn(async () => ({
+      name: 'capped key',
+      userId: 'user1',
+      monthlySpendCap: 1,
+      monthSpend: { period: monthlySpendPeriod(new Date()), credits: 5 },
+    }));
+    const { service, update, creditHolds } = makeService({
+      keySpend: { ...noKeySpend, userApiKeys: { ...noKeySpend.userApiKeys, findSpendState } },
+    });
+    enforceCredits(service);
+
+    await service.process({
+      body: {
+        sessionId: 'session1',
+        questId: 'quest1',
+        userId: 'user1',
+        prompt: 'make it blue',
+        model: ImageModels.GEMINI_3_PRO_IMAGE,
+        fabFileIds: ['f1'],
+        intent: 'continuation',
+        apiKeyId: 'key-1',
+      } as never,
+      logger: silentLogger,
+    });
+
+    expect(findSpendState).toHaveBeenCalledWith('key-1');
+    expect(creditHolds.hold).not.toHaveBeenCalled();
+    expect(mockGeminiEdit).not.toHaveBeenCalled();
+    expect(callArgs(update).find(arg => arg.type === 'error')?.errorCode).toBe('spend_cap_exceeded');
   });
 
   describe('spend freeze with credit enforcement off', () => {
@@ -2386,6 +2489,7 @@ describe('ImageGenerationService.process (terminal state on early failure)', () 
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById: vi.fn(async () => quest), update, updateMany: vi.fn(async () => undefined) },
         users: { findById: usersFindById },
         organizations: { findById: vi.fn(async () => null) },

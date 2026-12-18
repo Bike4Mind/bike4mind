@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import type { OverwatchLane } from '@bike4mind/common';
 
@@ -95,7 +96,7 @@ export const analyticsHopRepository = {
     return AnalyticsHop.findOneAndUpdate(
       { hopId: opts.hopId, dest: opts.dest, redeemedAt: null, createdAt: { $gte: opts.mintedSince } },
       { $set: { redeemedAt: opts.now, ...(opts.sessionId !== undefined && { redeemedSessionId: opts.sessionId }) } },
-      { new: true }
+      { returnDocument: 'after' }
     )
       .lean<IAnalyticsHopDoc>()
       .exec();
@@ -123,7 +124,7 @@ export const analyticsHopRepository = {
         boundAt: null,
       },
       { $set: { boundAt: opts.now }, $unset: { expiresAt: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     )
       .lean<IAnalyticsHopDoc>()
       .exec();

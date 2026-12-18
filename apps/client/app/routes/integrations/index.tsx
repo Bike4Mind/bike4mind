@@ -7,6 +7,7 @@ import { PageTab, pageTabListSx } from '@client/app/components/common/pageTabs';
 import ApiTabContent from '@client/app/components/ProfileModal/ApiTabContent';
 import IntegrationsGallery from '@client/app/components/integrations/IntegrationsGallery';
 import { useMobileHeader } from '@client/app/hooks/useMobileHeader';
+import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { integrationsRoute, type ConnectionsTab } from '@client/app/router';
 
 /** /integrations ("Connections"): the integrations gallery and the API keys, as two tabs. */
@@ -14,6 +15,7 @@ const IntegrationsPage = () => {
   const { t } = useTranslation();
   const title = t('connections.title', 'Connections');
   useMobileHeader(title);
+  useDocumentTitle(title);
   const { source, tab } = integrationsRoute.useSearch();
   const activeTab: ConnectionsTab = tab ?? 'integrations';
   const navigate = useNavigate();

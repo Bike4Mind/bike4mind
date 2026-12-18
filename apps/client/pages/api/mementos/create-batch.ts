@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { Memento } from '@bike4mind/database';
-import { isZodError } from '@bike4mind/common';
+import { TEMPORARY_SESSION_REFUSAL, isZodError } from '@bike4mind/common';
+import { anyTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
 import { baseApi } from '@server/middlewares/baseApi';
 import {
   MementoGroomingService,
@@ -22,6 +23,10 @@ const handler = baseApi().post(async (req: Request, res: Response) => {
       return res.status(400).json({
         error: `Session ID is required for all mementos. Found ${invalidMementos.length} mementos without session ID.`,
       });
+    }
+
+    if (await anyTemporarySession(parsedArray.map(m => m.sessionId))) {
+      return res.status(403).json({ error: `${TEMPORARY_SESSION_REFUSAL} used for memory.` });
     }
 
     // Synchronous memory limit enforcement: check usage before creating new mementos

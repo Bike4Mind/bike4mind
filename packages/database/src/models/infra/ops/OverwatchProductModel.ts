@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 
 const ModelName = 'OverwatchProduct';
@@ -222,7 +223,7 @@ export const overwatchProductRepository = {
     const result = await OverwatchProduct.findOneAndUpdate(
       { productId: data.productId },
       { $set: data },
-      { upsert: true, new: true, lean: true }
+      { upsert: true, returnDocument: 'after', lean: true }
     );
     return withArrayDefaults(result as IOverwatchProductDoc);
   },

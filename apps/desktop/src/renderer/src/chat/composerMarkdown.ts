@@ -160,7 +160,7 @@ export function caretInCode(
   text: string,
   caret: number,
   ranges: CodeRange[] = codeRanges(text),
-  inBlock: boolean = caretInFencedBlock(text, caret),
+  inBlock: boolean = caretInFencedBlock(text, caret)
 ): boolean {
   if (inBlock) return true;
   return ranges.some(range => range.kind === 'inline' && range.start < caret && caret < range.end);

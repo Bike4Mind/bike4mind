@@ -119,6 +119,73 @@ describe('ChatService tool scope for a session saved on the bare repo', () => {
   });
 });
 
+describe('ChatService restoring a worktree removed from disk', () => {
+  type Preparation = { ensureWorkspace(s: unknown, name: string): Promise<{ error: string } | null> };
+
+  /** A session whose first turn cut its worktree, which the test then deletes from under it. */
+  async function sessionInItsWorktree(name: string) {
+    const { main } = await repository(name);
+    const store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-chip-sessions-')), 'test-model');
+    const service = new ChatService({
+      store,
+      access: { list: async () => [] } as unknown as AccessStore,
+      logger: { debug: vi.fn(), warn: vi.fn() },
+      getApiClient: () => null,
+      getEnvironmentUrl: () => 'http://localhost:3000',
+      emit: vi.fn(),
+    });
+    const created = await service.createCodeSession({ directory: main, branch: 'main', workspace: true });
+    if (!created.ok) throw new Error(created.error);
+    const id = created.session.id;
+    const prepare = (session: unknown) =>
+      (service as unknown as Preparation).ensureWorkspace(session, 'restore fixture');
+    expect(await prepare(await store.get(id))).toBeNull();
+    const project = (await store.get(id))?.project;
+    if (!project?.workspaceBranch) throw new Error('the first turn cut no worktree');
+    return { main, store, id, prepare, worktree: project.workingDirectory, branch: project.workspaceBranch };
+  }
+
+  it.each([
+    ['pruned from git', true],
+    ['still registered with git', false],
+  ])('checks the branch out again at the same path when the folder was %s', async (_label, prune) => {
+    const { main, store, id, prepare, worktree, branch } = await sessionInItsWorktree(prune ? 'iota' : 'kappa');
+    await rm(worktree, { recursive: true, force: true });
+    if (prune) await git(main, ['worktree', 'prune']);
+
+    expect(await prepare(await store.get(id))).toBeNull();
+
+    const project = (await store.get(id))?.project;
+    expect(project?.workingDirectory).toBe(worktree);
+    expect(project?.workspaceBranch).toBe(branch);
+    expect(await currentBranch(worktree)).toBe(branch);
+    expect((await listWorktrees(main)).filter(entry => entry.branch === branch)).toEqual([{ path: worktree, branch }]);
+  });
+
+  it('refuses the turn, naming the folder, when the branch is gone too, and cuts nothing new', async () => {
+    const { main, store, id, prepare, worktree, branch } = await sessionInItsWorktree('lambda');
+    await rm(worktree, { recursive: true, force: true });
+    await git(main, ['worktree', 'prune']);
+    await git(main, ['branch', '-D', branch]);
+    const before = (await listWorktrees(main)).length;
+
+    const refusal = await prepare(await store.get(id));
+
+    expect(refusal?.error).toContain(worktree);
+    expect(refusal?.error).toContain(branch);
+    expect(await branchExists(main, branch)).toBe(false);
+    expect(await listWorktrees(main)).toHaveLength(before);
+    expect((await store.get(id))?.project?.workingDirectory).toBe(worktree);
+  });
+
+  it('leaves a session whose worktree is still there alone', async () => {
+    const { store, id, prepare, worktree } = await sessionInItsWorktree('mu');
+
+    expect(await prepare(await store.get(id))).toBeNull();
+    expect((await store.get(id))?.project?.workingDirectory).toBe(worktree);
+  });
+});
+
 describe('ChatService.updateProject', () => {
   let store: SessionStore;
   let service: ChatService;

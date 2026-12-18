@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   IMcpOAuthPendingDocument,
   IMcpOAuthPendingRepository,
@@ -63,7 +64,7 @@ class McpOAuthPendingRepository
           createdAt: { $gt: new Date(now.getTime() - MCP_OAUTH_PENDING_TTL_SECONDS * 1000) },
         },
         { $set: { consumedAt: now } },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .select('+codeVerifierEnc');
     return result?.toJSON() ?? null;

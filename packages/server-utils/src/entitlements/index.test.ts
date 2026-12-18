@@ -30,7 +30,9 @@ vi.mock('../models/Subscription', () => ({
 }));
 
 const { findPlanHolderOrgIds } = vi.hoisted(() => ({ findPlanHolderOrgIds: vi.fn(async (): Promise<string[]> => []) }));
-vi.mock('@bike4mind/database', () => ({ organizationRepository: { findPlanHolderOrgIds } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findPlanHolderOrgIds },
+}));
 vi.mock('@bike4mind/observability', () => ({ Logger: { globalInstance: { warn: vi.fn() } } }));
 
 // Fixture registry: behavior of the real rows is covered by

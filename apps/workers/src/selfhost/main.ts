@@ -26,6 +26,7 @@ import { dispatch as generationCallbackDispatch } from '@workers/queueHandlers/g
 import { dispatch as generationJobDispatch } from '@workers/queueHandlers/generationJob';
 import { modelDiscoveryIntervalMs, runScheduledDiscovery } from '@bike4mind/server-utils/modelDiscovery/scheduledRun';
 import { isDiscoveryDriver, startDiscoveryOnStartup } from '@bike4mind/server-utils/modelDiscovery/startupLeg';
+import { warnExpiringModels } from '@workers/modelDiscovery/warnExpiringModels';
 import { runStuckBatchSweep } from '@workers/cron/dataLakeBatchReconcile';
 import { runResearchScheduleTick } from '@workers/cron/dataLakeResearchSchedule';
 import { SelfHostWorker } from './selfHostWorker';
@@ -40,6 +41,8 @@ import { registerDataLakeCleanupQueue } from './dataLakeCleanupQueue';
 import { registerTelemetryCleanup } from './telemetryCleanup';
 import { registerSignupIpRetention } from './signupIpRetention';
 import { registerApiKeyBaselineCalculation } from './apiKeyBaselineCalculation';
+import { registerApiKeyExpiryReminder } from './apiKeyExpiryReminder';
+import { registerLakeDigest } from './lakeDigest';
 import { registerLakeInconsistencySweep } from './lakeInconsistencySweep';
 import { registerCreditLotSweep } from './creditLotSweep';
 import { registerSpendReconciliation } from './spendReconciliation';
@@ -59,12 +62,14 @@ import { registerAccountDeletionSweep } from './accountDeletionSweep';
 import { registerOrganizationRetention } from './organizationRetention';
 import { registerRealtimeConnectionSweep } from './realtimeConnectionSweep';
 import { registerIntegrationHealthCheck } from './integrationHealthCheck';
+import { registerStatusTick } from './statusTick';
 import { registerLakeHealthSweep } from './lakeHealthSweep';
 import { registerHelpDatalakeIngest } from './helpDatalakeIngest';
 import { registerDriveLakeResyncPoll } from './driveLakeResyncPoll';
 import { registerStorageReconciliation } from './storageReconciliation';
 import { registerGitHubLakeReconcile } from './githubLakeReconcile';
 import { registerLakeConnectorOrphanReap } from './lakeConnectorOrphanReap';
+import { registerLakePlaceholderSweep } from './lakePlaceholderSweep';
 import { dispatchSelfHostEvent } from './eventDispatch';
 import { runChunkRescueSweep, runStrandedVectorizeRescue } from '@workers/s3/chunkRescueSweep';
 import { runModerationRescueSweep } from '@workers/s3/moderationRescueSweep';
@@ -149,15 +154,19 @@ async function main() {
   registerOrganizationRetention(worker);
   registerRealtimeConnectionSweep(worker);
   registerIntegrationHealthCheck(worker, bootLogger);
+  registerStatusTick(worker);
   registerLakeHealthSweep(worker);
   registerHelpDatalakeIngest(worker);
   registerDriveLakeResyncPoll(worker);
   registerStorageReconciliation(worker);
   registerGitHubLakeReconcile(worker);
   registerLakeConnectorOrphanReap(worker);
+  registerLakePlaceholderSweep(worker);
   registerTelemetryCleanup(worker);
   registerSignupIpRetention(worker);
   registerApiKeyBaselineCalculation(worker);
+  registerApiKeyExpiryReminder(worker);
+  registerLakeDigest(worker);
   registerLakeInconsistencySweep(worker);
   registerCreditLotSweep(worker);
   registerSpendReconciliation(worker);
@@ -403,6 +412,8 @@ async function main() {
   }
 
   worker.start();
+
+  void warnExpiringModels(bootLogger);
 
   // registerScheduledTask arms an interval and does not fire on registration,
   // so without this a fresh container waits a full interval for its first run.

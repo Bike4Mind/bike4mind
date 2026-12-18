@@ -143,6 +143,25 @@ vi.mock('@bike4mind/database', () => ({
     personalSpendSince: async () => [],
   },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    cacheRepository: root.cacheRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    newAccountSpendCapAdapters: root.newAccountSpendCapAdapters,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
 // Keep the real pure cap helper and the real membership predicate so org-billed tests exercise
 // the actual decisions the handler depends on; only the write (deductCreditsWithOrgSupport) is
 // stubbed. A hand-written stand-in for either would drift from the shared implementation.
@@ -173,6 +192,11 @@ vi.mock('@bike4mind/utils', async importActual => ({
   aiMusicService: (...a: unknown[]) => generatorFactory(...a),
   getSettingsValue: (...a: unknown[]) => getSettingsValue(...a),
   getSettingsMap: (...a: unknown[]) => getSettingsMap(...a),
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getSettingsMap: (...a: unknown[]) => getSettingsMap(...a),
+  getSettingsValue: (...a: unknown[]) => getSettingsValue(...a),
 }));
 vi.mock('@bike4mind/server-utils/utils/saveGeneratedAssetToFiles', () => ({
   saveGeneratedAssetToFiles: (...a: unknown[]) => saveGeneratedAssetToFiles(...a),

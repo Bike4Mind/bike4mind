@@ -1,4 +1,4 @@
-import { findForbiddenMcpEnvKeys } from '@bike4mind/mcp';
+import { findForbiddenMcpEnvKeys } from '@bike4mind/mcp/childEnv';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 
 /**

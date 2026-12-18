@@ -14,7 +14,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
  * Read-only. One page of credit purchases and subscription payments, newest first. Same gate as Revenue.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: 'analytics:read' },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 })

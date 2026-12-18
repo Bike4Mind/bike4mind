@@ -67,12 +67,12 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 // allowed request count for real.
 vi.mock('@bike4mind/database', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/database')>()),
-  connectDB: vi.fn().mockResolvedValue(undefined),
   Quest: {
     countDocuments: mockRefs.countQuests,
     aggregate: mockRefs.aggregateQuests,
   },
 }));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 import { Cache, cacheRepository } from '@bike4mind/database';
 import handler, {

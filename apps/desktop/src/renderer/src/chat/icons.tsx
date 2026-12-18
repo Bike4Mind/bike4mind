@@ -68,6 +68,15 @@ export function ChevronIcon({ open }: { open: boolean }) {
   );
 }
 
+/** A row that opens somewhere else, as the account menu's version row does. */
+export function ChevronRightIcon() {
+  return (
+    <Glyph>
+      <path d="M6 4l4 4-4 4" />
+    </Glyph>
+  );
+}
+
 /** A find step: up to the previous match, or down to the next. */
 export function FindStepIcon({ direction }: { direction: 'up' | 'down' }) {
   return (
@@ -180,6 +189,16 @@ export function PaperclipIcon() {
 }
 
 /** Which b4m backend answers. A server, not a laptop: this app's agent always runs here. */
+export function CpuIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <rect x="4" y="4" width="8" height="8" rx="1.2" />
+      <rect x="6.5" y="6.5" width="3" height="3" rx="0.5" />
+      <path d="M6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6h2.5M1.5 10h2.5M12 6h2.5M12 10h2.5" />
+    </Glyph>
+  );
+}
+
 export function ServerIcon({ size }: { size?: number } = {}) {
   return (
     <Glyph size={size}>
@@ -262,6 +281,24 @@ export function HourglassIcon({ size }: { size?: number } = {}) {
   );
 }
 
+export function ClockIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 4.75V8l2.25 1.5" />
+    </Glyph>
+  );
+}
+
+export function TemporaryChatIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <circle cx="8" cy="8" r="6.25" strokeDasharray="2.4 1.9" />
+      <path d="M8 4.75V8l2.25 1.5" />
+    </Glyph>
+  );
+}
+
 export function CheckIcon() {
   return (
     <Glyph>
@@ -296,6 +333,19 @@ export function PanelRightIcon() {
     <Glyph>
       <rect x="2" y="3" width="12" height="10" rx="2" />
       <path d="M9.5 3v10" />
+    </Glyph>
+  );
+}
+
+/** Agent View's composer toggle: a panel with its bottom row marked off, filled while that row is shown. */
+export function PanelBottomIcon({ shown }: { shown: boolean }) {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="10" rx="2" />
+      <path d="M2 9.5h12" />
+      {shown && (
+        <path d="M2.5 9.5h11v1.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5z" fill="currentColor" stroke="none" />
+      )}
     </Glyph>
   );
 }
@@ -456,6 +506,33 @@ export function StopIcon() {
   );
 }
 
+export function PlayIcon() {
+  return (
+    <Glyph>
+      <path d="M5 3.25v9.5L12.5 8z" fill="currentColor" />
+    </Glyph>
+  );
+}
+
+export function PauseIcon() {
+  return (
+    <Glyph>
+      <rect x="4" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+      <rect x="9.25" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+    </Glyph>
+  );
+}
+
+/** A spoken line: a speaker with one sound wave. */
+export function SpeakerIcon() {
+  return (
+    <Glyph>
+      <path d="M3 6.25h2.25L8.5 3.5v9L5.25 9.75H3z" />
+      <path d="M10.75 5.75a3.25 3.25 0 0 1 0 4.5" />
+    </Glyph>
+  );
+}
+
 /** Clear the finished list. Only ever offered beside tasks that have already ended. */
 export function TrashIcon() {
   return (
@@ -587,6 +664,14 @@ export function ReloadIcon() {
   );
 }
 
+export function LoopIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <path d="M2.5 7V5.5a2 2 0 0 1 2-2h8m-2.5-2.25 2.5 2.25L10 5.75M13.5 9v1.5a2 2 0 0 1-2 2h-8M6 10.25l-2.5 2.25L6 14.75" />
+    </Glyph>
+  );
+}
+
 /** The account itself, for the menu row that opens the profile. */
 export function UserIcon() {
   return (
@@ -660,6 +745,16 @@ export function PullRequestIcon({ size }: { size?: number } = {}) {
       <circle cx="4.5" cy="12.2" r="1.6" />
       <circle cx="11.5" cy="12.2" r="1.6" />
       <path d="M4.5 5.4v5.2M11.5 10.6V6.5a2 2 0 00-2-2H7.5M8.8 3.2 7.5 4.5l1.3 1.3" />
+    </Glyph>
+  );
+}
+
+/** A pull request someone else wrote that this conversation reviews: an eye, so it never reads as the user's own PR. */
+export function ReviewPullRequestIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8Z" />
+      <circle cx="8" cy="8" r="2" />
     </Glyph>
   );
 }
@@ -742,6 +837,17 @@ export function ImageIcon() {
       <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
       <circle cx="6" cy="6.5" r="1.1" />
       <path d="M2.75 11.5 6.5 8.25l2.25 2 1.75-1.5 3 2.5" />
+    </Glyph>
+  );
+}
+
+/** Direct, the AI director: a clapperboard. */
+export function ClapperIcon() {
+  return (
+    <Glyph>
+      <rect x="2.5" y="7" width="11" height="6.5" rx="1" />
+      <path d="M2.5 7 12.7 4a.8.8 0 0 1 1 .55l.3 1L3.1 8.8" />
+      <path d="M6 6l1.2 1.6M9.4 5l1.2 1.6" />
     </Glyph>
   );
 }
@@ -951,6 +1057,16 @@ export function RailStudioIcon() {
   );
 }
 
+/** A window over a grid of tiles: the things replies made, kept. */
+export function RailArtifactsIcon() {
+  return (
+    <Glyph size={RAIL_GLYPH}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
+      <path d="M2.5 6h11M6.5 6v7.5M6.5 9.75h7" />
+    </Glyph>
+  );
+}
+
 /** Stacked frames: everything made, kept. */
 export function RailLibraryIcon() {
   return (
@@ -958,6 +1074,79 @@ export function RailLibraryIcon() {
       <rect x="2.5" y="5" width="9" height="8.5" rx="1.5" />
       <path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7" />
       <path d="m2.5 11.5 2.5-2.5 2 2 1.5-1.5 3 3" />
+    </Glyph>
+  );
+}
+
+export function KeyIcon() {
+  return (
+    <Glyph>
+      <circle cx="5.5" cy="10.5" r="2.5" />
+      <path d="M7.3 8.7L13 3m-2 2l1.5 1.5M9.5 6.5L11 8" />
+    </Glyph>
+  );
+}
+
+export function LockIcon() {
+  return (
+    <Glyph>
+      <rect x="3" y="7" width="10" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5a2.5 2.5 0 015 0v2" />
+    </Glyph>
+  );
+}
+
+export function UsersIcon() {
+  return (
+    <Glyph>
+      <circle cx="6" cy="5.5" r="2.2" />
+      <path d="M2 13c0-2.2 1.8-3.8 4-3.8s4 1.6 4 3.8" />
+      <path d="M10.5 3.5a2.2 2.2 0 010 4M12 9.5c1.3.5 2 1.7 2 3.5" />
+    </Glyph>
+  );
+}
+
+export function LinkIcon() {
+  return (
+    <Glyph>
+      <path d="M6.5 9.5l3-3M7 4.5l.8-.8a2.5 2.5 0 013.5 3.5l-.8.8M9 11.5l-.8.8a2.5 2.5 0 01-3.5-3.5l.8-.8" />
+    </Glyph>
+  );
+}
+
+export function ListIcon() {
+  return (
+    <Glyph>
+      <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" />
+    </Glyph>
+  );
+}
+
+/** View counts: an open eye. */
+export function EyeIcon() {
+  return (
+    <Glyph>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </Glyph>
+  );
+}
+
+/** The filter popover's button: a funnel. */
+export function FilterIcon() {
+  return (
+    <Glyph>
+      <path d="M2.5 3.5h11l-4.25 5v4l-2.5 1v-5z" />
+    </Glyph>
+  );
+}
+
+/** Desktop-width preview: a screen on its stand. */
+export function MonitorIcon() {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="8" rx="1.25" />
+      <path d="M8 11v2.5M5.5 13.5h5" />
     </Glyph>
   );
 }

@@ -2,9 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { checkVisibility, type VisibilityCheckArtifact } from './checkVisibility';
 import type { PublishUser } from './checkScopePermission';
 
-const { mockUserFindById, projectFindOne } = vi.hoisted(() => ({
+const { mockUserFindById, projectFindOne, mockOrgFindById } = vi.hoisted(() => ({
   mockUserFindById: vi.fn(),
   projectFindOne: vi.fn(),
+  mockOrgFindById: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -14,6 +15,11 @@ vi.mock('@bike4mind/database', () => ({
     }),
   },
   Project: { findOne: (...a: unknown[]) => projectFindOne(...a) },
+  Organization: {
+    findById: (...a: unknown[]) => ({
+      select: () => ({ lean: () => Promise.resolve(mockOrgFindById(...a)) }),
+    }),
+  },
 }));
 
 // Project.findOne(...).select('_id').lean()
@@ -22,6 +28,7 @@ const lean = (value: unknown) => ({ select: () => ({ lean: () => Promise.resolve
 const artifact = (over: Partial<VisibilityCheckArtifact> = {}): VisibilityCheckArtifact => ({
   visibility: 'private',
   ownerId: 'owner1',
+  tier: 'user',
   scopeId: 'scope1',
   accessGate: null,
   ...over,
@@ -88,6 +95,37 @@ describe('checkVisibility', () => {
     });
   });
 
+  describe('organization-tier owner', () => {
+    const ORG = 'a'.repeat(24);
+    const orgPage = artifact({ visibility: 'organization', tier: 'organization', scopeId: ORG, ownerId: 'owner1' });
+
+    beforeEach(() => {
+      mockOrgFindById.mockReset();
+    });
+
+    it('admits the owner while they are still on the roster', async () => {
+      mockOrgFindById.mockResolvedValue({ userId: 'boss', users: [{ userId: 'owner1' }] });
+      expect(await checkVisibility(orgPage, user({ id: 'owner1' }))).toEqual({ ok: true });
+    });
+
+    it('refuses an owner who has left the org, even with a stale organizationId pointer', async () => {
+      mockOrgFindById.mockResolvedValue({ userId: 'boss', users: [] });
+      const r = await checkVisibility(orgPage, user({ id: 'owner1', organizationId: 'org_other' }));
+      expect(r).toMatchObject({ ok: false, status: 403 });
+    });
+
+    it('refuses the owner when the org no longer exists', async () => {
+      mockOrgFindById.mockResolvedValue(null);
+      expect(await checkVisibility(orgPage, user({ id: 'owner1' }))).toMatchObject({ ok: false, status: 403 });
+    });
+
+    it('keeps a private org-tier page from a departed owner', async () => {
+      mockOrgFindById.mockResolvedValue({ userId: 'boss', users: [] });
+      const r = await checkVisibility({ ...orgPage, visibility: 'private' }, user({ id: 'owner1' }));
+      expect(r).toMatchObject({ ok: false, status: 403 });
+    });
+  });
+
   it('403s private for a non-owner non-admin', async () => {
     const r = await checkVisibility(artifact({ visibility: 'private' }), user());
     expect(r).toMatchObject({ ok: false, status: 403 });
@@ -122,7 +160,7 @@ describe('checkVisibility', () => {
 });
 
 // Access gates (issue #383) - layered on top of visibility: 'public'
-const gatedBase = { ownerId: 'owner1', scopeId: 'scope1' } as const;
+const gatedBase = { ownerId: 'owner1', tier: 'user', scopeId: 'scope1' } as const;
 const gViewer = { id: 'viewer1' };
 const gOwner = { id: 'owner1' };
 const gAdmin = { id: 'someone', isAdmin: true };
@@ -151,6 +189,13 @@ describe('checkVisibility - passphrase gate', () => {
   it('owner and admin bypass their own gate', async () => {
     expect(await checkVisibility(gated, gOwner)).toEqual({ ok: true });
     expect(await checkVisibility(gated, gAdmin)).toEqual({ ok: true });
+  });
+  it('an owner who left the org no longer bypasses the gate on an org-tier page', async () => {
+    const orgGated = { ...gated, tier: 'organization' as const, scopeId: 'c'.repeat(24) };
+    mockOrgFindById.mockResolvedValue({ userId: 'boss', users: [] });
+    expect(await checkVisibility(orgGated, gOwner)).toMatchObject({ ok: false, reason: 'passphrase' });
+    mockOrgFindById.mockResolvedValue({ userId: 'boss', users: [{ userId: 'owner1' }] });
+    expect(await checkVisibility(orgGated, gOwner)).toEqual({ ok: true });
   });
 });
 

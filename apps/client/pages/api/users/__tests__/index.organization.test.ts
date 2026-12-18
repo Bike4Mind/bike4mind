@@ -35,12 +35,12 @@ vi.mock('@bike4mind/database', () => ({
     find: () => ({ getQuery: () => ({}) }),
     populate: vi.fn().mockResolvedValue(undefined),
     hydrate: (u: any) => ({ toJSON: () => ({ ...u }) }),
-    aggregate: vi.fn().mockImplementation(() => Promise.resolve([makeRow()])),
+    aggregate: vi.fn((pipeline: any[]) =>
+      pipeline.at(-1)?.$facet ? mockRefs.facet(pipeline.slice(0, -1)) : Promise.resolve([makeRow()])
+    ),
   },
   Project: { findById: vi.fn() },
   projectRepository: { shareable: { findAccessibleById: vi.fn() } },
-  executeFacetCompatible: mockRefs.facet,
-  convertPipelineForDocumentDB: (p: any) => p,
   mongoose: { Types: { ObjectId: class {} } },
 }));
 vi.mock('@server/users/sharedWorkspaceUserIds', () => ({ findSharedWorkspaceUserIds: vi.fn() }));
@@ -107,7 +107,7 @@ describe('GET /api/users - populated organization', () => {
     const projectStages = (pipeline: any[]) => pipeline.filter(stage => stage.$project).map(stage => stage.$project);
 
     await listAs({}, true);
-    const paginatedPipeline = mockRefs.facet.mock.calls.at(-1)![1] as any[];
+    const paginatedPipeline = mockRefs.facet.mock.calls.at(-1)![0] as any[];
     await listAs({ downloadAll: 'true' }, true);
     const downloadPipeline = (User.aggregate as any).mock.calls.at(-1)![0] as any[];
 

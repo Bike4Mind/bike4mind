@@ -19,6 +19,8 @@ export interface SmtpTransportOptions {
   password?: string;
   /** SES configuration set for `otc` mail, applied as a header the SES SMTP endpoint honours. */
   otcConfigurationSet?: string;
+  /** Caps the DNS, connection, greeting and socket timeouts for a caller that must finish sooner than a send. */
+  timeoutMs?: number;
 }
 
 export class SmtpTransport implements MailTransport {
@@ -41,10 +43,10 @@ export class SmtpTransport implements MailTransport {
       // nodemailer's defaults (2 min connect, 30s greeting, 10 min socket idle) all outlive the 60s
       // web Lambda (infra/web.ts), and every route awaits sendEmail inline, so a stalled SMTP host
       // would 504 a request whose work had already committed. Keep the whole send well under that.
-      dnsTimeout: SMTP_DNS_TIMEOUT_MS,
-      connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
-      greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
-      socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
+      dnsTimeout: Math.min(SMTP_DNS_TIMEOUT_MS, options.timeoutMs ?? Infinity),
+      connectionTimeout: Math.min(SMTP_CONNECTION_TIMEOUT_MS, options.timeoutMs ?? Infinity),
+      greetingTimeout: Math.min(SMTP_GREETING_TIMEOUT_MS, options.timeoutMs ?? Infinity),
+      socketTimeout: Math.min(SMTP_SOCKET_TIMEOUT_MS, options.timeoutMs ?? Infinity),
     });
   }
 

@@ -75,37 +75,51 @@ vi.mock('@bike4mind/server-utils/utils/errors', () => ({
     statusCode = 403;
   },
 }));
-vi.mock('@bike4mind/services', () => ({
-  organizationService: { get, update },
-  creditService: {
-    addCreditsWithLedgerRow: credits.addCreditsWithLedgerRow,
-    subtractCreditsWithLedgerRow: credits.subtractCreditsWithLedgerRow,
-  },
+vi.mock('@bike4mind/services/organizationService/get', () => ({ get }));
+vi.mock('@bike4mind/services/organizationService/update', () => ({ update }));
+vi.mock('@bike4mind/services/creditService', () => ({
+  addCreditsWithLedgerRow: credits.addCreditsWithLedgerRow,
+  subtractCreditsWithLedgerRow: credits.subtractCreditsWithLedgerRow,
 }));
-vi.mock('@bike4mind/database/infra', () => ({ organizationRepository: { findById: credits.findById } }));
-vi.mock('@bike4mind/database', () => ({
-  creditLotRepository: {},
-  creditTransactionRepository: {},
-  integrationRequestRepository: {},
-  dataLakeRepository: {},
-  dataLakeAccessGrantRepository: {},
-  lakeConfigChangeEventRepository: {},
-  adminSettingsRepository: {},
-  partnerSignupRuleRepository: {},
-  userRepository: {},
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: { findById: credits.findById },
+}));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: credits.withTransaction,
 }));
-vi.mock('@bike4mind/database/social', () => ({ groupRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/CreditLotModel', () => ({ creditLotRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({ creditTransactionRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationRequestModel', () => ({
+  integrationRequestRepository: {},
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', () => ({ lakeConfigChangeEventRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({ partnerSignupRuleRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
+  userRepository: {},
+}));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ groupRepository: {} }));
 vi.mock('@bike4mind/server-utils/entitlements/partnerRules', () => ({ invalidatePartnerRuleCache: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   isSelfOrImpersonator: (await importOriginal<typeof import('@bike4mind/server-utils/utils/adminAudit')>())
     .isSelfOrImpersonator,
   parseAdminActionReason: (value: unknown) => String(value),
   recordAdminActionFromRequest: credits.recordAdminAction,
+  auditBalanceCapRefusal: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({ subscriptionRepository: {} }));
 vi.mock('@bike4mind/server-utils/lib/subscriptions/types', () => ({
   SubscriptionOwnerType: { Organization: 'organization' },
+}));
+
+const stripeCustomersUpdate = vi.hoisted(() => vi.fn(async () => ({})));
+vi.mock('@bike4mind/server-utils/integrations/stripe/stripe', () => ({
+  stripe: { customers: { update: stripeCustomersUpdate } },
 }));
 
 const recordOrganizationRead = vi.hoisted(() => vi.fn(async () => undefined));
@@ -301,18 +315,18 @@ describe('PUT /api/organizations/[id] - admin credit edit', () => {
     }
   );
 
-  it('refuses to raise the balance of an organization the admin belongs to, pointing at Top up', async () => {
+  it('refuses to raise the balance of an organization an impersonated admin belongs to, pointing at Top up', async () => {
     credits.findById.mockResolvedValueOnce({ id: 'org1', name: 'Acme', userId: 'admin1', currentCredits: 100 });
     const { req, res } = putAsAdmin({ currentCredits: 150, creditReason: 'goodwill grant' });
+    Object.assign((req as unknown as { user: object }).user, { impersonatedBy: 'admin2' });
     await expect(mockRefs.putHandler!(req, res)).rejects.toMatchObject({ statusCode: 403 });
     expect(credits.addCreditsWithLedgerRow).not.toHaveBeenCalled();
     expect(credits.recordAdminAction).not.toHaveBeenCalled();
   });
 
-  it('lets an admin holding credits:self_grant raise their own organization, flagged as a self-grant', async () => {
+  it('lets a Super Admin, who holds credits:self_grant, raise their own organization, flagged as a self-grant', async () => {
     credits.findById.mockResolvedValueOnce({ id: 'org1', name: 'Acme', userId: 'admin1', currentCredits: 100 });
     const { req, res } = putAsAdmin({ currentCredits: 150, creditReason: 'goodwill grant' });
-    Object.assign((req as unknown as { user: object }).user, { adminPermissions: ['credits:self_grant'] });
     await mockRefs.putHandler!(req, res);
     expect(credits.recordAdminAction).toHaveBeenCalledWith(
       expect.anything(),
@@ -418,5 +432,62 @@ describe('PUT /api/organizations/[id] - settings audit', () => {
     await mockRefs.putHandler!(req, res);
 
     expect(credits.recordAdminAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('PUT /api/organizations/[id] - billing contact mirrored to Stripe', () => {
+  const warn = vi.fn();
+  const putBillingContact = async (billingContact: string) => {
+    const { req, res } = mocks({ id: 'owner1', isAdmin: false }, 'PUT');
+    Object.assign(req, { body: { billingContact }, logger: { warn } });
+    await mockRefs.putHandler!(req, res);
+    return res;
+  };
+  const stored = (fields: Record<string, unknown>) => ({ id: 'org1', userId: 'owner1', name: 'Acme', ...fields });
+
+  beforeEach(() => {
+    stripeCustomersUpdate.mockReset();
+    warn.mockReset();
+    credits.findById.mockReset();
+    credits.findById.mockResolvedValueOnce(
+      stored({ billingContact: 'old@acme.com', stripeCustomerId: 'cus_1' }) as never
+    );
+  });
+
+  it('sets the Stripe customer email to the new billing contact', async () => {
+    update.mockResolvedValueOnce(stored({ billingContact: 'finance@acme.com', stripeCustomerId: 'cus_1' }) as never);
+    await putBillingContact('finance@acme.com');
+
+    expect(stripeCustomersUpdate).toHaveBeenCalledWith('cus_1', { email: 'finance@acme.com' });
+  });
+
+  it('leaves Stripe alone when the contact did not change', async () => {
+    update.mockResolvedValueOnce(stored({ billingContact: 'old@acme.com', stripeCustomerId: 'cus_1' }) as never);
+    await putBillingContact('old@acme.com');
+
+    expect(stripeCustomersUpdate).not.toHaveBeenCalled();
+  });
+
+  it('leaves Stripe alone when the organization has no Stripe customer yet', async () => {
+    update.mockResolvedValueOnce(stored({ billingContact: 'finance@acme.com' }) as never);
+    await putBillingContact('finance@acme.com');
+
+    expect(stripeCustomersUpdate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Stripe email when the contact is cleared', async () => {
+    update.mockResolvedValueOnce(stored({ billingContact: '', stripeCustomerId: 'cus_1' }) as never);
+    await putBillingContact('');
+
+    expect(stripeCustomersUpdate).not.toHaveBeenCalled();
+  });
+
+  it('still saves the contact and logs a warning when Stripe refuses the update', async () => {
+    stripeCustomersUpdate.mockRejectedValueOnce(new Error('stripe down'));
+    update.mockResolvedValueOnce(stored({ billingContact: 'finance@acme.com', stripeCustomerId: 'cus_1' }) as never);
+    const res = await putBillingContact('finance@acme.com');
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('org1'), { error: 'stripe down' });
   });
 });

@@ -7,6 +7,7 @@ import type {
 } from '@bike4mind/common';
 import {
   DATALAKE_TAG_PREFIX,
+  excerptLead,
   DATA_LAKE_PROPOSAL_EXCERPT_MAX_CHARS,
   DATA_LAKE_PROPOSAL_MAX_TAGS,
   DATA_LAKE_PROPOSAL_RATIONALE_MAX_CHARS,
@@ -173,9 +174,9 @@ export async function proposeDataLakeContent(
     sourceUrl: recordedUrl,
     canonicalSourceKey: sourceKey,
     title: candidate.title,
-    // Truncated for the reviewer's benefit only - the hash above covers the FULL text, so display
-    // truncation never weakens dedup.
-    excerpt: candidate.text?.slice(0, DATA_LAKE_PROPOSAL_EXCERPT_MAX_CHARS),
+    // Display-only, so it is the readable lead rather than the page start. The hash above covers
+    // the FULL text, so shortening never weakens dedup.
+    excerpt: candidate.text ? excerptLead(candidate.text).slice(0, DATA_LAKE_PROPOSAL_EXCERPT_MAX_CHARS) : undefined,
     textHash,
     proposedTags: sanitizeProposedTags(candidate.proposedTags),
     confidence: usableConfidence(candidate.confidence),

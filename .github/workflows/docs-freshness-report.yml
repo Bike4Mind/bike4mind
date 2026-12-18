@@ -1,0 +1,81 @@
+name: Docs freshness report
+
+# Monthly report of docs pages by `last_reviewed` date (docs-site/scripts/docs-freshness-report.mjs).
+# It never fails a build: most pages have no `last_reviewed` yet. It keeps one open tracking issue,
+# found by its marker and updated in place, so a run never opens a second one.
+
+on:
+  schedule:
+    - cron: '0 9 1 * *' # 09:00 UTC on the 1st of each month
+  workflow_dispatch: {}
+
+concurrency:
+  group: docs-freshness-report
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    if: github.repository == (vars.CANONICAL_REPO || 'bike4mind/bike4mind')
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          # Full history: the report reads each page's last commit date.
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Build report
+        working-directory: docs-site
+        run: node scripts/docs-freshness-report.mjs > "$RUNNER_TEMP/docs-freshness.md"
+
+      - name: Open or update tracking issue
+        uses: actions/github-script@v8
+        env:
+          REPORT_PATH: ${{ runner.temp }}/docs-freshness.md
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- docs-freshness-report -->';
+            const title = 'Docs freshness report';
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            // GitHub caps an issue body at 65536 characters.
+            let report = fs.readFileSync(process.env.REPORT_PATH, 'utf8');
+            if (report.length > 60000) {
+              report = `${report.slice(0, 60000)}\n\n_Truncated. Run \`pnpm report:freshness\` in docs-site for the full list._`;
+            }
+            const body = [
+              marker,
+              '',
+              'Pages sorted by `last_reviewed` (never-reviewed first). To clear a row, review the page against the code and set `last_reviewed` in its front matter (see `docs-site/STYLE.md`).',
+              '',
+              `**Run:** ${runUrl}`,
+              '',
+              report,
+              '',
+              '_This issue is updated in place by `.github/workflows/docs-freshness-report.yml`._',
+            ].join('\n');
+
+            const existing = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100,
+            });
+            const found = existing.find(i => !i.pull_request && i.body && i.body.includes(marker));
+            if (found) {
+              await github.rest.issues.update({ ...context.repo, issue_number: found.number, body });
+            } else {
+              await github.rest.issues.create({ ...context.repo, title, body, labels: ['P2'] });
+            }

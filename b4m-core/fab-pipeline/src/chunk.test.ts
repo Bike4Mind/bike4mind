@@ -7,6 +7,7 @@ import {
   MIN_PASSAGE_TOKEN_TARGET,
   effectiveChunkTokenLimit,
   embeddingModelContextWindow,
+  extractPptxSlideTexts,
 } from './chunk';
 import { Logger } from '@bike4mind/observability';
 import { countCodePoints, DocumentDateSource, MIN_CHUNK_CHARS_FLOOR } from '@bike4mind/common';
@@ -654,6 +655,38 @@ describe('SmartChunker', () => {
       });
       return Buffer.from(await zip.generateAsync({ type: 'nodebuffer' }));
     }
+
+    it('numbers slides in the order the presentation lists them, not by part file name', async () => {
+      // A reordered deck keeps its part names: slide3.xml is shown first here.
+      const zip = new JSZip();
+      ['FILE_ONE', 'FILE_TWO', 'FILE_THREE'].forEach((word, i) => {
+        zip.file(`ppt/slides/slide${i + 1}.xml`, `<p:sld xmlns:a="x"><a:t>${word}</a:t></p:sld>`);
+      });
+      zip.file(
+        'ppt/_rels/presentation.xml.rels',
+        '<Relationships xmlns="r"><Relationship Id="rId1" Type="m" Target="slideMasters/slideMaster1.xml"/>' +
+          '<Relationship Id="rId7" Target="slides/slide3.xml"/><Relationship Target="/ppt/slides/slide1.xml" Id="rId8"/>' +
+          '<Relationship Id="rId9" Target="slides/slide2.xml"/></Relationships>'
+      );
+      zip.file(
+        'ppt/presentation.xml',
+        '<p:presentation><p:sldMasterIdLst><p:sldMasterId id="1" r:id="rId1"/></p:sldMasterIdLst>' +
+          '<p:sldIdLst><p:sldId id="256" r:id="rId7"/><p:sldId id="257" r:id="rId8"/></p:sldIdLst></p:presentation>'
+      );
+      const slides = await extractPptxSlideTexts(zip, { warn: vi.fn() });
+
+      // slide2.xml is not listed, so it keeps its content at the end rather than being dropped.
+      expect(slides).toEqual(['Slide 1: FILE_THREE', 'Slide 2: FILE_ONE', 'Slide 3: FILE_TWO']);
+    });
+
+    it('defuses slide text shaped like a slide marker', async () => {
+      const zip = new JSZip();
+      zip.file('ppt/slides/slide1.xml', '<p:sld xmlns:a="x"><a:t>As shown on Slide 5: revenue rose</a:t></p:sld>');
+
+      const slides = await extractPptxSlideTexts(zip, { warn: vi.fn() });
+
+      expect(slides).toEqual(['Slide 1: As shown on Slide 5 : revenue rose']);
+    });
 
     it('strips run markup nested inside a run body rather than emitting it as text', async () => {
       // The regex this replaced stripped every `<a:t...>` in its match; slicing to the

@@ -30,6 +30,9 @@ vi.mock('@bike4mind/database', () => ({
   dataLakeRepository: { tag: 'repo' },
   organizationRepository: { shareable: { findAccessibleById: h.findAccessibleById }, findById: h.findOrgById },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { shareable: { findAccessibleById: h.findAccessibleById }, findById: h.findOrgById },
+}));
 vi.mock('@bike4mind/services', () => ({
   dataLakeService: { previewDataLakeSlug: h.previewDataLakeSlug, previewDataLakeTagPrefix: h.previewDataLakeTagPrefix },
 }));

@@ -16,15 +16,19 @@ import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 const {
   validateUserApiKeyMock,
   findOwnerOfDisabledUserApiKeyMock,
+  isExpiredExplicitScopeOnlyKeyMock,
   findByIdMock,
   resolveUntrustedKeyLimitsMock,
   isApiKeyAccessAllowedMock,
+  unpaidMcpTierMock,
   resolveOrgApiKeyReachMock,
   recordSideAppRefusalMock,
 } = vi.hoisted(() => ({
+  unpaidMcpTierMock: vi.fn((): 'nonSpending' | 'none' => 'none'),
   recordSideAppRefusalMock: vi.fn(),
   validateUserApiKeyMock: vi.fn(),
   findOwnerOfDisabledUserApiKeyMock: vi.fn(),
+  isExpiredExplicitScopeOnlyKeyMock: vi.fn(async () => false),
   findByIdMock: vi.fn(),
   resolveUntrustedKeyLimitsMock: vi.fn(async (_owner: unknown, key: { rateLimit: unknown }) => ({
     rateLimit: key.rateLimit,
@@ -36,24 +40,35 @@ const {
 vi.mock('@bike4mind/server-utils/auth/sideAppRefusal', () => ({ recordSideAppRefusal: recordSideAppRefusalMock }));
 vi.mock('@server/organizations/orgApiKeyReach', () => ({ resolveOrgApiKeyReach: resolveOrgApiKeyReachMock }));
 
-vi.mock('@bike4mind/services', async importOriginal => ({
-  // Real `userService.accountBlockReasons` drives the account-state gate; the rest of the barrel
-  // loads alongside it (its db deps are mocked here).
-  ...(await importOriginal<typeof import('@bike4mind/services')>()),
-  userApiKeyService: {
-    validateUserApiKey: validateUserApiKeyMock,
-    findOwnerOfDisabledUserApiKey: findOwnerOfDisabledUserApiKeyMock,
-  },
+// The real accountBlockReasons (services/userService/accountState) drives the account-state gate.
+vi.mock('@bike4mind/services/userApiKeyService/validate', () => ({
+  validateUserApiKey: validateUserApiKeyMock,
+  findOwnerOfDisabledUserApiKey: findOwnerOfDisabledUserApiKeyMock,
+  isExpiredExplicitScopeOnlyKey: isExpiredExplicitScopeOnlyKeyMock,
 }));
-vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
-vi.mock('@bike4mind/database', () => ({ User: { findById: findByIdMock } }));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', () => ({
+  userApiKeyRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  User: { findById: findByIdMock },
+}));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({}) }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
   resolveUntrustedKeyLimits: resolveUntrustedKeyLimitsMock,
 }));
+// The tier wraps the boolean switch as the real gate does: an owner it refuses may keep the non-spending tier on
+// an MCP key (unpaidMcpTierMock stands in for the paid-mode read). The real rule is pinned in
+// packages/server-utils/src/utils/apiKeyAccessGate.test.ts, so a drift there does not show up here.
 vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({
   API_KEY_ACCESS_DENIED_MESSAGE: 'API keys require an active paid subscription',
-  isApiKeyAccessAllowed: isApiKeyAccessAllowedMock,
+  resolveApiKeyAccessTier: async (
+    user: unknown,
+    key?: { explicitScopeOnly?: boolean; oauthExchangeClientId?: string },
+    req?: unknown
+  ) => {
+    if (await isApiKeyAccessAllowedMock(user, key, req)) return 'full';
+    return key?.explicitScopeOnly && !key.oauthExchangeClientId ? unpaidMcpTierMock() : 'none';
+  },
 }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@bike4mind/server-utils/managers/apiKeyUsageManager', () => ({
@@ -112,13 +127,13 @@ describe('apiKeyAuth scope gate', () => {
   });
 
   it('403s a key that holds none of the required scopes', async () => {
-    const { passed, error } = await run([ApiKeyScope.OPTIHASHI_COMPUTE], makeReq());
+    const { passed, error } = await run([ApiKeyScope.AI_GENERATE], makeReq());
     expect(passed).toBe(false);
     expect(error?.message).toMatch(/Insufficient API key permissions/);
     // errorHandler spreads additionalInfo into the body, so this is what the caller reads.
     // Exact match: the key's held scope (AI_CHAT) must not appear.
     expect(error).toBeInstanceOf(ForbiddenError);
-    expect((error as ForbiddenError).additionalInfo).toEqual({ required_scopes: [ApiKeyScope.OPTIHASHI_COMPUTE] });
+    expect((error as ForbiddenError).additionalInfo).toEqual({ required_scopes: [ApiKeyScope.AI_GENERATE] });
   });
 
   it('tells a key its own scopes, on the scope 403 as on an admitted call, and nothing for a key that fails', async () => {
@@ -147,21 +162,21 @@ describe('apiKeyAuth scope gate', () => {
       isValid: true,
       keyId: 'key-1',
       userId: 'user-1',
-      scopes: [ApiKeyScope.OPTIHASHI_COMPUTE],
+      scopes: [ApiKeyScope.AI_GENERATE],
       rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
     });
-    expect((await run([ApiKeyScope.OPTIHASHI_COMPUTE], makeReq())).passed).toBe(true);
+    expect((await run([ApiKeyScope.AI_GENERATE], makeReq())).passed).toBe(true);
   });
 
   it('admits and logs a miss while the required scope is staged', async () => {
-    process.env[SCOPE_STAGING_ENV_VAR] = ApiKeyScope.OPTIHASHI_COMPUTE;
+    process.env[SCOPE_STAGING_ENV_VAR] = ApiKeyScope.AI_GENERATE;
     const req = makeReq();
 
-    expect((await run([ApiKeyScope.OPTIHASHI_COMPUTE], req)).passed).toBe(true);
+    expect((await run([ApiKeyScope.AI_GENERATE], req)).passed).toBe(true);
     // The log line is the re-mint backlog, so it must carry the key id.
     expect(req.logger.warn).toHaveBeenCalledWith(
       'API key scope check missed but staged - allowing',
-      expect.objectContaining({ keyId: 'key-1', requiredScopes: [ApiKeyScope.OPTIHASHI_COMPUTE] })
+      expect.objectContaining({ keyId: 'key-1', requiredScopes: [ApiKeyScope.AI_GENERATE] })
     );
   });
 
@@ -245,18 +260,52 @@ describe('apiKeyAuth scope gate', () => {
     expect((await run([ApiKeyScope.OVERWATCH_INGEST_WRITE], makeReq())).passed).toBe(true);
   });
 
+  describe('an MCP key (explicitScopeOnly)', () => {
+    beforeEach(() => {
+      validateUserApiKeyMock.mockResolvedValue({
+        isValid: true,
+        keyId: 'key-1',
+        userId: 'user-1',
+        scopes: [ApiKeyScope.ME_READ, ApiKeyScope.READ_NOTEBOOKS],
+        explicitScopeOnly: true,
+        rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+      });
+    });
+
+    it('403s on a scope-less route before the owner is loaded', async () => {
+      const { passed, error } = await run(undefined, makeReq());
+      expect(passed).toBe(false);
+      expect(error).toBeInstanceOf(ForbiddenError);
+      expect(findByIdMock).not.toHaveBeenCalled();
+    });
+
+    it('403s on a route naming a scope it does not hold, staged or not', async () => {
+      process.env[SCOPE_STAGING_ENV_VAR] = ApiKeyScope.READ_FILES;
+      expect((await run([ApiKeyScope.READ_FILES], makeReq())).passed).toBe(false);
+    });
+
+    it('admits it on a route naming a scope it holds, and marks req.apiKeyInfo', async () => {
+      const req = makeReq();
+      const { passed } = await run([ApiKeyScope.ME_READ], req);
+      expect(passed).toBe(true);
+      expect((req as unknown as { apiKeyInfo: { explicitScopeOnly?: boolean } }).apiKeyInfo.explicitScopeOnly).toBe(
+        true
+      );
+    });
+  });
+
   it('403s on a missing alsoRequiredScopes entry even though the OR list matches', async () => {
     const req = makeReq();
-    const { passed, error } = await run([ApiKeyScope.AI_CHAT], req, [ApiKeyScope.OPTIHASHI_COMPUTE]);
+    const { passed, error } = await run([ApiKeyScope.AI_CHAT], req, [ApiKeyScope.AI_GENERATE]);
     expect(passed).toBe(false);
     expect(error?.message).toMatch(/Insufficient API key permissions/);
     expect((error as ForbiddenError).additionalInfo).toEqual({
       required_scopes: [ApiKeyScope.AI_CHAT],
-      also_required_scopes: [ApiKeyScope.OPTIHASHI_COMPUTE],
+      also_required_scopes: [ApiKeyScope.AI_GENERATE],
     });
     expect(req.logger.warn).toHaveBeenCalledWith(
       'API key scope check failed',
-      expect.objectContaining({ alsoRequiredScopes: [ApiKeyScope.OPTIHASHI_COMPUTE] })
+      expect.objectContaining({ alsoRequiredScopes: [ApiKeyScope.AI_GENERATE] })
     );
   });
 
@@ -265,10 +314,10 @@ describe('apiKeyAuth scope gate', () => {
       isValid: true,
       keyId: 'key-1',
       userId: 'user-1',
-      scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.OPTIHASHI_COMPUTE],
+      scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
       rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
     });
-    expect((await run([ApiKeyScope.AI_CHAT], makeReq(), [ApiKeyScope.OPTIHASHI_COMPUTE])).passed).toBe(true);
+    expect((await run([ApiKeyScope.AI_CHAT], makeReq(), [ApiKeyScope.AI_GENERATE])).passed).toBe(true);
   });
 });
 
@@ -306,6 +355,16 @@ describe('apiKeyAuth preauthorizedLakeIds binding', () => {
 
     expect((await run(undefined, req)).passed).toBe(true);
     expect(req.apiKeyInfo?.userId).toBe('user-1');
+  });
+
+  it('sets no session client on the key owner, whatever the request claims', async () => {
+    validateUserApiKeyMock.mockResolvedValue(validation());
+    const req = makeReq();
+    Object.assign(req.headers, { 'x-client-id': 'b4m-host', 'client-id': 'b4m-host' });
+    Object.assign(req, { body: { clientId: 'b4m-host', client_id: 'b4m-host' }, query: { clientId: 'b4m-host' } });
+
+    expect((await run(undefined, req)).passed).toBe(true);
+    expect(req.user.clientId).toBeNull();
   });
 
   it('leaves the binding undefined for a key that carries none', async () => {
@@ -376,6 +435,16 @@ describe('apiKeyAuth usage log stamping', () => {
     expect((await loggedUsage({ 'user-agent': 'b4m-cli/1.2.3' })).source).toBe('cli');
     vi.clearAllMocks();
     expect((await loggedUsage({ 'user-agent': 'curl/8.4.0' })).source).toBe('api');
+  });
+
+  it('stamps source mcp and the sanitized client name only for an MCP user agent', async () => {
+    const mcp = await loggedUsage({ 'user-agent': 'b4m-mcp/claude-code/1.0.0' });
+    expect(mcp.source).toBe('mcp');
+    expect(mcp.mcpClient).toBe('claude-code');
+    vi.clearAllMocks();
+    expect((await loggedUsage({ 'user-agent': 'b4m-mcp/bad name/1' })).mcpClient).toBe('unknown');
+    vi.clearAllMocks();
+    expect((await loggedUsage({ 'user-agent': 'curl/8.4.0' })).mcpClient).toBeUndefined();
   });
 
   it('logs the route template, never the raw URL or its query string', async () => {
@@ -674,6 +743,155 @@ describe('apiKeyAuth paid-only access switch', () => {
   });
 });
 
+describe('apiKeyAuth per-scope paid switch on an MCP key', () => {
+  const MIXED_SCOPES = [
+    ApiKeyScope.ME_READ,
+    ApiKeyScope.READ_NOTEBOOKS,
+    ApiKeyScope.AI_CHAT,
+    ApiKeyScope.DATALAKE_QUERY,
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('APP_URL', '');
+    // An MCP key minted while the owner paid, with spending scopes and a public ceiling.
+    validateUserApiKeyMock.mockResolvedValue({
+      isValid: true,
+      keyId: 'key-1',
+      userId: 'user-1',
+      scopes: MIXED_SCOPES,
+      rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+      billingOwnerType: CreditHolderType.User,
+      explicitScopeOnly: true,
+      exposureCeiling: 'public',
+    });
+    findByIdMock.mockResolvedValue({ id: 'user-1', isBanned: false });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('admits a paying owner on a billed route', async () => {
+    expect((await run([ApiKeyScope.READ_NOTEBOOKS], makeReq(), undefined, { spendsCredits: true })).passed).toBe(true);
+  });
+
+  it('keeps every scope and the ceiling for a paying owner', async () => {
+    const req = makeReq();
+    expect((await run([ApiKeyScope.AI_CHAT], req)).passed).toBe(true);
+    expect(req.apiKeyInfo?.scopes).toEqual(MIXED_SCOPES);
+    expect(req.apiKeyInfo?.exposureCeiling).toBe('public');
+  });
+
+  describe('after the owner downgrades', () => {
+    beforeEach(() => {
+      isApiKeyAccessAllowedMock.mockResolvedValue(false);
+      unpaidMcpTierMock.mockReturnValue('nonSpending');
+    });
+
+    afterEach(() => {
+      isApiKeyAccessAllowedMock.mockResolvedValue(true);
+      unpaidMcpTierMock.mockReturnValue('none');
+    });
+
+    it.each([ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_QUERY])(
+      'refuses a %s route with the upgrade link',
+      async scope => {
+        const req = makeReq();
+        const { passed, error } = await run([scope], req);
+        expect(passed).toBe(false);
+        expect(error).toBeInstanceOf(ForbiddenError);
+        expect((error as ForbiddenError).additionalInfo).toEqual({ paid_scopes: [scope], upgrade_url: '/subscribe' });
+        expect(req.user).toBeUndefined();
+      }
+    );
+
+    it('refuses a billed route even when a non-spending scope matches, with the upgrade link', async () => {
+      const req = makeReq();
+      const { passed, error } = await run([ApiKeyScope.READ_NOTEBOOKS], req, undefined, { spendsCredits: true });
+      expect(passed).toBe(false);
+      expect(error).toBeInstanceOf(ForbiddenError);
+      expect(error?.message).toBe('This endpoint spends credits and requires an active paid subscription');
+      expect((error as ForbiddenError).additionalInfo).toEqual({ upgrade_url: '/subscribe' });
+      expect(req.user).toBeUndefined();
+    });
+
+    it('advertises only the narrowed scopes on a paid-scope refusal', async () => {
+      const req = makeReq();
+      const res = makeRes();
+      const next = vi.fn() as unknown as NextFunction;
+      await expect(apiKeyAuth([ApiKeyScope.AI_CHAT])(req, res, next)).rejects.toBeInstanceOf(ForbiddenError);
+      expect(vi.mocked(res.setHeader)).toHaveBeenLastCalledWith('X-Api-Key-Scopes', 'me:read,notebooks:read');
+    });
+
+    it('still serves a non-spending route, narrowed to its non-spending scopes at a private ceiling', async () => {
+      const req = makeReq();
+      const res = makeRes();
+      const next = vi.fn() as unknown as NextFunction;
+      await apiKeyAuth([ApiKeyScope.ME_READ])(req, res, next);
+      expect(next).toHaveBeenCalled();
+      expect(req.apiKeyInfo?.scopes).toEqual([ApiKeyScope.ME_READ, ApiKeyScope.READ_NOTEBOOKS]);
+      expect(req.apiKeyInfo?.exposureCeiling).toBe('private');
+      expect(vi.mocked(res.setHeader)).toHaveBeenLastCalledWith('X-Api-Key-Scopes', 'me:read,notebooks:read');
+    });
+
+    it('refuses a route that also requires a spending scope', async () => {
+      const { passed, error } = await run([ApiKeyScope.ME_READ], makeReq(), [ApiKeyScope.AI_CHAT]);
+      expect(passed).toBe(false);
+      expect((error as ForbiddenError).additionalInfo).toMatchObject({ paid_scopes: [ApiKeyScope.AI_CHAT] });
+    });
+
+    it('still denies a route that names no scope', async () => {
+      const { passed, error } = await run(undefined, makeReq());
+      expect(passed).toBe(false);
+      expect(error?.message).toMatch(/Insufficient API key permissions/);
+    });
+
+    it('refuses an exchange key outright and records the refusal', async () => {
+      validateUserApiKeyMock.mockResolvedValueOnce({
+        isValid: true,
+        keyId: 'key-1',
+        userId: 'user-1',
+        scopes: [ApiKeyScope.ME_READ],
+        rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+        billingOwnerType: CreditHolderType.User,
+        explicitScopeOnly: true,
+        oauthExchangeClientId: 'client-1',
+      });
+      const { passed, error } = await run([ApiKeyScope.ME_READ], makeReq());
+      expect(passed).toBe(false);
+      expect(error?.message).toBe('API keys require an active paid subscription');
+      expect(recordSideAppRefusalMock).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: 'subscription_required' })
+      );
+    });
+
+    it('hands the tier resolver the key MCP flag and billing owner', async () => {
+      await run([ApiKeyScope.ME_READ], makeReq());
+      expect(isApiKeyAccessAllowedMock).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ explicitScopeOnly: true, billingOwnerType: CreditHolderType.User }),
+        expect.anything()
+      );
+    });
+
+    it('refuses a non-MCP key outright', async () => {
+      validateUserApiKeyMock.mockResolvedValueOnce({
+        isValid: true,
+        keyId: 'key-1',
+        userId: 'user-1',
+        scopes: [ApiKeyScope.ME_READ],
+        rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+        billingOwnerType: CreditHolderType.User,
+      });
+      const { passed, error } = await run([ApiKeyScope.ME_READ], makeReq());
+      expect(passed).toBe(false);
+      expect(error?.message).toBe('API keys require an active paid subscription');
+      expect((error as ForbiddenError).additionalInfo).toEqual({ upgrade_url: '/subscribe' });
+    });
+  });
+});
+
 describe('apiKeyAuth suspended owner', () => {
   const ownerQuery = (owner: unknown) => ({ select: () => ({ lean: () => Promise.resolve(owner) }) });
 
@@ -721,6 +939,56 @@ describe('apiKeyAuth suspended owner', () => {
     await run([ApiKeyScope.AI_CHAT], makeReq());
 
     expect(findOwnerOfDisabledUserApiKeyMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('apiKeyAuth with an expired MCP key', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    validateUserApiKeyMock.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    findOwnerOfDisabledUserApiKeyMock.mockResolvedValue(null);
+    isExpiredExplicitScopeOnlyKeyMock.mockResolvedValue(false);
+  });
+
+  it('answers a matching expired MCP key with api_key_expired and a renewal link', async () => {
+    isExpiredExplicitScopeOnlyKeyMock.mockResolvedValue(true);
+    vi.stubEnv('APP_URL', 'https://app.example.com');
+    try {
+      const { passed, error } = await run([ApiKeyScope.ME_READ], makeReq());
+      expect(passed).toBe(false);
+      expect(error).toBeInstanceOf(UnauthorizedError);
+      expect(error?.message).toBe('API key expired');
+      expect(isExpiredExplicitScopeOnlyKeyMock).toHaveBeenCalledWith(KEY, expect.anything());
+      expect((error as UnauthorizedError).additionalInfo).toEqual({
+        errorCode: 'api_key_expired',
+        renewal: { renew_url: 'https://app.example.com/profile?tab=api-keys' },
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('omits the renewal link when the deployment has no app URL', async () => {
+    isExpiredExplicitScopeOnlyKeyMock.mockResolvedValue(true);
+    vi.stubEnv('APP_URL', '');
+    try {
+      const { error } = await run([ApiKeyScope.ME_READ], makeReq());
+      expect((error as UnauthorizedError).additionalInfo).toEqual({ errorCode: 'api_key_expired' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps the generic 401 for any other unknown key', async () => {
+    const { error } = await run([ApiKeyScope.ME_READ], makeReq());
+    expect(error).toBeInstanceOf(UnauthorizedError);
+    expect(error?.message).toBe('Invalid API key');
+  });
+
+  it('keeps the generic 401 when the lookup fails', async () => {
+    isExpiredExplicitScopeOnlyKeyMock.mockRejectedValue(new Error('db down'));
+    const { error } = await run([ApiKeyScope.ME_READ], makeReq());
+    expect(error?.message).toBe('Invalid API key');
   });
 });
 

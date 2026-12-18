@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import {
   ABUSE_ASSESSMENT_FAILURE_CODES,
@@ -156,7 +157,7 @@ export class AbuseAssessmentRepository {
         $set: { ...fields, featureSummary: withoutUndefinedKeys(featureSummary), reasons, decisionModel },
         $inc: { attempts: 1 },
       },
-      { upsert: true, new: true, lean: true }
+      { upsert: true, returnDocument: 'after', lean: true }
     );
     return toItem(doc as unknown as LeanAbuseAssessment);
   }

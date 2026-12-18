@@ -1,0 +1,80 @@
+import { adminShadowDetectionsPath, type DetectionCaseAccount, type DetectionCaseConclusion } from '@bike4mind/common';
+import { isLikelyAbuse, type UnreviewedCase } from './unreviewedCaseBriefs';
+
+/**
+ * The daily Slack digest of clear detection cases (apps/workers/src/cron/detectionClearCaseDigest.ts):
+ * one line per ungraded likely_abuse case with its brief headline, its masked emails and a link to the
+ * Detections page, then counts only for the rest. The only per-account field it carries is the masked
+ * email; a headline may name an email domain, which the masked email already shows.
+ */
+
+export const CLEAR_CASE_DIGEST_MAX_LINES = 20;
+const MAX_EMAILS_PER_LINE = 3;
+
+export type ClearCaseDigestInput = {
+  cases: readonly UnreviewedCase[];
+  accounts: ReadonlyMap<string, DetectionCaseAccount>;
+  /** True when the window held more ungraded detections than were read. */
+  truncated: boolean;
+  windowHours: number;
+  /** Absolute app URL for a path, or null when the app URL is unknown (lines then carry no link). */
+  toAppUrl: (path: string) => string | null;
+};
+
+/** Slack mrkdwn treats these three as control characters in text. */
+const escapeSlack = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+function maskedEmailsOf(entry: UnreviewedCase, accounts: ClearCaseDigestInput['accounts']): string {
+  const emails = entry.item.userIds.flatMap(id => accounts.get(id)?.maskedEmail ?? []);
+  if (emails.length === 0) return '';
+  // Code-formatted so Slack does not auto-link an attacker-chosen signup domain.
+  const shown = emails
+    .slice(0, MAX_EMAILS_PER_LINE)
+    .map(email => `\`${escapeSlack(email.replace(/`/g, ''))}\``)
+    .join(', ');
+  const more = emails.length - MAX_EMAILS_PER_LINE;
+  return more > 0 ? ` (${shown} +${more})` : ` (${shown})`;
+}
+
+function caseLine(entry: UnreviewedCase, input: ClearCaseDigestInput): string {
+  const url = input.toAppUrl(adminShadowDetectionsPath(entry.item.detector));
+  const label = url ? `<${url}|${entry.item.detector}>` : entry.item.detector;
+  return `- ${label}: ${escapeSlack(entry.brief.headline)}${maskedEmailsOf(entry, input.accounts)}`;
+}
+
+const OTHER_CONCLUSION_TEXT: Record<Exclude<DetectionCaseConclusion, 'likely_abuse'>, string> = {
+  needs_review: 'need review',
+  likely_legitimate: 'look legitimate',
+};
+
+function restSummary(cases: readonly UnreviewedCase[]): string | null {
+  const parts = (Object.keys(OTHER_CONCLUSION_TEXT) as Array<keyof typeof OTHER_CONCLUSION_TEXT>).flatMap(
+    conclusion => {
+      const count = cases.filter(entry => entry.brief.conclusion === conclusion).length;
+      return count > 0 ? [`${count} ${OTHER_CONCLUSION_TEXT[conclusion]}`] : [];
+    }
+  );
+  return parts.length > 0 ? `Other ungraded detections: ${parts.join(', ')}.` : null;
+}
+
+/** The digest text, or null when no ungraded case in the window concludes likely_abuse. */
+export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null {
+  const clear = input.cases.filter(isLikelyAbuse);
+  if (clear.length === 0) return null;
+
+  const pageUrl = input.toAppUrl(adminShadowDetectionsPath());
+  const title = `*Detections: ${plural(clear.length, 'likely-abuse case')} to review* (last ${input.windowHours}h)`;
+  const lines = clear.slice(0, CLEAR_CASE_DIGEST_MAX_LINES).map(entry => caseLine(entry, input));
+  const hidden = clear.length - lines.length;
+  if (hidden > 0) lines.push(`- ...and ${hidden} more`);
+
+  const footer = [
+    restSummary(input.cases.filter(entry => !isLikelyAbuse(entry))),
+    input.truncated ? 'More detections were recorded than one digest reads; the page has the rest.' : null,
+    pageUrl ? `<${pageUrl}|Open Detections>` : null,
+  ].filter((line): line is string => line !== null);
+
+  return [title, ...lines, ...footer].join('\n');
+}

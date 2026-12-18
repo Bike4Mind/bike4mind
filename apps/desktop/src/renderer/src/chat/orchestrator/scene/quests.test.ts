@@ -237,4 +237,26 @@ describe('quests', () => {
       expect(ledger.open.size).toBe(0);
     });
   });
+
+  it('holds a stopped review with an unposted verdict, even one it never saw open', () => {
+    const pr = { owner: 'acme', repo: 'app', number: 1, url: 'https://github.com/acme/app/pull/1' };
+    const held = agent('r', 'done', { review: { pr, kind: 'unposted' } });
+    const idle = agent('s', 'idle', { review: { pr, kind: 'unposted' } });
+    const posted = agent('t', 'done', {
+      review: { pr, kind: 'approved', submittedAt: '2026-10-01T00:01:00.000Z', stale: false },
+    });
+    expect(questNotes([held, idle, posted], EMPTY_LEDGER)).toEqual([
+      { agent: held, done: true, held: true },
+      { agent: idle, done: false, held: true },
+    ]);
+  });
+
+  it('lists held reviews after live quests, and releases one whose PR closed', () => {
+    const pr = { owner: 'acme', repo: 'app', number: 1, url: 'https://github.com/acme/app/pull/1' };
+    const held = agent('r', 'done', { review: { pr, kind: 'unposted' } });
+    const closed = agent('c', 'done', { review: { pr, kind: 'unposted', closed: true } });
+    const working = agent('w', 'working');
+    const ledger = trackQuests(EMPTY_LEDGER, [held, closed, working], 0);
+    expect(questNotes([held, closed, working], ledger).map(note => note.agent.id)).toEqual(['w', 'r']);
+  });
 });

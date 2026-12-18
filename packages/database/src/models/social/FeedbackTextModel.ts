@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import type { IFeedbackTextDocument } from '@bike4mind/common';
 

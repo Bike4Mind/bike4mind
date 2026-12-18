@@ -5,6 +5,7 @@ import {
   ORGANIZATION_MEMBER_VISIBLE_FIELDS,
   ORGANIZATION_OWNER_ONLY_FIELDS,
   ORGANIZATION_SECRET_FIELDS,
+  orgViewerOf,
   toSafeOrganization,
   toSafeOrganizations,
 } from './toSafeOrganization';
@@ -250,5 +251,31 @@ describe('toSafeOrganization', () => {
     const out = toSafeOrganizations([fullOrg, null, undefined], { userId: 'stranger', isAdmin: false });
     expect(out).toHaveLength(1);
     expect('billingContact' in out[0]).toBe(false);
+  });
+
+  describe('orgs:manage delegate', () => {
+    const delegate = { id: 'delegate1', isAdmin: false, adminPermissions: ['orgs:manage'] };
+
+    it('gets the administrator view through orgViewerOf', () => {
+      const safe = toSafeOrganization(fullOrg, orgViewerOf(delegate))!;
+      expect(safe.allowedGroupTypes).toEqual(['team']);
+      expect(safe.systemPrompt).toBe('internal enterprise context');
+      expect(JSON.stringify(safe.userDetails)).toContain('member@acme.com');
+    });
+
+    it('gets the member view when the grants are not passed', () => {
+      const safe = toSafeOrganization(fullOrg, { userId: delegate.id, isAdmin: false })!;
+      expect('allowedGroupTypes' in safe).toBe(false);
+      expect('systemPrompt' in safe).toBe(false);
+      expect(JSON.stringify(safe.userDetails)).not.toContain('member@acme.com');
+    });
+
+    it('gets the member view for a delegate holding a different permission', () => {
+      const moderator = { id: 'mod1', isAdmin: false, adminPermissions: ['users:moderate'] };
+      const safe = toSafeOrganization(fullOrg, orgViewerOf(moderator))!;
+      expect('allowedGroupTypes' in safe).toBe(false);
+      expect('systemPrompt' in safe).toBe(false);
+      expect(JSON.stringify(safe.userDetails)).not.toContain('member@acme.com');
+    });
   });
 });

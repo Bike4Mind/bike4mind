@@ -3,8 +3,11 @@ import {
   surfaceOwnedFields,
   userSetSessionFields,
   type WorkspaceSessionSettingsTable,
+  type WorkspaceSurfaceTable,
+  NotFoundError,
+  secureParameters,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { assertSurfaceTransition, type ResolveSurfaceAccess } from './surfaceTransition';
 
@@ -20,6 +23,8 @@ type MoveSessionAdapters = {
     sessions: Pick<ISessionRepository, 'findByIdAndUserId' | 'update'>;
   };
   resolveSurfaceAccess?: ResolveSurfaceAccess;
+  /** The registered workspaces, so a targeted copy or move is checked against this build's table. */
+  workspaceSurfaces: WorkspaceSurfaceTable;
   /** Fields the source workspace owns, unset on the way out. */
   workspaceSessionSettings: WorkspaceSessionSettingsTable;
 };
@@ -35,8 +40,14 @@ export const moveSession = async (userId: string, parameters: MoveSessionParamet
 
   const session = await db.sessions.findByIdAndUserId(id, userId);
   if (!session) throw new NotFoundError('Session not found');
+  assertSessionNotTemporary(session, 'move');
 
-  const target = await assertSurfaceTransition(session.surface, targetSurface, adapters.resolveSurfaceAccess);
+  const target = await assertSurfaceTransition(
+    session.surface,
+    targetSurface,
+    adapters.resolveSurfaceAccess,
+    adapters.workspaceSurfaces
+  );
   if (target === (session.surface || null)) return session;
 
   // The main list is "no surface": unset rather than store null, matching sessions that never had one.

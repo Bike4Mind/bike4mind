@@ -1,3 +1,4 @@
+import { isTemporarySession } from '@bike4mind/common';
 import { randomUUID } from 'crypto';
 import { sessionRepository, fabFileRepository } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -55,7 +56,8 @@ const handler = baseApi().post(
         const sessionId = sessionIds[index];
         if (!session) {
           invalidSessions.push(sessionId);
-        } else if (session.userId !== userId) {
+        } else if (session.userId !== userId || isTemporarySession(session)) {
+          // A temporary session is never exported; reported like any session the caller cannot export.
           unauthorizedSessions.push(sessionId);
         } else if (!session.curatedNotebookFileId) {
           uncuratedSessions.push(sessionId);

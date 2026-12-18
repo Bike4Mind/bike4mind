@@ -12,13 +12,19 @@
  * credits) since they're not relevant to the user-facing trace.
  */
 
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import type { Request } from 'express';
 import { baseApi } from '@server/middlewares/baseApi';
 import { BadRequestError, NotFoundError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 import { loadAgentExecutionTrace } from '@server/utils/loadAgentExecutionTrace';
 import { buildChildExecutionSnapshots } from '@server/utils/childExecutionSnapshot';
 
-const handler = baseApi().get(async (req: Request<{ id: string }>, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(async (req: Request<{ id: string }>, res) => {
+  if (refuseExchangeKey(req, res)) return;
   const { id } = req.query as { id: string };
   const userId = req.user?.id;
 

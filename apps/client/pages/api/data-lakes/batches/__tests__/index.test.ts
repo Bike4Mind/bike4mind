@@ -87,6 +87,25 @@ vi.mock('@bike4mind/database', async importOriginal => {
     },
   };
 });
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/database/models/infra/ops/AdminSettingsModel')>();
+  return {
+    ...actual,
+    adminSettingsRepository: {
+      ...actual.adminSettingsRepository,
+      findBySettingNames: h.findBySettingNames,
+      findAll: h.findAll,
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/database/models/ai/LakeConfigChangeEventModel')>();
+  return {
+    ...actual,
+    lakeConfigChangeEventRepository: { ...actual.lakeConfigChangeEventRepository, record: h.recordConfigChange },
+  };
+});
 
 // Partial: only the POST path's two lake gates. The reconcilers the GET tests exercise stay real.
 vi.mock('@bike4mind/services', async importOriginal => {

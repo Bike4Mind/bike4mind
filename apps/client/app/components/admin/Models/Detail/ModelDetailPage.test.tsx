@@ -13,14 +13,17 @@ import {
 } from '../../adminTabParams';
 import { MODEL_LOGS_MODEL_PARAM } from '../../modelLogsTabSearch';
 import { MODEL_METRICS_SEARCH_KEYS } from '../../ModelMetrics/modelMetricsSearch';
+import { ADMIN_MODELS_QUERY_KEY } from '@client/app/hooks/data/adminModels';
+import { STALE_REFERENCES_OUTDATED_QUERY_KEY, STALE_REFERENCES_QUERY_KEY } from '../Discovery/discoveryApi';
 
-const { get, patch, user } = vi.hoisted(() => ({
+const { get, patch, post, user } = vi.hoisted(() => ({
   get: vi.fn(),
   patch: vi.fn(),
+  post: vi.fn(),
   user: { current: { isAdmin: true } as Record<string, unknown> },
 }));
 
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get, patch, post: vi.fn() } }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get, patch, post } }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: user.current }) }));
 
 import { ModelDetailPage } from './ModelDetailPage';
@@ -104,6 +107,7 @@ function OpenButtons() {
 beforeEach(() => {
   get.mockReset();
   patch.mockReset();
+  post.mockReset();
   user.current = { isAdmin: true };
 });
 afterEach(cleanup);
@@ -499,7 +503,7 @@ describe('ModelDetailPage', () => {
   });
 });
 
-describe('links from a model page into full-admin tabs', () => {
+describe('links from a model page into other admin tabs', () => {
   const keyRow = modelRow({
     id: BEDROCK_ID,
     status: 'hidden',
@@ -531,14 +535,21 @@ describe('links from a model page into full-admin tabs', () => {
     await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: ADMIN_MODEL_LOGS_TAB_SLUG }));
   });
 
-  it('disables them, with the reason, for a delegate whose permissions do not open those tabs', async () => {
+  it('disables the ones a support reader cannot open, with the reason, and keeps Usage since Model metrics opens to them', async () => {
     user.current = { isAdmin: false, adminPermissions: ['support:read'] };
     const fix = await open();
 
     expect(fix).toBeDisabled();
-    expect(screen.getByTestId('model-detail-usage-link')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('model-detail-usage-link')).toHaveAttribute('aria-disabled', 'false');
     expect(screen.getByTestId('model-detail-logs-link')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getAllByTestId('models-tab-blocked-action')).toHaveLength(3);
+    expect(screen.getAllByTestId('models-tab-blocked-action')).toHaveLength(2);
+  });
+
+  it('enables Logs for a support reader who can also read restricted logs', async () => {
+    user.current = { isAdmin: false, adminPermissions: ['support:read', 'logs:read_restricted'] };
+    await open();
+
+    expect(screen.getByTestId('model-detail-logs-link')).toHaveAttribute('aria-disabled', 'false');
   });
 
   it('keeps Open key settings working for a settings manager, since General settings opens to them', async () => {
@@ -546,9 +557,9 @@ describe('links from a model page into full-admin tabs', () => {
     const fix = await open();
 
     expect(fix).not.toBeDisabled();
-    expect(screen.getByTestId('model-detail-usage-link')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId('model-detail-usage-link')).toHaveAttribute('aria-disabled', 'false');
     expect(screen.getByTestId('model-detail-logs-link')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getAllByTestId('models-tab-blocked-action')).toHaveLength(2);
+    expect(screen.getAllByTestId('models-tab-blocked-action')).toHaveLength(1);
   });
 });
 
@@ -642,5 +653,210 @@ describe('access editor pending draft', () => {
     expect(await screen.findByTestId('model-access-error')).toHaveTextContent('Audience unavailable');
     expect(screen.getByTestId('model-access-preview')).toHaveTextContent('Tags: beta, pilot');
     expect(tags).toBeEnabled();
+  });
+});
+
+describe('editing the lifecycle from the Overview tab', () => {
+  const lifecycleRow = modelRow({
+    id: BEDROCK_ID,
+    lifecycle: { status: 'deprecated', deprecationDate: '2026-12-20' },
+  });
+  const openEditor = async () => {
+    serve([lifecycleRow]);
+    await renderModelsRoute(`/admin/models/${BEDROCK_ID}`, () => null, { Detail: DetailRoute });
+    fireEvent.click(await screen.findByTestId('model-lifecycle-edit-btn'));
+    return screen.findByTestId('model-lifecycle-edit-dialog');
+  };
+  const blocked = {
+    response: {
+      status: 409,
+      data: { code: 'replacement-blocked', details: ['It costs more than the model it replaces'] },
+    },
+  };
+
+  it('is disabled with the full-admin message for a delegate', async () => {
+    user.current = { isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] };
+    serve([lifecycleRow]);
+    await renderModelsRoute(`/admin/models/${BEDROCK_ID}`, () => null, { Detail: DetailRoute });
+
+    const button = await screen.findByTestId('model-lifecycle-edit-btn');
+    expect(button).toBeDisabled();
+    expect(button.closest('[data-testid="models-write-blocked-action"]')).not.toBeNull();
+  });
+
+  it('starts from the lifecycle in force and needs a reason before it saves', async () => {
+    await openEditor();
+
+    expect(screen.getByTestId('model-lifecycle-edit-deprecation-date')).toHaveValue('2026-12-20');
+    expect(screen.getByTestId('model-lifecycle-edit-retirement-date')).toHaveValue('');
+    expect(screen.getByTestId('model-lifecycle-edit-successor')).toHaveValue('');
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn')).toBeDisabled();
+  });
+
+  it('will not save an unchanged lifecycle, and previews only the fields that change', async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn')).toBeDisabled();
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-hint')).toHaveTextContent('Nothing changed.');
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-deprecation-date'), { target: { value: '' } });
+    expect(screen.getByTestId('model-lifecycle-edit-preview-deprecationDate')).toHaveTextContent(
+      /Deprecation date: 2026-12-20.*None/
+    );
+    expect(screen.queryByTestId('model-lifecycle-edit-preview-status')).not.toBeInTheDocument();
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn')).toBeEnabled();
+  });
+
+  it('asks for a status when the model has none, instead of saving active unseen', async () => {
+    serve([modelRow({ id: BEDROCK_ID, lifecycle: {} })]);
+    await renderModelsRoute(`/admin/models/${BEDROCK_ID}`, () => null, { Detail: DetailRoute });
+    fireEvent.click(await screen.findByTestId('model-lifecycle-edit-btn'));
+    await screen.findByTestId('model-lifecycle-edit-dialog');
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-retirement-date'), { target: { value: '2027-03-01' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn')).toBeDisabled();
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-hint')).toHaveTextContent('Pick a status.');
+  });
+
+  it('keeps the dialog open and shows the error when the save fails', async () => {
+    post.mockRejectedValueOnce({ response: { status: 500, data: { message: 'catalog write failed' } } });
+    await openEditor();
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-retirement-date'), { target: { value: '2027-03-01' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    expect(await screen.findByTestId('model-lifecycle-edit-error')).toBeInTheDocument();
+    expect(screen.getByTestId('model-lifecycle-edit-dialog')).toBeInTheDocument();
+  });
+
+  it('saves a status picked from the list', async () => {
+    post.mockResolvedValue({ data: {} });
+    await openEditor();
+
+    fireEvent.click(within(screen.getByTestId('model-lifecycle-edit-status')).getByRole('combobox'));
+    fireEvent.click(screen.getByRole('option', { name: 'Active' }));
+    expect(screen.getByTestId('model-lifecycle-edit-preview-status')).toHaveTextContent(/Status: Deprecated.*Active/);
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/admin/model-deprecation-status',
+        expect.objectContaining({ status: 'active' })
+      )
+    );
+  });
+
+  it('sends the whole lifecycle, with null for an emptied field, and closes on success', async () => {
+    post.mockResolvedValue({ data: { row: {} } });
+    await openEditor();
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-deprecation-date'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-retirement-date'), { target: { value: '2027-03-01' } });
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-successor'), { target: { value: ' gpt-next ' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/api/admin/model-deprecation-status', {
+        modelId: BEDROCK_ID,
+        action: 'edit',
+        note: expect.stringContaining('Confirmed on the vendor page'),
+        status: 'deprecated',
+        deprecationDate: null,
+        retirementDate: '2027-03-01',
+        replacedBy: 'gpt-next',
+        expected: { status: 'deprecated', deprecationDate: '2026-12-20', retirementDate: null, replacedBy: null },
+      })
+    );
+    await waitFor(() => expect(screen.queryByTestId('model-lifecycle-edit-dialog')).not.toBeInTheDocument());
+  });
+
+  it('refreshes the model list and only marks a loaded stale-reference report as outdated on success', async () => {
+    post.mockResolvedValue({ data: { row: {} } });
+    serve([lifecycleRow]);
+    const { queryClient } = await renderModelsRoute(`/admin/models/${BEDROCK_ID}`, () => null, { Detail: DetailRoute });
+    queryClient.setQueryData(STALE_REFERENCES_QUERY_KEY, { loaded: true });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    fireEvent.click(await screen.findByTestId('model-lifecycle-edit-btn'));
+    await screen.findByTestId('model-lifecycle-edit-dialog');
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-retirement-date'), { target: { value: '2027-03-01' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ADMIN_MODELS_QUERY_KEY }));
+    expect(queryClient.getQueryData(STALE_REFERENCES_OUTDATED_QUERY_KEY)).toBe(true);
+    expect(queryClient.getQueryData(STALE_REFERENCES_QUERY_KEY)).toEqual({ loaded: true });
+  });
+
+  it('shows the blockers of a refused successor and re-sends with them acknowledged on Save anyway', async () => {
+    post.mockRejectedValueOnce(blocked).mockResolvedValueOnce({ data: { row: {} } });
+    await openEditor();
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-successor'), { target: { value: 'gpt-next' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    expect(await screen.findByTestId('model-lifecycle-edit-blockers')).toHaveTextContent(
+      'It costs more than the model it replaces'
+    );
+    const confirm = screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn');
+    expect(confirm).toHaveTextContent('Save anyway');
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[0][1]).not.toHaveProperty('acknowledgeBlockers');
+    expect(post.mock.calls[1][1]).toMatchObject({ replacedBy: 'gpt-next', acknowledgeBlockers: true });
+  });
+
+  it('says the lifecycle changed on a stale save, refreshes the list, and keeps refusing until reopened', async () => {
+    const stale = { response: { status: 409, data: { code: 'lifecycle-changed', message: 'changed' } } };
+    post.mockRejectedValue(stale);
+    serve([lifecycleRow]);
+    const { queryClient } = await renderModelsRoute(`/admin/models/${BEDROCK_ID}`, () => null, { Detail: DetailRoute });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    fireEvent.click(await screen.findByTestId('model-lifecycle-edit-btn'));
+    await screen.findByTestId('model-lifecycle-edit-dialog');
+    // Another admin's save, which the refresh after the 409 brings in.
+    serve([
+      modelRow({
+        id: BEDROCK_ID,
+        lifecycle: { status: 'deprecated', deprecationDate: '2026-12-20', retirementDate: '2027-01-01' },
+      }),
+    ]);
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-successor'), { target: { value: 'gpt-next' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+
+    expect(await screen.findByTestId('model-lifecycle-edit-error')).toHaveTextContent(
+      'Someone else changed this lifecycle'
+    );
+    expect(screen.queryByTestId('model-lifecycle-edit-blockers')).not.toBeInTheDocument();
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ADMIN_MODELS_QUERY_KEY }));
+
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    // Still what the dialog opened with, so the refreshed list cannot wave the stale draft through.
+    expect(post.mock.calls[1][1].expected).toEqual(post.mock.calls[0][1].expected);
+    expect(post.mock.calls[1][1].expected).toMatchObject({ retirementDate: null });
+  });
+
+  it('drops the held blockers when the successor changes', async () => {
+    post.mockRejectedValueOnce(blocked);
+    await openEditor();
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-successor'), { target: { value: 'gpt-next' } });
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-reason-input-preset-0'));
+    fireEvent.click(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn'));
+    await screen.findByTestId('model-lifecycle-edit-blockers');
+
+    fireEvent.change(screen.getByTestId('model-lifecycle-edit-successor'), { target: { value: 'gpt-other' } });
+    expect(screen.queryByTestId('model-lifecycle-edit-blockers')).not.toBeInTheDocument();
+    expect(screen.getByTestId('model-lifecycle-edit-dialog-confirm-btn')).toHaveTextContent(/^Save$/);
   });
 });

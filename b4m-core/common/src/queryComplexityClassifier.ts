@@ -31,6 +31,18 @@ function isDateSignal(message: string): boolean {
 }
 
 /**
+ * Tools whose mere presence in a send makes classifyQueryComplexity return 'complex'. The client's
+ * Smart-mode tool memory (useSmartToolMemory) never carries these across turns, since a carried one
+ * would mark every later turn of the session complex.
+ */
+export const COMPLEXITY_FORCING_TOOLS: ReadonlySet<string> = new Set([
+  'deep_research',
+  'image_generation',
+  'recharts',
+  'chess_engine',
+]);
+
+/**
  * Classifies the complexity of a query based on various factors including:
  * - Message patterns (simple greetings, basic questions)
  * - Tool usage (deep research, image generation, recharts, chess engine)
@@ -76,14 +88,11 @@ export function classifyQueryComplexity(
   // what the user typed. Agent routing must therefore NOT consume this verdict:
   // callers routing through `routeQuery` pass `tools`/`researchMode` as
   // undefined so the verdict reflects the prompt, not the toolbar.
-  const hasDeepResearch = tools?.includes('deep_research') || false;
-  const hasImageGeneration = tools?.includes('image_generation') || false;
+  const hasComplexityForcingTool = tools?.some(tool => COMPLEXITY_FORCING_TOOLS.has(tool)) ?? false;
   const isResearchModeEnabled = researchMode?.enabled || false;
-  const hasRecharts = tools?.includes('recharts') || false;
-  const hasChessEngine = tools?.includes('chess_engine') || false;
 
   // If a tool-dependent feature is explicitly enabled, immediately return complex
-  if (hasDeepResearch || isResearchModeEnabled || hasImageGeneration || hasRecharts || hasChessEngine) {
+  if (hasComplexityForcingTool || isResearchModeEnabled) {
     return 'complex';
   }
 

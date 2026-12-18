@@ -89,6 +89,16 @@ describe('AnalyticsDaily', () => {
     expect(rows[0].dau).toBe(0);
   });
 
+  it('upsertDay keeps a stored byCountry key the new write omits', async () => {
+    await analyticsDailyRepository.upsertDay('2026-06-01', {
+      ...data,
+      byCountry: { mau: { US: 2 }, signups: {}, paying: { US: 1 } },
+    });
+    await analyticsDailyRepository.upsertDay('2026-06-01', { ...data, byCountry: { mau: { JP: 3 }, signups: {} } });
+    const [row] = await AnalyticsDaily.find({}).lean();
+    expect(row.byCountry).toEqual({ mau: { JP: 3 }, signups: {}, paying: { US: 1 } });
+  });
+
   it('rejects a duplicate day', async () => {
     await AnalyticsDaily.create({ ...data, day: '2026-06-01' });
     await expect(AnalyticsDaily.create({ ...data, day: '2026-06-01' })).rejects.toThrow(/duplicate key/);

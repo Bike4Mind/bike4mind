@@ -9,6 +9,8 @@ export interface EditModeContentProps {
 
 const EditModeContent: FC<EditModeContentProps> = ({ content, onCancel, onEdit }) => {
   const [newContent, setNewContent] = useState(content);
+  // Shared by the prompt and reply editors: a blank prompt edit would overwrite the whole turn.
+  const canSend = newContent.trim().length > 0;
 
   const buttonConfigs = [
     {
@@ -35,6 +37,8 @@ const EditModeContent: FC<EditModeContentProps> = ({ content, onCancel, onEdit }
       label: 'Send',
       onClick: () => onEdit(newContent),
       variant: 'solid' as const,
+      disabled: !canSend,
+      testId: 'edit-mode-send-btn',
     },
   ];
 
@@ -72,7 +76,15 @@ const EditModeContent: FC<EditModeContentProps> = ({ content, onCancel, onEdit }
         }}
       >
         {buttonConfigs.map((btn, index) => (
-          <Button key={index} onClick={btn.onClick} variant={btn.variant} size="md" sx={btn.sx}>
+          <Button
+            key={index}
+            onClick={btn.onClick}
+            variant={btn.variant}
+            size="md"
+            sx={btn.sx}
+            disabled={btn.disabled}
+            data-testid={btn.testId}
+          >
             {btn.label}
           </Button>
         ))}

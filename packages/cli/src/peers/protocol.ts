@@ -69,6 +69,8 @@ export type PeerResponse =
 export const PEER_PROTOCOL_VERSION = 1;
 export const PEER_FRAME_LIMIT = 128 * 1024;
 export const PEER_LEASE_MS = 45_000;
+export const MAX_REGISTERED_PEERS = 1024;
+export const MAX_HISTORY_SCAN = 16_384;
 
 export function isPeerName(value: unknown): value is string {
   return (

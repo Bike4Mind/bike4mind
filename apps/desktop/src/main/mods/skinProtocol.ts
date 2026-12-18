@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
-import { protocol } from 'electron';
+import { protocol, type CustomScheme } from 'electron';
 import { SKIN_FILE_TYPES, SKIN_SCHEME } from '@shared/mods';
 import { matchesSignature, type SkinAsset } from './skinFolder';
 
@@ -10,15 +10,14 @@ export interface ServedMod {
 }
 
 /**
- * Declare the skin scheme before the app is ready. `standard` so a URL parses into host (the skin id)
+ * The skin scheme's privileges, declared with every other scheme (main/privilegedSchemes.ts). `standard` so a URL parses into host (the skin id)
  * and path; `secure` so it is not mixed content; `stream` so an <audio> element can play from it.
  * Not `bypassCSP`: the renderer's policy names this scheme in img-src and media-src only.
  */
-export function registerSkinScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    { scheme: SKIN_SCHEME, privileges: { standard: true, secure: true, stream: true } },
-  ]);
-}
+export const SKIN_PRIVILEGED_SCHEME: CustomScheme = {
+  scheme: SKIN_SCHEME,
+  privileges: { standard: true, secure: true, stream: true },
+};
 
 /** Serve skin assets. Must run after the app is ready. `skins` is read per request, so a rescan applies at once. */
 export function registerSkinProtocol(skins: () => ReadonlyMap<string, ServedMod>): void {

@@ -75,7 +75,7 @@ export const createDataLakeTool: ToolDefinition = {
       const slug = slugifyDataLakeName(name);
       const basePrefix = deriveTagPrefixFromLakeName(name);
       if (slug.length < MIN_DATA_LAKE_SLUG_LENGTH || !basePrefix) {
-        return `The lake name needs at least ${MIN_DATA_LAKE_SLUG_LENGTH} letters or digits. Ask the user for a different name.`;
+        return `The lake name needs at least ${MIN_DATA_LAKE_SLUG_LENGTH} Latin letters (a-z) or digits; letters from other scripts are left out of its slug. Ask the user for a different name.`;
       }
 
       try {

@@ -218,7 +218,7 @@ describe('releaseNotesConfig', () => {
   it('defaults to disabled', () => {
     expect(settingsMap.releaseNotesConfig.schema.parse('{}')).toEqual({
       enabled: false,
-      modelId: 'gpt-4o-mini',
+      modelId: 'gpt-6-luna',
       embargoHours: 12,
       denylist: [],
     });
@@ -240,7 +240,6 @@ describe('public settings projection (M2.5 security boundary)', () => {
       const keys = new Set(userReadableSettingKeys());
       for (const adminOnly of [
         'sreAgentConfig',
-        'secopsTriageConfig',
         'contextTelemetryAlerts',
         'prReportIdentityMap',
         'prReportRepo',
@@ -306,6 +305,13 @@ describe('public settings projection (M2.5 security boundary)', () => {
       const keys = userReadableSettingKeys();
       for (const k of keys) expect(all.has(k)).toBe(true);
       expect(keys.length).toBeLessThan(all.size);
+    });
+  });
+
+  describe('statusPagePublicEnabled', () => {
+    it('is user-readable so the incident banner can skip polling while the page is off', () => {
+      expect(userReadableSettingKeys()).toContain('statusPagePublicEnabled');
+      expect(settingsMap.statusPagePublicEnabled.defaultValue).toBe(false);
     });
   });
 
@@ -1371,35 +1377,6 @@ describe('bflApiKey spells the vendor the way the rest of the app does', () => {
   }
 });
 
-describe('SimulatorComputeCreditsPerRound', () => {
-  const setting = settingsMap.SimulatorComputeCreditsPerRound;
-
-  it('defaults to 50 credits per round when unset or cleared', () => {
-    expect(setting.defaultValue).toBe(50);
-    expect(setting.schema.parse(undefined)).toBe(50);
-    expect(setting.schema.parse('')).toBe(50);
-  });
-
-  it('keeps an explicit 0 as free rather than falling back to the default', () => {
-    expect(setting.min).toBe(0);
-    expect(setting.schema.parse(0)).toBe(0);
-    expect(setting.schema.parse('0')).toBe(0);
-  });
-
-  it('bounds the price to whole credits in [0, 10_000]', () => {
-    expect(setting.max).toBe(10_000);
-    expect(setting.schema.parse(10_000)).toBe(10_000);
-    expect(() => setting.schema.parse(10_001)).toThrow();
-    expect(() => setting.schema.parse(-1)).toThrow();
-    expect(() => setting.schema.parse(12.5)).toThrow();
-  });
-
-  it('sorts beside the Hardware Compute settings in the admin tab', () => {
-    expect(setting.order).toBeGreaterThan(settingsMap.HardwareComputeMaxUsdPerUserPerDay.order);
-    expect(setting.order).toBeLessThan(settingsMap.EnableDataLakeSlackAdd.order);
-  });
-});
-
 describe('ARTIFACT_EMISSION_PROMPT multi-file wording', () => {
   it('keeps single-file as the default and strict for non-React types', () => {
     expect(ARTIFACT_EMISSION_PROMPT).toContain('ONE <artifact> = ONE file, and that is the strong default');
@@ -1589,6 +1566,16 @@ describe('spend monitor settings', () => {
     expect(new Set(userReadableSettingKeys()).has(key as never)).toBe(false);
   });
 
+  it('defaults data retention enforcement to shadow mode and accepts only the known modes', () => {
+    expect(settingsMap.dataRetentionEnforcementMode.defaultValue).toBe('shadow');
+    expect(
+      API_SERVICE_GROUPS.USER_MANAGEMENT.settings.some(entry => entry.key === 'dataRetentionEnforcementMode')
+    ).toBe(true);
+    const schema = settingsMap.dataRetentionEnforcementMode.schema;
+    for (const mode of ['off', 'shadow', 'enforce']) expect(schema.parse(mode)).toBe(mode);
+    expect(schema.safeParse('on').success).toBe(false);
+  });
+
   it('defaults the automatic pause to shadow mode and accepts only the known modes', () => {
     expect(settingsMap.spendMonitorAutoPauseMode.defaultValue).toBe('shadow');
     expect(API_SERVICE_GROUPS.CREDITS.settings.some(entry => entry.key === 'spendMonitorAutoPauseMode')).toBe(true);
@@ -1744,8 +1731,6 @@ describe('changesCustomerPrice', () => {
   // Pinned, not derived: gaining or losing a confirmation step has to be a deliberate edit here.
   // The admin-setting rows of the "Changes customer price" column in docs/pricing-settings-inventory.md.
   const EXPECTED = [
-    'HardwareComputeCreditsPerUsd',
-    'SimulatorComputeCreditsPerRound',
     'billOperationalUsage',
     'enforceCredits',
     'pricePerCredit',

@@ -19,10 +19,12 @@ const m = vi.hoisted(() => ({
   deletePublishThumbnails: vi.fn(),
   softDelete: vi.fn(),
   buildReactArtifactBundle: vi.fn(),
+  createConfirmation: vi.fn(),
 }));
 
-/** A query that resolves when awaited and also supports the `.select().lean()` chain. */
+/** A query that resolves when awaited and also supports the `.sort().select().lean()` chain. */
 const query = (value: unknown) => ({
+  sort: () => query(value),
   select: () => ({ lean: () => Promise.resolve(value) }),
   then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) =>
     Promise.resolve(value).then(resolve, reject),
@@ -30,6 +32,7 @@ const query = (value: unknown) => ({
 
 vi.mock('@bike4mind/database', () => ({
   liveShareTokens: (page: { shareTokens?: unknown[] }) => page.shareTokens ?? [],
+  mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
   PublishedArtifact: {
     create: (...a: unknown[]) => m.create(...a),
     findOne: (...a: unknown[]) => m.findOne(...a),
@@ -58,10 +61,8 @@ vi.mock('./checkPublishQuota', () => ({
 vi.mock('./publishRateLimit', () => ({
   consumePublishAction: (...a: unknown[]) => m.consumePublishAction(...a),
 }));
-vi.mock('./transpileReactArtifact', () => ({
+vi.mock('@bike4mind/server-utils/services/publish/reactBundleRunner', () => ({
   buildReactArtifactBundle: (...a: unknown[]) => m.buildReactArtifactBundle(...a),
-  ReactArtifactTranspileError: class ReactArtifactTranspileError extends Error {},
-  UnsupportedReactDependencyError: class UnsupportedReactDependencyError extends Error {},
 }));
 
 import {
@@ -123,6 +124,16 @@ describe('publishStoredArtifact', () => {
     expect(m.create).toHaveBeenCalledTimes(1);
     expect(m.create.mock.calls[0][0]).toMatchObject({ tier: 'user', scopeId: user.id, slug: base.slug });
     expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('checks a key publish against the owner and the credential, and writes nothing when refused', async () => {
+    const credential = { billingOrganizationId: null };
+    m.assertPublicationPublicLink.mockRejectedValueOnce(new Error('blocked'));
+    await expect(publishStoredArtifact({ ...base, visibility: 'public', credential })).rejects.toThrow('blocked');
+    expect(m.assertPublicationPublicLink).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: 'user', scopeId: user.id, ownerId: user.id, credential })
+    );
+    expect(m.create).not.toHaveBeenCalled();
   });
 
   it('marks the new page with the artifact id that its unique index keys on', async () => {
@@ -269,6 +280,24 @@ describe('republishStoredArtifact', () => {
     expect(page.slug).toBe('signup-flow');
   });
 
+  it('looks up exactly the page named, and freezes it for a confirmation', async () => {
+    m.findOne.mockReturnValue(query(previousPage));
+    await republishStoredArtifact({ ...base, publicId: previousPage.publicId });
+    expect(m.findOne.mock.calls[0][0]).toMatchObject({
+      'source.artifactId': artifact.id,
+      tier: 'user',
+      publicId: previousPage.publicId,
+    });
+  });
+
+  it('answers 404 when the page named is not one of the caller pages for the artifact', async () => {
+    await expect(republishStoredArtifact({ ...base, publicId: 'someone-elses' })).rejects.toMatchObject({
+      statusCode: 404,
+    });
+    expect(m.findOne.mock.calls[0][0]).toMatchObject({ publicId: 'someone-elses', ownerId: user.id });
+    expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
   it('runs the public-link policy check for a public page', async () => {
     m.findOne.mockReturnValue(query(previousPage));
     await republishStoredArtifact(base);
@@ -279,6 +308,15 @@ describe('republishStoredArtifact', () => {
     m.findOne.mockReturnValue(query({ ...previousPage, visibility: 'private', shareTokens: [{ tokenHash: 'h' }] }));
     await republishStoredArtifact(base);
     expect(m.assertPublicationPublicLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards the credential and owner to the policy on republish', async () => {
+    m.findOne.mockReturnValue(query(previousPage));
+    const credential = { billingOrganizationId: 'key-org' };
+    await republishStoredArtifact({ ...base, credential });
+    expect(m.assertPublicationPublicLink).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: 'user', ownerId: user.id, credential, source: { artifactId: artifact.id } })
+    );
   });
 
   it('skips the policy check for a private page with no share link', async () => {
@@ -323,6 +361,88 @@ describe('unpublishStoredArtifact', () => {
     m.findOne.mockReturnValue(query({ publicId: 'p1', visibility: 'private', softDelete: m.softDelete }));
     await unpublishStoredArtifact({ user, artifactId: 'art-1', logger });
     expect(m.invalidatePublishCdn).not.toHaveBeenCalled();
+  });
+});
+
+describe('exposure ceiling', () => {
+  const key = (exposureCeiling: string, extra: Record<string, unknown> = {}) =>
+    ({ billingOrganizationId: null, keyId: 'k1', exposureCeiling, ...extra }) as never;
+  const publish = { user, artifact, content: 'graph TD; A-->B', logger, slug: 'signup-flow' } as const;
+  const pendingOf = () => m.createConfirmation.mock.calls[0][0] as Record<string, never>;
+
+  beforeEach(() => {
+    m.createConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') });
+  });
+
+  it('holds a publish above the ceiling, writing and counting nothing', async () => {
+    await expect(
+      publishStoredArtifact({ ...publish, visibility: 'public', credential: key('organization') })
+    ).rejects.toMatchObject({
+      statusCode: 202,
+      additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' },
+    });
+    expect(pendingOf()).toMatchObject({ operation: 'publishStored', credentialKeyId: 'k1' });
+    expect(m.create).not.toHaveBeenCalled();
+    expect(m.upload).not.toHaveBeenCalled();
+    expect(m.consumePublishAction).not.toHaveBeenCalled();
+  });
+
+  it('publishes within the ceiling without asking', async () => {
+    await publishStoredArtifact({ ...publish, visibility: 'public', credential: key('public') });
+    expect(m.createConfirmation).not.toHaveBeenCalled();
+    expect(m.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a publish replay once the artifact content changed', async () => {
+    await publishStoredArtifact({ ...publish, visibility: 'public', credential: key('private') }).catch(() => {});
+    const { operation, frozen } = pendingOf();
+    const credential = key('private', { confirmation: { id: 'conf-1', operation, frozen } });
+    await expect(
+      publishStoredArtifact({ ...publish, content: 'graph TD; X-->Y', visibility: 'public', credential })
+    ).rejects.toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
+    expect(m.create).not.toHaveBeenCalled();
+    await publishStoredArtifact({ ...publish, visibility: 'public', credential });
+    expect(m.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a republish of a page seen more widely than the ceiling', async () => {
+    m.findOne.mockReturnValue(query(previousPage));
+    await expect(
+      republishStoredArtifact({ user, artifact, content: 'graph TD; A-->C', logger, credential: key('private') })
+    ).rejects.toMatchObject({ statusCode: 202 });
+    expect(pendingOf()).toMatchObject({
+      operation: 'republishStored',
+      publicId: previousPage.publicId,
+      frozen: { params: { artifactId: artifact.id, publicId: previousPage.publicId } },
+    });
+    expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(m.consumePublishAction).not.toHaveBeenCalled();
+  });
+
+  it('republishes without asking under a live standing permission', async () => {
+    const grant = { visibility: 'public', grantedBy: 'user-1', grantedAt: new Date() };
+    // Hands the grant back only to a query that selects it, so a dropped field in the projection fails here.
+    const page = { ...previousPage, agentUpdatePermission: grant };
+    m.findOne.mockReturnValue({
+      sort: () => ({
+        select: (fields: string) => ({
+          lean: () =>
+            Promise.resolve(fields.includes('agentUpdatePermission') ? page : { ...page, agentUpdatePermission: null }),
+        }),
+      }),
+    });
+    await republishStoredArtifact({ user, artifact, content: 'graph TD; A-->C', logger, credential: key('private') });
+    expect(m.createConfirmation).not.toHaveBeenCalled();
+    expect(m.findOneAndUpdate).toHaveBeenCalled();
+  });
+
+  it('always holds an unpublish for a key with a ceiling', async () => {
+    m.findOne.mockReturnValue(query({ publicId: 'p1', visibility: 'private', softDelete: m.softDelete }));
+    await expect(
+      unpublishStoredArtifact({ user, artifactId: 'art-1', logger, credential: key('public') })
+    ).rejects.toMatchObject({ statusCode: 202 });
+    expect(pendingOf()).toMatchObject({ operation: 'unpublishStored', publicId: 'p1' });
+    expect(m.softDelete).not.toHaveBeenCalled();
   });
 });
 

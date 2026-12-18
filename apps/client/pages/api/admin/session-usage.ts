@@ -3,7 +3,8 @@ import { usageEventRepository, agentExecutionRepository } from '@bike4mind/datab
 import {
   ApiKeyScope,
   CreditHolderType,
-  hasAdminPermission,
+  ANALYTICS_PAGE_READ,
+  meetsAdminPermissionRequirement,
   type ISessionAgentExecution,
   type ISessionAgentModelUsage,
   type ISessionUsageResponse,
@@ -17,7 +18,7 @@ import { z } from 'zod';
 const QuerySchema = z.object({
   sessionId: z.string().min(1),
   // Required for non-admins: the org the session's spend was billed to. Admins
-  // (support:read) read any session cross-org and may omit it.
+  // (support:read or analytics:read) read any session cross-org and may omit it.
   organizationId: z.string().min(1).optional(),
 });
 
@@ -27,7 +28,7 @@ const QuerySchema = z.object({
  * ran in the session with its per-model iteration billing. Answers "why did
  * this session cost what it did?".
  *
- * Access: admins with `support:read` read any session, cross-org. A non-admin must pass
+ * Access: admins with `support:read` or `analytics:read` read any session, cross-org. A non-admin must pass
  * the org's `viewUsage` gate (verifyOrgPermission) AND the session's spend must be
  * billed to that org - sessions carry no org of their own, so ownership is
  * proven off the usage events. Mismatches 404 (same as no access, to avoid
@@ -57,8 +58,8 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).get(async (req,
   // Undefined for admins (whole session, cross-org); set for a non-admin so
   // both the usage rollup and the execution list return only their org's slice.
   let orgScope: string | undefined;
-  if (!organizationId || hasAdminPermission(req.user, 'support:read')) {
-    requireAdminPermission(req, 'support:read');
+  if (!organizationId || meetsAdminPermissionRequirement(req.user, ANALYTICS_PAGE_READ)) {
+    requireAdminPermission(req, ANALYTICS_PAGE_READ);
   } else {
     await verifyOrgPermission(req.user, organizationId, 'viewUsage');
     const belongsToOrg = await usageEventRepository.sessionBelongsToOwner(

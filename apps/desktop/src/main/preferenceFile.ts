@@ -37,7 +37,12 @@ export class PreferenceFile<T> {
   }
 
   update(patch: Partial<T>): Promise<T> {
-    this.value = this.parse({ ...this.value, ...patch });
+    return this.replace({ ...this.value, ...patch });
+  }
+
+  /** Writes `next` as the whole value: a key it leaves out is gone, where `update` would keep it. */
+  replace(next: T): Promise<T> {
+    this.value = this.parse(next);
     const snapshot = this.value;
     this.writes = this.writes
       .then(() => this.write(snapshot))

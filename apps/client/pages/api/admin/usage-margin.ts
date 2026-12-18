@@ -22,7 +22,7 @@ type MarginView = (typeof VIEWS)[number];
  * margin data just because its owner is an admin. JWT/browser admins skip that
  * check and still pass the admin permission gate.
  */
-const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
+const handler = adminApi({ adminPermissions: { GET: 'analytics:read' }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
   async (req, res) => {
     const view = req.query.view as MarginView;
     if (!VIEWS.includes(view)) {

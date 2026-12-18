@@ -1,4 +1,6 @@
-import { changeStorageSize, FabFile, organizationRepository, User, userRepository } from '@bike4mind/database';
+import { changeStorageSize, User, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { FabFile } from '@bike4mind/database/models/content/FabFileModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { chargedBytes, storageOwnerOf, type IUserDocument, type StorageOwner } from '@bike4mind/common';
 import type { ClientSession, Types } from 'mongoose';
 
@@ -34,7 +36,7 @@ export const claimStorageCharge = async (
     },
     { $set: { storageChargedAt: uploadedAt, fileSize: size } },
     {
-      new: false,
+      returnDocument: 'before',
       projection: { userId: 1, organizationId: 1, fileSize: 1, storageChargedAt: 1, createdAt: 1 },
       ...(session ? { session } : {}),
     }

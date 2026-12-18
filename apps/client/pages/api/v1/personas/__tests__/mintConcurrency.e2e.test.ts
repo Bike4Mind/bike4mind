@@ -45,26 +45,19 @@ vi.mock('@bike4mind/server-utils/utils/config', async importOriginal => ({
   isProduction: () => false,
 }));
 vi.mock('@bike4mind/server-utils/services/hardDeleteUser', () => ({ hardDeleteUser: vi.fn() }));
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return {
-    ...actual,
-    userService: {
-      ...actual.userService,
-      createUser: async (input: unknown) => {
-        const params = z
-          .object({ username: z.string(), email: z.string(), record: z.record(z.string(), z.unknown()) })
-          .parse(input);
-        const beforeCreate = h.beforeCreate;
-        h.beforeCreate = undefined;
-        await beforeCreate?.();
-        const created = new User({ ...params.record, username: params.username, email: params.email });
-        await created.save({ validateBeforeSave: false });
-        return { id: String(created._id), username: params.username, email: params.email };
-      },
-    },
-  };
-});
+vi.mock('@bike4mind/services/userService/create', () => ({
+  createUser: async (input: unknown) => {
+    const params = z
+      .object({ username: z.string(), email: z.string(), record: z.record(z.string(), z.unknown()) })
+      .parse(input);
+    const beforeCreate = h.beforeCreate;
+    h.beforeCreate = undefined;
+    await beforeCreate?.();
+    const created = new User({ ...params.record, username: params.username, email: params.email });
+    await created.save({ validateBeforeSave: false });
+    return { id: String(created._id), username: params.username, email: params.email };
+  },
+}));
 vi.mock('@bike4mind/server-utils/personas/personaAccounts', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/personas/personaAccounts')>()),
   loadPersonaSettings: async () => h.settings,

@@ -5,9 +5,16 @@ import {
   embedOne,
 } from '../embeddingProviders/runtime';
 import { stripToolOutputMarker } from '../artifactParser';
-import { assemblyTokenBuffer, MIN_ATTACHED_CONTENT_TOKEN_ALLOCATION } from './contextBudget';
+import { assemblyTokenBuffer, CHARS_PER_TOKEN, MIN_ATTACHED_CONTENT_TOKEN_ALLOCATION } from './contextBudget';
+import {
+  attachmentTokenCounter,
+  getSharedTokenizer,
+  headWithinBudget,
+  omitEmbeddedData,
+} from './attachmentTokenBudget';
 import {
   type AttachmentLakeAccess,
+  type SessionQuestCursor,
   extractSnippetMeta,
   FORMAT_PROMPT_TEMPLATE,
   ICacheRepository,
@@ -39,6 +46,8 @@ import {
   visibleReplyText,
   isPasswordProtectedPdfError,
   PASSWORD_PROTECTED_PDF_MESSAGE,
+  QUEST_TIMEOUT_THRESHOLD_MS,
+  SupportedFabFileMimeTypes,
 } from '@bike4mind/common';
 import { BaseStorage, detectURLs, fetchAndParseURL, hasURLs } from '@bike4mind/fab-pipeline';
 import { getSettingsValue } from '../settings';
@@ -46,10 +55,10 @@ import { Logger } from '@bike4mind/observability';
 import { ensureToolPairingIntegrity, isConverseBedrockModel } from '@bike4mind/llm-adapters';
 import { getFileContent } from '../fabfile';
 import { escapeRegex } from '../escapeRegex';
-import { signedUrlExpiresAt } from '../signedUrlExpiry';
+import { getCachedSignedUrl } from '../cachedSignedUrl';
 import { BadRequestError, CorruptedFileError } from '../errors';
 import { isAxiosError } from 'axios';
-import { ITokenizer, TiktokenTokenizer } from '../tokenCounting';
+import { ITokenizer } from '../tokenCounting';
 import { getFileType } from '../file';
 const MAX_FILE_SIZE = 6000;
 /** Cap on generated images surfaced to the model for editing (keeps the context note small). */
@@ -61,8 +70,6 @@ const RECENT_IMAGE_PROMPT_PREVIEW_CHARS = 120;
  * Keep in sync with GENERATED_IMAGE_KEY_RE (@bike4mind/common), what edit_image actually accepts.
  */
 const EDITABLE_IMAGE_KEY_RE = /\.(jpe?g|png|webp|gif)$/i;
-const PREVIEW_CHUNK = 700;
-const CHARS_PER_TOKEN = 3.5;
 /**
  * Chunks per attached file that cosine retrieval feeds to the model. Three starved small embedders: a
  * chunk is the embedding model's context window less a 20% buffer (see SmartChunker), so three chunks
@@ -436,6 +443,21 @@ export function isStoppedBeforeReply(
 }
 
 /**
+ * Another turn of the session that is still being generated. Replayed, its prompt (with no reply or
+ * half of one) reads as the last thing asked, and the model answers it instead of the current turn.
+ * A run that has stopped heartbeating (QUEST_TIMEOUT_THRESHOLD_MS, past which the timeout recovery
+ * settles it) is dead rather than in flight, so it keeps its place in history.
+ */
+export function isTurnInFlight(
+  item: Pick<IChatHistoryItem, 'status'> & { updatedAt?: Date | string | number },
+  nowMs: number
+): boolean {
+  if (item.status !== 'running') return false;
+  if (item.updatedAt === undefined) return true;
+  return nowMs - new Date(item.updatedAt).getTime() <= QUEST_TIMEOUT_THRESHOLD_MS;
+}
+
+/**
  * Whether the history text ends with the turn's last visible slot, the only place a choices block
  * belongs. It does not when that slot opens with `<think>`, which `historyReplySlots` leaves out.
  */
@@ -500,8 +522,6 @@ function replayableToolCalls(functionCalls: RecordedFunctionCall[] | undefined):
 
 export type EmbeddingTokenCounter = (text: string) => Promise<number>;
 
-let embeddingTokenizer: TiktokenTokenizer | undefined;
-
 /**
  * Counts with tiktoken under the embedding model's id (unknown ids fall back to cl100k_base, the
  * OpenAI embedding encoding). If tiktoken cannot load, the UTF-8 byte length is used: every
@@ -512,9 +532,8 @@ const defaultEmbeddingTokenCounter =
   (model: string, logger: Logger): EmbeddingTokenCounter =>
   async text => {
     try {
-      embeddingTokenizer ??= new TiktokenTokenizer({ logger });
       // The tokenizer is shared across requests; route its logs through this caller's logger.
-      return await embeddingTokenizer.countTokens(text, model, logger);
+      return await getSharedTokenizer(logger).countTokens(text, model, logger);
     } catch (error) {
       logger.warn(
         'Embedding token count fell back to UTF-8 byte length',
@@ -682,6 +701,7 @@ export async function fetchAndProcessPreviousMessages(
     db,
     verbatimTokenBudget,
     excludeCurrentPrompt = false,
+    currentQuest,
     model,
     includeReplyChoices = false,
   }: {
@@ -704,6 +724,12 @@ export async function fetchAndProcessPreviousMessages(
      * contract is a bare completion (API promptMode raw) set this to get the message exactly once.
      */
     excludeCurrentPrompt?: boolean;
+    /**
+     * The current turn's position. The query stops there before applying the history limit, and
+     * running siblings are omitted from replay. Older callers can omit this and use the newest row
+     * as the current turn.
+     */
+    currentQuest?: { id: string; timestamp?: Date };
     /**
      * The model this history is being fetched for. Used to decide whether Priority 2
      * tool-pairing reconstruction is safe for the TARGET backend - currently, Gemini is
@@ -772,13 +798,27 @@ export async function fetchAndProcessPreviousMessages(
     return [[], 0, { cacheHit: false }];
   }
 
+  let cursor: SessionQuestCursor | undefined;
+  if (currentQuest) {
+    const { id, timestamp } = currentQuest;
+    if (!(timestamp instanceof Date) || !Number.isFinite(timestamp.getTime())) {
+      Logger.globalInstance.warn('Skipping chat history for a turn without a valid timestamp', {
+        sessionId: session.id,
+        questId: id,
+      });
+      return [[], 0, { cacheHit: false }];
+    }
+    cursor = { id, timestamp };
+  }
+
   const limit = resolveHistoryFetchLimit(historyCount);
   const disableToolReplay = !!model && isGeminiModelId(model);
 
-  // Query with descending timestamp, to get the <limit> most-recent messages
-  // Add 1 to the limit to account for the current prompt
+  // Fetch one extra row for the current prompt. The cursor bounds the query before it takes the page.
   const startTime = Date.now();
-  const chatHistoryItems = await db.quests.getMostRecentChatHistory(session.id, limit + 1);
+  const chatHistoryItems = cursor
+    ? await db.quests.getMostRecentChatHistory(session.id, limit + 1, cursor)
+    : await db.quests.getMostRecentChatHistory(session.id, limit + 1);
   const fetchTime = Date.now() - startTime;
 
   // Cache-performance telemetry (fetch under 50ms treated as a cache hit).
@@ -793,14 +833,18 @@ export async function fetchAndProcessPreviousMessages(
   // window can need aligning (see below). Read before the pop; shorter sessions skip the count query.
   const mayExceedWindow = chatHistoryItems.length > limit;
 
-  // Reverse the chat history items and remove the last item (the current prompt)
   chatHistoryItems.reverse();
 
-  // Keep the current prompt if it is the only item, so a session's first prompt stays in history -
-  // unless the caller needs history to hold no part of the current turn (see excludeCurrentPrompt).
-  const keptCurrentPrompt = chatHistoryItems.length === 1 && !excludeCurrentPrompt ? chatHistoryItems[0] : undefined;
-  if (chatHistoryItems.length > 1 || excludeCurrentPrompt) {
-    chatHistoryItems.pop();
+  // Preserve the first prompt when it is this turn's own prompt and the caller wants it included.
+  const currentIndex = cursor ? chatHistoryItems.findIndex(item => item.id === cursor.id) : chatHistoryItems.length - 1;
+  const keptCurrentPrompt =
+    currentIndex === 0 && chatHistoryItems.length === 1 && !excludeCurrentPrompt ? chatHistoryItems[0] : undefined;
+  if (currentIndex >= 0 && !keptCurrentPrompt) {
+    chatHistoryItems.splice(currentIndex, 1);
+  }
+  // A deleted current turn leaves a full page of prior turns, including the extra row we reserved.
+  if (chatHistoryItems.length > limit) {
+    chatHistoryItems.shift();
   }
 
   // Past `limit` quests the newest-N window would drop the oldest quest every turn, changing the head
@@ -817,7 +861,9 @@ export async function fetchAndProcessPreviousMessages(
     // Without it the window keeps the pre-alignment newest-N shape.
     let questCount: number | null = null;
     try {
-      questCount = await db.quests.countBySessionId(session.id);
+      questCount = cursor
+        ? await db.quests.countBySessionId(session.id, cursor)
+        : await db.quests.countBySessionId(session.id);
     } catch (error) {
       Logger.globalInstance.warn('History quest count failed; keeping the unaligned window', {
         sessionId: session.id,
@@ -826,9 +872,9 @@ export async function fetchAndProcessPreviousMessages(
     }
 
     if (questCount !== null) {
-      // The count includes the current turn's quest. Floored at what was fetched in case a concurrent
-      // write made the two reads disagree.
-      const priorQuestCount = Math.max(questCount - 1, chatHistoryItems.length);
+      // Only the unbounded legacy count includes the current turn. Floor it at what was fetched
+      // in case a concurrent write made the two reads disagree.
+      const priorQuestCount = Math.max(questCount - (cursor ? 0 : 1), chatHistoryItems.length);
       const windowStart = resolveHistoryWindowStart(priorQuestCount, limit);
       windowStartIndex = priorQuestCount - chatHistoryItems.length;
       const dropCount = Math.min(Math.max(windowStart - windowStartIndex, 0), chatHistoryItems.length - 1);
@@ -892,6 +938,13 @@ export async function fetchAndProcessPreviousMessages(
   }
 
   const oldestIncludedQuestId = chatHistoryItems[0]?.id ?? null;
+
+  // Keep the summary boundary at the start of the chosen window even when its first turn is skipped in replay.
+  if (cursor) {
+    const nowMs = Date.now();
+    const settled = chatHistoryItems.filter(item => item === keptCurrentPrompt || !isTurnInFlight(item, nowMs));
+    chatHistoryItems.splice(0, chatHistoryItems.length, ...settled);
+  }
 
   // Convert to IMessage format with tool pairing reconstruction.
   const toolTurns: HistoryToolTurn[] = [];
@@ -1184,24 +1237,7 @@ export async function fetchAndConvertFabFiles(
   return { files, missingIds };
 }
 
-export async function getCachedSignedUrl(
-  filePath: string,
-  storage: BaseStorage,
-  db: { caches: ICacheRepository }
-): Promise<string> {
-  const key = `cachedSignedUrl:${filePath}`;
-
-  const cachedSignedUrl = await db.caches.findByKey(key);
-  if (cachedSignedUrl) {
-    return cachedSignedUrl.result as string;
-  }
-
-  const expiryInSeconds = 3600; // 1 hour
-  const signedUrl = await storage.getSignedUrl(filePath, 'get', { expiresIn: expiryInSeconds });
-  const expiresAt = signedUrlExpiresAt(signedUrl, expiryInSeconds);
-  await db.caches.createOrUpdate({ key, result: signedUrl, expiresAt });
-  return signedUrl;
-}
+export { getCachedSignedUrl };
 
 // When estimateOnly=false this uses the WASM tiktoken encoder for accurate counts (fast since
 // tiktoken v1.0.21+). Reuse the tokenizer's encoder cache across requests (singleton) to avoid
@@ -1484,8 +1520,8 @@ async function cosineSearch(
   // Kept regardless of whether a chunk could be SCORED. When scoring rejects everything - a file whose
   // chunks all sit in another embedding space - this is real content the caller can still hand over, at
   // the same order of memory as the top-K. The alternative is leaning on the raw-content read, which
-  // cannot decode every format that CAN be chunked (a vectorized .pptx has chunks but getFileContent
-  // throws on it), so the attachment would reach the model as nothing at all.
+  // cannot decode every format that CAN be chunked (a vectorized file of a mime type getFileContent
+  // rejects as unsupported still has chunks), so the attachment would reach the model as nothing at all.
   const head: Array<{ chunkId: string; content: string; score: number }> = [];
   let scanned = 0;
   let scanTruncated = false;
@@ -1777,6 +1813,8 @@ export async function processFabFilesServer(
   // as "no budget supplied" and fall back to a flat MAX_FILE_SIZE per file, which at N
   // files is unbounded. A caller that genuinely has no room should send no files.
   const maxTokens = Math.max(1, Math.floor(attachedContentTokenBudget / textFileCount));
+
+  const countTokens = attachmentTokenCounter(modelInfo.id, logger);
 
   const fileContentCache = new Map<string, string>();
 
@@ -2110,25 +2148,28 @@ export async function processFabFilesServer(
           const maxChars = maxTokens > 0 ? maxTokens * CHARS_PER_TOKEN : MAX_FILE_SIZE;
           const truncatedResults: Array<{ chunkId: string; content: string; score: number }> = [];
           let totalChars = 0;
+          let totalTokens = 0;
           let anyChunkCut = false;
 
           for (const result of searchResults) {
-            const contentLength = result.content?.length ?? 0;
-            if (totalChars + contentLength > maxChars && truncatedResults.length > 0) {
-              break;
-            }
-            if (contentLength > maxChars - totalChars) {
-              const content = result.content.substring(0, maxChars - totalChars);
-              truncatedResults.push({ ...result, content });
-              totalChars = maxChars;
+            const chunkContent = result.content ?? '';
+            const { head, tokens } = await headWithinBudget(
+              chunkContent,
+              { maxChars: maxChars - totalChars, maxTokens: maxTokens - totalTokens },
+              countTokens
+            );
+            if (head.length < chunkContent.length) {
+              if (truncatedResults.length > 0) break;
+              truncatedResults.push({ ...result, content: head });
               anyChunkCut = true;
               logger.warn(
-                `[processFabFilesServer] Truncated vectorized chunk for "${file.fileName}" to fit token budget (${maxChars}) from ${result.content.length} to ${content.length}`
+                `[processFabFilesServer] Truncated vectorized chunk for "${file.fileName}" to fit token budget (${maxTokens}) from ${chunkContent.length} to ${head.length} characters`
               );
               break;
             }
             truncatedResults.push(result);
-            totalChars += contentLength;
+            totalTokens += tokens;
+            totalChars += chunkContent.length;
           }
 
           if (truncatedResults.length > 0) {
@@ -2199,22 +2240,33 @@ export async function processFabFilesServer(
 
             logger.log(`[processFabFilesServer] Final max file size: ${finalMaxFileSize}`);
 
+            // Only HTML is scanned: other text types keep their data URIs, bounded by the token cap alone.
+            let omittedCount = 0;
+            if (file.mimeType === SupportedFabFileMimeTypes.HTML) {
+              ({ content: fabContent, omittedCount } = omitEmbeddedData(fabContent));
+            }
+            const omissionMessage =
+              omittedCount > 0
+                ? `${omittedCount} embedded image(s) or other data in "${noticeFileName(file.fileName)}" were left out; attach them separately if they matter.`
+                : '';
+            const { head } = await headWithinBudget(fabContent, { maxChars: finalMaxFileSize, maxTokens }, countTokens);
+            const isTruncated = head.length < fabContent.length;
+
             sendStatusUpdate('Adding file content to prompt...');
-            // Captured before the truncation branch below mutates fabContent to the sliced head.
-            fullyDelivered = fabContent.length <= finalMaxFileSize;
-            if (fabContent.length > finalMaxFileSize) {
+            fullyDelivered = !isTruncated && omittedCount === 0;
+            if (isTruncated) {
               await sendStatusUpdate('File is too large, truncating...');
               const originalFileSize = fabContent.length;
               // In band, at the site that knows: assembly cannot tell a head-sliced file from a whole one,
               // so without this the model presents the slice as the complete file and names a mid-file
               // row as the last.
-              fabContent = fabContent.substring(0, finalMaxFileSize ?? PREVIEW_CHUNK) + CONTENT_TRUNCATION_NOTICE;
+              fabContent = head + CONTENT_TRUNCATION_NOTICE;
               // "Vectorize your large file" is false advice for a file that IS vectorized and only
               // reached this path because nothing in it was searchable this turn. The shared prefix is
               // deliberate: it is what the cosine branch above clears, so whichever message we set here
               // goes away by itself once cosine selection works again.
               errorMsg =
-                `Knowledge in the workbench with the fileName ${file.fileName} is ${originalFileSize} long which exceeds ${finalMaxFileSize}. ` +
+                `Knowledge in the workbench with the fileName ${file.fileName} is ${originalFileSize} long which exceeds the ${head.length} characters that fit. ` +
                 (canCosineSearch
                   ? "None of its vectorized chunks could be searched with this turn's embedding model, so it was sent as raw text and truncated. Re-vectorize it under the current embedding model, or select a model with a higher context window."
                   : 'Vectorize your large file or select a model with higher context window.');
@@ -2227,15 +2279,23 @@ export async function processFabFilesServer(
                 band: 'truncated',
                 message:
                   `"${noticeFileName(file.fileName)}" was too large to send whole; only the first ` +
-                  // Floored: the budget is tokens * CHARS_PER_TOKEN, so it is routinely fractional, and
-                  // `substring` truncates toward the integer anyway. A user-facing "106949.5 characters"
-                  // reads as a bug; the persisted fabfiles.error string above keeps its exact wording.
-                  `${Math.floor(finalMaxFileSize)} characters of ${originalFileSize} reached this conversation.`,
+                  `${head.length} characters of ${originalFileSize} reached this conversation.` +
+                  (omissionMessage && ` ${omissionMessage}`),
                 delivered: true,
               });
             } else {
               // clear error message if the file fits
               errorMsg = null;
+              if (omissionMessage) {
+                // Reuses the 'truncated' band: the file was delivered minus its embedded data.
+                fileNotices.push({
+                  fabFileId: file.id,
+                  fileName: file.fileName,
+                  band: 'truncated',
+                  message: omissionMessage,
+                  delivered: true,
+                });
+              }
             }
 
             delivered = true;

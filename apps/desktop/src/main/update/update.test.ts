@@ -4,6 +4,7 @@ import { mkdtemp, readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DismissedUpdatePreference } from './DismissedUpdatePreference';
+import type { WhatsNewMemory } from './WhatsNewPreference';
 import { releasePageUrl, resolveFeedUrl } from './feed';
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -888,12 +889,23 @@ describe('registerUpdates install', () => {
     quitAndInstall.mockClear();
   });
 
+  // Keeps these tests from writing a last-run file into the mocked userData (/tmp).
+  const NO_WHATS_NEW_MEMORY: WhatsNewMemory = {
+    read: async () => ({ lastRunVersion: null, seenVersion: null }),
+    recordLastRun: async () => {},
+    recordSeen: async () => {},
+  };
+  const FEED = 'https://example.com/releases/latest/download/';
+  const KEY = generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+
   it('installs silently and relaunches so Windows skips the setup wizard', async () => {
-    vi.stubEnv('B4M_UPDATE_FEED_URL', 'https://example.com/releases/latest/download/');
+    vi.stubEnv('B4M_UPDATE_FEED_URL', FEED);
+    vi.stubEnv('B4M_UPDATE_PUBLIC_KEYS', KEY);
     const { registerUpdates } = await import('./index');
     const { service, dispose } = registerUpdates({
       busy: () => ({ replying: 0, awaitingApproval: 0, background: 0 }),
       prepareQuit: async () => {},
+      whatsNewMemory: NO_WHATS_NEW_MEMORY,
     });
     service.apply({ type: 'downloaded', version: '9.9.9' });
 
@@ -901,5 +913,27 @@ describe('registerUpdates install', () => {
     dispose();
 
     expect(quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+
+  it.each([
+    ['no', ''],
+    ['an invalid', 'not-a-key'],
+  ])('leaves updates off for a feed with %s update key', async (_label, keys) => {
+    vi.stubEnv('B4M_UPDATE_FEED_URL', FEED);
+    vi.stubEnv('B4M_UPDATE_PUBLIC_KEYS', keys);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { autoUpdater } = await import('electron-updater');
+    vi.mocked(autoUpdater.setFeedURL).mockClear();
+    const { registerUpdates } = await import('./index');
+    const { service, dispose } = registerUpdates({
+      busy: () => ({ replying: 0, awaitingApproval: 0, background: 0 }),
+      prepareQuit: async () => {},
+      whatsNewMemory: NO_WHATS_NEW_MEMORY,
+    });
+    dispose();
+    warn.mockRestore();
+
+    expect(service.snapshot().status).toBe('unsupported');
+    expect(autoUpdater.setFeedURL).not.toHaveBeenCalled();
   });
 });

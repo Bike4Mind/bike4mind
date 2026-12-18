@@ -1,10 +1,10 @@
 {
   "name": "@bike4mind/workers",
-  "version": "0.0.34",
+  "version": "0.0.54",
   "private": true,
   "scripts": {
     "typecheck:tsc": "NODE_OPTIONS='--max-old-space-size=8192' tsc --noEmit",
-    "typecheck":"tsgo --noEmit",
+    "typecheck": "tsgo --noEmit",
     "test": "vitest run",
     "test:repo": "REPO_TEST_LANE=repo vitest run",
     "test:integration": "WORKERS_TEST_LANE=integration vitest run"
@@ -13,6 +13,7 @@
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1150.0",
     "@aws-sdk/client-cloudwatch": "^3.1150.0",
     "@aws-sdk/client-cloudwatch-logs": "^3.1150.0",
+    "@aws-sdk/client-kms": "^3.1150.0",
     "@aws-sdk/client-lambda": "^3.1150.0",
     "@aws-sdk/client-s3": "^3.1150.0",
     "@aws-sdk/client-secrets-manager": "^3.1150.0",
@@ -34,6 +35,7 @@
     "@bike4mind/server-utils": "workspace:*",
     "@bike4mind/services": "workspace:@bike4mind/services-core@*",
     "@bike4mind/slack": "workspace:*",
+    "@bike4mind/status-kit": "workspace:*",
     "@bike4mind/utils": "workspace:*",
     "@casl/mongoose": "^8.0.5",
     "@modelcontextprotocol/sdk": "1.32.1",
@@ -49,8 +51,8 @@
     "jimp": "^1.6.1",
     "mailparser": "^3.12.4",
     "mime-types": "^3.0.2",
-    "mongodb": "^6.20.0",
-    "mongoose": "^8.24.7",
+    "mongodb": "^7.8.0",
+    "mongoose": "^9.13.6",
     "playwright-core": "1.64.0",
     "pyodide": "0.25.1",
     "sharp": "^0.35.5",
@@ -72,7 +74,7 @@
     "@types/yauzl": "^3.4.0",
     "mongodb-memory-server": "^11.3.0",
     "tsx": "^4.23.0",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12",
     "yauzl": "^3.4.0"
   }

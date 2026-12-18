@@ -1,5 +1,7 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { organizationContentPolicyPlugin } from '../../utils/organizationSharingPolicy';
+import { temporarySessionPlugin } from '../../utils/temporarySessionPlugin';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
 import {
   ShareableDocumentRepository,
@@ -27,10 +29,14 @@ import {
   SessionOriginChannel,
   tagAttemptDueFilter,
   SessionResponseSchema,
+  SESSION_RETENTION_MODES,
+  INCLUDE_TEMPORARY_SESSIONS_OPTION,
+  ADMIN_ASSISTANT_SURFACE,
+  CREATION_RETAINED_ORIGIN_CHANNELS,
 } from '@bike4mind/common';
 import { softDeletePlugin, usableObjectIds } from '../../utils/mongo';
 import User from './UserModel';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { Quest as QuestModel } from '../content/QuestModel';
 
@@ -107,9 +113,11 @@ function ownSessionListQuery(
 
   Object.assign(q, sessionListFilterQuery(filters));
 
-  if (search) {
+  // Trimmed so a padded or whitespace-only term (e.g. a typed space) can't regex-match stray spacing.
+  const term = search?.trim();
+  if (term) {
     // Search name, summary, and tags via $or for better discovery.
-    const escapedSearch = escapeRegex(search);
+    const escapedSearch = escapeRegex(term);
     q['$or'] = [
       { name: { $regex: escapedSearch, $options: 'si' } },
       { summary: { $regex: escapedSearch, $options: 'si' } },
@@ -164,6 +172,8 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     systemPromptText: { type: String, required: false },
     systemPromptId: { type: String, required: false },
     surface: { type: String, required: false },
+    // Immutable so no update can promote a temporary chat into a notebook; see temporarySessionPlugin.
+    retentionMode: { type: String, enum: [...SESSION_RETENTION_MODES], required: false, immutable: true },
     enabledTools: [{ type: String, required: false }],
     productionCompositionId: { type: String, required: false },
     disabledTools: [{ type: String, required: false }],
@@ -192,6 +202,8 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     citationStyle: { type: String, enum: ['named', 'indexed'], required: false },
     temperature: { type: Number, required: false },
     maxToolCalls: { type: Number, required: false, min: 1 },
+    kbMaxSearches: { type: Number, required: false, min: 1, max: 10 },
+    kbMaxRetrieves: { type: Number, required: false, min: 1, max: 10 },
     autoNamePlaceholder: { type: String, required: false },
     tutorial: {
       type: new Schema(
@@ -337,6 +349,7 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     voiceBilledCredits: { type: Number, required: false },
     voiceHoldUserId: { type: String, required: false },
     voiceHoldApiKeyId: { type: String, required: false },
+    voiceMinimumCredits: { type: Number, required: false },
     ...ShareableDocumentSchema,
   },
   {
@@ -484,7 +497,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const query = this.sessionModel.findOneAndUpdate(
       { openaiConversationId, userId },
       { $set: update },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     // Only attach an explicit session when one is set; .session(null) overrides
     // transactionAsyncLocalStorage propagation and silently breaks atomicity.
@@ -503,7 +516,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const query = this.sessionModel.findOneAndUpdate(
       { claudeConversationId, userId },
       { $set: update },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     // See `upsertByOpenaiConversationId` above.
     if (this.ctx) {
@@ -529,6 +542,50 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       query.session(ctx);
     }
     return query;
+  }
+  /** Sessions created before `createdAfter` are skipped, so a caller can stop reusing one close to its expiry. */
+  async findLatestTemporaryByUserAndSurface(userId: string, surface: string, createdAfter: Date) {
+    return this.sessionModel
+      .findOne({ userId, surface, retentionMode: 'temporary', createdAt: { $gt: createdAfter } })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(1);
+  }
+  /** The creation/closable split mirrors isClosableTemporarySession (@bike4mind/common). `excludeIds` lets one run page past sessions it could not erase. */
+  async findExpiredTemporarySessionIds(
+    {
+      createdBefore,
+      idleBefore,
+      closedBefore,
+      excludeIds = [],
+    }: { createdBefore: Date; idleBefore: Date; closedBefore: Date; excludeIds?: string[] },
+    limit: number
+  ) {
+    const retainedChannels = [...CREATION_RETAINED_ORIGIN_CHANNELS];
+    const rows = await this.sessionModel
+      .find(
+        {
+          retentionMode: 'temporary',
+          legalHold: { $ne: true },
+          ...(excludeIds.length > 0 && { _id: { $nin: excludeIds } }),
+          $or: [
+            {
+              $or: [{ surface: ADMIN_ASSISTANT_SURFACE }, { 'origin.channel': { $in: retainedChannels } }],
+              createdAt: { $lt: createdBefore },
+            },
+            {
+              surface: { $ne: ADMIN_ASSISTANT_SURFACE },
+              'origin.channel': { $nin: retainedChannels },
+              $or: [{ deletedAt: { $lt: closedBefore } }, { deletedAt: null, updatedAt: { $lt: idleBefore } }],
+            },
+          ],
+        },
+        { _id: 1 }
+      )
+      .setOptions({ includeDeleted: true, [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
+      .sort({ createdAt: 1 })
+      .limit(limit)
+      .lean();
+    return rows.map(row => String(row._id));
   }
   async searchByUserId(
     search: string | undefined,
@@ -626,9 +683,11 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     return result.modifiedCount;
   }
   /** Ids come from `project.sessionIds`, declared `[{ type: String }]` - see usableObjectIds. */
-  async findAllByIds(ids: string[], options?: { includeDeleted?: boolean }) {
+  async findAllByIds(ids: string[], options?: { includeDeleted?: boolean; includeTemporary?: boolean }) {
     const query = this.sessionModel.find({ _id: { $in: usableObjectIds(ids, 'SessionModel.findAllByIds') } });
-    return options?.includeDeleted ? query.setOptions({ includeDeleted: true }) : query;
+    if (options?.includeDeleted) query.setOptions({ includeDeleted: true });
+    if (options?.includeTemporary) query.setOptions({ [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true });
+    return query;
   }
 
   /**
@@ -656,7 +715,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $addToSet: { agentIds: agentId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -673,7 +732,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $pull: { agentIds: agentId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -695,7 +754,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $addToSet: { artifactIds: artifactId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -707,7 +766,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $pull: { artifactIds: artifactId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -764,7 +823,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       .lean();
     if (untagged.length === 0) return 0;
 
-    const Quest = this.questModel || mongoose.models.Quest || mongoose.model('Quest');
+    const Quest: Model<unknown> = this.questModel || mongoose.models.Quest || mongoose.model('Quest');
     // `distinct` collapses a notebook's many quests to one entry, so the length IS the notebook
     // count - no second pass needed.
     const taggable = await Quest.distinct('sessionId', {
@@ -788,7 +847,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const before = await this.sessionModel.findOneAndUpdate(
       { _id: sessionId, voiceSessionStartedAt: startedAt, voiceBilledCredits: { $exists: true } },
       { $inc: { voiceBilledCredits: credits } },
-      { new: false, projection: { voiceBilledCredits: 1 } }
+      { returnDocument: 'before', projection: { voiceBilledCredits: 1 } }
     );
     return before ? (before.voiceBilledCredits ?? 0) : null;
   }
@@ -852,7 +911,8 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
             voiceLastActivityAt: { $max: ['$voiceLastActivityAt', at] },
           },
         },
-      ]
+      ],
+      { updatePipeline: true }
     );
     return matchedCount === 1;
   }
@@ -875,15 +935,19 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceConnectedAt: null,
           voiceLastActivityAt: null,
         },
-        $unset: { voiceBilledCredits: '', voiceHoldUserId: '', voiceHoldApiKeyId: '' },
+        $unset: { voiceBilledCredits: '', voiceHoldUserId: '', voiceHoldApiKeyId: '', voiceMinimumCredits: '' },
       },
-      { new: false, projection: { voiceBilledCredits: 1, voiceHoldUserId: 1, voiceHoldApiKeyId: 1 } }
+      {
+        returnDocument: 'before',
+        projection: { voiceBilledCredits: 1, voiceHoldUserId: 1, voiceHoldApiKeyId: 1, voiceMinimumCredits: 1 },
+      }
     );
     return before
       ? {
           billedCredits: before.voiceBilledCredits ?? null,
           payerId: before.voiceHoldUserId ?? null,
           apiKeyId: before.voiceHoldApiKeyId ?? null,
+          minimumCredits: before.voiceMinimumCredits ?? null,
         }
       : null;
   }
@@ -897,6 +961,10 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       realtime: boolean;
       payerId: string;
       apiKeyId?: string;
+      /** Counts the call as connected from this moment, for a call whose audio never reaches us. */
+      connectedAt?: Date;
+      /** The least the hold settles for once connected. */
+      minimumCredits?: number | null;
     }
   ) {
     // Conditional on the hold the bootstrap read: once it is settled (null) or, if it held no reserve
@@ -908,6 +976,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const unset = {
       ...(hold.apiKeyId ? {} : { voiceHoldApiKeyId: '' }),
       ...(hold.realtime ? {} : { voiceBilledCredits: '' }),
+      ...(hold.minimumCredits ? {} : { voiceMinimumCredits: '' }),
     };
     const { matchedCount } = await this.sessionModel.updateOne(
       {
@@ -921,9 +990,10 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
         $set: {
           voiceReservedCredits: hold.voiceReservedCredits,
           voiceSessionStartedAt: hold.voiceSessionStartedAt,
-          voiceConnectedAt: null,
+          voiceConnectedAt: hold.connectedAt ?? null,
           voiceLastActivityAt: null,
           voiceHoldUserId: hold.payerId,
+          ...(hold.minimumCredits ? { voiceMinimumCredits: hold.minimumCredits } : {}),
           ...(hold.apiKeyId ? { voiceHoldApiKeyId: hold.apiKeyId } : {}),
           // Realtime holds are billed per response against this marker (server/websocket/voiceSessionEnded.ts).
           ...(hold.realtime ? { voiceBilledCredits: 0 } : {}),
@@ -982,7 +1052,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
         $or: [{ messageCount: { $exists: false } }, { messageCount: null }],
       },
       { $set: { messageCount } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     // If update succeeded, return our calculated count
@@ -1041,6 +1111,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
 }
 SessionSchema.plugin(softDeletePlugin);
 SessionSchema.plugin(organizationContentPolicyPlugin);
+SessionSchema.plugin(temporarySessionPlugin);
 
 // Optimize session listing - used on homepage and many screens
 SessionSchema.index(
@@ -1112,6 +1183,20 @@ SessionSchema.index(
       'conversationContext.lastUpdated': { $exists: true },
     },
   }
+);
+
+// Temporary sessions only: the cleanup sweep (findExpiredTemporarySessionIds) and the admin panel's
+// current-conversation lookup (findLatestTemporaryByUserAndSurface). Ensured by migration
+// ensure-temporary-session-indexes, since autoIndex is not relied on in production.
+export const SESSION_TEMPORARY_EXPIRY_INDEX_NAME = 'retentionMode_1_createdAt_1_temporary';
+SessionSchema.index(
+  { retentionMode: 1, createdAt: 1 },
+  { name: SESSION_TEMPORARY_EXPIRY_INDEX_NAME, partialFilterExpression: { retentionMode: 'temporary' } }
+);
+export const SESSION_TEMPORARY_BY_USER_INDEX_NAME = 'userId_1_surface_1_createdAt_-1_temporary';
+SessionSchema.index(
+  { userId: 1, surface: 1, createdAt: -1 },
+  { name: SESSION_TEMPORARY_BY_USER_INDEX_NAME, partialFilterExpression: { retentionMode: 'temporary' } }
 );
 
 // Index for countActiveVoiceSessionsByUserId - runs on every voice session creation

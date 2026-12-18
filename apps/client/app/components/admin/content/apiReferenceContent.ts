@@ -4,6 +4,8 @@ import {
   API_KEY_RATE_LIMIT_DEFAULTS,
   API_KEY_RATE_LIMIT_HEADER_NAMES,
   API_KEY_RATE_LIMIT_HEADERS,
+  FREE_TIER_DAILY_CREDIT_HEADER_NAMES,
+  FREE_TIER_DAILY_CREDIT_HEADERS,
   MAX_REQUEST_ID_LENGTH,
 } from '@bike4mind/common';
 import type { ApiKeyScopeOption } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
@@ -116,6 +118,20 @@ stream.
 Some reads and job polls are exempt from the per-day ceiling and count only against the
 per-minute one; the Rate limits section of the [generated API docs](/api/v1/docs) lists them.
 
+### Free-tier daily credits
+
+A Free-tier account also has a daily credit allowance that resets at midnight UTC. It is separate
+from the request ceilings above. \`POST /api/chat\`, \`POST /api/ai/llm\`, \`POST /api/v1/turns\` and the
+streaming completions endpoint report it on every turn a Free-tier account starts:
+
+${FREE_TIER_DAILY_CREDIT_HEADER_NAMES.map(header => `- \`${header}\`: ${FREE_TIER_DAILY_CREDIT_HEADERS[header]}`).join('\n')}
+
+The allowance is checked before a turn starts, never during one. Once it is spent, the next turn
+gets \`429\` with \`errorCode: daily_free_limit_reached\`, a \`Retry-After\` until midnight UTC, and
+these headers with nothing remaining. Other endpoints that spend Free-tier credits send them on that
+\`429\` only. Paid and organization-billed turns carry none of them, and neither does a deployment
+that caps Free-tier spend only in system cost rather than credits.
+
 ---
 
 ## Public endpoints (generated docs)
@@ -124,8 +140,8 @@ These endpoints are defined by a contract, and their full request/response refer
 the [generated API docs](/api/v1/docs) (raw spec: \`/api/v1/openapi.json\`, which a generator can
 use to build a typed client). They are deliberately not repeated here, so the two cannot disagree.
 
-- Chat and quests: \`/api/chat\`, \`/api/v1/quests/{id}\`, \`/api/v1/quests/{id}/files\`,
-  \`/api/v1/agent-executions[/{id}]\`, \`/api/v1/delegations[/{id}]\`,
+- Chat and quests: \`/api/v1/turns\` (the chat entry point: add a turn to a session, streamed), \`/api/chat\` (deprecated, sunset 2027-06-30), \`/api/v1/quests/{id}\`, \`/api/v1/quests/{id}/files\`,
+  \`/api/v1/agent-executions[/{id}[/cancel]]\`, \`/api/v1/delegations[/{id}]\`,
   \`/api/v1/obligations\` (hand off, list), \`/api/v1/obligations/{id}\` (get, correct + confirm)
 - Sessions: \`/api/v1/sessions\`, \`/api/v1/sessions/{id}\`, \`/api/sessions/{id}\`, \`/api/v1/sessions/{id}/clone\`,
   \`/api/v1/sessions/{id}/files\`, \`/api/v1/sessions/semantic-search\`,
@@ -134,6 +150,12 @@ use to build a typed client). They are deliberately not repeated here, so the tw
   \`/api/v1/artifacts/{id}/versions[/{version}]\` (list, create, get), \`/api/v1/artifacts/search\`,
   \`/api/v1/artifacts/types\`, \`/api/v1/artifacts/{id}/publish\` (publish, unpublish),
   \`/api/v1/artifacts/{id}/republish\`
+- Installed apps (desktop, JWT only): \`/api/v1/installed-apps\` (install, list),
+  \`/api/v1/installed-apps/{appId}\` (revoke), \`/api/v1/installed-apps/{appId}/bundle\`
+- Published pages: \`/api/v1/published-pages\` (list), \`/api/v1/published-pages/uploads\` and
+  \`.../uploads/{draft_id}/finalize\` (publish a bundle), \`/api/v1/published-pages/{public_id}\` (get, update,
+  delete), \`.../{public_id}/share-links[/{link_id}]\`, \`.../{public_id}/restore\`,
+  \`.../{public_id}/comments[/{comment_id}]\`, \`.../{public_id}/files/download\`
 - Agents (custom personas; \`agents:read\` or \`agents:write\` to read, \`agents:write\` for the rest): \`/api/v1/agents\`,
   \`/api/v1/agents/{id}\`, \`/api/v1/agents/from-context\`, \`/api/v1/agents/{id}/transfer-credits\`,
   and the authoring assistants \`/api/v1/agents/{id}/generate-avatar\`, \`generate-description\`,
@@ -151,7 +173,8 @@ use to build a typed client). They are deliberately not repeated here, so the tw
 - Transcription: \`/api/v1/transcriptions/uploads\`, \`/api/v1/transcriptions\`
 - Completions, embeddings, text refinement and tools: \`/api/ai/v1/*\`, \`/api/v1/completion-runs\`,
   \`/api/v1/completion-runs/{runId}/usage\`, \`/api/v1/completion-runs/{runId}/budget\`,
-  \`/api/v1/embeddings\`, \`/api/v1/embedding-models\`, \`/api/v1/text-refinements\`
+  \`/api/v1/embeddings\`, \`/api/v1/embedding-models\`, \`/api/v1/text-refinements\`,
+  \`/api/v1/medium-descriptions\`
 - Web tools (search, page fetch, weather): \`/api/v1/tools/web-search\`, \`/api/v1/tools/web-fetch\`,
   \`/api/v1/tools/weather\`
 - Decisions (typed questions answered with probabilities): \`/api/v1/decisions\`, \`/api/v1/decision-models\`
@@ -203,11 +226,11 @@ Real-time updates are delivered via WebSocket. Connect to the WebSocket endpoint
 
 ## Tips for Development
 
-1. **Poll quests, don&apos;t block on chat.** By default \`POST /api/chat\` returns immediately with a queued ACK whose \`id\` is the quest id. Poll \`GET /api/v1/quests/{id}\` until it is terminal to get the response, or pass \`wait: true\` to block and receive the completed turn inline. A \`wait: true\` turn is bounded at about 45 seconds; a longer one is ended and answered with a 504 carrying its \`quest_id\`, so send long or tool-heavy turns async.
+1. **Start chats on \`POST /api/v1/turns\`.** Create a session with \`POST /api/v1/sessions\`, pick a \`model\` from \`GET /api/v1/models\`, then send \`{ session_id, message, model }\` to \`POST /api/v1/turns\` and read the SSE stream (\`meta\`, \`turn\`, \`delta\`, \`replace\`, \`settled\`, \`error\`, then \`[DONE]\`). \`POST /api/chat\` is deprecated and sunsets on 2027-06-30; its responses carry \`Deprecation\`, \`Sunset\` and \`Link\` headers. If you still call it: by default it returns immediately with a queued ACK whose \`id\` is the quest id. Poll \`GET /api/v1/quests/{id}\` until it is terminal to get the response, or pass \`wait: true\` to block and receive the completed turn inline. A \`wait: true\` turn is bounded at about 45 seconds; a longer one is ended and answered with a 504 carrying its \`quest_id\`, so send long or tool-heavy turns async.
 
-2. **Use streaming for better UX.** Pass \`stream: true\` in chat requests and listen for \`streamed_chat_completion\` WebSocket actions to display the reply as it arrives.
+2. **Use streaming for better UX.** \`POST /api/v1/turns\` streams the reply over SSE. On the deprecated \`/api/chat\`, pass \`stream: true\` and listen for \`streamed_chat_completion\` WebSocket actions to display the reply as it arrives.
 
-3. **Leverage RAG with file context.** Attach \`fileIds\` to chat requests to ground AI responses in your uploaded documents. Files uploaded via \`POST /api/v1/files\` are chunked and embedded automatically once the upload lands.
+3. **Leverage RAG with file context.** Attach \`message_file_ids\` to a turn (\`fileIds\` on the deprecated \`/api/chat\`) to ground AI responses in your uploaded documents. Files uploaded via \`POST /api/v1/files\` are chunked and embedded automatically once the upload lands.
 
 4. **Handle 429s gracefully.** On a 429, wait the number of seconds in the \`Retry-After\` header before retrying. Each window's \`Reset\` header, listed under Rate Limits, gives its reset time in Unix epoch seconds.
 
@@ -219,11 +242,11 @@ Real-time updates are delivered via WebSocket. Connect to the WebSocket endpoint
 
     \`\`\`bash
     # Send a correlation ID and read it back from the response headers
-    curl -i -X POST ${baseUrl}/api/chat \\
+    curl -i -N -X POST ${baseUrl}/api/v1/turns \\
       -H "Authorization: Bearer $TOKEN" \\
       -H "Content-Type: application/json" \\
       -H "X-Request-ID: my-trace-001" \\
-      -d '{"message":"hello"}'
+      -d '{"session_id":"<session-id>","message":"hello","model":"<model-id>"}'
     # Response header → X-Request-ID: my-trace-001
     # Error responses also include it in the body → { "request_id": "my-trace-001", ... }
     \`\`\`

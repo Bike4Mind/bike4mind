@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { fetchOrganizationGroups, setOrganizationGroupTypes } from '@client/app/utils/groupsAPICalls';
 import { getErrorMessage, sanitizeErrorMessage } from '@client/app/utils/error';
 import { ActionDialog, ADMIN_REASON_PRESETS, SettingsSection } from './shared';
+import { AdminPermissionAction, useMissingAdminPermission } from './shared/MissingPermission';
 
 const GROUP_TYPE_KEYS = GROUP_TYPE_CATALOG.map(type => type.key);
 const labelFor = (key: string) => getGroupType(key)?.label ?? key;
@@ -18,6 +19,7 @@ const labelFor = (key: string) => getGroupType(key)?.label ?? key;
  */
 const OrganizationGroupTypesCard: FC<{ org: WithId<IOrganizationDocument> }> = ({ org }) => {
   const queryClient = useQueryClient();
+  const missingPermission = useMissingAdminPermission('settings:manage');
 
   // `baseline` is the last-known-saved set. We keep it in local state rather than reading
   // `org.allowedGroupTypes` directly because the admin org profile passes a snapshot prop that does
@@ -103,6 +105,7 @@ const OrganizationGroupTypesCard: FC<{ org: WithId<IOrganizationDocument> }> = (
             value={selected}
             getOptionLabel={labelFor}
             onChange={(_event, value) => setSelected(value)}
+            disabled={!!missingPermission}
             placeholder={selected.length ? '' : 'Grant group types to this organization'}
             data-testid="org-group-types-input"
           />
@@ -112,15 +115,19 @@ const OrganizationGroupTypesCard: FC<{ org: WithId<IOrganizationDocument> }> = (
         </FormControl>
 
         <Box>
-          <Button
-            size="sm"
-            onClick={() => setReviewOpen(true)}
-            loading={saveMutation.isPending}
-            disabled={!isDirty}
-            data-testid="org-group-types-save-btn"
-          >
-            Review group type changes
-          </Button>
+          <AdminPermissionAction requirement="settings:manage">
+            {disabled => (
+              <Button
+                size="sm"
+                onClick={() => setReviewOpen(true)}
+                loading={saveMutation.isPending}
+                disabled={disabled || !isDirty}
+                data-testid="org-group-types-save-btn"
+              >
+                Review group type changes
+              </Button>
+            )}
+          </AdminPermissionAction>
         </Box>
 
         <Stack spacing={0.5}>

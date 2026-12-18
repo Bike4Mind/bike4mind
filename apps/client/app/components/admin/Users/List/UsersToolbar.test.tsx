@@ -77,6 +77,29 @@ describe('UsersToolbar selected admin role knowledge', () => {
   });
 });
 
+describe('UsersToolbar plan filter', () => {
+  const renderWithPlan = (plan?: 'paid') =>
+    render(
+      <UsersToolbar params={{ ...DEFAULT_USERS_PARAMS, plan }} search="" onSearchChange={vi.fn()} onChange={vi.fn()} />,
+      { wrapper: ProfileTestWrapper }
+    );
+
+  it('is offered to a viewer who may read subscriptions', () => {
+    mocks.get.mockResolvedValue({ data: { roles: [] } });
+    renderWithPlan();
+    expect(screen.getByTestId('admin-filter-plan')).toBeInTheDocument();
+  });
+
+  it('is hidden from a viewer who may not read subscriptions, unless a link already set it', () => {
+    mocks.canReadRoles = false;
+    const { unmount } = renderWithPlan();
+    expect(screen.queryByTestId('admin-filter-plan')).not.toBeInTheDocument();
+    unmount();
+    renderWithPlan('paid');
+    expect(screen.getByTestId('admin-filter-plan')).toBeInTheDocument();
+  });
+});
+
 describe('UsersToolbar signup client filter', () => {
   const CLIENT_ID = 'b4m_my_app_0011aabb';
   const renderWithClient = () => {

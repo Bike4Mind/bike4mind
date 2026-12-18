@@ -60,7 +60,7 @@ describe('host', () => {
 
   describe('hostBubble', () => {
     it("shows the parent's live activity while busy, and asks for the user when it needs them", () => {
-      expect(hostBubble({ status: 'processing', activity: tool('session_spawn') })).toBe('session_spawn');
+      expect(hostBubble({ status: 'processing', activity: tool('session_spawn') })).toBe('Suggesting a session');
       expect(hostBubble({ status: 'processing', activity: thinking })).toBe('Thinking');
       expect(hostBubble({ status: 'needs-action' })).toBe('Needs you!');
       expect(hostBubble({ status: 'done', activity: thinking })).toBeUndefined();

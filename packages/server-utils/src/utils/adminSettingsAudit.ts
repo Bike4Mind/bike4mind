@@ -1,5 +1,5 @@
 import { resolveSettingDefinition, type AuditChange, type AuditEntry } from '@bike4mind/common';
-import { adminAuditService } from '@bike4mind/services';
+import * as adminAuditService from '@bike4mind/services/adminAuditService';
 import { recordAdminActionFromRequest, type AdminAuditWriter } from './adminAudit';
 
 type AuditRequest = Parameters<typeof recordAdminActionFromRequest>[0];

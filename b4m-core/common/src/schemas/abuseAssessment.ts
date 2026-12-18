@@ -21,7 +21,7 @@ import { completionSequenceEvidenceSchema } from './completionSequence';
  */
 
 /** Bump when the question, its choices or the summary's meaning changes; cached results key on it. */
-export const ABUSE_ASSESSMENT_POLICY_VERSION = 7;
+export const ABUSE_ASSESSMENT_POLICY_VERSION = 8;
 
 /**
  * The feature summary's shape. v1 carried the stored risk evidence per account; v2 adds each
@@ -313,6 +313,7 @@ export const ABUSE_ASSESSMENT_REASON_KEYS = [
   'generatedLookingEmail',
   'rushedOnboarding',
   'linkedAccounts',
+  'sharedDevice',
   'concentratedExpensiveSpend',
   'signupBurst',
   'ordinaryUse',

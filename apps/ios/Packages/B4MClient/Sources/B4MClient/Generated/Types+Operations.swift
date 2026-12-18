@@ -4970,7 +4970,7 @@ public enum Operations {
                 public var limit: Swift.Int?
                 /// - Remark: Generated from `#/paths/api/v1/sessions/GET/query/cursor`.
                 public var cursor: Swift.String?
-                /// Case-insensitive substring match on the session name, its summary, or a tag name.
+                /// Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions.
                 ///
                 /// - Remark: Generated from `#/paths/api/v1/sessions/GET/query/search`.
                 public var search: Swift.String?
@@ -4987,7 +4987,7 @@ public enum Operations {
                 /// - Parameters:
                 ///   - limit:
                 ///   - cursor:
-                ///   - search: Case-insensitive substring match on the session name, its summary, or a tag name.
+                ///   - search: Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions.
                 ///   - surface: Lists only sessions of this product surface. When omitted, only sessions with no surface are listed.
                 ///   - origin: Lists only sessions created through this channel. `web` also matches sessions with no recorded origin.
                 public init(

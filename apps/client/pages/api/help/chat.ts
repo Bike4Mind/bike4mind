@@ -13,6 +13,7 @@ import {
   userRepository,
 } from '@bike4mind/database';
 import { apiKeyService, recordOperationalUsage } from '@bike4mind/services';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { BadRequestError, getSettingsByNames } from '@bike4mind/utils';
 import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
 import {
@@ -148,7 +149,7 @@ const handler = baseApi()
         const preferredModels = [
           ChatModels.GPT4_1_MINI,
           ChatModels.CLAUDE_4_5_HAIKU,
-          ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+          ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
           ChatModels.GEMINI_2_5_FLASH,
           ChatModels.GPT4o_MINI,
         ];
@@ -242,6 +243,7 @@ const handler = baseApi()
                   creditTransactions: creditTransactionRepository,
                   users: userRepository,
                   organizations: organizationRepository,
+                  keySpend: keySpendMeterDb,
                 },
                 logger: req.logger,
               }

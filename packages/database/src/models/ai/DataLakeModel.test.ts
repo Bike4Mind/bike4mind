@@ -766,7 +766,14 @@ describe('DataLakeRepository.findIdsCreatedBy', () => {
     );
     await dataLakeRepository.create(baseLake({ slug: 'bobs', createdByUserId: 'bob' }));
 
-    expect((await dataLakeRepository.findIdsCreatedBy('alice')).sort()).toEqual([active.id, archived.id].sort());
+    const platform = await dataLakeRepository.create(
+      baseLake({ slug: 'platform', createdByUserId: 'alice', ownerKind: 'platform' })
+    );
+
+    const found = await dataLakeRepository.findIdsCreatedBy('alice');
+    expect(found.map(l => l.id).sort()).toEqual([active.id, archived.id, platform.id].sort());
+    expect(found.find(l => l.id === platform.id)?.ownerKind).toBe('platform');
+    expect(found.find(l => l.id === active.id)?.ownerKind).toBeUndefined();
     expect(await dataLakeRepository.findIdsCreatedBy('nobody')).toEqual([]);
   });
 
@@ -776,8 +783,8 @@ describe('DataLakeRepository.findIdsCreatedBy', () => {
     const lake = await dataLakeRepository.create(baseLake({ slug: 'mine', createdByUserId: 'alice' }));
     const ids = await dataLakeRepository.findIdsCreatedBy('alice');
 
-    expect(ids).toEqual([lake.id]);
-    expect(typeof ids[0]).toBe('string');
+    expect(ids).toEqual([{ id: lake.id }]);
+    expect(typeof ids[0].id).toBe('string');
   });
 
   it('never treats a blank caller id as a creator', async () => {
@@ -1151,6 +1158,38 @@ describe('DataLakeRepository.findPublicLakes — public discover catalog', () =>
     );
     return { privateLake, archivedPub };
   };
+
+  it('pages by a (name, id) keyset without skipping or repeating same-named lakes', async () => {
+    for (const slug of ['dup-a', 'dup-b', 'dup-c']) {
+      await dataLakeRepository.create(baseLake({ slug, name: 'Same Name', isPublic: true }));
+    }
+    await dataLakeRepository.create(baseLake({ slug: 'zulu', name: 'Zulu', isPublic: true }));
+    await dataLakeRepository.create(baseLake({ slug: 'aardvark', name: 'Aardvark', isPublic: true }));
+
+    const seen: string[] = [];
+    let after: { name: string; id: string } | undefined;
+    for (let page = 0; page < 5; page++) {
+      const { lakes, total } = await dataLakeRepository.findPublicLakes(viewer(), { limit: 2, after });
+      expect(total).toBe(5);
+      if (lakes.length === 0) break;
+      seen.push(...lakes.map(l => l.slug));
+      const last = lakes[lakes.length - 1];
+      after = { name: last.name, id: last.id };
+    }
+    expect(seen).toHaveLength(5);
+    expect(new Set(seen).size).toBe(5);
+    expect(seen[0]).toBe('aardvark');
+    expect(seen[4]).toBe('zulu');
+  });
+
+  it('answers an empty page for a keyset id that is not an ObjectId', async () => {
+    await seedMixed();
+    const { lakes, total } = await dataLakeRepository.findPublicLakes(viewer(), {
+      after: { name: 'Alpha Lake', id: 'not-an-id' },
+    });
+    expect(lakes).toEqual([]);
+    expect(total).toBe(2);
+  });
 
   it('returns only active, public lakes whose gate the caller passes', async () => {
     await seedMixed();
@@ -3342,6 +3381,46 @@ describe('DataLakeRepository.settleLifecycleStatus', () => {
     await dataLakeRepository.delete(id);
 
     expect(await dataLakeRepository.settleLifecycleStatus(id, 'deleting', { status: 'deleted' })).toBeNull();
+  });
+});
+
+describe('DataLakeRepository platform release and budget', () => {
+  setupMongoTest();
+
+  it('releases an active platform lake once and pulls it back once', async () => {
+    const created = await dataLakeRepository.create(
+      baseLake({ slug: 'plat', status: 'active', ownerKind: 'platform' })
+    );
+    const at = new Date('2026-01-01T00:00:00Z');
+
+    expect(await dataLakeRepository.setPlatformRelease(created.id, true, at)).toBe(true);
+    expect(await dataLakeRepository.setPlatformRelease(created.id, true, new Date())).toBe(false);
+    expect((await dataLakeRepository.findById(created.id))?.releasedAt).toEqual(at);
+
+    expect(await dataLakeRepository.setPlatformRelease(created.id, false, new Date())).toBe(true);
+    expect(await dataLakeRepository.setPlatformRelease(created.id, false, new Date())).toBe(false);
+    expect((await dataLakeRepository.findById(created.id))?.releasedAt).toBeUndefined();
+  });
+
+  it('refuses to release a non-active or non-platform lake', async () => {
+    const draft = await dataLakeRepository.create(
+      baseLake({ slug: 'p-draft', status: 'draft', ownerKind: 'platform' })
+    );
+    const plain = await dataLakeRepository.create(baseLake({ slug: 'p-plain', status: 'active' }));
+    expect(await dataLakeRepository.setPlatformRelease(draft.id, true, new Date())).toBe(false);
+    expect(await dataLakeRepository.setPlatformRelease(plain.id, true, new Date())).toBe(false);
+  });
+
+  it('sets and unsets the research budget on a platform lake only', async () => {
+    const created = await dataLakeRepository.create(baseLake({ slug: 'p-budget', ownerKind: 'platform' }));
+    const plain = await dataLakeRepository.create(baseLake({ slug: 'p-budget-plain' }));
+
+    expect(await dataLakeRepository.setPlatformResearchBudget(created.id, 12)).toBe(true);
+    expect((await dataLakeRepository.findById(created.id))?.researchBudgetMonthlyUsd).toBe(12);
+    expect(await dataLakeRepository.setPlatformResearchBudget(created.id, null)).toBe(true);
+    expect((await dataLakeRepository.findById(created.id))?.researchBudgetMonthlyUsd).toBeUndefined();
+    expect(await dataLakeRepository.setPlatformResearchBudget(plain.id, 5)).toBe(false);
+    await expect(dataLakeRepository.setPlatformResearchBudget(created.id, -1)).rejects.toThrow();
   });
 });
 

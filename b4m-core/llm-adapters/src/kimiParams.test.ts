@@ -39,8 +39,8 @@ describe('kimiReasoningParams', () => {
     expect(kimiReasoningParams(ChatModels.KIMI_K3, { thinking: { enabled: false } })).toEqual({});
   });
 
-  it('sends thinking enabled/disabled for K2.6 and K2.5', () => {
-    for (const model of [ChatModels.KIMI_K2_6, ChatModels.KIMI_K2_5]) {
+  it('sends thinking enabled/disabled for K2.6', () => {
+    for (const model of [ChatModels.KIMI_K2_6]) {
       expect(kimiReasoningParams(model, { thinking: { enabled: true } })).toEqual({ thinking: { type: 'enabled' } });
       expect(kimiReasoningParams(model, { thinking: { enabled: false } })).toEqual({ thinking: { type: 'disabled' } });
     }
@@ -80,7 +80,7 @@ describe('kimiSamplingParams', () => {
       ChatModels.KIMI_K2_7_CODE,
       ChatModels.KIMI_K2_7_CODE_HIGHSPEED,
       ChatModels.KIMI_K2_6,
-      ChatModels.KIMI_K2_5,
+      ChatModels.KIMI_K3_1_PRO,
     ]) {
       expect(
         kimiSamplingParams(model, {

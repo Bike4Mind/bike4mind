@@ -1,4 +1,3 @@
-import QRCode from 'qrcode';
 import { timingSafeEqual, createHash, randomBytes } from 'crypto';
 import { TOTP_STEP_SECONDS, encodeBase32, generateTOTPSecret, totpAuthUrl, totpCode } from './totp';
 import {
@@ -33,6 +32,8 @@ export async function generateTOTPSetup(
   // the user's email rather than emitting a stray "(email)" with a leading space.
   const label = appName ? `${appName} (${userEmail})` : userEmail;
   const secret = existingSecret || generateTOTPSecret();
+  // mfaEnforcement puts this file on every authenticated request; only setup needs the QR encoder.
+  const { default: QRCode } = await import('qrcode');
   const qrCodeUrl = await QRCode.toDataURL(totpAuthUrl(secret, label));
   return {
     secret,

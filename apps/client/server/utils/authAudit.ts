@@ -1,6 +1,9 @@
 import type { Request } from 'express';
 import { Logger } from '@bike4mind/observability';
-import { userAuthAuditLogRepository, type UserAuthAuditEvent } from '@bike4mind/database';
+import {
+  userAuthAuditLogRepository,
+  type UserAuthAuditEvent,
+} from '@bike4mind/database/models/auth/UserAuthAuditLogModel';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import { recordSessionReuseRevoked, recordSessionRecovered } from '@bike4mind/server-utils/utils/cloudwatch';
 

@@ -4,18 +4,20 @@ import { z } from 'zod';
 import { Logger } from '@bike4mind/observability';
 
 // Config is module-scoped; mock it so tests can control analytics configuration state.
-vi.mock('../utils/config', () => ({
-  Config: {
+const { CONFIGURED } = vi.hoisted(() => ({
+  CONFIGURED: {
     B4M_ANALYTICS_ENABLED: 'true',
-    OVERWATCH_INGEST_URL: 'https://app.bike4mind.com/api/overwatch/v1/events',
+    OVERWATCH_INGEST_URL: 'https://overwatch.invalid/api/overwatch/v1/events',
     OVERWATCH_INGEST_KEY: 'b4m_live_testkey1234567890abcdef12345678',
     OVERWATCH_PRODUCT_INGEST_KEYS: '{"widgets":"b4m_live_widgetkey234567890abcdef1234567"}',
     OVERWATCH_PSEUDONYM_SALT: 'aaabbbcccddd0000111122223333444455556666777788889999aaaabbbbcccc0001',
-    STAGE: 'test',
   },
 }));
+vi.mock('../utils/config', () => ({ Config: { ...CONFIGURED, STAGE: 'test' } }));
 const { mockEmitMetric } = vi.hoisted(() => ({ mockEmitMetric: vi.fn() }));
 vi.mock('../utils/cloudwatch', () => ({ emitMetric: mockEmitMetric }));
+const { mockDeadLetterEvent } = vi.hoisted(() => ({ mockDeadLetterEvent: vi.fn() }));
+vi.mock('./emitDeadLetter', () => ({ deadLetterEvent: mockDeadLetterEvent }));
 
 import {
   isAnalyticsConfigured,
@@ -24,18 +26,15 @@ import {
   emitVisitEvent,
   emitPageViewEvent,
   emitProductEvent,
+  buildProductEvent,
+  EMIT_MAX_ATTEMPTS,
+  EMIT_RETRY_DELAYS_MS,
+  EMIT_RETRY_JITTER_MS,
 } from './emitActiveEvent';
 import { pseudonymize } from './pseudonymize';
 import { OVERWATCH_ANONYMOUS_USER_ID, OVERWATCH_UNKNOWN_SESSION_ID } from '@bike4mind/common';
 import { Config } from '../utils/config';
 
-const CONFIGURED = {
-  B4M_ANALYTICS_ENABLED: 'true',
-  OVERWATCH_INGEST_URL: 'https://app.bike4mind.com/api/overwatch/v1/events',
-  OVERWATCH_INGEST_KEY: 'b4m_live_testkey1234567890abcdef12345678',
-  OVERWATCH_PRODUCT_INGEST_KEYS: '{"widgets":"b4m_live_widgetkey234567890abcdef1234567"}',
-  OVERWATCH_PSEUDONYM_SALT: 'aaabbbcccddd0000111122223333444455556666777788889999aaaabbbbcccc0001',
-};
 const WIDGETS_KEY = 'b4m_live_widgetkey234567890abcdef1234567';
 
 function resetConfig() {
@@ -352,6 +351,7 @@ describe('emitProductEvent', () => {
   beforeEach(() => {
     mockFetch.mockClear();
     mockEmitMetric.mockReset().mockResolvedValue(undefined);
+    mockDeadLetterEvent.mockReset().mockResolvedValue(undefined);
     vi.stubGlobal('fetch', mockFetch);
     mockFetch.mockResolvedValue({ status: 200 });
   });
@@ -481,6 +481,27 @@ describe('emitProductEvent', () => {
     await emitProductEvent({ productId: 'widgets', event: 'e', metadata });
     expect(sent().metadata).toEqual(metadata);
     expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it.each(['src', 'dest', 'srcProductId'] as const)('keeps a %s that the product registry allows', async key => {
+    resetConfig();
+    const ids = ['acme', 'Acme', 'acme_widgets', '1acme', 'a'.repeat(64)];
+    for (const id of ids) {
+      mockFetch.mockClear();
+      await emitProductEvent({ productId: 'widgets', event: 'e', metadata: { [key]: id } });
+      expect(sent().metadata).toEqual({ [key]: id });
+    }
+  });
+
+  it.each(['src', 'dest', 'srcProductId'] as const)('drops a %s that is not a product id', async key => {
+    resetConfig();
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    for (const id of ['', 'a.b', 'a b', 'a/b', 'a'.repeat(65)]) {
+      mockFetch.mockClear();
+      await emitProductEvent({ productId: 'widgets', event: 'e', metadata: { [key]: id } });
+      expect(sent().metadata).toBeUndefined();
+    }
     warn.mockRestore();
   });
 
@@ -645,70 +666,194 @@ describe('emitProductEvent', () => {
     for (const call of warnSpy.mock.calls) expect(JSON.stringify(call)).not.toContain(WIDGETS_KEY);
   });
 
-  it.each([503, 500])('warns for a purchase ingest %s response without failing the caller', async status => {
-    resetConfig();
-    mockFetch.mockResolvedValue({ status });
-    const warnSpy = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
-
-    await expect(
-      emitProductEvent({ productId: 'widgets', event: 'purchase', reportFailure: true })
-    ).resolves.toBeUndefined();
-
-    expect(warnSpy).toHaveBeenCalledWith('[b4m-analytics] ingest server error', {
-      status,
-      productId: 'widgets',
-    });
-    expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(WIDGETS_KEY);
-  });
-
-  it('warns for a purchase network failure without failing the caller', async () => {
-    resetConfig();
-    mockFetch.mockRejectedValue(new Error('network failure'));
-    const warnSpy = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
-
-    await expect(
-      emitProductEvent({ productId: 'widgets', event: 'purchase', reportFailure: true })
-    ).resolves.toBeUndefined();
-
-    expect(warnSpy).toHaveBeenCalledWith('[b4m-analytics] ingest request failed', { productId: 'widgets' });
-    expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(WIDGETS_KEY);
-  });
-
-  it.each([
-    ['a 503', () => mockFetch.mockResolvedValue({ status: 503 })],
-    ['a 401', () => mockFetch.mockResolvedValue({ status: 401 })],
-    ['a redirect', () => mockFetch.mockResolvedValue({ type: 'opaqueredirect', status: 0 })],
-    ['a network failure', () => mockFetch.mockRejectedValue(new Error('network failure'))],
-  ])('counts %s on a reported emit, for the failed-ingest alarm', async (_label, fail) => {
-    resetConfig();
-    fail();
-    vi.spyOn(Logger, 'warn').mockImplementation(() => {});
-
-    await emitProductEvent({ productId: 'widgets', event: 'purchase', reportFailure: true });
-
-    expect(mockEmitMetric).toHaveBeenCalledTimes(1);
-    expect(mockEmitMetric).toHaveBeenCalledWith('Lumina5/Analytics', 'IngestEmitFailed', 1, { Stage: 'test' });
-  });
-
-  it('counts nothing for a delivered event, or a failure the caller did not ask to report', async () => {
+  it('counts nothing and dead-letters nothing for a delivered event, or a failure the caller did not ask to report', async () => {
     resetConfig();
     await emitProductEvent({ productId: 'widgets', event: 'purchase', reportFailure: true });
 
     mockFetch.mockResolvedValue({ status: 503 });
     await emitProductEvent({ productId: 'widgets', event: 'active', userId: 'u' });
 
+    expect(mockFetch).toHaveBeenCalledTimes(2);
     expect(mockEmitMetric).not.toHaveBeenCalled();
+    expect(mockDeadLetterEvent).not.toHaveBeenCalled();
   });
 
-  it('never fails the caller when counting the failure fails', async () => {
+  it.each([
+    ['a 503', () => mockFetch.mockResolvedValue({ status: 503 })],
+    ['a network failure', () => mockFetch.mockRejectedValue(new Error('network failure'))],
+    ['a 403', () => mockFetch.mockResolvedValue({ status: 403 })],
+  ])('makes a single attempt for %s when the caller did not ask to report', async (_label, fail) => {
     resetConfig();
-    mockFetch.mockResolvedValue({ status: 500 });
-    mockEmitMetric.mockRejectedValue(new Error('cloudwatch down'));
+    fail();
     vi.spyOn(Logger, 'warn').mockImplementation(() => {});
 
-    await expect(
-      emitProductEvent({ productId: 'widgets', event: 'purchase', reportFailure: true })
-    ).resolves.toBeUndefined();
+    await expect(emitProductEvent({ productId: 'widgets', event: 'active', userId: 'u' })).resolves.toBeUndefined();
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockEmitMetric).not.toHaveBeenCalled();
+    expect(mockDeadLetterEvent).not.toHaveBeenCalled();
+  });
+
+  describe('a reported emit (billing events)', () => {
+    const reported = () => emitProductEvent({ productId: 'widgets', event: 'purchase', reportFailure: true });
+    const postedEventIds = () =>
+      (mockFetch.mock.calls as [string, RequestInit][]).map(
+        ([, init]) => (JSON.parse(String(init.body)) as { event: { eventId: string } }).event.eventId
+      );
+    // Long enough for every backoff delay plus its maximum jitter, and every attempt's timeout.
+    const settle = async (pending: Promise<void>) => {
+      await vi.advanceTimersByTimeAsync(EMIT_MAX_ATTEMPTS * 2_000 + 1_000 + 2 * EMIT_RETRY_JITTER_MS);
+      await pending;
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      resetConfig();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      ['a 503', () => mockFetch.mockResolvedValue({ status: 503 }), 503],
+      ['a 500', () => mockFetch.mockResolvedValue({ status: 500 }), 500],
+      ['a 429', () => mockFetch.mockResolvedValue({ status: 429 }), 429],
+      ['a 408', () => mockFetch.mockResolvedValue({ status: 408 }), 408],
+      ['a network failure', () => mockFetch.mockRejectedValue(new Error('network failure')), undefined],
+    ])('retries %s up to the attempt limit, then counts and dead-letters it once', async (_label, fail, status) => {
+      fail();
+      const warnSpy = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+
+      const pending = reported();
+      await settle(pending);
+      await expect(pending).resolves.toBeUndefined();
+
+      expect(mockFetch).toHaveBeenCalledTimes(EMIT_MAX_ATTEMPTS);
+      expect(new Set(postedEventIds()).size).toBe(1);
+      expect(mockEmitMetric).toHaveBeenCalledTimes(1);
+      expect(mockEmitMetric).toHaveBeenCalledWith('Lumina5/Analytics', 'IngestEmitFailed', 1, { Stage: 'test' });
+      expect(mockDeadLetterEvent).toHaveBeenCalledTimes(1);
+      expect(mockDeadLetterEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ eventId: postedEventIds()[0], productId: 'widgets', event: 'purchase' })
+      );
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        ...(status === undefined
+          ? ['[b4m-analytics] ingest request failed', { productId: 'widgets' }]
+          : ['[b4m-analytics] ingest server error', { status, productId: 'widgets' }])
+      );
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(WIDGETS_KEY);
+    });
+
+    it('retries an attempt that hits the timeout', async () => {
+      mockFetch.mockImplementation(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          })
+      );
+      vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+
+      const pending = reported();
+      await settle(pending);
+
+      expect(mockFetch).toHaveBeenCalledTimes(EMIT_MAX_ATTEMPTS);
+      expect(mockEmitMetric).toHaveBeenCalledTimes(1);
+      expect(mockDeadLetterEvent).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits the backoff delays plus jitter between attempts', async () => {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5);
+      const jitter = EMIT_RETRY_JITTER_MS / 2;
+      mockFetch.mockResolvedValue({ status: 503 });
+      vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+
+      const pending = reported();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(EMIT_RETRY_DELAYS_MS[0] + jitter - 1);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(EMIT_RETRY_DELAYS_MS[1] + jitter - 1);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+
+      await pending;
+      expect(mockDeadLetterEvent).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts nothing and dead-letters nothing when a retry delivers', async () => {
+      mockFetch.mockResolvedValueOnce({ status: 503 }).mockResolvedValueOnce({ status: 202 });
+      const warnSpy = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+
+      const pending = reported();
+      await settle(pending);
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(mockEmitMetric).not.toHaveBeenCalled();
+      expect(mockDeadLetterEvent).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a 403', () => mockFetch.mockResolvedValue({ status: 403 })],
+      ['a 401', () => mockFetch.mockResolvedValue({ status: 401 })],
+      ['a 400', () => mockFetch.mockResolvedValue({ status: 400 })],
+      ['a 301', () => mockFetch.mockResolvedValue({ status: 301 })],
+      ['a redirect', () => mockFetch.mockResolvedValue({ type: 'opaqueredirect', status: 0 })],
+    ])('does not retry %s: one attempt, counted and dead-lettered once with the same event', async (_label, fail) => {
+      fail();
+      const warnSpy = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+
+      const pending = reported();
+      await settle(pending);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockEmitMetric).toHaveBeenCalledTimes(1);
+      expect(mockEmitMetric).toHaveBeenCalledWith('Lumina5/Analytics', 'IngestEmitFailed', 1, { Stage: 'test' });
+      expect(mockDeadLetterEvent).toHaveBeenCalledTimes(1);
+      expect(mockDeadLetterEvent).toHaveBeenCalledWith(sent());
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(WIDGETS_KEY);
+    });
+
+    it('counts the event as lost when dead-lettering it fails, without failing the caller', async () => {
+      mockFetch.mockResolvedValue({ status: 403 });
+      mockDeadLetterEvent.mockRejectedValue(new Error('no queue url'));
+      const warnSpy = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+
+      const pending = reported();
+      await settle(pending);
+      await expect(pending).resolves.toBeUndefined();
+
+      expect(mockEmitMetric).toHaveBeenCalledTimes(2);
+      expect(mockEmitMetric).toHaveBeenNthCalledWith(1, 'Lumina5/Analytics', 'IngestEmitFailed', 1, { Stage: 'test' });
+      expect(mockEmitMetric).toHaveBeenNthCalledWith(2, 'Lumina5/Analytics', 'IngestEmitLost', 1, { Stage: 'test' });
+      expect(warnSpy).toHaveBeenLastCalledWith(
+        '[b4m-analytics] failed ingest event could not be dead-lettered; it is lost',
+        { status: 403, productId: 'widgets', eventId: sent().eventId }
+      );
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain(WIDGETS_KEY);
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('no queue url');
+    });
+
+    it('never fails the caller when counting the failure fails', async () => {
+      mockFetch.mockResolvedValue({ status: 500 });
+      mockEmitMetric.mockRejectedValue(new Error('cloudwatch down'));
+      mockDeadLetterEvent.mockRejectedValue(new Error('sqs down'));
+      vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+
+      const pending = reported();
+      await settle(pending);
+      await expect(pending).resolves.toBeUndefined();
+
+      expect(mockEmitMetric).toHaveBeenCalledTimes(2);
+      expect(mockDeadLetterEvent).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('leaves the host emitters on the host product and key', async () => {
@@ -716,6 +861,41 @@ describe('emitProductEvent', () => {
     await emitActiveEvent({ pseudoUserId: 'p', sessionId: 's', userType: 'free' });
     expect(sent().productId).toBe('bike4mind');
     expect(headerKey()).toBe(CONFIGURED.OVERWATCH_INGEST_KEY);
+  });
+});
+
+describe('buildProductEvent', () => {
+  // A replay rebuilds a lost event through this, so it must be byte-for-byte what the emit posts.
+  it('builds exactly the event emitProductEvent posts, at the time it is given', async () => {
+    resetConfig();
+    const mockFetch = vi.fn().mockResolvedValue({ status: 200 });
+    vi.stubGlobal('fetch', mockFetch);
+    vi.useFakeTimers({ now: new Date('2030-03-10T08:00:00.000Z'), toFake: ['Date'] });
+    try {
+      const opts = {
+        productId: 'widgets',
+        event: 'purchase',
+        eventId: '00000000-0000-4000-8000-000000000001',
+        userId: 'u1',
+        sessionId: 'visit_1',
+        utm: { source: 'widgets' },
+        metadata: { kind: 'credits', value: 9, currency: 'USD', userAction: false },
+      } as const;
+      await emitProductEvent({ ...opts, metadata: { ...opts.metadata } });
+      const posted = JSON.parse((mockFetch.mock.calls[0] as [string, RequestInit])[1].body as string) as {
+        event: unknown;
+      };
+      expect(buildProductEvent({ ...opts, metadata: { ...opts.metadata } }, new Date())).toEqual(posted.event);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stamps the given time, not now, and builds nothing for an unconfigured product', () => {
+    resetConfig();
+    const at = new Date('2030-03-10T06:10:00.000Z');
+    expect(buildProductEvent({ productId: 'widgets', event: 'purchase' }, at)?.timestamp).toBe(at.toISOString());
+    expect(buildProductEvent({ productId: 'unregistered', event: 'purchase' }, at)).toBeUndefined();
   });
 });
 

@@ -15,7 +15,13 @@ import { baseApi } from '@server/middlewares/baseApi';
 export const IOS_APP_BUNDLE_ID = 'com.bike4mind.app';
 
 // Must stay in sync with DeepLinkRouter in apps/ios and the iOS OAuth client's redirect URI.
-export const IOS_UNIVERSAL_LINK_PATHS = ['/ios/auth-callback', '/sessions/*', '/notebooks/*'] as const;
+export const IOS_UNIVERSAL_LINK_PATHS = [
+  '/ios/auth-callback',
+  '/sessions/*',
+  '/notebooks/*',
+  '/lakes',
+  '/lakes/*',
+] as const;
 
 type AppSiteAssociation = {
   applinks: { details: { appIDs: string[]; components: { '/': string }[] }[] };

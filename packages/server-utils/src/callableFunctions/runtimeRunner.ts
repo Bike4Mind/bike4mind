@@ -7,6 +7,7 @@ import {
   CALLABLE_FUNCTION_OUTCOMES,
   CALLABLE_FUNCTION_PYODIDE_DIR_ENV,
   CALLABLE_FUNCTION_REASONS,
+  parseToolRequest,
   runCallableFunctionInChild,
   type CallableFunctionChildOptions,
   type CallableFunctionRunPayload,
@@ -107,6 +108,11 @@ export function parseCallableFunctionRunResult(raw: unknown): CallableFunctionRu
   if (isObject(raw.outputs)) result.outputs = raw.outputs;
   const runtime = parseRuntimeReport(raw.runtime);
   if (runtime) result.runtime = runtime;
+  if (result.reason === 'tool_call_pending') {
+    const toolCall = isObject(raw.toolCall) ? parseToolRequest(raw.toolCall.request) : null;
+    if (!toolCall) return null;
+    result.toolCall = toolCall;
+  }
   if (raw.contract !== undefined) {
     const parsed = parseFunctionContract(raw.contract);
     if (!parsed.ok) return null;

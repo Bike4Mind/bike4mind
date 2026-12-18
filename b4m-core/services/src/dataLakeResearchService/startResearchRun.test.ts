@@ -12,6 +12,7 @@ vi.mock('../billing/isOperationalBillingEnabled', () => ({
 }));
 
 import {
+  isResearchRunBudgetRefusal,
   isResearchRunCreditRefusal,
   isResearchRunRefusal,
   RESEARCH_RUNS_PER_LAKE_PER_DAY,
@@ -60,6 +61,9 @@ const makeAdapters = (
     config?: IDataLakeResearchConfigDocument | null;
     active?: number;
     startedToday?: number;
+    startedManual?: number;
+    startedScheduled?: number;
+    activeTrigger?: 'on_demand' | 'periodic' | null;
     owner?: {
       id: string;
       currentCredits?: number;
@@ -78,7 +82,12 @@ const makeAdapters = (
   const runs = {
     createRun: vi.fn(async (input: unknown) => ({ id: 'run-1', ...(input as object) })),
     countActiveByLake: vi.fn(async () => overrides.active ?? 0),
-    countStartedSince: vi.fn(async () => overrides.startedToday ?? 0),
+    countStartedSince: vi.fn(async (_lake: string, _since: Date, triggers?: readonly string[]) => {
+      if (triggers?.includes('on_demand')) return overrides.startedManual ?? overrides.startedToday ?? 0;
+      if (triggers) return overrides.startedScheduled ?? overrides.startedToday ?? 0;
+      return overrides.startedToday ?? 0;
+    }),
+    findActiveRunTrigger: vi.fn(async () => overrides.activeTrigger ?? 'on_demand'),
   };
   const record = vi.fn(async () => undefined);
   const users = { findById: vi.fn(async () => (overrides.owner === undefined ? fundedOwner() : overrides.owner)) };
@@ -193,6 +202,18 @@ describe('startResearchRun', () => {
     expect(runs.createRun).not.toHaveBeenCalled();
   });
 
+  it('names the capped trigger class in the refusal', async () => {
+    const manual = makeAdapters({ startedManual: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedScheduled: 0 });
+    await expect(startResearchRun('config-1', lake(), onDemand(), manual.adapters)).rejects.toThrow(
+      `${RESEARCH_RUNS_PER_LAKE_PER_DAY} manual research runs in the last 24 hours`
+    );
+
+    const scheduled = makeAdapters({ startedScheduled: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedManual: 0 });
+    await expect(startResearchRun('config-1', lake(), PERIODIC, scheduled.adapters)).rejects.toThrow(
+      `${RESEARCH_RUNS_PER_LAKE_PER_DAY} scheduled research runs in the last 24 hours`
+    );
+  });
+
   // Run now on a scheduled config is still a person pressing a button, so the run records how it
   // started rather than copying the config's trigger.
   it('records the trigger and starter of this run, not of the config', async () => {
@@ -203,6 +224,19 @@ describe('startResearchRun', () => {
 
     await startResearchRun('config-1', lake(), PERIODIC, adapters);
     expect(runs.createRun.mock.calls[1][0]).toMatchObject({ trigger: 'periodic', startedByUserId: null });
+  });
+
+  it('records the key that started an on-demand run, and none for a scheduled run', async () => {
+    const { adapters, runs } = makeAdapters();
+
+    await startResearchRun('config-1', lake(), { ...onDemand(), apiKeyId: 'key-1' }, adapters);
+    expect(runs.createRun.mock.calls[0][0]).toMatchObject({ apiKeyId: 'key-1' });
+
+    await startResearchRun('config-1', lake(), onDemand(), adapters);
+    expect(runs.createRun.mock.calls[1][0]).toMatchObject({ apiKeyId: null });
+
+    await startResearchRun('config-1', lake(), PERIODIC, adapters);
+    expect(runs.createRun.mock.calls[2][0]).toMatchObject({ apiKeyId: null });
   });
 
   // The scheduler reads the reason to decide between "skip and retry soon" and "failed".
@@ -222,7 +256,42 @@ describe('startResearchRun', () => {
   it('counts the daily cap over a rolling 24 hours from now', async () => {
     const { adapters, runs } = makeAdapters();
     await startResearchRun('config-1', lake(), onDemand(), adapters);
-    expect(runs.countStartedSince).toHaveBeenCalledWith(LAKE, new Date('2026-02-28T12:00:00.000Z'));
+    expect(runs.countStartedSince).toHaveBeenCalledWith(LAKE, new Date('2026-02-28T12:00:00.000Z'), ['on_demand']);
+  });
+
+  it('lets a manual run start after 25 scheduled runs, and refuses after 25 manual runs', async () => {
+    const afterScheduled = makeAdapters({ startedScheduled: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedManual: 0 });
+    await expect(startResearchRun('config-1', lake(), onDemand(), afterScheduled.adapters)).resolves.toBeDefined();
+
+    const afterManual = makeAdapters({ startedManual: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedScheduled: 0 });
+    await expect(startResearchRun('config-1', lake(), onDemand(), afterManual.adapters)).rejects.toMatchObject({
+      reason: 'daily_cap',
+    });
+  });
+
+  it('counts a periodic start against the scheduled budget only', async () => {
+    const { adapters, runs } = makeAdapters({ startedManual: RESEARCH_RUNS_PER_LAKE_PER_DAY, startedScheduled: 0 });
+    await startResearchRun('config-1', lake(), { trigger: 'periodic' }, adapters);
+    expect(runs.countStartedSince).toHaveBeenCalledWith(LAKE, new Date('2026-02-28T12:00:00.000Z'), [
+      'periodic',
+      'scheduled',
+    ]);
+  });
+
+  it('says a scheduled run is in progress when Run now is blocked by one', async () => {
+    const { adapters } = makeAdapters({ active: 1, activeTrigger: 'periodic' });
+    await expect(startResearchRun('config-1', lake(), onDemand(), adapters)).rejects.toMatchObject({
+      reason: 'run_in_progress',
+      message: 'A scheduled run is in progress. Run now again when it finishes.',
+    });
+  });
+
+  it('keeps the generic in-progress message when the active run is manual', async () => {
+    const { adapters } = makeAdapters({ active: 1, activeTrigger: 'on_demand' });
+    await expect(startResearchRun('config-1', lake(), onDemand(), adapters)).rejects.toMatchObject({
+      reason: 'run_in_progress',
+      message: 'A research run is already in progress for this data lake',
+    });
   });
 
   describe('balance pre-flight', () => {
@@ -372,5 +441,82 @@ describe('startResearchRun', () => {
     expect(record).toHaveBeenCalledWith(
       expect.objectContaining({ manageRung: 'system', principalKind: 'system', action: 'start-research-run' })
     );
+  });
+
+  describe('platform lake', () => {
+    const PRINCIPAL_LAKE = () => lake({ ownerKind: 'platform' });
+
+    const platformAdapters = (ledger: Array<Record<string, unknown>> = [], budgetUsd?: string) => {
+      const made = makeAdapters();
+      const listBudgetLedgerRows = vi.fn(async () => ledger);
+      (made.runs as Record<string, unknown>).listBudgetLedgerRows = listBudgetLedgerRows;
+      (made.adapters.db as unknown as Record<string, unknown>).adminSettings = {
+        findAll: vi.fn(async () => []),
+        findBySettingNames: vi.fn(async () =>
+          budgetUsd === undefined
+            ? []
+            : [{ settingName: 'platformLakeResearchBudgetMonthlyUsdDefault', settingValue: budgetUsd }]
+        ),
+      };
+      return { ...made, listBudgetLedgerRows };
+    };
+
+    it('starts a run under budget without reading the creator, the freeze or the balance', async () => {
+      const { adapters, runs, users, organizations, spendFreezes, listBudgetLedgerRows } = platformAdapters([
+        { status: 'completed', createdAt: NOW, spentMicroUsd: 1_000_000, costCeilingMicroUsd: 5_000_000 },
+      ]);
+
+      const run = await startResearchRun('config-1', PRINCIPAL_LAKE(), PERIODIC, adapters);
+
+      expect(run.id).toBe('run-1');
+      expect(listBudgetLedgerRows).toHaveBeenCalledWith(LAKE, new Date('2026-03-01T00:00:00.000Z'), undefined);
+      expect(users.findById).not.toHaveBeenCalled();
+      expect(organizations.findById).not.toHaveBeenCalled();
+      expect(spendFreezes.findActiveForSubject).not.toHaveBeenCalled();
+      expect(areCreditsEnforcedMock).not.toHaveBeenCalled();
+      expect(runs.createRun).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not refuse a platform lake whose creator is blocked or broke', async () => {
+      const { adapters, users } = platformAdapters();
+      users.findById.mockResolvedValue(fundedOwner({ isBanned: true, currentCredits: 0 }) as never);
+
+      await expect(startResearchRun('config-1', PRINCIPAL_LAKE(), onDemand(), adapters)).resolves.toBeTruthy();
+      expect(users.findById).not.toHaveBeenCalled();
+    });
+
+    it('refuses with 422 platform_budget_exhausted when spend plus the ceiling passes the budget, and writes no run', async () => {
+      // Default $50 budget; $49.99 spent plus the config's $0.05 ceiling is over.
+      const { adapters, runs, users } = platformAdapters([
+        { status: 'completed', createdAt: NOW, spentMicroUsd: 49_990_000, costCeilingMicroUsd: 5_000_000 },
+      ]);
+
+      const refusal = await startResearchRun('config-1', PRINCIPAL_LAKE(), PERIODIC, adapters).catch(e => e);
+
+      expect(isResearchRunBudgetRefusal(refusal)).toBe(true);
+      expect(isResearchRunCreditRefusal(refusal)).toBe(false);
+      expect(refusal.additionalInfo).toEqual({ errorCode: 'platform_budget_exhausted' });
+      expect(runs.createRun).not.toHaveBeenCalled();
+      expect(users.findById).not.toHaveBeenCalled();
+    });
+
+    it("uses the lake's own budget over the admin default", async () => {
+      const { adapters } = platformAdapters([
+        { status: 'completed', createdAt: NOW, spentMicroUsd: 1_000_000, costCeilingMicroUsd: 5_000_000 },
+      ]);
+
+      await expect(
+        startResearchRun('config-1', lake({ ownerKind: 'platform', researchBudgetMonthlyUsd: 1 }), PERIODIC, adapters)
+      ).rejects.toSatisfy(isResearchRunBudgetRefusal);
+    });
+
+    it('leaves a lake without ownerKind on the creator pre-flight, never the budget', async () => {
+      const { adapters, listBudgetLedgerRows, users } = platformAdapters();
+
+      await startResearchRun('config-1', lake(), PERIODIC, adapters);
+
+      expect(listBudgetLedgerRows).not.toHaveBeenCalled();
+      expect(users.findById).toHaveBeenCalledWith(ACTOR);
+    });
   });
 });

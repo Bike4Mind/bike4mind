@@ -220,6 +220,16 @@ export function createAiLatencySuite({
 
       const allTexts = await chatPage.aiResponseRoot.allInnerTexts();
       const responseText = allTexts.join('\n');
+      // An artifact's content renders in a sandboxed iframe the scrape above does not reach, so
+      // an artifact-only reply would be judged on its card title alone. Read after the timed
+      // windows and bounded by the test's remaining time, like the provenance read. A chat prompt
+      // that came back as an artifact (artifactRendered) is read too, so it is judged on its content.
+      const readsArtifact = scenario.generatesArtifact || artifactRendered;
+      const artifactText = readsArtifact
+        ? await chatPage.readArtifactPreviewText(
+            Math.min(15_000, test.info().timeout - (Date.now() - testStartMs) - 15_000)
+          )
+        : '';
 
       // An image prompt's only trustworthy signal is the rendered image. Its keyword list is
       // generic prose ("here", "picture", "generated") that a refusal or any description also
@@ -238,7 +248,7 @@ export function createAiLatencySuite({
           )
           .toBe(true);
       } else {
-        const normalizedResponse = normalizeForMatch(responseText);
+        const normalizedResponse = normalizeForMatch(`${responseText}\n${artifactText}`);
         const foundKeywords = scenario.expectedKeywords.filter(kw =>
           normalizedResponse.includes(normalizeForMatch(kw))
         );
@@ -250,7 +260,8 @@ export function createAiLatencySuite({
             `Keyword match failed - ` +
               `found: [${foundKeywords.length ? foundKeywords.join(', ') : 'none'}], ` +
               `missing: [${scenario.expectedKeywords.filter(kw => !foundKeywords.includes(kw)).join(', ')}]. ` +
-              `Response: "${responseText.slice(0, 300)}"`
+              `Response: "${responseText.slice(0, 300)}"` +
+              (readsArtifact ? ` Artifact text: "${artifactText.slice(0, 300)}"` : '')
           )
           .toBeTruthy();
       }

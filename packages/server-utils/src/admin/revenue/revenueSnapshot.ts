@@ -1,9 +1,4 @@
-import {
-  convertPipelineForDocumentDB,
-  executeFacetCompatible,
-  type RevenueSnapshotInput,
-  type RevenueSnapshotMrr,
-} from '@bike4mind/database';
+import { mongoose, type RevenueSnapshotInput, type RevenueSnapshotMrr } from '@bike4mind/database';
 import { SubscriptionSource } from '../../lib/subscriptions/types';
 import type { AdminRevenueTotals } from '../../app/utils/adminRevenue';
 import { addUtcDays, utcDayStart } from '../../app/utils/adminRevenue';
@@ -89,10 +84,11 @@ export function revenueTotalsFromFacets(result: RevenueFacetResult): RevenueTota
 }
 
 export async function computeRevenueTotals(now: Date, movement: { from: Date; to: Date }): Promise<RevenueTotals> {
-  const [result] = await executeFacetCompatible(
-    Subscription,
-    convertPipelineForDocumentDB([{ $match: { source: SubscriptionSource.Stripe } }]),
-    revenueFacets(now, movement),
+  const [result] = await Subscription.aggregate(
+    [
+      { $match: { source: SubscriptionSource.Stripe } },
+      { $facet: revenueFacets(now, movement) },
+    ] as unknown as mongoose.PipelineStage[],
     { maxTimeMS: REVENUE_MAX_TIME_MS }
   );
   return revenueTotalsFromFacets(result as RevenueFacetResult);

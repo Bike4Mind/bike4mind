@@ -36,7 +36,7 @@ async function info(control: HostControl, protocol: HostProtocolVersion): Promis
  */
 export function hostControlHandlers(control: HostControl | undefined): HostControlHandlers {
   return {
-    'host/initialize': async ({ protocol }) => {
+    'host/initialize': async ({ protocol, environmentUrl }) => {
       const host = requireControl(control, 'host/initialize');
       const negotiated = negotiateHostProtocol(protocol, HOST_PROTOCOL_VERSION);
       if (!negotiated.ok) {
@@ -46,6 +46,7 @@ export function hostControlHandlers(control: HostControl | undefined): HostContr
           { reason: negotiated.reason, host: HOST_PROTOCOL_VERSION }
         );
       }
+      if (environmentUrl !== undefined && host.useEnvironment) await host.useEnvironment(environmentUrl);
       return info(host, { major: HOST_PROTOCOL_VERSION.major, minor: negotiated.minor });
     },
     'host/info': async () => info(requireControl(control, 'host/info'), HOST_PROTOCOL_VERSION),

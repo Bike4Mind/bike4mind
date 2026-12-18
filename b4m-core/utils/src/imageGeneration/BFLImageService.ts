@@ -1,5 +1,5 @@
 import { Logger } from '@bike4mind/observability';
-import { toProviderEndUserId } from '@bike4mind/llm-adapters';
+import { toProviderEndUserId } from '@bike4mind/llm-adapters/endUserId';
 import { AIImageService, ImageEditOptions, ImageEditResponse } from './AIImageService';
 import axios from 'axios';
 import {

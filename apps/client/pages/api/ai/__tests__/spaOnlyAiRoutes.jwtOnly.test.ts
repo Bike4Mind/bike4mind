@@ -31,20 +31,15 @@ vi.mock('@bike4mind/server-utils/deepAgent/resolveBackend', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   resolveDeepAgentBackend: (...a: unknown[]) => mockResolveDeepAgentBackend(...a),
 }));
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 vi.mock('@bike4mind/database', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 const JWT_USER = { id: 'jwt-user', _id: 'jwt-user', isBanned: false, disputePending: false, tags: [] };
 vi.mock('@server/auth/auth', async orig => {

@@ -6,8 +6,14 @@ import type {
   IDataLakeRepository,
   IFallbackLakeSettingsRepository,
 } from '@bike4mind/common';
-import { DATA_LAKES, lakeMatchesAccess, normalizeEntitlementKey } from '@bike4mind/common';
-import { BadRequestError, NotFoundError, normalizeId } from '@bike4mind/utils';
+import {
+  DATA_LAKES,
+  lakeMatchesAccess,
+  normalizeEntitlementKey,
+  BadRequestError,
+  NotFoundError,
+} from '@bike4mind/common';
+import { normalizeId } from '@bike4mind/utils/normalizeId';
 import { isObjectIdOrHexString } from 'mongoose';
 import type { LakeGrant } from './manageRule';
 import { classifyLakeAccess } from './classifyLakeAccess';
@@ -77,7 +83,13 @@ type AssertLakeAccessWithGrantsAdapters = AssertLakeAccessAdapters & {
 export function canAccessLake(
   lake: Pick<
     IDataLakeDocument,
-    'createdByUserId' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement' | 'isPublic'
+    | 'createdByUserId'
+    | 'ownerKind'
+    | 'releasedAt'
+    | 'organizationId'
+    | 'requiredUserTag'
+    | 'requiredEntitlement'
+    | 'isPublic'
   >,
   ctx: AccessContext,
   grants: readonly LakeGrant[] = []
@@ -95,6 +107,11 @@ export function canAccessLake(
  */
 export function isFallbackLake(lake: Pick<IDataLakeDocument, 'id'>): boolean {
   return DATA_LAKES.some(dl => dl.id === lake.id);
+}
+
+/** True for a lake owned by the platform principal rather than a person or an organization. */
+export function isPlatformLake(lake: Pick<IDataLakeDocument, 'ownerKind'>): boolean {
+  return lake.ownerKind === 'platform';
 }
 
 /**
@@ -168,6 +185,7 @@ async function resolveFallbackLake(
   return {
     ...config,
     createdByUserId: '',
+    ownerKind: undefined,
     status: 'active',
     // Fixed, not overlay-settable: a registry fallback has no connector binding door to begin
     // with (assertLakeWritable refuses every write), so it is curated by construction - unlike a

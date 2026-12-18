@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { RapidReplyResponseStyleCommon, RapidReplyResponseStylesCommon } from '@bike4mind/common';
@@ -101,7 +102,7 @@ class RapidReplyMappingRepository
     id: string,
     data: Partial<IRapidReplyMappingDocument>
   ): Promise<IRapidReplyMappingDocument | null> {
-    const result = await this.model.findByIdAndUpdate(id, data, { new: true });
+    const result = await this.model.findByIdAndUpdate(id, data, { returnDocument: 'after' });
     return result?.toJSON() as unknown as IRapidReplyMappingDocument | null;
   }
 
@@ -117,7 +118,7 @@ class RapidReplyMappingRepository
         $inc: { usageCount: 1 },
         $set: { lastUsedAt: new Date() },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() as unknown as IRapidReplyMappingDocument | null;
   }

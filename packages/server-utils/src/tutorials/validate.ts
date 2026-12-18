@@ -1,7 +1,7 @@
 // The rules a tutorial module must hold, as data a server can return. A runtime edit is refused when they
 // fail, so this file stays free of React, Zustand and fs. Rules about one owner's steps are passed in.
 import { TUTORIAL_CARD_SIDES, type TutorialStep, type ValidationIssue } from '@bike4mind/common';
-import type { TutorialModule, TutorialModuleIntro } from './types';
+import { TUTORIAL_MEDIA_EXTENSIONS, type TutorialModule, type TutorialModuleIntro } from './types';
 
 /** A property one module's copy must keep, whatever an edit changes. */
 export interface ModuleRule {
@@ -42,6 +42,7 @@ export function validateTutorialModule(module: TutorialModule, options: Validato
     ...textFields(module),
     ...anchors(module, options.known),
     ...(module.sheet ? validateSheet(module.sheet) : []),
+    ...(module.media ? validateMedia(module.media) : []),
     ...(options.rules?.[module.id] ?? []).flatMap(({ rule, check }) =>
       check(module).map(found => ({ ...found, rule }))
     ),
@@ -182,6 +183,53 @@ export function validateSheet({ name, csv }: NonNullable<TutorialModuleIntro['sh
     if (/^[\t\r]/.test(cell) || (/^\s*[=+\-@]/.test(cell) && !PLAIN_NUMBER.test(cell.trim()))) {
       add('sheet-formula', `cell "${cell.slice(0, 40)}" starts like a formula`);
     }
+  }
+  return issues;
+}
+
+export const MEDIA_MAX_BYTES = 256 * 1024;
+const MEDIA_NAME = /^[\w .-]{1,96}$/;
+
+// The bytes each media type starts with; `null` matches any byte (WebP's RIFF size).
+const MEDIA_SIGNATURES: Record<keyof typeof TUTORIAL_MEDIA_EXTENSIONS, readonly (number | null)[]> = {
+  'image/png': [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  'image/jpeg': [0xff, 0xd8, 0xff],
+  'image/webp': [0x52, 0x49, 0x46, 0x46, null, null, null, null, 0x57, 0x45, 0x42, 0x50],
+};
+
+function decodeBase64(base64: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || base64.length % 4 !== 0) return null;
+  // atob, not Buffer: this file also runs where Node's globals are absent.
+  return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+}
+
+/**
+ * The sample media lands in every learner's files, so it must be what it says it is: a small file whose name ends
+ * in its type's extension and whose bytes open like that type.
+ */
+export function validateMedia({
+  name,
+  mimeType,
+  base64,
+}: NonNullable<TutorialModuleIntro['media']>): ValidationIssue[] {
+  const { issues, add } = collector();
+  const extension = TUTORIAL_MEDIA_EXTENSIONS[mimeType];
+  if (!extension) {
+    add('media-type', `"${mimeType}" is not a media type a tutorial may seed`);
+    return issues;
+  }
+  if (!MEDIA_NAME.test(name) || !name.toLowerCase().endsWith(`.${extension}`)) {
+    add('media-name', `"${name}" is not a plain .${extension} file name`);
+  }
+  const bytes = decodeBase64(base64);
+  if (!bytes || bytes.length === 0) {
+    add('media-bytes', 'the media is not valid base64');
+    return issues;
+  }
+  if (bytes.length > MEDIA_MAX_BYTES) add('media-size', `the media is ${bytes.length} bytes, over ${MEDIA_MAX_BYTES}`);
+  const signature = MEDIA_SIGNATURES[mimeType];
+  if (bytes.length < signature.length || signature.some((b, i) => b !== null && bytes[i] !== b)) {
+    add('media-bytes', `the media's bytes are not a ${mimeType} file`);
   }
   return issues;
 }

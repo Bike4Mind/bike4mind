@@ -23,6 +23,27 @@ const mockSourceUsageForOwner = vi.fn();
 const mockUsageTotalForOwner = vi.fn();
 const mockFindByOrganizationId = vi.fn();
 const mockFindByUserId = vi.fn();
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    usageEventRepository: root.usageEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    creditTransactionRepository: root.creditTransactionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userApiKeyRepository: root.userApiKeyRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   usageEventRepository: { ownerUsageSummary: (...a: unknown[]) => mockOwnerUsageSummary(...a) },
   creditTransactionRepository: {
@@ -209,6 +230,16 @@ describe('GET /api/usage - access', () => {
       expect(mockOwnerUsageSummary).toHaveBeenCalledWith(OTHER_USER, 'User', 30);
     });
 
+    it("lets an analytics:read delegate read another user's usage", async () => {
+      const { run } = call({
+        isAdmin: false,
+        adminPermissions: ['analytics:read'],
+        query: { ownerType: 'User', ownerId: OTHER_USER },
+      });
+      await run();
+      expect(mockOwnerUsageSummary).toHaveBeenCalledWith(OTHER_USER, 'User', 30);
+    });
+
     it("refuses a delegate holding a different permission another user's usage", async () => {
       const { run } = call({
         isAdmin: false,
@@ -221,6 +252,14 @@ describe('GET /api/usage - access', () => {
     it('passes the org check once as read-only platform access for a support:read delegate', async () => {
       mockVerifyOrgPermission.mockResolvedValue({ id: ORG, userId: 'someone-else' });
       const { run } = call({ isAdmin: false, adminPermissions: ['support:read'] });
+      await run();
+      expect(mockVerifyOrgPermission).toHaveBeenCalledTimes(1);
+      expect(mockVerifyOrgPermission).toHaveBeenCalledWith({ id: SELF, isAdmin: true }, ORG, 'viewUsage');
+    });
+
+    it('passes the org check once as read-only platform access for an analytics:read delegate', async () => {
+      mockVerifyOrgPermission.mockResolvedValue({ id: ORG, userId: 'someone-else' });
+      const { run } = call({ isAdmin: false, adminPermissions: ['analytics:read'] });
       await run();
       expect(mockVerifyOrgPermission).toHaveBeenCalledTimes(1);
       expect(mockVerifyOrgPermission).toHaveBeenCalledWith({ id: SELF, isAdmin: true }, ORG, 'viewUsage');

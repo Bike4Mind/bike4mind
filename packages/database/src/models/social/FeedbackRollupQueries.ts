@@ -1,4 +1,4 @@
-import type { FilterQuery, PipelineStage } from 'mongoose';
+import type { QueryFilter, PipelineStage } from 'mongoose';
 import { FeedbackTextModel } from './FeedbackTextModel';
 import {
   FEEDBACK_CONTENT_RETENTION_DAYS,
@@ -38,8 +38,8 @@ function countArm(field: string, prelude: PipelineStage.FacetPipelineStage[] = [
   ];
 }
 
-/** The prefix pipeline (match + lookup) and the per-dimension facet stages, kept separate so the
- * caller can run them through `executeFacetCompatible` rather than a raw `$facet` stage. */
+/** The prefix pipeline (match + lookup) and the per-dimension facet stages; the caller appends
+ * `{ $facet: facetStages }`. */
 export interface FeedbackRollupPipeline {
   pipeline: PipelineStage[];
   facetStages: Record<string, PipelineStage.FacetPipelineStage[]>;
@@ -57,12 +57,11 @@ export interface FeedbackRollupPipeline {
  * Deliberately does not round its bounds. Rounding lives in apps/client/server/utils/
  * orgFeedbackWindow.ts, because the org summary queue handler hands orgFeedbackReport instants it
  * has already rounded and keyed its job on - rounding again here would move that key.
+ *
+ * Untyped by document: an aggregate `$match` is not cast, so a scope there carries stored values
+ * (an ObjectId `organizationId`) that IFeedbackDocument types as strings.
  */
-export function buildFeedbackWindowFilter(
-  scope: FilterQuery<IFeedbackDocument>,
-  from: Date,
-  to: Date
-): FilterQuery<IFeedbackDocument> {
+export function buildFeedbackWindowFilter(scope: QueryFilter<unknown>, from: Date, to: Date): QueryFilter<unknown> {
   // Fail closed: Mongoose strips null/undefined values, so a scope with none surviving would
   // match like {} and aggregate every tenant.
   if (Object.values(scope).every(value => value === null || value === undefined)) {
@@ -83,7 +82,7 @@ export function buildFeedbackWindowFilter(
  * reaches the window through `buildFeedbackWindowFilter`, the same seam the org routes use.
  */
 export function buildFeedbackRollupPipeline(
-  scope: FilterQuery<IFeedbackDocument>,
+  scope: QueryFilter<IFeedbackDocument>,
   from: Date,
   to: Date
 ): FeedbackRollupPipeline {

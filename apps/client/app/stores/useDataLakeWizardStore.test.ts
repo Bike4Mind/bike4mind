@@ -382,3 +382,25 @@ describe('useDataLakeWizardStore - adoptAutoTagPrefix', () => {
     expect(store().config.tagPrefix).toBe('legal:');
   });
 });
+
+describe('useDataLakeWizardStore - topic schedule floor', () => {
+  afterEach(() => useDataLakeWizardStore.getState().resetWizard());
+  const store = () => useDataLakeWizardStore.getState();
+
+  it('falls back to every 6 hours when a feed-only hourly schedule meets the search source', () => {
+    store().setTopic({ source: 'feed', cadence: 'hourly' });
+    expect(store().topic.cadence).toBe('hourly');
+
+    store().setTopic({ source: 'search' });
+
+    expect(store().topic.cadence).toBe('every_6_hours');
+  });
+
+  it('keeps hourly on a feed and daily on search', () => {
+    store().setTopic({ source: 'feed', cadence: 'hourly' });
+    expect(store().topic.cadence).toBe('hourly');
+
+    store().setTopic({ source: 'search', cadence: 'daily' });
+    expect(store().topic.cadence).toBe('daily');
+  });
+});

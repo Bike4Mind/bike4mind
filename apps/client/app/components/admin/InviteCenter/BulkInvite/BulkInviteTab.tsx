@@ -8,6 +8,9 @@ import {
   Checkbox,
   Chip,
   ChipDelete,
+  FormControl,
+  FormHelperText,
+  FormLabel,
   IconButton,
   Input,
   Sheet,
@@ -21,14 +24,17 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
 import LocalOfferIcon from '@mui/icons-material/LocalOffer';
+import { realPx } from '@client/app/utils/pxToRem';
 import { api } from '@client/app/contexts/ApiContext';
 import { GRANT_PACKAGES_QUERY_KEY } from '@client/app/utils/grantPackageAPICalls';
-import { PREDEFINED_USER_TAGS, randomUuid } from '@bike4mind/common';
+import { PREDEFINED_USER_TAGS, randomUuid, sanitizeLandingPath } from '@bike4mind/common';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 import { toast } from 'sonner';
 import CopyButton from '../shared/CopyButton';
 import { getTagColor } from '../shared/tagColors';
 import GrantPackageSelect, { useSelectedGrantPackage } from '../shared/GrantPackageSelect';
+import { SegmentedControl } from '../../shared/SegmentedControl';
+import DelegatedBulkSend from './DelegatedBulkSend';
 
 // --- Types ---
 
@@ -42,6 +48,7 @@ interface DraftRow {
   credits: string;
   storage: string;
   tags: string[];
+  landingPath: string;
   status: RowStatus;
   error?: string;
 }
@@ -62,14 +69,21 @@ const createEmptyRow = (): DraftRow => ({
   credits: '',
   storage: '',
   tags: [],
+  landingPath: '',
   status: 'draft',
 });
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const LANDING_PATH_ERROR = 'Landing path must start with a single /';
+
+const isLandingPathInvalid = (value: string): boolean =>
+  value.trim() !== '' && sanitizeLandingPath(value.trim()) === null;
+
 const validateRow = (row: DraftRow, allRows: DraftRow[]): string | undefined => {
   if (!row.email) return undefined; // empty row, skip
   if (!EMAIL_REGEX.test(row.email)) return 'Invalid email format';
+  if (isLandingPathInvalid(row.landingPath)) return LANDING_PATH_ERROR;
   const dupes = allRows.filter(r => r.id !== row.id && r.email === row.email);
   if (dupes.length > 0) return 'Duplicate email in table';
   return undefined;
@@ -98,6 +112,7 @@ const parseCsvText = (text: string): Omit<DraftRow, 'id' | 'status'>[] => {
             .map(t => t.trim())
             .filter(Boolean)
         : [],
+      landingPath: values[6] || '',
     };
   });
 };
@@ -238,9 +253,9 @@ const TagsCell = ({ tags, onChange, allTags, disabled }: TagsCellProps) => {
             sx={{
               position: 'absolute',
               zIndex: 1400,
-              top: dropdownPos.top,
-              left: dropdownPos.left,
-              width: dropdownPos.width,
+              top: realPx(dropdownPos.top),
+              left: realPx(dropdownPos.left),
+              width: realPx(dropdownPos.width),
               maxHeight: 250,
               overflow: 'auto',
               borderRadius: 'sm',
@@ -422,7 +437,7 @@ const CsvPastePanel = ({ open, onClose, onAddRows }: CsvPastePanelProps) => {
         </Button>
       </Stack>
       <Typography level="body-xs" sx={{ mb: 1, color: 'text.secondary' }}>
-        Format: email, firstName, lastName, credits, storage, tags (semicolon-separated)
+        Format: email, firstName, lastName, credits, storage, tags (semicolon-separated), landing path
       </Typography>
       <Textarea
         minRows={4}
@@ -513,12 +528,15 @@ interface BulkInviteTabProps {
   quickAction: string | null;
 }
 
-const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
+const CreateAccountsPanel = ({ quickAction }: BulkInviteTabProps) => {
   const [rows, setRows] = useState<DraftRow[]>([createEmptyRow()]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
   const queryClient = useQueryClient();
   const [grantPackageId, setGrantPackageId] = useState<string | null>(null);
+  // Applies to every row that leaves its own Landing cell empty.
+  const [defaultLandingPath, setDefaultLandingPath] = useState('');
+  const defaultLandingInvalid = isLandingPathInvalid(defaultLandingPath);
   const selectedPackage = useSelectedGrantPackage(grantPackageId);
   const [showCsvPanel, setShowCsvPanel] = useState(false);
   const [results, setResults] = useState<ImportResult[] | null>(null);
@@ -592,6 +610,7 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
           if (parsed[0].credits) updateRow(rowId, 'credits', parsed[0].credits);
           if (parsed[0].storage) updateRow(rowId, 'storage', parsed[0].storage);
           if (parsed[0].tags.length > 0) updateRow(rowId, 'tags', parsed[0].tags);
+          if (parsed[0].landingPath) updateRow(rowId, 'landingPath', parsed[0].landingPath);
         }
       }
     },
@@ -625,6 +644,10 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
         toast.error('No valid rows to send');
         return;
       }
+      if (defaultLandingInvalid) {
+        toast.error(LANDING_PATH_ERROR);
+        return;
+      }
 
       setSending(true);
       setSendProgress({ completed: 0, total: toSend.length });
@@ -636,6 +659,7 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
         startingCredits: Math.max(0, r.credits ? parseInt(r.credits) || 0 : 0),
         startingStorage: Math.max(0, r.storage ? parseInt(r.storage) || 0 : 0),
         tags: r.tags.length > 0 ? r.tags : undefined,
+        landingPath: r.landingPath.trim() || defaultLandingPath.trim() || undefined,
       }));
 
       try {
@@ -679,7 +703,7 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
         setSelectedIds(new Set());
       }
     },
-    [draftRows, rows, grantPackageId, queryClient]
+    [draftRows, rows, grantPackageId, queryClient, defaultLandingPath, defaultLandingInvalid]
   );
 
   const toggleSelect = useCallback((id: string) => {
@@ -715,7 +739,7 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
   }
 
   const nonEmptyRows = rows.filter(r => r.email);
-  const hasValidRows = draftRows.some(r => !validateRow(r, rows));
+  const hasValidRows = !defaultLandingInvalid && draftRows.some(r => !validateRow(r, rows));
   const allSelected = nonEmptyRows.length > 0 && selectedIds.size === nonEmptyRows.length;
 
   return (
@@ -738,12 +762,12 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
 
       {/* Table */}
       <Box sx={{ overflowX: 'auto' }}>
-        <Box sx={{ minWidth: 800 }}>
+        <Box sx={{ minWidth: 960 }}>
           {/* Header */}
           <Box
             sx={{
               display: 'grid',
-              gridTemplateColumns: '40px 1fr 0.7fr 0.7fr 80px 80px 1.2fr 80px 40px',
+              gridTemplateColumns: '40px 1fr 0.7fr 0.7fr 80px 80px 1.2fr 1fr 80px 40px',
               gap: 1,
               px: 1,
               py: 0.5,
@@ -777,6 +801,9 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
               Tags
             </Typography>
             <Typography level="body-xs" sx={{ fontWeight: 700 }}>
+              Landing
+            </Typography>
+            <Typography level="body-xs" sx={{ fontWeight: 700 }}>
               Status
             </Typography>
             <Box />
@@ -794,7 +821,7 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
                 key={row.id}
                 sx={{
                   display: 'grid',
-                  gridTemplateColumns: '40px 1fr 0.7fr 0.7fr 80px 80px 1.2fr 80px 40px',
+                  gridTemplateColumns: '40px 1fr 0.7fr 0.7fr 80px 80px 1.2fr 1fr 80px 40px',
                   gap: 1,
                   px: 1,
                   py: 0.5,
@@ -880,6 +907,17 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
                   allTags={allTags}
                   disabled={isSent}
                 />
+                <Input
+                  size="sm"
+                  variant="plain"
+                  placeholder={defaultLandingPath.trim() || selectedPackage?.landingPath || '/new'}
+                  value={row.landingPath}
+                  onChange={e => updateRow(row.id, 'landingPath', e.target.value)}
+                  disabled={isSent}
+                  color={isLandingPathInvalid(row.landingPath) ? 'danger' : undefined}
+                  slotProps={{ input: { 'data-testid': 'bulk-invite-row-landing-input' } }}
+                  sx={{ fontSize: '0.8rem' }}
+                />
                 <Box>
                   {isSent && (
                     <Chip size="sm" color="success" variant="soft">
@@ -927,6 +965,25 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
         />
       </Box>
 
+      <Box sx={{ mt: 2, maxWidth: 480 }}>
+        <FormControl error={defaultLandingInvalid}>
+          <FormLabel>Default landing path</FormLabel>
+          <Input
+            size="sm"
+            placeholder={selectedPackage?.landingPath || '/new'}
+            value={defaultLandingPath}
+            onChange={e => setDefaultLandingPath(e.target.value)}
+            disabled={sending}
+            slotProps={{ input: { 'data-testid': 'bulk-invite-default-landing-input' } }}
+          />
+          <FormHelperText>
+            {defaultLandingInvalid
+              ? LANDING_PATH_ERROR
+              : "Where invitees land after their first sign-in. A row's own Landing cell wins; empty uses the package's landing, or /new."}
+          </FormHelperText>
+        </FormControl>
+      </Box>
+
       {/* Send All button */}
       {draftRows.length > 0 && (
         <Stack direction="row" spacing={1} sx={{ mt: 2 }} justifyContent="flex-end">
@@ -954,6 +1011,41 @@ const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
         </Box>
       )}
     </Box>
+  );
+};
+
+type BulkInviteMode = 'create' | 'send';
+
+const MODE_OPTIONS = [
+  { value: 'create', label: 'Create accounts' },
+  { value: 'send', label: 'Send invites' },
+] as const;
+
+const BulkInviteTab = ({ quickAction }: BulkInviteTabProps) => {
+  const [mode, setMode] = useState<BulkInviteMode>('create');
+
+  // The quick actions drive the account rows, so they bring that mode back.
+  useEffect(() => {
+    if (quickAction) setMode('create');
+  }, [quickAction]);
+
+  return (
+    <Stack gap={2}>
+      <SegmentedControl
+        options={MODE_OPTIONS}
+        value={mode}
+        onChange={setMode}
+        aria-label="Bulk invite mode"
+        data-testid="bulk-invite-mode"
+      />
+      {/* Both stay mounted so draft rows, results and an in-flight send survive a mode switch. */}
+      <Box sx={{ display: mode === 'create' ? 'block' : 'none' }}>
+        <CreateAccountsPanel quickAction={quickAction} />
+      </Box>
+      <Box sx={{ display: mode === 'send' ? 'block' : 'none' }}>
+        <DelegatedBulkSend />
+      </Box>
+    </Stack>
   );
 };
 

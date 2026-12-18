@@ -16,6 +16,10 @@
 // Configured via NEXT_PUBLIC_REDDIT_PIXEL_ID (production-only, see
 // infra/web.ts); unset == every function here no-ops (open-core: no
 // brand/account fallback).
+//
+// CSP: the hosts are allow-listed in proxy.ts, and the script origin must also
+// bypass the service worker (bypassesServiceWorker in app/swRoutes.ts), or the
+// script fails with no visible error.
 
 type RdtFn = ((...args: unknown[]) => void) & {
   callQueue?: unknown[];

@@ -30,10 +30,9 @@ const mockDlqUrls = vi.hoisted(() => ({
   'deep-agent-wake': 'https://sqs.us-east-2.amazonaws.com/123456789/deepAgentWakeQueueDLQ',
   'sre-fix': 'https://sqs.us-east-2.amazonaws.com/123456789/sreFixQueueDLQ',
   'sre-job': 'https://sqs.us-east-2.amazonaws.com/123456789/sreJobQueueDLQ',
-  'secops-triage': 'https://sqs.us-east-2.amazonaws.com/123456789/secopsTriageQueueDLQ',
   'overwatch-analytics': 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsQueueDLQ',
+  'overwatch-analytics-emit': 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsEmitDLQ',
   'agent-continuation': 'https://sqs.us-east-2.amazonaws.com/123456789/agentContinuationQueueDLQ',
-  'optihashi-run-completion': 'https://sqs.us-east-2.amazonaws.com/123456789/optihashiRunCompletionQueueDLQ',
   'bob-run': 'https://sqs.us-east-2.amazonaws.com/123456789/bobRunQueueDLQ',
   'libreoncology-audio-render': 'https://sqs.us-east-2.amazonaws.com/123456789/libreoncologyAudioRenderQueueDLQ',
   'data-lake-cleanup': 'https://sqs.us-east-2.amazonaws.com/123456789/dataLakeCleanupQueueDLQ',
@@ -51,15 +50,18 @@ const mockDlqUrls = vi.hoisted(() => ({
     [
       'young-account-spend-alert',
       'api-probe-detector',
-      'cloud-security-scan',
+      'detection-clear-case-digest',
       'image-moderation-review-sweep',
+      'feedback-escalation-sweep',
       'spend-monitor',
       'signup-grant-held-release',
       'revenue-snapshot',
       'subscription-reconciliation',
       'account-deletion-sweep',
+      'lake-digest',
       'dlq-triage-sweep',
       'organization-retention',
+      'data-retention-enforcement',
       'fab-file-moderation',
       'telemetry-alert-rule',
       'moderation-alerts',
@@ -71,6 +73,8 @@ const mockDlqUrls = vi.hoisted(() => ({
       'completion-events',
       'business-metric-alerts',
       'side-app-health-alerts',
+      'status-tick',
+      'integration-health-check',
       'alarm-handler',
     ].map(label => [label, `https://sqs.us-east-2.amazonaws.com/123456789/${label}`])
   ),
@@ -104,10 +108,8 @@ const mockSourceQueueUrls = vi.hoisted(() => ({
   deepAgentWakeQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/deepAgentWakeQueue',
   sreFixQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/sreFixQueue',
   sreJobQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/sreJobQueue',
-  secopsTriageQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/secopsTriageQueue',
   overwatchAnalyticsQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/overwatchAnalyticsQueue',
   agentContinuationQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/agentContinuationQueue',
-  optihashiRunCompletionQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/optihashiRunCompletionQueue',
   bobRunQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/bobRunQueue',
   libreoncologyAudioRenderQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/libreoncologyAudioRenderQueue',
   dataLakeCleanupQueue: 'https://sqs.us-east-2.amazonaws.com/123456789/dataLakeCleanupQueue',
@@ -190,7 +192,6 @@ describe('dlqRegistry', () => {
 
     it('classifies replay safety from what the consumer does', () => {
       expect(getDlqByLabel('fab-file-chunk')?.replay).toBe('safe');
-      expect(getDlqByLabel('secops-triage')?.replay).toBe('unsafe');
       expect(getDlqByLabel('fab-file-vectorize')?.replay).toBe('side-effects');
       expect(getDlqByLabel('webhook-delivery')?.replay).toBe('unsafe');
       expect(getDlqByLabel('account-data-export')?.replay).toBe('unsafe');
@@ -222,6 +223,7 @@ describe('dlqRegistry', () => {
       expect(byLabel('spend-monitor')).toBeUndefined();
       expect(byLabel('young-account-spend-alert')).toBeUndefined();
       expect(byLabel('api-probe-detector')).toBeUndefined();
+      expect(byLabel('detection-clear-case-digest')).toBeUndefined();
     });
 
     it('includes tavern-heartbeat entry', () => {

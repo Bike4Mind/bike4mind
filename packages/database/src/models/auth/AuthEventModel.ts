@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import { isIP } from 'node:net';
 import BaseRepository from '@bike4mind/db-core';

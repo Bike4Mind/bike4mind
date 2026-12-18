@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';
 import {
@@ -94,7 +95,7 @@ class BriefcasePromptRepository extends BaseRepository<IBriefcasePromptDocument>
     if (!mongoose.isValidObjectId(id)) return null;
     // Scope the update to (id, owner) so a forged id can't touch another user's prompt.
     const result = await this.briefcaseModel
-      .findOneAndUpdate({ _id: id, userId, deletedAt: null }, { $set: patch }, { new: true })
+      .findOneAndUpdate({ _id: id, userId, deletedAt: null }, { $set: patch }, { returnDocument: 'after' })
       .lean<LeanDoc>();
     return result ? withId(result) : null;
   }

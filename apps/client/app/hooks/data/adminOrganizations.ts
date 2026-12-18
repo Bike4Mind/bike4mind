@@ -36,13 +36,33 @@ type GrantSummary = {
  * Active admin_grant Subscriptions across all Organizations. Used by the
  * admin UI to render a "Granted" badge per org row.
  */
-export function useAdminOrgGrants() {
+export function useAdminOrgGrants({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ADMIN_GRANTS_KEY,
     queryFn: async () => {
       const res = await api.get<{ grants: GrantSummary[] }>('/api/admin/organizations/grants');
       return res.data.grants;
     },
+    staleTime: 1000 * 30,
+    enabled,
+  });
+}
+
+/**
+ * Team organizations as id + name for the Credits tab's pickers. Served by a route that
+ * `analytics:read` and `credits:adjust` delegates can call, unlike the full organization search.
+ */
+export function useAdminOrgPicker(params: { search: string; limit?: number }, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['admin', 'organizations', 'picker', params],
+    queryFn: async ({ signal }) => {
+      const res = await api.get<{ data: { id: string; name: string }[]; hasMore: boolean }>(
+        '/api/admin/organizations/picker',
+        { signal, params: { query: params.search || undefined, limit: params.limit ?? 20 } }
+      );
+      return res.data;
+    },
+    enabled: options?.enabled ?? true,
     staleTime: 1000 * 30,
   });
 }

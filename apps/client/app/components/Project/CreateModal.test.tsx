@@ -47,6 +47,11 @@ describe('ProjectCreateModal focus and naming', () => {
     expect(screen.getByRole('heading', { name: 'Create Project' })).toBeInTheDocument();
   });
 
+  it('labels the add-items buttons with the heading that matches them', () => {
+    openDialog();
+    expect(screen.getByText('Add Files and Notebooks')).toBeInTheDocument();
+  });
+
   it('puts focus in the project name field on open', async () => {
     openDialog();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('name-input').querySelector('input')));
@@ -96,5 +101,37 @@ describe('ProjectCreateModal focus and naming', () => {
     await waitFor(() => expect(project.createProject).toHaveBeenCalled());
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(project.navigate).not.toHaveBeenCalled();
+  });
+
+  it('rejects a whitespace-only name with the required message and does not create', async () => {
+    openDialog();
+    fireEvent.change(within(screen.getByTestId('name-input')).getByRole('textbox'), { target: { value: '  ' } });
+    fireEvent.click(screen.getByTestId('create-project-submit-btn'));
+    expect(await screen.findByText('Project name is required.')).toBeInTheDocument();
+    expect(project.createProject).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('submits a padded name untrimmed', async () => {
+    openDialog();
+    fireEvent.change(within(screen.getByTestId('name-input')).getByRole('textbox'), { target: { value: ' Foo ' } });
+    fireEvent.click(screen.getByTestId('create-project-submit-btn'));
+    await waitFor(() => expect(project.createProject).toHaveBeenCalled());
+    expect(project.createProject.mock.calls[0][0]).toMatchObject({ name: ' Foo ' });
+  });
+});
+
+describe('ProjectCreateModal long description layout', () => {
+  it('scrolls only the fields box, keeping Cancel and Create Project outside it', () => {
+    openDialog();
+    const fields = screen.getByTestId('create-project-form-fields');
+    expect(getComputedStyle(fields).overflowY).toBe('auto');
+    expect(getComputedStyle(fields.parentElement!).minHeight).toBe('0px');
+    expect(getComputedStyle(fields.closest('form')!).minHeight).toBe('0px');
+    expect(getComputedStyle(fields.closest('form')!).display).toBe('flex');
+    expect(fields).toContainElement(screen.getByTestId('description-textarea'));
+    expect(fields).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
+    expect(fields).not.toContainElement(screen.getByTestId('create-project-submit-btn'));
+    expect(fields).not.toContainElement(screen.getByRole('heading', { name: 'Create Project' }));
   });
 });

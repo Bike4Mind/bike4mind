@@ -1,9 +1,9 @@
-import {
-  adminSettingsRepository,
-  type IReleaseNoteDocument,
-  type ReleaseNoteAdminStatus,
-  type ReleaseNoteMutationResult,
-} from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import type {
+  IReleaseNoteDocument,
+  ReleaseNoteAdminStatus,
+  ReleaseNoteMutationResult,
+} from '@bike4mind/database/models/content/ReleaseNoteModel';
 import {
   findDenied,
   parseReleaseNotesConfig,
@@ -13,7 +13,7 @@ import {
   type ReleaseNoteItem,
   type ReleaseNotesConfig,
 } from '@bike4mind/common';
-import { getSettingsByNames } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
 import type { Logger } from '@bike4mind/observability';
 import { BadRequestError, ConflictError, NotFoundError } from '../utils/errors';
 

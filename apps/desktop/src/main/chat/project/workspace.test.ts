@@ -439,6 +439,22 @@ describe('resolveWorkspace choosing what to fork from', () => {
     expect(await branchExists(repo, 'agent/refused')).toBe(false);
   });
 
+  it('names the git version and repo config, not the network, when the fetch is refused', async () => {
+    const { repo } = await clonedRepository();
+    await git(repo, ['config', 'alias.remote-x=y.command', '!true']);
+
+    const failure = await resolveWorkspace(repo, { base: 'main', branch: 'agent/refused' }).catch(
+      (err: unknown) => err
+    );
+
+    expect(failure).toBeInstanceOf(Error);
+    const message = (failure as Error).message;
+    expect(message).toMatch(/did not contact the remote\. Use git 2\.26 or newer.*pick another base branch\.$/);
+    expect(message).not.toContain('..');
+    expect(message).not.toContain('Check network access');
+    expect(await branchExists(repo, 'agent/refused')).toBe(false);
+  });
+
   it('does not default to local main when its tracking ref is missing and origin is offline', async () => {
     const { repo } = await clonedRepository();
     await git(repo, ['update-ref', '-d', 'refs/remotes/origin/main']);

@@ -77,16 +77,10 @@ vi.mock('@server/projects/projectSharingMutations', () => ({
   createProjectInvite: (...a: unknown[]) => mockCreateInvite(...a),
 }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -109,13 +103,31 @@ vi.mock('@bike4mind/database', async orig => {
     withTransaction: async <T>(operation: () => Promise<T>): Promise<T> => operation(),
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
+    userRepository: { findById: (...a: unknown[]) => mockFindUser(...a) },
+  };
+});
 
 vi.mock('@server/auth/auth', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   auth: (_req: unknown, _res: unknown, next: NextFunction) => next(),
 }));
 
-import { ApiKeyScope, ForbiddenError, NotFoundError, UnauthorizedError } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+  type ApiKeyExposureCeiling,
+} from '@bike4mind/common';
 import { CreatedProjectInviteSchema, ProjectInviteSchema, ProjectSystemPromptsResponseSchema } from '@bike4mind/common';
 import memberHandler from '../members/[user_id]';
 import invitesHandler from '../invites';
@@ -152,13 +164,14 @@ const invite = (id: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-function withScopes(scopes: ApiKeyScope[]) {
+function withScopes(scopes: ApiKeyScope[], exposureCeiling?: ApiKeyExposureCeiling) {
   mockValidate.mockResolvedValue({
     isValid: true,
     keyId: 'k1',
     userId: ME,
     scopes,
     rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+    ...(exposureCeiling && { exposureCeiling }),
   });
 }
 
@@ -404,6 +417,32 @@ describe('/api/v1/projects/{id}/invites', () => {
     mockOutboundGate.mockRejectedValue(new ForbiddenError('Outbound actions are restricted'));
     expect((await calls.createInvite())._getStatusCode()).toBe(403);
     expect(mockCreateInvite).not.toHaveBeenCalled();
+  });
+
+  it('refuses an invite from a key whose exposure ceiling is private (403) before creating anything', async () => {
+    withScopes([ApiKeyScope.WRITE_PROJECTS], 'private');
+    const res = await calls.createInvite();
+    expect(res._getStatusCode()).toBe(403);
+    expect(res._getJSONData()).toMatchObject({
+      errorCode: 'exposure_ceiling_exceeded',
+      exposure_ceiling: 'private',
+      audience: 'organization',
+    });
+    expect(mockCreateInvite).not.toHaveBeenCalled();
+  });
+
+  it.each([['organization' as const], ['public' as const]])(
+    'creates an invite for a key whose exposure ceiling is %s',
+    async ceiling => {
+      withScopes([ApiKeyScope.WRITE_PROJECTS], ceiling);
+      expect((await calls.createInvite())._getStatusCode()).toBe(200);
+      expect(mockCreateInvite).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('lets a private-ceiling key list invites', async () => {
+    withScopes([ApiKeyScope.WRITE_PROJECTS], 'private');
+    expect((await calls.listInvites())._getStatusCode()).toBe(200);
   });
 
   it('answers 422 for a past expiry, a camelCase field or no permissions', async () => {

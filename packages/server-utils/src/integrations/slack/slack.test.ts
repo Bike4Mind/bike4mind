@@ -21,8 +21,8 @@ vi.mock('axios', () => ({
 }));
 
 // Mirror the real settings parsing: return the stored value or '' (the default for these string settings).
-// slack.ts imports only getSettingsMap/getSettingsValue from @bike4mind/utils.
-vi.mock('@bike4mind/utils', () => ({
+// slack.ts imports only getSettingsMap/getSettingsValue from @bike4mind/utils/settings.
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: mocks.getSettingsMap,
   getSettingsValue: (key: string, settings: Record<string, string>) => settings[key] ?? '',
 }));
@@ -35,14 +35,6 @@ vi.mock('@bike4mind/database', () => ({
 
 vi.mock('@bike4mind/observability', () => ({
   Logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
-}));
-
-// feedbackMessage.ts pulls escapeSlackText from the real @bike4mind/services barrel, which
-// transitively imports @bike4mind/common (creditService etc.) - loading that against the partial
-// @bike4mind/common mock above breaks on missing exports it never needed otherwise. Stub with the
-// same escaping behavior instead; the real implementation is covered directly in feedbackMessage.test.ts.
-vi.mock('@bike4mind/services', () => ({
-  escapeSlackText: (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
 }));
 
 vi.mock('../../utils/cloudwatch', () => ({

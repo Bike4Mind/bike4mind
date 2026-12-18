@@ -1,5 +1,9 @@
-import { agentRepository, creditTransactionRepository, userRepository, withTransaction } from '@bike4mind/database';
+import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
+import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { withTransaction } from '@bike4mind/db-core';
 import {
+  BadRequestError,
   AGENT_LIMIT_REACHED_ERROR_CODE,
   CreditHolderType,
   IAgent,
@@ -8,8 +12,8 @@ import {
   IUserDocument,
   UserLevelType,
 } from '@bike4mind/common';
-import { creditService } from '@bike4mind/services';
-import { BadRequestError } from '@bike4mind/utils';
+import { addCredits } from '@bike4mind/services/creditService/addCredits';
+import { subtractCredits } from '@bike4mind/services/creditService/subtractCredits';
 import { AgentValidationError, validateAgentUpdate } from '@server/utils/agentValidation';
 import { Logger } from '@bike4mind/observability';
 
@@ -210,7 +214,7 @@ export async function createAgent(
     }
 
     // Mirrors POST /api/agents/[id]/transfer-credits; keep the two ledger entries in sync.
-    const updatedUser = await creditService.subtractCredits(
+    const updatedUser = await subtractCredits(
       {
         type: 'transfer_credit',
         ownerId: userId,
@@ -227,7 +231,7 @@ export async function createAgent(
     }
     updatedUserCredits = updatedUser.currentCredits ?? 0;
 
-    const fundedAgent = await creditService.addCredits(
+    const fundedAgent = await addCredits(
       {
         type: 'received_credit',
         ownerId: agent.id,
@@ -237,7 +241,13 @@ export async function createAgent(
         senderId: userId,
         senderType: CreditHolderType.User,
       },
-      { db: { creditTransactions: creditTransactionRepository }, creditHolderMethods: agentRepository }
+      // Moved from the owner's own balance, and agents have no cap. The owner's cap counts the agent's
+      // balance (IUserOwnedAgentCredits), so the move does not free room.
+      {
+        db: { creditTransactions: creditTransactionRepository },
+        creditHolderMethods: agentRepository,
+        balanceCap: 'exempt',
+      }
     );
     if (!fundedAgent) {
       throw new Error('Failed to fund agent credits');

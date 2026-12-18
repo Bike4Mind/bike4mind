@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 
 export const REFERRAL_REWARD_STEPS = ['first_payment', 'second_payment'] as const;
@@ -156,7 +157,7 @@ export class ReferralSubscriptionRewardRepository {
       .findOneAndUpdate(
         { _id: id, status: 'pending', releaseAt: { $lte: now } },
         { $set: { status: 'released', releasedAt: now } },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .lean<ReferralSubscriptionRewardDocument>();
     return doc ? toReward(doc) : null;

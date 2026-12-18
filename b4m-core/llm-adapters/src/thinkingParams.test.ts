@@ -513,7 +513,7 @@ describe('resolveOutputMaxTokens', () => {
     });
 
     it.each([
-      ChatModels.KIMI_K2_5,
+      ChatModels.KIMI_K3_1_PRO,
       ChatModels.KIMI_K2_6,
       ChatModels.KIMI_K2_7_CODE,
       ChatModels.KIMI_K2_7_CODE_HIGHSPEED,

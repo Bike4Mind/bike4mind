@@ -59,6 +59,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
       >({ adminRoleIds: freshUser.adminRoleIds });
 
       let loginBody: { deviceRemembered: boolean; accessToken: string };
+      let firstLandingPath: string | null = null;
       let loggedInUser: Awaited<ReturnType<typeof mfaService.verifyMFA>>['user'];
       try {
         if (!mfaService.userHasMFAConfigured(freshUser)) {
@@ -70,7 +71,9 @@ const handler = baseApi({ auth: 'jwtOnly' })
         // `result.user`) would wipe the select:false totpSecret/backupCodes.
         const result = await mfaService.verifyMFA({ user: freshUser, token: cleanToken }, userRepository);
 
-        const { accessToken, deviceRemembered } = await completeMfaLogin(req, res, result.user, { rememberDevice });
+        const login = await completeMfaLogin(req, res, result.user, { rememberDevice });
+        const { accessToken, deviceRemembered } = login;
+        firstLandingPath = login.firstLandingPath;
 
         loggedInUser = result.user;
         loginBody = { deviceRemembered, accessToken };
@@ -102,9 +105,12 @@ const handler = baseApi({ auth: 'jwtOnly' })
       return respond(res, verifyResponseSchema, {
         verified: true,
         ...loginBody,
-        user: redactUserSecretsForSelf(
-          await resolveRoleAdminPermissions(loggedInUser, async () => [{ permissions: roleAdminPermissions }])
-        ),
+        user: {
+          ...redactUserSecretsForSelf(
+            await resolveRoleAdminPermissions(loggedInUser, async () => [{ permissions: roleAdminPermissions }])
+          ),
+          firstLandingPath,
+        },
       });
     })
   );

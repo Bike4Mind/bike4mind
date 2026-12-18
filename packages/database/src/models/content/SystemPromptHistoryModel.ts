@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IAdminSystemPromptHistory, IAdminSystemPromptHistoryDocument } from '@bike4mind/common';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { SYSTEM_PROMPT_MAX_CONTENT_LENGTH, SYSTEM_PROMPT_MAX_DESCRIPTION_LENGTH } from './systemPromptLimits';
@@ -47,7 +48,7 @@ export class SystemPromptHistoryRepository {
     const result = await this.historyModel.findOneAndUpdate(
       { promptId, version },
       { $set: rest },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
     );
     return result.toJSON() as IAdminSystemPromptHistory;
   }
@@ -123,7 +124,7 @@ export class SystemPromptHistoryRepository {
           ...(updates.changeReason !== undefined && { changeReason: updates.changeReason }),
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return result?.toJSON() as IAdminSystemPromptHistory | null;
   }

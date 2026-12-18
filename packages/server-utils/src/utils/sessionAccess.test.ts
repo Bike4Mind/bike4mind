@@ -6,7 +6,7 @@ import { assertSessionAccess, canAccessSession, filterReadableQuests } from './s
 const mockSessionFindById = vi.fn();
 const mockSessionFindAllByIds = vi.fn();
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   sessionRepository: {
     findById: (...args: unknown[]) => mockSessionFindById(...args),
     findAllByIds: (...args: unknown[]) => mockSessionFindAllByIds(...args),

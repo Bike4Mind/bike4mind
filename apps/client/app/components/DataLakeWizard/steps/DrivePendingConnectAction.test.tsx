@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
@@ -98,11 +99,13 @@ describe('DrivePendingConnectAction', () => {
     expect(screen.getByTestId('drive-pending-selection')).toHaveTextContent('FOLDER1');
   });
 
-  it('clears the selection, so a mistaken pick is not baked into the commit', () => {
+  // userEvent, not fireEvent: the clear button sits in a Joy Chip decorator, and only userEvent
+  // refuses to click through the `pointer-events: none` Joy puts on that slot.
+  it('clears the selection, so a mistaken pick is not baked into the commit', async () => {
     useDataLakeWizardStore.setState({ pendingDriveFolder: { driveFolderId: 'FOLDER1', folderName: 'Contracts' } });
 
     wrap(<DrivePendingConnectAction />);
-    fireEvent.click(screen.getByTestId('drive-pending-clear-btn'));
+    await userEvent.click(screen.getByTestId('drive-pending-clear-btn'));
 
     expect(useDataLakeWizardStore.getState().pendingDriveFolder).toBeNull();
   });

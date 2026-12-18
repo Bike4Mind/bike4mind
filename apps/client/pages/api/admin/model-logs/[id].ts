@@ -35,14 +35,15 @@ async function resolveLogOwner(quest: { promptMeta?: PromptMeta; sessionId: stri
 // GET /api/admin/model-logs/[id]?supportCase=<ref> - the full promptMeta of one log, which the list
 // route leaves out. That is the user's own prompt text and tool arguments, so it is a support read:
 // a case is required and the read is recorded before it is served (see adminSupportAccess.ts).
+// It needs logs:read_restricted itself; support:read alone browses the list but cannot open content.
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: 'logs:read_restricted' },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(
   asyncHandler(async (req, res) => {
     const { id, supportCase } = paramsSchema.parse(req.query);
-    const ctx = authorizeSupportCase(req, supportCase);
+    const ctx = authorizeSupportCase(req, supportCase, 'logs:read_restricted');
 
     const quest = isValidObjectId(id)
       ? await Quest.findById(id)

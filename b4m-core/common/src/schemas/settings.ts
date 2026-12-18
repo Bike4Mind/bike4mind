@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CREDITS_PER_USD_COST, formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
+import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
@@ -54,6 +54,10 @@ import {
   TEAM_PLAN_SEATS_HARD_LIMIT,
 } from '../constants/organization';
 import { CHAT_MODELS, ChatModels, supportedChatModels } from '../models';
+import {
+  PLATFORM_LAKE_RESEARCH_BUDGET_MONTHLY_USD_DEFAULT,
+  RESEARCH_RELEVANCE_MODEL_DEFAULT,
+} from '../types/entities/DataLakeResearchTypes';
 import { DECISION_MODEL_IDS } from '../decisions/catalog';
 import {
   BedrockEmbeddingModel,
@@ -71,7 +75,6 @@ import {
   redactNestedSecrets,
   type NestedSecretGroup,
 } from './nestedSettingSecrets';
-import { SecopsTriageConfigSchema } from '../types/entities/SecopsTriageTypes';
 import { ReleaseNotesConfigSchema } from './releaseNotes';
 import {
   DEFAULT_STUDIO_RENDER_PRICING,
@@ -196,6 +199,9 @@ If the full deliverable genuinely will not fit, do NOT stub the difference. REDU
  * name in a sentence about the sidebar must be a real sidenav row: SidenavNav.test.tsx enforces it.
  */
 export const HELP_CENTER_PROMPT = `HELP CENTER: Bike4Mind has a built-in Help Center that documents how to use the app. Users reach it from the Help Center button on the "Gears" page (open "Gears" in the left sidebar), the help (?) icons beside feature titles, or the ? keyboard shortcut. When the user is clearly asking how to DO something in Bike4Mind itself (navigation, settings, files, the data lake, agents, projects, sharing, billing, etc.) - as opposed to asking you to perform a task - give a brief, helpful answer and point them to the Help Center for full, up-to-date steps. If a knowledge-base/help search tool is available, use it to ground your answer in the actual help docs first. Do NOT invent menu paths, button names, or features you are not sure exist; if unsure, say so and direct them to the Help Center rather than guessing.`;
+
+/** Leads the date line every chat turn's system prompt opens with; the client credit estimate sizes it too. */
+export const DATE_CONTEXT_PREFIX = 'Current date: ';
 
 /**
  * Default text for the abstention licence. Single source of truth used BOTH as the
@@ -323,6 +329,8 @@ export const SettingKeySchema = z.enum([
   'DefaultChunkSize',
   'DefaultAPIModel',
   'recommendedModelIds',
+  'ResearchJudgeDefaultModel',
+  'platformLakeResearchBudgetMonthlyUsdDefault',
   'AutoNameNotebook',
   'FormatPromptTemplate',
   'ArtifactEmissionPrompt',
@@ -345,6 +353,7 @@ export const SettingKeySchema = z.enum([
   'pythonArtifactDataOrigins',
   'EnableCallableFunctions',
   'EnableCallableFunctionsMcp',
+  'EnableInstalledApps',
   'CallableFunctionTimeLimitSeconds',
   'CallableFunctionPendingCallLimit',
   'CallableFunctionDataFileMaxMb',
@@ -373,6 +382,8 @@ export const SettingKeySchema = z.enum([
   'EnableDataLakeDrivePoll',
   'EnableDataLakeGitHub',
   'EnableDataLakeGitHubReconcile',
+  'EnableLakeFollow',
+  'EnableLakeDigest',
   'EnforceLakeAdmission',
   'EnforceLakeOriginOnIngest',
   'EnableBriefcase',
@@ -430,6 +441,7 @@ export const SettingKeySchema = z.enum([
   'kyleFeedback',
   'EnableUserDeletionEmailNotification',
   'EnableUserDeletionSlackNotification',
+  'dataRetentionEnforcementMode',
   'AdminEmail',
   'mailFrom',
   'MaxFileSize',
@@ -444,6 +456,7 @@ export const SettingKeySchema = z.enum([
   'statusPagePublicEnabled',
   'statusPageVendorFeedsEnabled',
   'statusPageSyntheticLlmEnabled',
+  'remoteAccessEnabled',
   'CSMandCTAFlag',
   'showDesktopAppPromo',
   'SystemFiles',
@@ -738,6 +751,8 @@ export const SettingKeySchema = z.enum([
   // VOICE SESSION SETTINGS
   'enableVoiceSession',
   'voiceV2Enabled',
+  'voiceRealtimeEnabled',
+  'voiceRealtimeAgentId',
   'elevenLabsServerApiKey',
   'elevenLabsMusicConcurrencyLimit',
   'elevenLabsSoundConcurrencyLimit',
@@ -787,19 +802,6 @@ export const SettingKeySchema = z.enum([
   'EnableBmPi',
   'EnableBmPiJira',
 
-  // OPTIHASHI SETTINGS
-  'EnableOptiHashi',
-  'EnableComputeSubmission',
-  'EnableFamilyCompute',
-  'EnableHybridCompute',
-  'EnableHardwareCompute',
-  'HardwareComputeCreditsPerUsd',
-  'HardwareComputeMaxUsdPerRun',
-  'HardwareComputeMaxConcurrentRunsPerUser',
-  'HardwareComputeMaxUsdPerUserPerDay',
-  'SimulatorComputeCreditsPerRound',
-  'optiMaxToolCalls',
-
   // LIBREONCOLOGY SETTINGS
   'EnableLibreOncology',
 
@@ -811,9 +813,6 @@ export const SettingKeySchema = z.enum([
 
   // SRE AGENT SETTINGS
   'sreAgentConfig',
-
-  // SECOPS TRIAGE SETTINGS
-  'secopsTriageConfig',
 
   // PER-USER API RATE LIMITS, TUNABLE PER SUBSCRIPTION TIER
   'apiRateLimitFreePerMin',
@@ -914,7 +913,7 @@ export const IntentClassifierConfigSchema = z.object({
   enabled: z.boolean().default(true),
   shadowMode: z.boolean().default(true),
   primaryModel: z.string().default('claude-haiku-4-5-20251001'),
-  fallbackModels: z.array(z.string()).default(['gemini-3.1-flash-lite', 'gpt-5.4-nano']),
+  fallbackModels: z.array(z.string()).default(['gemini-3.1-flash-lite', 'gpt-6-luna']),
 });
 
 export type IntentClassifierConfig = z.infer<typeof IntentClassifierConfigSchema>;
@@ -1180,6 +1179,9 @@ export const CATEGORY_ICONS = {
   Slack: 'Chat',
 } as const;
 
+export const ABUSE_CONTROL_GROUPS = ['signup', 'spend', 'payments', 'traffic'] as const;
+export type AbuseControlGroup = (typeof ABUSE_CONTROL_GROUPS)[number];
+
 export interface BaseSetting {
   key: SettingKey;
   name: string;
@@ -1224,8 +1226,8 @@ export interface BaseSetting {
    * Opt-in: allow a NON-ADMIN authenticated caller to read this setting through
    * GET /api/settings/fetch. Fail-closed and independent of `isSensitive`: that flag is
    * opt-OUT, so an operational setting nobody remembered to tag (sreAgentConfig,
-   * secopsTriageConfig, contextTelemetryAlerts, prReportIdentityMap) was served to every
-   * user. Tag a setting here only when non-admin client code actually reads it.
+   * contextTelemetryAlerts, prReportIdentityMap) was served to every user. Tag a setting
+   * here only when non-admin client code actually reads it.
    * Experimental-group flags and `publicSafe` keys are readable already -- see
    * `userReadableSettingKeys()` -- and do not need tagging.
    */
@@ -1255,6 +1257,8 @@ export interface BaseSetting {
    * Must stay in sync with the "Changes customer price" column of docs/pricing-settings-inventory.md.
    */
   changesCustomerPrice?: boolean;
+  /** Opt-in: a lever that limits abuse; listed in the admin Abuse controls view under this group. */
+  abuseControl?: AbuseControlGroup;
 }
 
 /** Defaults for the persona-key caps (PersonaMintDailyLimit, PersonaMaxLive, PersonaTtlDays). */
@@ -1351,6 +1355,10 @@ function makeStringSetting(
  */
 export const PROVIDER_CREDENTIAL_MODES = ['static', 'federated'] as const;
 export type ProviderCredentialMode = (typeof PROVIDER_CREDENTIAL_MODES)[number];
+
+/** Modes of the data-subject retention reconciler; read by apps/workers/src/cron/dataRetentionEnforcement.ts. */
+export const DATA_RETENTION_ENFORCEMENT_MODES = ['off', 'shadow', 'enforce'] as const;
+export type DataRetentionEnforcementMode = (typeof DATA_RETENTION_ENFORCEMENT_MODES)[number];
 
 /** Modes of the spend monitor's automatic pause; read by apps/workers/src/cron/spendMonitor/autoPause.ts. */
 export const SPEND_AUTO_PAUSE_MODES = ['off', 'shadow', 'enforce'] as const;
@@ -1943,10 +1951,43 @@ const textFeatureConfig = (title: string) =>
     .meta({ title });
 
 /**
+ * The admin assistant chat (the floating chat in admin). When enabled, the platform pays for an admin's
+ * assistant turns out of this budget instead of the admin's credits, and a limit hit refuses the turn.
+ * Disabled, the assistant bills the admin like any other chat. Read by
+ * packages/server-utils/src/admin/ai/adminAssistantBudget.ts.
+ */
+const adminAssistantFeatureConfig = z
+  .object({
+    enabled: z.boolean().prefault(false).meta({
+      title: 'Platform pays',
+      description:
+        "Bill admin assistant turns to this budget instead of the admin's credits. Off bills the admin as usual.",
+    }),
+    model: supportedChatModels.prefault(ChatModels.CLAUDE_4_5_HAIKU).meta({
+      title: 'Model',
+      description: 'Model every platform-paid assistant turn runs on. Admins cannot change it in the panel.',
+    }),
+    dailyBudgetUsd: adminAiFeatureLimits.dailyBudgetUsd.meta({
+      title: 'Daily budget (USD)',
+      description: 'Assistant spend per day across all admins. 0 makes no calls.',
+    }),
+    maxCallsPerDay: z.number().int().min(0).max(10_000).prefault(0).meta({
+      title: 'Turns per day',
+      description: 'Assistant turns per day across all admins. 0 makes no calls.',
+    }),
+    perAdminDailyBudgetUsd: z.number().min(0).max(100).prefault(0).meta({
+      title: 'Daily budget per admin (USD)',
+      description: 'Assistant spend per day for any one admin. 0 makes no calls.',
+    }),
+  })
+  .prefault({})
+  .meta({ title: 'Admin assistant' });
+
+/**
  * Switches and spend limits for admin AI suggestions (contract in schemas/adminAi.ts). Every default
  * spends nothing: disabled, a zero monthly cap, and every feature off with a zero budget. Feature keys
  * are explicit (not a record) so the admin settings form renders each as its own group; they must stay
- * in sync with ADMIN_AI_FEATURES and ADMIN_AI_FEATURE_ENGINE.
+ * in sync with ADMIN_AI_SPEND_FEATURES and ADMIN_AI_FEATURE_ENGINE.
  */
 export const AdminAiConfigSchema = z.object({
   enabled: z.boolean().prefault(false).meta({
@@ -1965,6 +2006,7 @@ export const AdminAiConfigSchema = z.object({
       feedbackTriage: decisionFeatureConfig('Feedback triage'),
       dlqTriage: textFeatureConfig('DLQ triage'),
       morningBrief: textFeatureConfig('Morning brief'),
+      adminAssistant: adminAssistantFeatureConfig,
     })
     .prefault({})
     .meta({ title: 'Features' }),
@@ -2079,6 +2121,7 @@ export const SIGNUP_RISK_SIGNALS = [
   'emailSubdomainBurst',
   'bannedEmailSubdomainSibling',
   'instantApiKey',
+  'anonymizingRelay',
 ] as const;
 export type SignupRiskSignal = (typeof SIGNUP_RISK_SIGNALS)[number];
 
@@ -2105,6 +2148,8 @@ export const SignupRiskScoringSchema = z
         emailSubdomainBurst: signupRiskWeight(30),
         bannedEmailSubdomainSibling: signupRiskWeight(30),
         instantApiKey: signupRiskWeight(20),
+        // Matched from our own relay egress list, so it applies wherever the signup IP or ASN is known.
+        anonymizingRelay: signupRiskWeight(15),
       })
       .strict()
       .prefault({}),
@@ -2590,6 +2635,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'elevenLabsPlanCycleStartDay', order: 10 },
       { key: 'elevenLabsPlanMonthlyCredits', order: 11 },
       { key: 'elevenLabsPlanAgentMinutes', order: 12 },
+      { key: 'voiceRealtimeEnabled', order: 13 },
+      { key: 'voiceRealtimeAgentId', order: 14 },
     ],
   },
   XAI: {
@@ -2747,6 +2794,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'CallableFunctionPendingCallLimit', order: 24.6 },
       { key: 'CallableFunctionDataFileMaxMb', order: 24.7 },
       { key: 'CallableFunctionDataTotalMaxMb', order: 24.8 },
+      { key: 'EnableInstalledApps', order: 24.9 },
       { key: 'EnableBriefcase', order: 25 },
       { key: 'EnableBriefcaseDefault', order: 26 },
       { key: 'EnableImageTemplates', order: 27 },
@@ -2763,18 +2811,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableOllama', order: 70 },
       { key: 'EnableOllamaDefault', order: 71 },
       { key: 'ollamaBackend', order: 72 },
-      { key: 'EnableOptiHashi', order: 80 },
-      { key: 'EnableComputeSubmission', order: 82 },
-      { key: 'EnableFamilyCompute', order: 83 },
-      { key: 'optiMaxToolCalls', order: 84 },
       { key: 'EnableLibreOncology', order: 85 },
-      { key: 'EnableHybridCompute', order: 86 },
-      { key: 'EnableHardwareCompute', order: 87 },
-      { key: 'HardwareComputeCreditsPerUsd', order: 88 },
-      { key: 'HardwareComputeMaxUsdPerRun', order: 89 },
-      { key: 'HardwareComputeMaxConcurrentRunsPerUser', order: 90 },
-      { key: 'HardwareComputeMaxUsdPerUserPerDay', order: 91 },
-      { key: 'SimulatorComputeCreditsPerRound', order: 91.5 },
       { key: 'QuestMasterLegacyShutdownDate', order: 93.5 },
       { key: 'EnableHearth', order: 94 },
       { key: 'EnableHearthDefault', order: 95 },
@@ -2824,6 +2861,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableUserDeletionEmailNotification', order: 1 },
       { key: 'EnableUserDeletionSlackNotification', order: 2 },
       { key: 'CSMandCTAFlag', order: 3 },
+      { key: 'dataRetentionEnforcementMode', order: 4 },
       { key: 'defaultTags', order: 5 },
     ],
   },
@@ -2974,6 +3012,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'statusPagePublicEnabled', order: 5 },
       { key: 'statusPageVendorFeedsEnabled', order: 6 },
       { key: 'statusPageSyntheticLlmEnabled', order: 7 },
+      { key: 'remoteAccessEnabled', order: 8 },
     ],
   },
   REGISTRATION: {
@@ -3231,20 +3270,47 @@ export const settingsMap = {
     // so it works out-of-the-box on every environment (previews, fresh deploys) with no
     // Anthropic API key in admin settings - unlike the Anthropic-hosted `claude-sonnet-5`,
     // which 401s where no key is configured. A reliable, tool-calling default also fixes the
-    // tool-driven surfaces (OptiHashi et al.) that silently break on GPT-5 (internal tracking).
+    // tool-driven surfaces that silently break on GPT-5 (internal tracking).
     // Opus/Fable remain an explicit opt-in.
     // Self-host inverts the reasoning: there is no AWS IAM there (Bedrock works only with the
     // opt-in BEDROCK_AWS_* pair), while ANTHROPIC_API_KEY from .env.selfhost powers the
     // Anthropic-hosted twin.
     // This is the authoritative default returned by getSettingsValue() when no AdminSettings override exists.
     defaultValue:
-      process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_SONNET : ChatModels.CLAUDE_5_SONNET_BEDROCK,
+      process.env.B4M_SELF_HOST === 'true' ? ChatModels.CLAUDE_5_SONNET : ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
     description: 'The default AI model to use for API requests when no model is specified.',
     options: CHAT_MODELS,
     category: 'AI',
     order: 1,
     // publicSafe: read by LLMContext at startup; a model name is not sensitive (M2.5).
     publicSafe: true,
+  }),
+  ResearchJudgeDefaultModel: makeStringSetting({
+    key: 'ResearchJudgeDefaultModel',
+    name: 'Data Lakes: Research judge default model',
+    // Bedrock by default for the same reason as DefaultAPIModel: an Anthropic-hosted id 401s on a
+    // deployment with no Anthropic key. Resolved by runLakeResearch, which falls back to the code
+    // default when the stored model is not offered here.
+    defaultValue: RESEARCH_RELEVANCE_MODEL_DEFAULT,
+    description:
+      'The model that scores research results for relevance when a research configuration does not name one. A configuration that picks its own model keeps it.',
+    options: CHAT_MODELS,
+    category: 'AI',
+    order: 5,
+    dependsOn: 'EnableDataLakes',
+    // publicSafe: the research form names the default judge; a model id is not sensitive.
+    publicSafe: true,
+  }),
+  platformLakeResearchBudgetMonthlyUsdDefault: makeNumberSetting({
+    key: 'platformLakeResearchBudgetMonthlyUsdDefault',
+    name: 'Data Lakes: Platform lake research budget (USD per month)',
+    defaultValue: PLATFORM_LAKE_RESEARCH_BUDGET_MONTHLY_USD_DEFAULT,
+    min: 0,
+    description:
+      'Monthly research spend, in USD, that bounds each platform-owned data lake with no budget of its own. Research on a platform lake is paid by the platform and debits no account. A run is refused once this UTC month spend plus the run cost ceiling would pass the budget; scheduled runs skip and retry. 0 blocks all research on those lakes.',
+    category: 'AI',
+    order: 6,
+    dependsOn: 'EnableDataLakes',
   }),
   recommendedModelIds: makeObjectSetting<string[]>({
     key: 'recommendedModelIds',
@@ -3537,6 +3603,28 @@ export const settingsMap = {
     order: 96,
     dependsOn: 'EnableDataLakeGitHub',
   }),
+  EnableLakeFollow: makeBooleanSetting({
+    key: 'EnableLakeFollow',
+    name: 'Data Lakes: Follow public lakes',
+    defaultValue: false,
+    description:
+      "When on, a public lake appears in a user's lake list and ambient chat retrieval only if they own it, were given access, hold its tag, or follow it. Off by default: every public lake is listed and searched for everyone.",
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 96,
+    dependsOn: 'EnableDataLakes',
+  }),
+  EnableLakeDigest: makeBooleanSetting({
+    key: 'EnableLakeDigest',
+    name: 'Data Lakes: Daily lake digest',
+    defaultValue: false,
+    description:
+      'When on, a user who can read a data lake may subscribe to a daily email listing the files added to it. Off by default: the subscribe toggle and its routes are hidden.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 96,
+    dependsOn: 'EnableDataLakes',
+  }),
   EnforceLakeAdmission: makeBooleanSetting({
     key: 'EnforceLakeAdmission',
     name: 'Data Lakes: Enforce the admission contract',
@@ -3785,6 +3873,19 @@ export const settingsMap = {
     // Read through resolveCallableFunctionsMcpEnabled in packages/server-utils, never as the raw platform value.
     scope: { settableAt: [SettingScopeLevel.Organization] },
   }),
+  EnableInstalledApps: makeBooleanSetting({
+    key: 'EnableInstalledApps',
+    name: 'Enable Installed Apps',
+    // Off until the desktop install UI ships.
+    defaultValue: false,
+    description:
+      "Lets people install an HTML or React artifact as a standalone app from the desktop app. Off: new installs are refused and existing installs are disabled until it is turned back on. Can be overridden per organization; an organization setting applies to installs of that organization's artifacts, and personal installs follow the platform value.",
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.9,
+    // Read through installedAppService's feature gate, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
   CallableFunctionTimeLimitSeconds: makeNumberSetting({
     key: 'CallableFunctionTimeLimitSeconds',
     name: 'Callable Function Time Limit (seconds)',
@@ -3901,7 +4002,7 @@ export const settingsMap = {
   EnableRapidReplyDefault: makeBooleanSetting({
     key: 'EnableRapidReplyDefault',
     name: 'Rapid Reply: On by default for users',
-    defaultValue: false,
+    defaultValue: true,
     description: 'When enabled, Rapid Reply is active for users who have never explicitly toggled it.',
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
@@ -4311,6 +4412,7 @@ export const settingsMap = {
   // (`enforceCredits`, default on) - these bound request VOLUME per user.
   apiRateLimitFreePerMin: makeNumberSetting({
     key: 'apiRateLimitFreePerMin',
+    abuseControl: 'traffic',
     name: 'API Rate Limit — Free (requests/min)',
     defaultValue: 10,
     min: 0,
@@ -4324,6 +4426,7 @@ export const settingsMap = {
   }),
   apiRateLimitBasicPerMin: makeNumberSetting({
     key: 'apiRateLimitBasicPerMin',
+    abuseControl: 'traffic',
     name: 'API Rate Limit — Basic (requests/min)',
     defaultValue: 30,
     min: 1,
@@ -4337,6 +4440,7 @@ export const settingsMap = {
   }),
   apiRateLimitProPerMin: makeNumberSetting({
     key: 'apiRateLimitProPerMin',
+    abuseControl: 'traffic',
     name: 'API Rate Limit — Pro (requests/min)',
     defaultValue: 60,
     min: 1,
@@ -4350,6 +4454,7 @@ export const settingsMap = {
   }),
   apiRateLimitCreditsPerMin: makeNumberSetting({
     key: 'apiRateLimitCreditsPerMin',
+    abuseControl: 'traffic',
     name: 'API Rate Limit - Credit Balance Reads (requests/min per key)',
     defaultValue: 0,
     min: 0,
@@ -4365,6 +4470,7 @@ export const settingsMap = {
   // at DEFAULT_WRITE_RATE_LIMIT_PER_MIN when they cannot be read.
   apiRateLimitDefaultWritePerMin: makeNumberSetting({
     key: 'apiRateLimitDefaultWritePerMin',
+    abuseControl: 'traffic',
     name: 'Default Write Rate Limit (writes/min per user)',
     defaultValue: DEFAULT_WRITE_RATE_LIMIT_PER_MIN,
     min: 1,
@@ -4378,6 +4484,7 @@ export const settingsMap = {
   }),
   apiRateLimitDefaultWriteMode: makeStringSetting({
     key: 'apiRateLimitDefaultWriteMode',
+    abuseControl: 'traffic',
     name: 'Default Write Rate Limit Mode',
     defaultValue: 'log',
     description:
@@ -4504,7 +4611,7 @@ export const settingsMap = {
     // defaults to paid-only so the gate is live without an admin write.
     defaultValue: process.env.B4M_SELF_HOST === 'true' ? 'all' : 'paid',
     description:
-      'Who may use personal API keys and CLI/desktop cloud access. "all": anyone. "paid": active paid subscribers (including standalone plans and org seats), users who have bought credits, or org-billed keys whose org has a paid plan. Admins, developer-tagged users and admin-provisioned keys are exempt. "disabled": only those exemptions pass. Covers key minting, rotation, use and CLI/desktop device login, refresh and use. Also applies to federated AI-token exchanges (subscription_required on refusal), except that keys from an exchange are admitted for any usable account unless the app\'s OAuth client turns off "Starter and free accounts may use this app"; personal keys and CLI/desktop login stay paid-only, and "disabled" refuses exchange keys too. Changes apply within 30 seconds. Defaults to "paid" on hosted and "all" on self-host.',
+      'Who may use personal API keys and CLI/desktop cloud access. "all": anyone. "paid": active paid subscribers (including standalone plans and org seats), users who have bought credits, or org-billed keys whose org has a paid plan; anyone else may still hold an MCP key with only non-spending scopes (me:read, notebooks:read, files:read, projects:read, datalake:read, artifacts:publish) at a private exposure ceiling, and a key minted before a downgrade keeps only those scopes. Admins, developer-tagged users and admin-provisioned keys are exempt. "disabled": only those exemptions pass. Covers key minting, rotation, use and CLI/desktop device login, refresh and use. Also applies to federated AI-token exchanges (subscription_required on refusal), except that keys from an exchange are admitted for any usable account unless the app\'s OAuth client turns off "Starter and free accounts may use this app"; personal keys and CLI/desktop login stay paid-only, and "disabled" refuses exchange keys too. Changes apply within 30 seconds. Defaults to "paid" on hosted and "all" on self-host.',
     options: ['all', 'paid', 'disabled'],
     category: 'SecOps',
     group: API_SERVICE_GROUPS.RATE_LIMITING.id,
@@ -4513,6 +4620,7 @@ export const settingsMap = {
   // Auto-block of IPs with repeated failed OAuth sign-ins, plus per-IP limits on the OAuth routes.
   oauthAbuseAutoBlockEnabled: makeBooleanSetting({
     key: 'oauthAbuseAutoBlockEnabled',
+    abuseControl: 'traffic',
     name: 'OAuth Abuse Auto-Block',
     defaultValue: true,
     description: 'Automatically block IPs whose failed OAuth sign-ins reach the threshold within the window.',
@@ -4522,6 +4630,7 @@ export const settingsMap = {
   }),
   oauthAbuseAttemptThreshold: makeNumberSetting({
     key: 'oauthAbuseAttemptThreshold',
+    abuseControl: 'traffic',
     name: 'OAuth Abuse Attempt Threshold',
     defaultValue: 20,
     min: 1,
@@ -4533,6 +4642,7 @@ export const settingsMap = {
   }),
   oauthAbuseWindowMinutes: makeNumberSetting({
     key: 'oauthAbuseWindowMinutes',
+    abuseControl: 'traffic',
     name: 'OAuth Abuse Window (minutes)',
     defaultValue: 10,
     min: 1,
@@ -4546,6 +4656,7 @@ export const settingsMap = {
   oauthAbuseBlockEscalationMinutes: withSchema(
     makeStringSetting({
       key: 'oauthAbuseBlockEscalationMinutes',
+      abuseControl: 'traffic',
       name: 'OAuth Abuse Block Escalation (minutes)',
       defaultValue: '10,60,1440',
       description:
@@ -4560,6 +4671,7 @@ export const settingsMap = {
   ),
   oauthAbuseLookbackHours: makeNumberSetting({
     key: 'oauthAbuseLookbackHours',
+    abuseControl: 'traffic',
     name: 'OAuth Abuse Escalation Lookback (hours)',
     defaultValue: 24,
     min: 1,
@@ -4572,6 +4684,7 @@ export const settingsMap = {
   }),
   oauthRateLimitPerIp: makeNumberSetting({
     key: 'oauthRateLimitPerIp',
+    abuseControl: 'traffic',
     name: 'OAuth Rate Limit (requests per IP)',
     defaultValue: 40,
     min: 1,
@@ -4584,6 +4697,7 @@ export const settingsMap = {
   }),
   oauthRateLimitWindowMinutes: makeNumberSetting({
     key: 'oauthRateLimitWindowMinutes',
+    abuseControl: 'traffic',
     name: 'OAuth Rate Limit Window (minutes)',
     defaultValue: 10,
     min: 1,
@@ -5177,6 +5291,17 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.USER_MANAGEMENT.id,
     order: 2,
   }),
+  dataRetentionEnforcementMode: makeStringSetting({
+    key: 'dataRetentionEnforcementMode',
+    name: 'Data Retention Enforcement Mode',
+    defaultValue: 'shadow',
+    options: [...DATA_RETENTION_ENFORCEMENT_MODES],
+    description:
+      'What the daily retention job does with a record kept after an account was erased, once its retention period has ended. "shadow" (default): counts the references it would anonymize and changes nothing. "enforce": replaces the erased person\'s reference with the deleted-user placeholder. "off": the job does nothing.',
+    category: 'Users',
+    group: API_SERVICE_GROUPS.USER_MANAGEMENT.id,
+    order: 4,
+  }),
   AdminEmail: makeStringSetting({
     key: 'AdminEmail',
     name: 'Admin Email',
@@ -5294,6 +5419,17 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 4,
   }),
+  remoteAccessEnabled: makeBooleanSetting({
+    key: 'remoteAccessEnabled',
+    name: 'Remote Access Relay',
+    defaultValue: false,
+    description:
+      'Whether relay tickets are issued, so machines and devices can reach each other through the relay. ' +
+      'Turning it off stops new tickets; connected sockets end at their next re-ticket (within 25 minutes).',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 8,
+  }),
   statusPagePublicEnabled: makeBooleanSetting({
     key: 'statusPagePublicEnabled',
     name: 'Status Page Public',
@@ -5303,6 +5439,8 @@ export const settingsMap = {
     category: 'Admin',
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 5,
+    // The in-app incident banner polls /api/status only while this is on: the files 404 while it is off.
+    userReadable: true,
   }),
   statusPageVendorFeedsEnabled: makeBooleanSetting({
     key: 'statusPageVendorFeedsEnabled',
@@ -5373,6 +5511,7 @@ export const settingsMap = {
   }),
   allowOpenRegistration: makeBooleanSetting({
     key: 'allowOpenRegistration',
+    abuseControl: 'signup',
     name: 'Allow Open Registration',
     defaultValue: false,
     description:
@@ -5385,6 +5524,7 @@ export const settingsMap = {
   // drops the account-age path for API keys only. See userApiKeyService/trust.ts.
   apiKeyTrustGateEnabled: makeBooleanSetting({
     key: 'apiKeyTrustGateEnabled',
+    abuseControl: 'traffic',
     name: 'API Key Trust Gate',
     defaultValue: true,
     description:
@@ -5395,6 +5535,7 @@ export const settingsMap = {
   }),
   apiKeyMinAccountAgeDays: makeNumberSetting({
     key: 'apiKeyMinAccountAgeDays',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Minimum Account Age (days)',
     defaultValue: 7,
     min: 0,
@@ -5409,6 +5550,7 @@ export const settingsMap = {
   }),
   apiKeyAccountAgeTrustsKeys: makeBooleanSetting({
     key: 'apiKeyAccountAgeTrustsKeys',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Account Age Lifts Key Limits',
     defaultValue: true,
     description:
@@ -5420,6 +5562,7 @@ export const settingsMap = {
   }),
   maxActiveKeysUntrusted: makeNumberSetting({
     key: 'maxActiveKeysUntrusted',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Max Active Keys (untrusted)',
     defaultValue: 1,
     min: 0,
@@ -5434,6 +5577,7 @@ export const settingsMap = {
   }),
   apiKeyUntrustedRateLimitPerMin: makeNumberSetting({
     key: 'apiKeyUntrustedRateLimitPerMin',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Untrusted Rate Limit (requests/min)',
     defaultValue: 20,
     min: 1,
@@ -5448,6 +5592,7 @@ export const settingsMap = {
   }),
   apiKeyUntrustedRequestsPerDay: makeNumberSetting({
     key: 'apiKeyUntrustedRequestsPerDay',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Untrusted Daily Limit (requests/day)',
     defaultValue: 0,
     min: 0,
@@ -5462,6 +5607,7 @@ export const settingsMap = {
   }),
   apiKeyUntrustedTokensPerMin: makeNumberSetting({
     key: 'apiKeyUntrustedTokensPerMin',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Untrusted Token Rate (tokens/min)',
     defaultValue: 0,
     min: 0,
@@ -5476,6 +5622,7 @@ export const settingsMap = {
   }),
   apiKeyUntrustedMaxConcurrent: makeNumberSetting({
     key: 'apiKeyUntrustedMaxConcurrent',
+    abuseControl: 'traffic',
     name: 'API Key Trust: Untrusted Concurrent Completions',
     defaultValue: 0,
     min: 0,
@@ -5522,6 +5669,7 @@ export const settingsMap = {
   }),
   abuseAssessmentEnabled: makeBooleanSetting({
     key: 'abuseAssessmentEnabled',
+    abuseControl: 'traffic',
     name: 'Advisory Abuse Assessment',
     defaultValue: false,
     description:
@@ -5544,6 +5692,7 @@ export const settingsMap = {
   }),
   autoContainmentConfig: makeObjectSetting({
     key: 'autoContainmentConfig',
+    abuseControl: 'traffic',
     name: 'Automated Containment from Abuse Assessments',
     defaultValue: AutoContainmentConfigSchema.parse({}),
     description:
@@ -5637,6 +5786,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerEmailPerIp: makeNumberSetting({
     key: 'otcLimitSendPerEmailPerIp',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per Inbox per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5650,6 +5800,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerEmailPerIpDaily: makeNumberSetting({
     key: 'otcLimitSendPerEmailPerIpDaily',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per Inbox per IP (per day)',
     defaultValue: 0,
     min: 0,
@@ -5663,6 +5814,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerEmail: makeNumberSetting({
     key: 'otcLimitSendPerEmail',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per Inbox (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5676,6 +5828,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerEmailDaily: makeNumberSetting({
     key: 'otcLimitSendPerEmailDaily',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per Inbox Before Challenge (per day)',
     defaultValue: 0,
     min: 0,
@@ -5690,6 +5843,7 @@ export const settingsMap = {
   }),
   otcLimitSendGlobalHourly: makeNumberSetting({
     key: 'otcLimitSendGlobalHourly',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: All Inboxes Before Challenge (per hour)',
     defaultValue: 0,
     min: 0,
@@ -5704,6 +5858,7 @@ export const settingsMap = {
   }),
   otcLimitRegisterPerDomainHourly: makeNumberSetting({
     key: 'otcLimitRegisterPerDomainHourly',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: New Accounts per Domain (per hour)',
     defaultValue: 0,
     min: 0,
@@ -5718,6 +5873,7 @@ export const settingsMap = {
   }),
   otcLimitRegisterPerDomainDaily: makeNumberSetting({
     key: 'otcLimitRegisterPerDomainDaily',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: New Accounts per Domain (per day)',
     defaultValue: 0,
     min: 0,
@@ -5732,6 +5888,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerIpDistinctEmails: makeNumberSetting({
     key: 'otcLimitSendPerIpDistinctEmails',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Distinct Inboxes per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5745,6 +5902,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerIpTotal: makeNumberSetting({
     key: 'otcLimitSendPerIpTotal',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5758,6 +5916,7 @@ export const settingsMap = {
   }),
   otcLimitSendPerIpDaily: makeNumberSetting({
     key: 'otcLimitSendPerIpDaily',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Send: Per IP (per day)',
     defaultValue: 0,
     min: 0,
@@ -5771,6 +5930,7 @@ export const settingsMap = {
   }),
   otcLimitVerifyPerEmailPerIp: makeNumberSetting({
     key: 'otcLimitVerifyPerEmailPerIp',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Verify: Wrong Guesses per Address per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5784,6 +5944,7 @@ export const settingsMap = {
   }),
   otcLimitVerifyPerIp: makeNumberSetting({
     key: 'otcLimitVerifyPerIp',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Verify: Per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5797,6 +5958,7 @@ export const settingsMap = {
   }),
   otcLimitFormTokenPerIp: makeNumberSetting({
     key: 'otcLimitFormTokenPerIp',
+    abuseControl: 'traffic',
     name: 'Sign-in Codes: Form Token: Per IP (per hour)',
     defaultValue: 0,
     min: 0,
@@ -5810,6 +5972,7 @@ export const settingsMap = {
   }),
   subscriberLimitPerIp: makeNumberSetting({
     key: 'subscriberLimitPerIp',
+    abuseControl: 'traffic',
     name: 'Subscribers: Per IP (per 15 min)',
     defaultValue: 0,
     min: 0,
@@ -5823,6 +5986,7 @@ export const settingsMap = {
   }),
   subscriberLimitPerIpDaily: makeNumberSetting({
     key: 'subscriberLimitPerIpDaily',
+    abuseControl: 'traffic',
     name: 'Subscribers: Per IP (per day)',
     defaultValue: 0,
     min: 0,
@@ -5836,6 +6000,7 @@ export const settingsMap = {
   }),
   subscriberLimitSlackAlertsPerHour: makeNumberSetting({
     key: 'subscriberLimitSlackAlertsPerHour',
+    abuseControl: 'traffic',
     name: 'Subscribers: Slack alerts per hour',
     defaultValue: 0,
     min: 0,
@@ -5850,6 +6015,7 @@ export const settingsMap = {
   }),
   blockDisposableEmails: makeBooleanSetting({
     key: 'blockDisposableEmails',
+    abuseControl: 'signup',
     name: 'Block Disposable Emails',
     defaultValue: true,
     description:
@@ -5859,6 +6025,7 @@ export const settingsMap = {
   }),
   blockedEmailDomains: makeObjectSetting<string[]>({
     key: 'blockedEmailDomains',
+    abuseControl: 'signup',
     name: 'Blocked Email Domains',
     defaultValue: [],
     description:
@@ -5871,6 +6038,7 @@ export const settingsMap = {
   }),
   signupGrantSignupPoolDaily: makeNumberSetting({
     key: 'signupGrantSignupPoolDaily',
+    abuseControl: 'signup',
     name: 'Signup Pool (credits per day)',
     defaultValue: 0,
     min: 0,
@@ -5881,6 +6049,7 @@ export const settingsMap = {
   }),
   signupGrantTricklePoolDaily: makeNumberSetting({
     key: 'signupGrantTricklePoolDaily',
+    abuseControl: 'signup',
     name: 'Trickle Pool (credits per day)',
     defaultValue: 0,
     min: 0,
@@ -5891,6 +6060,7 @@ export const settingsMap = {
   }),
   signupGrantRiskPolicy: makeObjectSetting<Record<string, unknown>>({
     key: 'signupGrantRiskPolicy',
+    abuseControl: 'signup',
     name: 'Signup Grant Assessment Policy',
     defaultValue: { enabled: false },
     schema: z.record(z.string(), z.unknown()),
@@ -5901,6 +6071,7 @@ export const settingsMap = {
   }),
   signupGrantUnprotectedMaxCredits: makeNumberSetting({
     key: 'signupGrantUnprotectedMaxCredits',
+    abuseControl: 'signup',
     name: 'Unprotected Signup Grant Limit (credits)',
     defaultValue: 1000,
     min: 0,
@@ -5988,6 +6159,7 @@ export const settingsMap = {
   }),
   maxSignupsPerIpPerDay: makeNumberSetting({
     key: 'maxSignupsPerIpPerDay',
+    abuseControl: 'signup',
     name: 'Max Signups per IP per Day',
     defaultValue: 0,
     min: 0,
@@ -6000,6 +6172,7 @@ export const settingsMap = {
   }),
   maxSignupsPerAsnPerHour: makeNumberSetting({
     key: 'maxSignupsPerAsnPerHour',
+    abuseControl: 'signup',
     name: 'Max Signups per Network (ASN) per Hour',
     defaultValue: 0,
     min: 0,
@@ -6090,6 +6263,7 @@ export const settingsMap = {
   }),
   freeTierDailySpendCapCredits: makeNumberSetting({
     key: 'freeTierDailySpendCapCredits',
+    abuseControl: 'spend',
     name: 'Free Tier Daily Spend Cap',
     defaultValue: 200,
     int: true,
@@ -6100,6 +6274,7 @@ export const settingsMap = {
   }),
   freeTierDay1SpendCapCredits: makeNumberSetting({
     key: 'freeTierDay1SpendCapCredits',
+    abuseControl: 'spend',
     name: 'Free Tier Day-1 Spend Cap',
     defaultValue: 500,
     int: true,
@@ -6110,6 +6285,7 @@ export const settingsMap = {
   }),
   freeTierDays2To7SpendCapCredits: makeNumberSetting({
     key: 'freeTierDays2To7SpendCapCredits',
+    abuseControl: 'spend',
     name: 'Free Tier Days 2-7 Spend Cap',
     defaultValue: 300,
     int: true,
@@ -6122,6 +6298,7 @@ export const settingsMap = {
   // (b4m-core/services/src/creditService/newAccountSpendCap.ts).
   newAccountSpendCapDays: makeNumberSetting({
     key: 'newAccountSpendCapDays',
+    abuseControl: 'spend',
     name: 'New Account Spend Cap - Account Age (days)',
     defaultValue: 7,
     int: true,
@@ -6134,6 +6311,7 @@ export const settingsMap = {
   }),
   newAccountHourlySpendCapCredits: makeNumberSetting({
     key: 'newAccountHourlySpendCapCredits',
+    abuseControl: 'spend',
     name: 'New Account Spend Cap - Credits per Hour',
     defaultValue: 10_000,
     int: true,
@@ -6145,6 +6323,7 @@ export const settingsMap = {
   }),
   newAccountDailySpendCapCredits: makeNumberSetting({
     key: 'newAccountDailySpendCapCredits',
+    abuseControl: 'spend',
     name: 'New Account Spend Cap - Credits per Day',
     defaultValue: 25_000,
     int: true,
@@ -6158,6 +6337,7 @@ export const settingsMap = {
   // (b4m-core/services/src/llm/chatCreditCap.ts).
   paidCompletionOverdraftCredits: makeNumberSetting({
     key: 'paidCompletionOverdraftCredits',
+    abuseControl: 'spend',
     name: 'Paid Completion Overdraft Allowance (credits)',
     defaultValue: 500,
     int: true,
@@ -6169,6 +6349,7 @@ export const settingsMap = {
   }),
   spendMonitorEnabled: makeBooleanSetting({
     key: 'spendMonitorEnabled',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Enabled',
     defaultValue: true,
     description:
@@ -6178,6 +6359,7 @@ export const settingsMap = {
   }),
   spendMonitorSlackEnabled: makeBooleanSetting({
     key: 'spendMonitorSlackEnabled',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Post Alerts to Slack',
     defaultValue: false,
     description:
@@ -6187,6 +6369,7 @@ export const settingsMap = {
   }),
   spendMonitorPlatformSpikeRatio: makeNumberSetting({
     key: 'spendMonitorPlatformSpikeRatio',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Platform Spike Ratio',
     defaultValue: 3,
     int: false,
@@ -6198,6 +6381,7 @@ export const settingsMap = {
   }),
   spendMonitorPlatformCriticalRatio: makeNumberSetting({
     key: 'spendMonitorPlatformCriticalRatio',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Platform Critical Ratio',
     defaultValue: 6,
     int: false,
@@ -6220,6 +6404,7 @@ export const settingsMap = {
   }),
   spendMonitorPlatformSpikeFloorCredits: makeNumberSetting({
     key: 'spendMonitorPlatformSpikeFloorCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Platform Spike Floor',
     defaultValue: 5000,
     int: true,
@@ -6231,6 +6416,7 @@ export const settingsMap = {
   }),
   spendMonitorPlatformCostFloorUsd: makeNumberSetting({
     key: 'spendMonitorPlatformCostFloorUsd',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Platform Cost Floor',
     defaultValue: 20,
     int: true,
@@ -6242,6 +6428,7 @@ export const settingsMap = {
   }),
   spendMonitorAccountSpikeRatio: makeNumberSetting({
     key: 'spendMonitorAccountSpikeRatio',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Account Spike Ratio',
     defaultValue: 10,
     int: false,
@@ -6253,6 +6440,7 @@ export const settingsMap = {
   }),
   spendMonitorAccountSpikeFloorCredits: makeNumberSetting({
     key: 'spendMonitorAccountSpikeFloorCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Account Spike Floor',
     defaultValue: 1000,
     int: true,
@@ -6264,6 +6452,7 @@ export const settingsMap = {
   }),
   spendMonitorAccountCeilingCredits: makeNumberSetting({
     key: 'spendMonitorAccountCeilingCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Account Ceiling',
     defaultValue: 5000,
     int: true,
@@ -6275,6 +6464,7 @@ export const settingsMap = {
   }),
   spendMonitorPaidAccountSpikeFloorCredits: makeNumberSetting({
     key: 'spendMonitorPaidAccountSpikeFloorCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Paid Account Spike Floor',
     defaultValue: 20_000,
     int: true,
@@ -6286,6 +6476,7 @@ export const settingsMap = {
   }),
   spendMonitorPaidAccountCeilingCredits: makeNumberSetting({
     key: 'spendMonitorPaidAccountCeilingCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Paid Account Ceiling',
     defaultValue: 40_000,
     int: true,
@@ -6297,6 +6488,7 @@ export const settingsMap = {
   }),
   spendMonitorPaidAccountMinAgeDays: makeNumberSetting({
     key: 'spendMonitorPaidAccountMinAgeDays',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Paid Account Minimum Age',
     defaultValue: 7,
     int: true,
@@ -6308,6 +6500,7 @@ export const settingsMap = {
   }),
   spendMonitorTrustedEmailDomains: makeStringSetting({
     key: 'spendMonitorTrustedEmailDomains',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Trusted Email Domains',
     defaultValue: '',
     description:
@@ -6317,6 +6510,7 @@ export const settingsMap = {
   }),
   spendMonitorTrustedAccountIds: makeStringSetting({
     key: 'spendMonitorTrustedAccountIds',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Trusted Account IDs',
     defaultValue: '',
     description:
@@ -6326,6 +6520,7 @@ export const settingsMap = {
   }),
   spendMonitorTrustedAccountSpikeFloorCredits: makeNumberSetting({
     key: 'spendMonitorTrustedAccountSpikeFloorCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Trusted Account Spike Floor',
     defaultValue: 20_000,
     int: true,
@@ -6337,6 +6532,7 @@ export const settingsMap = {
   }),
   spendMonitorTrustedAccountCeilingCredits: makeNumberSetting({
     key: 'spendMonitorTrustedAccountCeilingCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Trusted Account Ceiling',
     defaultValue: 40_000,
     int: true,
@@ -6348,6 +6544,7 @@ export const settingsMap = {
   }),
   spendMonitorMarginEnabled: makeBooleanSetting({
     key: 'spendMonitorMarginEnabled',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Model Margin Check',
     defaultValue: true,
     description:
@@ -6357,6 +6554,7 @@ export const settingsMap = {
   }),
   spendMonitorMarginMinRatio: makeNumberSetting({
     key: 'spendMonitorMarginMinRatio',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Model Margin Min Ratio',
     defaultValue: 1,
     int: false,
@@ -6369,6 +6567,7 @@ export const settingsMap = {
   }),
   spendMonitorMarginWindowHours: makeNumberSetting({
     key: 'spendMonitorMarginWindowHours',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Model Margin Window',
     defaultValue: 24,
     int: true,
@@ -6380,6 +6579,7 @@ export const settingsMap = {
   }),
   spendMonitorMarginCostFloorUsd: makeNumberSetting({
     key: 'spendMonitorMarginCostFloorUsd',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Model Margin Cost Floor',
     defaultValue: 5,
     int: true,
@@ -6391,6 +6591,7 @@ export const settingsMap = {
   }),
   spendMonitorAutoPauseMode: makeStringSetting({
     key: 'spendMonitorAutoPauseMode',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Automatic Pause Mode',
     defaultValue: 'shadow',
     options: [...SPEND_AUTO_PAUSE_MODES],
@@ -6401,6 +6602,7 @@ export const settingsMap = {
   }),
   spendMonitorAutoPauseStandardMinCredits: makeNumberSetting({
     key: 'spendMonitorAutoPauseStandardMinCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Automatic Pause Threshold (Standard)',
     defaultValue: 10_000,
     int: true,
@@ -6412,6 +6614,7 @@ export const settingsMap = {
   }),
   spendMonitorAutoPausePaidMinCredits: makeNumberSetting({
     key: 'spendMonitorAutoPausePaidMinCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Automatic Pause Threshold (Paid)',
     defaultValue: 0,
     int: true,
@@ -6423,6 +6626,7 @@ export const settingsMap = {
   }),
   spendMonitorAutoPauseTrustedMinCredits: makeNumberSetting({
     key: 'spendMonitorAutoPauseTrustedMinCredits',
+    abuseControl: 'spend',
     name: 'Spend Monitor: Automatic Pause Threshold (Trusted)',
     defaultValue: 0,
     int: true,
@@ -6434,6 +6638,7 @@ export const settingsMap = {
   }),
   youngAccountSpendPageUsdPerHour: makeNumberSetting({
     key: 'youngAccountSpendPageUsdPerHour',
+    abuseControl: 'spend',
     name: 'Young-Account Spend Alarm: Page Ceiling (USD)',
     defaultValue: 0,
     min: 0,
@@ -6444,6 +6649,7 @@ export const settingsMap = {
   }),
   youngAccountSpendWarnUsdPerHour: makeNumberSetting({
     key: 'youngAccountSpendWarnUsdPerHour',
+    abuseControl: 'spend',
     name: 'Young-Account Spend Alarm: Warn Ceiling (USD)',
     defaultValue: 0,
     min: 0,
@@ -6454,6 +6660,7 @@ export const settingsMap = {
   }),
   providerSpendOpenaiUsdPerHour: makeNumberSetting({
     key: 'providerSpendOpenaiUsdPerHour',
+    abuseControl: 'spend',
     name: 'Provider Spend Alarm: OpenAI Hourly Ceiling (USD)',
     defaultValue: 0,
     min: 0,
@@ -6464,6 +6671,7 @@ export const settingsMap = {
   }),
   providerSpendAnthropicUsdPerHour: makeNumberSetting({
     key: 'providerSpendAnthropicUsdPerHour',
+    abuseControl: 'spend',
     name: 'Provider Spend Alarm: Anthropic Hourly Ceiling (USD)',
     defaultValue: 0,
     min: 0,
@@ -6474,6 +6682,7 @@ export const settingsMap = {
   }),
   freeTierDailySystemCostCapUsd: makeNumberSetting({
     key: 'freeTierDailySystemCostCapUsd',
+    abuseControl: 'spend',
     name: 'Free Tier Daily System Cost Cap (USD)',
     defaultValue: 0.1,
     min: 0,
@@ -6546,6 +6755,7 @@ export const settingsMap = {
   }),
   turnstileEnabled: makeBooleanSetting({
     key: 'turnstileEnabled',
+    abuseControl: 'signup',
     name: 'Require Turnstile on Email Sign-in',
     defaultValue: false,
     description:
@@ -6555,6 +6765,7 @@ export const settingsMap = {
   }),
   turnstileFailClosed: makeBooleanSetting({
     key: 'turnstileFailClosed',
+    abuseControl: 'signup',
     name: 'Turnstile Fail Closed',
     defaultValue: false,
     description:
@@ -6564,6 +6775,7 @@ export const settingsMap = {
   }),
   turnstileSiteKey: makeStringSetting({
     key: 'turnstileSiteKey',
+    abuseControl: 'signup',
     name: 'Turnstile Site Key',
     defaultValue: '',
     description:
@@ -6573,6 +6785,7 @@ export const settingsMap = {
   }),
   signupBurstThreshold: makeNumberSetting({
     key: 'signupBurstThreshold',
+    abuseControl: 'signup',
     name: 'Signup Burst Threshold',
     defaultValue: 5,
     int: true,
@@ -6584,6 +6797,7 @@ export const settingsMap = {
   }),
   signupBurstWindowHours: makeNumberSetting({
     key: 'signupBurstWindowHours',
+    abuseControl: 'signup',
     name: 'Signup Burst Window (hours)',
     defaultValue: 6,
     int: true,
@@ -6595,6 +6809,7 @@ export const settingsMap = {
   }),
   signupBurstAutoHold: makeBooleanSetting({
     key: 'signupBurstAutoHold',
+    abuseControl: 'signup',
     name: 'Auto-hold Signup Bursts',
     defaultValue: false,
     category: 'Users',
@@ -6604,6 +6819,7 @@ export const settingsMap = {
   }),
   signupRiskScoring: makeObjectSetting({
     key: 'signupRiskScoring',
+    abuseControl: 'signup',
     name: 'Signup Risk Scoring',
     defaultValue: SignupRiskScoringSchema.parse({}),
     description:
@@ -6616,6 +6832,7 @@ export const settingsMap = {
   }),
   signupRiskAutoApproval: makeObjectSetting({
     key: 'signupRiskAutoApproval',
+    abuseControl: 'signup',
     name: 'Signup Risk Auto-Approval',
     defaultValue: SignupRiskAutoApprovalSchema.parse({}),
     description:
@@ -6634,6 +6851,7 @@ export const settingsMap = {
   }),
   signupAnomaly: makeObjectSetting({
     key: 'signupAnomaly',
+    abuseControl: 'signup',
     name: 'Signup anomaly detection',
     defaultValue: { signupBaseline: 0, apiKeyBaseline: 0, thresholdMultiplier: 2, minimumCount: 10 },
     description:
@@ -6653,6 +6871,7 @@ export const settingsMap = {
   }),
   enableDomainIntelligence: makeBooleanSetting({
     key: 'enableDomainIntelligence',
+    abuseControl: 'signup',
     name: 'Hold Risky Signup Domains',
     defaultValue: true,
     category: 'Users',
@@ -6662,6 +6881,7 @@ export const settingsMap = {
   }),
   holdSignupsFromDomainsYoungerThanDays: makeNumberSetting({
     key: 'holdSignupsFromDomainsYoungerThanDays',
+    abuseControl: 'signup',
     name: 'Hold Signups From Domains Younger Than (days)',
     defaultValue: 30,
     int: true,
@@ -6674,6 +6894,7 @@ export const settingsMap = {
   }),
   autoConfirmDisposableAggregateHolds: makeBooleanSetting({
     key: 'autoConfirmDisposableAggregateHolds',
+    abuseControl: 'signup',
     name: 'Auto-Confirm Disposable-List Domain Holds',
     defaultValue: true,
     category: 'Users',
@@ -6683,6 +6904,7 @@ export const settingsMap = {
   }),
   signupDomainHoldsSettledVisibleDays: makeNumberSetting({
     key: 'signupDomainHoldsSettledVisibleDays',
+    abuseControl: 'signup',
     name: 'Signup Domain Holds: Show Settled Holds For (days)',
     defaultValue: 90,
     int: true,
@@ -6695,6 +6917,7 @@ export const settingsMap = {
   }),
   signupDomainHoldAssessmentEnabled: makeBooleanSetting({
     key: 'signupDomainHoldAssessmentEnabled',
+    abuseControl: 'signup',
     name: 'Advisory Assessment of Young-Domain Holds',
     defaultValue: false,
     category: 'Users',
@@ -6704,6 +6927,7 @@ export const settingsMap = {
   }),
   signupDomainHoldAssessmentConfig: makeObjectSetting({
     key: 'signupDomainHoldAssessmentConfig',
+    abuseControl: 'signup',
     name: 'Advisory Assessment of Young-Domain Holds: Model and Limits',
     defaultValue: SignupDomainHoldAssessmentConfigSchema.parse({}),
     description:
@@ -6726,6 +6950,7 @@ export const settingsMap = {
   }),
   paymentRiskAlertsEnabled: makeBooleanSetting({
     key: 'paymentRiskAlertsEnabled',
+    abuseControl: 'payments',
     name: 'Payment Risk Alerts',
     defaultValue: true,
     category: 'Users',
@@ -6735,6 +6960,7 @@ export const settingsMap = {
   }),
   paymentRiskYoungAccountMinutes: makeNumberSetting({
     key: 'paymentRiskYoungAccountMinutes',
+    abuseControl: 'payments',
     name: 'Payment Risk: Young Account (minutes)',
     defaultValue: 60,
     int: true,
@@ -6746,6 +6972,7 @@ export const settingsMap = {
   }),
   paymentRiskMaxAccountsPerCard: makeNumberSetting({
     key: 'paymentRiskMaxAccountsPerCard',
+    abuseControl: 'payments',
     name: 'Payment Risk: Max Accounts Per Card',
     defaultValue: 1,
     int: true,
@@ -6758,6 +6985,7 @@ export const settingsMap = {
   }),
   paymentRiskMaxCardsPerWindow: makeNumberSetting({
     key: 'paymentRiskMaxCardsPerWindow',
+    abuseControl: 'payments',
     name: 'Payment Risk: Max Cards Per Window',
     defaultValue: 1,
     int: true,
@@ -6770,6 +6998,7 @@ export const settingsMap = {
   }),
   paymentRiskCardWindowMinutes: makeNumberSetting({
     key: 'paymentRiskCardWindowMinutes',
+    abuseControl: 'payments',
     name: 'Payment Risk: Card Window (minutes)',
     defaultValue: 60,
     int: true,
@@ -6781,6 +7010,7 @@ export const settingsMap = {
   }),
   paymentRiskFlagHostingNetwork: makeBooleanSetting({
     key: 'paymentRiskFlagHostingNetwork',
+    abuseControl: 'payments',
     name: 'Payment Risk: Flag Hosting/VPN Networks',
     defaultValue: true,
     category: 'Users',
@@ -6790,6 +7020,7 @@ export const settingsMap = {
   // Read by apps/client/server/integrations/stripe/threeDSecure.ts at every checkout and credit purchase.
   requireThreeDSecureOnFirstPurchase: makeBooleanSetting({
     key: 'requireThreeDSecureOnFirstPurchase',
+    abuseControl: 'payments',
     name: 'Require 3-D Secure on First Purchase',
     defaultValue: true,
     description:
@@ -6800,6 +7031,7 @@ export const settingsMap = {
   }),
   threeDSecureNewAccountDays: makeNumberSetting({
     key: 'threeDSecureNewAccountDays',
+    abuseControl: 'payments',
     name: '3-D Secure: New-Account Window (days)',
     defaultValue: 7,
     min: 0,
@@ -6827,6 +7059,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertsEnabled: makeBooleanSetting({
     key: 'signupNetworkAlertsEnabled',
+    abuseControl: 'signup',
     name: 'Signup Network Burst Alerts',
     defaultValue: true,
     category: 'Users',
@@ -6836,6 +7069,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertWindowMinutes: makeNumberSetting({
     key: 'signupNetworkAlertWindowMinutes',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Window (minutes)',
     defaultValue: 180,
     int: true,
@@ -6849,6 +7083,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertMaxPerIp: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerIp',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Max Signups per IP',
     defaultValue: 1,
     int: true,
@@ -6861,6 +7096,7 @@ export const settingsMap = {
   }),
   signupNetworkAlertMinUncorroboratedPerIp: makeNumberSetting({
     key: 'signupNetworkAlertMinUncorroboratedPerIp',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Min Signups per IP Without Corroboration',
     defaultValue: 3,
     int: true,
@@ -6869,10 +7105,11 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Households and mobile carriers put a few unrelated people behind one IP. Below this many self-serve signups from one IP within the window, an IP alert also needs a corroborating signal: a hosting or anonymous-IP network, or an earlier signup on the IP sharing the JA4, mailbox or company mail domain, or already spending credits. Set it to one more than the max per IP to alert on the count alone.',
+      'Households and mobile carriers put a few unrelated people behind one IP. Below this many self-serve signups from one IP within the window, an IP alert also needs a corroborating signal: a hosting or anonymous-IP network, or an earlier signup on the IP sharing the JA4, mailbox or company mail domain, already spending credits, or since deleted. On a shared-egress network (a privacy relay or listed mobile carrier) only an uncommon shared JA4, a shared mailbox, a deleted or blocked earlier signup, or one within 2 minutes of this one corroborates, and the hosting/VPN network threshold does not apply. Set it to one more than the max per IP to alert on the count alone.',
   }),
   signupNetworkAlertMaxPerHostingAsn: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerHostingAsn',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Max Signups per Hosting/VPN Network',
     defaultValue: 2,
     int: true,
@@ -6881,10 +7118,11 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Alert when more self-serve accounts than this signed up within the window from the network (ASN) of a signup made from a datacenter or WAF anonymous-IP (VPN/proxy/hosting) address. 0 turns the check off.',
+      'Alert when more self-serve accounts than this signed up within the window from the network (ASN) of a signup made from a datacenter or WAF anonymous-IP (VPN/proxy/hosting) address. Not applied on a shared-egress network (a privacy relay or listed mobile carrier), where only Max Signups per Network (any ASN) applies. 0 turns the check off.',
   }),
   signupNetworkAlertMaxPerAsn: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerAsn',
+    abuseControl: 'signup',
     name: 'Signup Network Alert: Max Signups per Network (any ASN)',
     defaultValue: 0,
     int: true,
@@ -6918,6 +7156,7 @@ export const settingsMap = {
   }),
   paymentRiskAutoRefundEnabled: makeBooleanSetting({
     key: 'paymentRiskAutoRefundEnabled',
+    abuseControl: 'payments',
     name: 'Payment Risk: Act on Early Fraud Warnings',
     defaultValue: true,
     category: 'Users',
@@ -6927,6 +7166,7 @@ export const settingsMap = {
   }),
   paymentRiskAutoRefundMinUnspentPercent: makeNumberSetting({
     key: 'paymentRiskAutoRefundMinUnspentPercent',
+    abuseControl: 'payments',
     name: 'Payment Risk: Refund Only Above Unspent %',
     defaultValue: 0,
     int: true,
@@ -6939,6 +7179,7 @@ export const settingsMap = {
   }),
   paymentRiskCheckoutMaxBlockedAttempts: makeNumberSetting({
     key: 'paymentRiskCheckoutMaxBlockedAttempts',
+    abuseControl: 'payments',
     name: 'Payment Risk: Refuse Checkout After Radar Blocks',
     defaultValue: 3,
     int: true,
@@ -6951,6 +7192,7 @@ export const settingsMap = {
   }),
   paymentRiskCheckoutBlockedWindowMinutes: makeNumberSetting({
     key: 'paymentRiskCheckoutBlockedWindowMinutes',
+    abuseControl: 'payments',
     name: 'Payment Risk: Radar Block Window (minutes)',
     defaultValue: 1440,
     int: true,
@@ -6962,6 +7204,7 @@ export const settingsMap = {
   }),
   paymentRiskLinkedAccountActions: makeBooleanSetting({
     key: 'paymentRiskLinkedAccountActions',
+    abuseControl: 'payments',
     name: 'Payment Risk: Act on Linked Accounts',
     defaultValue: true,
     category: 'Users',
@@ -6971,6 +7214,7 @@ export const settingsMap = {
   }),
   signupMinSubmitMs: makeNumberSetting({
     key: 'signupMinSubmitMs',
+    abuseControl: 'signup',
     name: 'Signup Minimum Submit Time (ms)',
     defaultValue: 1500,
     min: 0,
@@ -6982,6 +7226,7 @@ export const settingsMap = {
   }),
   signupBotChecksEnabled: makeBooleanSetting({
     key: 'signupBotChecksEnabled',
+    abuseControl: 'signup',
     name: 'Signup Bot Checks',
     defaultValue: true,
     description:
@@ -8124,8 +8369,8 @@ export const settingsMap = {
     defaultValue: false,
     description:
       'When on, creating a data lake and connecting Google Drive or GitHub to one need paid standing: an active ' +
-      'paid subscription (an org seat included) or a credit purchase, or an organization on a paid plan for an ' +
-      'org lake. Admins and developers are exempt. Off by default.',
+      'paid subscription (an org seat included), a credit purchase, or a subscriber entitlement granted without ' +
+      'a subscription, or an organization on a paid plan for an org lake. Admins and developers are exempt. Off by default.',
     category: 'AI',
     group: API_SERVICE_GROUPS.DATA_LAKE_LIMITS.id,
     order: 2,
@@ -8276,6 +8521,27 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 10,
+  }),
+  voiceRealtimeEnabled: makeBooleanSetting({
+    key: 'voiceRealtimeEnabled',
+    userReadable: true,
+    name: 'Enable Realtime Voice Calls',
+    defaultValue: false,
+    description:
+      'When enabled, the voice button starts a speech-to-speech call with the ElevenLabs agent set in Realtime Voice Agent ID, in place of Voice v2. The agent answers on its own: the call does not use the notebook, its model or its tools. Needs the ElevenLabs server API key.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 17,
+  }),
+  voiceRealtimeAgentId: makeStringSetting({
+    key: 'voiceRealtimeAgentId',
+    name: 'Realtime Voice Agent ID',
+    defaultValue: '',
+    description:
+      'ID of the ElevenLabs agent realtime voice calls connect to. The agent must be in Realtime voice mode, require authentication, and cap a conversation at 300 seconds or less; a call is refused until all three hold. The ElevenLabs server API key must be able to read the agent. A passed check is reused for 10 minutes, so a later change to the agent can take that long to reach new calls.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 18,
   }),
   elevenLabsServerApiKey: makeStringSetting({
     key: 'elevenLabsServerApiKey',
@@ -8430,7 +8696,7 @@ export const settingsMap = {
   OrgFeedbackSummaryModel: makeStringSetting({
     key: 'OrgFeedbackSummaryModel',
     name: 'Organization Feedback Summary Model',
-    defaultValue: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
+    defaultValue: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
     description: 'The AI model used for organization feedback summaries. The selected provider must be configured.',
     options: CHAT_MODELS,
     category: 'AI',
@@ -8459,8 +8725,8 @@ export const settingsMap = {
   EmailAnalysisModel: makeStringSetting({
     key: 'EmailAnalysisModel',
     name: 'Email Analysis Model',
-    defaultValue: ChatModels.CLAUDE_4_5_HAIKU_BEDROCK,
-    description: 'The AI model to use for email analysis. Defaults to Claude 4.5 Haiku via Bedrock.',
+    defaultValue: ChatModels.CLAUDE_5_5_HAIKU_BEDROCK,
+    description: 'The AI model to use for email analysis. Defaults to Claude Haiku 5.5 via Bedrock.',
     options: CHAT_MODELS,
     category: 'AI',
     order: 201,
@@ -8637,22 +8903,12 @@ export const settingsMap = {
     order: 32,
     dependsOn: 'EnableBmPi',
   }),
-  // OptiHashi Settings
-  EnableOptiHashi: makeBooleanSetting({
-    key: 'EnableOptiHashi',
-    name: 'Enable OptiHashi',
-    defaultValue: false,
-    description: 'Enable OptiHashi, the optimization module for AI-driven optimization across a range of solvers.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 80,
-  }),
   // [DELETION-FOOTPRINT] LibreOncology launch gate (removed when the product is
   // extracted). When off, the LibreOncology upgrade page shows "coming soon" and
   // the public subscribe endpoint refuses checkout (via the generic
   // plan.availabilityFlag path), so no one can buy into the product before its
   // lake + course maps are provisioned. Flipped ON per-environment at launch.
-  // Admin comp-grants are unaffected (different route). Mirrors EnableOptiHashi.
+  // Admin comp-grants are unaffected (different route).
   EnableLibreOncology: makeBooleanSetting({
     key: 'EnableLibreOncology',
     name: 'Enable LibreOncology',
@@ -8662,163 +8918,6 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 85,
-  }),
-  EnableComputeSubmission: makeBooleanSetting({
-    key: 'EnableComputeSubmission',
-    name: 'Enable Compute Submission',
-    defaultValue: false,
-    description:
-      'Enable submitting scheduler runs to the compute service for cloud-based optimization. Requires "Enable OptiHashi" to be on.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 82,
-    dependsOn: 'EnableOptiHashi',
-  }),
-  EnableFamilyCompute: makeBooleanSetting({
-    key: 'EnableFamilyCompute',
-    name: 'Enable Family Compute Submission',
-    defaultValue: false,
-    description:
-      'Enable submitting non-scheduling family (routing, packing, assignment, etc.) problems to the compute service. Can be disabled independently to dark-kill a worker bug without affecting scheduling runs; requires EnableComputeSubmission ON to function.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 83,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  EnableHybridCompute: makeBooleanSetting({
-    key: 'EnableHybridCompute',
-    name: 'Enable Hybrid Backend Compute',
-    defaultValue: false,
-    description:
-      'Enable submitting eligible family problems to the hybrid compute backend (local optimization plus an external gateway step). Independent dark-ship flag; requires EnableComputeSubmission ON to function.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 84,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  EnableHardwareCompute: makeBooleanSetting({
-    key: 'EnableHardwareCompute',
-    name: 'Enable Hardware Backend Compute',
-    defaultValue: false,
-    description:
-      'Billing kill-switch for running eligible hybrid compute jobs on real external compute hardware (as opposed to the simulator-only path). Independent dark-ship flag; requires EnableComputeSubmission ON to function.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 85,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeCreditsPerUsd: makeNumberSetting({
-    key: 'HardwareComputeCreditsPerUsd',
-    changesCustomerPrice: true,
-    name: 'Hardware Compute: Credits per USD',
-    defaultValue: CREDITS_PER_USD_COST,
-    min: 1,
-    // Must stay >= any realistic CREDITS_PER_USD_COST: the default above is that value,
-    // and a number setting's prefault default is itself validated against max, so a max
-    // below the seeded default would make this setting fail to parse when unset.
-    max: 100_000,
-    description:
-      'Credits charged per $1 of real external compute hardware cost, for reservation and settlement of ' +
-      'eligible hybrid compute jobs run on hardware (see EnableHardwareCompute). Seeded from the ' +
-      'platform-wide USD-to-credits rate so hardware inherits the same markup by default; raise it here ' +
-      'without a deploy if provider hardware pricing changes.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 86,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeMaxUsdPerRun: makeNumberSetting({
-    key: 'HardwareComputeMaxUsdPerRun',
-    name: 'Hardware Compute: Max USD per run',
-    defaultValue: 300,
-    min: 1,
-    // Kept in USD so it survives a HardwareComputeCreditsPerUsd change. The ceiling matches
-    // HardwareComputeMaxUsdPerUserPerDay so one large run can be admitted by raising both.
-    max: 100_000,
-    description:
-      'Runaway brake on a single eligible hybrid compute job run on real external compute hardware ' +
-      '(see EnableHardwareCompute): a run whose reserved worst-case cost exceeds this is rejected before ' +
-      'submission, independent of the live device roster. It exists to stop a looping run or a client ' +
-      'retry bug, not to set a spending budget. The default suits a deployment that pays for hardware ' +
-      'out of its own funds; where hardware spend is funded and metered separately, size it so the ' +
-      'largest planned run fits under it (up to $100k, no deploy needed). A run above the per-user daily ' +
-      'cap is still rejected, so raise HardwareComputeMaxUsdPerUserPerDay alongside this.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 87,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeMaxConcurrentRunsPerUser: makeNumberSetting({
-    key: 'HardwareComputeMaxConcurrentRunsPerUser',
-    name: 'Hardware Compute: Max concurrent runs per user',
-    defaultValue: 2,
-    min: 1,
-    max: 50,
-    description:
-      'Per-user cap on simultaneously in-flight (submitting/running) eligible hybrid compute jobs on real ' +
-      'external compute hardware (see EnableHardwareCompute). A brake against one user (or a client retry ' +
-      'bug) draining shared credits by firing many concurrent hardware runs faster than any single-run ' +
-      'ceiling or reconciliation pass can react. Raise it here without a deploy as real usage patterns emerge.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 88,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeMaxUsdPerUserPerDay: makeNumberSetting({
-    key: 'HardwareComputeMaxUsdPerUserPerDay',
-    name: 'Hardware Compute: Max USD per user per day',
-    defaultValue: 600,
-    min: 1,
-    max: 100_000,
-    description:
-      "Rolling 24h per-user ceiling (in USD, measured against each run's reserved worst-case cost, " +
-      'not the flat per-run credit reservation) for eligible hybrid compute jobs on real external compute ' +
-      'hardware (see EnableHardwareCompute). A cumulative runaway brake alongside the per-run cost ceiling ' +
-      'and the concurrent-run cap, not a spending budget. The default suits a deployment that pays for ' +
-      'hardware out of its own funds; where hardware spend is funded and metered separately, size it to a ' +
-      'heavy day of planned runs. Raise it here without a deploy.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 89,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  SimulatorComputeCreditsPerRound: makeNumberSetting({
-    key: 'SimulatorComputeCreditsPerRound',
-    changesCustomerPrice: true,
-    name: 'Simulator Compute: Credits per round',
-    defaultValue: 50,
-    min: 0,
-    max: 10_000,
-    // Credits are whole numbers; reject a fractional price at the write boundary rather than
-    // leaving the reservation (price x round count) to be rounded by whichever reader bills it.
-    int: true,
-    description:
-      'Credits charged per round of a multi-round hybrid compute job on the simulator. Each round is a ' +
-      'separate container run: the whole run is reserved up front at this price times its round count, and ' +
-      'rounds that never run are refunded. The price is fixed per run when it is submitted, so a change here ' +
-      'only affects later submissions. Set to 0 to make simulator rounds free.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    // 89.5, not 90: the admin tab sorts by this field, and 90 ties EnableDataLakeSlackAdd, which
-    // would render this row after it instead of beside the Hardware Compute settings.
-    order: 89.5,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  optiMaxToolCalls: makeNumberSetting({
-    key: 'optiMaxToolCalls',
-    name: 'OptiHashi: Max tool-call rounds',
-    defaultValue: 10,
-    min: 1,
-    max: 25,
-    description:
-      'Per-turn ceiling on tool-call rounds for OptiHashi (/opti) completions — a loop-breaker backstop, ' +
-      'not the primary throttle (the per-tool caps MAX_SEARCHES=3 / MAX_RETRIEVES=2 govern expensive KB calls). ' +
-      "Sized for the sales-briefing protocol's legitimate ~9-call flow; raising it gives headroom so the " +
-      'backstop does not trip during legitimate work (the #9462 hang). Runtime-tunable so it never needs a redeploy.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 83,
-    dependsOn: 'EnableOptiHashi',
   }),
   // Context Telemetry Settings
   // Note: These settings are managed in the Context Inspector tab (Admin UI)
@@ -8903,17 +9002,6 @@ export const settingsMap = {
     category: 'Admin',
     order: 121,
     schema: ContextTelemetryAlertsSchema,
-  }),
-  secopsTriageConfig: makeObjectSetting({
-    key: 'secopsTriageConfig',
-    name: 'SecOps Triage Config',
-    hideFromSettingsList: true, // edited from the Security page's Scans view
-    defaultValue: SecopsTriageConfigSchema.parse({}),
-    description:
-      'Configuration for SecOps triage: files a GitHub issue for each critical or high finding reported by a security scan through the system GitHub connection, and closes it when the finding is gone. Disabled by default.',
-    category: 'SecOps',
-    order: 131,
-    schema: SecopsTriageConfigSchema,
   }),
   overwatchRollupSync: makeObjectSetting({
     key: 'overwatchRollupSync',
@@ -9552,5 +9640,12 @@ export function stageHiddenSettingKeys(isProductionStage: boolean): string[] {
   if (!isProductionStage) return [];
   return allSettingDefinitions()
     .filter(definition => definition.hideOnProductionStages)
+    .map(definition => definition.key);
+}
+
+/** Keys tagged `abuseControl`, optionally only those of one group. */
+export function abuseControlSettingKeys(group?: AbuseControlGroup): string[] {
+  return allSettingDefinitions()
+    .filter(definition => definition.abuseControl !== undefined && (!group || definition.abuseControl === group))
     .map(definition => definition.key);
 }

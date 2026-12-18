@@ -74,7 +74,7 @@ import PromptCacheTtlChip from './PromptCacheTtlChip';
 import PromptCacheExpiryHint from './PromptCacheExpiryHint';
 import { useFileBrowser } from '@client/app/components/Files/Browser';
 import { useMcpServerSync } from './useMcpServerSync';
-import { useMessageDraft } from './useMessageDraft';
+import { composerDraftSessionId, useMessageDraft } from './useMessageDraft';
 import { useSessionFiles } from './useSessionFiles';
 import { useSendMessage } from './useSendMessage';
 import {
@@ -83,7 +83,15 @@ import {
   getSendBlockedReason,
   type SendBlockedReason,
 } from './sendBlockedReason';
+import { useOthersRunningTurn } from './othersRunningTurn';
 import { sendPromptViaComposer } from './sendPromptViaComposer';
+import {
+  getInCallPlaceholder,
+  sendComposerTextIntoCall,
+} from '@client/app/components/Session/RealtimeVoice/composerCall';
+import { CALL_DOCK_ATTR, getComposerCallKind } from '@client/app/components/Session/RealtimeVoice/callBarState';
+import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
+import { RealtimeVoiceHorizon } from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceHorizon';
 import { useModerationScanFallback } from './useModerationScanFallback';
 import { useRollDice } from './useRollDice';
 import { useModalState } from './useModalState';
@@ -97,6 +105,7 @@ import { SlashCommandSuggestions } from '@client/app/components/common/CommandSu
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
+import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
@@ -108,12 +117,16 @@ type Props = {
    * @default true
    */
   enableFileAttachments?: boolean;
+  /** The session the host shows (SessionContainer's currentSessionId); see composerDraftSessionId. */
+  openingSessionId?: string;
 };
 
-const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments = true }, ref) => {
+const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments = true, openingSessionId }, ref) => {
   const { t } = useTranslation();
   const { mutate: logEvent } = useLogEvent();
   const { currentSession, currentSessionId, setCurrentSession, workBenchAgents } = useSessions();
+  const draftSessionId = composerDraftSessionId(currentSessionId, openingSessionId);
+  const isSessionOpening = draftSessionId !== currentSessionId;
   // While a new session is being confirmed by the server (optimistic pre-navigation),
   // pass null to all hooks that make real API calls so they don't fire against the
   // fake client-generated tmpId that doesn't exist in the database yet.
@@ -158,23 +171,16 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   const lowCreditsWarningDismissed =
     !!currentUserId && (lowCreditsDismissedFor === currentUserId || isCreditNudgeDismissed(currentUserId));
 
-  // Modal state: triggered modal, admin preview, format dialog, modal list
+  // Modal state: triggered modal, format dialog
   const {
     triggeredModal,
     triggeredModalOpen,
     setTriggeredModalOpen,
-    showAdminPreview,
-    setShowAdminPreview,
-    adminPreviewData,
-    setAdminPreviewData,
     formatDialogOpen,
     setFormatDialogOpen,
     pasteContentForFormat,
     pasteSmartFileName,
-    modalListPopupOpen,
-    setModalListPopupOpen,
-    modalListData,
-  } = useModalState(currentSessionId);
+  } = useModalState();
 
   // Voice state: spoken words, voice session, debug drawer, credits, voice engine
   const {
@@ -231,7 +237,10 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   // `|| 30` alone only catches the empty-string case. Fallback matches the server default of
   // 30MB (`MaxFileSize`'s schema default), not the old unrelated 100MB.
   const maxFileSize = Number(useGetSettingsValue('MaxFileSize')) || 30;
-  const enforceCredits = !!useGetSettingsValue('enforceCredits');
+  const adminAssistantPlatformPays = useAdminAssistantPlatformPays();
+  // A platform-paid admin assistant turn never spends this user's credits.
+  const enforceCredits =
+    !!useGetSettingsValue('enforceCredits') && !isOwnCreditGateWaived(currentSession, adminAssistantPlatformPays);
   const affordableOffer = useAffordableModelOffer({
     enforceCredits: enforceCredits,
     modelsLoaded: !!modelInfo,
@@ -258,6 +267,8 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   const { files, setFiles, clearFiles } = useSessionFiles(currentSessionId);
   const isMobile = useIsMobile();
   const isPWA = useIsPWA();
+  const composerCallKind = useRealtimeVoiceStore(s => getComposerCallKind(s, isMobile));
+  const inCallPlaceholder = getInCallPlaceholder(composerCallKind);
 
   // Toggle state for file upload mode (false = message files, true = session files)
   const [attachScopeMode, setAttachScopeMode] = useState<AttachScopeMode>('auto');
@@ -321,6 +332,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   // Get chat history for the current session
   const { data: questsData } = useGetSessionQuests(effectiveSessionId);
   const chatHistory = useMemo(() => (questsData?.pages || []).map(page => page.data).flat(), [questsData?.pages]);
+  const othersTurnBy = useOthersRunningTurn(chatHistory, currentUserId);
 
   // Combine session agents and workBench agents for display
   const displayAgents = pickerAttachedAgents(currentSessionId, sessionAgents, workBenchAgents);
@@ -348,17 +360,14 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
       // Save draft as user types. A new notebook has no id yet, so
       // draft under the stable new-notebook key - it survives a
       // full-page reload and is restored by useMessageDraft.
-      setDraft(currentSessionId ?? NEW_NOTEBOOK_DRAFT_KEY, newValue);
+      setDraft(draftSessionId ?? NEW_NOTEBOOK_DRAFT_KEY, newValue);
 
       const shouldShowSlashSuggestions =
-        typeof newValue === 'string' &&
-        newValue.startsWith('/') &&
-        !newValue.startsWith('/admin') &&
-        !newValue.includes(' '); // Hide when user has completed the command and added a space
+        typeof newValue === 'string' && newValue.startsWith('/') && !newValue.includes(' '); // Hide when user has completed the command and added a space
 
       setShowSlashSuggestions(shouldShowSlashSuggestions);
     },
-    [setChatInputValue, setDraft, currentSessionId]
+    [setChatInputValue, setDraft, draftSessionId]
   );
 
   const { rollRandomDice } = useRollDice();
@@ -375,7 +384,9 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
 
   const sendBlockedReason = getSendBlockedReason({
     isGenerating: shouldShowStopButton,
+    isOthersTurnRunning: othersTurnBy !== null,
     submitting,
+    isSessionOpening,
     // Until LLMProvider resolves the default there is no model to send with; hold the send rather
     // than let it run on whatever the store held before the account's own default arrived.
     isModelsLoading: isModelsLoading || (hasModels && !model),
@@ -413,8 +424,18 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
       t,
       handleSendClick,
       onBlocked: logBlockedSend,
+      sendIntoCall: () =>
+        sendComposerTextIntoCall(useChatInput.getState().chatInputValue, () => setChatInputValue(''), currentSessionId),
     });
-  }, [sendBlockedReason, shouldToastBlockedSend, t, handleSendClick, logBlockedSend]);
+  }, [
+    sendBlockedReason,
+    shouldToastBlockedSend,
+    t,
+    handleSendClick,
+    logBlockedSend,
+    setChatInputValue,
+    currentSessionId,
+  ]);
 
   // Expose handleSendClick for programmatic use (e.g., InteractiveChessBoard, reply-choice
   // buttons); resolves false when the send was refused before dispatch so a caller can undo
@@ -453,7 +474,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   useAutoFocus(lexicalInputRef as any, { enabled: true, focusTrigger: focusRequestId });
 
   // Persists draft per session and restores it on session switch
-  useMessageDraft(currentSessionId, setChatInputValue, setDraft, getDraft, clearDraft);
+  useMessageDraft(currentSessionId, setChatInputValue, setDraft, getDraft, clearDraft, openingSessionId);
 
   const canAttachFiles = enableFileAttachments;
 
@@ -599,368 +620,403 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
   };
 
   return (
-    <Box
-      ref={ref}
-      className="session-bottom"
-      sx={{
-        pb: isCompactLayout || isMobile || isDockedLayout || isFloatingLayout || isDataLakeSurface ? '0' : '8px',
-        // The status line above the box (its own padding) replaces the top padding.
-        paddingTop: 0,
-        position: 'relative',
-      }}
-      display={'flex'}
-      flexDirection={'column'}
-      justifyContent={'center'}
-    >
-      <HighlanderFocus targetId="chatInput" />
-      {/* Account notes stack above the status line, so the line and the box never move when one
-          appears. Their height is reported for SessionMiddle's scroll-to-bottom button. */}
+    <>
       <Box
-        ref={notesRef}
-        sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
+        ref={ref}
+        className="session-bottom"
+        data-testid="session-bottom"
+        sx={{
+          pb: isCompactLayout || isMobile || isDockedLayout || isFloatingLayout || isDataLakeSurface ? '0' : '8px',
+          // The status line above the box (its own padding) replaces the top padding.
+          paddingTop: 0,
+          position: 'relative',
+          // On phones a realtime call's dock (RealtimeVoiceDock) stands in the composer's place. The
+          // composer keeps its box, so the chat above does not move as it leaves and returns.
+          ...(isMobile && {
+            transition:
+              'opacity 360ms ease 120ms, transform 560ms cubic-bezier(.32, .72, 0, 1) 120ms, filter 360ms ease 120ms, visibility 0s',
+            [`html[${CALL_DOCK_ATTR}] &`]: {
+              opacity: 0,
+              visibility: 'hidden',
+              transform: 'translate3d(0, 16px, 0) scale(.97)',
+              filter: 'blur(6px)',
+              pointerEvents: 'none',
+              transition:
+                'opacity 240ms ease, transform 320ms cubic-bezier(.4, 0, .2, 1), filter 240ms ease, visibility 0s linear 320ms',
+            },
+            '@media (prefers-reduced-motion: reduce)': { transform: 'none !important', filter: 'none !important' },
+          }),
+        }}
+        display={'flex'}
+        flexDirection={'column'}
+        justifyContent={'center'}
       >
-        {affordableOffer.show && (
-          <AffordableModelOffer
-            enabled={!researchModeEnabled && !agentModeEnabled && displayAgents.length === 0}
-            models={modelInfo ?? []}
-            accessibleModelIds={accessibleModels.map(candidate => candidate.id)}
-            selectedModelId={model}
-            credits={effectiveCredits}
-            inputTokens={estimateNextInputTokens(
-              contextUsage?.actualInputTokens,
-              chatInputValue,
-              model,
-              contextUsage?.inputModelId
-            )}
-            selectedMaxTokens={max_tokens}
-            thinking={thinking}
-            onSelect={affordableOffer.onSelect}
-            onDismiss={affordableOffer.onDismiss}
+        <HighlanderFocus targetId="chatInput" />
+        {/* Account notes stack above the status line, so the line and the box never move when one
+          appears. Their height is reported for SessionMiddle's scroll-to-bottom button. */}
+        <Box
+          ref={notesRef}
+          data-testid="session-composer-notes"
+          sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
+        >
+          {affordableOffer.show && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
+            <AffordableModelOffer
+              enabled={!researchModeEnabled && !agentModeEnabled && displayAgents.length === 0}
+              models={modelInfo ?? []}
+              accessibleModelIds={accessibleModels.map(candidate => candidate.id)}
+              selectedModelId={model}
+              credits={effectiveCredits}
+              inputTokens={estimateNextInputTokens(
+                contextUsage?.actualInputTokens,
+                chatInputValue,
+                model,
+                contextUsage?.inputModelId
+              )}
+              selectedMaxTokens={max_tokens}
+              thinking={thinking}
+              onSelect={affordableOffer.onSelect}
+              onDismiss={affordableOffer.onDismiss}
+            />
+          )}
+          <LowCreditsWarning
+            show={creditUi.lowCreditsNotice}
+            currentCredits={effectiveCredits}
+            onDismiss={() => {
+              dismissCreditNudge(currentUserId);
+              setLowCreditsDismissedFor(currentUserId ?? null);
+            }}
           />
+          {!creditUi.replaceComposer && <MemberCreditBudgetNote />}
+          {!creditUi.replaceComposer && <ModelSwitchCostNotice credits={promptCache.modelSwitchCredits} />}
+        </Box>
+        {/* Above the box rather than under it: the file viewer and other embedded chats leave no room
+          below, and on phones the box sits on the keyboard. */}
+        <ComposerStatusLine
+          left={
+            <>
+              <NotebookFilesChip
+                totalFilesCount={totalFilesCount}
+                hasEmbeddingMismatches={hasEmbeddingMismatches}
+                model={model}
+                isMobile={isMobile}
+                open={filesDropdownOpen}
+                setOpen={setFilesDropdownOpen}
+              />
+              <ResearchModeIndicator />
+            </>
+          }
+          right={
+            <>
+              {/* Left of the balance, so its changing width never shifts the balance in the corner. */}
+              <ContextUsageChip
+                usage={contextUsage}
+                modelName={modelName}
+                inputOverLimit={isOverContextWindow}
+                attachment={attachmentFit}
+              />
+              {/* The expired-cache hint hangs off the TTL chip, which every Claude chat has. */}
+              {promptCache.ttlChip && (
+                <PromptCacheExpiryHint credits={creditUi.replaceComposer ? null : promptCache.cacheExpiryCredits}>
+                  <PromptCacheTtlChip {...promptCache.ttlChip} />
+                </PromptCacheExpiryHint>
+              )}
+              <CreditBalanceChip session={currentSession} />
+            </>
+          }
+          sx={aboveBoxSx}
+        />
+        <Stack
+          className="session-bottom-container"
+          data-testid="session-bottom-container"
+          sx={theme => ({
+            width: isMobile ? '100vw' : '100%',
+            // Docked/floating panels are already width-constrained; capping the input
+            // at 950px would leave visible panel-background gutters beside it.
+            maxWidth: promptBarMaxWidth,
+            marginLeft: isCompactLayout ? '0px' : 'auto',
+            marginRight: isCompactLayout ? '0px' : 'auto',
+            // Docked and floating draw only the top line, under the status line: the panel supplies
+            // the sides. Keep in sync with the composer wrappers in SessionContainer.
+            ...(isDockedLayout || isCompactLayout || isMobile || isFloatingLayout
+              ? {
+                  borderTop: '1px solid',
+                  borderTopColor: isDockedLayout || isFloatingLayout ? 'divider' : 'border.solid',
+                  borderLeft: 'none',
+                  borderRight: 'none',
+                  borderBottom: 'none',
+                }
+              : {
+                  border: '1px solid',
+                  borderColor: 'border.solid',
+                }),
+            backgroundColor: theme.palette.background.panel,
+            boxShadow: theme.palette.session.boxShadow,
+            position: 'relative',
+            // 12px to every edge of the box. The pieces inside add nothing at the edges (editor wrapper
+            // and Lexical have no top/left padding, the toolbar no bottom one) - keep it that way.
+            // The installed app keeps wider sides and bottom for the device's safe areas.
+            pt: '12px',
+            paddingX: isPWA ? '24px' : '12px',
+            pb: isPWA ? '20px' : '12px',
+            // Bottom corners at 8px to sit inside the chat pane's own 8px frame; the top pair
+            // is free-standing and keeps its looser .625rem.
+            borderRadius:
+              isCompactLayout || isMobile || isDockedLayout || isFloatingLayout ? 0 : '.625rem .625rem 8px 8px',
+          })}
+        >
+          {composerCallKind && <RealtimeVoiceHorizon />}
+          <Box>
+            <Grid container spacing={0} mt={'0vh'} sx={{ width: '100%', height: '100%' }} alignContent="center">
+              <Grid xs={12}>
+                {/* Remove settings icon and attachment button code from here since they're now inline */}
+
+                <Box
+                  className="session-bottom-input-container"
+                  sx={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    width: '100%',
+                    paddingX: '0',
+                    borderRadius: '6px',
+                    position: 'relative',
+                  }}
+                >
+                  {creditUi.replaceComposer ? (
+                    <ZeroCreditWarning hasDraft={chatInputValue.trim() !== ''} />
+                  ) : (
+                    <Stack
+                      className="session-bottom-input-row"
+                      direction="row"
+                      spacing={2}
+                      alignItems="center"
+                      sx={{ position: 'relative' }}
+                    >
+                      <Box
+                        className="session-bottom-editor-wrapper"
+                        sx={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          width: '100%',
+                          // The one gap between the text and the toolbar.
+                          padding: '0 0 20px',
+                          flex: 1,
+                          overflow: 'visible',
+                          position: 'relative',
+                          transition: 'box-shadow 300ms, outline 300ms',
+                          boxShadow: rephraseGlow
+                            ? '0 0 0 2px rgba(59,130,246,0.3), 0 0 12px rgba(59,130,246,0.45)'
+                            : undefined,
+                          outline: rephraseGlow ? '2px solid rgba(59,130,246,0.35)' : undefined,
+                          borderRadius: '8px',
+                        }}
+                      >
+                        {/* Slash command suggestions */}
+                        {showSlashSuggestions && (
+                          <SlashCommandSuggestions
+                            input={chatInputValue}
+                            onSelectSuggestion={(
+                              suggestion: string,
+                              selectionRange?: { start: number; end: number }
+                            ) => {
+                              setChatInputValue(suggestion);
+                              setShowSlashSuggestions(false);
+
+                              // If there's a selection range (placeholder), select it after React and Lexical update
+                              if (selectionRange && lexicalInputRef.current) {
+                                // Use longer timeout to ensure Lexical has fully synced the new value
+                                setTimeout(() => {
+                                  lexicalInputRef.current?.focus();
+                                  lexicalInputRef.current?.setSelection(selectionRange.start, selectionRange.end);
+                                }, 50);
+                              } else {
+                                // No selection range, just focus at the end
+                                setTimeout(() => {
+                                  lexicalInputRef.current?.focus();
+                                }, 50);
+                              }
+                            }}
+                            onVisibilityChange={() => {}}
+                          />
+                        )}
+
+                        {/* Files attached to this message: compact tiles above its text (MessageFileThumbnails). */}
+                        {pendingMessageFiles.length > 0 && (
+                          <MessageFileThumbnails
+                            files={pendingMessageFiles}
+                            onRemove={fileId => {
+                              const removed = pendingMessageFiles.find(item => item.fabFile.id === fileId);
+                              setPendingMessageFiles(prev => prev.filter(item => item.fabFile.id !== fileId));
+                              setFiles(prevFiles =>
+                                prevFiles.filter(f => f.serverId !== fileId && f.file !== removed?.localFile)
+                              );
+
+                              // Not on the server yet (or never will be): cancel, nothing to strip or delete.
+                              if (fileId.startsWith('temp-')) {
+                                cancelComposerUpload(fileId);
+                                return;
+                              }
+
+                              // Strip knowledgeIds BEFORE the hard delete. If the delete succeeded and
+                              // this failed, knowledgeIds would keep a dead id that every later hydration
+                              // tries and fails to resolve. Keyed off the item's own frozen scope rather
+                              // than the current control value, which the user may have changed since.
+                              const stripped =
+                                removed?.scope === 'notebook'
+                                  ? removeFromNotebookContext(currentSessionId, fileId).catch(() => {})
+                                  : Promise.resolve();
+
+                              void stripped.then(() =>
+                                deleteFileUtility(fileId).catch(err => {
+                                  console.error('Failed to delete file:', err);
+                                })
+                              );
+                            }}
+                            onClick={file => {
+                              // First ensure the KnowledgeViewer is open by setting layout to vertical
+                              setSessionLayout({
+                                layout: 'vertical',
+                                selectedArtifactId: undefined,
+                                artifactData: undefined,
+                              });
+
+                              // Find the message file in the sorted knowledge items list
+                              const messageFileIndex = sortedKnowledgeItems.findIndex(item => item.id === file.id);
+
+                              // Set the knowledge viewer to show the message file
+                              // setTimeout ensures the layout change completes before setting the tab index
+                              if (messageFileIndex !== -1) {
+                                setTimeout(() => {
+                                  setKnowledgeViewer({ selectedTabIndex: messageFileIndex });
+                                }, 0);
+                              }
+                            }}
+                          />
+                        )}
+                        {/* The editor shows its placeholder only while empty (whitespace counts as text), so with a
+                          draft in the box (a restored one, say) the notice and its Retry move above it. */}
+                        {noModels && chatInputValue !== '' && (
+                          <Box
+                            data-testid="session-no-models-notice"
+                            sx={{ position: 'static', pointerEvents: 'auto', px: 1, pb: 0.5 }}
+                          >
+                            <NoModelsPlaceholder loadError={isModelsError} onRetry={() => void refetchModels()} />
+                          </Box>
+                        )}
+                        <LexicalChatInput
+                          ref={lexicalInputRef}
+                          value={chatInputValue}
+                          onChange={handleInputChange}
+                          onSubmit={handleEditorSubmit}
+                          onPaste={handlePaste}
+                          placeholder={
+                            noModels
+                              ? noModelsPlaceholder(isModelsError)
+                              : (inCallPlaceholder ?? `${t('session.typeYourMessage')}...`)
+                          }
+                          placeholderContent={
+                            noModels ? (
+                              <NoModelsPlaceholder loadError={isModelsError} onRetry={() => void refetchModels()} />
+                            ) : undefined
+                          }
+                          agents={lexicalAgents}
+                        />
+                      </Box>
+                    </Stack>
+                  )}
+                </Box>
+              </Grid>
+            </Grid>
+          </Box>
+
+          {canAttachFiles && (
+            <SessionFilePond
+              pond={pond}
+              files={files}
+              setFiles={setFiles}
+              maxFileSizeForFilePond={maxFileSizeForFilePond}
+              attachScopeMode={attachScopeMode}
+              currentSessionId={currentSessionId}
+              addToNotebookContext={addToNotebookContext}
+            />
+          )}
+
+          <SessionToolbar
+            isMobile={isMobile}
+            canAttachFiles={canAttachFiles}
+            workBenchFiles={workBenchFiles}
+            currentSessionId={currentSessionId}
+            currentSession={currentSession}
+            setWorkBenchFiles={setWorkBenchFiles}
+            setCurrentSession={setCurrentSession}
+            toggleFileUpload={toggleFileUpload}
+            setFileBrowserOpen={setFileBrowserOpen}
+            rollRandomDice={rollRandomDice}
+            attachScopeMode={attachScopeMode}
+            setAttachScopeMode={setAttachScopeMode}
+            totalFilesCount={totalFilesCount}
+            model={model}
+            chatInputValue={chatInputValue}
+            setChatInputValue={setChatInputValue}
+            setRephraseGlow={setRephraseGlow}
+            stream={stream}
+            setStream={setStream}
+            spokenWords={spokenWords}
+            setSpokenWords={setSpokenWords}
+            submitting={submitting}
+            stoppingMessage={stoppingMessage}
+            shouldShowStopButton={shouldShowStopButton}
+            handleSendClick={handleSendClick}
+            handleStopMessage={handleStopMessage}
+            pendingAutoSubmitGoal={pendingAutoSubmitGoal}
+            sendBlockedReason={sendBlockedReason}
+            onVoiceSendBlocked={handleVoiceSendBlocked}
+            isModelsLoading={isModelsLoading}
+            isVoiceSessionEnabled={isVoiceSessionEnabled}
+            voiceEngine={voiceEngine}
+            creditsBlocked={creditUi.toolbarBlocked}
+            setDebugDrawerOpen={setDebugDrawerOpen}
+          />
+        </Stack>
+
+        {isVoiceSessionEnabled && (
+          <VoiceDebugDrawer open={debugDrawerOpen} onClose={() => setDebugDrawerOpen(false)} engine={voiceEngine} />
         )}
-        <LowCreditsWarning
-          show={creditUi.lowCreditsNotice}
-          currentCredits={effectiveCredits}
-          onDismiss={() => {
-            dismissCreditNudge(currentUserId);
-            setLowCreditsDismissedFor(currentUserId ?? null);
+
+        <SessionBottomModals
+          triggeredModal={triggeredModal}
+          triggeredModalOpen={triggeredModalOpen}
+          setTriggeredModalOpen={setTriggeredModalOpen}
+          formatDialogOpen={formatDialogOpen}
+          setFormatDialogOpen={setFormatDialogOpen}
+          pasteContentForFormat={pasteContentForFormat}
+          pasteSmartFileName={pasteSmartFileName}
+          transformedContent={transformedContent}
+          shouldShowPreview={shouldShowPreview}
+          clearPreview={clearPreview}
+          sessionFilesOpen={sessionFilesOpen}
+          setSessionFilesOpen={setSessionFilesOpen}
+          model={model}
+        />
+      </Box>
+      {isMobile && (
+        // Mobile Safari tints its bottom bar from a fixed element with a solid color at the screen's
+        // bottom edge, else from the page background, which is darker than the composer.
+        <Box
+          aria-hidden
+          data-testid="session-bottom-edge-tint"
+          sx={{
+            position: 'fixed',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 6,
+            backgroundColor: 'background.panel',
+            pointerEvents: 'none',
+            zIndex: 11,
           }}
         />
-        {!creditUi.replaceComposer && <MemberCreditBudgetNote />}
-        {!creditUi.replaceComposer && <ModelSwitchCostNotice credits={promptCache.modelSwitchCredits} />}
-      </Box>
-      {/* Above the box rather than under it: the file viewer and other embedded chats leave no room
-          below, and on phones the box sits on the keyboard. */}
-      <ComposerStatusLine
-        left={
-          <>
-            <NotebookFilesChip
-              totalFilesCount={totalFilesCount}
-              hasEmbeddingMismatches={hasEmbeddingMismatches}
-              model={model}
-              isMobile={isMobile}
-              open={filesDropdownOpen}
-              setOpen={setFilesDropdownOpen}
-            />
-            <ResearchModeIndicator />
-          </>
-        }
-        right={
-          <>
-            {/* Left of the balance, so its changing width never shifts the balance in the corner. */}
-            <ContextUsageChip
-              usage={contextUsage}
-              modelName={modelName}
-              inputOverLimit={isOverContextWindow}
-              attachment={attachmentFit}
-            />
-            {/* The expired-cache hint hangs off the TTL chip, which every Claude chat has. */}
-            {promptCache.ttlChip && (
-              <PromptCacheExpiryHint
-                expiresAt={promptCache.cacheExpiresAt}
-                credits={creditUi.replaceComposer ? null : promptCache.cacheExpiryCredits}
-              >
-                <PromptCacheTtlChip {...promptCache.ttlChip} />
-              </PromptCacheExpiryHint>
-            )}
-            <CreditBalanceChip session={currentSession} />
-          </>
-        }
-        sx={aboveBoxSx}
-      />
-      <Stack
-        className="session-bottom-container"
-        data-testid="session-bottom-container"
-        sx={theme => ({
-          width: isMobile ? '100vw' : '100%',
-          // Docked/floating panels are already width-constrained; capping the input
-          // at 950px would leave visible panel-background gutters beside it.
-          maxWidth: promptBarMaxWidth,
-          marginLeft: isCompactLayout ? '0px' : 'auto',
-          marginRight: isCompactLayout ? '0px' : 'auto',
-          // Docked and floating draw only the top line, under the status line: the panel supplies
-          // the sides. Keep in sync with the composer wrappers in SessionContainer.
-          ...(isDockedLayout || isCompactLayout || isMobile || isFloatingLayout
-            ? {
-                borderTop: '1px solid',
-                borderTopColor: isDockedLayout || isFloatingLayout ? 'divider' : 'border.solid',
-                borderLeft: 'none',
-                borderRight: 'none',
-                borderBottom: 'none',
-              }
-            : {
-                border: '1px solid',
-                borderColor: 'border.solid',
-              }),
-          backgroundColor: theme.palette.background.panel,
-          boxShadow: theme.palette.session.boxShadow,
-          // 12px to every edge of the box. The pieces inside add nothing at the edges (editor wrapper
-          // and Lexical have no top/left padding, the toolbar no bottom one) - keep it that way.
-          // The installed app keeps wider sides and bottom for the device's safe areas.
-          pt: '12px',
-          paddingX: isPWA ? '24px' : '12px',
-          pb: isPWA ? '20px' : '12px',
-          // Bottom corners at 8px to sit inside the chat pane's own 8px frame; the top pair
-          // is free-standing and keeps its looser .625rem.
-          borderRadius:
-            isCompactLayout || isMobile || isDockedLayout || isFloatingLayout ? 0 : '.625rem .625rem 8px 8px',
-        })}
-      >
-        <Box>
-          <Grid container spacing={0} mt={'0vh'} sx={{ width: '100%', height: '100%' }} alignContent="center">
-            <Grid xs={12}>
-              {/* Remove settings icon and attachment button code from here since they're now inline */}
-
-              <Box
-                className="session-bottom-input-container"
-                sx={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  width: '100%',
-                  paddingX: '0',
-                  borderRadius: '6px',
-                  position: 'relative',
-                }}
-              >
-                {creditUi.replaceComposer ? (
-                  <ZeroCreditWarning hasDraft={chatInputValue.trim() !== ''} />
-                ) : (
-                  <Stack
-                    className="session-bottom-input-row"
-                    direction="row"
-                    spacing={2}
-                    alignItems="center"
-                    sx={{ position: 'relative' }}
-                  >
-                    <Box
-                      className="session-bottom-editor-wrapper"
-                      sx={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        width: '100%',
-                        // The one gap between the text and the toolbar.
-                        padding: '0 0 20px',
-                        flex: 1,
-                        overflow: 'visible',
-                        position: 'relative',
-                        transition: 'box-shadow 300ms, outline 300ms',
-                        boxShadow: rephraseGlow
-                          ? '0 0 0 2px rgba(59,130,246,0.3), 0 0 12px rgba(59,130,246,0.45)'
-                          : undefined,
-                        outline: rephraseGlow ? '2px solid rgba(59,130,246,0.35)' : undefined,
-                        borderRadius: '8px',
-                      }}
-                    >
-                      {/* Slash command suggestions */}
-                      {showSlashSuggestions && (
-                        <SlashCommandSuggestions
-                          input={chatInputValue}
-                          onSelectSuggestion={(suggestion: string, selectionRange?: { start: number; end: number }) => {
-                            setChatInputValue(suggestion);
-                            setShowSlashSuggestions(false);
-
-                            // If there's a selection range (placeholder), select it after React and Lexical update
-                            if (selectionRange && lexicalInputRef.current) {
-                              // Use longer timeout to ensure Lexical has fully synced the new value
-                              setTimeout(() => {
-                                lexicalInputRef.current?.focus();
-                                lexicalInputRef.current?.setSelection(selectionRange.start, selectionRange.end);
-                              }, 50);
-                            } else {
-                              // No selection range, just focus at the end
-                              setTimeout(() => {
-                                lexicalInputRef.current?.focus();
-                              }, 50);
-                            }
-                          }}
-                          onVisibilityChange={() => {}}
-                        />
-                      )}
-
-                      {/* Files attached to this message: compact tiles above its text (MessageFileThumbnails). */}
-                      {pendingMessageFiles.length > 0 && (
-                        <MessageFileThumbnails
-                          files={pendingMessageFiles}
-                          onRemove={fileId => {
-                            const removed = pendingMessageFiles.find(item => item.fabFile.id === fileId);
-                            setPendingMessageFiles(prev => prev.filter(item => item.fabFile.id !== fileId));
-                            setFiles(prevFiles =>
-                              prevFiles.filter(f => f.serverId !== fileId && f.file !== removed?.localFile)
-                            );
-
-                            // Not on the server yet (or never will be): cancel, nothing to strip or delete.
-                            if (fileId.startsWith('temp-')) {
-                              cancelComposerUpload(fileId);
-                              return;
-                            }
-
-                            // Strip knowledgeIds BEFORE the hard delete. If the delete succeeded and
-                            // this failed, knowledgeIds would keep a dead id that every later hydration
-                            // tries and fails to resolve. Keyed off the item's own frozen scope rather
-                            // than the current control value, which the user may have changed since.
-                            const stripped =
-                              removed?.scope === 'notebook'
-                                ? removeFromNotebookContext(currentSessionId, fileId).catch(() => {})
-                                : Promise.resolve();
-
-                            void stripped.then(() =>
-                              deleteFileUtility(fileId).catch(err => {
-                                console.error('Failed to delete file:', err);
-                              })
-                            );
-                          }}
-                          onClick={file => {
-                            // First ensure the KnowledgeViewer is open by setting layout to vertical
-                            setSessionLayout({
-                              layout: 'vertical',
-                              selectedArtifactId: undefined,
-                              artifactData: undefined,
-                            });
-
-                            // Find the message file in the sorted knowledge items list
-                            const messageFileIndex = sortedKnowledgeItems.findIndex(item => item.id === file.id);
-
-                            // Set the knowledge viewer to show the message file
-                            // setTimeout ensures the layout change completes before setting the tab index
-                            if (messageFileIndex !== -1) {
-                              setTimeout(() => {
-                                setKnowledgeViewer({ selectedTabIndex: messageFileIndex });
-                              }, 0);
-                            }
-                          }}
-                        />
-                      )}
-                      {/* The editor shows its placeholder only while empty (whitespace counts as text), so with a
-                          draft in the box (a restored one, say) the notice and its Retry move above it. */}
-                      {noModels && chatInputValue !== '' && (
-                        <Box
-                          data-testid="session-no-models-notice"
-                          sx={{ position: 'static', pointerEvents: 'auto', px: 1, pb: 0.5 }}
-                        >
-                          <NoModelsPlaceholder loadError={isModelsError} onRetry={() => void refetchModels()} />
-                        </Box>
-                      )}
-                      <LexicalChatInput
-                        ref={lexicalInputRef}
-                        value={chatInputValue}
-                        onChange={handleInputChange}
-                        onSubmit={handleEditorSubmit}
-                        onPaste={handlePaste}
-                        placeholder={
-                          noModels ? noModelsPlaceholder(isModelsError) : `${t('session.typeYourMessage')}...`
-                        }
-                        placeholderContent={
-                          noModels ? (
-                            <NoModelsPlaceholder loadError={isModelsError} onRetry={() => void refetchModels()} />
-                          ) : undefined
-                        }
-                        agents={lexicalAgents}
-                      />
-                    </Box>
-                  </Stack>
-                )}
-              </Box>
-            </Grid>
-          </Grid>
-        </Box>
-
-        {canAttachFiles && (
-          <SessionFilePond
-            pond={pond}
-            files={files}
-            setFiles={setFiles}
-            maxFileSizeForFilePond={maxFileSizeForFilePond}
-            attachScopeMode={attachScopeMode}
-            currentSessionId={currentSessionId}
-            addToNotebookContext={addToNotebookContext}
-          />
-        )}
-
-        <SessionToolbar
-          isMobile={isMobile}
-          canAttachFiles={canAttachFiles}
-          workBenchFiles={workBenchFiles}
-          currentSessionId={currentSessionId}
-          currentSession={currentSession}
-          setWorkBenchFiles={setWorkBenchFiles}
-          setCurrentSession={setCurrentSession}
-          toggleFileUpload={toggleFileUpload}
-          setFileBrowserOpen={setFileBrowserOpen}
-          rollRandomDice={rollRandomDice}
-          attachScopeMode={attachScopeMode}
-          setAttachScopeMode={setAttachScopeMode}
-          totalFilesCount={totalFilesCount}
-          model={model}
-          chatInputValue={chatInputValue}
-          setChatInputValue={setChatInputValue}
-          setRephraseGlow={setRephraseGlow}
-          stream={stream}
-          setStream={setStream}
-          spokenWords={spokenWords}
-          setSpokenWords={setSpokenWords}
-          submitting={submitting}
-          stoppingMessage={stoppingMessage}
-          shouldShowStopButton={shouldShowStopButton}
-          handleSendClick={handleSendClick}
-          handleStopMessage={handleStopMessage}
-          pendingAutoSubmitGoal={pendingAutoSubmitGoal}
-          sendBlockedReason={sendBlockedReason}
-          onVoiceSendBlocked={handleVoiceSendBlocked}
-          isModelsLoading={isModelsLoading}
-          isVoiceSessionEnabled={isVoiceSessionEnabled}
-          voiceEngine={voiceEngine}
-          creditsBlocked={creditUi.toolbarBlocked}
-          setDebugDrawerOpen={setDebugDrawerOpen}
-        />
-      </Stack>
-
-      {isVoiceSessionEnabled && (
-        <VoiceDebugDrawer open={debugDrawerOpen} onClose={() => setDebugDrawerOpen(false)} engine={voiceEngine} />
       )}
-
-      <SessionBottomModals
-        adminPreviewData={adminPreviewData}
-        showAdminPreview={showAdminPreview}
-        setShowAdminPreview={setShowAdminPreview}
-        setAdminPreviewData={setAdminPreviewData}
-        modalListPopupOpen={modalListPopupOpen}
-        setModalListPopupOpen={setModalListPopupOpen}
-        modalListData={modalListData}
-        triggeredModal={triggeredModal}
-        triggeredModalOpen={triggeredModalOpen}
-        setTriggeredModalOpen={setTriggeredModalOpen}
-        formatDialogOpen={formatDialogOpen}
-        setFormatDialogOpen={setFormatDialogOpen}
-        pasteContentForFormat={pasteContentForFormat}
-        pasteSmartFileName={pasteSmartFileName}
-        transformedContent={transformedContent}
-        shouldShowPreview={shouldShowPreview}
-        clearPreview={clearPreview}
-        sessionFilesOpen={sessionFilesOpen}
-        setSessionFilesOpen={setSessionFilesOpen}
-        model={model}
-      />
-    </Box>
+    </>
   );
 });
 

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 
 const ModelName = 'CcBridgePairingToken';
@@ -97,7 +98,7 @@ export const ccBridgePairingTokenRepository = {
     return CcBridgePairingToken.findOneAndUpdate(
       { _id: tokenId, redeemedAt: { $exists: false } },
       { $set: { redeemedAt: new Date(), redeemedDeviceId: deviceId } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
   },
 };

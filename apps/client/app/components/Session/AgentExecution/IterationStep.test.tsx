@@ -20,7 +20,7 @@ const Wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 const step = (over: Partial<IAgentStep> = {}): IAgentStep => ({
   type: 'observation',
   content: 'ok result',
-  metadata: { timestamp: 1, toolName: 'optihashi_formulate' },
+  metadata: { timestamp: 1, toolName: 'premium_formulate' },
   ...over,
 });
 

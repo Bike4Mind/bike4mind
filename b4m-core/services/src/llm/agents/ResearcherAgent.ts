@@ -5,8 +5,8 @@ export const ResearcherAgent = (config?: ServerAgentConfig): ServerAgentDefiniti
   name: 'researcher',
   description:
     'Information gathering, web search, documentation search, and multi-source synthesis. Delegate when users need research, information lookup, or comprehensive answers from multiple sources.',
-  model: config?.model ?? ChatModels.CLAUDE_4_6_SONNET_BEDROCK,
-  fallbackModels: [ChatModels.CLAUDE_4_6_SONNET, ChatModels.GPT4_1, ChatModels.GPT4_1_MINI],
+  model: config?.model ?? ChatModels.CLAUDE_5_5_SONNET_BEDROCK,
+  fallbackModels: [ChatModels.CLAUDE_4_6_SONNET, ChatModels.GPT6_1_TERRA, ChatModels.GPT6_LUNA],
   defaultThoroughness: config?.defaultThoroughness ?? 'medium',
   maxIterations: { quick: 3, medium: 8, very_thorough: 15 },
   deniedTools: [

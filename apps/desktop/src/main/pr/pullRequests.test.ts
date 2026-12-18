@@ -15,6 +15,9 @@ import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { AutoFixAttemptsPreference } from './AutoFixAttemptsPreference';
 import { registerAutoFixAttemptsIpc } from './autoFixAttemptsIpc';
+import { PrAutomationDefaultsPreference } from './PrAutomationDefaultsPreference';
+import { registerPrAutomationDefaultsIpc } from './prAutomationDefaultsIpc';
+import { DEFAULT_PR_AUTOMATIONS, type PrAutomationDefaults } from '@shared/prAutomationDefaults';
 import {
   countChecks,
   type PrSummaryEvent,
@@ -65,6 +68,16 @@ describe('binding', () => {
       expect(await store.get(SESSION)).toMatchObject({ number: 611, source: 'shell' });
       expect(fake.calls).toEqual(['snapshot']);
       expect(out.last()).toMatchObject({ binding: { number: 611 }, snapshot: { additions: 157 }, gh: 'ok' });
+      monitor.dispose();
+    });
+
+    it('reads the stored binding without reading GitHub, and null when nothing is bound', async () => {
+      const { store, fake, monitor } = setup();
+      expect(await monitor.bindingOf(SESSION)).toBeNull();
+      await store.set(SESSION, { ...REF, source: 'manual', boundAt: '', lastState: 'OPEN' });
+      expect(await monitor.bindingOf(SESSION)).toMatchObject({ number: 611, lastState: 'OPEN' });
+      await monitor.idle();
+      expect(fake.calls).toEqual([]);
       monitor.dispose();
     });
 
@@ -2089,6 +2102,250 @@ describe('auto-fix attempts setting', () => {
   });
 });
 
+describe('PR automation defaults', () => {
+  const SESSION = 'session-1';
+  const ALL_ON: PrAutomationDefaults = { ...DEFAULT_PR_AUTOMATIONS, autoFix: true, autoMerge: true, autoArchive: true };
+  const REVIEW_ON: PrAutomationDefaults = {
+    ...DEFAULT_PR_AUTOMATIONS,
+    reviewAutoReview: true,
+    reviewAutoArchive: true,
+  };
+
+  function setup(defaults: PrAutomationDefaults | (() => PrAutomationDefaults), initial = snapshot()) {
+    const read = typeof defaults === 'function' ? defaults : () => defaults;
+    const store = tempStore();
+    const fake = fakeGithub(initial);
+    const out = collector();
+    const monitor = new TrackedMonitor({
+      store,
+      github: fake.github,
+      chat: {
+        isCode: async () => true,
+        project: async () => null,
+        archive: async () => undefined,
+        isBusy: () => false,
+        startAutoFix: async () => ({ ok: false as const, busy: true, error: 'busy' }),
+      },
+      emit: out.emit,
+      logger: quietLogger,
+      batchWindowMs: 0,
+      automationDefaults: async () => read(),
+    });
+    const detect = (url = REF.url) =>
+      monitor.observeToolEnd(SESSION, {
+        id: 'c1',
+        name: 'bash_execute',
+        input: { command: 'gh pr create --fill' },
+        status: 'done',
+        preview: `${url}\n`,
+      });
+    return { store, fake, out, monitor, detect };
+  }
+
+  it('turns on every default for a newly bound PR', async () => {
+    const { store, monitor, detect } = setup(ALL_ON);
+    detect();
+    await monitor.idle();
+    expect(await store.get(SESSION)).toMatchObject({
+      autoFix: true,
+      autoFixAttempts: 0,
+      autoFixMax: DEFAULT_AUTO_FIX_ATTEMPTS,
+      autoMerge: true,
+      autoMergeMode: 'desktop',
+      autoArchive: true,
+    });
+    monitor.dispose();
+  });
+
+  it('turns on only the defaults that are on', async () => {
+    const { store, monitor, detect } = setup({ ...DEFAULT_PR_AUTOMATIONS, autoArchive: true });
+    detect();
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect(binding?.autoArchive).toBe(true);
+    expect(binding?.autoFix).toBeUndefined();
+    expect(binding?.autoMerge).toBeUndefined();
+    monitor.dispose();
+  });
+
+  it('leaves everything off with the defaults off', async () => {
+    const { store, fake, monitor, detect } = setup(DEFAULT_PR_AUTOMATIONS);
+    detect();
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect([binding?.autoFix, binding?.autoMerge, binding?.autoArchive]).toEqual([undefined, undefined, undefined]);
+    expect(fake.calls).toEqual(['snapshot']);
+    monitor.dispose();
+  });
+
+  it('turns nothing on for a PR already merged when it is bound', async () => {
+    const { store, monitor, detect } = setup(ALL_ON, snapshot({ state: 'MERGED' }));
+    detect();
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect([binding?.autoFix, binding?.autoMerge, binding?.autoArchive]).toEqual([undefined, undefined, undefined]);
+    monitor.dispose();
+  });
+
+  it('keeps the bind and says why when auto-merge cannot be armed', async () => {
+    const noMethod = snapshot({ repoSettings: { autoMergeAllowed: false, allowedMethods: [] } });
+    const { store, out, monitor, detect } = setup(ALL_ON, noMethod);
+    detect();
+    await monitor.idle();
+    expect(await store.get(SESSION)).toMatchObject({ number: 611, autoFix: true, autoArchive: true });
+    expect((await store.get(SESSION))?.autoMerge).not.toBe(true);
+    expect(out.last().autoMerge.error).toBe('Auto-merge was not turned on: This repository allows no merge method.');
+    monitor.dispose();
+  });
+
+  it('does not re-enable automations on a dismissed PR detected again', async () => {
+    const { store, monitor, detect } = setup(ALL_ON);
+    await store.set(SESSION, { ...REF, source: 'shell', boundAt: '', dismissed: true });
+    detect();
+    await monitor.idle();
+    expect(await store.get(SESSION)).toEqual({ ...REF, source: 'shell', boundAt: '', dismissed: true });
+    monitor.dispose();
+  });
+
+  it('lets a follow-up PR replace a merged one that had defaults turned on', async () => {
+    const { store, monitor, detect } = setup(DEFAULT_PR_AUTOMATIONS);
+    await store.set(SESSION, { ...REF, source: 'shell', boundAt: '', autoFix: true, lastState: 'MERGED' });
+    detect('https://github.com/example-org/widgets/pull/700');
+    await monitor.idle();
+    expect(await store.get(SESSION)).toMatchObject({ number: 700 });
+    monitor.dispose();
+  });
+
+  it("turns no default on for someone else's PR bound from a review", async () => {
+    const theirs = snapshot({ author: 'octo-author', viewer: 'octo-dev' });
+    const { store, fake, monitor } = setup(ALL_ON, theirs);
+    monitor.observeToolEnd(SESSION, {
+      id: 'c1',
+      name: 'bash_execute',
+      input: { command: `gh pr review ${REF.url} --request-changes -b "see notes"` },
+      status: 'done',
+      preview: `$ gh pr review\n\n[exit 0]`,
+    });
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect(binding).toMatchObject({ number: 611, source: 'review', role: 'reviewer' });
+    expect([binding?.autoFix, binding?.autoMerge, binding?.autoArchive]).toEqual([undefined, undefined, undefined]);
+    expect(fake.calls.filter(call => call !== 'snapshot')).toEqual([]);
+    monitor.dispose();
+  });
+
+  it("turns the review defaults on for someone else's PR bound from a review", async () => {
+    const theirs = snapshot({ author: 'octo-author', viewer: 'octo-dev' });
+    const { store, monitor } = setup({ ...ALL_ON, ...REVIEW_ON }, theirs);
+    monitor.observeToolEnd(SESSION, {
+      id: 'c1',
+      name: 'bash_execute',
+      input: { command: `gh pr review ${REF.url} --request-changes -b "see notes"` },
+      status: 'done',
+      preview: `$ gh pr review\n\n[exit 0]`,
+    });
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect(binding).toMatchObject({ role: 'reviewer', autoReview: true, autoReviewAttempts: 0, autoArchive: true });
+    expect([binding?.autoFix, binding?.autoMerge]).toEqual([undefined, undefined]);
+    monitor.dispose();
+  });
+
+  it('turns no review default on for your own PR', async () => {
+    const { store, monitor, detect } = setup(REVIEW_ON);
+    detect();
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect([binding?.autoReview, binding?.autoArchive]).toEqual([undefined, undefined]);
+    monitor.dispose();
+  });
+
+  it('leaves a PR bound before the defaults changed as it was', async () => {
+    let defaults = DEFAULT_PR_AUTOMATIONS;
+    const { store, monitor, detect } = setup(() => defaults);
+    detect();
+    await monitor.idle();
+    defaults = ALL_ON;
+    await monitor.refresh(SESSION);
+    await monitor.idle();
+    const binding = await store.get(SESSION);
+    expect([binding?.autoFix, binding?.autoMerge, binding?.autoArchive]).toEqual([undefined, undefined, undefined]);
+    monitor.dispose();
+  });
+
+  describe('preference and IPC', () => {
+    async function ipcSetup(stored?: string) {
+      const file = join(await mkdtemp(join(tmpdir(), 'b4m-pr-defaults-')), 'pr-automation-defaults.json');
+      if (stored !== undefined) await writeFile(file, stored);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerPrAutomationDefaultsIpc(
+        {
+          handle: (channel: string, listener: (...args: never[]) => unknown) =>
+            void handlers.set(channel, listener as never),
+        },
+        new PrAutomationDefaultsPreference(file)
+      );
+      const call = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({ sender: {} }, ...args);
+      return { file, call };
+    }
+
+    it('answers all off when nothing is stored', async () => {
+      const { call } = await ipcSetup();
+      expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual(DEFAULT_PR_AUTOMATIONS);
+    });
+
+    it('saves one default and keeps the others', async () => {
+      const { file, call } = await ipcSetup();
+      await call(IPC_CHANNELS.prSetAutomationDefault, 'autoFix', true);
+      const saved = { ...DEFAULT_PR_AUTOMATIONS, autoFix: true, autoArchive: true };
+      expect(await call(IPC_CHANNELS.prSetAutomationDefault, 'autoArchive', true)).toEqual(saved);
+      expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(saved);
+    });
+
+    it('saves a review default', async () => {
+      const { call } = await ipcSetup();
+      expect(await call(IPC_CHANNELS.prSetAutomationDefault, 'reviewAutoReview', true)).toEqual({
+        ...DEFAULT_PR_AUTOMATIONS,
+        reviewAutoReview: true,
+      });
+      await expect(call(IPC_CHANNELS.prSetAutomationDefault, 'autoReview', true)).rejects.toThrow('Unknown option.');
+    });
+
+    it('keeps both of two toggles sent at once', async () => {
+      const { call } = await ipcSetup();
+      await Promise.all([
+        call(IPC_CHANNELS.prSetAutomationDefault, 'autoFix', true),
+        call(IPC_CHANNELS.prSetAutomationDefault, 'autoMerge', true),
+      ]);
+      expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual({
+        ...DEFAULT_PR_AUTOMATIONS,
+        autoFix: true,
+        autoMerge: true,
+      });
+    });
+
+    it('saves anything but true as off, and refuses an unknown option', async () => {
+      const { call } = await ipcSetup('{"autoMerge":true}');
+      expect(await call(IPC_CHANNELS.prSetAutomationDefault, 'autoMerge', 'yes')).toMatchObject({ autoMerge: false });
+      await expect(call(IPC_CHANNELS.prSetAutomationDefault, 'dropTables', true)).rejects.toThrow('Unknown option.');
+    });
+
+    it.each(['not json', '7', '{"autoFix":"true","autoMerge":1}'])('reads a damaged file as all off: %s', async raw => {
+      const { call } = await ipcSetup(raw);
+      expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual(DEFAULT_PR_AUTOMATIONS);
+    });
+
+    it('reads a stored value back after a restart', async () => {
+      const { call } = await ipcSetup('{"autoArchive":true,"reviewAutoReview":true}');
+      expect(await call(IPC_CHANNELS.prGetAutomationDefaults)).toEqual({
+        ...DEFAULT_PR_AUTOMATIONS,
+        autoArchive: true,
+        reviewAutoReview: true,
+      });
+    });
+  });
+});
+
 describe('GitHub reads', () => {
   const REF: PrRef = {
     owner: 'example-org',
@@ -2303,6 +2560,96 @@ describe('GitHub reads', () => {
       expect(parseSnapshot(REF, raw, 0, false).changeRequests).toBeUndefined();
     });
 
+    it("reads the viewer's latest submitted review, dismissed included, and a review request of them", () => {
+      const raw = response({
+        reviews: {
+          nodes: [
+            {
+              author: { login: 'octo-dev' },
+              state: 'CHANGES_REQUESTED',
+              submittedAt: '2026-01-01T00:00:00Z',
+              url: 'r1',
+              commit: { oid: 'old' },
+            },
+            {
+              author: { login: 'someone-else' },
+              state: 'APPROVED',
+              submittedAt: '2026-01-03T00:00:00Z',
+              url: 'r2',
+              commit: { oid: 'abc123' },
+            },
+            {
+              author: { login: 'Octo-Dev' },
+              state: 'DISMISSED',
+              submittedAt: '2026-01-02T00:00:00Z',
+              url: 'r3',
+              commit: { oid: 'mid' },
+            },
+            { author: { login: 'octo-dev' }, state: 'PENDING', submittedAt: null, url: 'r4', commit: { oid: 'x' } },
+          ],
+        },
+        reviewRequests: { nodes: [{ requestedReviewer: { login: 'octo-dev' } }] },
+      });
+      const snapshot = parseSnapshot(REF, raw, 0, false, true);
+      expect(snapshot.viewerReview).toEqual({
+        state: 'DISMISSED',
+        commitSha: 'mid',
+        submittedAt: '2026-01-02T00:00:00Z',
+        url: 'r3',
+      });
+      expect(snapshot.reviewRequestedFromViewer).toBe(true);
+      const plain = parseSnapshot(REF, raw, 0, false);
+      expect(plain.viewerReview).toBeUndefined();
+      expect(plain.reviewRequestedFromViewer).toBeUndefined();
+    });
+
+    it('keeps a change request standing over a later comment from the viewer', () => {
+      const raw = response({
+        reviews: {
+          nodes: [
+            {
+              author: { login: 'octo-dev' },
+              state: 'CHANGES_REQUESTED',
+              submittedAt: '2026-01-01T00:00:00Z',
+              url: 'r1',
+              commit: { oid: 'old' },
+            },
+            {
+              author: { login: 'octo-dev' },
+              state: 'COMMENTED',
+              submittedAt: '2026-01-02T00:00:00Z',
+              url: 'r2',
+              commit: { oid: 'old' },
+            },
+          ],
+        },
+      });
+      expect(parseSnapshot(REF, raw, 0, false, true).viewerReview).toMatchObject({
+        state: 'CHANGES_REQUESTED',
+        url: 'r1',
+      });
+      const onlyComment = response({
+        reviews: {
+          nodes: [
+            {
+              author: { login: 'octo-dev' },
+              state: 'COMMENTED',
+              submittedAt: '2026-01-02T00:00:00Z',
+              url: 'r2',
+              commit: { oid: 'old' },
+            },
+          ],
+        },
+      });
+      expect(parseSnapshot(REF, onlyComment, 0, false, true).viewerReview).toMatchObject({ state: 'COMMENTED' });
+    });
+
+    it('reads no viewer review and no request when GitHub lists none', () => {
+      const snapshot = parseSnapshot(REF, response(), 0, false, true);
+      expect(snapshot.viewerReview).toBeNull();
+      expect(snapshot.reviewRequestedFromViewer).toBe(false);
+    });
+
     it('reports a PR the repo does not have as not-found', () => {
       expect(() => parseSnapshot(REF, { data: { repository: { pullRequest: null } } }, 0, false)).toThrow(GhError);
     });
@@ -2344,6 +2691,21 @@ describe('GitHub reads', () => {
       expect((results[1] as { threads?: unknown[] }).threads).toEqual([]);
       const args = gh.mock.calls[0][0] as string[];
       expect(args).toEqual(expect.arrayContaining(['p0=611', 'p1=612', 't0=false', 't1=true']));
+    });
+
+    it("asks for the viewer's reviews only for the PRs that want them", async () => {
+      const gh = vi.fn().mockResolvedValue(JSON.stringify(batched(repository(), repository({ number: 612 }))));
+      const results = await new PrGithub(gh).snapshots([
+        { ref: REF, threads: false, reviews: true },
+        { ref: OTHER, threads: false },
+      ]);
+      const args = gh.mock.calls[0][0] as string[];
+      expect(args).toEqual(expect.arrayContaining(['r0=true', 'r1=false']));
+      expect(args[args.indexOf('r0=true') - 1]).toBe('-F');
+      expect((results[0] as { viewerReview?: unknown }).viewerReview).toBeNull();
+      expect((results[1] as { viewerReview?: unknown }).viewerReview).toBeUndefined();
+      expect(batchQuery(1)).toContain('reviews(last: 50) @include(if: $r0)');
+      expect(batchQuery(1)).toContain('reviewRequests(first: 20) @include(if: $r0)');
     });
 
     it('keeps the other answers when one pull request cannot be read', async () => {

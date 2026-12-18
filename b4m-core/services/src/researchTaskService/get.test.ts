@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, Mock, vi } from 'vitest';
 import { get } from './get';
 import { IResearchTask, IResearchData } from '@bike4mind/common';
 import { IUserDocument } from '@bike4mind/common';
+import { NotFoundError } from '@bike4mind/common';
 import { mockResearchTask } from '../__tests__/utils/testUtils';
 
 describe('researchTaskService - get', () => {
@@ -111,13 +112,15 @@ describe('researchTaskService - get', () => {
     );
   });
 
-  it('should throw error when research task is not found', async () => {
+  it('should throw NotFoundError when research task is not found', async () => {
     // Arrange
     const taskId = 'non-existent-task';
     (mockResearchTaskRepo.findByIdAndUserId as Mock).mockResolvedValueOnce(null);
 
     // Act & Assert
-    await expect(get(mockUser, { id: taskId }, adapters)).rejects.toThrow('Research task not found');
+    const result = get(mockUser, { id: taskId }, adapters);
+    await expect(result).rejects.toBeInstanceOf(NotFoundError);
+    await expect(result).rejects.toThrow('Research task not found');
   });
 
   it('does not sign anything when the task is not found', async () => {
@@ -135,5 +138,22 @@ describe('researchTaskService - get', () => {
 
     // Act & Assert
     await expect(get(mockUser, invalidParams, adapters)).rejects.toThrow();
+  });
+
+  it('answers a task under another agent like a missing one', async () => {
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(mockResearchTask({ id: 't1' }));
+
+    await expect(get(mockUser, { id: 't1', researchAgentId: 'other-agent' }, adapters)).rejects.toThrow(NotFoundError);
+    expect(mockResearchDataRepo.findAllByResearchTaskIdWithFiles).not.toHaveBeenCalled();
+  });
+
+  it('returns the task when the agent id matches', async () => {
+    const task = mockResearchTask({ id: 't1' });
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(task);
+    mockResearchDataRepo.findAllByResearchTaskIdWithFiles.mockResolvedValueOnce([]);
+
+    const result = await get(mockUser, { id: 't1', researchAgentId: task.researchAgentId }, adapters);
+
+    expect(result.id).toBe('t1');
   });
 });

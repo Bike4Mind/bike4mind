@@ -146,6 +146,14 @@ export const authHolders = {
     kind: 'noUserData',
     note: 'Registered OAuth client applications; no person is recorded on them.',
   },
+  // A role an admin gave the person on one OAuth client. `assignedBy` is the admin who gave it.
+  OAuthClientRoleAssignment: {
+    kind: 'holder',
+    references: [
+      { path: 'userId', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'assignedBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
   OAuthClientSignIn: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
@@ -157,12 +165,20 @@ export const authHolders = {
   OAuthRefreshToken: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
-    secretPaths: ['tokenHash'],
+    secretPaths: ['tokenHash', 'accessTokenHash'],
   },
   OrgDomainClaim: {
     kind: 'holder',
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
     secretPaths: ['verificationToken'],
+  },
+  // An assignment is the holder's permission to invite; it goes with them. `grantedBy` is the admin who made it.
+  PackageInviterAssignment: {
+    kind: 'holder',
+    references: [
+      { path: 'userId', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'grantedBy', matchBy: 'userId', action: 'anonymize' },
+    ],
   },
   PartnerSignupRule: {
     kind: 'holder',
@@ -205,6 +221,15 @@ export const authHolders = {
     // `signupActivity` is a retired field: never exported, though its `userId` is still anonymized.
     secretPaths: ['callback.url', 'signupActivity'],
   },
+  // A user's registered machines and removed remote-access devices; both go with the account.
+  RemoteHost: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
+  RevokedRemoteDevice: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   RegistrationInvite: {
     kind: 'holder',
     references: [
@@ -212,6 +237,8 @@ export const authHolders = {
       { path: 'usedbyId', matchBy: 'userId', action: 'anonymize' },
       { path: 'usageHistory.userId', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'email', matchBy: 'email', action: 'anonymize' },
+      // The admin who sent a delegated invite for this inviter; the invite itself is the inviter's record.
+      { path: 'sentByAdminId', matchBy: 'userId', action: 'anonymize' },
     ],
     // A usable invite code admits whoever holds it.
     secretPaths: ['code'],
@@ -327,8 +354,10 @@ export const authHolders = {
       { path: 'interventionHolds.releasedBy', matchBy: 'userId', action: 'anonymize' },
     ],
     // Declared `ref: 'User'`, but `recordReferrals` stores the ids of the invites this user created.
-    unrelatedPaths: ['regInvites'],
+    unrelatedPaths: ['regInvites', 'roleAssignmentVersion'],
     secretPaths: [
+      'activityInsightsReportAdmissions',
+      'activityCounterWriteFence',
       'password',
       'personaLoginCodeHash',
       'mfa.totpSecret',

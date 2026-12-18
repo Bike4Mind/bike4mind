@@ -1272,7 +1272,7 @@ describe('ServerSubagentOrchestrator', () => {
    * received a Bedrock id and returned `not_found_error` before step one.
    */
   describe('model/backend resolution', () => {
-    const BEDROCK_ID = 'global.anthropic.claude-sonnet-4-6';
+    const BEDROCK_ID = 'global.anthropic.claude-sonnet-5-5';
     const DIRECT_ID = 'claude-sonnet-4-6';
     const PARENT_ID = 'claude-opus-5';
 

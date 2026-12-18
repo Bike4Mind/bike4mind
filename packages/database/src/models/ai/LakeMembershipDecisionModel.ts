@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import type {
@@ -153,7 +154,7 @@ class LakeMembershipDecisionRepository
       // `runValidators` is NOT the default on findOneAndUpdate, and without it the `decision` and
       // `source` enums above are decorative on this path - the only path that writes a row. A value
       // the planner cannot act on would persist silently and fail later, at a read, on live data.
-      { new: true, upsert: true, runValidators: true }
+      { returnDocument: 'after', upsert: true, runValidators: true }
     );
     return doc.toJSON() as ILakeMembershipDecisionDocument;
   }

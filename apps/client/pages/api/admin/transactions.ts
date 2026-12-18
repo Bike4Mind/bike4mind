@@ -3,7 +3,8 @@ import { creditTransactionRepository } from '@bike4mind/database';
 import {
   ApiKeyScope,
   CreditHolderType,
-  hasAdminPermission,
+  ANALYTICS_PAGE_READ,
+  meetsAdminPermissionRequirement,
   COMPLETION_SOURCES,
   CREDIT_ADD_TRANSACTION_TYPES,
   CREDIT_DEDUCT_TRANSACTION_TYPES,
@@ -52,7 +53,7 @@ const QuerySchema = z.object({
  * (metadata.actingUserId - API/CLI org-billed rows); web org-billed usage does
  * not carry it, so those rows have no member.
  *
- * Access: admins with `support:read` (cross-org) plus `viewUsage` holders (owner, manager, billing
+ * Access: admins with `support:read` or `analytics:read` (cross-org) plus `viewUsage` holders (owner, manager, billing
  * manager), via `verifyOrgPermission` - which pins everyone else to their org and 404s the rest.
  * This endpoint only reads the ledger.
  *
@@ -71,7 +72,10 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).get(async (req,
 
   const { organizationId, page = 1, limit = 25, days, type, source, model } = QuerySchema.parse(req.query);
   await verifyOrgPermission(
-    { id: req.user.id, isAdmin: hasAdminPermission(req.user, 'support:read') },
+    {
+      id: req.user.id,
+      isAdmin: meetsAdminPermissionRequirement(req.user, ANALYTICS_PAGE_READ),
+    },
     organizationId,
     'viewUsage'
   );

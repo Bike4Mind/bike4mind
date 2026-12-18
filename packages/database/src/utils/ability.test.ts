@@ -5,7 +5,7 @@ import { attachOrgApiKeyReach, type IUserDocument } from '@bike4mind/common';
 
 // The ability builder pulls in the Mongoose models purely as CASL subject types;
 // stub them so this stays a pure permission-rule unit test (no DB).
-vi.mock('../models', () => ({
+const models = vi.hoisted(() => ({
   Session: class Session {},
   User: class User {},
   FabFile: class FabFile {},
@@ -19,10 +19,23 @@ vi.mock('../models', () => ({
   Project: class Project {},
   UserActivityCounter: class UserActivityCounter {},
 }));
+vi.mock('../models/auth/SessionModel', () => ({ Session: models.Session }));
+vi.mock('../models/auth/UserModel', () => ({ User: models.User }));
+vi.mock('../models/auth/UserActivityCounterModel', () => ({ UserActivityCounter: models.UserActivityCounter }));
+vi.mock('../models/content/FabFileModel', () => ({ FabFile: models.FabFile }));
+vi.mock('../models/content/PromptModel', () => ({ Prompt: models.Prompt }));
+vi.mock('../models/content/ProjectModel', () => ({ Project: models.Project }));
+vi.mock('../models/infra/admin/OrganizationModel', () => ({ Organization: models.Organization }));
+vi.mock('../models/infra/ops/AdminSettingsModel', () => ({ AdminSettings: models.AdminSettings }));
+vi.mock('../models/infra/ops/CounterLogModel', () => ({ CounterLog: models.CounterLog }));
+vi.mock('../models/social/ModalModel', () => ({ ModalModel: models.ModalModel }));
+vi.mock('../models/social/FeedbackModel', () => ({ FeedbackModel: models.FeedbackModel }));
+vi.mock('../models/social/InviteModel', () => ({ Invite: models.Invite }));
 
 import { defineAbilitiesFor } from './ability';
-import { Prompt, FabFile, FeedbackModel, Project, ModalModel, User, AdminSettings, Organization } from '../models';
 import { accessibleBy } from '@casl/mongoose';
+
+const { Prompt, FabFile, FeedbackModel, Project, ModalModel, User, AdminSettings, Organization } = models;
 
 const makeUser = (overrides: Partial<IUserDocument> = {}): IUserDocument =>
   ({ id: 'u1', isAdmin: false, tags: [], groups: [], email: 'user@example.com', ...overrides }) as IUserDocument;

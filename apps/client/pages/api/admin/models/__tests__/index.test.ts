@@ -200,9 +200,11 @@ describe('GET /api/admin/models', () => {
 
   it('reads the access entries an admin saved', async () => {
     h.accessSetting.mockResolvedValue({
-      settingValue: [{ id: 'gpt-image-2', enabled: false, allowedUserTags: [], allowedEntitlements: [] }],
+      settingValue: [{ id: 'gpt-image-2.5-sunburst', enabled: false, allowedUserTags: [], allowedEntitlements: [] }],
     });
-    const image = (await list({ search: 'gpt-image-2' })).models.find(model => model.id === 'gpt-image-2');
+    const image = (await list({ search: 'gpt-image-2.5-sunburst' })).models.find(
+      model => model.id === 'gpt-image-2.5-sunburst'
+    );
 
     expect(image?.status).toBe('hidden');
     expect(image?.reasons).toEqual([expect.objectContaining({ code: 'admin-off', fixAction: 'turn-on' })]);
@@ -212,9 +214,11 @@ describe('GET /api/admin/models', () => {
     'reads an omitted enabled field as off from the raw setting: $allowedEntitlements',
     async ({ allowedEntitlements }) => {
       h.accessSetting.mockResolvedValue({
-        settingValue: [{ id: 'gpt-image-2', allowedUserTags: [], allowedEntitlements }],
+        settingValue: [{ id: 'gpt-image-2.5-sunburst', allowedUserTags: [], allowedEntitlements }],
       });
-      const image = (await list({ search: 'gpt-image-2' })).models.find(model => model.id === 'gpt-image-2');
+      const image = (await list({ search: 'gpt-image-2.5-sunburst' })).models.find(
+        model => model.id === 'gpt-image-2.5-sunburst'
+      );
       expect(image).toMatchObject({ status: 'hidden', access: { entry: { enabled: false }, adminsOnly: false } });
       expect(image?.reasons).toContainEqual(expect.objectContaining({ code: 'admin-off' }));
     }

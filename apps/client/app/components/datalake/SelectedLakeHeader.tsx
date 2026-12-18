@@ -2,6 +2,7 @@ import { Box, Button, Chip, Stack, Tooltip } from '@mui/joy';
 import AddIcon from '@mui/icons-material/Add';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import LakeSourceConnectActions from '@client/app/components/DataLakeWizard/steps/LakeSourceConnectActions';
+import { useConfigureLake } from '@client/app/components/datalake/useConfigureLake';
 import { canConnectLakeConnector, lakeVisibilityLabel } from '@client/app/components/datalake/lakeVisibility';
 import { toWizardTargetLake, useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { isGeneratedLakeTagPrefix, type RetrievabilityLabeledDataLake } from '@bike4mind/common';
@@ -19,12 +20,18 @@ import { isGeneratedLakeTagPrefix, type RetrievabilityLabeledDataLake } from '@b
  * spends no vertical room on it.
  *
  * Lifecycle (archive / delete / purge / settings) is deliberately NOT duplicated here - it stays
- * in the manager panel, and Configure deep-links there with this lake preselected. A second set
+ * in the manager panel; Configure opens the lake page, or calls the host's onConfigureLake. A second set
  * of destructive controls on a second surface is how the two drift apart.
  */
-export default function SelectedLakeHeader({ lake }: { lake: RetrievabilityLabeledDataLake }) {
+export default function SelectedLakeHeader({
+  lake,
+  onConfigureLake,
+}: {
+  lake: RetrievabilityLabeledDataLake;
+  onConfigureLake?: (lake: RetrievabilityLabeledDataLake) => void;
+}) {
   const openWizardForLake = useDataLakeWizardStore(s => s.openWizardForLake);
-  const openManager = useDataLakeWizardStore(s => s.openManager);
+  const configureLake = useConfigureLake(onConfigureLake);
 
   // Drive and GitHub connect need an org manager on an org lake and the creator on a personal one server-side
   // (the status route 404s otherwise). Gating on the same condition keeps a permanently disabled
@@ -72,14 +79,14 @@ export default function SelectedLakeHeader({ lake }: { lake: RetrievabilityLabel
             Add files
           </Button>
         )}
-        <Tooltip title="Settings, archive and delete live in the manager" size="sm">
+        <Tooltip title="Open the lake page. Archive and delete live in the manager" size="sm">
           <Button
             size="sm"
             variant="plain"
             color="neutral"
             startDecorator={<SettingsOutlinedIcon sx={{ fontSize: 16 }} />}
             data-testid="datalake-selected-lake-manage-btn"
-            onClick={() => openManager('mine', lake.id)}
+            onClick={() => configureLake(lake)}
           >
             Configure
           </Button>

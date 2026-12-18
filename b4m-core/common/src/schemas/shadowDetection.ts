@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import type { SuspensionReasonCategory } from '../accountSuspensionCategories';
 import { accountCampaignGroupSchema } from './accountCampaign';
 import { completionSynchronyEvidenceSchema } from './completionSynchrony';
 import { completionSequenceEvidenceSchema } from './completionSequence';
 import { assessmentAiDecisionSchema } from './adminAi';
+import { detectionCaseAccountSchema, detectionCaseBriefEntrySchema } from './detectionCaseBrief';
 
 /**
  * Shadow detections: what an abuse detector WOULD have done to an actor, recorded next to its alert
@@ -17,6 +19,7 @@ export const SHADOW_DETECTORS = [
   'accountCampaign',
   'completionSequence',
   'completionSynchrony',
+  /** No longer recorded; kept so existing detections still parse and stay gradable. */
   'youngAccountSpend',
   'paymentRisk',
   /** A new account that signed up from the same IP as a blocked account, close in time. */
@@ -28,6 +31,8 @@ export const SHADOW_DETECTORS = [
   'scriptedGrantDrain',
   /** An actor the API probe detector reported (apps/workers/src/cron/apiProbeDetector.ts). */
   'apiProbe',
+  /** A self-serve free account that turned on 2FA and minted an API key soon after signup, with no non-API use. */
+  'fastKeyFarming',
 ] as const;
 export type ShadowDetector = (typeof SHADOW_DETECTORS)[number];
 
@@ -37,6 +42,14 @@ export type ShadowDetector = (typeof SHADOW_DETECTORS)[number];
  * Detections assessment panel leave them alone.
  */
 export const SELF_ASSESSED_SHADOW_DETECTORS: readonly ShadowDetector[] = ['signupDomainHold'];
+
+/**
+ * Detectors whose policy proposes no action while it is measured, so every record they write is
+ * `wouldAction: 'none'`. Their verdicts are the measurement: the summary counts them as graded and
+ * toward the enforce and reversible bars (shadowDetectionRepository.summarize), where another
+ * detector's `none` record counts as listed only.
+ */
+export const MEASURED_NO_ACTION_SHADOW_DETECTORS: readonly ShadowDetector[] = ['fastKeyFarming'];
 
 /**
  * The action the detector's policy maps the detection to. contain/suspend/restrict match the admin
@@ -87,8 +100,9 @@ export type ShadowDetectionSignalRule = 'above' | 'atLeast' | 'below' | 'atMost'
  * The comparison each producer applies, keyed by signal key. Must stay in sync with the producers:
  * signupNetworkAlerts (ipSignups, asnSignups), paymentRisk (youngAccount, sharedCard, manyCards*),
  * strongLink (blockedSignupIpLinks, hoursToBlockedLink), accountCampaignSignals (directMembers, axes),
- * signupDomainHoldAssessment (confidence) and youngAccountSpendShadowDetections (farmSignals,
- * apiOnlySpend, minutesToApiKey, minutesToAuthenticator, youngNetworkPeers, linkedFlaggedAccounts).
+ * and signupDomainHoldAssessment (confidence).
+ * youngAccountSpend (farmSignals .. linkedFlaggedAccounts) is no longer recorded; its keys stay so
+ * existing detections still show why they fired.
  * A key not listed here is shown as context, never as the reason a detector fired.
  */
 export const SHADOW_DETECTION_SIGNAL_RULES: Readonly<Record<string, ShadowDetectionSignalRule>> = {
@@ -181,6 +195,8 @@ export const shadowDetectionVerdictEntrySchema = z.object({
   source: z.enum(SHADOW_DETECTION_VERDICT_SOURCES).optional(),
   /** The account whose suspension or reinstatement recorded this entry; absent on reviews and older entries. */
   accountId: z.string().optional(),
+  /** The users bulk batch that recorded this entry; its undo removes the entry while it is still the latest. */
+  batchId: z.string().optional(),
 });
 export type ShadowDetectionVerdictEntry = z.infer<typeof shadowDetectionVerdictEntrySchema>;
 
@@ -238,15 +254,31 @@ export type ShadowDetectionAccountStatus = (typeof SHADOW_DETECTION_ACCOUNT_STAT
 
 /**
  * An account a listed detection names, as it is now, so a reviewer sees a suspended or drained account
- * without opening its profile. `missing` is an id with no user record.
+ * and its live API keys without opening its profile. `missing` is an id with no user record.
  */
 export const shadowDetectionAccountSchema = z.object({
   userId: z.string(),
   status: z.enum(SHADOW_DETECTION_ACCOUNT_STATUSES),
   signupMethod: z.string().nullable(),
   currentCredits: z.number().nullable(),
+  activeApiKeys: z.number().int().min(0),
+  /** Other accounts whose email reaches the same inbox. A count only: the address is never returned. */
+  sameMailboxAccounts: z.number().int().min(0),
 });
 export type ShadowDetectionAccount = z.infer<typeof shadowDetectionAccountSchema>;
+
+/**
+ * Activity of an account a listed detection names that the case brief's account facts do not carry:
+ * the latest use of any of its API keys (null when none was ever used), and whether its staged signup
+ * grant paid anything (null for an account without a staged grant, which predates them, or whose
+ * grant is still pending email verification). Its 30-day spend is DetectionCaseAccount.spent30d.
+ */
+export const shadowDetectionAccountActivitySchema = z.object({
+  userId: z.string(),
+  lastApiKeyUseAt: z.date().nullable(),
+  receivedSignupGrant: z.boolean().nullable(),
+});
+export type ShadowDetectionAccountActivity = z.infer<typeof shadowDetectionAccountActivitySchema>;
 
 /** A reviewer named in the listed detections' verdict histories; `name` is null for a missing account. */
 export const shadowDetectionReviewerSchema = z.object({
@@ -278,6 +310,12 @@ export const shadowDetectionListSchema = z.object({
   burstPeers: z.array(shadowDetectionBurstPeersSchema),
   /** Everyone who recorded a verdict on the listed detections, so the page can name them. */
   reviewers: z.array(shadowDetectionReviewerSchema),
+  /** API key use and signup grant per account in `accounts`; empty when that read failed. */
+  accountActivity: z.array(shadowDetectionAccountActivitySchema),
+  /** The facts each case brief reads, one entry per account in `accounts`. */
+  caseAccounts: z.array(detectionCaseAccountSchema),
+  /** One deterministic case brief per listed detection (./detectionCaseBrief.ts). */
+  briefs: z.array(detectionCaseBriefEntrySchema),
 });
 export type ShadowDetectionList = z.infer<typeof shadowDetectionListSchema>;
 
@@ -337,6 +375,22 @@ export const ABUSE_SUSPENSION_REASONS = ['Abuse / automated signups', 'Payment f
 
 export function isAbuseSuspensionReason(reason: string): boolean {
   return ABUSE_SUSPENSION_REASONS.some(preset => reason === preset || reason.startsWith(`${preset}: `));
+}
+
+/**
+ * Suspension categories (the reason shown to the user, accountSuspensionCategories.ts) that are an abuse
+ * judgment on their own, so they grade the account's open detections whatever the audit note says.
+ * Left out: prohibited_content is not evidence of the farming or fraud these detectors look for, and
+ * terms_violation is the catch-all an admin picks for non-abuse suspensions too.
+ */
+export const ABUSE_SUSPENSION_CATEGORIES = [
+  'multiple_accounts',
+  'automated_misuse',
+  'payment_fraud',
+] as const satisfies readonly SuspensionReasonCategory[];
+
+export function isAbuseSuspensionCategory(category: string | null | undefined): boolean {
+  return ABUSE_SUSPENSION_CATEGORIES.some(abuse => abuse === category);
 }
 
 /**

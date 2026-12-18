@@ -10,7 +10,12 @@ import type { RailAccountContext } from '../chat/rail/PlaceRail';
 import { LocalRailAccount, SignedInRailAccount, updateNextStep } from './RailAccount';
 
 const navigate = vi.fn();
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
+const route = { pathname: '/' };
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => navigate,
+  useRouterState: ({ select }: { select: (state: { location: { pathname: string } }) => unknown }) =>
+    select({ location: route }),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -59,6 +64,7 @@ afterEach(() => {
   root = null;
   host = null;
   navigate.mockClear();
+  route.pathname = '/';
 });
 
 function contextWith(overrides: Partial<RailAccountContext> = {}): RailAccountContext {
@@ -72,8 +78,8 @@ function mount(node: React.ReactNode, bridge: Record<string, unknown> = {}) {
     // The avatar reads the credits glance on mount; left pending unless a test brings its own.
     account: { getProfile: pending, getSelection: pending, onSelectionChanged: () => () => {} },
     usage: { getHistory: pending },
-    ...bridge,
     getAppInfo: () => new Promise(() => {}),
+    ...bridge,
     attention: { openServerSessions: vi.fn(async () => {}) },
     auth: { signOut: vi.fn(async () => {}), retryIdentity: vi.fn(async () => {}) },
   };
@@ -295,6 +301,23 @@ describe('the rail avatar in local chat', () => {
   });
 });
 
+describe('the Settings row on the Settings route', () => {
+  it.each([
+    [
+      'signed in',
+      'account-settings-btn',
+      <SignedInRailAccount key="s" state={signedIn} update={controllerIn('idle')} context={contextWith()} />,
+    ],
+    ['local', 'local-chat-settings-btn', <LocalRailAccount key="l" context={contextWith()} onSignIn={vi.fn()} />],
+  ])('does not navigate when %s', (_name, id, node) => {
+    route.pathname = '/settings';
+    mount(node);
+    open();
+    act(() => byTestId(id)?.click());
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});
+
 describe('the next step the update label takes', () => {
   it('downloads an offer and restarts into a downloaded update', () => {
     const offer = controllerIn('available');
@@ -395,5 +418,49 @@ describe('the credits orb above the rail avatar', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the version row in the account menu', () => {
+  const appInfo = { appVersion: '0.349.0-rc.20261211.4f8a2c1d9e' };
+  // The menu mounts its items on open, and the version is read then, so open inside an async act.
+  const mountLoaded = async (status: UpdateStatus) => {
+    mount(<SignedInRailAccount state={signedIn} update={controllerIn(status)} context={contextWith()} />, {
+      getAppInfo: async () => appInfo,
+    });
+    await act(async () => byTestId('place-rail-account-btn')?.click());
+  };
+
+  it('opens the About section on click, even when Settings is already open', async () => {
+    route.pathname = '/settings';
+    await mountLoaded('idle');
+    expect(byTestId('account-menu-app-version-btn')?.textContent).toContain(appInfo.appVersion);
+    act(() => byTestId('account-menu-app-version-btn')?.click());
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'about' } });
+  });
+
+  it('is a menu item, so the keyboard reaches it like the other rows', async () => {
+    await mountLoaded('idle');
+    expect(byTestId('account-menu-app-version-btn')?.getAttribute('role')).toBe('menuitem');
+  });
+
+  it('shows no dot when there is no update', async () => {
+    await mountLoaded('up-to-date');
+    expect(byTestId('account-menu-app-version-dot')).toBeNull();
+  });
+
+  it.each([
+    ['available', 'Update available'],
+    ['ready', 'Restart to update'],
+  ] as const)('shows a dot that says so when the update is %s', async (status, text) => {
+    await mountLoaded(status);
+    expect(byTestId('account-menu-app-version-dot')).not.toBeNull();
+    expect(byTestId('account-menu-app-version-btn')?.textContent).toContain(text);
+  });
+
+  it('is not a button until the version is known', () => {
+    mount(<SignedInRailAccount state={signedIn} update={controllerIn('idle')} context={contextWith()} />);
+    open();
+    expect(byTestId('account-menu-app-version-btn')).toBeNull();
   });
 });

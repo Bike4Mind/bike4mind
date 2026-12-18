@@ -11,6 +11,7 @@ import {
   useDisconnectOrgSlack,
 } from '@client/app/hooks/data/useOrgSlackWorkspace';
 import OrgSlackApiPosting from './OrgSlackApiPosting';
+import OrgSlackAppRead from './OrgSlackAppRead';
 import OrgSlackFeedback from './OrgSlackFeedback';
 import { useSearch } from '@tanstack/react-router';
 import { toast } from 'sonner';
@@ -162,6 +163,8 @@ const OrgSlackIntegration: FC<OrgSlackIntegrationProps> = ({ organization }) => 
         {workspace.enabled && (
           <OrgSlackApiPosting organizationId={organization.id} organizationName={organization.name} />
         )}
+
+        {workspace.enabled && <OrgSlackAppRead organizationId={organization.id} />}
 
         <OrgSlackFeedback organizationId={organization.id} canEnable={workspace.enabled} />
 

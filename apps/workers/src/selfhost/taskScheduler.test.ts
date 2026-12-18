@@ -36,6 +36,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   dataLakeAccessGrantRepository: {},
   dataLakeRepository: {},
+  lakeFollowRepository: {},
   organizationRepository: {},
   researchTaskRepository: {},
   researchDataRepository: {},

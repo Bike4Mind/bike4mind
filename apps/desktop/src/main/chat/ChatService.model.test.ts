@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
-import type { ChatModelOption, ChatSessionSummary, ChatStreamEvent, ReasoningEffortSetting } from '@shared/chat';
+import {
+  localBackend,
+  localModelId,
+  type ChatModelOption,
+  type ChatSessionSummary,
+  type ChatStreamEvent,
+  type ReasoningEffortSetting,
+} from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { ModelCatalog } from './ModelCatalog';
@@ -15,7 +22,7 @@ import type { ModelLoadSettings, ModelSettings } from '@shared/modelSettings';
 import { ollamaControls } from './modelControls';
 import { forgetLocalContexts, OllamaLocal } from './OllamaLocal';
 import { ChatModels, type VideoModel } from '@bike4mind/common';
-import { COMPACT_MAX_TOKENS } from './compaction';
+import { COMPACT_MAX_TOKENS, LOCAL_COMPACT_MAX_TOKENS } from './compaction';
 import { SUGGESTION_INSTRUCTION, SUGGESTION_MAX_TOKENS, SUGGESTION_MODELS } from './nextPrompt';
 import { publicVideoModel } from './media/__fixtures__/videoModels';
 import type { MediaStore } from './media/MediaStore';
@@ -48,7 +55,15 @@ describe('ChatService model selection', () => {
   let memory: ModelMemory & { record: ReturnType<typeof vi.fn<ModelMemory['record']>> };
   let directory: string;
 
-  afterEach(() => rm(directory, { recursive: true, force: true }));
+  const running = new Set<string>();
+
+  // A reply here never finishes on its own, so stop it and wait for it to settle before removing the store: a
+  // turn still writing (its in-flight marker, see turnMarkers) under the removal fails it with ENOTEMPTY.
+  afterEach(async () => {
+    service.dispose();
+    await vi.waitUntil(() => running.size === 0, { timeout: 5000, interval: 10 });
+    await rm(directory, { recursive: true, force: true });
+  });
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), 'b4m-model-'));
@@ -82,8 +97,15 @@ describe('ChatService model selection', () => {
           getAxiosInstance: () => ({ post: boundPost }),
         }) as unknown as AuthenticatedApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
-      emit: () => {},
+      emit: event => {
+        if (event.type === 'done' || event.type === 'error') running.delete(event.sessionId);
+      },
     });
+    const send = service.send.bind(service);
+    service.send = (sessionId, ...rest) => {
+      running.add(sessionId);
+      return send(sessionId, ...rest);
+    };
   });
 
   it('starts a conversation on the preferred model when the server offers it', async () => {
@@ -161,6 +183,40 @@ describe('ChatService model selection', () => {
     await vi.waitUntil(() => post.mock.calls.length > 0, { timeout: 2000, interval: 5 });
 
     expect(post.mock.calls[0][1]).toMatchObject({ model: 'gpt-4o' });
+  });
+
+  describe('session engine', () => {
+    const engineOf = async (id: string) => (await store.get(id))?.engine;
+
+    it('records the local runtime when a turn runs on a local model', async () => {
+      const { id } = await service.createSession();
+      await service.setSessionModel(id, localModelId('ollama', 'qwen3:8b'));
+
+      await service.send(id, 'hello');
+
+      await vi.waitUntil(async () => (await engineOf(id)) === localBackend('ollama'), { timeout: 2000, interval: 5 });
+    });
+
+    it('still sends the turn when the engine cannot be recorded', async () => {
+      const { id } = await service.createSession();
+      await service.setSessionModel(id, 'gpt-4o');
+      await store.setEngine(id, localBackend('ollama'));
+      vi.spyOn(store, 'setEngine').mockRejectedValueOnce(new Error('disk full'));
+
+      await service.send(id, 'hello');
+
+      await vi.waitUntil(() => turnRequest(post), { timeout: 2000, interval: 5 });
+    });
+
+    it('clears a recorded engine when a turn runs on a hosted model', async () => {
+      const { id } = await service.createSession();
+      await service.setSessionModel(id, 'gpt-4o');
+      await store.setEngine(id, localBackend('ollama'));
+
+      await service.send(id, 'hello');
+
+      await vi.waitUntil(async () => (await engineOf(id)) === undefined, { timeout: 2000, interval: 5 });
+    });
   });
 
   it("asks for the model's own output ceiling, so a long file write is not cut off at 4096", async () => {
@@ -717,7 +773,7 @@ describe('generation', () => {
       expect(bodies.at(-1)?.options).toEqual({ num_ctx: expect.any(Number), num_predict: SUGGESTION_MAX_TOKENS });
 
       expect(await service.compactContext(id, '')).toMatchObject({ ok: true });
-      expect(bodies.at(-1)?.options).toEqual({ num_ctx: expect.any(Number), num_predict: COMPACT_MAX_TOKENS });
+      expect(bodies.at(-1)?.options).toEqual({ num_ctx: expect.any(Number), num_predict: LOCAL_COMPACT_MAX_TOKENS });
     });
   });
 });
@@ -1238,7 +1294,7 @@ describe('modelDefaults', () => {
       expect(await service.compactContext(id, '')).toMatchObject({ ok: true });
       expect(bodies.at(-1)?.options).toEqual({
         num_ctx: expect.any(Number),
-        num_predict: COMPACT_MAX_TOKENS,
+        num_predict: LOCAL_COMPACT_MAX_TOKENS,
         temperature: 0.6,
       });
     });

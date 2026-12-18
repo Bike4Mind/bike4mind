@@ -48,22 +48,21 @@ vi.mock('@bike4mind/utils/security', async importOriginal => {
 });
 // connectDB collaborators: only the keyring wiring is under test.
 vi.mock('@bike4mind/db-core', () => ({ connectDB: vi.fn().mockResolvedValue('connection') }));
-vi.mock('@bike4mind/llm-adapters', () => ({
+vi.mock('@bike4mind/llm-adapters/modelDataProviders', () => ({
   setModelPriceRowsProvider: vi.fn(),
   setModelCatalogProvider: vi.fn(),
   setModelListRevisionProvider: vi.fn(),
 }));
 vi.mock('@bike4mind/observability', () => ({ Logger: { warn: vi.fn(), info: vi.fn() } }));
 vi.mock('./modelListRevision', () => ({ readModelListRevision: vi.fn() }));
-vi.mock('./models/billing/ModelPriceModel', () => ({ modelPriceRepository: { rowsInForce: vi.fn() } }));
+vi.mock('./models/billing/ModelPriceModel', () => ({ modelPriceRepository: { rowsInForce: vi.fn() }, ModelPrice: {} }));
 vi.mock('./models/ai/ModelCatalogModel', () => ({
   modelCatalogRepository: { rowsInForce: vi.fn() },
-  ModelCatalog: { init: vi.fn().mockResolvedValue(undefined) },
+  ModelCatalog: {},
 }));
-vi.mock('./models/ai/ModelDiscoveryStateModel', () => ({
-  ModelDiscoveryState: { init: vi.fn().mockResolvedValue(undefined) },
-}));
-vi.mock('./models/ai/DataLakeModel', () => ({ DataLakeModel: { init: vi.fn().mockResolvedValue(undefined) } }));
+vi.mock('./models/ai/ModelDiscoveryStateModel', () => ({ ModelDiscoveryState: {} }));
+vi.mock('./models/ai/DataLakeModel', () => ({ DataLakeModel: {} }));
+vi.mock('./utils/uniqueIndexes', () => ({ assertUniqueIndexes: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./seeds/seedModelPrices', () => ({ seedModelPrices: vi.fn().mockResolvedValue({ inserted: 0 }) }));
 vi.mock('./seeds/seedModelCatalog', () => ({ seedModelCatalog: vi.fn().mockResolvedValue({ inserted: 0 }) }));
 

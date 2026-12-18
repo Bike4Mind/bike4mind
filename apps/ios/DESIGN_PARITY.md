@@ -45,7 +45,7 @@ file chips, not the input.) At phone width the composer is a full-width bar: `ba
 `border.solid` top edge only, radius 0, 12px padding. Input 16px Libre Franklin, placeholder "Type your
 message here..." in `chatbox.messageInputColor` at 75% opacity. Send: solid primary, 32x32, radius sm (6).
 
-iOS: the same bar (`panel` fill, `borderSolid` top hairline), a 32pt `sendButton` square at radius sm.
+iOS: the same bar (`panel` fill, `borderSolid` top hairline), a 32pt `sendButton` square at radius sm with a `sendButtonGlyph` arrow (dark in dark mode, for 3:1 on the accent; white while disabled).
 
 ## Drawer / sidebar rows
 

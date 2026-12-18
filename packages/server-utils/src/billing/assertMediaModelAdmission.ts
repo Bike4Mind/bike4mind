@@ -1,8 +1,7 @@
 import { withholdAdminRole } from '../auth/apiKeyAdminScope';
-import type { IUserDocument, ModelBackend } from '@bike4mind/common';
-import { userRepository } from '@bike4mind/database';
-import { NotFoundError } from '@bike4mind/utils';
-import { createModelAdmission } from './meterPlatformCompletion';
+import { NotFoundError, type IUserDocument, type ModelBackend } from '@bike4mind/common';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { createModelAdmission } from './modelAdmission';
 
 /** Shared by media services so API, tool and queue callers enforce the same admission rule. */
 export async function assertMediaModelAdmission(
@@ -24,6 +23,9 @@ export async function assertMediaModelAdmission(
   );
   await admission.assert(modelId, { orgModelBackend });
 }
+
+/** Who a media model listing is for: the org the work bills, and whether the admin role is withheld. */
+export type MediaModelCaller = { organizationId?: string | null; adminRoleWithheld?: boolean };
 
 /** assertMediaModelAdmission's rule as a yes/no, for a caller that skips a model rather than refusing the request. */
 export async function isMediaModelAdmitted(

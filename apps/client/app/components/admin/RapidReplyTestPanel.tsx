@@ -5,6 +5,7 @@ import { useTestConfiguration } from '@client/app/hooks/data/rapidReplyMutations
 import { getErrorMessage } from '@client/app/utils/error';
 import {
   AdminPageHeader,
+  AdminPermissionAction,
   DataTable,
   Fact,
   SectionCard,
@@ -343,14 +344,18 @@ export const RapidReplyTestPanel: React.FC<{ models: ModelInfo[] }> = ({ models 
                   Pick a main model to run a test.
                 </FormHelperText>
               )}
-              <Button
-                onClick={() => void runTest()}
-                loading={testConfiguration.isPending}
-                disabled={!testModelId}
-                data-testid="rapid-reply-run-test-btn"
-              >
-                Run test
-              </Button>
+              <AdminPermissionAction requirement="settings:manage">
+                {blocked => (
+                  <Button
+                    onClick={() => void runTest()}
+                    loading={testConfiguration.isPending}
+                    disabled={blocked || !testModelId}
+                    data-testid="rapid-reply-run-test-btn"
+                  >
+                    Run test
+                  </Button>
+                )}
+              </AdminPermissionAction>
             </Stack>
           </Stack>
         </SettingsSection>

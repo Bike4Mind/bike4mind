@@ -1,5 +1,6 @@
 import { ForbiddenError } from '@bike4mind/common';
-import { User, withTransaction } from '@bike4mind/database';
+import { withTransaction } from '@bike4mind/db-core';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 
 /** Serialize sign-in writes with the irreversible purge claim on the same user document. */
 export async function withAccountNotPurging<T>(userId: string, write: () => Promise<T>): Promise<T> {

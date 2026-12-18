@@ -1,12 +1,22 @@
 // @vitest-environment jsdom
 import { chatBackedHostBridge } from '../../__fixtures__/chatBackedHostBridge';
 import { act } from 'react';
-import type { ChatModelOption, ChatMessage, ChatQueueEvent, ChatQueuedMessage, ChatToolCall } from '@shared/chat';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import type {
+  AttachmentUploadResult,
+  ChatAttachment,
+  ChatModelOption,
+  ChatMessage,
+  ChatQueueEvent,
+  ChatQueuedMessage,
+  ChatToolCall,
+} from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentPeekDrawer, useSessionMessages } from './AgentPeekDrawer';
+import { AgentPeekDrawer, ReplyBox, useSessionMessages } from './AgentPeekDrawer';
 import type { AgentView } from './roster';
 import { inheritancePolicy, type WorkerTask } from '@shared/orchestration';
 import { assignPersonas } from '@shared/agentPersona';
+import { redactForPresenter } from './presenter';
 import { agentFixture, createThemedMount, el, query, typeInto } from './testUtils';
 
 let queueListener: ((event: ChatQueueEvent) => void) | null = null;
@@ -23,7 +33,11 @@ const chat = {
     };
   }),
   getSession: vi.fn(),
+  getQueuedMessages: vi.fn(),
   getHeldRelays: vi.fn(),
+  onAttachmentUploadProgress: vi.fn(() => () => undefined),
+  pickAttachments: vi.fn<() => Promise<AttachmentUploadResult>>(),
+  cancelAttachmentUpload: vi.fn(),
   resolveHeldRelay: vi.fn(),
   regenerateReply: vi.fn(),
   sendMessage: vi.fn(),
@@ -65,6 +79,15 @@ const sessionWithMessages = (...messages: Array<Partial<ChatMessage>>) => ({
 });
 
 const input = () => el('orchestrator-peek-reply-input') as HTMLTextAreaElement;
+const attachment: ChatAttachment = {
+  id: 'attachment-1',
+  kind: 'text',
+  name: 'notes.txt',
+  mediaType: 'text/plain',
+  byteSize: 10,
+  sourceBytes: 10,
+};
+const pickFile = () => act(async () => el('orchestrator-peek-attach-btn').click());
 
 const longTask = (): WorkerTask => ({
   version: 1,
@@ -127,12 +150,15 @@ beforeEach(() => {
   queueListener = null;
   queueListeners.clear();
   chat.getSession.mockResolvedValue(sessionWith('message 1', 'message 2', 'message 3', 'message 4'));
+  chat.getQueuedMessages.mockResolvedValue([]);
   chat.sendMessage.mockResolvedValue({ ok: true, messageId: 'x' });
   chat.cancelQueuedMessage.mockResolvedValue(undefined);
   chat.sendQueuedMessageNow.mockResolvedValue(undefined);
   chat.respondToApproval.mockResolvedValue(undefined);
   chat.listModels.mockResolvedValue({ models: [] });
   chat.getHeldRelays.mockResolvedValue([]);
+  chat.pickAttachments.mockReset().mockResolvedValue({ attachments: [attachment], rejected: [], failed: [] });
+  chat.cancelAttachmentUpload.mockResolvedValue(undefined);
   chat.resolveHeldRelay.mockResolvedValue(undefined);
   (window as unknown as { b4m: unknown }).b4m = { host: chatBackedHostBridge(), chat };
 });
@@ -183,7 +209,7 @@ describe('AgentPeekDrawer', () => {
     // The full conversation, not only the last three messages.
     for (const message of ['message 1', 'message 2', 'message 4']) expect(context.textContent).toContain(message);
     expect(query('orchestrator-peek-context-toggle')).toBeNull();
-    for (const action of ['reply-input', 'send-btn', 'open-btn', 'actions-menu-btn', 'close-btn']) {
+    for (const action of ['reply-input', 'send-btn', 'open-btn', 'actions-menu-btn', 'header']) {
       expect(context.contains(el(`orchestrator-peek-${action}`)), action).toBe(false);
     }
     const style = getComputedStyle(el('orchestrator-peek-drawer'));
@@ -195,7 +221,95 @@ describe('AgentPeekDrawer', () => {
     const drawer = el('orchestrator-peek-drawer');
     expect(drawer.getAttribute('role')).toBe('region');
     expect(drawer.getAttribute('aria-label')).toMatch(/^Agent details: /);
-    expect(el('orchestrator-peek-close-btn').getAttribute('aria-label')).toBe('Close agent details');
+    expect(query('orchestrator-peek-close-btn'), 'closed by Escape or a click outside, not a button').toBeNull();
+  });
+
+  it('shows the model display name beside the state chip, falling back to the raw id', async () => {
+    chat.listModels.mockResolvedValue({ models: [{ id: 'gpt-5.2', name: 'GPT-5.2' } as ChatModelOption] });
+    await renderDrawer(agentFixture('a1', 'working', { model: 'gpt-5.2' }));
+    expect(el('orchestrator-peek-model').textContent).toBe('GPT-5.2');
+    expect(el('orchestrator-peek-model').getAttribute('title')).toBe('GPT-5.2');
+    expect(el('orchestrator-peek-status-row').contains(el('orchestrator-peek-model'))).toBe(true);
+
+    await renderDrawer(agentFixture('a2', 'working', { model: 'unlisted-model' }));
+    expect(el('orchestrator-peek-model').textContent).toBe('unlisted-model');
+  });
+
+  it('omits the model line when the agent has no model', async () => {
+    await renderDrawer(agentFixture('a1', 'working', { model: '' }));
+    expect(query('orchestrator-peek-model')).toBeNull();
+  });
+
+  it('still shows the model for a presenter-redacted agent', async () => {
+    const real = agentFixture('a1', 'working', { model: 'gpt-5.2', title: 'Secret customer task' });
+    const [redacted] = redactForPresenter({ agents: [real], parent: {}, approvals: [] }, new Map([['a1', 1]])).agents;
+    await renderDrawer(redacted);
+    expect(el('orchestrator-peek-model').textContent).toBe('gpt-5.2');
+    expect(document.body.textContent).not.toContain('Secret customer task');
+  });
+
+  it('gives the title its own row, with the full title on hover, and the status chips beneath it', async () => {
+    const title = 'Status of the very long agent task title that cannot fit beside its chips';
+    await renderDrawer(agentFixture('a1', 'working', { title }));
+    const header = el('orchestrator-peek-header');
+    const titleEl = el('orchestrator-peek-title');
+    // The title row: the title, then the stage's More menu when it lends one.
+    expect(header.firstElementChild?.firstElementChild).toBe(titleEl);
+    expect(titleEl.textContent).toBe(title);
+    expect(titleEl.getAttribute('title')).toBe(title);
+    const statusRow = el('orchestrator-peek-status-row');
+    expect(header.lastElementChild).toBe(statusRow);
+    expect(statusRow.contains(titleEl)).toBe(false);
+    expect(statusRow.textContent).not.toBe('');
+  });
+
+  it('folds the injected task preamble and clamps a long prompt behind Show more', async () => {
+    const preamble = '[You are running in a git worktree made for this task: /wt/x, on a new\nbranch b cut from main.]';
+    const task = Array.from({ length: 12 }, (_, index) => `Line ${index} of the task`).join('\n');
+    chat.getSession.mockResolvedValue(
+      sessionWithMessages({ role: 'user', content: `${preamble}\n\n${task}` }, { content: 'on it' })
+    );
+    await renderDrawer(agentFixture('a1'));
+    expect(el('chat-message-user-text').textContent).toBe(task);
+    expect(query('chat-message-user-preamble')).toBeNull();
+    await act(async () => el('chat-message-user-preamble-toggle').click());
+    expect(el('chat-message-user-preamble').textContent).toBe(preamble);
+
+    const more = el('chat-message-user-more-btn');
+    expect(more.textContent).toBe('Show more');
+    expect(getComputedStyle(el('chat-message-user-text')).overflow).toBe('hidden');
+    await act(async () => more.click());
+    expect(el('chat-message-user-more-btn').textContent).toBe('Show less');
+    expect(getComputedStyle(el('chat-message-user-text')).overflow).not.toBe('hidden');
+  });
+
+  it('leaves a short prompt whole, with no toggles', async () => {
+    chat.getSession.mockResolvedValue(sessionWithMessages({ role: 'user', content: 'go' }));
+    await renderDrawer(agentFixture('a1'));
+    expect(el('chat-message-user-text').textContent).toBe('go');
+    expect(query('chat-message-user-more-btn')).toBeNull();
+    expect(query('chat-message-user-preamble-toggle')).toBeNull();
+  });
+
+  it('opens on the newest message and follows new ones, until the reader scrolls up', async () => {
+    let height = 900;
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => height);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+    await renderDrawer(agentFixture('a1'));
+    const thread = el('chat-thread');
+    expect(thread.scrollTop).toBe(900);
+
+    height = 1200;
+    chat.getSession.mockResolvedValue(sessionWith('message 1', 'message 2', 'message 3', 'message 4', 'message 5'));
+    await renderDrawer(agentFixture('a1', 'working', { updatedAt: '2026-10-02T00:00:00.000Z' }));
+    expect(thread.scrollTop).toBe(1200);
+
+    thread.scrollTop = 100;
+    await act(async () => thread.dispatchEvent(new Event('scroll')));
+    height = 1500;
+    chat.getSession.mockResolvedValue(sessionWith('message 1', 'message 2', 'message 3', 'message 4', 'm5', 'm6'));
+    await renderDrawer(agentFixture('a1', 'working', { updatedAt: '2026-10-03T00:00:00.000Z' }));
+    expect(thread.scrollTop, 'a reader who scrolled up stays put').toBe(100);
   });
 
   it('refetches when the agent updatedAt changes, ignoring a fetch that resolves after the newer one', async () => {
@@ -272,9 +386,48 @@ describe('AgentPeekDrawer', () => {
     expect(chat.sendMessage).not.toHaveBeenCalled();
     await pressEnter();
     expect(chat.sendMessage).toHaveBeenCalledTimes(1);
-    expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'a1', text: 'hello' });
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(chat.sendMessage).toHaveBeenCalledWith({ sessionId: 'a1', text: 'hello', typedText: 'hello' });
+    expect(query('thread-queued-list')).toBeNull();
     expect(input().value).toBe('');
+  });
+
+  it('leaves Escape alone in the peek drawer reply box', async () => {
+    await renderDrawer(agentFixture('a1'));
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => {
+      input().dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('stops a running turn on Escape only when the reply box opts in', async () => {
+    const stop = vi.fn();
+    const renderBox = (streaming: boolean) =>
+      themed.render(
+        <ReplyBox
+          agentId="a1"
+          hostId={LOCAL_HOST_ID}
+          canAttach={false}
+          actionButton={null}
+          onSent={() => undefined}
+          stopTurn={{ streaming, stop }}
+        />
+      );
+    const pressEscape = (init: KeyboardEventInit = {}) =>
+      act(async () => {
+        input().dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init })
+        );
+      });
+    await renderBox(false);
+    await pressEscape();
+    expect(stop).not.toHaveBeenCalled();
+    themed.unmount();
+    await renderBox(true);
+    await pressEscape({ isComposing: true });
+    expect(stop, 'Escape that cancels an IME candidate').not.toHaveBeenCalled();
+    await pressEscape();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 
   it('sends once when Enter is pressed twice before the first send settles', async () => {
@@ -289,7 +442,43 @@ describe('AgentPeekDrawer', () => {
     expect(chat.sendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the queued note, cancels, and sends now with the queued id', async () => {
+  it('uploads a file to the selected agent and sends it without text', async () => {
+    let finishUpload!: (result: AttachmentUploadResult) => void;
+    chat.pickAttachments.mockReturnValueOnce(new Promise(resolve => (finishUpload = resolve)));
+    await renderDrawer(agentFixture('worker-1'));
+    await pickFile();
+    expect(chat.pickAttachments).toHaveBeenCalledWith(LOCAL_HOST_ID, 'worker-1', expect.any(String));
+    expect((el('orchestrator-peek-send-btn') as HTMLButtonElement).disabled).toBe(true);
+    expect((el('orchestrator-peek-attach-btn') as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => finishUpload({ attachments: [attachment], rejected: [], failed: [] }));
+    expect(el('attachment-row').textContent).toContain('notes.txt');
+    await pressEnter();
+    expect(chat.sendMessage).toHaveBeenCalledWith({
+      sessionId: 'worker-1',
+      text: '',
+      typedText: '',
+      attachments: [attachment],
+    });
+    expect(query('attachment-row')).toBeNull();
+  });
+
+  it('keeps a refused attachment available for retry and scopes it to the selected agent', async () => {
+    chat.sendMessage.mockResolvedValueOnce({ ok: false, error: 'Could not send the attachment' });
+    await renderDrawer(agentFixture('worker-1'));
+    await pickFile();
+    await typeAndSend('Look at these notes');
+    expect(el('orchestrator-peek-error').textContent).toBe('Could not send the attachment');
+    expect(el('attachment-row').textContent).toContain('notes.txt');
+    expect(input().value).toBe('Look at these notes');
+
+    await renderDrawer(agentFixture('worker-2'));
+    expect(query('attachment-row')).toBeNull();
+    await typeAndSend('hello');
+    expect(chat.sendMessage).toHaveBeenLastCalledWith({ sessionId: 'worker-2', text: 'hello', typedText: 'hello' });
+  });
+
+  it('shows the queued reply in history and keeps its queue actions', async () => {
     chat.sendMessage.mockResolvedValue({
       ok: true,
       queued: true,
@@ -297,26 +486,29 @@ describe('AgentPeekDrawer', () => {
     });
     await renderDrawer(agentFixture('a1'));
     await typeAndSend('hello');
-    expect(el('orchestrator-peek-queued-note').textContent).toContain(
-      'Queued - it will send when this agent finishes its current step.'
-    );
-    await act(async () => el('orchestrator-peek-queued-send-now-btn').click());
+    const queuedReply = el('thread-queued-message');
+    expect(el('chat-thread').contains(queuedReply)).toBe(true);
+    expect(queuedReply.textContent).toContain('Queued');
+    expect(queuedReply.textContent).toContain('hello');
+    await act(async () => el('thread-queued-send-now-btn').click());
     expect(chat.sendQueuedMessageNow).toHaveBeenCalledWith('a1', 'q1');
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
 
     await typeAndSend('again');
-    await act(async () => el('orchestrator-peek-queued-cancel-btn').click());
+    await act(async () => el('thread-queued-cancel-btn').click());
     expect(chat.cancelQueuedMessage).toHaveBeenCalledWith('a1', 'q1');
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
 
     chat.cancelQueuedMessage.mockRejectedValueOnce(new Error('too late'));
     await typeAndSend('third');
-    await act(async () => el('orchestrator-peek-queued-cancel-btn').click());
-    expect(el('orchestrator-peek-error').textContent, 'a failed settle keeps the note and says why').toBe('too late');
-    expect(query('orchestrator-peek-queued-note')).not.toBeNull();
+    await act(async () => el('thread-queued-cancel-btn').click());
+    expect(el('orchestrator-peek-error').textContent, 'a failed action keeps the queued reply and says why').toBe(
+      'too late'
+    );
+    expect(query('thread-queued-list')).not.toBeNull();
   });
 
-  it('clears the queued note once the message leaves that session queue', async () => {
+  it('clears the queued reply once the message leaves that session queue', async () => {
     const message = { id: 'q1', sessionId: 'a1', text: 'hello' } as ChatQueuedMessage;
     chat.sendMessage.mockResolvedValue({ ok: true, queued: true, message });
     await renderDrawer(agentFixture('a1'));
@@ -326,10 +518,10 @@ describe('AgentPeekDrawer', () => {
     const emit = (event: ChatQueueEvent) => act(async () => queueListener?.(event));
     await emit({ sessionId: 'other', queued: [] });
     await emit({ sessionId: 'a1', queued: [message] });
-    expect(query('orchestrator-peek-queued-note')).not.toBeNull();
+    expect(query('thread-queued-list')).not.toBeNull();
 
     await emit({ sessionId: 'a1', queued: [] });
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
 
     themed.unmount();
     expect(queueUnsubscribe.mock.calls.length, 'every queue subscription ends on unmount').toBe(
@@ -337,7 +529,16 @@ describe('AgentPeekDrawer', () => {
     );
   });
 
-  it('never shows the note when the queue drains before the send resolves', async () => {
+  it('loads an existing queued reply when the scene conversation opens', async () => {
+    chat.getQueuedMessages.mockResolvedValueOnce([
+      { id: 'q1', sessionId: 'a1', text: 'already waiting', queuedAt: '2026-10-01T00:00:00.000Z' },
+    ]);
+    await renderDrawer(agentFixture('a1'));
+    expect(chat.getQueuedMessages).toHaveBeenCalledWith('a1');
+    expect(el('thread-queued-message').textContent).toContain('already waiting');
+  });
+
+  it('never shows the queued reply when the queue drains before the send resolves', async () => {
     const message = { id: 'q1', sessionId: 'a1', text: 'hello' } as ChatQueuedMessage;
     // Main announces the enqueue, the reply ends and flushes it, and only then does the invoke resolve.
     chat.sendMessage.mockImplementation(async () => {
@@ -347,7 +548,113 @@ describe('AgentPeekDrawer', () => {
     });
     await renderDrawer(agentFixture('a1'));
     await typeAndSend('hello');
-    expect(query('orchestrator-peek-queued-note')).toBeNull();
+    expect(query('thread-queued-list')).toBeNull();
+  });
+
+  it.each([false, true])('restores a returned queued attachment (early return: %s)', async early => {
+    const message = { id: 'q1', sessionId: 'a1', text: 'hello', attachments: [attachment] } as ChatQueuedMessage;
+    const returned = {
+      sessionId: 'a1',
+      queued: [],
+      returned: { messages: [message], reason: 'refused', detail: 'This model could not read the file.' },
+    } satisfies ChatQueueEvent;
+    chat.sendMessage.mockImplementationOnce(async () => {
+      if (early) queueListener?.(returned);
+      return { ok: true, queued: true, message };
+    });
+    await renderDrawer(agentFixture('a1'));
+    await pickFile();
+    await typeAndSend('hello');
+    if (!early) {
+      expect(query('attachment-row')).toBeNull();
+      await act(async () => queueListener?.(returned));
+    }
+    expect(query('thread-queued-list')).toBeNull();
+    expect(el('orchestrator-peek-error').textContent).toBe(returned.returned.detail);
+    expect(el('attachment-row').textContent).toContain('notes.txt');
+    expect(input().value).toBe('hello');
+  });
+
+  it('puts a returned text-only queued message back in the box', async () => {
+    const message = { id: 'q1', sessionId: 'a1', text: 'use the second clip' } as ChatQueuedMessage;
+    chat.sendMessage.mockResolvedValueOnce({ ok: true, queued: true, message });
+    await renderDrawer(agentFixture('a1'));
+    await typeAndSend('use the second clip');
+    expect(input().value).toBe('');
+    await act(async () =>
+      queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [message], reason: 'stopped' } })
+    );
+    expect(query('thread-queued-list')).toBeNull();
+    expect(input().value).toBe('use the second clip');
+  });
+
+  it('puts back a message queued before the box mounted when Stop hands it back', async () => {
+    const message = { id: 'q1', sessionId: 'a1', text: 'use the second clip' } as ChatQueuedMessage;
+    chat.getQueuedMessages.mockResolvedValue([message]);
+    await themed.render(
+      <ReplyBox
+        agentId="a1"
+        hostId={LOCAL_HOST_ID}
+        canAttach={false}
+        actionButton={null}
+        onSent={() => undefined}
+        stopTurn={{ streaming: true, stop: () => undefined }}
+      />
+    );
+    await act(async () =>
+      queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [message], reason: 'stopped' } })
+    );
+    expect(input().value).toBe('use the second clip');
+  });
+
+  it.each([false, true])(
+    'puts back every draft the Stop return hands back (before the first queue read: %s)',
+    async beforeRead => {
+      const first = { id: 'q1', sessionId: 'a1', text: 'first' } as ChatQueuedMessage;
+      const second = { id: 'q2', sessionId: 'a1', text: 'second' } as ChatQueuedMessage;
+      let finishRead: (messages: ChatQueuedMessage[]) => void = () => {};
+      chat.getQueuedMessages.mockReturnValue(new Promise(resolve => (finishRead = resolve)));
+      await themed.render(
+        <ReplyBox
+          agentId="a1"
+          hostId={LOCAL_HOST_ID}
+          canAttach={false}
+          actionButton={null}
+          onSent={() => undefined}
+          stopTurn={{ streaming: true, stop: () => undefined }}
+        />
+      );
+      if (!beforeRead) await act(async () => finishRead([first, second]));
+      await act(async () =>
+        queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [first, second], reason: 'stopped' } })
+      );
+      if (beforeRead) await act(async () => finishRead([]));
+      expect(input().value).toBe('first\n\nsecond');
+    }
+  );
+
+  it('puts back every draft a Stop return handed back while Send was pending, once and in order', async () => {
+    const first = { id: 'q1', sessionId: 'a1', text: 'first' } as ChatQueuedMessage;
+    const second = { id: 'q2', sessionId: 'a1', text: 'second' } as ChatQueuedMessage;
+    let finishSend: (value: unknown) => void = () => {};
+    chat.sendMessage.mockReturnValue(new Promise(resolve => (finishSend = resolve)));
+    await themed.render(
+      <ReplyBox
+        agentId="a1"
+        hostId={LOCAL_HOST_ID}
+        canAttach={false}
+        actionButton={null}
+        onSent={() => undefined}
+        stopTurn={{ streaming: true, stop: () => undefined }}
+      />
+    );
+    await typeInto(input(), 'hello');
+    await pressEnter();
+    await act(async () =>
+      queueListener?.({ sessionId: 'a1', queued: [], returned: { messages: [first, second], reason: 'stopped' } })
+    );
+    await act(async () => finishSend({ ok: true, messageId: 'x' }));
+    expect(input().value).toBe('first\n\nsecond');
   });
 
   it('shows the error when the send is refused or throws', async () => {
@@ -407,8 +714,8 @@ describe('AgentPeekDrawer', () => {
           toolCalls: [{ ...awaitingCall('ap-1', 'rm -rf build'), status: 'done', approvalId: undefined }],
         })
       );
-      await act(async () => el('chat-tool-approve-once').click());
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'once' });
+      await act(async () => el('chat-tool-approve-always').click());
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'always' });
       expect(chat.taskAction).not.toHaveBeenCalled();
       expect(query('chat-tool-approval')).toBeNull();
     });
@@ -442,7 +749,7 @@ describe('AgentPeekDrawer', () => {
       chat.getSession.mockResolvedValue(pendingSession());
       chat.respondToApproval.mockRejectedValue(new Error('gate gone'));
       await renderDrawer(agentFixture('child-1', 'needs-you'));
-      await act(async () => el('chat-tool-approve-once').click());
+      await act(async () => el('chat-tool-approve-always').click());
       expect(el('orchestrator-peek-load-error').textContent).toBe('gate gone');
       expect(query('chat-tool-approval')).not.toBeNull();
     });
@@ -524,20 +831,31 @@ describe('structured task actions in the conversation drawer', () => {
     const workerTask = longTask();
     if (workerTask.state.status !== 'completed') throw new Error('Expected a completed task fixture');
     chat.taskAction.mockResolvedValue({
+      id: 'a1',
       workerTask: { ...workerTask, state: { ...workerTask.state, accepted: true, assessment: 'Reviewed evidence' } },
     });
     await renderDrawer(agentFixture('a1', 'done', { workerTask }));
     expect(query('agent-task-panel')).toBeNull();
+    expect(el('orchestrator-peek-status-row').contains(el('orchestrator-peek-task-toggle'))).toBe(true);
+    expect(el('orchestrator-peek-task-controls').hidden).toBe(true);
     expect(el('orchestrator-peek-task-toggle').getAttribute('aria-expanded')).toBe('false');
     await openTaskControls();
     expect(el('orchestrator-peek-task-toggle').getAttribute('aria-controls')).toBe(
       el('orchestrator-peek-task-controls').id
     );
+    expect(el('orchestrator-peek-task-controls').hidden).toBe(false);
+    expect(el('orchestrator-peek-task-toggle').getAttribute('data-open')).toBe('true');
+    expect(el('orchestrator-peek-task-controls').contains(el('agent-task-details'))).toBe(true);
+    expect(el('orchestrator-peek-task-controls').querySelector('details')).toBeNull();
     expect(el('orchestrator-peek-conversation').textContent).toContain('message 1');
     expect(el('orchestrator-peek-task-controls').contains(el('orchestrator-peek-reply-input'))).toBe(false);
     await typeInto(taskNote(), 'Reviewed evidence');
     await openTaskControls();
     expect(el('orchestrator-peek-task-controls').hidden).toBe(true);
+    await openTaskControls();
+    await act(async () => el('orchestrator-peek-task-collapse').click());
+    expect(el('orchestrator-peek-task-controls').hidden).toBe(true);
+    expect(el('orchestrator-peek-task-toggle').getAttribute('aria-expanded')).toBe('false');
     await openTaskControls();
     expect(taskNote().value).toBe('Reviewed evidence');
     await act(async () => el('agent-task-accept-btn').click());
@@ -559,7 +877,7 @@ describe('structured task actions in the conversation drawer', () => {
       },
     };
     chat.listModels.mockResolvedValue({ models: [{ id: 'premium', name: 'Approved premium' }] });
-    chat.taskAction.mockResolvedValue({ workerTask });
+    chat.taskAction.mockResolvedValue({ id: 'a1', workerTask });
     await renderDrawer(
       agentFixture('a1', 'needs-you', {
         workerTask,
@@ -597,7 +915,7 @@ describe('structured task actions in the conversation drawer', () => {
       ...longTask(),
       state: { status: 'blocked', reason: 'Need input', evidence: ['Observed missing detail'] },
     };
-    chat.taskAction.mockResolvedValue({ workerTask });
+    chat.taskAction.mockResolvedValue({ id: 'a1', workerTask });
     await renderDrawer(agentFixture('a1', 'needs-you', { workerTask }));
     await openTaskControls();
     await typeInto(taskNote(), 'Use the documented interface');
@@ -615,6 +933,7 @@ describe('structured task actions in the conversation drawer', () => {
   it('keeps cancellation reachable while the task is running', async () => {
     const workerTask: WorkerTask = { ...longTask(), state: { status: 'running' } };
     chat.taskAction.mockResolvedValue({
+      id: 'a1',
       workerTask: { ...workerTask, state: { status: 'canceled', reason: 'Canceled by user.' } },
     });
     await renderDrawer(agentFixture('a1', 'working', { workerTask }));

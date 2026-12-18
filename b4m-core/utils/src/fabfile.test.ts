@@ -6,6 +6,7 @@ import {
 } from '@bike4mind/common';
 import type { BaseStorage } from '@bike4mind/fab-pipeline';
 import type { Logger } from '@bike4mind/observability';
+import JSZip from 'jszip';
 
 const mockAxiosGet = vi.hoisted(() => vi.fn());
 vi.mock('axios', () => ({ default: { get: mockAxiosGet } }));
@@ -19,9 +20,9 @@ import {
   versionedFileKey,
 } from './fabfile';
 
-/** A one-page PDF reading `text`, with a correct xref table so pdf.js parses it without repair. */
-function tinyPdf(text: string): Buffer {
-  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
+/** A one-page PDF with one text line per argument and a correct xref table, so pdf.js parses it without repair. */
+function tinyPdf(...lines: string[]): Buffer {
+  const stream = `BT /F1 12 Tf 14 TL 72 720 Td ${lines.map(line => `(${line}) Tj`).join(' T* ')} ET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
@@ -201,6 +202,89 @@ describe('getFileContent PDF extraction', () => {
     mockAxiosGet.mockResolvedValue({ data: pdf });
 
     await expect(getFileContent(pdfFile, { storage, logger })).resolves.toContain('Invoice total 42');
+  });
+
+  it('keeps line breaks within a page and separates pages with a blank line', async () => {
+    vi.resetModules();
+    vi.doMock('unpdf', () => ({
+      getDocumentProxy: vi.fn().mockResolvedValue({}),
+      extractText: vi.fn().mockResolvedValue({ totalPages: 2, text: ['line one\nline two', 'line three'] }),
+    }));
+    mockAxiosGet.mockResolvedValue({ data: Buffer.from('%PDF-1.7') });
+    const { getFileContent: freshGetFileContent } = await import('./fabfile');
+
+    try {
+      await expect(freshGetFileContent(pdfFile, { storage, logger })).resolves.toBe('line one\nline two\n\nline three');
+    } finally {
+      vi.doUnmock('unpdf');
+      vi.resetModules();
+    }
+  });
+
+  it('keeps the line break between two lines of a really parsed PDF', async () => {
+    mockAxiosGet.mockResolvedValue({ data: tinyPdf('first line', 'second line') });
+
+    const content = await getFileContent(pdfFile, { storage, logger });
+
+    expect(content).toContain('\n');
+    expect(content).toContain('first line');
+    expect(content).toContain('second line');
+  });
+});
+
+describe('getFileContent PPTX extraction', () => {
+  const storage = {
+    getSignedUrl: vi.fn().mockResolvedValue('https://signed.example/deck.pptx'),
+  } as unknown as BaseStorage;
+  const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn() } as unknown as Logger;
+  const deckFile = { fileName: 'deck.pptx', filePath: 'k.pptx', mimeType: SupportedFabFileMimeTypes.PPTX };
+
+  async function deck(slides: string[]): Promise<Buffer> {
+    const zip = new JSZip();
+    slides.forEach((text, i) =>
+      zip.file(
+        `ppt/slides/slide${i + 1}.xml`,
+        `<p:sld xmlns:a="a" xmlns:p="p"><p:cSld><p:spTree><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:spTree></p:cSld></p:sld>`
+      )
+    );
+    return zip.generateAsync({ type: 'nodebuffer' });
+  }
+
+  it('reads every slide in numeric order, including the last one', async () => {
+    const titles = Array.from({ length: 12 }, (_, i) => `Title ${i + 1}`);
+    mockAxiosGet.mockResolvedValue({ data: await deck(titles) });
+
+    const text = await getFileContent(deckFile, { storage, logger });
+
+    expect(text.startsWith('Slide 1: Title 1')).toBe(true);
+    expect(text).toContain('Slide 10: Title 10');
+    expect(text.endsWith('Slide 12: Title 12')).toBe(true);
+    expect(text.indexOf('Slide 2:')).toBeLessThan(text.indexOf('Slide 10:'));
+  });
+
+  it('returns an empty string for a deck with no slide text', async () => {
+    mockAxiosGet.mockResolvedValue({ data: await deck(['', '']) });
+
+    await expect(getFileContent(deckFile, { storage, logger })).resolves.toBe('');
+  });
+
+  it('reports a non-zip upload as corrupted', async () => {
+    mockAxiosGet.mockResolvedValue({ data: Buffer.from('not a zip') });
+
+    await expect(getFileContent(deckFile, { storage, logger })).rejects.toThrow(/deck\.pptx.*corrupted/);
+  });
+
+  it('reports a slide entry that fails to inflate as corrupted', async () => {
+    const zip = new JSZip();
+    const name = 'ppt/slides/slide1.xml';
+    zip.file(name, `<p:sld><a:t>${'x'.repeat(2000)}</a:t></p:sld>`);
+    const bytes = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    // The local header's name is followed directly by the compressed data (no extra field here).
+    const dataAt = bytes.indexOf(name) + name.length;
+    bytes.fill(0xff, dataAt, dataAt + 16);
+    mockAxiosGet.mockResolvedValue({ data: bytes });
+
+    await expect(getFileContent(deckFile, { storage, logger })).rejects.toThrow(/deck\.pptx.*corrupted/);
   });
 });
 

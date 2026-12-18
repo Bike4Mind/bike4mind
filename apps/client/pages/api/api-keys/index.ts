@@ -1,11 +1,15 @@
-import { apiKeyRepository } from '@bike4mind/database';
-import { apiKeyService } from '@bike4mind/services';
+import { ApiKeyScope } from '@bike4mind/common';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { listOwnApiKeys } from '@bike4mind/auth/apiKeyService';
 import { baseApi } from '@server/middlewares/baseApi';
 
-const handler = baseApi().get(async (req, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.API_KEYS_MANAGE, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(async (req, res) => {
   const userId = req.user?.id;
 
-  const apiKeys = await apiKeyService.listOwnApiKeys(
+  const apiKeys = await listOwnApiKeys(
     userId,
     {
       db: {

@@ -192,3 +192,133 @@ describe('SlackChannelConfigModel - API posting opt-in', () => {
     expect(kept?.preferredModel).toBeUndefined();
   });
 });
+
+describe('SlackChannelConfigModel - app read opt-in', () => {
+  const readUpdate = {
+    slackTeamId: 'T-team-a',
+    organizationId: 'org-a',
+    configuredBy: 'owner-1',
+  };
+
+  it('defaults to off on a config created by the model-config flow', async () => {
+    await slackChannelConfigRepository.upsertByChannelId('C1', { slackTeamId: 'T-team-a', configuredBy: 'U1' });
+    const config = await slackChannelConfigRepository.findByChannelId('C1');
+    expect(config?.appReadEnabled).toBe(false);
+  });
+
+  it('creates the config when absent, with the granting organization and configuredBy', async () => {
+    const saved = await slackChannelConfigRepository.setAppReadByChannelId('C1', readUpdate);
+    expect(saved).toMatchObject({
+      channelId: 'C1',
+      slackTeamId: 'T-team-a',
+      appReadEnabled: true,
+      appReadOrganizationId: 'org-a',
+      configuredBy: 'owner-1',
+    });
+  });
+
+  it('refuses to re-home a channel configured under another workspace', async () => {
+    await slackChannelConfigRepository.upsertByChannelId('C1', { slackTeamId: 'T-team-b', configuredBy: 'U2' });
+    expect(await slackChannelConfigRepository.setAppReadByChannelId('C1', readUpdate)).toBeNull();
+    const config = await slackChannelConfigRepository.findByChannelId('C1');
+    expect(config).toMatchObject({ slackTeamId: 'T-team-b', appReadEnabled: false });
+  });
+
+  it('lists only the enabled channels of one workspace', async () => {
+    await slackChannelConfigRepository.setAppReadByChannelId('C1', readUpdate);
+    await slackChannelConfigRepository.setAppReadByChannelId('C2', { ...readUpdate, slackTeamId: 'T-team-b' });
+    await slackChannelConfigRepository.upsertByChannelId('C3', { slackTeamId: 'T-team-a', configuredBy: 'U1' });
+    const enabled = await slackChannelConfigRepository.findAppReadEnabledBySlackTeamId('T-team-a');
+    expect(enabled.map(c => c.channelId)).toEqual(['C1']);
+  });
+
+  it('disables only an enabled record of the same workspace, and never creates one', async () => {
+    await slackChannelConfigRepository.setAppReadByChannelId('C1', readUpdate);
+    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-b', 'org-a')).toBeNull();
+    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C9', 'T-team-a', 'org-a')).toBeNull();
+    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-a', 'org-b')).toBeNull();
+    expect((await slackChannelConfigRepository.findByChannelId('C1'))?.appReadEnabled).toBe(true);
+    expect(await SlackChannelConfig.countDocuments({ channelId: 'C9' })).toBe(0);
+
+    const before = await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-a', 'org-a');
+    expect(before?.appReadEnabled).toBe(true);
+    const after = await slackChannelConfigRepository.findByChannelId('C1');
+    expect(after?.appReadEnabled).toBe(false);
+    expect(after?.appReadOrganizationId).toBeUndefined();
+    expect(await slackChannelConfigRepository.disableAppReadByChannelId('C1', 'T-team-a', 'org-a')).toBeNull();
+  });
+
+  it("clears a workspace's opt-ins on disconnect, or only other organizations' on reconnect", async () => {
+    await slackChannelConfigRepository.setAppReadByChannelId('C1', readUpdate);
+    await slackChannelConfigRepository.setAppReadByChannelId('C2', { ...readUpdate, organizationId: 'org-b' });
+    await slackChannelConfigRepository.setAppReadByChannelId('C3', { ...readUpdate, slackTeamId: 'T-team-b' });
+
+    expect(await slackChannelConfigRepository.clearAppReadBySlackTeamId('T-team-a', 'org-a')).toEqual(['C2']);
+    expect((await slackChannelConfigRepository.findByChannelId('C1'))?.appReadEnabled).toBe(true);
+
+    expect(await slackChannelConfigRepository.clearAppReadBySlackTeamId('T-team-a')).toEqual(['C1']);
+    expect((await slackChannelConfigRepository.findByChannelId('C1'))?.appReadEnabled).toBe(false);
+    expect((await slackChannelConfigRepository.findByChannelId('C3'))?.appReadEnabled).toBe(true);
+  });
+
+  it('refuses to let the model-config flow move a read-enabled channel to another workspace', async () => {
+    await slackChannelConfigRepository.setAppReadByChannelId('C1', readUpdate);
+    const result = await slackChannelConfigRepository.upsertByChannelId('C1', {
+      slackTeamId: 'T-team-b',
+      configuredBy: 'U2',
+    });
+    expect(result).toBeNull();
+    expect(await slackChannelConfigRepository.findByChannelId('C1')).toMatchObject({
+      slackTeamId: 'T-team-a',
+      appReadEnabled: true,
+      appReadOrganizationId: 'org-a',
+    });
+  });
+
+  it('never lets the model-config flow set the app-read fields', async () => {
+    await slackChannelConfigRepository.upsertByChannelId('C1', {
+      slackTeamId: 'T-team-a',
+      configuredBy: 'U1',
+      appReadEnabled: true,
+      appReadOrganizationId: 'org-x',
+    });
+    const config = await slackChannelConfigRepository.findByChannelId('C1');
+    expect(config?.appReadEnabled).toBe(false);
+    expect(config?.appReadOrganizationId).toBeUndefined();
+  });
+
+  it("removes model settings within one workspace and keeps a channel's app read opt-in", async () => {
+    await slackChannelConfigRepository.upsertByChannelId('C1', {
+      slackTeamId: 'T-team-a',
+      configuredBy: 'U1',
+      preferredModel: 'some-model',
+    });
+    await slackChannelConfigRepository.setAppReadByChannelId('C1', readUpdate);
+
+    expect(await slackChannelConfigRepository.removeModelConfigByChannelId('C1', 'T-team-a')).toBe(true);
+    const config = await slackChannelConfigRepository.findByChannelId('C1');
+    expect(config).toMatchObject({ appReadEnabled: true, appReadOrganizationId: 'org-a' });
+    expect(config?.preferredModel).toBeUndefined();
+  });
+
+  it('keeps the two opt-ins independent of each other', async () => {
+    await slackChannelConfigRepository.setApiPostingByChannelId('C1', update);
+    await slackChannelConfigRepository.setAppReadByChannelId('C1', readUpdate);
+
+    await slackChannelConfigRepository.disableApiPostingByChannelId('C1', 'T-team-a');
+    expect(await slackChannelConfigRepository.findByChannelId('C1')).toMatchObject({
+      apiPostEnabled: false,
+      appReadEnabled: true,
+      appReadOrganizationId: 'org-a',
+    });
+
+    await slackChannelConfigRepository.setApiPostingByChannelId('C1', update);
+    await slackChannelConfigRepository.clearAppReadBySlackTeamId('T-team-a');
+    expect(await slackChannelConfigRepository.findByChannelId('C1')).toMatchObject({
+      apiPostEnabled: true,
+      apiPostAllowedKeyIds: ['key-1'],
+      apiPostOrganizationId: 'org-a',
+      appReadEnabled: false,
+    });
+  });
+});

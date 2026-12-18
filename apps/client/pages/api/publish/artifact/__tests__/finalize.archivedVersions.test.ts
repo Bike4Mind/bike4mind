@@ -45,6 +45,9 @@ vi.mock('@bike4mind/database', () => ({
     aggregate: (...a: unknown[]) => m.aggregate(...a),
   },
 }));
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
+  PublishedArtifact: { aggregate: (...a: unknown[]) => m.aggregate(...a) },
+}));
 vi.mock('@server/services/publish', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
   return {

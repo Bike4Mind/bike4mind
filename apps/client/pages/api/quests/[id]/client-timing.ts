@@ -1,6 +1,7 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { questRepository, sessionRepository } from '@bike4mind/database';
+import { questRepository } from '@bike4mind/database/models/content/QuestModel';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import type { Request } from 'express';
 import { z } from 'zod';
 

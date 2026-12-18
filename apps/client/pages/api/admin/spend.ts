@@ -3,6 +3,7 @@ import { usageEventRepository, cacheRepository } from '@bike4mind/database';
 import { organizationRepository } from '@bike4mind/database/infra';
 import { cacheService } from '@bike4mind/services';
 import {
+  ANALYTICS_PAGE_READ,
   ApiKeyScope,
   CreditHolderType,
   SPEND_ACCOUNT_FLAG_THRESHOLDS,
@@ -294,7 +295,7 @@ async function buildSpendData(query: Omit<SpendQuery, 'recache'>): Promise<Spend
  * spend just because its owner is an admin. JWT/browser admins skip that check and
  * still pass the admin permission gate.
  */
-const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
+const handler = adminApi({ adminPermissions: { GET: ANALYTICS_PAGE_READ }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
   async (req: Request<{}, {}, {}, SpendQuery>, res) => {
     const { recache, ...query } = QuerySchema.parse(req.query);
 

@@ -8,9 +8,10 @@ import {
   SupportedFabFileMimeTypes,
 } from '@bike4mind/common';
 import axios from 'axios';
+import JSZip from 'jszip';
 import { BadRequestError, CorruptedFileError } from './errors';
 import { Logger } from '@bike4mind/observability';
-import { BaseStorage } from '@bike4mind/fab-pipeline';
+import { BaseStorage, extractPptxSlideTexts } from '@bike4mind/fab-pipeline';
 
 export const getFileContent = async (
   fabFile: Pick<IFabFile, 'mimeType' | 'fileName' | 'filePath'>,
@@ -44,6 +45,7 @@ export const getFileContent = async (
       SupportedFabFileMimeTypes.DOCX,
       SupportedFabFileMimeTypes.XLS,
       SupportedFabFileMimeTypes.XLSX,
+      SupportedFabFileMimeTypes.PPTX,
     ].includes(fabFile.mimeType as SupportedFabFileMimeTypes)
       ? 'arraybuffer'
       : 'text',
@@ -60,8 +62,9 @@ export const getFileContent = async (
         // untransferable allocation pool, so pdf.js threw DataCloneError for any PDF under half the
         // pool size (and was handed the whole pool, not just this file's bytes).
         const pdf = await getDocumentProxy(new Uint8Array(data));
-        const { text } = await extractText(pdf, { mergePages: true });
-        content = text as string;
+        // mergePages would collapse all whitespace, erasing the line breaks pdf.js reports.
+        const { text } = await extractText(pdf);
+        content = text.join('\n\n');
       } catch (error) {
         if (isPasswordProtectedPdfError(error)) {
           throw new PasswordProtectedFileError();
@@ -129,6 +132,16 @@ export const getFileContent = async (
         throw error;
       }
       break;
+    case SupportedFabFileMimeTypes.PPTX: {
+      try {
+        const zip = await JSZip.loadAsync(Buffer.from(data, 'binary'));
+        content = (await extractPptxSlideTexts(zip, logger)).join('\n\n');
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        throw new CorruptedFileError(fabFile.fileName, 'PPTX', errorMessage);
+      }
+      break;
+    }
     case SupportedFabFileMimeTypes.TXT_PLAIN:
     case SupportedFabFileMimeTypes.TXT_MARKDOWN:
     case SupportedFabFileMimeTypes.TXT_MD_LEGACY:

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import { encryptAtRest, decryptAtRest, isSecretsAtRestConfigured } from '@bike4mind/utils/security';
 import mongoose, { Model, Schema } from 'mongoose';
 import { ISlackDevWorkspaceDocument, ISlackDevWorkspaceRepository } from '@bike4mind/common';
@@ -134,7 +135,7 @@ class SlackDevWorkspaceRepository
     const result = await this.model.findByIdAndUpdate(
       workspaceId,
       { isActive: false, deletedAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() || null;
   }
@@ -221,7 +222,7 @@ class SlackDevWorkspaceRepository
           // Don't set installedAt - will be set during OAuth installation
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     return workspace;
   }
@@ -247,7 +248,11 @@ class SlackDevWorkspaceRepository
    * Store or update the app configuration token for a workspace
    */
   async storeConfigToken(id: string, token: string): Promise<ISlackDevWorkspaceDocument | null> {
-    const result = await this.model.findByIdAndUpdate(id, { $set: { appConfigurationToken: token } }, { new: true });
+    const result = await this.model.findByIdAndUpdate(
+      id,
+      { $set: { appConfigurationToken: token } },
+      { returnDocument: 'after' }
+    );
     return result?.toJSON() || null;
   }
 }

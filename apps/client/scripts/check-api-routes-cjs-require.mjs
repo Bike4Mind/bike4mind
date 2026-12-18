@@ -31,9 +31,11 @@
 //
 // Why here: the self-host image workflow already runs a real `next build` on every PR that
 // touches the app, and its builder stage already hosts the post-build guards (pruneTestRoutes.mjs,
-// check-standalone-tree.mjs). The probe itself is not free: loading all ~812 routes took ~2
-// minutes wall / ~20 CPU-minutes on a 14-core host, plus a temporary copy of the standalone tree
-// (hundreds of MB, removed before the layer commits) - a few minutes on a CI runner, no new build.
+// check-standalone-tree.mjs). Nearly all of a route's load is the Turbopack runtime and chunks it
+// shares with every other route, so routes load in batches (BATCH_CHILD_SCRIPT): ~1330 routes take
+// ~30 s wall / ~1 CPU-minute on a 4-core host, against ~10 minutes / ~40 CPU-minutes at one child per
+// route, plus a temporary copy of the standalone tree (hundreds of MB, removed before the layer
+// commits).
 //
 // Turbopack reports an external module's load failure as a rejection whose message WRAPS the
 // underlying error code ("Failed to load external module <name>: Error [ERR_REQUIRE_ESM]: ..."),
@@ -80,6 +82,9 @@ export const SELF_HOST_CONFIG_MISSING = 'Self-host config missing';
 // extracts the last tagged line rather than parsing the whole stream.
 const REPORT_MARKER = '@@API_ROUTE_PROBE@@';
 
+// Routes per batch child (API_ROUTE_PROBE_BATCH_SIZE overrides; 1 restores one child per route).
+export const DEFAULT_BATCH_SIZE = 50;
+
 // Loader run in a child per route. require() is synchronous; when Turbopack emits the route as an
 // async module the loader awaits the exports promise (below), so an externalized import that
 // rejects after the module returns is caught, with an unhandledRejection backstop. The explicit
@@ -123,6 +128,77 @@ if (exported && typeof exported.then === 'function') {
 } else {
   settle();
 }
+`;
+
+// Batched loader: the same require/await/settle sequence as CHILD_SCRIPT, one route at a time, so
+// the shared Turbopack runtime and chunks load once per child instead of once per route. It stops
+// at the first route that does not load cleanly: whatever that route left half-initialized could
+// change what the next route sees, so that route and every route after it go back to CHILD_SCRIPT.
+// It also stops after a clean route that changed process.env or Node's CJS resolver/loader: a later
+// route could then resolve, or skip a config throw, in a state it never has when loaded alone.
+const BATCH_CHILD_SCRIPT = `
+const Module = require('node:module');
+const files = process.argv.slice(1);
+const write = (report) => {
+  process.stdout.write(${JSON.stringify(REPORT_MARKER)} + JSON.stringify(report) + '\\n');
+};
+const snapshot = () => [
+  JSON.stringify(Object.keys(process.env).sort().map((key) => [key, process.env[key]])),
+  Module._resolveFilename,
+  Module._load,
+  Module.prototype.require,
+  Module._extensions['.js'],
+  Module._nodeModulePaths,
+];
+const startEnv = { ...process.env };
+let baseline;
+// The first route to load in any process, batched or alone, installs Next's require hooks and the
+// Turbopack runtime's TURBOPACK=1, so the baseline is taken after it; it may add only that env key.
+const tainted = () => {
+  if (baseline) return snapshot().some((value, i) => value !== baseline[i]);
+  baseline = snapshot();
+  const keys = new Set([...Object.keys(startEnv), ...Object.keys(process.env)]);
+  return [...keys].some((key) => key !== 'TURBOPACK' && process.env[key] !== startEnv[key]);
+};
+let index = -1;
+let stopped = false;
+const exit = () => {
+  write({ end: true, maxRSS: process.resourceUsage().maxRSS });
+  process.exit(0);
+};
+const report = (error) => {
+  if (stopped) return;
+  stopped = true;
+  const code = error && error.code;
+  const message = error && error.message ? String(error.message) : String(error);
+  write({ index, loaded: false, code, message });
+  exit();
+};
+process.on('unhandledRejection', (error) => report(error));
+const next = () => {
+  index += 1;
+  if (index >= files.length) return exit();
+  let exported;
+  try {
+    exported = require(files[index]);
+  } catch (error) {
+    return report(error);
+  }
+  const settle = () => {
+    setTimeout(() => {
+      if (stopped) return;
+      write({ index, loaded: true });
+      if (tainted()) return exit();
+      next();
+    }, 25);
+  };
+  if (exported && typeof exported.then === 'function') {
+    exported.then(settle, report);
+  } else {
+    settle();
+  }
+};
+next();
 `;
 
 /**
@@ -308,6 +384,109 @@ function probeRoute(file, timeoutMs) {
   });
 }
 
+/**
+ * Loads `files` in one BATCH_CHILD_SCRIPT child. Each route gets the full per-route timeout from
+ * the previous route's report, so a batch is bounded by files.length * timeoutMs. Returns the
+ * per-route reports it received (index-aligned, missing where the child never got that far) and
+ * the child's peak RSS in KiB when it exited cleanly enough to say.
+ */
+function probeBatch(files, timeoutMs) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ['--no-experimental-require-module', '-e', BATCH_CHILD_SCRIPT, ...files], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const reports = new Array(files.length);
+    let maxRSS;
+    let buffered = '';
+    let timer;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    };
+    arm();
+    child.stdout.on('data', (chunk) => {
+      buffered += chunk;
+      let newline;
+      while ((newline = buffered.indexOf('\n')) !== -1) {
+        const parsed = parseChildReport(buffered.slice(0, newline));
+        buffered = buffered.slice(newline + 1);
+        if (!parsed || typeof parsed !== 'object') continue;
+        if (parsed.end) {
+          maxRSS = parsed.maxRSS;
+        } else if (Number.isInteger(parsed.index) && parsed.index >= 0 && parsed.index < files.length) {
+          reports[parsed.index] = parsed;
+          arm();
+        }
+      }
+    });
+    const done = () => {
+      clearTimeout(timer);
+      resolve({ reports, maxRSS });
+    };
+    child.on('error', done);
+    child.on('close', done);
+  });
+}
+
+/** API_ROUTE_PROBE_BATCH_SIZE as a positive integer; 1 forces one child per route. */
+export function parseBatchSize(value, fallback = DEFAULT_BATCH_SIZE) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : fallback;
+}
+
+/** Splits `items` into consecutive slices of at most `size`, keeping order. */
+export function toBatches(items, size) {
+  const batches = [];
+  for (let start = 0; start < items.length; start += size) batches.push(items.slice(start, start + size));
+  return batches;
+}
+
+/**
+ * Routes are loaded in batches (see BATCH_CHILD_SCRIPT). Only a clean load is taken from a batch;
+ * every route a batch did not report as clean is re-probed alone with CHILD_SCRIPT, and that
+ * result is final, so a failure is reported exactly as the one-route-per-child probe reports it.
+ */
+async function probeRoutes(modules, nextDir, { timeoutMs, batchSize, concurrency }) {
+  const probeAlone = async (rel) => {
+    const result = await probeRoute(path.resolve(nextDir, rel), timeoutMs);
+    return { rel, result, status: classifyLoadResult(result) };
+  };
+  if (batchSize <= 1) {
+    return { results: await mapWithConcurrency(modules, concurrency, probeAlone), stats: null };
+  }
+
+  const batches = toBatches(modules, batchSize);
+  const outcomes = await mapWithConcurrency(batches, concurrency, (batch) =>
+    probeBatch(
+      batch.map((rel) => path.resolve(nextDir, rel)),
+      timeoutMs
+    )
+  );
+  const byRel = new Map();
+  const retry = [];
+  let fellBack = 0;
+  let peakRSS = 0;
+  batches.forEach((batch, batchIndex) => {
+    const { reports, maxRSS } = outcomes[batchIndex];
+    if (maxRSS > peakRSS) peakRSS = maxRSS;
+    let clean = true;
+    batch.forEach((rel, i) => {
+      if (reports[i] && reports[i].loaded === true) {
+        byRel.set(rel, { rel, result: {}, status: PASS });
+      } else {
+        clean = false;
+        retry.push(rel);
+      }
+    });
+    if (!clean) fellBack += 1;
+  });
+  for (const entry of await mapWithConcurrency(retry, concurrency, probeAlone)) byRel.set(entry.rel, entry);
+  return {
+    results: modules.map((rel) => byRel.get(rel)),
+    stats: { batches: batches.length, batchSize, fellBack, reprobed: retry.length, peakRSS },
+  };
+}
+
 async function mapWithConcurrency(items, limit, fn) {
   const results = new Array(items.length);
   let next = 0;
@@ -367,17 +546,22 @@ async function main() {
   }
 
   const timeoutMs = Number(process.env.API_ROUTE_PROBE_TIMEOUT_MS) || 20_000;
+  const batchSize = parseBatchSize(process.env.API_ROUTE_PROBE_BATCH_SIZE);
   const { nextDir, cleanup } = isolateStandaloneTree(standaloneRoot, nextDirRel);
   let results;
+  let stats;
   try {
     const concurrency = typeof os.availableParallelism === 'function' ? os.availableParallelism() : 4;
-    results = await mapWithConcurrency(modules, concurrency, async (rel) => {
-      const file = path.resolve(nextDir, rel);
-      const result = await probeRoute(file, timeoutMs);
-      return { rel, result, status: classifyLoadResult(result) };
-    });
+    ({ results, stats } = await probeRoutes(modules, nextDir, { timeoutMs, batchSize, concurrency }));
   } finally {
     cleanup();
+  }
+  if (stats) {
+    console.log(
+      `check-api-routes-cjs-require: ${stats.batches} batch(es) of up to ${stats.batchSize} routes, ` +
+        `${stats.fellBack} fell back, ${stats.reprobed} route(s) re-probed one per child, ` +
+        `peak batch child RSS ${Math.round(stats.peakRSS / 1024)} MiB`
+    );
   }
 
   const failures = results.filter((r) => r.status === FAIL);

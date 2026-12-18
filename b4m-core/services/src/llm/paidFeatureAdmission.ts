@@ -3,8 +3,8 @@ import {
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   PAID_PLAN_ENTITLEMENT_KEY,
   ServiceUnavailableError,
+  ForbiddenError,
 } from '@bike4mind/common';
-import { ForbiddenError } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
 
 type FreeTierUser = Parameters<typeof isFreeTierExempt>[0];
@@ -42,7 +42,9 @@ export async function assertPaidFeatureAccess({
     entitlementKeys = await getEntitlements();
   } catch (error) {
     Logger.warn('paidFeatureAdmission: entitlement read failed; cannot verify the plan', error);
-    throw new ServiceUnavailableError(`Could not verify your plan for ${featureLabel.toLowerCase()}. Please try again.`);
+    throw new ServiceUnavailableError(
+      `Could not verify your plan for ${featureLabel.toLowerCase()}. Please try again.`
+    );
   }
   if (holdsPaidPlan(entitlementKeys)) return;
   throw new ForbiddenError(`${featureLabel} requires a paid plan. Upgrade your plan to use it.`, {

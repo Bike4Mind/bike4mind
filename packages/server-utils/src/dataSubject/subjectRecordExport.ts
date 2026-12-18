@@ -14,7 +14,7 @@ import {
   type LeanDocument,
   type PersonalScope,
 } from './subjectMatcher';
-import type { DataHolder, DataHolderRegistry, UserReference } from './types';
+import { isShadowedCollectionAlias, type DataHolder, type DataHolderRegistry, type UserReference } from './types';
 
 /**
  * Walks the data-holder registry and yields, model by model, the records a data subject export
@@ -133,6 +133,7 @@ export class SubjectRecordExport {
   async *records(model: string): AsyncGenerator<ExportedRecord> {
     const holder = this.registry[model];
     if (!holder) throw new Error(`"${model}" is not in the data holder registry`);
+    if (isShadowedCollectionAlias(holder, this.registry)) return;
     const source =
       holder.kind === 'subject'
         ? this.subjectRecords(model, holder.references)
@@ -154,8 +155,10 @@ export class SubjectRecordExport {
   private async *subjectRecords(model: string, references: readonly UserReference[]): AsyncGenerator<ExportedRecord> {
     // The subject's own references sit on OTHER people's User documents (who invited whom), which
     // are not this person's to take, so only their own document is exported, less the people it
-    // names (their referrer, the admin who throttled them).
-    for await (const document of readDocuments(model, { _id: this.matcher.subject.userId })) {
+    // names (their referrer, the admin who throttled them). A person without an account has none.
+    const { userId } = this.matcher.subject;
+    if (!userId) return;
+    for await (const document of readDocuments(model, { _id: userId })) {
       yield this.withholdOthers(document, references);
     }
   }

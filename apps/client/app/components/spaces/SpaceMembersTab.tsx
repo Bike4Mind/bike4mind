@@ -80,7 +80,12 @@ const SpaceMembersTab: React.FC<Props> = ({ space, currentUserId }) => {
               onChange={(_e, value) =>
                 value && value !== person.role && setRole.mutate({ userId: person.userId, role: value })
               }
-              slotProps={{ button: { 'data-testid': `space-member-role-${person.userId}`, 'aria-label': 'Role' } }}
+              slotProps={{
+                button: {
+                  'data-testid': `space-member-role-${person.userId}`,
+                  'aria-label': `Role for ${personLabel(person)}`,
+                },
+              }}
             >
               <Option value="member">Member</Option>
               <Option value="admin">Admin</Option>

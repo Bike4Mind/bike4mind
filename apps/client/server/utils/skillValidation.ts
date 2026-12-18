@@ -5,7 +5,7 @@
  * constraints - see packages/database/src/models/ai/SkillModel.ts.
  */
 
-import { BadRequestError } from '@bike4mind/utils';
+import { BadRequestError } from '@bike4mind/common';
 import { checkSkillFiles, type ISkillFile } from '@bike4mind/common';
 import {
   normalizeClaudeCodeModel,

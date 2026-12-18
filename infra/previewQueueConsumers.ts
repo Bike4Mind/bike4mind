@@ -20,9 +20,8 @@ export const PREVIEW_SKIPPED_QUEUE_CONSUMERS = [
   'githubLakeRevokeQueue',
   // Needs a connected Slack workspace.
   'slackExportQueue',
-  // Ops pipelines: SRE crons only run where runsScheduledJobs is true, and the security scans,
-  // SRE Slack approvals and Overwatch ingest are not wired to previews.
-  'secopsTriageQueue',
+  // Ops pipelines: SRE crons only run where runsScheduledJobs is true, and the SRE Slack
+  // approvals and Overwatch ingest are not wired to previews.
   'sreFixQueue',
   'sreJobQueue',
   'overwatchAnalyticsQueue',
@@ -32,6 +31,25 @@ export const PREVIEW_SKIPPED_QUEUE_CONSUMERS = [
   // Admin email-marketing campaigns.
   'emailJobQueue',
   'emailBatchQueue',
+  // Needs a connected Google Drive.
+  'driveLakeIngestQueue',
+  'driveDisconnectPurgeQueue',
+  // Opt-in data-lake extras (AI tag suggestion, lake memory, model inconsistency detection). Lake
+  // upload and ingest do not wait on them.
+  'dataLakeTaxonomyQueue',
+  'lakeMemoryQueue',
+  'lakeInconsistencyModelQueue',
+  // Account, org and feedback-summary exports.
+  'accountDataExportQueue',
+  'questExportQueue',
+  // Proactive agent messages, asynchronous function invokes and outbound webhook retries.
+  'agentProactiveMessageQueue',
+  'callableFunctionCallQueue',
+  'webhookDeliveryQueue',
+  // Fed only by the deep-agent wake cron, which runs where runsScheduledJobs is true.
+  'deepAgentWakeQueue',
+  // Deletes purge generated media inline; the queue only takes what the inline budget left over.
+  'generatedMediaPurgeQueue',
 ] as const;
 
 export type PreviewSkippedQueue = (typeof PREVIEW_SKIPPED_QUEUE_CONSUMERS)[number];

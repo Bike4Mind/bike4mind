@@ -1,4 +1,5 @@
-import { FabFile, releaseNoteRepository } from '@bike4mind/database';
+import { FabFile } from '@bike4mind/database/models/content/FabFileModel';
+import { releaseNoteRepository } from '@bike4mind/database/models/content/ReleaseNoteModel';
 import { getWhatsNewMediaContract, isImageServeable, NotFoundError, releaseNoteMediaUrl } from '@bike4mind/common';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { storageReadOverrides } from '@bike4mind/utils/contentDisposition';

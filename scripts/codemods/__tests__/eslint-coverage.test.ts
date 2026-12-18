@@ -366,3 +366,60 @@ describe('CI gate backstop — error-severity rules that must stay at error', ()
     expect(messages.some(m => m.ruleId === 'react-hooks/error-boundaries' && m.severity === 2)).toBe(true);
   });
 });
+
+describe('@bike4mind/status-ui import boundary', () => {
+  let eslint: ESLint;
+
+  beforeAll(() => {
+    eslint = new ESLint({ cwd: ROOT });
+  });
+
+  async function lint(code: string, relativeFilePath: string) {
+    const results = await eslint.lintText(code, { filePath: path.join(ROOT, relativeFilePath) });
+    return results[0].messages;
+  }
+
+  const STATUS_UI_BOUNDARY = '@bike4mind/status-ui must not import app code, server code, Next.js or MUI';
+  const FILE = 'packages/status-ui/src/StatusPage.tsx';
+
+  const hasBoundaryError = (messages: Awaited<ReturnType<typeof lint>>) =>
+    messages.some(
+      m => m.ruleId === 'no-restricted-imports' && m.severity === 2 && m.message.includes(STATUS_UI_BOUNDARY)
+    );
+
+  it.each([
+    'next',
+    'next/link',
+    'next/navigation',
+    '@bike4mind/common',
+    '@server/utils/config',
+    '@client/app/hooks/data/settings',
+    '@pages/api/foo',
+    '@/server/utils/config',
+    '@bike4mind/client',
+    '@bike4mind/server-utils',
+    '@bike4mind/server-utils/status/feeds',
+    '@bike4mind/database',
+    '@mui/joy',
+    '@mui/joy/styles',
+    '@emotion/react',
+    '../../../../apps/client/app/router',
+  ])('flags the package importing %s', async specifier => {
+    expect(hasBoundaryError(await lint(`import x from '${specifier}';`, FILE))).toBe(true);
+  });
+
+  it.each(['@bike4mind/common/status', 'react', 'react/jsx-runtime', './format', './components/Link'])(
+    'does not flag the package importing %s',
+    async specifier => {
+      expect(hasBoundaryError(await lint(`import x from '${specifier}';`, FILE))).toBe(false);
+    }
+  );
+
+  it('does not apply the boundary to the app consuming the package', async () => {
+    const messages = await lint(
+      `import { StatusPage } from '@bike4mind/status-ui';\nimport x from '@mui/joy';`,
+      'apps/client/app/routes/status/StatusRoutePage.tsx'
+    );
+    expect(hasBoundaryError(messages)).toBe(false);
+  });
+});

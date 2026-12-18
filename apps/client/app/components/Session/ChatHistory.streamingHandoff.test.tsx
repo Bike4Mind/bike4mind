@@ -138,7 +138,6 @@ const older = {
 const History = ({ quest, streaming }: { quest: IChatHistoryItem; streaming: boolean }) => {
   const flattenQuests = streaming ? [{ ...quest, replies: [] }, older] : [quest, older];
   const items = buildChatHistory(flattenQuests, {
-    search: '',
     showPinnedOnly: false,
     activeStreamingQuestId: streaming ? quest.id! : null,
     streamingMessageData: streaming ? quest : null,
@@ -155,7 +154,6 @@ const History = ({ quest, streaming }: { quest: IChatHistoryItem; streaming: boo
           onDelete={noop}
           onPinToggle={noop}
           onSendMessage={sendMessage}
-          search=""
           model="gpt-4o"
           canUseAdminTools={false}
           virtuosoRef={virtuosoRef}

@@ -323,7 +323,7 @@ describe('processExecution iteration-gate wiring', () => {
     expect(start).toBeGreaterThanOrEqual(0);
     expect(start).toBeLessThan(source.indexOf('// Pre-flight credit check.'));
     expect(source.slice(start, start + 450)).toMatch(
-      /markFailed\(executionId, \{ message: spendFreezeDenial \}\);\s+await sendWs\('failed', \{ executionId, reason: SPEND_FROZEN_STOP_REASON \}\);\s+return;/
+      /failExecution\(logger, executionId, \{ message: spendFreezeDenial \}, context\);\s+await sendWs\('failed', \{ executionId, reason: SPEND_FROZEN_STOP_REASON \}\);\s+return;/
     );
   });
 

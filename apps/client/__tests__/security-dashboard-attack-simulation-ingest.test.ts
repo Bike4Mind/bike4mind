@@ -38,8 +38,10 @@ vi.mock('@aws-sdk/client-sqs', () => ({
   }),
 }));
 
-vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
-  getSourceQueueUrl: vi.fn().mockReturnValue('https://sqs.us-east-1.amazonaws.com/123/secopsTriageQueue'),
+const QUEUE_URL = 'https://sqs.us-east-1.amazonaws.com/123/scanFindingsQueue';
+const mockScanFindingsQueueUrl = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/security/scanFindingsQueue', () => ({
+  scanFindingsQueueUrl: mockScanFindingsQueueUrl,
 }));
 
 // Default behavior: tokens match. Individual tests override with mockReturnValueOnce(false)
@@ -59,9 +61,10 @@ vi.mock('@bike4mind/server-utils/security/resolveStage', () => ({
   resolveStage: vi.fn(() => 'dev'),
 }));
 
+const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('@bike4mind/observability', () => ({
   Logger: vi.fn(function () {
-    return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+    return mockLogger;
   }),
 }));
 
@@ -126,6 +129,7 @@ describe('attack-simulation-ingest API', () => {
     // vi.clearAllMocks resets the mockReturnValue for safeCompareTokens too - re-establish
     // the "tokens match" default so each test gets a clean slate.
     mockSafeCompareTokens.mockReturnValue(true);
+    mockScanFindingsQueueUrl.mockReturnValue(QUEUE_URL);
     mockBulkUpsertByFingerprint.mockResolvedValue({
       findings: [{ id: 'f1', severity: 'P1', fingerprint: sampleFinding.fingerprint }],
       newCount: 1,
@@ -371,7 +375,7 @@ describe('attack-simulation-ingest API', () => {
     expect(res.status).toHaveBeenCalledWith(201);
   });
 
-  it('fans findings out to the SecOps Triage SQS queue with mapped severities', async () => {
+  it('publishes findings to the scan findings queue with mapped severities', async () => {
     mockBulkUpsertByFingerprint.mockResolvedValueOnce({
       findings: [
         {
@@ -411,12 +415,13 @@ describe('attack-simulation-ingest API', () => {
 
     expect(mockSqsSend).toHaveBeenCalledTimes(1);
     const [sentCommand] = mockSqsSend.mock.calls[0];
+    expect((sentCommand as { QueueUrl: string }).QueueUrl).toBe(QUEUE_URL);
     const body = JSON.parse((sentCommand as { MessageBody: string }).MessageBody);
     expect(body.scanSource).toBe('active-defense');
     expect(body.stage).toBe('dev');
     expect(body.snapshotId).toBe('run-test-001');
     expect(body.findings).toHaveLength(2);
-    // P0 -> critical, P3 -> low - the mapping at the SecOps boundary
+    // P0 -> critical, P3 -> low - the mapping at the publish boundary
     expect(body.findings[0]).toMatchObject({ id: 'authz::GET /api/admin::leak', severity: 'critical' });
     expect(body.findings[1]).toMatchObject({ id: 'misc::GET /::low', severity: 'low' });
     expect(res.status).toHaveBeenCalledWith(201);
@@ -475,6 +480,33 @@ describe('attack-simulation-ingest API', () => {
 
     await handler(req, res);
 
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+
+  it('skips the publish quietly, and still returns 201, when no scan findings queue is contributed', async () => {
+    mockScanFindingsQueueUrl.mockReturnValue(undefined);
+    mockBulkUpsertByFingerprint.mockResolvedValueOnce(persistedSampleBulk);
+    const { req, res } = createMockReqRes();
+
+    await handler(req, res);
+
+    expect(mockSqsSend).not.toHaveBeenCalled();
+    expect(mockFindActiveByStage).not.toHaveBeenCalled();
+    expect(mockLogger.debug).toHaveBeenCalledTimes(1);
+    expect(mockLogger.error).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+
+  it('logs a registered but unlinked queue and still returns 201', async () => {
+    mockScanFindingsQueueUrl.mockImplementation(() => {
+      throw new Error('Missing source queue URL for: secopsTriageQueue');
+    });
+    const { req, res } = createMockReqRes();
+
+    await handler(req, res);
+
+    expect(mockSqsSend).not.toHaveBeenCalled();
+    expect(mockLogger.error).toHaveBeenCalledTimes(1);
     expect(res.status).toHaveBeenCalledWith(201);
   });
 

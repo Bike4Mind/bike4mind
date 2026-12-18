@@ -51,6 +51,27 @@ describe('useVerifyOTC — preserves re-issued pendingToken on failure', () => {
       result.current.mutateAsync({ email: 'x@test.com', code: '000000', pendingToken: 'ORIGINAL_TOKEN' })
     ).rejects.toMatchObject({ message: 'Invalid code.', code: 'CLIENT_ERROR_422' });
   });
+
+  it('passes the body field through, so the register form can pin an invite refusal on its field', async () => {
+    postMock.mockRejectedValueOnce(
+      makeVerify422({ error: 'Invalid invite code', field: 'inviteCode', pendingToken: 'REISSUED_TOKEN' })
+    );
+    const { result } = renderHook(() => useVerifyOTC(), { wrapper });
+
+    await expect(
+      result.current.mutateAsync({ email: 'x@test.com', code: '000000', pendingToken: 'ORIGINAL_TOKEN' })
+    ).rejects.toMatchObject({ message: 'Invalid invite code', field: 'inviteCode', pendingToken: 'REISSUED_TOKEN' });
+  });
+
+  it('leaves field unset when the body names none', async () => {
+    postMock.mockRejectedValueOnce(makeVerify422({ error: 'Invalid code.' }));
+    const { result } = renderHook(() => useVerifyOTC(), { wrapper });
+
+    const err = await result.current
+      .mutateAsync({ email: 'x@test.com', code: '000000', pendingToken: 'ORIGINAL_TOKEN' })
+      .catch((e: unknown) => e);
+    expect(err).not.toHaveProperty('field');
+  });
 });
 
 describe('useVerifyOTC - Retry-After parsing on 429', () => {

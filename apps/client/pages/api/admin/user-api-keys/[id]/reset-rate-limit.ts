@@ -12,7 +12,7 @@ import {
   resolveCounterLimit,
 } from '@bike4mind/server-utils/utils/apiKeyRateLimitCheck';
 import { ApiKeyScope, UserApiKeyEvents, assertCanActOnAdminTarget } from '@bike4mind/common';
-import { userApiKeyService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 
 /**
  * POST /api/admin/user-api-keys/[id]/reset-rate-limit

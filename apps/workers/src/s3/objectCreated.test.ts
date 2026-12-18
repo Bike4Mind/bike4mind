@@ -46,6 +46,13 @@ vi.mock('@bike4mind/database', () => ({
   User: { findById: h.userFindById },
   withTransaction: h.withTransaction,
 }));
+// storageCharge reads these through their model subpaths; it gets the same stand-ins.
+vi.mock('@bike4mind/database/models/content/FabFileModel', async () => ({
+  FabFile: (await import('@bike4mind/database')).FabFile,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async () => ({
+  changeStorageSize: (await import('@bike4mind/database')).changeStorageSize,
+}));
 vi.mock('@bike4mind/services/llm/imageModerationGate', () => ({ moderateImageOrThrow: vi.fn() }));
 vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),
@@ -360,7 +367,7 @@ describe('objectCreated - moderation claim identity', () => {
     expect(h.findOneAndUpdate).toHaveBeenCalledWith(
       { _id: 'ff1', moderationStatus: { $in: ['pending', null] } },
       { $set: { moderationStatus: 'scanning', moderationClaimedAt: expect.any(Date) } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   });
 
@@ -583,7 +590,7 @@ describe('objectCreated - storage charge', () => {
         $or: [{ storageChargedAt: null }, { storageChargedAt: { $lt: eventTime } }],
       },
       { $set: { storageChargedAt: eventTime, fileSize: 10 } },
-      expect.objectContaining({ new: false })
+      expect.objectContaining({ returnDocument: 'before' })
     );
     expect(h.changeStorageSize).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), 10);
   });
@@ -731,5 +738,49 @@ describe('objectCreated - ai:generate-only uploads', () => {
     h.findOne.mockResolvedValue(metadata({ moderationStatus: 'pending' }));
     await run('k.png');
     expect(generateUploadPassed()).toBeUndefined();
+  });
+});
+
+describe('objectCreated - transaction retry after a transient save failure', () => {
+  it('never has a save in flight when withTransaction re-runs the callback', async () => {
+    const file = metadata({ status: 'pending', moderationStatus: 'pending' });
+    h.findOne.mockResolvedValue(file);
+    h.findOneAndUpdate.mockResolvedValue({ ...file, moderationStatus: 'scanning' });
+
+    // Mongoose throws ParallelSaveError when a document is saved while an earlier save of it is pending.
+    let userSaveInFlight = false;
+    let userSaveOverlapped = false;
+    const user = {
+      id: 'u1',
+      currentStorageSize: 1,
+      save: vi.fn(async () => {
+        if (userSaveInFlight) userSaveOverlapped = true;
+        userSaveInFlight = true;
+        await new Promise(resolve => setTimeout(resolve, 20));
+        userSaveInFlight = false;
+      }),
+    };
+    h.userFindById.mockReturnValue({ session: () => user });
+
+    let metadataSaves = 0;
+    file.save.mockImplementation(async () => {
+      metadataSaves += 1;
+      if (metadataSaves === 1) throw Object.assign(new Error('write conflict'), { code: 112 });
+    });
+
+    // Re-run the callback straight after a rejection, as withTransaction does for transient errors.
+    h.withTransaction.mockImplementation(async (fn: (session: unknown) => Promise<unknown>) => {
+      try {
+        return await fn(undefined);
+      } catch {
+        return fn(undefined);
+      }
+    });
+
+    await run();
+
+    expect(metadataSaves).toBe(2);
+    expect(userSaveOverlapped).toBe(false);
+    expect(user.save).toHaveBeenCalledTimes(1);
   });
 });

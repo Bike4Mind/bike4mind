@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+// The link needs a router context these tests do not mount; lakePage/OpenLakePageLink.test.tsx covers it.
+vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
+  useAdminSettings: () => ({ getSetting: (_key: string, fallback = '') => fallback }),
+}));
+vi.mock('@client/app/components/DataLakeWizard/lakePage/OpenLakePageLink', () => ({
+  default: ({ testId }: { testId: string }) => <a data-testid={testId}>Open page</a>,
+}));
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -75,6 +82,10 @@ vi.mock('@client/app/hooks/data/dataLakes', () => {
     useOwnLakeOwnershipOffers: () => ({ data: [] }),
     useAcceptLakeOwnershipOffer: mutation,
     useDeclineLakeOwnershipOffer: mutation,
+    useOwnLakeGrantOffers: () => ({ data: { offers: [], notices: [] } }),
+    useAcceptLakeGrantOffer: mutation,
+    useDeclineLakeGrantOffer: mutation,
+    useAnswerLakeGrantNotice: mutation,
     useArchiveDataLake: () => ({ mutate: archiveMutate, isPending: false }),
     useUnarchiveDataLake: mutation,
     useRestoreDeletedDataLake: mutation,
@@ -240,6 +251,7 @@ const useLakeConvergencePlan = vi.fn(() => ({
 const isFeatureEnabled = vi.fn();
 vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useAdminSettingsCache: () => ({ isFeatureEnabled }),
+  useFeatureFlags: (features: string[]) => Object.fromEntries(features.map(f => [f, false])),
 }));
 
 // The right-pane reader and the settings editor have their own suites - stub them so this
@@ -349,6 +361,11 @@ const rerenderPanel = (rerender: (ui: ReactNode) => void) =>
       <DataLakeManagerPanel />
     </Wrapper>
   );
+
+// Lifecycle and maintenance actions live in the lake panel's More menu, mounted only while open.
+const openMore = async (user: ReturnType<typeof userEvent.setup>, lakeId: string) => {
+  await user.click(screen.getByTestId(`datalake-more-btn-${lakeId}`));
+};
 
 beforeEach(() => {
   userState.isAdmin = false;
@@ -599,6 +616,7 @@ describe('DataLakeManagerPanel - research entry points', () => {
     renderPanel();
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
+    await openMore(user, 'mine');
     await user.click(screen.getByTestId('datalake-research-btn-mine'));
 
     expect(screen.getByTestId('mock-settings')).toHaveAttribute('data-initial-tab', 'research');
@@ -782,10 +800,11 @@ describe('DataLakeManagerPanel - management affordances gate on canManage', () =
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
 
     expect(screen.getByTestId('datalake-addfiles-btn-mine')).toBeInTheDocument();
-    expect(screen.getByTestId('datalake-addexisting-btn-mine')).toBeInTheDocument();
     expect(screen.getByTestId('datalake-settings-btn-mine')).toBeInTheDocument();
-    expect(screen.getByTestId('datalake-archive-btn-mine')).toBeInTheDocument();
     expect(screen.getByTestId('datalake-delete-active-btn-mine')).toBeInTheDocument();
+    await openMore(user, 'mine');
+    expect(screen.getByTestId('datalake-addexisting-btn-mine')).toBeInTheDocument();
+    expect(screen.getByTestId('datalake-archive-btn-mine')).toBeInTheDocument();
   });
 
   it('opens the existing-files picker from the Add existing files button', async () => {
@@ -795,6 +814,7 @@ describe('DataLakeManagerPanel - management affordances gate on canManage', () =
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
     expect(screen.queryByTestId('generic-add-items-modal')).toBeNull();
 
+    await openMore(user, 'mine');
     await user.click(screen.getByTestId('datalake-addexisting-btn-mine'));
 
     expect(screen.getByTestId('generic-add-items-modal')).toBeInTheDocument();
@@ -808,6 +828,7 @@ describe('DataLakeManagerPanel - management affordances gate on canManage', () =
     await user.click(screen.getByTestId('datalake-manager-lake-theirs'));
 
     expect(screen.getByTestId('datalake-manager-lakeinfo')).toHaveTextContent('Theirs');
+    expect(screen.queryByTestId('datalake-more-btn-theirs')).toBeNull();
     expect(screen.queryByTestId('datalake-addfiles-btn-theirs')).toBeNull();
     expect(screen.queryByTestId('datalake-addexisting-btn-theirs')).toBeNull();
     expect(screen.queryByTestId('datalake-settings-btn-theirs')).toBeNull();
@@ -820,6 +841,7 @@ describe('DataLakeManagerPanel - management affordances gate on canManage', () =
     renderPanel();
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
+    await openMore(user, 'mine');
     await user.click(screen.getByTestId('datalake-archive-btn-mine'));
 
     // The archive's onSuccess clears the active lake, so even though the mocked list still
@@ -942,6 +964,7 @@ describe('DataLakeManagerPanel - management affordances gate on canManage', () =
     expect(screen.getByTestId('datalake-manager-owner-chip-adminview')).toHaveTextContent('Owner: Ada Owner');
     expect(screen.getByTestId('datalake-addfiles-btn-adminview')).toBeInTheDocument();
     expect(screen.getByTestId('datalake-settings-btn-adminview')).toBeInTheDocument();
+    await openMore(user, 'adminview');
     expect(screen.getByTestId('datalake-archive-btn-adminview')).toBeInTheDocument();
   });
 
@@ -1023,6 +1046,7 @@ describe('DataLakeManagerPanel - canRebuild is narrower than canManage (fallback
 
     await user.click(screen.getByTestId('datalake-manager-lake-opti-knowledge'));
 
+    await openMore(user, 'opti-knowledge');
     expect(screen.getByTestId('datalake-rebuild-passages-btn-opti-knowledge')).toBeInTheDocument();
     expect(screen.getByTestId('datalake-manager-rebuild-chip-opti-knowledge')).toHaveTextContent('5 to rebuild');
     expect(screen.queryByTestId('datalake-addfiles-btn-opti-knowledge')).toBeNull();
@@ -1058,6 +1082,7 @@ describe('DataLakeManagerPanel - canRebuild is narrower than canManage (fallback
 
     await user.click(screen.getByTestId('datalake-manager-lake-theirs'));
 
+    expect(screen.queryByTestId('datalake-more-btn-theirs')).toBeNull();
     expect(screen.queryByTestId('datalake-rebuild-passages-btn-theirs')).toBeNull();
     expect(screen.queryByTestId('datalake-manager-rebuild-chip-theirs')).toBeNull();
   });
@@ -1069,6 +1094,7 @@ describe('DataLakeManagerPanel - canRebuild is narrower than canManage (fallback
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
 
+    await openMore(user, 'mine');
     expect(screen.getByTestId('datalake-rebuild-passages-btn-mine')).toBeInTheDocument();
     expect(screen.getByTestId('datalake-addfiles-btn-mine')).toBeInTheDocument();
   });
@@ -1388,6 +1414,7 @@ describe('DataLakeManagerPanel - converge to policy (#1681)', () => {
     renderPanel();
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
+    await openMore(user, 'mine');
     await user.click(screen.getByTestId('datalake-converge-policy-btn-mine'));
 
     expect(convergeMutate).toHaveBeenCalledWith({});
@@ -1401,6 +1428,7 @@ describe('DataLakeManagerPanel - converge to policy (#1681)', () => {
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
 
+    await openMore(user, 'mine');
     expect(screen.queryByTestId('datalake-converge-policy-btn-mine')).toBeNull();
   });
 
@@ -1412,6 +1440,7 @@ describe('DataLakeManagerPanel - converge to policy (#1681)', () => {
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
 
+    await openMore(user, 'mine');
     expect(screen.queryByTestId('datalake-converge-policy-btn-mine')).toBeNull();
   });
 
@@ -1424,6 +1453,7 @@ describe('DataLakeManagerPanel - converge to policy (#1681)', () => {
 
     await user.click(screen.getByTestId('datalake-manager-lake-theirs'));
 
+    expect(screen.queryByTestId('datalake-more-btn-theirs')).toBeNull();
     expect(screen.queryByTestId('datalake-converge-policy-btn-theirs')).toBeNull();
   });
 
@@ -1436,6 +1466,7 @@ describe('DataLakeManagerPanel - converge to policy (#1681)', () => {
     renderPanel();
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
+    await openMore(user, 'mine');
     await user.click(screen.getByTestId('datalake-converge-policy-btn-mine'));
 
     expect(convergeMutate).not.toHaveBeenCalled();
@@ -1451,6 +1482,7 @@ describe('DataLakeManagerPanel - converge to policy (#1681)', () => {
     renderPanel();
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
+    await openMore(user, 'mine');
     await user.click(screen.getByTestId('datalake-converge-policy-btn-mine'));
     await user.click(screen.getByTestId('datalake-converge-confirm-btn'));
 
@@ -1470,6 +1502,7 @@ describe('DataLakeManagerPanel - converge to policy (#1681)', () => {
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
 
+    await openMore(user, 'mine');
     expect(screen.queryByTestId('datalake-converge-policy-btn-mine')).toBeNull();
     expect(screen.getByTestId('datalake-converge-blocked-chip-mine')).toHaveTextContent('1 blocked by another lake');
   });
@@ -1484,6 +1517,7 @@ describe('DataLakeManagerPanel - converge to policy (#1681)', () => {
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
 
+    await openMore(user, 'mine');
     expect(screen.getByTestId('datalake-converge-policy-btn-mine')).toHaveTextContent('Converge to policy (4)');
   });
 
@@ -1496,6 +1530,7 @@ describe('DataLakeManagerPanel - converge to policy (#1681)', () => {
     renderPanel();
 
     await user.click(screen.getByTestId('datalake-manager-lake-mine'));
+    await openMore(user, 'mine');
     await user.click(screen.getByTestId('datalake-converge-policy-btn-mine'));
 
     expect(screen.getByTestId('datalake-converge-confirm')).toHaveTextContent(

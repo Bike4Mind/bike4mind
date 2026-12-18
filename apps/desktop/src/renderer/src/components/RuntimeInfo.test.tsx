@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import Dropdown from '@mui/joy/Dropdown';
+import Menu from '@mui/joy/Menu';
+import MenuButton from '@mui/joy/MenuButton';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppInfo } from '@shared/ipc';
@@ -26,12 +29,16 @@ const info: AppInfo = {
   nodeVersion: '24.0.0',
   chromeVersion: '140.0.0',
   homeDirectory: '/home/someone',
+  buildChannel: 'stable',
+  platform: 'darwin',
+  arch: 'arm64',
+  osVersion: '26.6',
 };
 
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 
-async function renderWith(appInfo: AppInfo): Promise<HTMLElement> {
+async function renderWith(appInfo: AppInfo): Promise<void> {
   (window as unknown as { b4m: unknown }).b4m = { getAppInfo: vi.fn(async () => appInfo) };
   host = document.createElement('div');
   document.body.append(host);
@@ -39,11 +46,15 @@ async function renderWith(appInfo: AppInfo): Promise<HTMLElement> {
   await act(async () => {
     root?.render(
       <CssVarsProvider>
-        <RuntimeInfo />
+        <Dropdown open>
+          <MenuButton>menu</MenuButton>
+          <Menu>
+            <RuntimeInfo onOpen={() => {}} />
+          </Menu>
+        </Dropdown>
       </CssVarsProvider>
     );
   });
-  return host;
 }
 
 afterEach(() => {
@@ -55,16 +66,16 @@ afterEach(() => {
 
 describe('RuntimeInfo', () => {
   it('shows the version and the basis when the run has one', async () => {
-    const view = await renderWith({ ...info, versionBasis: 'newest local tag desktop-v0.203.0 (2026-11-13)' });
-    expect(view.querySelector('[data-testid="runtime-info-app-row"]')?.textContent).toContain(info.appVersion);
-    expect(view.querySelector('[data-testid="runtime-info-version-basis-row"]')?.textContent).toContain(
+    await renderWith({ ...info, versionBasis: 'newest local tag desktop-v0.203.0 (2026-11-13)' });
+    expect(document.querySelector('[data-testid="runtime-info-app-row"]')?.textContent).toContain(info.appVersion);
+    expect(document.querySelector('[data-testid="runtime-info-version-basis-row"]')?.textContent).toContain(
       'newest local tag desktop-v0.203.0 (2026-11-13)'
     );
   });
 
   it('shows no basis row for a packaged build', async () => {
-    const view = await renderWith({ ...info, appVersion: '0.203.0' });
-    expect(view.querySelector('[data-testid="runtime-info-app-row"]')?.textContent).toContain('0.203.0');
-    expect(view.querySelector('[data-testid="runtime-info-version-basis-row"]')).toBeNull();
+    await renderWith({ ...info, appVersion: '0.203.0' });
+    expect(document.querySelector('[data-testid="runtime-info-app-row"]')?.textContent).toContain('0.203.0');
+    expect(document.querySelector('[data-testid="runtime-info-version-basis-row"]')).toBeNull();
   });
 });

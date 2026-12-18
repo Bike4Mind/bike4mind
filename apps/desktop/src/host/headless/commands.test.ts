@@ -59,6 +59,7 @@ async function silentDaemon(directory: string) {
         close: () => undefined,
       }),
     },
+    auth: { secretProtection: () => ({ kind: 'file-permissions' }) },
     dispose: () => undefined,
   } as unknown as HeadlessHost;
   const daemon = await startDaemon({
@@ -106,6 +107,7 @@ async function chattyDaemon(directory: string) {
         close: () => undefined,
       }),
     },
+    auth: { secretProtection: () => ({ kind: 'file-permissions' }) },
     dispose: () => undefined,
   } as unknown as HeadlessHost;
   daemons.push(

@@ -1,11 +1,11 @@
-import { CREDITS_PAGE_READ, BadRequestError } from '@bike4mind/common';
+import { CREDITS_ANALYTICS_READ, BadRequestError } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { readEconomyPage, readEconomyReport } from '@server/admin/creditEconomy';
 import { EconomyQuery, EconomyReport, EconomyPage } from '../../../shared/creditEconomy';
 import { z } from 'zod';
 
-const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { GET: CREDITS_PAGE_READ } }).get(
+const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { GET: CREDITS_ANALYTICS_READ } }).get(
   asyncHandler(async (req, res) => {
     const parsed = EconomyQuery.safeParse(req.query);
     const view = z.object({ view: z.enum(['summary', 'transactions']).default('summary') }).safeParse(req.query);

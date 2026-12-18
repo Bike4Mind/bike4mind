@@ -42,7 +42,7 @@ export function promptCacheTtlPrices(
       basis: 'chat',
     };
   }
-  const rates = resolveAppliedRates(model, PER_TOKENS_BASIS);
+  const rates = resolveAppliedRates(model, PER_TOKENS_BASIS, new Date());
   if (!rates) return null;
   return {
     credits: {

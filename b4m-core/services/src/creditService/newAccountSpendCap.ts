@@ -1,7 +1,7 @@
 import type { InterventionSpendWindow } from './interventionSpendGate';
 import { insufficientCreditsError, type IAdminSettingsRepository, type IUserDocument } from '@bike4mind/common';
 import type { ILogger } from '@bike4mind/observability';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 
 /**
  * Spend-velocity cap for young accounts, paid or not: stolen-card credits are only worth stealing if

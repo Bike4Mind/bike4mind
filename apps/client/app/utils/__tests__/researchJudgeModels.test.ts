@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { ModelBackend, RESEARCH_RELEVANCE_MODEL_DEFAULT, type ModelInfo } from '@bike4mind/common';
-import { researchDefaultModelLabel, researchJudgeModelOptions } from '../researchJudgeModels';
+import {
+  researchDefaultModelLabel,
+  researchJudgeModelOptions,
+  resolveResearchDefaultModelId,
+} from '../researchJudgeModels';
 
 const model = (over: Partial<ModelInfo> & Pick<ModelInfo, 'id' | 'name'>): ModelInfo =>
   ({
@@ -62,7 +66,31 @@ describe('researchDefaultModelLabel', () => {
     );
   });
 
+  it("names the admin's default judge when one is passed", () => {
+    expect(
+      researchDefaultModelLabel([model({ id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' })], 'claude-haiku-5-5')
+    ).toBe('Default (Claude Haiku 5.5)');
+  });
+
   it('says only "Default" when the catalog does not carry it', () => {
     expect(researchDefaultModelLabel([])).toBe('Default');
+  });
+});
+
+describe('resolveResearchDefaultModelId', () => {
+  const offered = [model({ id: 'gpt-x', name: 'GPT X' }), model({ id: 'off', name: 'Off', disabled: true })];
+
+  it('uses the admin default when the catalog offers it', () => {
+    expect(resolveResearchDefaultModelId(offered, 'gpt-x')).toBe('gpt-x');
+  });
+
+  it('falls back to the code default when the admin default is missing or disabled, as runs do', () => {
+    expect(resolveResearchDefaultModelId(offered, 'not-here')).toBe(RESEARCH_RELEVANCE_MODEL_DEFAULT);
+    expect(resolveResearchDefaultModelId(offered, 'off')).toBe(RESEARCH_RELEVANCE_MODEL_DEFAULT);
+  });
+
+  it('uses the code default when nothing is stored, and trusts the stored value before the catalog loads', () => {
+    expect(resolveResearchDefaultModelId(offered, '')).toBe(RESEARCH_RELEVANCE_MODEL_DEFAULT);
+    expect(resolveResearchDefaultModelId(undefined, 'gpt-x')).toBe('gpt-x');
   });
 });

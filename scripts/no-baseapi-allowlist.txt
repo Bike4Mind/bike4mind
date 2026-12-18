@@ -38,6 +38,11 @@ apps/client/pages/api/v1/docs.ts                        # Public Scalar API-refe
 apps/client/pages/api/v1/__tests__/docs.test.ts         # Test file for the handler above (script greps by path, not export)
 apps/client/pages/api/agent-quest/manifest.ts           # Public agent-quest manifest; raw handler (no baseApi/DB) so it can't 5xx on a Mongo outage; a constant document, no user data
 apps/client/pages/api/agent-quest/__tests__/manifest.test.ts # Test file for the handler above (script greps by path, not export)
+apps/client/pages/api/status/[file].ts                  # Public status snapshot and feeds; raw handler so it can serve its last copy on a Mongo outage; stored public projection only, no user data
+apps/client/pages/api/status/__tests__/file.test.ts     # Test file for the handler above (script greps by path, not export)
+apps/client/pages/api/status/__tests__/readOnly.test.ts # Test file for the handler above (script greps by path, not export)
+apps/client/pages/api/status/__tests__/harness.ts       # Test helper for the handler above (script greps by path, not export)
+apps/client/pages/api/status/ecosystem/[...path].ts     # Public ecosystem status files; same raw handler as status/[file].ts, stored public projection only, no user data
 
 # Slack — authenticated via HMAC-SHA256 signature (Slack signing secret)
 apps/client/pages/api/admin/users/[userId]/notes.ts # adminApi wraps baseApi with JWT-only auth and method-specific admin permissions
@@ -48,6 +53,7 @@ apps/client/pages/api/slack/__tests__/interactive.confirm.test.ts # Test file fo
 apps/client/pages/api/slack/__tests__/requestLogContext.test.ts # Test file for the handlers above (script greps by path, not export)
 apps/client/pages/api/slack/__tests__/interactive.registeredActions.test.ts # Test file for the handler above (script greps by path, not export)
 apps/client/pages/api/slack/__tests__/interactive.reservedActions.test.ts # Test file for the handler above (script greps by path, not export)
+apps/client/pages/api/slack/__tests__/interactive.unlinkedUser.test.ts # Test file for the handler above (script greps by path, not export)
 
 # SRE workflow callback — authenticated via encrypted bearer token
 apps/client/pages/api/sre/workflow-callback.ts          # crypto.timingSafeEqual() bearer token
@@ -85,3 +91,8 @@ apps/client/pages/api/v1/[...unmatchedV1Path].ts        # Re-exports the catch-a
 apps/client/pages/api/partners/__tests__/bedrocknews-claims.test.ts # Test file for the claims routes, which use baseApi(); the script greps by path, not export
 apps/client/pages/api/tools/__tests__/billing.test.ts # Test file for the web-search/web-fetch handlers (script greps by path, not export)
 apps/client/pages/api/data-lakes/__tests__/lakeReadAuditCases.ts # Shared test cases for lake read audit tests; no HTTP route, no baseApi
+apps/client/pages/api/chat.ts   # Built by createChatTurnRoute (server/chatCompletion/turns/chatTurnRoute.ts), which wraps nextRouteForContract
+
+# Same-origin passthrough to the ChatCompletion turns route: the caller's Authorization header and cookie are forwarded and the service authenticates and authorizes them, so there is no app-side auth or DB to guard
+apps/client/pages/api/turns-proxy.ts                    # Streams POST /api/v1/turns to the turns service for local and self-host
+apps/client/pages/api/__tests__/turns-proxy.test.ts     # Test file for the handler above (script greps by path, not export)

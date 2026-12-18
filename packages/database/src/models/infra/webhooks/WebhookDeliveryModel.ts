@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import {
   IWebhookDeliveryDocument,
   IWebhookDeliveryRepository,
@@ -128,6 +129,68 @@ class WebhookDeliveryRepository
       }
       throw error;
     }
+  }
+
+  /**
+   * Record an outbound attempt, overwriting the row an earlier receive of the same message wrote.
+   * SQS redelivers the same `deliveryId`, so the row tracks the latest attempt. A row that already
+   * reads Success is never downgraded, and a later skip cannot erase a replayable Failed row.
+   * The replay `payload`/`targetUrl` are kept only while Failed.
+   */
+  async recordAttempt(data: Omit<IWebhookDeliveryDocument, 'id' | 'updatedAt' | 'createdAt'>): Promise<boolean> {
+    try {
+      return await this.writeAttempt(data, true);
+    } catch (error) {
+      if ((error as { code?: number }).code === 11000) {
+        // A concurrent insert can be updatable. Recheck the same status guard without inserting;
+        // protected Failed/Success rows still cannot be overwritten by a skipped attempt.
+        return this.writeAttempt(data, false);
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The guarded write behind `recordAttempt`. The update document stays a literal argument so the
+   * UNVALIDATED_UPDATE_PATHS.md inventory scanner sees the `status` write.
+   */
+  private async writeAttempt(
+    data: Omit<IWebhookDeliveryDocument, 'id' | 'updatedAt' | 'createdAt'>,
+    upsert: boolean
+  ): Promise<boolean> {
+    const { status, processingDurationMs, errorMessage, retryCount, payload, targetUrl, ...identity } = data;
+    const failed = status === WebhookDeliveryStatus.Failed;
+    const unset: Record<string, ''> = {};
+    if (errorMessage === undefined) unset.errorMessage = '';
+    if (!failed) {
+      unset.payload = '';
+      unset.targetUrl = '';
+    }
+
+    const filter = {
+      deliveryId: identity.deliveryId,
+      subscriptionId: identity.subscriptionId,
+      status:
+        status === WebhookDeliveryStatus.Skipped
+          ? { $nin: [WebhookDeliveryStatus.Success, WebhookDeliveryStatus.Failed] }
+          : { $ne: WebhookDeliveryStatus.Success },
+    };
+    const result = await WebhookDelivery.updateOne(
+      filter,
+      {
+        $setOnInsert: identity,
+        $set: {
+          status,
+          processingDurationMs,
+          retryCount,
+          ...(errorMessage !== undefined && { errorMessage }),
+          ...(failed && { payload, targetUrl }),
+        },
+        ...(Object.keys(unset).length > 0 && { $unset: unset }),
+      },
+      { upsert, runValidators: true }
+    );
+    return result.matchedCount > 0 || result.upsertedCount > 0;
   }
 
   // Pagination methods for delivery history

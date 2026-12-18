@@ -62,6 +62,7 @@ vi.mock('@bike4mind/services', () => ({
     openSearchRetrievalIndex: h.openSearchRetrievalIndex,
     extractDataLakeMetaTags: h.extractDataLakeMetaTags,
     findMemberLakesForFile: h.findMemberLakesForFile,
+    lakeMemoryOwnerId: (lake: { createdByUserId: string }) => lake.createdByUserId,
   },
 }));
 vi.mock('@bike4mind/database', () => ({
@@ -74,11 +75,31 @@ vi.mock('@bike4mind/database', () => ({
   memoryLedgerRepository: {},
   lakeConfigChangeEventRepository: {},
   adminSettingsRepository: {},
-  organizationRepository: { incrementCurrentStorage: h.incrementCurrentStorage },
-  changeStorageSize: h.changeStorageSize,
   withTransaction: (fn: (session: unknown) => unknown) => fn({}),
+}));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { incrementCurrentStorage: h.incrementCurrentStorage },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  changeStorageSize: h.changeStorageSize,
   User: { findById: h.userFindById },
 }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {} }));
+vi.mock('@bike4mind/database/models/content/QuestModel', () => ({ questRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
 vi.mock('@bike4mind/fab-pipeline', () => ({ FabFileChunkSearchIndex: {} }));
 vi.mock('@bike4mind/db-core', () => ({ selfHostOpenSearchEnabled: h.selfHostOpenSearchEnabled }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
@@ -531,7 +552,12 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]/purge', () => {
       tagNames: ['datalake:sales'],
       fabFileId: FILE_ID,
       ownerUserId: 'file-owner-1',
-      purgingLake: { id: 'lake-oid-1', datalakeTag: 'datalake:sales', createdByUserId: 'owner-1' },
+      purgingLake: {
+        id: 'lake-oid-1',
+        datalakeTag: 'datalake:sales',
+        createdByUserId: 'owner-1',
+        ownerKind: undefined,
+      },
     });
 
     expect(h.shredMemoryFromSource).toHaveBeenCalledTimes(1);
@@ -559,7 +585,12 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]/purge', () => {
       tagNames: ['datalake:sales', 'datalake:marketing'],
       fabFileId: FILE_ID,
       ownerUserId: 'file-owner-1',
-      purgingLake: { id: 'lake-oid-1', datalakeTag: 'datalake:sales', createdByUserId: 'owner-1' },
+      purgingLake: {
+        id: 'lake-oid-1',
+        datalakeTag: 'datalake:sales',
+        createdByUserId: 'owner-1',
+        ownerKind: undefined,
+      },
     });
 
     expect(h.shredMemoryFromSource).toHaveBeenCalledWith(

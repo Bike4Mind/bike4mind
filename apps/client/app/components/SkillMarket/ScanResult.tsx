@@ -7,7 +7,7 @@ import ReplayIcon from '@mui/icons-material/Replay';
 import type { ISkillListingVersion, SkillListingVisibility } from '@bike4mind/common';
 import { FindingsList, HonestSummaryPanel, MismatchAlert, TierChip } from './parts';
 
-export const SELF_APPROVED_LABEL = 'Self-approved by the author';
+export const SELF_APPROVED_LABEL = 'Self-approved by the submitter';
 
 const MAX_HOLD_CAUSES = 3;
 
@@ -36,9 +36,15 @@ function heldBody(tier: string | undefined, findings: { severity: string; messag
 
 /**
  * Plain-language outcome of a version's scan + review state. Pass the listing's `authorUserId`
- * so a self-approval is not described as a second person's review.
+ * (the submitter of versions that predate `submittedByUserId`) so a self-approval is not described
+ * as a second person's review.
  */
-export function versionOutcome(v: ISkillListingVersion, visibility: SkillListingVisibility, authorUserId?: string) {
+export function versionOutcome(
+  v: ISkillListingVersion,
+  visibility: SkillListingVisibility,
+  authorUserId?: string,
+  listingOpen = true
+) {
   if (v.scanStatus === 'scanning')
     return { color: 'neutral' as const, title: 'Scanning...', body: 'The safety scan is running.' };
   if (v.scanStatus === 'error') {
@@ -55,6 +61,11 @@ export function versionOutcome(v: ISkillListingVersion, visibility: SkillListing
       body: 'Fix the issues below in your skill, then submit a new version.',
     };
   }
+  const submitterId = v.submittedByUserId ?? authorUserId;
+  const isSelfApproved = Boolean(submitterId && v.reviewerUserId === submitterId);
+  if (!listingOpen && (v.reviewStatus === 'auto_approved' || v.reviewStatus === 'approved')) {
+    return { color: 'neutral' as const, title: 'Was live', body: 'This version is no longer on the market.' };
+  }
   switch (v.reviewStatus) {
     case 'auto_approved':
       return {
@@ -68,7 +79,7 @@ export function versionOutcome(v: ISkillListingVersion, visibility: SkillListing
     case 'approved':
       return {
         color: 'success' as const,
-        title: authorUserId && v.reviewerUserId === authorUserId ? SELF_APPROVED_LABEL : 'Approved by a reviewer',
+        title: isSelfApproved ? SELF_APPROVED_LABEL : 'Approved by a reviewer',
         body: 'This version is live.',
       };
     case 'pending':
@@ -102,10 +113,11 @@ const ScanResult: FC<{
   version: ISkillListingVersion;
   visibility: SkillListingVisibility;
   authorUserId?: string;
+  listingOpen?: boolean;
   onRescan?: () => void;
   rescanning?: boolean;
-}> = ({ version, visibility, authorUserId, onRescan, rescanning }) => {
-  const outcome = versionOutcome(version, visibility, authorUserId);
+}> = ({ version, visibility, authorUserId, listingOpen, onRescan, rescanning }) => {
+  const outcome = versionOutcome(version, visibility, authorUserId, listingOpen);
   return (
     <Stack spacing={1.5} data-testid="market-scan-result">
       <Alert

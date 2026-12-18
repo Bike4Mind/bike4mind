@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 
 export const BOOTSTRAP_ADMIN_EMAIL_ENV = 'B4M_BOOTSTRAP_ADMIN_EMAIL';
 const BOOTSTRAP_CLAIM_SETTING = 'selfHostBootstrap';

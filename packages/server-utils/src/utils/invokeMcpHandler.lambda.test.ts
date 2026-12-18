@@ -54,12 +54,16 @@ vi.mock('sst', () => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/RateLimitSnapshotModel', () => ({
   rateLimitSnapshotRepository: {
     getLatestByIntegration: vi.fn().mockResolvedValue(null),
     create: vi.fn(),
   },
-  INTEGRATION_AUDIT_INTEGRATION_NAMES: ['github', 'atlassian', 'notion'],
+}));
+
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel', () => ({
+  isIntegrationAuditName: (value: unknown) => ['github', 'atlassian', 'notion'].includes(value as string),
+  registerIntegrationAuditNames: () => ({ invalid: 0, added: [] }),
 }));
 
 vi.mock('./cloudwatch', () => ({
@@ -84,7 +88,7 @@ vi.stubEnv('IS_LOCAL', '');
 vi.stubEnv('NODE_ENV', 'production');
 
 import { invokeMcpHandler } from './invokeMcpHandler';
-import { rateLimitSnapshotRepository } from '@bike4mind/database';
+import { rateLimitSnapshotRepository } from '@bike4mind/database/models/infra/ops/RateLimitSnapshotModel';
 
 // A github record whose server can start; one without a token is refused before any invoke.
 const GITHUB_ENV = [{ key: 'GITHUB_ACCESS_TOKEN', value: 'test-token' }];

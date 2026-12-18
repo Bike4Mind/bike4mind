@@ -219,4 +219,14 @@ internal class FakeMediaApi : MediaApi {
         val queue = items.getValue(id)
         return if (queue.size > 1) queue.removeFirst() else queue.first()
     }
+
+    val lineages = mutableMapOf<String, FileLineage>()
+    val lineageCalls = mutableListOf<String>()
+
+    override suspend fun lineage(id: String): FileLineage {
+        lineageCalls += id
+        gate?.await()
+        failure?.let { throw it }
+        return lineages.getValue(id)
+    }
 }

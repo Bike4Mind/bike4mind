@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Alert, Autocomplete, Box, Button, Chip, Stack, Typography } from '@mui/joy';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { CreditHolderType, UNCLASSIFIED_SOURCE, type UsageOwnerType } from '@bike4mind/common';
-import { useSearchOrganizations } from '@client/app/hooks/data/organizations';
+import { useAdminOrgPicker } from '@client/app/hooks/data/adminOrganizations';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { formatCredits, formatUsd } from '../utils/format';
 import { AdminPageHeader, DataTable, EmptyState, ErrorState, FilterBar, LoadingState } from '../../shared';
@@ -62,16 +62,7 @@ export const UsageDashboard: React.FC<{
     isError: orgsError,
     isFetching: orgsFetching,
     refetch: refetchOrganizations,
-  } = useSearchOrganizations(
-    {
-      page: 1,
-      limit: 20,
-      search: orgSearch,
-      filters: { personal: false },
-      orderBy: { by: 'name', direction: 'asc' },
-    },
-    { enabled: showOrgPicker }
-  );
+  } = useAdminOrgPicker({ search: orgSearch, limit: 20 }, { enabled: showOrgPicker });
 
   const orgOptions: OrgOption[] = useMemo(
     () => (orgResult?.data ?? []).map(o => ({ id: String(o.id), name: o.name })),

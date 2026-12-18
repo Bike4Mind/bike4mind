@@ -16,6 +16,8 @@ import {
   ReplyCompleteContext,
 } from './PromptReplies';
 import PromptReplies from './PromptReplies';
+import useSessionLayout from '../../hooks/useSessionLayout';
+import { InlineChessBoard } from './artifacts/handlers/chess';
 
 // jsdom has no Element.scrollTo, and the reply's auto-scroll timer can fire after a test ends.
 Element.prototype.scrollTo = vi.fn();
@@ -304,6 +306,57 @@ describe('PendingActionButtons (MCP confirmation card)', () => {
     renderCard({ ...pendingAction, tool: 'get_issue' });
 
     expect(screen.queryByTestId('mcp-confirm-btn')).not.toBeInTheDocument();
+  });
+
+  it('renders a Publish card with the title, preview and tags for blog_publish', () => {
+    renderCard({
+      tool: 'blog_publish',
+      params: { postId: 'p1', title: 'My Post', preview: 'Hello world', tags: ['ai', 'news'] },
+      ts: Date.now(),
+    });
+
+    expect(screen.getByText('Publish this post?')).toBeInTheDocument();
+    expect(screen.getByText('My Post')).toBeInTheDocument();
+    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('Hello world');
+    expect(screen.getByText('Tags: ai, news')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-confirm-btn')).toHaveTextContent('Publish');
+    expect(screen.getByTestId('mcp-cancel-btn')).toBeInTheDocument();
+    expect(screen.queryByText(/Ready to execute/)).not.toBeInTheDocument();
+  });
+
+  it('renders an Update card for a blog_edit change', () => {
+    renderCard({ tool: 'blog_edit', params: { postId: 'p1', content: 'New text' }, ts: Date.now() });
+
+    expect(screen.getByText('Update this blog post?')).toBeInTheDocument();
+    expect(screen.getByText(/the change shows right away/)).toBeInTheDocument();
+    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('New text');
+    expect(screen.getByTestId('mcp-confirm-btn')).toHaveTextContent('Update');
+  });
+
+  it('renders a Publish card for a blog_edit that publishes', () => {
+    renderCard({ tool: 'blog_edit', params: { postId: 'p1', status: 'published' }, ts: Date.now() });
+
+    expect(screen.getByText('Publish this post?')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-confirm-btn')).toHaveTextContent('Publish');
+  });
+
+  it('lists the post id, summary, date and draft status on a blog_edit card', () => {
+    renderCard({
+      tool: 'blog_edit',
+      params: { postId: 'p1', summary: 'Short', publishedAt: Date.UTC(2025, 0, 15), status: 'draft' },
+      ts: Date.now(),
+    });
+
+    expect(screen.getByText('Post ID: p1')).toBeInTheDocument();
+    expect(screen.getByText('Summary: Short')).toBeInTheDocument();
+    expect(screen.getByText('Publish date: 2025-01-15')).toBeInTheDocument();
+    expect(screen.getByText(/Status: draft/)).toBeInTheDocument();
+  });
+
+  it('says when the blog preview is cut', () => {
+    renderCard({ tool: 'blog_edit', params: { postId: 'p1', content: 'a'.repeat(600) }, ts: Date.now() });
+
+    expect(screen.getByTestId('blog-confirm-preview')).toHaveTextContent('(only the first 500 characters are shown)');
   });
 
   it.each(['add_issue_to_project', 'update_project_item_fields'])(
@@ -642,7 +695,7 @@ describe('reply UI side effects: live only on first arrival', () => {
   const replyId = (suffix = '') => `side-effect-quest-${seq}${suffix}`;
   const sessionOf = () => `side-effect-session-${seq}`;
 
-  const reply = (id: string, status: string, withEffects = status === 'done') => (
+  const reply = (id: string, status: string, withEffects = status === 'done', senderId?: string) => (
     <QueryClientProvider client={new QueryClient()}>
       <CssVarsProvider theme={appTheme}>
         <PromptReplies
@@ -654,6 +707,7 @@ describe('reply UI side effects: live only on first arrival', () => {
               replies: ['answer'],
               status,
               ...(withEffects ? { uiSideEffects: effects } : {}),
+              ...(senderId ? { promptMeta: { session: { userId: senderId } } } : {}),
             } as never
           }
           onSendMessage={async () => {}}
@@ -737,6 +791,26 @@ describe('reply UI side effects: live only on first arrival', () => {
     rerender(reply(id, 'done', true));
     expect(liveCalls()).toHaveLength(0);
     expect(replayCalls()).toHaveLength(1);
+  });
+
+  it('replays, never live, a turn another person in the notebook sent', async () => {
+    const { useUser } = await import('@client/app/contexts/UserContext');
+    useUser.setState({ currentUser: { id: 'viewer' } as never });
+    try {
+      const theirs = replyId('-theirs');
+      const theirRender = render(reply(theirs, 'running', false, 'someone-else'));
+      theirRender.rerender(reply(theirs, 'done', true, 'someone-else'));
+      expect(liveCalls()).toHaveLength(0);
+      expect(replayCalls()).toHaveLength(1);
+
+      const mine = replyId('-mine');
+      const myRender = render(reply(mine, 'running', false, 'viewer'));
+      myRender.rerender(reply(mine, 'done', true, 'viewer'));
+      expect(liveCalls()).toHaveLength(1);
+      expect(liveCalls()[0][1]).toEqual({ live: true, dedupeKey: mine });
+    } finally {
+      useUser.setState({ currentUser: null });
+    }
   });
 
   it('does not dispatch a reply the streaming completion already applied live', async () => {
@@ -982,5 +1056,71 @@ describe('legacy QuestMaster plan replies', () => {
 
     expect(screen.queryByTestId('legacy-questmaster-note')).toBeNull();
     expect(screen.getByText('A plain answer.')).toBeInTheDocument();
+  });
+});
+
+describe('reply blocks that open the side viewer', () => {
+  const appTheme = extendTheme({ ...getThemeConfig() });
+  const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  const mermaidReply = '```mermaid\ngraph TD\n  A --> B\n```';
+  const chessReply = `\`\`\`chess\n{"fen":"${START_FEN}","turn":"w"}\n\`\`\``;
+
+  const renderReply = (reply: string, viewerAvailable?: boolean) =>
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{ code: createCodeComponent(viewerAvailable === undefined ? undefined : { viewerAvailable }) }}
+        >
+          {reply}
+        </ReactMarkdown>
+      </CssVarsProvider>
+    );
+
+  beforeEach(() => useSessionLayout.setState({ artifactData: undefined }));
+
+  it('opens a Mermaid block in the viewer where the page has one', () => {
+    renderReply(mermaidReply);
+    expect(screen.getByText('Click to view Mermaid diagram')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('code-mermaid-block'));
+    expect(useSessionLayout.getState().artifactData?.type).toBe('mermaid');
+  });
+
+  it('shows a Mermaid block as source only where the page has no viewer', () => {
+    renderReply(mermaidReply, false);
+    expect(screen.queryByText('Click to view Mermaid diagram')).toBeNull();
+    fireEvent.click(screen.getByTestId('code-mermaid-block'));
+    expect(useSessionLayout.getState().artifactData).toBeUndefined();
+  });
+
+  it('opens a chess block in the viewer where the page has one', () => {
+    renderReply(chessReply);
+    expect(screen.getByText('Click to open interactive board')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('code-chess-board'));
+    expect(useSessionLayout.getState().artifactData?.type).toBe('chess');
+  });
+
+  it('shows a chess block as display-only where the page has no viewer', () => {
+    renderReply(chessReply, false);
+    expect(screen.queryByText('Click to open interactive board')).toBeNull();
+    fireEvent.click(screen.getByTestId('code-chess-board'));
+    expect(useSessionLayout.getState().artifactData).toBeUndefined();
+  });
+
+  it('drops the open hint from an inline chess board given no open handler', () => {
+    const chessData = { fen: START_FEN, turn: 'w' };
+    const { rerender } = render(
+      <CssVarsProvider theme={appTheme}>
+        <InlineChessBoard fen={START_FEN} chessData={chessData} fenResult={{ fen: START_FEN }} onOpenPanel={vi.fn()} />
+      </CssVarsProvider>
+    );
+    expect(screen.getByText('Click to open interactive board')).toBeTruthy();
+
+    rerender(
+      <CssVarsProvider theme={appTheme}>
+        <InlineChessBoard fen={START_FEN} chessData={chessData} fenResult={{ fen: START_FEN }} />
+      </CssVarsProvider>
+    );
+    expect(screen.queryByText('Click to open interactive board')).toBeNull();
   });
 });

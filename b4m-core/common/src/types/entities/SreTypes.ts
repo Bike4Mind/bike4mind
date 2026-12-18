@@ -415,12 +415,14 @@ export const SreRepoConfigSchema = z.object({
               anyOf: z.array(z.string()).default([]),
             })
             .default({ required: ['bug'], anyOf: [] }),
+          /** GitHub logins whose `labeled` and `reopened` issue events are not dispatched. */
+          ignoredSenderLogins: z.array(z.string()).default([]),
         })
-        .default({ enabled: false, labelFilter: { required: ['bug'], anyOf: [] } }),
+        .default({ enabled: false, labelFilter: { required: ['bug'], anyOf: [] }, ignoredSenderLogins: [] }),
     })
     .default({
       cloudwatch: { enabled: false },
-      github: { enabled: false, labelFilter: { required: ['bug'], anyOf: [] } },
+      github: { enabled: false, labelFilter: { required: ['bug'], anyOf: [] }, ignoredSenderLogins: [] },
     }),
   /** Recurrence guard */
   recurrence: z

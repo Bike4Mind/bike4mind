@@ -119,6 +119,9 @@ export function TerminalPanel({
         marginRight: `calc(-1 * var(${SCROLL_GUTTER_VAR}, 0px))`,
       }}
       data-testid="terminal-panel"
+      // The shell runs whatever is typed with no card, and New, Restart and Retry each spawn one,
+      // so app_* tools refuse the whole panel (see appPageScripts.ts INSPECT_REF).
+      data-agent-no-drive="the terminal"
     >
       <ResizeHandle
         edge="top"

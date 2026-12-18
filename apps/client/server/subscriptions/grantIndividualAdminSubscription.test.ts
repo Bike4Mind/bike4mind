@@ -35,6 +35,7 @@ const params = {
   durationMonths: 3,
   grantedBy: 'partner-rule:rule-1',
   grantedReason: 'partner signup rule partner.example',
+  onBalanceCapExceeded: 'clamp' as const,
 };
 
 describe('grantIndividualAdminSubscription', () => {
@@ -43,7 +44,26 @@ describe('grantIndividualAdminSubscription', () => {
     mockFindByPriceId.mockResolvedValue(null);
     mockFindNonTerminalSubs.mockResolvedValue([]);
     mockCreate.mockResolvedValue({ id: 'sub-1' });
-    mockAddCredits.mockResolvedValue({ creditHolder: { currentCredits: 500 }, creditTransactionId: 'tx-ind' });
+    mockAddCredits.mockImplementation(async ({ credits }: { credits: number }) => ({
+      creditHolder: { currentCredits: 500 },
+      creditTransactionId: 'tx-ind',
+      creditsAdded: credits,
+    }));
+  });
+
+  it('reports the credits that landed when the balance cap clamped the grant', async () => {
+    mockAddCredits.mockResolvedValueOnce({
+      creditHolder: { currentCredits: 1_666_667 },
+      creditTransactionId: 'tx-ind',
+      creditsAdded: 7,
+    });
+    const onGranted = vi.fn();
+
+    const result = await grantIndividualAdminSubscription({ ...params, onGranted });
+
+    expect(mockAddCredits.mock.calls[0][1]).toMatchObject({ balanceCap: 'enforce', onBalanceCapExceeded: 'clamp' });
+    expect(result).toMatchObject({ status: 'granted', credits: 7, currentCredits: 1_666_667 });
+    expect(onGranted).toHaveBeenCalledWith(expect.objectContaining({ credits: 7 }));
   });
 
   it('creates an admin-grant row and adds plan credits times months', async () => {

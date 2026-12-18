@@ -5,12 +5,14 @@ has a dedicated viewer; a retired in-chat QuestMaster plan tab shows the legacy 
 */
 
 import HighlightedCode from '@client/app/components/common/HighlightedCode';
-import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { downloadData } from '@client/app/utils/download';
+import { isOptimisticId } from '@client/app/utils/llm';
 import { inlineBlessedScripts } from '@client/app/utils/inlineBlessedScripts';
 import {
   useSessions,
   useWorkBenchFiles,
+  useWorkBenchStore,
   useSystemPromptFiles,
   useWorkBenchActions,
 } from '@client/app/contexts/SessionsContext';
@@ -101,7 +103,9 @@ import JSONViewer from './JSONViewer';
 import { api } from '@client/app/contexts/ApiContext';
 import { findArtifactSaveTarget } from '@client/app/utils/artifactPersistence';
 import { useRefreshArtifactOnNewVersion } from '@client/app/hooks/useRefreshArtifactOnNewVersion';
+import { useOpenArtifactFollowsReplies } from '@client/app/hooks/useOpenArtifactFollowsReplies';
 import { useQueryClient } from '@tanstack/react-query';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useArtifact } from '@client/app/hooks/data/artifacts';
 import { useArtifactPersistence } from '@client/app/hooks/useArtifactPersistence';
 import ContentPreviewModal from '@client/app/components/ProfileModal/ContentPreviewModal';
@@ -114,6 +118,7 @@ import { serverStorageLimitMessage } from '@client/app/utils/storageQuota';
 import { getInsufficientCreditsMessage } from '@client/app/utils/error';
 import type { ReactArtifactGroupRole } from '@client/app/utils/reactArtifactGroup';
 import { reactPublishFiles } from '@client/app/utils/reactArtifactPublish';
+import { useSessionExportActionsDisabled } from '@client/app/components/Session/SessionExportActionsContext';
 
 // Dynamic imports for artifact viewers
 const ReactArtifactViewer = dynamic(() => import('./ReactArtifactViewer'), {
@@ -456,17 +461,38 @@ interface KnowledgeViewerProps {
    * (see DataLakeRailViewer).
    */
   showLayoutControls?: boolean;
+  /**
+   * The notebook id the host is opening. It is known before SessionsContext settles its own
+   * `currentSessionId`, and is used only to pick the restoring state over the empty copy on a reload.
+   */
+  routeSessionId?: string | null;
 }
 
-const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = true, showLayoutControls = true }) => {
+const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
+  autoHideOnEmpty = true,
+  showLayoutControls = true,
+  routeSessionId,
+}) => {
   const { currentSession, currentSessionId } = useSessions();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
-  const { systemFiles } = useSystemPromptFiles();
+  const workBenchHydrated = useWorkBenchStore(state => state.sessionStates[currentSessionId ?? '']?.hydrated ?? false);
+  const { systemFiles, isLoading: systemFilesLoading } = useSystemPromptFiles();
   const { subscribeToAction } = useWebsocket();
   const { setWorkBenchFiles } = useWorkBenchActions();
 
   // Files attached to individual messages
   const messageFiles = useMessageFiles(currentSessionId);
+  // Whether the query useMessageFiles runs has answered (data or error, as isFetched), read from
+  // the cache rather than through a second observer, whose options would overwrite that query's.
+  const queryClient = useQueryClient();
+  const subscribeToQueryCache = useCallback(
+    (onChange: () => void) => queryClient.getQueryCache().subscribe(onChange),
+    [queryClient]
+  );
+  const messageFilesFetched = useSyncExternalStore(subscribeToQueryCache, () => {
+    const state = queryClient.getQueryState(fabFileKeys.ownBySession(currentSessionId ?? ''));
+    return !!state && (state.dataUpdateCount > 0 || state.errorUpdateCount > 0);
+  });
 
   const pendingMessageFilesRaw = useSessionLayout(s => s.pendingMessageFiles);
   const pendingMessageFiles = useMemo(() => pendingMessageFilesRaw || [], [pendingMessageFilesRaw]);
@@ -500,9 +526,11 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   const selectedArtifactId = useSessionLayout(s => s.selectedArtifactId);
   const previewFile = useSessionLayout(s => s.previewFile);
   const { canUseAdminTools } = useAdminTools();
+  const exportActionsDisabled = useSessionExportActionsDisabled();
   const isMobile = useIsMobile();
   const { selectedTabIndex, showLineNumbers } = useKnowledgeViewer();
   const layout = useSessionLayout(s => s.layout);
+  const layoutRestoredOnLoad = useSessionLayout(s => s.layoutRestoredOnLoad);
   const [markdownContent, setMarkdownContent] = useState<string | null>(null);
   const [migratedArtifactIds] = useState<Set<string>>(new Set());
 
@@ -950,6 +978,33 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
     }
   }, [knowledgeItems.length, recentArtifacts.length, trustedItemCount, autoHideOnEmpty, currentSessionId]); // Also watch recentArtifacts to prevent hiding during state updates
 
+  // A pane restored open on page load comes back without its artifact tabs (recentArtifacts is
+  // not persisted), so once the notebook's own sources have settled with nothing to show, close it
+  // rather than tell the user the notebook is empty. Decided once per load; a pane opened by hand
+  // never carries the marker and keeps the empty state. Pinned workbench files load a round-trip
+  // after the session doc, so retain the marker until that session's workbench fetch has settled.
+  const knowledgeIds = currentSession?.id === currentSessionId ? currentSession?.knowledgeIds : undefined;
+  useEffect(() => {
+    if (!layoutRestoredOnLoad || !autoHideOnEmpty) return;
+    if (!Array.isArray(knowledgeIds) || !messageFilesFetched || systemFilesLoading) return;
+    if (knowledgeIds.length > 0 && !workBenchHydrated) return;
+    const hasContent = knowledgeItems.length > 0 || recentArtifacts.length > 0 || knowledgeIds.length > 0;
+    if (hasContent) {
+      useSessionLayout.setState({ layoutRestoredOnLoad: false });
+    } else {
+      setSessionLayout({ layout: 'hide' });
+    }
+  }, [
+    layoutRestoredOnLoad,
+    autoHideOnEmpty,
+    knowledgeIds,
+    workBenchHydrated,
+    messageFilesFetched,
+    systemFilesLoading,
+    knowledgeItems.length,
+    recentArtifacts.length,
+  ]);
+
   // Effect: Auto-switch tab when selectedArtifactId changes.
   useEffect(() => {
     if (!selectedArtifactId) return;
@@ -1021,6 +1076,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
     [currentItem]
   );
   useRefreshArtifactOnNewVersion(restoreOpenArtifact);
+  useOpenArtifactFollowsReplies({ sessionId: currentSessionId, shownItemId: currentItem?.id, subscribeToAction });
 
   // Keyed on primitive item props so it does not depend on the whole array.
   useEffect(() => {
@@ -1471,10 +1527,17 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
   // rather than a blank rectangle. The file Select is intentionally omitted - with no options
   // and value={selectedTabIndex} it would misbehave.
   if (knowledgeItems.length === 0) {
+    // A restored pane waits on the notebook's sources (the auto-hide effect above clears the flag once
+    // they settle), so show a spinner rather than claim the notebook is empty. Without a session id
+    // nothing loads and the flag never clears, so that case keeps the empty state. On a reload the
+    // route id is known before the context's id, so it counts too - except an optimistic id, which
+    // is never fetched or opened, so nothing would ever clear the flag.
+    const pendingRouteSessionId = isOptimisticId(routeSessionId) ? null : routeSessionId;
+    const isRestoring = layoutRestoredOnLoad && autoHideOnEmpty && !!(currentSessionId ?? pendingRouteSessionId);
     return (
       <Stack
         className="knowledge-viewer-container"
-        data-testid="knowledge-viewer-empty-state"
+        data-testid={isRestoring ? 'knowledge-viewer-restoring' : 'knowledge-viewer-empty-state'}
         sx={(theme: Theme) => ({
           height: '100%',
           border: '1px solid',
@@ -1526,11 +1589,17 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
             textAlign: 'center',
           }}
         >
-          <MenuBookIcon sx={{ fontSize: 40, opacity: 0.4 }} />
-          <Typography level="title-md">No files or artifacts yet</Typography>
-          <Typography level="body-sm" sx={{ color: 'text.tertiary', maxWidth: '36ch' }}>
-            Attach a file or generate an artifact and it will appear here.
-          </Typography>
+          {isRestoring ? (
+            <CircularProgress size="sm" aria-label="Loading notebook" />
+          ) : (
+            <>
+              <MenuBookIcon sx={{ fontSize: 40, opacity: 0.4 }} />
+              <Typography level="title-md">No files or artifacts yet</Typography>
+              <Typography level="body-sm" sx={{ color: 'text.tertiary', maxWidth: '36ch' }}>
+                Attach a file or generate an artifact and it will appear here.
+              </Typography>
+            </>
+          )}
         </Box>
       </Stack>
     );
@@ -1740,7 +1809,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
                   </span>
                 </Tooltip>
               )}
-              {canUseAdminTools && (
+              {canUseAdminTools && !exportActionsDisabled && (
                 <Tooltip title="Publish" disableInteractive>
                   <IconButton
                     size="sm"
@@ -1823,7 +1892,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({ autoHideOnEmpty = tru
               )}
             </ButtonGroup>
 
-            {knowledgeItems[selectedTabIndex]?.type !== 'file' &&
+            {!exportActionsDisabled &&
+              knowledgeItems[selectedTabIndex]?.type !== 'file' &&
               knowledgeItems[selectedTabIndex]?.type !== 'questmaster' && (
                 <Button
                   size="sm"
@@ -1943,6 +2013,8 @@ const KnowledgeContent: React.FC<{
   refreshKey?: number;
   showLineNumbers?: boolean;
 }> = ({ item, isLoading, currentSession, refreshKey, showLineNumbers = false }) => {
+  // Saving persists the artifact to the library and can promote it to a tool, so it is an export.
+  const exportActionsDisabled = useSessionExportActionsDisabled();
   // Lazy loading state for large code blocks
   const [isCodeContentReady, setIsCodeContentReady] = React.useState(true);
   // Lazy loading effect for large code blocks to prevent UI freeze
@@ -2334,7 +2406,11 @@ const KnowledgeContent: React.FC<{
       const reactData = item.content;
       return (
         <Box sx={{ width: '100%', height: '100%' }}>
-          <ReactArtifactViewer artifact={reactData} group={item.reactGroup} onSave={handleSaveReactArtifact} />
+          <ReactArtifactViewer
+            artifact={reactData}
+            group={item.reactGroup}
+            onSave={exportActionsDisabled ? undefined : handleSaveReactArtifact}
+          />
         </Box>
       );
     }
@@ -2389,7 +2465,10 @@ const KnowledgeContent: React.FC<{
           }
         >
           <Box sx={{ width: '100%', height: '100%' }}>
-            <PythonArtifactViewer artifact={pythonData} onSave={handleSavePythonArtifact} />
+            <PythonArtifactViewer
+              artifact={pythonData}
+              onSave={exportActionsDisabled ? undefined : handleSavePythonArtifact}
+            />
           </Box>
         </ErrorBoundary>
       );

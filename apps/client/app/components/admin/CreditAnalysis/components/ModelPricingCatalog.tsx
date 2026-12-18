@@ -25,9 +25,11 @@ import {
   PRICE_ROW_BILLED_MODEL_TYPES,
   billableRealtimeVoiceTier,
   getPriceMargin,
+  hasZeroTierBesideHigher,
   type IModelPriceTier,
 } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
+import { rangeLabelForKey, rangeLabels } from '../../Models/Prices/priceTiers';
 import { useModelIndex } from '../../Models/Discovery/useModelIndex';
 import { ModelWriteAction } from '../../Models/ModelWriteAction';
 import { AdminDialog, AdminPageHeader, DataTable, EmptyState, ErrorState, FilterBar, UpdatingBar } from '../../shared';
@@ -130,7 +132,7 @@ const formatUsd = (value: number) =>
 
 // per_token rates are USD per single token and read best scaled to 1M; other
 // units are already human-scale and must NOT be inflated.
-const formatRate = (unit: string, value: number | undefined) => {
+export const formatRate = (unit: string, value: number | undefined) => {
   if (value === undefined) return '-';
   const scaled = unit === 'per_token' ? value * TOKENS_PER_MILLION : value;
   return formatUsd(scaled);
@@ -144,7 +146,7 @@ const formatRate = (unit: string, value: number | undefined) => {
 const trimRoundTripNoise = (value: number) => Number(value.toPrecision(10));
 
 /** Stored per-single-token rate -> the value the editor shows and edits. */
-const toDisplayedRate = (unit: string, stored: number) =>
+export const toDisplayedRate = (unit: string, stored: number) =>
   trimRoundTripNoise(unit === 'per_token' ? stored * TOKENS_PER_MILLION : stored);
 
 /** Inverse of toDisplayedRate: the edited value back to the stored wire rate. */
@@ -328,9 +330,15 @@ export const ModelPricingCatalog: React.FC<ModelPricingCatalogProps> = ({
     return pricing;
   }, [draftRates, repriceUnit]);
   const repriceVoice = repriceTarget !== null && isVoice(repriceTarget.modelId);
+  const repricePeakShare = repriceTarget
+    ? modelIndex.data?.byId.get(repriceTarget.modelId)?.offPeakMultiplier
+    : undefined;
   const voiceProblem = repriceVoice ? voiceRateProblem(draftPricing) : null;
+  // The API refuses a 0 key beside higher ones, so such a row is corrected from Add price, which reads its keys as lower bounds.
+  const repriceLegacy = repriceTarget !== null && hasZeroTierBesideHigher(Object.keys(repriceTarget.pricing));
   const draftInvalid =
     voiceProblem !== null ||
+    repriceLegacy ||
     Object.values(draftRates).some(fields =>
       Object.values(fields).some(raw => raw.trim() === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0)
     );
@@ -510,8 +518,8 @@ export const ModelPricingCatalog: React.FC<ModelPricingCatalogProps> = ({
                 <>
                   {row.modelId}
                   {Object.keys(row.pricing).length > 1 && (
-                    <Typography level="body-xs" color="neutral">
-                      {Object.keys(row.pricing).length} tiers
+                    <Typography level="body-xs" color="neutral" data-testid={`model-pricing-ranges-${row.modelId}`}>
+                      {rangeLabels(row.pricing).join(', ')}
                     </Typography>
                   )}
                 </>
@@ -631,12 +639,24 @@ export const ModelPricingCatalog: React.FC<ModelPricingCatalogProps> = ({
           Raw provider cost in USD {repriceUnitLabel}, as providers publish it. This appends a new operator row taking
           effect immediately; seeding will no longer manage this model until reverted.
         </Typography>
+        {repriceLegacy && (
+          <Alert color="warning" size="sm" sx={{ mt: 1 }} data-testid="reprice-legacy-note">
+            This price bills each range at the next tier up, because its tiers were keyed as lower bounds. Correct it
+            from Add price, which reads them that way.
+          </Alert>
+        )}
+        {repricePeakShare !== undefined && (
+          <Typography level="body-sm" color="warning" data-testid="reprice-peak-help">
+            Enter the peak rate. This model bills {Math.round((1 - repricePeakShare) * 100)}% less outside its peak
+            hours, so an off-peak rate entered here would be discounted twice.
+          </Typography>
+        )}
         <Stack spacing={1} sx={{ mt: 1 }}>
           {Object.entries(draftRates).map(([threshold, fields]) => (
             <Box key={threshold}>
               {Object.keys(draftRates).length > 1 && (
                 <Typography level="body-xs" color="neutral">
-                  Tier threshold {Number(threshold).toLocaleString()} tokens
+                  {repriceTarget ? rangeLabelForKey(repriceTarget.pricing, threshold) : threshold}
                 </Typography>
               )}
               <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
@@ -796,7 +816,10 @@ export const ModelPricingCatalog: React.FC<ModelPricingCatalogProps> = ({
                             data-testid={`history-diff-${threshold}-${f}`}
                           >
                             {RATE_LABELS[f]}
-                            {multiTier ? ` (tier ${Number(threshold).toLocaleString()})` : ''}:{' '}
+                            {multiTier
+                              ? ` (${rangeLabelForKey(row.pricing[threshold] ? row.pricing : (prior?.pricing ?? {}), threshold)})`
+                              : ''}
+                            :{' '}
                             <Typography component="span" color="danger" sx={{ textDecoration: 'line-through' }}>
                               {formatRate(row.unit, prior.pricing[threshold]?.[f])}
                             </Typography>{' '}

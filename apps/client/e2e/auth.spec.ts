@@ -1,9 +1,11 @@
-import { test, expect } from './fixtures';
+import type { APIRequestContext, Browser, Page } from '@playwright/test';
+import { test, expect, openPageAs } from './fixtures';
 import { TIMEOUTS } from './constants';
 import { getTestUsers } from './helpers/test-users';
 import { seedAuthOnPage } from './helpers/auth-seed';
 import { apiCreateThrowawayUser, apiLoginViaOtc } from './helpers/api';
 import { signInWithTotp } from './helpers/mfa';
+import { BasePage } from './pages/BasePage';
 
 test.describe('Authentication', () => {
   test('authenticated session loads the app', async ({ basePage, page }) => {
@@ -311,5 +313,137 @@ test.describe('Authentication', () => {
     const response = await identifyPromise;
     const body = (await response.json()) as { user?: { email?: string } };
     expect(body.user?.email?.toLowerCase()).toBe(user.email.toLowerCase());
+  });
+});
+
+// The AUP/ToS consent gate. Every other spec's users are created with policies accepted, so this is
+// the only place the /accept-policies screen actually renders.
+test.describe('Accept policies screen', () => {
+  // Not on the consent gate's allowlist (packages/server-utils/src/auth/consentGate.ts), unlike
+  // /api/identify, so it shows whether the gate is up.
+  const GATED_API = '/api/agents';
+
+  const onAcceptPolicies = (url: URL) => url.pathname === '/accept-policies';
+
+  // Unenrolled: MFA setup is behind the consent gate too, so an unconsented account can't enroll.
+  const UNCONSENTED = { acceptedPolicies: false, mfa: 'unenrolled' } as const;
+
+  async function apiStatus(request: APIRequestContext, path: string, accessToken: string) {
+    const res = await request.get(path, { headers: { Authorization: `Bearer ${accessToken}` } });
+    return { status: res.status(), body: res.ok() ? null : ((await res.json()) as Record<string, unknown>) };
+  }
+
+  /** An unconsented user signed in on a browser context of its own: BasePage remembers per page that
+   *  a user has accepted, and fixture pages belong to users who already did. */
+  async function signInUnconsented(
+    browser: Browser,
+    baseURL: string | undefined,
+    request: APIRequestContext,
+    label: string
+  ) {
+    const user = await apiCreateThrowawayUser(request, label, UNCONSENTED);
+    const { page, close } = await openPageAs(browser, baseURL, { accessToken: user.accessToken, userId: user.userId });
+    return { user, page, close };
+  }
+
+  async function expectSubmitGatedOnBothBoxes(page: Page) {
+    const basePage = new BasePage(page);
+    const policies = page.getByTestId('accept-policies-checkbox').getByRole('checkbox');
+    const age = page.getByTestId('accept-age-checkbox').getByRole('checkbox');
+    const submit = page.getByTestId('accept-policies-submit-btn');
+
+    await expect(submit).toBeVisible({ timeout: TIMEOUTS.VISIBLE });
+    await expect(submit).toBeDisabled();
+
+    await basePage.checkMuiCheckbox(policies);
+    await expect(submit).toBeDisabled();
+
+    // Untick through the checkbox square too: the label's policy links sit over the input's center.
+    await policies.click({ position: { x: 6, y: 6 } });
+    await expect(policies).not.toBeChecked();
+    await basePage.checkMuiCheckbox(age);
+    await expect(submit).toBeDisabled();
+
+    await basePage.checkMuiCheckbox(policies);
+    await expect(submit).toBeEnabled({ timeout: TIMEOUTS.ELEMENT_STATE });
+    return submit;
+  }
+
+  test('API calls are refused with 403 until the policies are accepted', async ({ request }) => {
+    const user = await apiCreateThrowawayUser(request, 'aupapi', UNCONSENTED);
+
+    const gated = await apiStatus(request, GATED_API, user.accessToken);
+    expect(gated.status).toBe(403);
+    expect(gated.body?.policyAcceptanceRequired).toBe(true);
+
+    // Authenticated, just not consented: the allowlisted identify call still answers.
+    expect((await apiStatus(request, '/api/identify', user.accessToken)).status).toBe(200);
+  });
+
+  test('sign-in lands on the screen; accepting returns to the app and survives a reload', async ({
+    browser,
+    baseURL,
+    request,
+  }) => {
+    const { user, page, close } = await signInUnconsented(browser, baseURL, request, 'aupaccept');
+    try {
+      // Plants the refresh cookie too, so the reload below boots the session like a real browser.
+      await seedAuthOnPage(page, { accessToken: user.accessToken, refreshToken: user.refreshToken });
+      // A client-side router hop that lands about a second after 'load'. It keeps the page sign-in
+      // was heading to (the app's default landing) as redirectTo.
+      await page.waitForURL(onAcceptPolicies, { timeout: TIMEOUTS.NAVIGATION });
+      const redirectTo = new URL(page.url()).searchParams.get('redirectTo');
+      expect(redirectTo).toMatch(/^\//);
+
+      const submit = await expectSubmitGatedOnBothBoxes(page);
+      await submit.click();
+
+      await page.waitForURL(url => url.pathname === redirectTo, { timeout: TIMEOUTS.NAVIGATION });
+      expect((await apiStatus(request, GATED_API, user.accessToken)).status).toBe(200);
+
+      // A cold load boots from the refresh cookie and reads the stamped user from the server.
+      const identify = page.waitForResponse(resp => resp.url().includes('/api/identify') && resp.status() === 200, {
+        timeout: TIMEOUTS.NAVIGATION,
+      });
+      await page.reload();
+      await identify;
+      await expect(page.getByTestId('profile-menu-card')).toBeVisible({ timeout: TIMEOUTS.NAVIGATION });
+      expect(onAcceptPolicies(new URL(page.url()))).toBe(false);
+      await expect(page.getByTestId('accept-policies-submit-btn')).toBeHidden();
+    } finally {
+      await close();
+    }
+  });
+
+  test('accepting with no return path lands on the home page', async ({ browser, baseURL, request }) => {
+    const { page, close } = await signInUnconsented(browser, baseURL, request, 'aupdirect');
+    try {
+      await page.goto('/accept-policies');
+      await page.waitForURL(onAcceptPolicies, { timeout: TIMEOUTS.NAVIGATION });
+      expect(new URL(page.url()).searchParams.get('redirectTo')).toBeNull();
+
+      const submit = await expectSubmitGatedOnBothBoxes(page);
+      await submit.click();
+
+      await page.waitForURL(url => url.pathname === '/', { timeout: TIMEOUTS.NAVIGATION });
+    } finally {
+      await close();
+    }
+  });
+
+  test('accepting returns to the page the user was opening', async ({ browser, baseURL, request }) => {
+    const { page, close } = await signInUnconsented(browser, baseURL, request, 'aupredirect');
+    try {
+      await page.goto('/projects');
+      await page.waitForURL(onAcceptPolicies, { timeout: TIMEOUTS.NAVIGATION });
+      expect(new URL(page.url()).searchParams.get('redirectTo')).toBe('/projects');
+
+      const submit = await expectSubmitGatedOnBothBoxes(page);
+      await submit.click();
+
+      await page.waitForURL(url => url.pathname === '/projects', { timeout: TIMEOUTS.NAVIGATION });
+    } finally {
+      await close();
+    }
   });
 });

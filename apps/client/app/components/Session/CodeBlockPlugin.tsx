@@ -77,7 +77,7 @@ export function CodeBlockPlugin(): null {
           // User typed ```language and pressed Enter - create code block
           event?.preventDefault();
 
-          const language = codeBlockMatch[1] || 'javascript';
+          const language = codeBlockMatch[1] || undefined;
 
           editor.update(() => {
             // Create a code block node

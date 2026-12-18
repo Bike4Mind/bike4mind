@@ -34,7 +34,7 @@ export function retentionFileFilter(organizationId: string, cutoff: Date, genera
       : { organizationId: { $eq: organizationId, $exists: true } }),
     deletedAt: null,
     createdAt: { $lt: cutoff },
-    $or: [{ moderationStatus: { $ne: 'blocked' } }, { blockReason: 'unsupported_format' }],
+    $or: [{ moderationStatus: { $ne: 'blocked' as const } }, { blockReason: 'unsupported_format' as const }],
     ...retentionNotHeldFilter,
     sourceType: generated ? FabFileSourceType.TOOL_GENERATED : { $ne: FabFileSourceType.TOOL_GENERATED },
   };
@@ -51,6 +51,8 @@ export async function* retentionSessionIdPages(organizationId: string, deadline:
       ...(afterId ? { _id: { $gt: afterId } } : {}),
     })
       .select('_id')
+      // An org's retention sweep must also reach temporary chats bound to the org.
+      .setOptions({ includeTemporary: true })
       .sort({ _id: 1 })
       .limit(RETENTION_SESSION_PAGE_SIZE)
       .maxTimeMS(Math.max(1, Math.min(RETENTION_QUERY_MS, deadline - Date.now())))

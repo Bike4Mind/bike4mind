@@ -4,17 +4,17 @@ const { mocks } = vi.hoisted(() => ({
   mocks: { userFind: vi.fn(), projectFind: vi.fn() },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: { find: (...a: unknown[]) => ({ lean: () => mocks.userFind(...a) }) },
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   Project: {
     find: (...a: unknown[]) => ({ sort: () => ({ limit: () => ({ lean: () => mocks.projectFind(...a) }) }) }),
   },
 }));
-vi.mock('@bike4mind/services', () => ({
-  creditService: {
-    isRewardPartyBlocked: (party: { isBanned?: boolean; deletedAt?: Date | null; isSynthetic?: boolean }) =>
-      !!party.isBanned || !!party.deletedAt || !!party.isSynthetic,
-  },
+vi.mock('@bike4mind/services/creditService/payCreditReward', () => ({
+  isRewardPartyBlocked: (party: { isBanned?: boolean; deletedAt?: Date | null; isSynthetic?: boolean }) =>
+    !!party.isBanned || !!party.deletedAt || !!party.isSynthetic,
 }));
 
 import { hasQualifyingProjectCollaborator, hasQualifyingSocialParty } from './socialParty';

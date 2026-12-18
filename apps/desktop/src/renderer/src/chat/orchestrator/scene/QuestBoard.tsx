@@ -6,22 +6,25 @@ import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
 import { keyframes } from '@mui/system';
-import type { AgentView } from '../roster';
+import { withBranchLine, type AgentView } from '../roster';
 import { AgentPrIndicator } from '../AgentPrIndicator';
+import { ReviewSeal } from '../ReviewSeal';
 import { QUEST_DONE_LINGER_MS, questTitle, type QuestNote } from './quests';
 import { noteCapacity, pinNotes } from './boardFit';
+import type { DialogueLook } from './dialogueTokens';
 import type { SceneDefinition } from './sceneDefinition';
-import { stateLampColor } from '../statePalette';
+import { REVIEW_SEAL, stateLampColor } from '../statePalette';
 
 const NO_MOTION = '@media (prefers-reduced-motion: reduce)';
 /** The last stretch (ms) of a finished note's linger, over which it fades before it is taken down. */
 const TAKE_DOWN_MS = 1500;
-const PARCHMENT = '#efdcb0';
-const INK = '#2a1d10';
 // A notched pixel outline, like the name plaques, rather than a rounded border.
-const NOTE_EDGE = `0 -1px 0 #8a6a3c, 0 1px 0 #8a6a3c, -1px 0 0 #8a6a3c, 1px 0 0 #8a6a3c, 0 2px 0 rgba(0, 0, 0, 0.4)`;
+const noteEdge = (color: string) =>
+  `0 -1px 0 ${color}, 0 1px 0 ${color}, -1px 0 0 ${color}, 1px 0 0 ${color}, 0 2px 0 rgba(0, 0, 0, 0.4)`;
 const NOTE_FONT = 'clamp(7px, 1.5cqh, 10px)';
 const SELECTED_GLOW = '0 0 0 2px #f5c542';
+/** A held review's note (quests.isHeldQuest): a thin outline in the seal's amber. */
+const HELD_OUTLINE = `0 0 0 1px ${REVIEW_SEAL.unposted.color}`;
 
 const fadeAway = keyframes`
   from { opacity: 0.6; }
@@ -36,7 +39,7 @@ const fadeDelay = (finishedAt: number | undefined) =>
 const noteLabel = (name: string, note: QuestNote) =>
   `${name}: ${questTitle(note.agent)}${note.done ? ' (done)' : ''}; open agent`;
 
-function Pin() {
+function Pin({ look }: { look: DialogueLook }) {
   return (
     <Box
       aria-hidden
@@ -49,8 +52,8 @@ function Pin() {
         minWidth: 3,
         minHeight: 3,
         transform: 'translateX(-50%)',
-        bgcolor: '#c0392b',
-        boxShadow: '0 1px 0 #5e1a12',
+        bgcolor: look.pin,
+        boxShadow: `0 1px 0 ${look.pinEdge}`,
       }}
     />
   );
@@ -58,6 +61,7 @@ function Pin() {
 
 /** A pinned note: who is on the quest and what it is; checked off and faded once it is done. */
 function Note({
+  look,
   testId,
   note,
   name,
@@ -65,6 +69,7 @@ function Note({
   onSelect,
   onOpenPr,
 }: {
+  look: DialogueLook;
   testId: string;
   note: QuestNote;
   name: string;
@@ -72,17 +77,20 @@ function Note({
   onSelect(id: string): void;
   onOpenPr?(id: string): void;
 }) {
-  const { agent, done } = note;
+  const { agent, done, held } = note;
   const title = questTitle(agent);
+  const outline = noteEdge(look.noteEdge);
+  const edge = held ? `${outline}, ${HELD_OUTLINE}` : outline;
   return (
     <Box
       role="button"
       tabIndex={0}
       data-testid={`${testId}-${agent.id}`}
       data-done={done || undefined}
+      data-held={held || undefined}
       aria-label={noteLabel(name, note)}
       aria-pressed={selected}
-      title={`${name}: ${title}`}
+      title={withBranchLine(`${name}: ${title}`, agent)}
       onClick={() => onSelect(agent.id)}
       onKeyDown={event => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -99,44 +107,53 @@ function Note({
         border: 0,
         borderRadius: 0,
         textAlign: 'left',
-        bgcolor: PARCHMENT,
-        color: INK,
-        boxShadow: selected ? `${NOTE_EDGE}, ${SELECTED_GLOW}` : NOTE_EDGE,
+        bgcolor: look.note,
+        color: look.noteInk,
+        boxShadow: selected ? `${edge}, ${SELECTED_GLOW}` : edge,
         fontFamily: 'inherit',
         fontSize: NOTE_FONT,
         lineHeight: 1.2,
         cursor: 'pointer',
         transition: 'opacity 0.4s ease-out',
-        ...(done && {
-          opacity: 0.6,
-          // Delay measured from finishedAt (negative once past), so a note that mounts late still fades on time.
-          animation: `${fadeAway} ${TAKE_DOWN_MS}ms ease-in ${fadeDelay(note.finishedAt)}ms forwards`,
-        }),
+        ...(done &&
+          !held && {
+            opacity: 0.6,
+            // Delay measured from finishedAt (negative once past), so a note that mounts late still fades on time.
+            animation: `${fadeAway} ${TAKE_DOWN_MS}ms ease-in ${fadeDelay(note.finishedAt)}ms forwards`,
+          }),
         [NO_MOTION]: { transition: 'none', animation: 'none' },
         '&:hover': { filter: 'brightness(1.06)' },
         '&:focus-visible': { outline: '2px solid #f5c542', outlineOffset: 1 },
       }}
     >
-      <Pin />
+      <Pin look={look} />
       <Box component="span" sx={{ ...ellipsis, display: 'flex', alignItems: 'center', gap: '0.5em', fontWeight: 700 }}>
-        <Box
-          component="span"
-          aria-hidden
-          data-quest-mark
-          sx={{
-            flex: '0 0 auto',
-            width: '0.8em',
-            textAlign: 'center',
-            color: stateLampColor(done ? 'done' : agent.state),
-          }}
-        >
-          {done ? '\u2713' : '\u25A0'}
-        </Box>
+        {/* A review sub-session's seal takes the mark's place, as it takes the lamp's on its nameplate. */}
+        {agent.review ? (
+          <ReviewSeal review={agent.review} testId={`orchestrator-quest-review-seal-${agent.id}`} size="1.2em" />
+        ) : (
+          <Box
+            component="span"
+            aria-hidden
+            data-quest-mark
+            sx={{
+              flex: '0 0 auto',
+              width: '0.8em',
+              textAlign: 'center',
+              color: stateLampColor(done ? 'done' : agent.state),
+            }}
+          >
+            {done ? '\u2713' : '\u25A0'}
+          </Box>
+        )}
         <Box component="span" sx={ellipsis}>
           {name}
         </Box>
       </Box>
-      <Box component="span" sx={{ ...ellipsis, display: 'block', textDecoration: done ? 'line-through' : 'none' }}>
+      <Box
+        component="span"
+        sx={{ ...ellipsis, display: 'block', textDecoration: done && !held ? 'line-through' : 'none' }}
+      >
         {title}
       </Box>
       <AgentPrIndicator agentId={agent.id} pr={agent.pr} onOpen={() => onOpenPr?.(agent.id)} compact scene />
@@ -146,6 +163,7 @@ function Note({
 
 /** The "+N" note: every quest the board has no room for, in a menu, so none is out of reach. */
 function MoreNotes({
+  look,
   testId,
   items,
   hidden,
@@ -154,6 +172,7 @@ function MoreNotes({
   onSelect,
   onOpenPr,
 }: {
+  look: DialogueLook;
   testId: string;
   items: string;
   hidden: readonly QuestNote[];
@@ -175,17 +194,17 @@ function MoreNotes({
           minHeight: 0,
           p: '0.4cqh 0.6cqh',
           borderRadius: 0,
-          bgcolor: PARCHMENT,
-          color: INK,
-          boxShadow: holdsSelection ? `${NOTE_EDGE}, ${SELECTED_GLOW}` : NOTE_EDGE,
+          bgcolor: look.note,
+          color: look.noteInk,
+          boxShadow: holdsSelection ? `${noteEdge(look.noteEdge)}, ${SELECTED_GLOW}` : noteEdge(look.noteEdge),
           fontSize: NOTE_FONT,
           fontWeight: 700,
           lineHeight: 1.2,
-          '&:hover, &:active, &[aria-expanded="true"]': { bgcolor: PARCHMENT, filter: 'brightness(1.06)' },
+          '&:hover, &:active, &[aria-expanded="true"]': { bgcolor: look.note, filter: 'brightness(1.06)' },
           '&:focus-visible': { outline: '2px solid #f5c542', outlineOffset: 1 },
         }}
       >
-        <Pin />
+        <Pin look={look} />
         {`+${hidden.length}`}
       </MenuButton>
       <Menu
@@ -203,17 +222,26 @@ function MoreNotes({
             aria-label={noteLabel(name(note.agent), note)}
           >
             <ListItemDecorator>
-              <Box
-                aria-hidden
-                sx={{
-                  width: 8,
-                  height: 8,
-                  bgcolor: stateLampColor(note.done ? 'done' : note.agent.state),
-                  boxShadow: `0 0 4px ${stateLampColor(note.done ? 'done' : note.agent.state)}`,
-                }}
-              />
+              {/* The same seal a review child's note carries, in place of the state square. */}
+              {note.agent.review ? (
+                <ReviewSeal
+                  review={note.agent.review}
+                  testId={`orchestrator-quest-more-review-seal-${note.agent.id}`}
+                  size="12px"
+                />
+              ) : (
+                <Box
+                  aria-hidden
+                  sx={{
+                    width: 8,
+                    height: 8,
+                    bgcolor: stateLampColor(note.done ? 'done' : note.agent.state),
+                    boxShadow: `0 0 4px ${stateLampColor(note.done ? 'done' : note.agent.state)}`,
+                  }}
+                />
+              )}
             </ListItemDecorator>
-            <Box sx={{ ...ellipsis, maxWidth: 280, textDecoration: note.done ? 'line-through' : 'none' }}>
+            <Box sx={{ ...ellipsis, maxWidth: 280, textDecoration: note.done && !note.held ? 'line-through' : 'none' }}>
               {`${name(note.agent)}: ${questTitle(note.agent)}`}
             </Box>
             <AgentPrIndicator
@@ -238,6 +266,7 @@ export function QuestBoard({
   testId,
   board,
   plate,
+  look,
   copy,
   notes,
   name,
@@ -249,6 +278,7 @@ export function QuestBoard({
   testId: string;
   board: SceneDefinition['map']['board'];
   plate: SceneDefinition['look']['plate'];
+  look: DialogueLook;
   copy: SceneDefinition['copy']['board'];
   notes: readonly QuestNote[];
   name(agent: AgentView): string;
@@ -307,7 +337,7 @@ export function QuestBoard({
         sx={{
           flex: '0 0 auto',
           color: plate.ink,
-          textShadow: '0 1px 0 #1f1208',
+          textShadow: `0 1px 0 ${look.shadow}`,
           fontSize: NOTE_FONT,
           fontWeight: 700,
           letterSpacing: '0.08em',
@@ -327,7 +357,7 @@ export function QuestBoard({
           gap: '0.9cqh',
           p: '0.6cqh 0.4cqh',
           // Cork behind the notes.
-          bgcolor: '#9a7046',
+          bgcolor: look.cork,
           boxShadow: 'inset 0 1px 0 rgba(0, 0, 0, 0.35)',
           overflow: 'hidden',
         }}
@@ -335,7 +365,7 @@ export function QuestBoard({
         {notes.length === 0 ? (
           <Box
             data-testid={`${testId}-empty`}
-            sx={{ m: 'auto', color: 'rgba(42, 29, 16, 0.75)', fontSize: NOTE_FONT, fontStyle: 'italic' }}
+            sx={{ m: 'auto', color: look.noteInk, opacity: 0.75, fontSize: NOTE_FONT, fontStyle: 'italic' }}
           >
             {copy.empty}
           </Box>
@@ -343,6 +373,7 @@ export function QuestBoard({
           <>
             {pinned.map(note => (
               <Note
+                look={look}
                 key={note.agent.id}
                 testId={testId}
                 note={note}
@@ -354,6 +385,7 @@ export function QuestBoard({
             ))}
             {hidden.length > 0 && (
               <MoreNotes
+                look={look}
                 testId={testId}
                 items={copy.items}
                 hidden={hidden}

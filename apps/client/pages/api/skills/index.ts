@@ -2,11 +2,12 @@
 import { Request } from 'express';
 import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@client/server/middlewares/baseApi';
-import { skillRepository } from '@bike4mind/database';
-import { organizationRepository } from '@bike4mind/database/infra';
+import { skillRepository } from '@bike4mind/database/models/ai/SkillModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { SkillCreateBody, insertSkill, resolveCreateScope, validateNewSkill } from '@server/skills/skillWrite';
 import { ShareableSkill, canManageSkillSharingWith, redactShareRosterForViewer } from '@server/utils/skillAccess';
 import { attachMarketStatus } from '@server/skillMarket/marketStatus';
+import { requestExposureCeiling } from '@server/skills/exposureCeiling';
 
 const ALLOWED_ORDER_BY = new Set(['createdAt', 'updatedAt', 'name']);
 const ALLOWED_ORDER_DIRECTION = new Set(['asc', 'desc']);
@@ -60,7 +61,11 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.SKILLS_WRITE], grandfathe
   .post(async (req, res) => {
     const body = req.body as SkillCreateBody;
     const fields = validateNewSkill(body);
-    const scope = await resolveCreateScope(body, { id: req.user!.id, isAdmin: Boolean(req.user!.isAdmin) });
+    const scope = await resolveCreateScope(
+      body,
+      { id: req.user!.id, isAdmin: Boolean(req.user!.isAdmin) },
+      requestExposureCeiling(req)
+    );
     res.status(201).json(await insertSkill(fields, scope));
   });
 

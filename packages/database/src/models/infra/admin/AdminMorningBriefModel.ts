@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 
 export type MorningBriefLink = { label: string; href: string };
@@ -42,14 +43,14 @@ export const adminMorningBriefRepository = {
     return AdminMorningBriefModel.findOneAndUpdate(
       { _id: brief._id },
       { $setOnInsert: { ...brief, delivery: 'ready' } },
-      { upsert: true, new: true, lean: true }
+      { upsert: true, returnDocument: 'after', lean: true }
     ).orFail();
   },
   async claimDelivery(id: string): Promise<AdminMorningBrief | null> {
     return AdminMorningBriefModel.findOneAndUpdate(
       { _id: id, delivery: 'ready' },
       { $set: { delivery: 'sending' } },
-      { new: true, lean: true }
+      { returnDocument: 'after', lean: true }
     );
   },
   async finishDelivery(id: string, delivery: 'sent' | 'unconfirmed' | 'unconfigured'): Promise<void> {

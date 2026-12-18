@@ -1,4 +1,6 @@
-import { memoryLedgerRepository, memoryPrincipalKeyRepository, userRepository } from '@bike4mind/database';
+import { memoryLedgerRepository } from '@bike4mind/database/models/ai/MemoryLedgerEventModel';
+import { memoryPrincipalKeyRepository } from '@bike4mind/database/models/ai/MemoryPrincipalKeyModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import {
   isDocumentSource,
   isExperimentalFeatureEnabled,

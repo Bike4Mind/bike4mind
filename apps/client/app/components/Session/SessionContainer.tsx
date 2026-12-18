@@ -4,6 +4,7 @@ import { Box, Button, Modal, ModalDialog, Typography, Stack } from '@mui/joy';
 import ReplyStatus from '@client/app/components/common/ReplyStatus';
 import { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import SessionBottom from './SessionBottom';
+import AboveComposerSlot from './AboveComposerSlot';
 import SessionMiddle from './SessionMiddle';
 import SessionTop from './SessionTop';
 import NotebookSplash from './NotebookSplash';
@@ -19,38 +20,22 @@ import ResizableSplitter from './ResizableSplitter';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { useSearch, useNavigate } from '@tanstack/react-router';
 import { useSessions } from '@client/app/contexts/SessionsContext';
+import { isTemporarySession } from '@bike4mind/common';
 import { useSubscribeToSession, useSubscribeToSessionQuests } from '@client/app/hooks/data/sessions';
 import { useWebsocket } from '@client/app/contexts/WebsocketContext';
-import { recordSessionActivity } from '@client/app/utils/sessionActivityCleanup';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import { useQueryClient } from '@tanstack/react-query';
 import { useFileDropZone } from './hooks/useFileDropZone';
+import { SessionExportActionsDisabledProvider, useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { SessionReadOnlyProvider, useSessionReadOnly } from './SessionReadOnlyContext';
+import { ViewOnlyComposer } from './ViewOnlyComposer';
+import { useSessionViewOnly } from '@client/app/hooks/useSessionViewOnly';
 import { applySessionCreated } from './hooks/applySessionCreated';
 import { useSessionCacheMigration } from './hooks/useSessionCacheMigration';
 import { ChatCompletionProvider } from '@client/app/contexts/ChatCompletionContext';
+import { useOpenRoutedSession } from './hooks/useOpenRoutedSession';
 
-/**
- * Decide whether to (re)invoke `changeSession` for the routed session id.
- *
- * Returns true only for a not-yet-loading session that differs from the one in
- * context AND hasn't already been attempted this mount. The `attemptedSessionId`
- * check is the safety net: `changeSession` only advances `contextSessionId` on
- * success, so a failed open (404, network blip, 5xx) would otherwise re-fire on
- * every render - the original 404 retry-loop bug. Exported for unit testing.
- */
-export function shouldAttemptSessionOpen(
-  currentSessionId: string | undefined,
-  contextSessionId: string | null,
-  isLoading: boolean,
-  attemptedSessionId: string | null
-): currentSessionId is string {
-  // Type guard: a true result implies `currentSessionId` is a non-empty string,
-  // which lets callers use it without a redundant null-check.
-  return (
-    !isLoading && !!currentSessionId && currentSessionId !== contextSessionId && currentSessionId !== attemptedSessionId
-  );
-}
+export { shouldAttemptSessionOpen } from './hooks/useOpenRoutedSession';
 
 /**
  * The single predicate for the desktop side-by-side split (KnowledgeViewer beside the chat).
@@ -93,6 +78,8 @@ interface SessionLayoutProps {
   customSplash?: React.ReactNode;
   /** Opt-in splash shown inside the chat area when the active session has no messages yet. Forwarded to SessionMiddle. */
   emptySessionSplash?: React.ReactNode;
+  /** Opt-in content rendered directly above the composer once the active session has at least one reply. */
+  aboveComposer?: React.ReactNode;
   /** Extra action buttons rendered in the FloatingChatWindow header (before minimize/close) */
   floatingChatHeaderActions?: React.ReactNode;
   /** Overrides the docked/floating chat header's default "AI Chat" label (e.g. /opti swaps in the Data Lakes toggle). */
@@ -105,6 +92,8 @@ interface SessionLayoutProps {
   onSessionCreated?: (sessionId: string) => void;
   /** Show the conversation for reading only: no composer, no drop zone, no writing message actions. See SessionReadOnlyContext. */
   readOnly?: boolean;
+  /** Hide the actions that move the conversation out of the chat (share, publish, fork, save as file). See SessionExportActionsContext. */
+  disableExportActions?: boolean;
 }
 
 /**
@@ -218,13 +207,19 @@ const DropFilesOverlay: FC = () => (
   </Box>
 );
 
-const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
+type SessionContainerBodyProps = Omit<SessionLayoutProps, 'readOnly' | 'disableExportActions'> & {
+  showViewOnlyComposer: boolean;
+};
+
+const SessionContainerBody: FC<SessionContainerBodyProps> = ({
+  showViewOnlyComposer,
   listClosed,
   currentSessionId,
   isLoading,
   autoHideOnEmpty,
   customSplash,
   emptySessionSplash,
+  aboveComposer,
   floatingChatHeaderActions,
   dockedChatTitle,
   floatingChatCloseToPill,
@@ -233,7 +228,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
 }) => {
   const readOnly = useSessionReadOnly();
   const containerRef = useRef<HTMLDivElement>(null);
-  const { changeSession, currentSessionId: contextSessionId, setCurrentSessionId, setCurrentSession } = useSessions();
+  const { setCurrentSessionId, setCurrentSession, currentSession } = useSessions();
   const queryClient = useQueryClient();
   const { migrateQuests, migrateSession, cleanupOptimistic } = useSessionCacheMigration();
   const pendingFirstMessage = useSessionLayout(s => s.pendingFirstMessage);
@@ -400,42 +395,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
     };
   }, [layout, knowledgeViewerWidth, isMobile]);
 
-  // Track previous session ID to detect explicit "clear session" transitions
-  const previousSessionIdRef = useRef(currentSessionId);
-
-  // Track the last session ID we asked changeSession to open. changeSession only
-  // updates contextSessionId on success, so when an open fails (e.g. the session
-  // is inaccessible and the API 404s) the `currentSessionId !== contextSessionId`
-  // guard below stays true. Without this ref, the effect would re-invoke
-  // changeSession - and re-hit the failing API - on every subsequent render.
-  const attemptedSessionIdRef = useRef<string | null>(null);
-
-  // Change the session if the currentSessionId changes
-  useEffect(() => {
-    // Only call changeSession if it's different from context, and we haven't
-    // already attempted to open this exact session (prevents a retry loop when
-    // the open fails and contextSessionId never advances).
-    if (shouldAttemptSessionOpen(currentSessionId, contextSessionId, isLoading, attemptedSessionIdRef.current)) {
-      attemptedSessionIdRef.current = currentSessionId;
-      void changeSession(currentSessionId);
-
-      // Record activity when opening a session
-      recordSessionActivity(currentSessionId);
-    }
-
-    // When parent explicitly clears the session (e.g., "New notebook" on /opti),
-    // also clear the sessions context so SessionBottom doesn't send messages
-    // to the stale previous session.
-    if (!currentSessionId && previousSessionIdRef.current) {
-      setCurrentSessionId(null);
-      setCurrentSession(null);
-      // Allow re-attempting any session next time one is selected, including the
-      // one we just left (re-opening it should re-run the open flow).
-      attemptedSessionIdRef.current = null;
-    }
-
-    previousSessionIdRef.current = currentSessionId;
-  }, [currentSessionId, contextSessionId, changeSession, isLoading, setCurrentSessionId, setCurrentSession]);
+  useOpenRoutedSession(currentSessionId, isLoading);
 
   // Reset pin filter when session changes
   useEffect(() => {
@@ -452,6 +412,15 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
   // space between them.
   const chatPanePadding = isVerticalSplit ? { paddingRight: '8px' } : {};
   const knowledgePanePadding = isVerticalSplit ? { paddingLeft: '8px' } : {};
+
+  const composer = !readOnly ? (
+    <>
+      <AboveComposerSlot sessionId={currentSessionId ?? null}>{aboveComposer}</AboveComposerSlot>
+      <SessionBottom ref={sessionBottomRef} openingSessionId={currentSessionId} />
+    </>
+  ) : showViewOnlyComposer && currentSession ? (
+    <ViewOnlyComposer ownerId={String(currentSession.userId)} />
+  ) : null;
 
   return (
     <ChatCompletionProvider sessionId={currentSessionId ?? null}>
@@ -472,7 +441,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
             ref={knowledgeRef}
             sx={{ transition: 'all 0.3s ease', ...layoutStyles.knowledge, ...knowledgePanePadding }}
           >
-            <KnowledgeViewer autoHideOnEmpty={autoHideOnEmpty} />
+            <KnowledgeViewer autoHideOnEmpty={autoHideOnEmpty} routeSessionId={currentSessionId} />
           </Box>
         )}
         {/* Resizable splitter - only show in vertical layout when KnowledgeViewer is visible (and not on mobile) */}
@@ -498,7 +467,8 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                 width: '100%',
                 height: '100%',
                 border: layout === 'hide' || layout === 'pip' ? 'none' : '1px solid',
-                borderRadius: '8px',
+                // On phones the composer meets the screen's bottom edge, which the browser bar takes its color from.
+                borderRadius: isMobile ? '8px 8px 0 0' : '8px',
                 borderColor: 'divider',
                 marginX: 'auto',
                 position: 'relative',
@@ -587,7 +557,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                       zIndex: 10,
                     }}
                   >
-                    {!readOnly && <SessionBottom ref={sessionBottomRef} />}
+                    {composer}
                   </Box>
                 </>
               )}
@@ -684,7 +654,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                   backgroundColor: 'background.body',
                 }}
               >
-                {!readOnly && <SessionBottom ref={sessionBottomRef} />}
+                {composer}
               </Box>
             </Box>
           </FloatingChatWindow>
@@ -739,7 +709,7 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
                   backgroundColor: 'background.body',
                 }}
               >
-                {!readOnly && <SessionBottom ref={sessionBottomRef} />}
+                {composer}
               </Box>
             </Box>
           </DockedChatPanel>
@@ -750,11 +720,22 @@ const SessionContainerBody: FC<Omit<SessionLayoutProps, 'readOnly'>> = ({
 };
 
 // An enclosing SessionReadOnlyProvider also counts, so a host can set read-only once for a whole subtree.
-const SessionContainer: FC<SessionLayoutProps> = ({ readOnly = false, ...props }) => {
+// A notebook shared to the viewer without edit is read-only too; a host that set read-only itself
+// shows its own notice, so the view-only composer appears only when that is the sole reason.
+const SessionContainer: FC<SessionLayoutProps> = ({ readOnly = false, disableExportActions = false, ...props }) => {
   const inheritedReadOnly = useSessionReadOnly();
+  const inheritedExportActionsDisabled = useSessionExportActionsDisabled();
+  const viewOnly = useSessionViewOnly(props.currentSessionId);
+  const hostReadOnly = inheritedReadOnly || readOnly;
+  // The server refuses these for a temporary chat too; hiding them keeps the user from hitting that.
+  const temporary = isTemporarySession(useSessions().currentSession);
   return (
-    <SessionReadOnlyProvider readOnly={inheritedReadOnly || readOnly}>
-      <SessionContainerBody {...props} />
+    <SessionReadOnlyProvider readOnly={hostReadOnly || viewOnly}>
+      <SessionExportActionsDisabledProvider
+        disabled={inheritedExportActionsDisabled || disableExportActions || temporary}
+      >
+        <SessionContainerBody {...props} showViewOnlyComposer={viewOnly && !hostReadOnly} />
+      </SessionExportActionsDisabledProvider>
     </SessionReadOnlyProvider>
   );
 };

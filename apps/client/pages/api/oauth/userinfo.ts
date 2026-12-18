@@ -8,7 +8,7 @@
 import { ApiKeyScope } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
-import { releasedIdentityClaims } from '@server/auth/oauthServer';
+import { releasedIdentityClaims, releasedRolesClaim } from '@server/auth/oauthServer';
 
 // OIDC identity endpoint: the one route a relying-party OAuth token is meant to reach. Requires
 // the openid scope; every other JWT-authed route stays first-party-only by default (oauthRouteGate).
@@ -31,7 +31,7 @@ const handler = baseApi({
   // profile -> name/picture; openid-only gets sub alone); a first-party / legacy token carries no
   // oauthGrant marker (verifyJwtPayload stamps it only for kind==='oauth' tokens), so it is not
   // scope-limited and keeps the full claim set - the pre-scoping behavior, unchanged.
-  const grant = user.oauthGrant as { scopes?: string[] } | undefined;
+  const grant = user.oauthGrant as { scopes?: string[]; clientId?: string } | undefined;
   const release = releasedIdentityClaims({ scopes: grant?.scopes ?? [], scopeLimited: !!grant });
   const claims: Record<string, unknown> = { sub: user.id };
   if (release.email) {
@@ -42,6 +42,8 @@ const handler = baseApi({
     claims.name = user.username || user.email?.split('@')[0];
     claims.picture = user.oauthCredentials?.picture ?? null;
   }
+
+  if (release.roles) claims.roles = await releasedRolesClaim(user.id, grant?.clientId);
 
   return res.json(claims);
 });

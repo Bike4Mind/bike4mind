@@ -9,10 +9,12 @@ const h = vi.hoisted(() => ({
   findUser: vi.fn(),
   findOrganization: vi.fn(),
   assertCanWriteDataLakeTags: vi.fn(),
+  gateNewFilePrefixArmJoins: vi.fn(async () => new Set<string>()),
   reconcileDataLakeFallbackTags: vi.fn(),
   consumeFileUploadBudget: vi.fn(async (_req: unknown, _fileCount: number) => undefined),
   pendingBytes: new Map<string | undefined, number>(),
   admitPendingUploads: vi.fn(),
+  recordMembershipEvent: vi.fn(),
 }));
 
 vi.mock('@server/files/fileUploadBudget', () => ({ consumeFileUploadBudget: h.consumeFileUploadBudget }));
@@ -46,6 +48,7 @@ vi.mock('@bike4mind/services', async importOriginal => {
       ...actual.dataLakeService,
       assertCanWriteDataLakeTags: h.assertCanWriteDataLakeTags,
       assertCanWriteStaticRegistryTags: vi.fn(),
+      gateNewFilePrefixArmJoins: h.gateNewFilePrefixArmJoins,
       reconcileDataLakeFallbackTags: h.reconcileDataLakeFallbackTags,
     },
   };
@@ -56,6 +59,9 @@ vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
 vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({ assertDataLakeTagWriteScope: vi.fn() }));
 vi.mock('@bike4mind/server-utils/managers/fabFileManager', () => ({ createFabFile: h.createFabFile }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn() }));
+vi.mock('@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb', () => ({
+  lakeMembershipAuditDb: { memoryLedger: {}, lakeMembershipChangeEvents: { record: h.recordMembershipEvent } },
+}));
 
 import { createPresignedUpload } from './createPresignedUpload';
 
@@ -93,6 +99,18 @@ describe('createPresignedUpload - owning organization', () => {
     await createPresignedUpload(req, upload([{ name: 'datalake:team', strength: 1 }]) as never);
 
     expect(created().organizationId).toBe('org-1');
+  });
+
+  it('refuses a prefix-arm join before creating the file or spending the upload budget', async () => {
+    h.assertCanWriteDataLakeTags.mockResolvedValue([]);
+    h.gateNewFilePrefixArmJoins.mockRejectedValueOnce(new Error('via tag "lk:x"'));
+
+    await expect(createPresignedUpload(req, upload([{ name: 'lk:x', strength: 1 }]) as never)).rejects.toThrow(
+      'via tag "lk:x"'
+    );
+    expect(h.gateNewFilePrefixArmJoins).toHaveBeenCalledWith(expect.anything(), 'u1', ['lk:x'], expect.anything());
+    expect(h.createFabFile).not.toHaveBeenCalled();
+    expect(h.consumeFileUploadBudget).not.toHaveBeenCalled();
   });
 
   it('leaves an upload outside any org lake personal', async () => {
@@ -278,5 +296,41 @@ describe('createPresignedUpload - in-flight uploads', () => {
       info: { errorCode: 'storage_limit_exceeded', used_bytes: 1000 * 1_000_000, requested_bytes: 10 },
     });
     expect(h.consumeFileUploadBudget).not.toHaveBeenCalled();
+  });
+});
+
+describe('createPresignedUpload - join event', () => {
+  const lake = { id: 'lake-1', datalakeTag: 'datalake:team', createdByUserId: 'u1', createdAt: new Date() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.reconcileDataLakeFallbackTags.mockImplementation(async (tags: unknown) => tags);
+    h.createFabFile.mockImplementation(async (data: { tags?: unknown }) => ({ id: 'f1', userId: 'u1', ...data }));
+  });
+
+  it('records one added event when the upload joins a lake', async () => {
+    h.assertCanWriteDataLakeTags.mockResolvedValue([lake]);
+    await createPresignedUpload(req, upload([{ name: 'datalake:team', strength: 1 }]) as never);
+
+    expect(h.recordMembershipEvent).toHaveBeenCalledTimes(1);
+    expect(h.recordMembershipEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ dataLakeId: 'lake-1', fabFileId: 'f1', action: 'added', origin: 'person' })
+    );
+  });
+
+  it('records nothing for an upload outside any lake', async () => {
+    h.assertCanWriteDataLakeTags.mockResolvedValue([]);
+    await createPresignedUpload(req, upload() as never);
+
+    expect(h.recordMembershipEvent).not.toHaveBeenCalled();
+  });
+
+  it('still returns the upload when the event write fails', async () => {
+    h.assertCanWriteDataLakeTags.mockResolvedValue([lake]);
+    h.recordMembershipEvent.mockRejectedValueOnce(new Error('audit down'));
+
+    await expect(
+      createPresignedUpload(req, upload([{ name: 'datalake:team', strength: 1 }]) as never)
+    ).resolves.toMatchObject({ fileId: 'f1' });
   });
 });

@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { BrowserWindow, screen, shell, type WebContents } from 'electron';
 import { isExternallyOpenable } from '@shared/externalLinks';
+import { trustRendererWindow } from './ipcGate';
 import { markCompanionWindow } from './windows';
 import { fitBoundsToDisplays, type WindowBounds, type WindowSize } from './windowBounds';
 
@@ -94,6 +95,7 @@ export function createFloatingWindowController(options: FloatingWindowOptions): 
       },
     });
     markCompanionWindow(created);
+    trustRendererWindow(created);
     // 'floating' sits above normal windows without covering menus and alerts.
     created.setAlwaysOnTop(true, 'floating');
     // skipTransformProcessType keeps macOS from briefly hiding the dock icon to do this.

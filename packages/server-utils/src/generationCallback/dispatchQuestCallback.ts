@@ -1,6 +1,6 @@
-import { questRepository, type StaleCallbackDispatchCriteria } from '@bike4mind/database';
+import { questRepository, type StaleCallbackDispatchCriteria } from '@bike4mind/database/models/content/QuestModel';
 import type { Logger } from '@bike4mind/observability';
-import { SQSService } from '@bike4mind/utils';
+import { SQSService } from '@bike4mind/utils/queue';
 import { Resource } from 'sst';
 import type { GenerationCallbackMessage } from './messages';
 

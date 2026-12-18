@@ -1,4 +1,4 @@
-import { userApiKeyService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import { userRepository } from '@bike4mind/database/auth';
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
 

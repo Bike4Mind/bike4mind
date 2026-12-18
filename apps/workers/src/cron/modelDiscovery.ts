@@ -17,6 +17,7 @@ import { modelDiscoveryService } from '@bike4mind/services';
 import { Logger } from '@bike4mind/observability';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { emitDiscoveryMetrics, emitDiscoveryRunFailure } from '@workers/modelDiscovery/metrics';
+import { warnExpiringModels } from '@workers/modelDiscovery/warnExpiringModels';
 import { runScheduledDiscovery } from '@bike4mind/server-utils/modelDiscovery/scheduledRun';
 import { Resource } from 'sst';
 import { publishModelPriceSnapshot } from './modelPriceSnapshotWriter';
@@ -55,6 +56,9 @@ export async function handler(event: ModelDiscoveryEvent = {}, context?: Context
   try {
     await connectDB(Config.MONGODB_URI.replace('%STAGE%', stage), logger);
     connected = true;
+
+    // Before the run, so budgetFrom() subtracts its time instead of it eating the snapshot's headroom.
+    await warnExpiringModels(logger);
 
     const result = await runScheduledDiscovery(logger, HOST, {
       trigger: event.trigger === 'manual' ? 'manual' : 'cron',

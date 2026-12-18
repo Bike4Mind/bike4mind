@@ -29,6 +29,8 @@ vi.mock('../userService/moderationPolicy', () => ({
   MODERATION_POLICY: {},
   moderationThrottleKey: vi.fn(),
   moderationEscalationAlert: vi.fn().mockReturnValue(null),
+  isModerationStrike: vi.fn().mockReturnValue(true),
+  moderationStrikeWarning: vi.fn().mockReturnValue(null),
 }));
 vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/llm-adapters')>();
@@ -48,14 +50,20 @@ vi.mock('@bike4mind/llm-adapters', async importOriginal => {
     }),
   };
 });
+const settingsFns = vi.hoisted(() => ({
+  getSettingByName: vi.fn().mockResolvedValue(null),
+  getSettingsMap: vi.fn().mockResolvedValue({}),
+  getSettingsValue: vi.fn(),
+  getSettingsByNames: vi.fn().mockResolvedValue({}),
+}));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
   calculateTotalTokenLength: vi.fn(),
   buildAndSortMessages: vi.fn(),
   fetchAndProcessPreviousMessages: vi.fn(),
-  getSettingByName: vi.fn().mockResolvedValue(null),
-  getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue: vi.fn(),
+  getSettingByName: settingsFns.getSettingByName,
+  getSettingsMap: settingsFns.getSettingsMap,
+  getSettingsValue: settingsFns.getSettingsValue,
   usdToCredits: vi.fn(),
   usdToCreditsStochastic: vi.fn(),
   processUrlsFromPrompt: vi.fn(),
@@ -92,7 +100,14 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   ClientMessageSender: vi.fn().mockImplementation(function () {
     return { send: vi.fn(), close: vi.fn() };
   }),
-  getSettingsByNames: vi.fn().mockResolvedValue({}),
+  getSettingsByNames: settingsFns.getSettingsByNames,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingByName: settingsFns.getSettingByName,
+  getSettingsMap: settingsFns.getSettingsMap,
+  getSettingsValue: settingsFns.getSettingsValue,
+  getSettingsByNames: settingsFns.getSettingsByNames,
 }));
 vi.mock('../apiKeyService', () => ({
   getEffectiveApiKey: vi.fn(),
@@ -245,7 +260,10 @@ const runTurn = async (input: TurnInput): Promise<{ primary?: Call; hop?: Call }
     workspaceDeniedTools: {},
     workspaceSessionSettings: {},
   } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
-  (service as unknown as { statusManager: unknown }).statusManager = { sendStatusUpdate: vi.fn() };
+  (service as unknown as { statusManager: unknown }).statusManager = {
+    sendStatusUpdate: vi.fn(),
+    setLiveToolSteps: vi.fn(),
+  };
   vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
   const internals = service as unknown as {
     loadAdminSettingsAsync: () => Promise<unknown>;

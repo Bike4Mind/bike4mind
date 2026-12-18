@@ -154,6 +154,7 @@ final class GenerationParamsTests: XCTestCase {
     model.set(.number(4), for: try XCTUnwrap(controls.first { $0.key == .duration }))
     model.set(.flag(false), for: try XCTUnwrap(controls.first { $0.key == .audio }))
     XCTAssertEqual(model.paramsSummary, "4s \u{00B7} 1080p \u{00B7} Silent")
+    XCTAssertEqual(model.spokenParamsSummary, "4 seconds \u{00B7} 1080p \u{00B7} Silent")
 
     model.select(model: list[0])
 

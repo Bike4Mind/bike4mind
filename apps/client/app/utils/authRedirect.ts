@@ -40,6 +40,14 @@ export function sanitizeRedirectTo(value: unknown): string | undefined {
 }
 
 /**
+ * The post-sign-in target when a response may carry a one-time first landing: an explicit
+ * `redirectTo` wins, then the landing. Undefined lets the caller's own fallback apply.
+ */
+export function resolveSignInRedirect(explicitRedirectTo: unknown, firstLandingPath: unknown): string | undefined {
+  return sanitizeRedirectTo(explicitRedirectTo) ?? sanitizeRedirectTo(firstLandingPath);
+}
+
+/**
  * Builds the `redirectTo` value to pass to /login from the location the user
  * was bounced from. Returns `undefined` if the location is not worth
  * preserving (e.g. unauthenticated user landing on `/`).

@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   getAppleConfig: vi.fn(),
   configuredSupportEmail: vi.fn(),
 }));
-vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: mocks }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: mocks }));
 vi.mock('@server/utils/auth/openRegistration', () => mocks);
 vi.mock('@server/utils/auth/turnstile', () => mocks);
 vi.mock('@bike4mind/server-utils/auth/appleConfig', () => mocks);

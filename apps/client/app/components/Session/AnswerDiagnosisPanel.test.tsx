@@ -52,11 +52,21 @@ describe('AnswerDiagnosisPanel', () => {
   it('marks a recorded starve as a failure and offers its remedy', () => {
     renderPanel({
       ...healthy,
-      retrieval: { ...healthy.retrieval!, injected: { chunks: 0, chars: 0 } },
+      retrieval: { ...healthy.retrieval!, surfaces: ['knowledgeBaseSearch'], injected: { chunks: 0, chars: 0 } },
     });
 
     expect(screen.getByTestId('answer-diagnosis-check-retrieval').getAttribute('data-status')).toBe('fail');
     expect(screen.getByTestId('answer-diagnosis-remedy-retrieval')).toBeTruthy();
+  });
+
+  it('grades an empty automatic search as a warning', () => {
+    renderPanel({
+      ...healthy,
+      retrieval: { ...healthy.retrieval!, injected: { chunks: 0, chars: 0 } },
+    });
+
+    expect(screen.getByTestId('answer-diagnosis-check-retrieval').getAttribute('data-status')).toBe('warn');
+    expect(screen.getByTestId('answer-diagnosis-verdict-warn')).toBeTruthy();
   });
 
   it('keeps an unrecorded volume out of the failure bucket', () => {

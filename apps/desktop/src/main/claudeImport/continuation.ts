@@ -55,9 +55,12 @@ function importedChars(message: ChatMessage): number {
   return total;
 }
 
-/** True when the history about to be sent still holds more imported text than a first turn should carry. */
+/**
+ * True when the history about to be sent still holds more imported text than a first turn should carry.
+ * Keyed on message ids, not importOrigin: a synced web chat's local copy (ChatService.continueAsLocalCopy)
+ * carries the imported messages without an origin.
+ */
 export function importedHistoryNeedsCompaction(session: ChatSession): boolean {
-  if (!session.importOrigin) return false;
   let total = 0;
   for (const message of messagesSinceBoundary(session.messages)) {
     if (!isImportedMessageId(message.id)) continue;

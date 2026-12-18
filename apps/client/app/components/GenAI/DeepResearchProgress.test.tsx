@@ -44,12 +44,20 @@ const props = {
   sources: [
     {
       url: 'https://example.com/a',
+      type: 'web_url',
       title: 'Magnets 101',
       description: 'Primer',
       status: 'found' as const,
       timestamp: at(4),
     },
-    { url: 'https://example.org/b', title: 'Supply', description: 'Chain', status: 'found' as const, timestamp: at(4) },
+    {
+      url: 'https://example.org/b',
+      type: 'web_url',
+      title: 'Supply',
+      description: 'Chain',
+      status: 'found' as const,
+      timestamp: at(4),
+    },
   ],
 };
 

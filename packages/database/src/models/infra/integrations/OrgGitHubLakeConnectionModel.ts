@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import {
   IOrgGitHubLakeConnection,
   IOrgGitHubLakeConnectionDocument,
@@ -44,7 +45,7 @@ function noLiveSyncClaimFilter(id: string, owner: LakeConnectionOwner) {
   return {
     _id: id,
     ...lakeConnectionOwnerFilter(owner),
-    $or: [{ status: { $ne: 'syncing' } }, { syncClaimedAt: { $in: [null] } }, ...staleSyncClaimClauses()],
+    $or: [{ status: { $ne: 'syncing' as const } }, { syncClaimedAt: { $in: [null] } }, ...staleSyncClaimClauses()],
   };
 }
 
@@ -66,6 +67,7 @@ const OrgGitHubLakeConnectionSchema = new Schema<IOrgGitHubLakeConnectionDocumen
     repositoryId: { type: Number, required: true },
     repositoryFullName: { type: String, required: true, trim: true },
     connectedBy: { type: String, required: true },
+    connectedByGitHubId: { type: Number },
     connectedAt: { type: Date, required: true },
     enabled: { type: Boolean, default: true },
     status: { type: String, enum: ['connected', 'syncing', 'error', 'access_lost'], default: 'connected' },
@@ -162,7 +164,7 @@ class OrgGitHubLakeConnectionRepository
           // null matches a binding written before status existed; 'error' and 'access_lost' let a manual
           // re-sync retry once the user has restored access on GitHub.
           { status: { $in: ['connected', 'error', 'access_lost', null] } },
-          ...staleSyncClaimClauses().map(clause => ({ status: 'syncing', ...clause })),
+          ...staleSyncClaimClauses().map(clause => ({ status: 'syncing' as const, ...clause })),
         ],
       },
       {
@@ -230,7 +232,7 @@ class OrgGitHubLakeConnectionRepository
     const adopted = await this.model.findOneAndUpdate(
       { _id: id, status: 'syncing', activeIngestBatchId, ingestClaimToken: claimToken },
       { $set: { syncClaimedAt: new Date(), ingestClaimToken: rotatedToken } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return adopted ? { token: rotatedToken, enabled: adopted.enabled !== false } : null;
   }
@@ -274,7 +276,7 @@ class OrgGitHubLakeConnectionRepository
         $set: { status, lastError: lastError ? redactLastError(lastError) : null },
         $unset: { activeIngestBatchId: '', ingestClaimToken: '' },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -295,7 +297,7 @@ class OrgGitHubLakeConnectionRepository
         },
         $unset: { activeIngestBatchId: '', ingestClaimToken: '' },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -322,7 +324,7 @@ class OrgGitHubLakeConnectionRepository
         disconnectRequestedAt: { $in: [null] },
         $or: [
           { status: { $in: ['connected', null] } },
-          ...staleSyncClaimClauses().map(clause => ({ status: 'syncing', ...clause })),
+          ...staleSyncClaimClauses().map(clause => ({ status: 'syncing' as const, ...clause })),
         ],
       })
       .sort({ reconcileCheckedAt: 1, _id: 1 })

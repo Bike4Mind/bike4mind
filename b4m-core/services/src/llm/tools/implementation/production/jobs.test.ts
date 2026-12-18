@@ -223,6 +223,70 @@ describe('submitMusic retries', () => {
   });
 });
 
+describe('a run resuming its job when model access changes between calls', () => {
+  const context = {
+    userId: 'user1',
+    questId: 'quest1',
+    user: { isAdmin: false },
+    statusUpdate: vi.fn(async () => undefined),
+  } as never;
+
+  it('attaches to the music job a removed model started instead of starting a second one', async () => {
+    // First poll: the model is admitted, so the job is created under its key.
+    const createJob = vi
+      .fn()
+      .mockResolvedValue({ ok: true, created: true, job: { id: 'pending-track', state: 'queued' } });
+    const first = {
+      jobScope: 'action:run-1',
+      music: { usableModels: ['test-music'], createJob },
+      findJobByKey: vi.fn(async () => null),
+    } as unknown as ProductionToolConfig;
+    await submitMusic(context, first, { prompt: 'calm', seconds: 10 });
+    const startedKey = (createJob.mock.calls[0]![0] as { idempotencyKey: string }).idempotencyKey;
+
+    // Later poll: access was removed, so no music model is offered; the job is found by its key.
+    const laterCreate = vi.fn();
+    const later = {
+      jobScope: 'action:run-1',
+      music: null,
+      findJobByKey: vi.fn(async (_user: unknown, key: string) =>
+        key === startedKey ? job('pending-track', 'running') : null
+      ),
+    } as unknown as ProductionToolConfig;
+    expect(await submitMusic(context, later, { prompt: 'calm', seconds: 10 })).toEqual({
+      ok: true,
+      jobIds: ['pending-track'],
+    });
+    expect(laterCreate).not.toHaveBeenCalled();
+    expect(createJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips a failed job and keeps looking, then falls through to the normal pick', async () => {
+    const createJob = vi.fn().mockResolvedValue({ ok: true, created: true, job: { id: 'new', state: 'queued' } });
+    const findJobByKey = vi.fn(async () => job('dead', 'failed'));
+    const config = {
+      jobScope: 'action:run-1',
+      music: { usableModels: ['test-music'], createJob },
+      findJobByKey,
+    } as unknown as ProductionToolConfig;
+    expect(await submitMusic(context, config, { prompt: 'calm', seconds: 10 })).toEqual({
+      ok: true,
+      jobIds: ['new'],
+    });
+  });
+
+  it('does not look anything up without a job scope or a lookup', async () => {
+    const createJob = vi.fn().mockResolvedValue({ ok: true, created: true, job: { id: 'new', state: 'queued' } });
+    const findJobByKey = vi.fn();
+    await submitMusic(
+      context,
+      { music: { usableModels: ['test-music'], createJob }, findJobByKey } as unknown as ProductionToolConfig,
+      { prompt: 'calm', seconds: 10 }
+    );
+    expect(findJobByKey).not.toHaveBeenCalled();
+  });
+});
+
 describe('submitShotImages', () => {
   const referenceModel = (Object.keys(IMAGE_MODEL_CATALOG) as ImageModels[]).find(
     id => (IMAGE_MODEL_CATALOG[id].modes.generate?.inputs.reference?.max ?? 0) > 0

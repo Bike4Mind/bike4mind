@@ -57,7 +57,12 @@ describe('resolveConsumerLogs', () => {
       .on(GetFunctionConfigurationCommand)
       .resolves({ FunctionName: 'app-dev-webhook', LoggingConfig: { LogGroup: '/sst/app/dev/webhook' } });
     const result = await resolveConsumerLogs(QUEUE_URL);
-    expect(result).toEqual({ region: 'us-east-2', logGroups: ['/sst/app/dev/webhook'], retryWindowMs: 1_500_000 });
+    expect(result).toEqual({
+      region: 'us-east-2',
+      logGroups: ['/sst/app/dev/webhook'],
+      retryWindowMs: 1_500_000,
+      resolvedAt: expect.any(Number),
+    });
     expect(lambdaMock.commandCalls(ListEventSourceMappingsCommand)[0].args[0].input.EventSourceArn).toBe(QUEUE_ARN);
   });
 
@@ -82,7 +87,16 @@ describe('resolveConsumerLogs', () => {
     for (const targets of [[fnArn('a', 'live')], [fnArn('a'), fnArn('b')]]) {
       resetConsumerLogsCacheForTests();
       mappings(...targets);
-      expect(await resolveConsumerLogs(QUEUE_URL)).not.toHaveProperty('consumerDeployedAt');
+      lambdaMock.on(GetFunctionConfigurationCommand).resolves({
+        FunctionName: 'a',
+        LastModified: '2026-01-02T00:00:00.000+0000',
+        Version: '$LATEST',
+        LastUpdateStatus: 'Successful',
+        Environment: { Variables: { B4M_DEPLOY_COMMIT: 'c'.repeat(40) } },
+      });
+      const ambiguous = await resolveConsumerLogs(QUEUE_URL);
+      expect(ambiguous).not.toHaveProperty('consumerDeployedAt');
+      expect(ambiguous).not.toHaveProperty('consumerCommit');
     }
     for (const LastUpdateStatus of ['InProgress', 'Failed'] as const) {
       resetConsumerLogsCacheForTests();
@@ -91,9 +105,34 @@ describe('resolveConsumerLogs', () => {
         FunctionName: 'a',
         LastModified: '2026-01-02T00:00:00.000+0000',
         LastUpdateStatus,
+        Environment: { Variables: { B4M_DEPLOY_COMMIT: 'c'.repeat(40) } },
       });
-      expect(await resolveConsumerLogs(QUEUE_URL)).not.toHaveProperty('consumerDeployedAt');
+      const pending = await resolveConsumerLogs(QUEUE_URL);
+      expect(pending).not.toHaveProperty('consumerDeployedAt');
+      expect(pending).not.toHaveProperty('consumerCommit');
     }
+  });
+
+  it('keeps only the validated deploy commit from the consumer environment', async () => {
+    mappings(fnArn('a'));
+    lambdaMock.on(GetFunctionConfigurationCommand).resolves({
+      FunctionName: 'a',
+      LastModified: '2026-01-02T00:00:00.000+0000',
+      LastUpdateStatus: 'Successful',
+      Environment: { Variables: { B4M_DEPLOY_COMMIT: 'd'.repeat(40), SECRET_VALUE: 'do-not-keep' } },
+    });
+    const result = await resolveConsumerLogs(QUEUE_URL);
+    expect(result).toMatchObject({ consumerCommit: 'd'.repeat(40) });
+    expect(JSON.stringify(result)).not.toContain('do-not-keep');
+    resetConsumerLogsCacheForTests();
+    mappings(fnArn('a'));
+    lambdaMock.on(GetFunctionConfigurationCommand).resolves({
+      FunctionName: 'a',
+      LastModified: '2026-01-02T00:00:00.000+0000',
+      LastUpdateStatus: 'Successful',
+      Environment: { Variables: { B4M_DEPLOY_COMMIT: 'unknown' } },
+    });
+    expect(await resolveConsumerLogs(QUEUE_URL)).not.toHaveProperty('consumerCommit');
   });
 
   it('returns null when no mapping consumes the queue', async () => {

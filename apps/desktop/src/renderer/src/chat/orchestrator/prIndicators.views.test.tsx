@@ -10,7 +10,9 @@ import { ORCHESTRATOR_VIEWS } from './orchestratorViews';
 import { StageLayout } from './StageLayout';
 import { agentFixture, createThemedMount, el, viewAgentFixture, snapshotFixture } from './testUtils';
 import { renderOrchestratorView } from './viewRegistry';
+import { resolveDialogue } from './scene/dialogueTokens';
 import { OverflowStack } from './scene/OverflowStack';
+import { TAVERN_SCENE } from './tavern/tavernScene';
 import { chatBackedHostBridge } from '../../__fixtures__/chatBackedHostBridge';
 
 const themed = createThemedMount();
@@ -81,22 +83,12 @@ describe('PR indicators across Show agents views', () => {
       expect(badge.parentElement?.closest('button')).toBeNull();
       act(() => {
         badge.focus();
-        badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
         badge.click();
       });
       await act(async () => undefined);
-      expect(openExternal).toHaveBeenCalledWith(`https://github.com/acme/app/pull/${agent.pr!.number}`);
-      expect(onOpenPr).not.toHaveBeenCalled();
-      expect(onSelect).not.toHaveBeenCalled();
-      act(() => {
-        shiftClick(badge);
-      });
-      expect(onOpenPr).toHaveBeenCalledWith(agent.id);
-      onOpenPr.mockClear();
-      act(() => {
-        badge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
-      });
       expect(onOpenPr).toHaveBeenCalledTimes(1);
+      expect(onOpenPr).toHaveBeenCalledWith(agent.id);
+      expect(openExternal).not.toHaveBeenCalled();
       expect(onSelect).not.toHaveBeenCalled();
     }
   );
@@ -146,6 +138,7 @@ describe('PR indicators across Show agents views', () => {
   it('the overflow menu shows PRs without changing agent selection', async () => {
     await themed.render(
       <OverflowStack
+        look={resolveDialogue(TAVERN_SCENE, 'dark')}
         testId="orchestrator-tavern"
         zone="workbench"
         place="at the workbenches"

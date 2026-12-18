@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import {
   OBLIGATION_DOCUMENT_KINDS,
@@ -128,7 +129,7 @@ export const obligationRepository = {
     return ObligationModel.findOneAndUpdate(
       { _id: id, userId, status: { $ne: 'dismissed' } },
       { $set: set },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean();
   },
 

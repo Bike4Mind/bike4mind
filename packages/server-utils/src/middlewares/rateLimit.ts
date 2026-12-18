@@ -1,5 +1,5 @@
-import { cacheRepository } from '@bike4mind/database';
-import { TooManyRequestsError } from '@bike4mind/utils';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { TooManyRequestsError } from '@bike4mind/common';
 import { RequestHandler } from 'express';
 import { getClientIp } from '../utils/ip';
 

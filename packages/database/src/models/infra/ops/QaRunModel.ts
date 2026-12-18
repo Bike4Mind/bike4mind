@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import type { IQaRunDocument, QaRunSource, QaRunStatus } from '@bike4mind/common';
 
@@ -21,6 +22,7 @@ const QaSuiteSummarySchema = new mongoose.Schema(
     passed: { type: Number, required: true },
     ran: { type: Number, required: true },
     notRun: { type: Number, required: true },
+    skipped: { type: Number },
   },
   { _id: false }
 );

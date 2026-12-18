@@ -3,7 +3,10 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 const closeHelpPanel = vi.hoisted(() => vi.fn());
 vi.mock('@client/app/hooks/useHelpPanel', () => ({ closeHelpPanel }));
-vi.mock('@client/app/hooks/data/tutorials', () => ({ useTutorialsEnabled: () => true }));
+vi.mock('@client/app/hooks/data/tutorials', () => ({
+  useTutorialsEnabled: () => true,
+  useCoreTutorialsOff: () => false,
+}));
 
 import { HelpTutorialsEntry } from './HelpTutorialsEntry';
 import { useTutorialPicker } from './tutorialPickerStore';

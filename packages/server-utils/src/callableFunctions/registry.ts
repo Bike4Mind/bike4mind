@@ -80,6 +80,12 @@ async function readArtifactPin(
   // A collaborator with write access is refused too: a function copies the code into its owner's account.
   const artifact = await artifactRepository.findOne({ id: artifactId });
   if (!artifact || artifact.deletedAt || artifact.userId !== actor.id) throw new NotFoundError('Artifact not found');
+  // The tool outlives the temporary-session cleanup, and tool lists cannot see its hidden source.
+  if (artifact.retentionMode === 'temporary') {
+    throw new BadRequestError('An artifact from a temporary chat cannot be saved as a tool.', {
+      code: 'temporary_artifact',
+    });
+  }
   if (artifact.type !== 'python') {
     throw new BadRequestError('Only a Python artifact can be saved as a tool.', { code: 'not_python' });
   }

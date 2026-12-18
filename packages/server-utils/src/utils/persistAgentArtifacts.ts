@@ -63,8 +63,9 @@ export interface AgentArtifactPayload {
  * clock in the id, which is what makes a repeated terminal write idempotent.
  *
  * `questCreatedAtMs` must be a Quest-derived value, never `getArtifactTimestamp`
- * (artifactParser.ts) - that is a module-level `Date.now()` memo, so a cold
- * Lambda mints a different id on every invocation.
+ * (artifactParser.ts) - for an id that is not an ObjectId that falls back to a
+ * module-level `Date.now()` memo, so a cold Lambda mints a different id on every
+ * invocation.
  */
 export function buildAgentArtifactPayloads(args: {
   replyText: string;

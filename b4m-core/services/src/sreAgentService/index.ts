@@ -24,6 +24,7 @@ import { Logger } from '@bike4mind/observability';
 import { SreEventPayload, SreDiagnosis, ResolvedRepoConfig, isSreTestFile } from '@bike4mind/common';
 import { z } from 'zod';
 import { SreAccountingError, isSreAccountingError, SreCompletionMeter, type SreAccountingContext } from './accounting';
+import { isAuditedProviderRoute } from '../billing/auditedProviderRoute';
 export { SreAccountingError, isSreAccountingError, type SreAccountingContext } from './accounting';
 import {
   buildDiagnosticianSystemPrompt,
@@ -280,14 +281,8 @@ export class SreAgentService {
         return withTrace({ diagnosis: null, failureReason: 'Model not available' });
       }
 
-      const directProvider = modelInfo.backend === 'openai' || modelInfo.backend === 'anthropic';
-      const supportedFamily =
-        !modelInfo.adapterFamily ||
-        (modelInfo.backend === 'openai' && ['openai-chat', 'openai-responses'].includes(modelInfo.adapterFamily)) ||
-        (modelInfo.backend === 'anthropic' && modelInfo.adapterFamily === 'anthropic-messages');
       if (
-        !directProvider ||
-        !supportedFamily ||
+        !isAuditedProviderRoute(modelInfo) ||
         federatedSharedKeyProviders(apiKeyTable)?.[modelInfo.backend as 'openai' | 'anthropic']
       )
         throw new SreAccountingError('unsupported_provider_transport');

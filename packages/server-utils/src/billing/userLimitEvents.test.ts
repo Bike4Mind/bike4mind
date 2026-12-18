@@ -6,7 +6,9 @@ const m = vi.hoisted(() => ({
   warn: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({ userLimitEventRepository: { record: m.record } }));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: m.record },
+}));
 vi.mock('@bike4mind/observability', () => ({ Logger: { warn: m.warn } }));
 vi.mock('@bike4mind/services/llm/modelAdmission', () => ({
   isModelRequiresSubscriptionError: m.isPaidPlanRefusal,

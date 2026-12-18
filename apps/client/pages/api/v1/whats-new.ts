@@ -1,7 +1,8 @@
-import { releaseNoteRepository, type IReleaseNoteDocument } from '@bike4mind/database';
+import { releaseNoteRepository, type IReleaseNoteDocument } from '@bike4mind/database/models/content/ReleaseNoteModel';
 import { listWhatsNewContract, type PublicReleaseNote } from '@bike4mind/common';
 import { Resource } from 'sst';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
+import { setAllowOrigin } from '@server/utils/allowOrigin';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import {
   decodeCursor,
@@ -46,9 +47,16 @@ function parsePageCursor(cursor: string | undefined): PageCursor | undefined {
   }
 }
 
+// No user on a public route, so the limiter keys on the client IP.
+const limiter = rateLimit({ limit: 60, windowMs: 60_000, bucket: 'GET /api/v1/whats-new' });
+
 const handler = nextRouteForContract(listWhatsNewContract, {
-  // No user on a public route, so the limiter keys on the client IP.
-  rateLimit: rateLimit({ limit: 60, windowMs: 60_000, bucket: 'GET /api/v1/whats-new' }),
+  // Set ahead of the limiter so a 429 or a validation error stays readable cross-origin. The CDN caches
+  // by URL alone, so the header must not depend on whether this request sent an Origin.
+  rateLimit: (req, res, next) => {
+    setAllowOrigin(req, res, '*');
+    return limiter(req, res, next);
+  },
 }).get(async (req, res) => {
   const { limit, cursor } = req.validatedQuery;
   const page = parsePageCursor(cursor);

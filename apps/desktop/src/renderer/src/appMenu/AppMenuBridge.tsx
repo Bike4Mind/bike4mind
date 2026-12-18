@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import type { AppMenuAction } from '@shared/appShell';
+import { openExportApprovalLog } from '../chat/exportApprovalLogRequests';
 import { requestNewChat } from './newChatRequests';
 
 /**
@@ -21,6 +22,10 @@ export function AppMenuBridge() {
     const run = (action: AppMenuAction) => {
       if (action === 'open-settings') {
         void navigate({ to: '/settings' });
+        return;
+      }
+      if (action === 'export-approval-log') {
+        openExportApprovalLog();
         return;
       }
       // Requested before navigating, so a chat view mounted by the navigation picks it up too.

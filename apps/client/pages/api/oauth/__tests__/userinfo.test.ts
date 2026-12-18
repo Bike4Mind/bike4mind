@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { ApiKeyScope } from '@bike4mind/common';
 
@@ -9,9 +9,44 @@ import { ApiKeyScope } from '@bike4mind/common';
  * before scoped OAuth (the "first-party unchanged" contract).
  */
 
-const mockRefs = vi.hoisted(() => ({ options: null as unknown, recordRefusal: vi.fn() }));
+const mockRefs = vi.hoisted(() => ({ options: null as unknown, recordRefusal: vi.fn(), listRoles: vi.fn() }));
 
 vi.mock('@bike4mind/server-utils/auth/sideAppRefusal', () => ({ recordSideAppRefusal: mockRefs.recordRefusal }));
+
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRepository: root.oauthClientRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthClientRoleAssignmentModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRoleAssignmentRepository: root.oauthClientRoleAssignmentRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthAuthorizationCodeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthAuthorizationCodeRepository: root.oauthAuthorizationCodeRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/SystemSecretsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    systemSecretRepository: root.systemSecretRepository,
+  };
+});
+vi.mock('@bike4mind/database', () => ({
+  oauthClientRepository: {},
+  oauthAuthorizationCodeRepository: {},
+  oauthClientRoleAssignmentRepository: { listRolesForUserAndClient: mockRefs.listRoles },
+  systemSecretRepository: {},
+}));
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: (options: unknown) => {
@@ -107,5 +142,69 @@ describe('GET /api/oauth/userinfo', () => {
     const { res, promise } = run(fullUser, { scopes: ['me:read'] });
     await promise;
     expect(res._getJSONData()).toMatchObject({ sub: 'u1', email: 'a@b.co' });
+  });
+});
+
+describe('GET /api/oauth/userinfo roles claim', () => {
+  const grant = (scopes: string[], clientId?: string) => ({
+    ...fullUser,
+    oauthGrant: { scopes, clientId },
+  });
+
+  beforeEach(() => {
+    mockRefs.listRoles.mockReset();
+  });
+
+  it('releases the roles read for the grant client when the scope is held', async () => {
+    mockRefs.listRoles.mockResolvedValue(['editor']);
+    const { res, promise } = run(grant(['openid', 'roles'], 'c1'));
+    await promise;
+    expect(res._getJSONData()).toEqual({ sub: 'u1', roles: ['editor'] });
+    expect(mockRefs.listRoles).toHaveBeenCalledWith('u1', 'c1');
+  });
+
+  it('omits roles and skips the lookup without the scope', async () => {
+    const { res, promise } = run(grant(['openid', 'email'], 'c1'));
+    await promise;
+    expect('roles' in res._getJSONData()).toBe(false);
+    expect(mockRefs.listRoles).not.toHaveBeenCalled();
+  });
+
+  it('releases an empty list when the user holds none', async () => {
+    mockRefs.listRoles.mockResolvedValue([]);
+    const { res, promise } = run(grant(['openid', 'roles'], 'c1'));
+    await promise;
+    expect(res._getJSONData().roles).toEqual([]);
+  });
+
+  it('releases an empty list, without a lookup, when the grant has no clientId', async () => {
+    const { res, promise } = run(grant(['openid', 'roles'], undefined));
+    await promise;
+    expect(res._getJSONData().roles).toEqual([]);
+    expect(mockRefs.listRoles).not.toHaveBeenCalled();
+  });
+
+  it('re-reads on every call, so a removed role disappears at once', async () => {
+    mockRefs.listRoles.mockResolvedValueOnce(['editor', 'viewer']).mockResolvedValueOnce(['viewer']);
+    const first = run(grant(['openid', 'roles'], 'c1'));
+    await first.promise;
+    const second = run(grant(['openid', 'roles'], 'c1'));
+    await second.promise;
+    expect(first.res._getJSONData().roles).toEqual(['editor', 'viewer']);
+    expect(second.res._getJSONData().roles).toEqual(['viewer']);
+  });
+
+  it('a first-party token (no oauthGrant) has no roles claim', async () => {
+    const { res, promise } = run(fullUser);
+    await promise;
+    expect('roles' in res._getJSONData()).toBe(false);
+    expect(mockRefs.listRoles).not.toHaveBeenCalled();
+  });
+
+  it('propagates a lookup failure instead of answering 200 with a partial body', async () => {
+    mockRefs.listRoles.mockRejectedValue(new Error('db down'));
+    const { res, promise } = run(grant(['openid', 'roles'], 'c1'));
+    await expect(promise).rejects.toThrow('db down');
+    expect(res._isEndCalled()).toBe(false);
   });
 });

@@ -54,6 +54,17 @@ vi.mock('@bike4mind/database', () => ({
   disposableDomainRepository: disposable,
   withTransaction: async (fn: () => Promise<unknown>) => fn(),
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrgDomainClaimModel', () => ({ orgDomainClaimRepository: claims }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: orgs }));
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
+  partnerSignupRuleRepository: partnerRules,
+}));
+vi.mock('@bike4mind/database/models/auth/DisposableDomainModel', () => ({ disposableDomainRepository: disposable }));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  withTransaction: async (fn: () => Promise<unknown>) => fn(),
+}));
+vi.mock('@bike4mind/services/userService/disposableEmail', () => ({ isDisposableEmail: () => false }));
 vi.mock('@bike4mind/services', () => ({ userService: { isDisposableEmail: () => false } }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn().mockResolvedValue(null),

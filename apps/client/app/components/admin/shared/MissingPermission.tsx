@@ -12,6 +12,9 @@ import { adminFocusScope } from './adminStyles';
 
 /** Every listed requirement must be met, for a route that checks more than one permission. */
 export type AllOfAdminPermissions = { allOf: readonly AdminPermissionRequirement[] };
+
+/** For an action no grantable permission unlocks (a route's fullAdminMethods): pair it with useFullAdminOnlyReason. */
+export const FULL_ADMIN_ONLY: AllOfAdminPermissions = { allOf: [] };
 type ActionRequirement = AdminPermissionRequirement | AllOfAdminPermissions;
 
 /**

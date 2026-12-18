@@ -42,6 +42,30 @@ vi.mock('@bike4mind/database', async orig => {
     inviteRepository: { create: handlerReached },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockUserFindById(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      tryIncrementWithinLimitFixedWindow: async (_key: string, _limit: number, windowMs: number) => ({
+        success: true,
+        count: 1,
+        expiresAt: new Date(Date.now() + windowMs),
+      }),
+    },
+  };
+});
 
 vi.mock('@server/auth/auth', async orig => {
   const actual = await orig<Record<string, unknown>>();

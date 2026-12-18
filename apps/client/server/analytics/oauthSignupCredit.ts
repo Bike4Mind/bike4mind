@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 import type { IUserAcquisition, IUserAcquisitionTouch } from '@bike4mind/common';
-import { User } from '@bike4mind/database';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import { resolveServerConsent } from '@bike4mind/server-utils/analytics/serverConsent';
 import { emitSignupForSourceProducts } from '@bike4mind/server-utils/analytics/signupEvents';
 import { Logger } from '@bike4mind/observability';

@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SreAccountingContext } from '@bike4mind/services/sreAgentService';
 
 vi.mock('@bike4mind/database', () => ({ platformAttemptRepository: {}, usageEventRepository: {} }));
-vi.mock('@bike4mind/services', () => ({
+vi.mock('@bike4mind/services', async original => ({
+  ...(await original<typeof import('@bike4mind/services')>()),
   PlatformAccounting: class {},
   createPlatformAttribution: (configuration: object, execution: object) => ({
     kind: 'platform_operation',
@@ -48,6 +49,7 @@ describe('SRE queue accounting', () => {
   it('rejects missing queue identity and uses the configured environment', () => {
     expect(() => createSreQueueAccounting({ ...record, messageId: '' }, Date.now(), 'test')).toThrow();
     expect(createSreQueueAccounting(record, Date.now(), 'production').attribution.environment).toBe('production');
+    expect(createSreQueueAccounting(record, Date.now(), 'dev').attribution.environment).toBe('staging');
     expect(createSreQueueAccounting(record, Date.now(), 'preview-example').attribution.environment).toBe('development');
   });
 
@@ -115,6 +117,13 @@ describe('SRE queue accounting', () => {
     await expect(recoverSreQueueAccounting(withAccounting({ recover }))).rejects.toThrow('recovery_failed');
     recover.mockClear();
     const ctx = { ...withAccounting({ recover }), deadlineAt: Date.now() };
+    await expect(recoverSreQueueAccounting(ctx)).rejects.toThrow('recovery_deadline');
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  it('keeps back the same persistence reserve as the completion meter it recovers', async () => {
+    const recover = vi.fn();
+    const ctx = { ...withAccounting({ recover }), deadlineAt: Date.now() + 10_000 };
     await expect(recoverSreQueueAccounting(ctx)).rejects.toThrow('recovery_deadline');
     expect(recover).not.toHaveBeenCalled();
   });

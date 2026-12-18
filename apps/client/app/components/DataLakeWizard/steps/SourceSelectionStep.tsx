@@ -44,6 +44,7 @@ import DrivePendingConnectAction from './DrivePendingConnectAction';
 import DriveConnectUnavailableButton, { DRIVE_PERSONAL_OWNER_ONLY_REASON } from './DriveConnectUnavailableButton';
 import CreateSourceCards from './CreateSourceCards';
 import GitHubCreatePanel from './GitHubCreatePanel';
+import TopicSourcePanel from './TopicSourcePanel';
 
 const supportsWebkitDirectory =
   typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype;
@@ -242,8 +243,8 @@ export default function SourceSelectionStep() {
           </FormHelperText>
           {slugTooShort && (
             <FormHelperText data-testid="source-name-slug-error">
-              This name needs at least {MIN_DATA_LAKE_SLUG_LENGTH} letters or numbers - it currently makes an invalid
-              URL slug.
+              This name needs at least {MIN_DATA_LAKE_SLUG_LENGTH} Latin letters (a-z) or digits for its URL slug.
+              Letters from other scripts and symbols are left out of the slug.
             </FormHelperText>
           )}
           {duplicateNameLake && (
@@ -254,6 +255,8 @@ export default function SourceSelectionStep() {
           )}
         </FormControl>
       )}
+
+      {!targetLake && createSource === 'topic' && <TopicSourcePanel />}
 
       {/* Drag-drop zone */}
       {wantsUpload && (

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema, Types } from 'mongoose';
 import {
   ConflictError,
@@ -137,7 +138,7 @@ class AdminAccessReviewRepository implements IAdminAccessReviewRepository {
         .findOneAndUpdate(
           { quarter, decisions: { $elemMatch: { userId: entry.userId, ...differs } } },
           { $set: { 'decisions.$': entry } },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         )
         .lean<AdminAccessReviewDocumentShape>();
       if (replaced) return { record: toAdminAccessReviewRecord(replaced), changed: true };
@@ -146,7 +147,7 @@ class AdminAccessReviewRepository implements IAdminAccessReviewRepository {
         .findOneAndUpdate(
           { quarter, 'decisions.userId': { $ne: entry.userId } },
           { $push: { decisions: entry } },
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         )
         .lean<AdminAccessReviewDocumentShape>();
       if (pushed) return { record: toAdminAccessReviewRecord(pushed), changed: true };

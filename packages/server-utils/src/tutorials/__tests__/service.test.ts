@@ -21,6 +21,34 @@ import {
   type TutorialQuest,
 } from '../service';
 
+const RECORDED_RESEARCH = {
+  findings: [{ text: 'A finding', source: 'https://example.com' }],
+  activities: [
+    {
+      type: 'search' as const,
+      status: 'complete' as const,
+      message: 'Searching',
+      timestamp: '2026-01-01T00:00:00Z',
+      depth: 0,
+    },
+  ],
+  sources: [
+    {
+      url: 'https://example.com',
+      type: 'web_url',
+      title: 'Example',
+      description: 'An example source',
+      status: 'complete' as const,
+      timestamp: '2026-01-01T00:00:00Z',
+    },
+  ],
+  depth: 1,
+  completed: true,
+  nextSearchQueries: [],
+  completedSteps: 1,
+  totalExpectedSteps: 1,
+};
+
 const MODULE: TutorialModule = {
   id: 'demo',
   title: 'Demo',
@@ -37,7 +65,12 @@ const MODULE: TutorialModule = {
   transcript: [
     { prompt: 'open', reply: 'hello' },
     { prompt: 'second', reply: 'two', attachSheet: true },
-    { prompt: 'third', reply: 'three', uiSideEffects: [{ type: 'applyChange', payload: { x: 1 } }] },
+    {
+      prompt: 'third',
+      reply: 'three',
+      uiSideEffects: [{ type: 'applyChange', payload: { x: 1 } }],
+      deepResearchState: RECORDED_RESEARCH,
+    },
   ],
 };
 
@@ -78,11 +111,12 @@ function makeDeps(opts: { owned?: Set<string>; clock?: () => Date } = {}) {
         e.turnClaimedAt = at;
         return true;
       },
-      setPosition: async (u, m, stepId, status) => {
+      setPosition: async (u, m, stepId, status, _at, settledQuestIds) => {
         const e = progress.get(u)?.[m];
         if (!e) return false;
         e.stepId = stepId;
         e.status = status;
+        if (settledQuestIds) e.settledQuestIds = settledQuestIds;
         return true;
       },
     },
@@ -262,7 +296,13 @@ describe('resumeModule', () => {
 
   it('reopens a left module in its own session, running again on the step it stopped at', async () => {
     const { deps, sessions, progress, sessionId } = await leftAt();
-    expect(await resumeModule(deps, 'u1', 'demo')).toEqual({ ok: true, sessionId, version: 1, revision: 0 });
+    expect(await resumeModule(deps, 'u1', 'demo')).toEqual({
+      ok: true,
+      sessionId,
+      version: 1,
+      revision: 0,
+      settledQuestIds: [],
+    });
     expect(sessions).toHaveLength(1);
     expect(progress.get('u1')!.demo).toMatchObject({ status: 'in_progress', stepId: 'finish', sessionId });
   });
@@ -275,6 +315,7 @@ describe('resumeModule', () => {
       sessionId: sessions[0].id,
       version: 1,
       revision: 0,
+      settledQuestIds: [],
     });
   });
 
@@ -289,6 +330,61 @@ describe('resumeModule', () => {
     quests.push({ ...quests[0], id: 'mine', prompt: 'what is this?', uiSideEffects: [] });
     expect(await resumeModule(deps, 'u1', 'demo')).toMatchObject({ ok: false, code: 'SESSION_TOUCHED' });
     expect(progress.get('u1')!.demo.status).toBe('left');
+  });
+
+  it("resumes a left session whose only unmarked messages are the tour's own prompts, at its step", async () => {
+    const { deps, quests, progress, sessionId } = await leftAt('finish');
+    // A refused send of turn 1's prompt, then turn 2's prompt answered by the model because turn 1 never landed.
+    quests.push({ ...quests[0], id: 'refused', prompt: 'second', uiSideEffects: [] });
+    quests.push({ ...quests[0], id: 'missed', prompt: 'THIRD ', uiSideEffects: [] });
+    expect(await resumeModule(deps, 'u1', 'demo')).toEqual({
+      ok: true,
+      sessionId,
+      version: 1,
+      revision: 0,
+      settledQuestIds: ['refused', 'missed'],
+    });
+    expect(progress.get('u1')!.demo).toMatchObject({
+      status: 'in_progress',
+      stepId: 'finish',
+      turn: 1,
+      settledQuestIds: ['refused', 'missed'],
+    });
+    // Turn 1 is seeded, so the step's own prompt now meets turn 2's recorded reply.
+    expect(quests.filter(q => q.uiSideEffects?.some(e => (e.payload as { turn?: number })?.turn === 1))).toHaveLength(
+      1
+    );
+    const reply = await answerTurn(deps, 'u1', sessionId, { id: 'again', prompt: 'third' });
+    expect(reply?.replies).toEqual(['three']);
+  });
+
+  it('answers a turn it cannot seed with a retryable failure, not one the launcher reads as refused', async () => {
+    const { deps, quests, warnings } = await leftAt('finish');
+    // The learner deleted the tour's turn-0 message while progress still records it.
+    quests.splice(
+      quests.findIndex(q => q.uiSideEffects?.some(e => (e.payload as { turn?: number })?.turn === 0)),
+      1
+    );
+    const resumed = await resumeModule(deps, 'u1', 'demo');
+    expect(resumed).toMatchObject({ ok: false, status: 503, code: 'SEED_FAILED' });
+    expect(warnings.some(w => w.includes('could not seed turn'))).toBe(true);
+  });
+
+  it('repairs a claimed turn whose insert died before seeding the turns after it', async () => {
+    const { deps, quests, sessionId, advanceClock } = await leftAt('finish');
+    await deps.progress.claimTurn('u1', 'demo', sessionId, 0, 1, deps.now());
+    advanceClock(TURN_INSERT_GRACE_MS + 1);
+    expect(await resumeModule(deps, 'u1', 'demo')).toMatchObject({ ok: true, sessionId });
+    expect(quests.filter(q => q.uiSideEffects?.some(e => (e.payload as { turn?: number })?.turn === 1))).toHaveLength(
+      1
+    );
+  });
+
+  it('seeds no turn at or after the step it resumes on', async () => {
+    const { deps, quests, sessionId } = await leftAt('attach-sheet');
+    const before = quests.length;
+    expect(await resumeModule(deps, 'u1', 'demo')).toMatchObject({ ok: true, sessionId, settledQuestIds: [] });
+    expect(quests).toHaveLength(before);
   });
 
   it('refuses a module left at the bridge or before any step, which the panel treats as done', async () => {
@@ -321,6 +417,53 @@ describe('resumeModule', () => {
     const { deps } = makeDeps();
     expect(await resumeModule(deps, 'u1', 'demo')).toMatchObject({ ok: false, status: 404 });
     expect(await resumeModule(deps, 'u1', 'off')).toMatchObject({ ok: false, status: 404 });
+  });
+});
+
+describe('sample media', () => {
+  const PNG_BASE64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64');
+  const withMedia = (ctx: ReturnType<typeof makeDeps>) => {
+    const seeded: unknown[] = [];
+    ctx.deps.modules = [{ ...MODULE, media: { name: 'sample.png', mimeType: 'image/png', base64: PNG_BASE64 } }];
+    ctx.deps.ensureMedia = async (_userId, mod, options) => {
+      seeded.push({ id: mod.id, options });
+      return 'media-1';
+    };
+    return seeded;
+  };
+
+  it('seeds the media at the top of Recent when the walk starts', async () => {
+    const ctx = makeDeps();
+    const seeded = withMedia(ctx);
+    expect(await startModule(ctx.deps, 'u1', 'demo')).toMatchObject({ ok: true });
+    expect(seeded).toEqual([{ id: 'demo', options: { toTop: true } }]);
+  });
+
+  it('seeds it again on resume, without moving it, so a copy deleted mid-walk comes back', async () => {
+    const ctx = makeDeps();
+    const seeded = withMedia(ctx);
+    const first = await startModule(ctx.deps, 'u1', 'demo');
+    if (!first.ok) throw new Error('start failed');
+    await recordPosition(ctx.deps, 'u1', { moduleId: 'demo', stepId: 'finish', status: 'left' });
+    expect(await resumeModule(ctx.deps, 'u1', 'demo')).toMatchObject({ ok: true });
+    expect(seeded).toEqual([
+      { id: 'demo', options: { toTop: true } },
+      { id: 'demo', options: undefined },
+    ]);
+  });
+
+  it('refuses to start a module with media on an owner that cannot seed it, opening nothing', async () => {
+    const ctx = makeDeps();
+    withMedia(ctx);
+    ctx.deps.ensureMedia = undefined;
+    await expect(startModule(ctx.deps, 'u1', 'demo')).rejects.toThrow(/cannot seed/);
+    expect(ctx.sessions).toHaveLength(0);
+  });
+
+  it('asks nothing of an owner without media support for a module without media', async () => {
+    const ctx = makeDeps();
+    expect(ctx.deps.ensureMedia).toBeUndefined();
+    expect(await startModule(ctx.deps, 'u1', 'demo')).toMatchObject({ ok: true });
   });
 });
 
@@ -357,6 +500,13 @@ describe('advanceModule', () => {
     await advanceModule(ctx.deps, 'u1', { moduleId: 'demo', sessionId, turn: 2 });
     expect(ctx.quests[2].uiSideEffects[0]).toEqual({ type: 'applyChange', payload: { x: 1 } });
     expect(ctx.quests[2].fabFileIds).toBeUndefined();
+  });
+
+  it('carries a recorded deepResearchState onto the quest, and only on the turn that has one', async () => {
+    await advanceModule(ctx.deps, 'u1', { moduleId: 'demo', sessionId, turn: 1 });
+    await advanceModule(ctx.deps, 'u1', { moduleId: 'demo', sessionId, turn: 2 });
+    expect(ctx.quests[1]).not.toHaveProperty('deepResearchState');
+    expect(ctx.quests[2].deepResearchState).toEqual(RECORDED_RESEARCH);
   });
 
   it('refuses to advance a left or finished walk and appends nothing', async () => {
@@ -582,6 +732,7 @@ describe('answerTurn', () => {
     expect((await send('m1'))?.replies).toEqual(['two']);
     expect(await send('m2')).toEqual({
       replies: ['three'],
+      deepResearchState: RECORDED_RESEARCH,
       uiSideEffects: [
         { type: 'applyChange', payload: { x: 1 } },
         { type: TUTORIAL_MARKER_TYPE, payload: { moduleId: 'demo', turn: 2 } },

@@ -39,13 +39,13 @@ describe('admitAgentDefinitions', () => {
     const admits = vi.fn(async (model: string) => model !== 'claude-sonnet-4-6');
 
     const [agent] = await admitAgentDefinitions(
-      [def('claude-3-5-sonnet-20241022', ['gpt-4o', 'claude-3-7-sonnet-20250219'])],
+      [def('claude-3-5-sonnet-20241022', ['gpt-5.5', 'claude-3-7-sonnet-20250219'])],
       { admits }
     );
 
-    expect(agent.model).toBe('gpt-4o');
+    expect(agent.model).toBe('gpt-5.5');
     expect(agent.fallbackModels).toEqual([]);
-    expect(admits.mock.calls.map(([model]) => model)).toEqual(['claude-sonnet-4-6', 'gpt-4o', 'claude-sonnet-4-6']);
+    expect(admits.mock.calls.map(([model]) => model)).toEqual(['claude-sonnet-4-6', 'gpt-5.5', 'claude-sonnet-4-6']);
   });
 
   it('canonicalizes an allowed retired fallback after dropping the gated preferred model', async () => {

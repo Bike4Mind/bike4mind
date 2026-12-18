@@ -1,4 +1,5 @@
-import { sideAppRefusalCounterRepository, sideAppRefusalRepository } from '@bike4mind/database/auth';
+import { sideAppRefusalCounterRepository } from '@bike4mind/database/models/auth/SideAppRefusalCounterModel';
+import { sideAppRefusalRepository } from '@bike4mind/database/models/auth/SideAppRefusalModel';
 import type { SideAppRefusalStage } from '@bike4mind/database/auth';
 import { Logger } from '@bike4mind/observability';
 

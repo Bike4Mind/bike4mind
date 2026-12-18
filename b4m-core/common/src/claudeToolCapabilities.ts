@@ -25,8 +25,10 @@ const TOOL_SEARCH_VERSIONS: ReadonlySet<string> = new Set([
   'haiku-5-5',
   'fable-5',
   'fable-5-1',
+  'fable-5-2',
   'mythos-5',
   'mythos-5-1',
+  'mythos-5-2',
 ]);
 
 // Sonnet 5 is left out on purpose: it takes no mid-conversation system messages.
@@ -38,8 +40,10 @@ const TOOL_CHANGES_VERSIONS: ReadonlySet<string> = new Set([
   'haiku-5-5',
   'fable-5',
   'fable-5-1',
+  'fable-5-2',
   'mythos-5',
   'mythos-5-1',
+  'mythos-5-2',
 ]);
 
 const NO_ASSISTANT_PREFILL_VERSIONS: ReadonlySet<string> = new Set([
@@ -54,8 +58,10 @@ const NO_ASSISTANT_PREFILL_VERSIONS: ReadonlySet<string> = new Set([
   'haiku-5-5',
   'fable-5',
   'fable-5-1',
+  'fable-5-2',
   'mythos-5',
   'mythos-5-1',
+  'mythos-5-2',
 ]);
 
 // By-reference tool changes per platform. Haiku 5.5 takes them on the Claude API (verified with a live
@@ -68,8 +74,10 @@ const DEFERRED_ADDITION_ANTHROPIC_VERSIONS: ReadonlySet<string> = new Set([
   'sonnet-5-5',
   'fable-5',
   'fable-5-1',
+  'fable-5-2',
   'mythos-5',
   'mythos-5-1',
+  'mythos-5-2',
 ]);
 const DEFERRED_ADDITION_BEDROCK_VERSIONS: ReadonlySet<string> = new Set([
   'opus-4-8',
@@ -77,19 +85,21 @@ const DEFERRED_ADDITION_BEDROCK_VERSIONS: ReadonlySet<string> = new Set([
   'opus-5-5',
   'fable-5',
   'fable-5-1',
+  'fable-5-2',
   'mythos-5',
   'mythos-5-1',
+  'mythos-5-2',
 ]);
 
 /**
- * Claude Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1 return 400 for `tool_choice` `{type:'any'}` and
+ * Claude Opus 5.5, Sonnet 5.5, Fable 5.1/5.2 and Mythos 5.1/5.2 return 400 for `tool_choice` `{type:'any'}` and
  * `{type:'tool'}` (Messages, count_tokens and Batches alike). Matches the native, Bedrock (any region
  * prefix), gateway (`anthropic/`), context-suffixed (`[1m]`) and patch-version spellings alike: an
  * unreviewed spelling of these models must still read as unsupported. Haiku 5.5 is deliberately absent:
  * it accepts forced `any`/`tool` (raw Bedrock API probe, adaptive thinking on; native API: forced `tool`
  * observed via json_schema, forced `any` not probed) and its response just carries no thinking block.
  */
-const NO_FORCED_TOOL_CHOICE_FAMILY = /(?:^|[./])claude-(?:opus-5-5|sonnet-5-5|fable-5-1|mythos-5-1)(?=$|[-:@[])/;
+const NO_FORCED_TOOL_CHOICE_FAMILY = /(?:^|[./])claude-(?:opus-5-5|sonnet-5-5|fable-5-[12]|mythos-5-[12])(?=$|[-:@[])/;
 
 const SEEDED_VERSIONS: ReadonlySet<string> = new Set([
   ...TOOL_SEARCH_VERSIONS,

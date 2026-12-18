@@ -1,4 +1,5 @@
-import { projectRepository, userRepository } from '@bike4mind/database';
+import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { baseApi } from '@server/middlewares/baseApi';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { respond } from '@server/utils/respond';

@@ -144,16 +144,21 @@ beforeEach(() => {
         getSession,
         sendMessage,
         setSessionHistory,
-        searchHistory: async () => [
-          {
-            id: 'history-second',
-            sessionId: 'second',
-            kind: 'session',
-            title: 'Code content match',
-            snippet: 'needle',
-            capturedAt: '2026-10-01T00:00:00.000Z',
-          },
-        ],
+        searchMessages: async () => ({
+          messages: [
+            {
+              id: 'history-second',
+              sessionId: 'second',
+              kind: 'session',
+              title: 'Code content match',
+              snippet: 'needle',
+              capturedAt: '2026-10-01T00:00:00.000Z',
+              mode: 'chat',
+              archived: false,
+            },
+          ],
+          pages: [],
+        }),
         getQueuedMessages: async () => [],
         getSessionStatuses: async () => [],
         listModels: async () => ({ models: [] }),
@@ -177,7 +182,11 @@ afterEach(() => {
   host = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  window.localStorage.removeItem(BROWSER_OPEN_KEY);
 });
+
+/** agentBrowser.ts's per-conversation open list. */
+const BROWSER_OPEN_KEY = 'b4m.browserPane.openSessions';
 
 const el = (testId: string) => {
   const found = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
@@ -234,7 +243,12 @@ describe('local model and history reachability', () => {
       const send = el('chat-send-btn') as HTMLButtonElement;
       expect(send.disabled).toBe(!local);
       await act(async () => send.click());
-      if (local) expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'first', text: 'Private question' });
+      if (local)
+        expect(sendMessage).toHaveBeenCalledWith({
+          sessionId: 'first',
+          text: 'Private question',
+          typedText: 'Private question',
+        });
       else expect(sendMessage).not.toHaveBeenCalled();
     }
   );
@@ -254,6 +268,8 @@ describe('local model and history reachability', () => {
   });
 
   it('opens a Code history result from Chat mode, hiding the previous consent switch until it has loaded', async () => {
+    // The pane is per conversation, so it is already open in the one the result opens.
+    window.localStorage.setItem(BROWSER_OPEN_KEY, JSON.stringify(['second']));
     await renderShell();
     expect(el('chat-session-title').textContent).toBe('First');
     // Web conversations stay out of the primary Chat and Code navigation.
@@ -268,13 +284,37 @@ describe('local model and history reachability', () => {
       })
     );
     await searchHistory('needle');
-    await act(async () => el('local-history-result').click());
+    await act(async () => el('message-results-row').click());
     expect(el('browser-pane-history').dataset.enabled).toBe('null');
     await act(async () =>
       resolveSession({ ...SESSIONS[1], model, messages: [], historyEnabled: true } as unknown as ChatSession)
     );
     expect(el('browser-pane-history').dataset.enabled).toBe('true');
     expect(el('chat-session-title').textContent).toBe('Second');
+  });
+
+  it('opens a message result with the find bar on the query once, and only in that chat', async () => {
+    const withNeedle = (id: string) =>
+      ({
+        ...SESSIONS.find(entry => entry.id === id),
+        model,
+        messages: [
+          { id: `${id}-m1`, role: 'user', content: 'where is the needle', createdAt: '2026-10-01T00:00:01.000Z' },
+        ],
+      }) as unknown as ChatSession;
+    getSession.mockImplementation(async id => withNeedle(id));
+    await renderShell();
+    expect(document.querySelector('[data-testid="chat-find-bar"]')).toBeNull();
+    await searchHistory('needle');
+    await act(async () => el('message-results-row').click());
+    await act(async () => undefined);
+    expect(el('chat-session-title').textContent).toBe('Second');
+    expect((el('chat-find-input') as HTMLInputElement).value).toBe('needle');
+    // Consumed: once closed, later renders of the same chat leave the bar shut.
+    await act(async () => el('chat-find-close-btn').click());
+    await act(async () => typeInto('chat-search-input', 'needle again'));
+    await act(async () => undefined);
+    expect(document.querySelector('[data-testid="chat-find-bar"]')).toBeNull();
   });
 
   it('hides the history status while a picked session is loading', async () => {
@@ -293,7 +333,7 @@ describe('local model and history reachability', () => {
     await act(async () => el('chat-panes-menu-btn').click());
     getSession.mockReturnValue(new Promise(() => undefined));
     await searchHistory('needle');
-    await act(async () => el('local-history-result').click());
+    await act(async () => el('message-results-row').click());
     await openPanesMenu();
     expect(document.querySelector('[data-testid="chat-history-indicator"]')).toBeNull();
   });

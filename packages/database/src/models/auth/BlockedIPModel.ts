@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   ipAddressKey,
   parseIpRange,
@@ -65,7 +66,7 @@ export interface BlockOptions {
 }
 
 /** Rows that apply on this surface: a login route honours every block, any other only `all` blocks. */
-const scopeFilter = (surface: IpBlockSurface) => (surface === 'login' ? {} : { scope: 'all' });
+const scopeFilter = (surface: IpBlockSurface) => (surface === 'login' ? {} : { scope: 'all' as const });
 
 /** The stored `ip` values a caller's address or range may have: its canonical form and, for rows written before canonicalization, the raw text. */
 const ipValues = (target: string) => {
@@ -113,7 +114,7 @@ export class BlockedIPRepository extends BaseRepository<IBlockedIPDocument> {
       const refreshed = await this.model.findOneAndUpdate(
         { _id: existing._id, active: true, expiresAt: { $gt: now, $lt: expiresAt } },
         { expiresAt },
-        { new: true }
+        { returnDocument: 'after' }
       );
       return { doc: refreshed ?? existing, created: false, extended: refreshed !== null };
     }
@@ -141,7 +142,7 @@ export class BlockedIPRepository extends BaseRepository<IBlockedIPDocument> {
   async unblock(ip: string): Promise<IBlockedIPDocument | null> {
     const update = { active: false, unblockedAt: new Date() };
     const match = { ip: ipValues(ip), active: true };
-    const doc = await this.model.findOneAndUpdate(match, update, { new: true, sort: { blockedAt: -1 } });
+    const doc = await this.model.findOneAndUpdate(match, update, { returnDocument: 'after', sort: { blockedAt: -1 } });
     // Concurrent block() calls can leave more than one active row, and isBlocked() matches any of them.
     if (doc) await this.model.updateMany(match, update);
     return doc;
@@ -152,7 +153,7 @@ export class BlockedIPRepository extends BaseRepository<IBlockedIPDocument> {
     return this.model.findOneAndUpdate(
       { _id: id, active: true },
       { active: false, unblockedAt: new Date() },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 

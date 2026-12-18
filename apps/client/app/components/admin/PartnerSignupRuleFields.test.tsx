@@ -114,6 +114,12 @@ describe('PartnerRuleOrganizationField', () => {
     expect(orgState()).toEqual({ organizationId: 'org1', organization: null });
   });
 
+  it('shows the stored organization id when the seed lookup fails', async () => {
+    api.fetchOrganizationById.mockRejectedValue(new Error('Not found'));
+    wrap(<OrgHarness seed="org1" initial={{ organizationId: 'org1', organization: null }} />);
+    expect(await screen.findByTestId('partner-rule-org-unresolved')).toHaveTextContent('Organization org1');
+  });
+
   it('ignores a seed that resolves after unmount', async () => {
     const seed = Promise.withResolvers<typeof ACME>();
     api.fetchOrganizationById.mockReturnValue(seed.promise);

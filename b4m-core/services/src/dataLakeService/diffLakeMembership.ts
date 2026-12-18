@@ -88,7 +88,8 @@ const toEntry = (w: FileWindow): LakeMembershipDiffEntry => ({
  * The last one is why `unchangedCount` is conditional: it is a claim about files the log says
  * nothing about, and that claim only holds while the log covers the whole window.
  *
- * The log does not cover every join - the file-create doors record none - so each live member's own
+ * The log does not cover every join - files created before the create doors recorded joins have none,
+ * and events expire - so each live member's own
  * `createdAt` is the fourth fact: it keeps a file uploaded into the lake during or after the window
  * out of the sat-through count, and surfaces it as `addedWithoutEventCount` instead of `added`,
  * there being no event to attribute it to.
@@ -156,7 +157,7 @@ export async function diffLakeMembership(
     }
     windows.set(e.fabFileId, {
       // The first move in the window reveals the state before it - unless the file was not born
-      // yet. Reachable because the create doors log nothing: an upload, remove and re-add inside
+      // yet. Reachable for a file created before the create doors logged joins: an upload, remove and re-add inside
       // the window opens on a `removed`, which alone reads as churn back to where it started.
       memberAtFrom: e.action === 'removed' && (bornAt.get(e.fabFileId) ?? 0) <= from.getTime(),
       memberAtTo: e.action === 'added',

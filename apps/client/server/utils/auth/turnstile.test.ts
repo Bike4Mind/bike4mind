@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const findSetting = vi.hoisted(() => vi.fn());
 const config = vi.hoisted(() => ({ TURNSTILE_SECRET_KEY: 'secret' as string | undefined }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { findBySettingName: findSetting },
 }));
 const deployed = vi.hoisted(() => ({ value: false }));

@@ -25,23 +25,33 @@ const { llm, picker } = vi.hoisted(() => {
         listeners.clear();
       },
     },
-    picker: { open: false, listeners: new Set<() => void>() },
+    picker: { open: false, details: false, closes: 0, listeners: new Set<() => void>() },
   };
 });
 
 vi.mock('@client/app/contexts/LLMContext', () => ({ useLLM: llm }));
 vi.mock('@client/app/components/Session/AISettings/useAdvancedAISettingsStore', async () => {
   const { useSyncExternalStore } = await import('react');
-  return {
-    useAdvancedAISettings: (selector: (state: { showAdvancedSettings: boolean }) => boolean) =>
-      useSyncExternalStore(
-        listener => {
-          picker.listeners.add(listener);
-          return () => picker.listeners.delete(listener);
-        },
-        () => selector({ showAdvancedSettings: picker.open })
-      ),
-  };
+  const useAdvancedAISettings = (selector: (state: { showAdvancedSettings: boolean }) => boolean) =>
+    useSyncExternalStore(
+      listener => {
+        picker.listeners.add(listener);
+        return () => picker.listeners.delete(listener);
+      },
+      () => selector({ showAdvancedSettings: picker.open })
+    );
+  useAdvancedAISettings.getState = () => ({
+    showAdvancedSettings: picker.open,
+    setShowAdvancedSettings: (open: boolean) => {
+      if (!open) picker.closes++;
+      picker.open = open;
+    },
+    modelDetailsOpen: picker.details,
+    setModelDetailsOpen: (open: boolean) => {
+      picker.details = open;
+    },
+  });
+  return { useAdvancedAISettings };
 });
 
 import { ModelSwitchStep } from './ModelSwitchStep';
@@ -76,6 +86,8 @@ function setPicker(open: boolean) {
 afterEach(() => {
   llm.reset();
   picker.open = false;
+  picker.details = false;
+  picker.closes = 0;
   picker.listeners.clear();
 });
 
@@ -147,5 +159,49 @@ describe('ModelSwitchStep', () => {
     unmount();
     llm.setState({ model: 'model-b', hasExplicitSessionModelSelection: true });
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  // The runner unmounts the step on Skip, a jump or a pause; only a pick moves it on through `complete`.
+  it('closes the picker when the step is left with it still open', () => {
+    picker.open = true;
+    const { unmount } = renderStep();
+    unmount();
+    expect(picker.open).toBe(false);
+    expect(picker.closes).toBe(1);
+  });
+
+  // A model card closes the picker itself, but "Use this model" on the details screen commits with both still open.
+  it('closes a picker the pick itself left open', () => {
+    picker.open = true;
+    const { complete, unmount } = renderStep();
+    act(() => llm.setState({ model: 'model-b', hasExplicitSessionModelSelection: true }));
+    expect(complete).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(picker.open).toBe(false);
+    expect(picker.closes).toBe(1);
+  });
+
+  it('closes the per-model details dialog the step is left with open', () => {
+    picker.open = true;
+    picker.details = true;
+    const { unmount } = renderStep();
+    unmount();
+    expect(picker.details).toBe(false);
+    expect(picker.open).toBe(false);
+  });
+
+  it('still closes the picker after an image model pick, which does not complete the step', () => {
+    picker.open = true;
+    const { complete, unmount } = renderStep();
+    act(() => llm.setState({ model: ImageModels.GPT_IMAGE_1, hasExplicitSessionModelSelection: true }));
+    unmount();
+    expect(complete).not.toHaveBeenCalled();
+    expect(picker.open).toBe(false);
+  });
+
+  it('leaves a closed picker alone when the step is left', () => {
+    const { unmount } = renderStep();
+    unmount();
+    expect(picker.closes).toBe(0);
   });
 });

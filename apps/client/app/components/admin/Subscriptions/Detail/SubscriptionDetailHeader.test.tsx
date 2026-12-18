@@ -148,6 +148,22 @@ describe('SubscriptionDetailHeader', () => {
     expect(onAction).toHaveBeenLastCalledWith('sync');
   });
 
+  it('names a duplicate Stripe subscription in the mismatch chip', () => {
+    setup(
+      buildDetail({
+        subscription: STRIPE_ROW,
+        mismatch: {
+          kind: 'duplicate_live',
+          fields: [{ field: 'duplicateOf', mongo: null, stripe: 'sub_first' }],
+          firstSeenAt: '2026-10-01T00:00:00.000Z',
+          lastSeenAt: '2026-10-02T00:00:00.000Z',
+        },
+      })
+    );
+
+    expect(screen.getByTestId('subscription-detail-mismatch-chip')).toHaveTextContent('Duplicate Stripe subscription');
+  });
+
   it('hides Sync from Stripe on a comp', () => {
     setup(buildDetail());
     expect(screen.queryByTestId('subscription-detail-menu-sync-item')).not.toBeInTheDocument();

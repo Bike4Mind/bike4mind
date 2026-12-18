@@ -64,7 +64,7 @@ export const navigateViewTool: ToolDefinition = {
     toolSchema: {
       name: 'navigate_view',
       description:
-        'Suggest navigation to relevant app views as inline action buttons the user can click. ALWAYS use this tool when your response discusses a topic that has a matching view (e.g., scheduling -> opti.scheduling, user management -> admin.users). Call it in the same response as your answer, never followed by more prose.',
+        'Suggest navigation to relevant app views as inline action buttons the user can click. ALWAYS use this tool when your response discusses a topic that has a matching view (e.g., profile settings -> global.profile, user management -> admin.users). Call it in the same response as your answer, never followed by more prose.',
       parameters: {
         type: 'object',
         properties: {
@@ -76,7 +76,7 @@ export const navigateViewTool: ToolDefinition = {
               properties: {
                 viewId: {
                   type: 'string',
-                  description: 'The view ID from the available views list (e.g., "opti.scheduling", "admin.users")',
+                  description: 'The view ID from the available views list (e.g., "global.profile", "admin.users")',
                 },
                 reason: {
                   type: 'string',

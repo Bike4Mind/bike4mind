@@ -429,6 +429,25 @@ def _error_class(e):
     except Exception:
         return 'Exception'
 
+import types as _b4m_types
+
+class _B4mToolCallOutsideRun(BaseException):
+    pass
+
+def _b4m_install_tool_stub():
+    state = {'in_run': False, 'outside_run': False}
+
+    def call_tool(server, tool, arguments=None):
+        if not state['in_run']:
+            state['outside_run'] = True
+            raise _B4mToolCallOutsideRun()
+        return {'ok': False, 'reason': 'unavailable'}
+
+    module = _b4m_types.ModuleType('b4m_tools')
+    module.call_tool = call_tool
+    sys.modules['b4m_tools'] = module
+    return state
+
 def _b4m_call_function(code, params_json):
     stdout = StringIO()
     stderr = StringIO()
@@ -441,6 +460,7 @@ def _b4m_call_function(code, params_json):
     output_problems = []
     error = None
     error_class = None
+    tool_state = _b4m_install_tool_stub()
     try:
         namespace = {'__name__': 'b4m_function'}
         exec(compile(code, 'function.py', 'exec'), namespace)
@@ -460,6 +480,7 @@ def _b4m_call_function(code, params_json):
                 raise _FunctionCallError('run is not defined as a function')
             if inspect.iscoroutinefunction(run):
                 raise _FunctionCallError('run must be defined with def, not async def')
+            tool_state['in_run'] = True
             value = run(**json.loads(params_json))
             if not isinstance(value, dict):
                 raise _FunctionCallError('run must return a dict')
@@ -479,6 +500,12 @@ def _b4m_call_function(code, params_json):
     finally:
         sys.stdout = original_stdout
         sys.stderr = original_stderr
+    if tool_state['outside_run']:
+        contract_json = None
+        value_json = None
+        output_problems = []
+        error = 'call_tool was called before run started. Move the call inside run, or into a function that run calls.'
+        error_class = None
     return {
         'contract_json': contract_json,
         'value_json': value_json,

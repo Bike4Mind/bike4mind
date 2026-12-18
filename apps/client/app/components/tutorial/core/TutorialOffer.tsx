@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 import { Button, Link, Stack, Typography } from '@mui/joy';
 import SchoolOutlinedIcon from '@mui/icons-material/SchoolOutlined';
 import type { TutorialTrack } from '@bike4mind/common';
@@ -28,8 +28,10 @@ export function TutorialOffer() {
   const setOfferWaiting = useTutorialPicker(s => s.setOfferWaiting);
 
   // Waiting starts before the calm moment, so a surface that settles sooner cannot take the first screen first.
+  // A layout effect, so the claim lands before What's New's passive effect in the commit that mounts the offer
+  // (ModalManager sits earlier in the tree, so its passive effect runs first).
   const waiting = enabled && !answered && (isPending || Boolean(modules?.length));
-  useEffect(() => {
+  useLayoutEffect(() => {
     setOfferWaiting(waiting);
     return () => setOfferWaiting(false);
   }, [waiting, setOfferWaiting]);
@@ -44,7 +46,7 @@ export function TutorialOffer() {
         <Typography level="title-sm">Want a quick guided tour?</Typography>
       </Stack>
       <Typography level="body-sm" sx={{ color: 'text.secondary' }}>
-        A few short steps, each one skippable. Leave any time and pick it up later from Help.
+        A few short steps, each one skippable. Leave any time and pick it up later from the account menu, under Tutorials.
       </Typography>
       <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
         {tracks.map(({ track, label }, index) => (

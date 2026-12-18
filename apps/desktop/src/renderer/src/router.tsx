@@ -1,10 +1,13 @@
 import { createHashHistory, createRootRoute, createRoute, createRouter, Outlet } from '@tanstack/react-router';
 import { resolveSettingsLink, type SettingsLink } from './chat/settingsNavigation';
 import { AppMenuBridge } from './appMenu/AppMenuBridge';
+import { ExportApprovalLogHost } from './chat/ExportApprovalLogHost';
 import { DevLogsWindow } from './devlog/DevLogsWindow';
 import { AppErrorFallback } from './errors/AppErrorFallback';
 import { reportRenderError } from './errors/renderError';
 import { Home } from './routes/Home';
+import { resolveHomeLaunch } from './routes/homeSearch';
+import type { LaunchRequest } from './chat/rail/launchPlace';
 import { Profile } from './routes/Profile';
 import { Billing } from './routes/Billing';
 import { Settings } from './routes/Settings';
@@ -16,6 +19,7 @@ const rootRoute = createRootRoute({
     return (
       <>
         <AppMenuBridge />
+        <ExportApprovalLogHost />
         <Outlet />
       </>
     );
@@ -25,7 +29,11 @@ const rootRoute = createRootRoute({
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  component: Home,
+  // Settings' rail lands here with the place (or account-menu screen) it was asked for.
+  validateSearch: (search: Record<string, unknown>): LaunchRequest => resolveHomeLaunch(search),
+  component: function HomeRoute() {
+    return <Home launch={indexRoute.useSearch()} />;
+  },
 });
 
 const profileRoute = createRoute({

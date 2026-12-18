@@ -25,9 +25,11 @@ vi.mock('./plainFetch', async importOriginal => ({
 const dnsLookup = vi.fn(async () => [{ address: '93.184.216.34', family: 4 }]);
 vi.mock('node:dns/promises', () => ({ lookup: (...args: unknown[]) => dnsLookup(...args) }));
 
-import { FirecrawlError } from '@mendable/firecrawl-js';
+import { SdkError } from '@mendable/firecrawl-js';
 import {
   firecrawlFetch,
+  ScrapeProviderUnreachableError,
+  TargetPageUnavailableError,
   truncationMarker,
   UnreachableScrapeTargetError,
   UnsupportedContentTypeError,
@@ -291,7 +293,7 @@ describe('webFetchTool URL provenance', () => {
 
 describe('firecrawlFetch provider refusals', () => {
   const unsupportedSite = () =>
-    new FirecrawlError(
+    new SdkError(
       'Failed to scrape URL. Status code: 403. Error: We apologize for the inconvenience but we do not support this site.',
       403
     );
@@ -310,7 +312,7 @@ describe('firecrawlFetch provider refusals', () => {
   });
 
   it.each([401, 402, 429])('leaves a Firecrawl %i as is so it still reports as a server fault', async statusCode => {
-    const failure = new FirecrawlError(`Status code: ${statusCode}`, statusCode);
+    const failure = new SdkError(`Status code: ${statusCode}`, statusCode);
     scrapeUrl.mockRejectedValueOnce(failure);
 
     await expect(firecrawlFetch(adapters, 'https://example.com/doc')).rejects.toBe(failure);
@@ -329,7 +331,7 @@ describe('firecrawlFetch provider refusals', () => {
 describe('firecrawlFetch unsupported file type', () => {
   // Verbatim from production: Firecrawl answers a favicon URL with a 500 carrying this text.
   const unsupportedFileType = () =>
-    new FirecrawlError(
+    new SdkError(
       'Failed to scrape URL. Status code: 500. Error: The URL returned a file type that Firecrawl cannot process: ' +
         'image/vnd.microsoft.icon. Firecrawl supports HTML web pages, PDFs, and common document formats.',
       500
@@ -347,7 +349,7 @@ describe('firecrawlFetch unsupported file type', () => {
   });
 
   it('leaves any other Firecrawl 500 as is so it still reports as a server fault', async () => {
-    const failure = new FirecrawlError('Failed to scrape URL. Status code: 500. Error: Internal server error', 500);
+    const failure = new SdkError('Failed to scrape URL. Status code: 500. Error: Internal server error', 500);
     scrapeUrl.mockRejectedValueOnce(failure);
 
     await expect(firecrawlFetch(adapters, 'https://example.com/doc')).rejects.toBe(failure);
@@ -376,7 +378,7 @@ describe('firecrawlFetch unsupported file type', () => {
 
   it('still gives a Firecrawl 500 that mentions a PDF the PDF-too-large hint', async () => {
     scrapeUrl.mockRejectedValueOnce(
-      new FirecrawlError('Failed to scrape URL. Status code: 500. Error: PDF page count timed out', 500)
+      new SdkError('Failed to scrape URL. Status code: 500. Error: PDF page count timed out', 500)
     );
 
     const { result } = await runTool('https://example.com/big.pdf');
@@ -388,7 +390,7 @@ describe('firecrawlFetch unsupported file type', () => {
 describe('firecrawlFetch page no engine could reach', () => {
   // Production wording (trimmed): every engine Firecrawl tried failed to load the page.
   const allEnginesFailed = () =>
-    new FirecrawlError(
+    new SdkError(
       'Failed to scrape URL. Status code: 500. Error: All scraping engines failed to retrieve content from this ' +
         'URL. Engines tried: [fire-engine;chrome-cdp, fire-engine(retry);chrome-cdp]. This usually happens when: ' +
         '(1) The URL is invalid',
@@ -441,7 +443,7 @@ describe('firecrawlFetch page no engine could reach', () => {
   });
 
   it('keeps a Firecrawl auth failure at error', async () => {
-    const failure = new FirecrawlError('Unauthorized: Invalid token', 401);
+    const failure = new SdkError('Unauthorized: Invalid token', 401);
     scrapeUrl.mockRejectedValueOnce(failure);
     const context = makeContext(vi.fn(async () => {}));
 
@@ -449,6 +451,248 @@ describe('firecrawlFetch page no engine could reach', () => {
       failure
     );
     expect(context.logger.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('firecrawlFetch with no scrape result', () => {
+  it('fails with the generic fetch error when the client resolves nothing', async () => {
+    scrapeUrl.mockResolvedValueOnce(undefined as never);
+
+    await expect(firecrawlFetch(adapters, 'https://example.com/page')).rejects.toThrow(
+      'Failed to fetch content from URL: Unknown error'
+    );
+  });
+});
+
+describe('firecrawlFetch scrape failure reported by Firecrawl with a SCRAPE_* code', () => {
+  // v2 answers HTTP 200 with success:false and a code; firecrawl-js throws it as an SdkError with status 200.
+  const dnsFailure = () =>
+    new SdkError('DNS resolution failed for hostname "nope.example.org".', 200, 'SCRAPE_DNS_RESOLUTION_ERROR');
+
+  it('rethrows it as a 422 UnreachableScrapeTargetError carrying the original', async () => {
+    const failure = dnsFailure();
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(UnreachableScrapeTargetError);
+    expect(error).toMatchObject({ statusCode: 422, cause: failure });
+  });
+
+  it('matches on the code, not the message text', async () => {
+    scrapeUrl.mockRejectedValueOnce(new SdkError('something unrelated', 200, 'SCRAPE_ALL_ENGINES_FAILED'));
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(UnreachableScrapeTargetError);
+  });
+
+  it('leaves a Firecrawl error with any other code unchanged', async () => {
+    const failure = new SdkError('Insufficient credits', 200, 'INSUFFICIENT_CREDITS');
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBe(failure);
+  });
+
+  it('gives the web_fetch tool the unreachable hint and logs once at warn, not error', async () => {
+    scrapeUrl.mockRejectedValueOnce(dnsFailure());
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('The page could not be reached');
+    expect(context.logger.warn).toHaveBeenCalledTimes(1);
+    expect(context.logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('web_fetch Firecrawl scrape timeout', () => {
+  it('tells the agent the page timed out, not that the site is down or blocks bots', async () => {
+    scrapeUrl.mockRejectedValueOnce(new SdkError('Scrape timed out', 408, 'SCRAPE_TIMEOUT'));
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('timed out before loading');
+    expect(result).not.toContain('could not be reached');
+    expect(result).not.toContain('block automated access');
+  });
+
+  it('treats a SCRAPE_TIMEOUT code answered with a non-408 status as a timeout', async () => {
+    scrapeUrl.mockRejectedValueOnce(new SdkError('Scrape timed out', 200, 'SCRAPE_TIMEOUT'));
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('timed out before loading');
+    expect(result).not.toContain('could not be reached');
+  });
+
+  it('firecrawlFetch rethrows the timeout unchanged instead of as an unreachable-target error', async () => {
+    const timeout = new SdkError('Scrape timed out', 408, 'SCRAPE_TIMEOUT');
+    scrapeUrl.mockRejectedValueOnce(timeout);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBe(timeout);
+  });
+});
+
+describe('web_fetch Firecrawl 400', () => {
+  it('says the URL was rejected instead of blaming the site for needing browser features', async () => {
+    scrapeUrl.mockRejectedValueOnce(
+      new SdkError('URL must have a valid top-level domain or be an IP address', 400, 'BAD_REQUEST')
+    );
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('rejected it as invalid or unsupported');
+    expect(result).not.toContain('advanced browser');
+  });
+});
+
+describe('firecrawlFetch provider that gave no response', () => {
+  // A request that got no response at all: firecrawl-js sets no HTTP status, only the axios error code.
+  const noResponse = () =>
+    new SdkError(
+      'No response received while trying to scrape URL. This may be a network error or the server is unreachable.',
+      undefined,
+      'ECONNABORTED'
+    );
+
+  it('rethrows it as a 502 ScrapeProviderUnreachableError that is expected and names no provider', async () => {
+    const failure = noResponse();
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ScrapeProviderUnreachableError);
+    expect(error).toMatchObject({ statusCode: 502, expected: true, cause: failure });
+    expect((error as Error).message).not.toMatch(/firecrawl|scrape URL|network error/i);
+  });
+
+  it('leaves a provider error that carries a real status unchanged', async () => {
+    const failure = new SdkError('Failed to scrape URL. Status code: 500. Error: boom', 500);
+    scrapeUrl.mockRejectedValueOnce(failure);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBe(failure);
+  });
+
+  it('gives the web_fetch tool the unreachable hint and logs once at warn, not error', async () => {
+    scrapeUrl.mockRejectedValueOnce(noResponse());
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('The page could not be reached');
+    expect(context.logger.warn).toHaveBeenCalledTimes(1);
+    expect(context.logger.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('firecrawlFetch target page that answers with a client error', () => {
+  // Firecrawl v2 reports the target page's own status as metadata.statusCode on a successful scrape.
+  const targetAnswers = (statusCode: number, markdown = '') =>
+    scrapeUrl.mockResolvedValueOnce({ markdown, metadata: { statusCode } } as never);
+
+  it.each([404, 410, 451])('throws a 422 TargetPageUnavailableError, expected, for a target %i', async status => {
+    targetAnswers(status);
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(TargetPageUnavailableError);
+    expect(error).toMatchObject({ statusCode: 422, expected: true, targetStatusCode: status });
+    expect((error as Error).message).toContain(`HTTP ${status}`);
+  });
+
+  it('treats a 404 as unavailable even when the error page has body text', async () => {
+    targetAnswers(404, 'Sorry, we could not find that page.');
+
+    const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(TargetPageUnavailableError);
+  });
+
+  it('returns the content of a page that answers 200', async () => {
+    targetAnswers(200, 'x'.repeat(100));
+
+    const result = await firecrawlFetch(adapters, 'https://example.com/page');
+
+    expect(result.markdown).toBe('x'.repeat(100));
+  });
+
+  it.each([400, 401, 403, 408, 429])(
+    'does not read a target %i as an unavailable page when it has no content',
+    async status => {
+      targetAnswers(status);
+
+      const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+      expect(error).not.toBeInstanceOf(TargetPageUnavailableError);
+    }
+  );
+
+  describe('an error from Firecrawl itself', () => {
+    it('does not read a retired-endpoint 410 as the site answering 410', async () => {
+      const failure = new SdkError('/v1/scrape is deprecated. Use /v2/scrape instead.', 410, 'ENDPOINT_REMOVED');
+      scrapeUrl.mockRejectedValueOnce(failure);
+
+      const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+      expect(error).toBe(failure);
+      expect(error).not.toBeInstanceOf(TargetPageUnavailableError);
+    });
+
+    it.each([401, 402, 429])('leaves a provider %i, which is ours, unchanged', async status => {
+      const failure = new SdkError('provider says no', status);
+      scrapeUrl.mockRejectedValueOnce(failure);
+
+      const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+      expect(error).toBe(failure);
+    });
+
+    it.each([404, 410, 451])('never reads a thrown provider %i as the target status', async status => {
+      const failure = new SdkError('provider error', status);
+      scrapeUrl.mockRejectedValueOnce(failure);
+
+      const error = await firecrawlFetch(adapters, 'https://example.com/page').catch((e: unknown) => e);
+
+      expect(error).toBe(failure);
+    });
+  });
+
+  it('gives the web_fetch tool a readable message and logs once at warn, not error', async () => {
+    targetAnswers(410);
+    const context = makeContext(vi.fn(async () => {}));
+
+    const result = (await webFetchTool
+      .implementation(context, {})
+      .toolFn({ url: 'https://example.com/page' })) as string;
+
+    expect(result).toContain('HTTP 410');
+    expect(validateWebFetchResult(result)).toEqual({ confidence: 0.1, source: 'deterministic' });
+    expect(context.logger.warn).toHaveBeenCalledTimes(1);
+    expect(context.logger.warn).toHaveBeenCalledWith(
+      'WebFetch target page unavailable',
+      expect.objectContaining({ url: 'https://example.com/page', statusCode: 410 })
+    );
+    expect(context.logger.error).not.toHaveBeenCalled();
   });
 });
 
@@ -697,16 +941,6 @@ describe('firecrawlFetch onlyMainContent', () => {
     );
   });
 
-  it('keeps the option on the no-actions retry', async () => {
-    scrapeMarkdown = 'x'.repeat(100);
-    scrapeUrl.mockRejectedValueOnce(new Error('Actions are not supported'));
-    await firecrawlFetch(adapters, 'https://example.com/doc', { onlyMainContent: false });
-    expect(scrapeUrl).toHaveBeenCalledTimes(2);
-    // Retrying is what drops the wait action, so this is the retry call and not the first attempt.
-    expect(paramsOfCall(1)).not.toHaveProperty('actions');
-    expect(paramsOfCall(1)).toMatchObject({ onlyMainContent: false });
-  });
-
   it('keeps the option on the PDF path too', async () => {
     scrapeMarkdown = 'x'.repeat(100);
     await firecrawlFetch(adapters, 'https://example.com/doc.pdf', { onlyMainContent: false });
@@ -752,7 +986,7 @@ describe('firecrawlFetch screenshot', () => {
     expect(paramsOfCall(0)).toEqual({
       formats: ['markdown'],
       timeout: 60_000,
-      actions: [{ type: 'wait', milliseconds: 1000 }],
+      waitFor: 1000,
     });
     expect(res).not.toHaveProperty('screenshot');
     expect(Object.keys(res).sort()).toEqual(
@@ -776,7 +1010,7 @@ describe('firecrawlFetch screenshot', () => {
     expect(paramsOfCall(0)).toEqual({
       formats: ['markdown'],
       timeout: 60_000,
-      actions: [{ type: 'wait', milliseconds: 1000 }],
+      waitFor: 1000,
     });
   });
 
@@ -786,7 +1020,7 @@ describe('firecrawlFetch screenshot', () => {
     expect(paramsOfCall(0)).toEqual({
       formats: ['markdown', 'screenshot'],
       timeout: 60_000,
-      actions: [{ type: 'wait', milliseconds: 1000 }],
+      waitFor: 1000,
     });
     expect(paramsOfCall(0)).not.toHaveProperty('mobile');
     expect(res.screenshot).toBe(SHOT);
@@ -796,14 +1030,6 @@ describe('firecrawlFetch screenshot', () => {
     withShot();
     const res = await firecrawlFetch(adapters, 'https://example.com/doc', { screenshot: true, mobile: true });
     expect(paramsOfCall(0)).toMatchObject({ formats: ['markdown', 'screenshot'], mobile: true });
-    expect(res.screenshot).toBe(SHOT);
-  });
-
-  it('keeps the screenshot request on the no-actions retry', async () => {
-    scrapeUrl.mockRejectedValueOnce(new Error('Actions are not supported'));
-    withShot();
-    const res = await firecrawlFetch(adapters, 'https://example.com/doc', { screenshot: true, mobile: true });
-    expect(paramsOfCall(1)).toMatchObject({ formats: ['markdown', 'screenshot'], mobile: true });
     expect(res.screenshot).toBe(SHOT);
   });
 
@@ -913,7 +1139,7 @@ describe('web_fetch on a page with no extractable content', () => {
   });
 
   it('still logs a Firecrawl auth failure at error and rethrows it', async () => {
-    const failure = new FirecrawlError('Status code: 401', 401);
+    const failure = new SdkError('Status code: 401', 401);
     scrapeUrl.mockRejectedValueOnce(failure);
 
     const context = makeContext(vi.fn(async () => {}));
@@ -966,7 +1192,7 @@ describe('web_fetch turn-wide citation numbering', () => {
 
 describe('validateWebFetchResult', () => {
   it.each([400, 403, 408, 502, 503, 504])('scores the message for a Firecrawl %i as a failure', async statusCode => {
-    scrapeUrl.mockRejectedValueOnce(new FirecrawlError(`Status code: ${statusCode}`, statusCode));
+    scrapeUrl.mockRejectedValueOnce(new SdkError(`Status code: ${statusCode}`, statusCode));
 
     const { result } = await runTool();
 
@@ -974,7 +1200,7 @@ describe('validateWebFetchResult', () => {
   });
 
   it('scores the PDF-too-large message as a failure', async () => {
-    scrapeUrl.mockRejectedValueOnce(new FirecrawlError('PDF page count timed out', 500));
+    scrapeUrl.mockRejectedValueOnce(new SdkError('PDF page count timed out', 500));
 
     const { result } = await runTool('https://example.com/report.pdf');
 
@@ -999,25 +1225,25 @@ describe('validateWebFetchResult', () => {
 });
 
 describe('web_fetch expected upstream failures', () => {
-  it.each([
-    new FirecrawlError('Upstream scraper failure', 500),
-    new RefusedFetchTargetError('Refusing to fetch target'),
-  ])('still fails the tool call, as an expected error without error logging: %s', async error => {
-    scrapeUrl.mockRejectedValueOnce(error);
-    const context = makeContext(vi.fn(async () => {}));
-    const call = webFetchTool.implementation(context, {}).toolFn({ url: 'https://example.com/doc' });
-    const thrown = await call.then(
-      () => undefined,
-      (reason: unknown) => reason
-    );
-    expect(isExpectedToolError(thrown)).toBe(true);
-    expect((thrown as Error).message).toBe(error.message);
-    expect(context.logger.warn).toHaveBeenCalledTimes(error instanceof RefusedFetchTargetError ? 0 : 1);
-    expect(context.logger.error).not.toHaveBeenCalled();
-  });
+  it.each([new SdkError('Upstream scraper failure', 500), new RefusedFetchTargetError('Refusing to fetch target')])(
+    'still fails the tool call, as an expected error without error logging: %s',
+    async error => {
+      scrapeUrl.mockRejectedValueOnce(error);
+      const context = makeContext(vi.fn(async () => {}));
+      const call = webFetchTool.implementation(context, {}).toolFn({ url: 'https://example.com/doc' });
+      const thrown = await call.then(
+        () => undefined,
+        (reason: unknown) => reason
+      );
+      expect(isExpectedToolError(thrown)).toBe(true);
+      expect((thrown as Error).message).toBe(error.message);
+      expect(context.logger.warn).toHaveBeenCalledTimes(error instanceof RefusedFetchTargetError ? 0 : 1);
+      expect(context.logger.error).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([
-    new FirecrawlError('Upstream redirect loop', 500),
+    new SdkError('Upstream redirect loop', 500),
     new RefusedFetchTargetError('Refusing to fetch https://example.com/abort'),
   ])('keeps the friendly result when the message matches a network pattern: %s', async error => {
     scrapeUrl.mockRejectedValueOnce(error);

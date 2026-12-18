@@ -143,6 +143,11 @@ interface SessionLayoutControlState {
   // choosing a layout deliberately ends the hide episode. Not persisted - a reload starts
   // over, the same reason floatingChatMinimized is left out below.
   hiddenFromLayout?: 'dockRight' | 'dockBottom';
+  // True while `layout` is still the non-hide value restored from storage on page load. The
+  // transient tabs (recentArtifacts, previewFile) are not restored with it, so KnowledgeViewer
+  // closes such a pane when the notebook gives it nothing to show, then clears this. Any layout
+  // change clears it too (see setSessionLayout). Not persisted.
+  layoutRestoredOnLoad?: boolean;
   // Optimistic first-message: holds the user's prompt while the new session is being
   // confirmed by the server. Cleared on session.created. Not persisted.
   pendingFirstMessage: string | null;
@@ -200,6 +205,14 @@ const useSessionLayout = create<SessionLayoutControlState>()(
         dockChatHeight: state.dockChatHeight,
         // recentArtifacts, pendingMessageFiles, and pendingModerationEvents intentionally excluded
       }),
+      merge: (persisted, current) => {
+        const restored = (persisted ?? {}) as Partial<SessionLayoutControlState>;
+        return {
+          ...current,
+          ...restored,
+          layoutRestoredOnLoad: restored.layout !== undefined && restored.layout !== 'hide',
+        };
+      },
     }
   )
 );
@@ -266,6 +279,9 @@ export const setSessionLayout = (
   // remembered dock can never outlive the user moving the chat somewhere else.
   if (newState.layout !== undefined && !('hiddenFromLayout' in newState)) {
     newState = { ...newState, hiddenFromLayout: undefined };
+  }
+  if (newState.layout !== undefined && newState.layout !== currentState.layout) {
+    newState = { ...newState, layoutRestoredOnLoad: false };
   }
 
   // If artifactData is provided, add to recentArtifacts

@@ -10,7 +10,7 @@ import { describeReturn, mergeIntoDraft, queuedPreview } from './queuedMessages'
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /**
- * The row above the composer, and which of its two controls it offers.
+ * The queued row, and which of its two controls it offers.
  *
  * "Send now" has to be absent wherever it could not do what it says: with no live reply there
  * is nothing to cut in front of, and on a relayed message it would fire another conversation's
@@ -68,7 +68,7 @@ function mount(props: Partial<Parameters<typeof QueuedMessageList>[0]> = {}): vo
 }
 
 function sendNowButtons(): HTMLElement[] {
-  return [...(host?.querySelectorAll('[data-testid="composer-send-now-queued-btn"]') ?? [])] as HTMLElement[];
+  return [...(host?.querySelectorAll('[data-testid="thread-queued-send-now-btn"]') ?? [])] as HTMLElement[];
 }
 
 describe('QueuedMessageList send now', () => {
@@ -86,7 +86,7 @@ describe('QueuedMessageList send now', () => {
     mount({ onSendNow: vi.fn(), canSendNow: false });
 
     expect(sendNowButtons()).toHaveLength(0);
-    expect(host?.querySelectorAll('[data-testid="composer-cancel-queued-btn"]')).toHaveLength(1);
+    expect(host?.querySelectorAll('[data-testid="thread-queued-cancel-btn"]')).toHaveLength(1);
   });
 
   it('never offers it on a relayed message', () => {
@@ -94,9 +94,9 @@ describe('QueuedMessageList send now', () => {
 
     // One button for two rows, and it belongs to the user's own.
     expect(sendNowButtons()).toHaveLength(1);
-    const rows = [...(host?.querySelectorAll('[data-testid="composer-queued-message"]') ?? [])];
-    expect(rows[0]?.querySelector('[data-testid="composer-send-now-queued-btn"]')).toBeNull();
-    expect(rows[1]?.querySelector('[data-testid="composer-send-now-queued-btn"]')).not.toBeNull();
+    const rows = [...(host?.querySelectorAll('[data-testid="thread-queued-message"]') ?? [])];
+    expect(rows[0]?.querySelector('[data-testid="thread-queued-send-now-btn"]')).toBeNull();
+    expect(rows[1]?.querySelector('[data-testid="thread-queued-send-now-btn"]')).not.toBeNull();
   });
 
   it('leaves it out when the host offers no handler', () => {

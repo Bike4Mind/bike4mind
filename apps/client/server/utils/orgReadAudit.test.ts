@@ -5,7 +5,9 @@ const { recordAdminActionFromRequest, findMembershipOrgIds } = vi.hoisted(() => 
   findMembershipOrgIds: vi.fn(async (): Promise<string[]> => []),
 }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest }));
-vi.mock('@bike4mind/database/infra', () => ({ organizationRepository: { findMembershipOrgIds } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds },
+}));
 
 import { recordOrganizationRead } from './orgReadAudit';
 

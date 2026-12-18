@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Model, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import type { ArenaPairSource, IMongoDocument } from '@bike4mind/common';
@@ -17,6 +18,12 @@ export interface IArenaPairDocument extends IMongoDocument {
   active: boolean;
   createdBy: string;
 }
+
+/** A row of ArenaPairRepository.listPage, which projects away answer texts and the author. */
+export type ArenaPairListRow = Pick<
+  IArenaPairDocument,
+  'id' | 'prompt' | 'taskType' | 'source' | 'goldChoice' | 'active' | 'createdAt'
+> & { answers: [Pick<IArenaAnswer, 'modelId'>, Pick<IArenaAnswer, 'modelId'>] };
 
 const AnswerSchema = new Schema<IArenaAnswer>(
   {
@@ -79,7 +86,7 @@ export class ArenaPairRepository extends BaseRepository<IArenaPairDocument> {
     return { ...picked, id: String(picked._id) };
   }
 
-  async listPage(skip: number, limit: number): Promise<{ data: IArenaPairDocument[]; total: number }> {
+  async listPage(skip: number, limit: number): Promise<{ data: ArenaPairListRow[]; total: number }> {
     const [docs, total] = await Promise.all([
       this.model
         .find({}, { prompt: 1, taskType: 1, source: 1, 'answers.modelId': 1, goldChoice: 1, active: 1, createdAt: 1 })
@@ -88,7 +95,8 @@ export class ArenaPairRepository extends BaseRepository<IArenaPairDocument> {
         .limit(limit),
       this.model.countDocuments(),
     ]);
-    return { data: docs.map(doc => doc.toObject()), total };
+    // The schema's toObject keeps virtuals, so `id` is on each row.
+    return { data: docs.map(doc => doc.toObject<ArenaPairListRow>()), total };
   }
 
   async setActive(id: string, active: boolean): Promise<boolean> {

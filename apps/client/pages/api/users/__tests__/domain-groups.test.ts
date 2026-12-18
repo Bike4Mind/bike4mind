@@ -8,8 +8,6 @@ vi.mock('@bike4mind/database', () => ({
   Project: {},
   projectRepository: {},
   mongoose: {},
-  executeFacetCompatible: vi.fn(),
-  convertPipelineForDocumentDB: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/users/signupAnomaly', () => ({ getDomainGroups: mocks.groups, SIGNUP_SCAN_LIMIT: 2 }));
 vi.mock('@casl/mongoose', () => ({ accessibleBy: () => ({ ofType: () => ({}) }) }));

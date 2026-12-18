@@ -5,21 +5,31 @@ import SwiftUI
 struct AccountAvatar: View {
   let initial: String?
   let diameter: CGFloat
+  @ScaledMetric private var scaledDiameter: CGFloat
+
+  init(initial: String?, diameter: CGFloat) {
+    self.initial = initial
+    self.diameter = diameter
+    _scaledDiameter = ScaledMetric(wrappedValue: diameter, relativeTo: .title3)
+  }
+
+  /// Capped at 2x so an accessibility text size cannot push the name and email off a phone-width row.
+  private var side: CGFloat { min(scaledDiameter, diameter * 2) }
 
   var body: some View {
     Group {
       if let initial {
         Text(initial)
-          .font(.system(size: diameter * 0.45, weight: .semibold, design: .rounded))
+          .font(.system(size: side * 0.45, weight: .semibold, design: .rounded))
           .foregroundStyle(.white)
-          .frame(width: diameter, height: diameter)
+          .frame(width: side, height: side)
           .background(Tokens.Palette.brand, in: Circle())
       } else {
         Image(systemName: "person.crop.circle")
           .resizable()
           .scaledToFit()
           .foregroundStyle(Tokens.Palette.brand)
-          .frame(width: diameter, height: diameter)
+          .frame(width: side, height: side)
       }
     }
     .accessibilityHidden(true)

@@ -447,9 +447,14 @@
     "pending": "Pendente"
   },
   "notebooks": {
-    "view_info": "Ver Informações do Caderno",
+    "view_info": "Informações",
     "clone": "Clonar Caderno",
-    "download": "Baixar Caderno",
+    "edit_name": "Editar nome",
+    "export": "Exportar",
+    "export_plain_text": "Texto simples (.txt)",
+    "clone_to": "Clonar para",
+    "move_to": "Mover para",
+    "ai_tools": "Ferramentas de IA",
     "summarize": "Resumir Caderno",
     "delete": "Excluir Caderno",
     "delete_confirm": "Você tem certeza de que deseja excluir permanentemente \"{{ name }}\"? Esta ação não pode ser desfeita.",

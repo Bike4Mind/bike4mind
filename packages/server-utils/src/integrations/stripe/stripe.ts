@@ -1,4 +1,5 @@
-import { organizationRepository, userRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { isPlaceholderValue } from '@bike4mind/common';
 import { Config } from '../../utils/config';
 import Stripe from 'stripe';
@@ -68,9 +69,16 @@ export async function createCustomer({
   return customer;
 }
 
-export async function customerExists(customerId: string) {
+// True means the expired-checkout webhook must not delete this customer.
+export async function shouldKeepCustomer(customerId: string) {
   const customer = await getStripe().customers.retrieve(customerId);
   if (customer.deleted) {
+    return true;
+  }
+
+  // One Stripe account serves many stages, so only the stage that created a customer may report it
+  // as unowned. Customers from another stage, or legacy ones with no stage, are always kept.
+  if (customer.metadata.stage !== Config.STAGE) {
     return true;
   }
 

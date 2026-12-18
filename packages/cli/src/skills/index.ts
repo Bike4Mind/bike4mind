@@ -24,6 +24,7 @@
 
 export {
   CustomCommandStore,
+  globalCommandDirectories,
   type CachedCommandFile,
   type CustomCommandStoreOptions,
 } from '../storage/CustomCommandStore.js';

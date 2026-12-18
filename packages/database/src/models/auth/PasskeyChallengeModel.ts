@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Document, Model } from 'mongoose';
 import type { IPasskeyChallengeRepository, PasskeyChallengePurpose } from '@bike4mind/common';
 

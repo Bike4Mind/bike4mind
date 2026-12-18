@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { CompletionInfo, IUsageEventRepository } from '@bike4mind/common';
 
 const perM = (usd: number) => usd / 1_000_000;
@@ -19,6 +19,10 @@ const literalModel = {
   },
 };
 const catalogModel = { ...literalModel, priceSource: 'catalog', priceRowId: 'price-row-7' };
+const scheduledModel = {
+  ...literalModel,
+  offPeak: { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] },
+};
 
 const emitted: { info: CompletionInfo; fail?: boolean; model: typeof literalModel } = {
   info: {},
@@ -101,6 +105,40 @@ describe('executeCompletion - UsageEvent price stamp', () => {
     vi.clearAllMocks();
     emitted.model = literalModel;
     emitted.fail = false;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('charges a turn at the instants the adapter stamped on it, and an untimed one at the list rate', async () => {
+    const mondayPeak = Date.parse('2026-11-30T02:00:00Z');
+    const mondayOffPeak = Date.parse('2026-11-30T12:00:00Z');
+    emitted.model = scheduledModel;
+    const turn = { inputTokens: 1000, outputTokens: 100 };
+    const peakCost = 1000 * perM(2) + 100 * perM(12);
+
+    // Settled off-peak: the peak stamp still bills peak.
+    vi.useFakeTimers({ toFake: ['Date'], now: mondayOffPeak });
+    const sentAtPeak = await runAndGetEvent({
+      ...turn,
+      turnUsage: [{ ...turn, startedAt: mondayPeak, finishedAt: mondayPeak + 5000 }],
+    });
+    expect(sentAtPeak.costUsd).toBeCloseTo(peakCost, 15);
+    expect(sentAtPeak.rates).toMatchObject({ ...LOW_TIER, offPeakMultiplier: 1 });
+
+    const unstamped = await runAndGetEvent({ ...turn, turnUsage: [turn] });
+    expect(unstamped.costUsd).toBeCloseTo(peakCost, 15);
+    expect(unstamped.rates).toMatchObject({ offPeakMultiplier: 1 });
+
+    // Settled at peak: the off-peak stamp still bills the discount.
+    vi.setSystemTime(mondayPeak);
+    const sentOffPeak = await runAndGetEvent({
+      ...turn,
+      turnUsage: [{ ...turn, startedAt: mondayOffPeak, finishedAt: mondayOffPeak + 5000 }],
+    });
+    expect(sentOffPeak.costUsd).toBeCloseTo(peakCost / 2, 15);
+    expect(sentOffPeak.rates).toMatchObject({ offPeakMultiplier: 0.5 });
   });
 
   it('stamps the literal source and no row id for an adapter-priced model', async () => {

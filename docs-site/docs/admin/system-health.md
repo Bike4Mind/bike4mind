@@ -1,157 +1,137 @@
 ---
 title: System Health
-description: Monitor and diagnose critical service configurations with real-time health checks
+description: Check the email, database, OAuth and integration configuration of your deployment and run connection tests.
 sidebar_position: 15
+last_reviewed: 2026-12-16
 tags: [admin, health, monitoring, diagnostics]
 ---
 
 # System Health
 
-The System Health tab provides a diagnostic dashboard for monitoring the configuration status of critical platform services. It is especially useful for fork deployments where administrators may not have direct access to CloudWatch logs. The dashboard auto-refreshes every 30 seconds.
+The **System health** tab shows the configuration and connection status for email, the database, sign-in providers and integrations, and lets you test each one.
 
-## Dashboard Overview
+## Who can open it
 
-The System Health page displays cards for each major service category:
+Admins can open the tab. A delegated admin needs the `settings:manage` permission, which also covers every test and circuit breaker action on the page. Each test, probe and circuit breaker change is limited to 5 requests a minute.
 
-- **Email Configuration** -- SMTP/SES email delivery status
-- **Database Configuration** -- MongoDB/DocumentDB connection health
-- **OAuth Providers** -- Authentication provider connectivity (Google, GitHub, Okta)
+## Refreshing
 
-A manual **Refresh** button is available in the header to force an immediate status check.
+The status and the integration health reload every 30 seconds. Select **Refresh** in the header to reload both at once. The status shows setting names and whether each is set, never their values.
 
-## Email Configuration
+On a self-hosted install that stores secrets unencrypted, a "Secrets are stored unencrypted" warning appears at the top.
 
-### Status Display
+## Email
 
-The email configuration card shows:
+The **Email** card shows **Configured** or **Missing**. When email is not configured, a warning says users will not receive verification emails, password resets or other system emails.
 
-- **Overall Status** -- A chip indicating whether email is configured or missing
-- **Delivery** -- Whether mail is sent through Amazon SES or an SMTP server
-- **Required Secrets Status** -- A grid showing each email setting the delivery method needs, in plain words with its setting name, and whether it is present
-- **Sender** -- The Sender address entry says whether system emails are sent from the System Email Sender (`mailFrom`) admin setting or from the `MAIL_FROM` secret, without showing the address. Email counts as configured when either one holds a sender.
+Under **Mail settings** the card shows whether mail is sent through **Amazon SES** or an **SMTP server**, then each setting that delivery method needs, with its setting name and a **Missing** chip when it is not set:
 
-When email is not configured, a warning alert explains the impact: users will not receive one-time login codes, invitation emails, or other system notifications.
+| Delivery | Settings checked |
+|----------|------------------|
+| Amazon SES | `MAIL_FROM` |
+| SMTP server | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM` |
 
-### Missing Secrets
+On a self-hosted install that uses an SMTP relay with both `MAIL_USERNAME` and `MAIL_PASSWORD` unset, those two show **Optional** instead of **Missing**.
 
-If any secrets are missing, an alert lists them with instructions for setting them:
+The sender counts as set when either the `mailFrom` admin setting or the `MAIL_FROM` secret holds an address. The card says which one is used: "Set in admin settings (mailFrom)" or "From the MAIL_FROM secret".
+
+When settings are missing, a **Missing settings** alert lists them. On a hosted deployment it shows the command to set each one:
 
 ```bash
-./for-env <stage> npx sst secret set MAIL_HOST smtp.example.com
+./for-env <stage> npx sst secret set MAIL_HOST <value>
 ```
 
-### Send Test Email
+On a self-hosted install it says to set each one in `.env.selfhost` (Docker Compose) or the chart config values or runtime Secret (Kubernetes), then restart the app.
 
-When email is configured, the **Send Test Email** button sends a test message to the admin email address. Results display:
+### Send test email
 
-| Outcome | Information Shown |
-|---------|------------------|
-| Success | Recipient address, message ID, timestamp |
-| Failure | Error message, actionable guidance, timestamp |
+When email is configured, **Send test email** sends a test message to your own admin email address. A success shows the recipient and the message ID; a failure shows the error. Both show the time. If the request itself fails on the server, the page shows a generic failure message rather than the mail error. For some errors a "How to fix" line follows:
 
-### Email Error Guidance
+| Error | Guidance |
+|-------|----------|
+| Sender not verified in SES | Verify the sender address or domain under SES Verified Identities, in the region named in the error. |
+| Address or recipient rejected | The SES account may be in sandbox mode: request production access, or verify recipient addresses for testing. |
+| Connection refused | Check `MAIL_HOST` and `MAIL_PORT`. |
+| Authentication failed | Check `MAIL_USERNAME` and `MAIL_PASSWORD`. |
+| Timeout | Check `MAIL_HOST` and that the SMTP port is open. |
 
-The system provides specific troubleshooting guidance for common email errors:
+## Database
 
-| Error Type | Guidance |
-|-----------|----------|
-| Identity not verified | Directs to AWS SES Verified Identities console for the detected region |
-| Recipient rejected | Indicates possible SES sandbox mode; suggests requesting production access |
-| Connection refused | Check MAIL_HOST and MAIL_PORT configuration |
-| Authentication failed | Verify MAIL_USERNAME and MAIL_PASSWORD |
-| Timeout | Check MAIL_HOST and SMTP port accessibility |
+The **Database** card shows **Connected** or **Disconnected**, the **Database type** (`MongoAtlas`, or `MongoDB` on a self-hosted install) and the **Ready state** (Disconnected, Connected, Connecting or Disconnecting).
 
-## Database Configuration
+While the database is connected, **Test connection** runs a ping. A success shows the latency in milliseconds; a failure shows the error. Both show the time.
 
-### Status Display
+## OAuth providers
 
-The database card shows:
+The **OAuth providers** card has a row for Google, GitHub and Okta. Each shows **Configured** or **Missing** and, when something is missing, a **Missing configuration** alert that lists it:
 
-- **Database Type** -- MongoDB or DocumentDB
-- **Connection Status** -- Connected or Disconnected
-- **Ready State** -- Disconnected (0), Connected (1), Connecting (2), or Disconnecting (3)
-
-When DocumentDB is detected, an informational alert reminds administrators to set `MAIN_DB_TYPE=DocumentDB` to disable retryable writes.
-
-### Test Connection
-
-The **Test Connection** button executes a ping command against the database. Results include:
-
-| Outcome | Information Shown |
-|---------|------------------|
-| Success | Latency in milliseconds, timestamp |
-| Failure | Error message, timestamp |
-
-## OAuth Providers
-
-### Supported Providers
-
-The OAuth section tests connectivity for three providers:
-
-| Provider | Required Secrets |
-|----------|-----------------|
+| Provider | Checked |
+|----------|---------|
 | Google | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | GitHub | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` |
-| Okta | `OKTA_AUDIENCE`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` |
+| Okta | `OKTA_AUDIENCE`, `OKTA_CLIENT_ID`, `OKTA_CLIENT_SECRET` (unless an identity provider is configured in the database), plus `JWT_SECRET` and `SECRET_ENCRYPTION_KEY` |
 
-Each provider card shows its configuration status and lists any missing secrets.
+### Okta details
 
-### Okta-Specific Features
+The Okta row also shows:
 
-The Okta card provides additional diagnostic information:
+- **Config source**: **Database IDP**, **SST secrets** or **Not configured**. When both exist, a note says the database configuration is active and overrides the SST secrets.
+- A **JWT_SECRET missing** alert when that secret is missing, saying Okta login fails with `error=okta_setup_failed`, with the command to generate and set it.
+- A **Configuration warning** alert, for example when the Okta audience is not an HTTPS URL or includes an `/oauth2/` path instead of the base Okta domain.
 
-- **Config Source** -- Indicates whether the active configuration comes from the database (IDP) or SST secrets
-- **Override Notice** -- When both database and SST configurations exist, an alert notes that the database config takes precedence
-- **JWT_SECRET Warning** -- If JWT_SECRET is missing, a warning explains that Okta login will fail with `error=okta_setup_failed` and provides the command to generate and set it
+### Test a provider
 
-### Testing OAuth Providers
+When a provider is configured, its **Test** button (**Test Google**, **Test GitHub** or **Test Okta**) checks that the provider's endpoints respond. A passed test shows the latency and the endpoint, and for Okta the config source. A failed test shows the error and, where it recognizes it, a "How to fix" line:
 
-Each provider has a **Test** button that verifies connectivity to the provider's endpoints. Test results display:
+| Error | Guidance |
+|-------|----------|
+| Missing configuration | The command to set each required secret. |
+| Network error | Check network connectivity and the provider URL. |
+| Timeout | The provider may be unavailable or blocked by a firewall. |
+| Okta 404 | Set `OKTA_AUDIENCE` to your Okta domain without a trailing slash. |
+| Certificate error | The provider may have an invalid or expired certificate. |
+| HTTP 401 or 403 | Check the client ID and secret. |
+| HTTP 500, 502 or 503 | A temporary error on the provider's side. |
 
-| Outcome | Information Shown |
-|---------|------------------|
-| Success | Latency, endpoint URL, config source (for Okta), timestamp |
-| Failure | Error message, actionable guidance, timestamp |
+A passed Okta test can still show a **Warning** chip with a message. A passed Okta test also shows **Detailed diagnostics**:
 
-### Okta Detailed Diagnostics
+- **JWKS**: how many signing keys were found.
+- **Token Endpoint**: whether it responds, or that it may reject client credentials.
+- **Userinfo Endpoint**: whether it responds.
+- **Issuer**: whether the discovered issuer matches the expected URL.
+- **Signing**: whether RS256 is supported.
 
-For Okta, successful tests display a detailed diagnostics panel with status for:
+## Integration health
 
-- **JWKS** -- Signing key availability and count
-- **Token Endpoint** -- Reachability and client authentication acceptance
-- **Userinfo Endpoint** -- Reachability and response status
-- **Issuer** -- Whether the discovered issuer matches the expected URL
-- **Signing** -- RS256 algorithm support
+The **Integration health** card has a row each for Slack, GitHub, Jira and Confluence (the card's text calls them Slack, GitHub and Atlassian) and says probes run automatically every 5 minutes. Select **Probe all**, or **Probe** on one integration, to run a probe now. Until an integration has been probed, its row shows **Not checked** and "No data yet".
 
-### OAuth Error Guidance
+Each integration shows:
 
-The system provides specific guidance for common OAuth errors:
+- A status: **Healthy**, **Degraded**, **Unhealthy** or **Not checked**.
+- **Latency** and **Success rate (24h)**, or `--` when there is no value.
+- An alert after 3 or more consecutive failures, and the last error.
+- When it was last checked.
 
-| Error Type | Guidance |
-|-----------|----------|
-| Missing configuration | Lists the required secrets with set commands |
-| Network errors | Check network connectivity and provider URL |
-| Timeout | Provider may be unavailable or blocked by firewall |
-| Okta 404 | Verify OKTA_AUDIENCE format (no trailing slash) |
-| SSL/TLS errors | Invalid or expired certificate on provider |
-| HTTP 401/403 | Verify client ID and secret |
-| HTTP 5xx | Temporary issue on provider side |
+### Circuit breaker
 
-## Help Section
+Each integration also shows its circuit breaker: **OK (auto)**, **OK (no data)**, **Tripped (auto)**, **Blocked (manual)** or **Forced open (manual)**. You can override it:
 
-The bottom of the page includes a help card with general troubleshooting tips:
+- **Block** blocks the integration. It appears unless the integration is already blocked.
+- **Force open** appears when the breaker tripped or is blocked.
+- **Reset to auto (all users)** appears while a manual override is set, and returns the integration to automatic mode.
 
-- Check the fork setup documentation for required environment variables
-- Use `./for-env <stage> npx sst secret list` to see configured secrets
-- For email issues, verify SMTP credentials and DNS records (SPF, DKIM, DMARC)
-- For database issues, ensure MongoDB/DocumentDB connection strings are correct
+Every override is written to the admin log.
 
-## Best Practices
+The **Real-time (worst across users)** chips show the read and write breaker states (**CLOSED**, **HALF_OPEN** or **OPEN**). OPEN means the breaker is open for at least one user.
 
-- **Regular Monitoring** -- The 30-second auto-refresh keeps the dashboard current; use the manual refresh after making configuration changes
-- **Test After Changes** -- Always run the test buttons after updating secrets or configuration to verify connectivity
-- **Fork Deployments** -- Use this dashboard as a first-line diagnostic tool before diving into CloudWatch logs
-- **SES Setup** -- Verify both sender and recipient email addresses in SES before testing email delivery
+## Troubleshooting
+
+The **Troubleshooting** card at the bottom suggests:
+
+- Checking the setup documentation for the environment variables a fork needs.
+- Running `./for-env <stage> npx sst secret list` to see the configured secrets.
+- For email, checking the SMTP provider credentials and the SPF, DKIM and DMARC DNS records.
+- For the database, checking the MongoDB connection string.
 
 ## Related Articles
 

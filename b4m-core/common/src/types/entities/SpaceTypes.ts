@@ -37,6 +37,17 @@ export interface AddSpaceMemberOptions {
   clearRemoved: boolean;
 }
 
+export type SpaceSearchSort = 'createdAt' | 'name';
+
+export interface SearchAllSpacesOptions {
+  /** Matches the Space name, or any owner in `ownerUserIds` (resolved by the caller). */
+  search?: string;
+  ownerUserIds?: string[];
+  page: number;
+  limit: number;
+  sort: SpaceSearchSort;
+}
+
 export interface ISpaceRepository extends IBaseRepository<ISpaceDocument> {
   findLiveById: (id: string) => Promise<ISpaceDocument | null>;
   listForUser: (userId: string) => Promise<ISpaceDocument[]>;
@@ -46,7 +57,10 @@ export interface ISpaceRepository extends IBaseRepository<ISpaceDocument> {
   findIdsAdministeredBy: (userId: string) => Promise<string[]>;
   countOwned: (userId: string) => Promise<number>;
   /** Live Spaces whose parent organization is `organizationId`. */
-  listLiveByParentOrganization: (organizationId: string) => Promise<ISpaceDocument[]>;
+  listLiveByParentOrganization: (
+    organizationId: string,
+    options?: { sortByName?: boolean; limit?: number }
+  ) => Promise<ISpaceDocument[]>;
   /** Live Spaces where `userId` holds a member row that joined by domain. */
   listDomainJoinedForUser: (userId: string) => Promise<ISpaceDocument[]>;
   /** `null` when the Space is gone or full, or the user is the owner, a member, or blocked. */
@@ -73,6 +87,8 @@ export interface ISpaceRepository extends IBaseRepository<ISpaceDocument> {
     details: { name?: string; description?: string | null; parentOrganizationId?: string | null }
   ) => Promise<ISpaceDocument | null>;
   softDelete: (spaceId: string, ownerUserId: string) => Promise<boolean>;
+  /** Live Spaces across every owner, for the platform admin list. `createdAt` sorts newest first, `name` A to Z. */
+  searchAll: (options: SearchAllSpacesOptions) => Promise<{ data: ISpaceDocument[]; total: number }>;
 }
 
 type SpaceAccessShape = Pick<ISpace, 'ownerUserId' | 'members'>;
@@ -84,3 +100,42 @@ export const isSpaceMember = (userId: string, space: SpaceAccessShape): boolean 
 
 export const isSpaceManager = (userId: string, space: SpaceAccessShape): boolean =>
   isSpaceOwner(userId, space) || space.members.some(m => m.userId === userId && m.role === 'admin');
+
+export const SPACE_AUDIT_ACTIONS = [
+  'member.role_changed',
+  'ownership.transferred',
+  'member.invited',
+  'member.invite_cancelled',
+  'invite_link.created',
+  'invite_link.revoked',
+  'member.joined',
+  'member.removed',
+] as const;
+
+export type SpaceAuditAction = (typeof SPACE_AUDIT_ACTIONS)[number];
+
+export interface SpaceAuditEventInput {
+  spaceId: string;
+  actorUserId: string;
+  action: SpaceAuditAction;
+  targetUserId?: string;
+  targetLinkId?: string;
+  oldRole?: SpaceMemberRole;
+  newRole?: SpaceMemberRole;
+  metadata?: Record<string, string | number | boolean>;
+}
+
+export interface ISpaceAuditEvent extends SpaceAuditEventInput {
+  id: string;
+  createdAt: Date;
+}
+
+/** Append-only: there is deliberately no update or delete. */
+export interface ISpaceAuditRepository {
+  record: (event: SpaceAuditEventInput) => Promise<void>;
+  /** Newest first. `limit` is capped at 200; `before` returns only events strictly after it in that order. */
+  listBySpace: (
+    spaceId: string,
+    options: { limit: number; before?: { createdAt: Date; id: string } }
+  ) => Promise<ISpaceAuditEvent[]>;
+}

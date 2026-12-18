@@ -1,11 +1,15 @@
 """Run install.sh against a fake release, with network and platform tools stubbed on PATH."""
 
+import base64
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
+
+from distribution import bake_install, mac_requirement
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'install.sh'
@@ -44,7 +48,7 @@ mkdir -p "$mount/Bike4Mind.app/Contents/MacOS"
 cp "$dmg" "$mount/Bike4Mind.app/Contents/MacOS/Bike4Mind"
 ''',
     'ditto': '#!/bin/sh\ncp -R "$1" "$2"\n',
-    'codesign': '#!/bin/sh\nexit "${FAKE_CODESIGN_EXIT:-0}"\n',
+    'codesign': '#!/bin/sh\nprintf "%s\\n" "$@" >> "$FAKE_ROOT/codesign.log"\nexit "${FAKE_CODESIGN_EXIT:-0}"\n',
     'xattr': '#!/bin/sh\nexit 0\n',
     'open': '#!/bin/sh\necho "$@" >> "$FAKE_ROOT/open.log"\n',
     'pgrep': '#!/bin/sh\nexit "${FAKE_PGREP_EXIT:-1}"\n',
@@ -83,9 +87,28 @@ class InstallScriptTest(unittest.TestCase):
         (folder / 'SHA256SUMS.txt').write_text(''.join(sums))
         return folder
 
-    def install(self, **env):
-        return subprocess.run(['sh', str(SCRIPT)], env={**self.env, **env},
+    def install(self, script=SCRIPT, **env):
+        return subprocess.run(['sh', str(script)], env={**self.env, **env},
                               capture_output=True, text=True, timeout=60)
+
+    def key_pair(self, name):
+        private = self.root / f'{name}.pem'
+        subprocess.run(['openssl', 'ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', str(private)],
+                       check=True, capture_output=True)
+        der = subprocess.run(['openssl', 'ec', '-in', str(private), '-pubout', '-outform', 'DER'],
+                             check=True, capture_output=True).stdout
+        return private, base64.b64encode(der).decode()
+
+    def sign(self, folder, private):
+        subprocess.run(['openssl', 'dgst', '-sha256', '-sign', str(private), '-out',
+                        str(folder / 'SHA256SUMS.txt.sig'), str(folder / 'SHA256SUMS.txt')],
+                       check=True, capture_output=True)
+
+    def baked(self, release_key='', requirement=''):
+        script = self.root / 'baked-install.sh'
+        shutil.copyfile(SCRIPT, script)
+        bake_install(script, release_key, requirement)
+        return script
 
     def log(self, name):
         path = self.root / name
@@ -173,6 +196,60 @@ class InstallScriptTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(message, result.stderr)
         self.assertEqual(self.log('curl.log'), [])
+
+    def test_signed_checksum_list_installs(self):
+        private, public = self.key_pair('release')
+        self.sign(self.root / 'releases/desktop-v0.7.0', private)
+        result = self.install(self.baked(public))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Installed Bike4Mind 0.7.0', result.stdout)
+        self.assertIn(f'https://github.com/{REPO}/releases/download/desktop-v0.7.0/SHA256SUMS.txt.sig',
+                      self.log('curl.log'))
+        self.assertNoTempLeft()
+
+    def test_checksum_list_without_a_valid_release_signature_installs_nothing(self):
+        private, public = self.key_pair('release')
+        other, _ = self.key_pair('other')
+        folder = self.root / 'releases/desktop-v0.7.0'
+        script = self.baked(public)
+        payload = folder / 'Bike4Mind-0.7.0-x64.AppImage'
+        swapped = f'{hashlib.sha256(b"swapped").hexdigest()}  {payload.name}\n'
+
+        def unsigned():
+            (folder / 'SHA256SUMS.txt.sig').unlink(missing_ok=True)
+
+        def other_key():
+            self.sign(folder, other)
+
+        def swapped_after_signing():
+            self.sign(folder, private)
+            (folder / 'SHA256SUMS.txt').write_text(swapped)
+            payload.write_bytes(b'swapped')
+
+        for case, message in ((unsigned, 'has no SHA256SUMS.txt signature'),
+                              (other_key, 'not signed by the Bike4Mind release key'),
+                              (swapped_after_signing, 'not signed by the Bike4Mind release key')):
+            with self.subTest(case=case.__name__):
+                case()
+                result = self.install(script)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+                self.assertFalse((self.home / '.local/share/bike4mind').exists())
+                self.assertFalse(any(url.endswith('.AppImage') for url in self.log('curl.log')))
+                self.assertNoTempLeft()
+
+    def test_mac_signature_is_checked_against_the_baked_requirement(self):
+        requirement = mac_requirement('signed', team_id='ABCDE12345')
+        apps = self.root / 'Applications'
+        result = self.install(self.baked(requirement=requirement), FAKE_OS='Darwin', FAKE_ARCH='arm64',
+                              B4M_INSTALL_DIR=str(apps))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'={requirement}', self.log('codesign.log'))
+
+        result = self.install(self.baked(requirement=requirement), FAKE_OS='Darwin', FAKE_ARCH='arm64',
+                              FAKE_CODESIGN_EXIT='3', B4M_INSTALL_DIR=str(apps))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('failed signature verification', result.stderr)
 
     def test_script_is_executable_posix_sh(self):
         self.assertTrue(os.access(SCRIPT, os.X_OK))

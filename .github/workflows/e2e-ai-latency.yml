@@ -71,6 +71,8 @@ jobs:
   discover-models:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_full_matrix)
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
+    environment: e2e-dev
     timeout-minutes: 30
     permissions:
       contents: read
@@ -293,6 +295,8 @@ jobs:
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
     name: '${{ matrix.spec_file }} — ${{ matrix.ai_model }}'
     timeout-minutes: 90
+    # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
+    environment: e2e-dev
     permissions:
       contents: read
       id-token: write

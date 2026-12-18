@@ -8,6 +8,11 @@ export interface ActiveTutorial {
   /** As start or resume returned them, so a position report names the module the walk runs. */
   version?: number;
   revision?: number;
+  /**
+   * Copies of the tour's own prompts that missed their recorded reply before a resume, as the server named
+   * them. The runner passes over them: they are neither the user's own messages nor a send still due.
+   */
+  settledQuestIds?: readonly string[];
 }
 
 /** A module whose opening message waits in the host's own start box for the user to send it. */

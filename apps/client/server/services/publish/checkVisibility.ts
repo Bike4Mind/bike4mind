@@ -1,6 +1,7 @@
-import type { PublishVisibility } from '@bike4mind/common';
+import type { PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import type { PublishUser } from './checkScopePermission';
+import { ownerHoldsPublication } from './publicationControl';
 
 /**
  * Publish - shared visibility gate for a PublishedArtifact. One code path for
@@ -24,6 +25,8 @@ import type { PublishUser } from './checkScopePermission';
 export interface VisibilityCheckArtifact {
   visibility: PublishVisibility;
   ownerId: string;
+  /** Required for the same reason as `accessGate`: the owner arm depends on it for org-tier pages. */
+  tier: PublishScopeTier;
   scopeId: string;
   /**
    * Gate on top of `public` - passphrase or verified-email-domain.
@@ -67,11 +70,13 @@ export async function checkVisibility(
   ctx: VisibilityContext = {}
 ): Promise<VisibilityResult> {
   if (artifact.visibility === 'public') {
-    return checkAccessGate(artifact.accessGate, artifact.ownerId, user, ctx);
+    // An owner who no longer holds the page (left its org) does not get the owner's gate bypass.
+    const holdsIt = !!user?.id && (await ownerHoldsPublication(artifact, String(user.id)));
+    return checkAccessGate(artifact.accessGate, holdsIt ? artifact.ownerId : '', user, ctx);
   }
   if (!user?.id) return { ok: false, status: 401, error: 'Authentication required' };
   if (user.isAdmin) return { ok: true };
-  if (artifact.ownerId === String(user.id)) return { ok: true };
+  if (await ownerHoldsPublication(artifact, String(user.id))) return { ok: true };
 
   if (artifact.visibility === 'organization') {
     // org-tier artifacts store the org _id as scopeId.

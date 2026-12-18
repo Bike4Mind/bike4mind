@@ -22,12 +22,14 @@ vi.mock('@bike4mind/database', () => ({
     find: vi.fn(),
     populate: vi.fn().mockResolvedValue(undefined),
     hydrate: (u: Record<string, unknown>) => ({ toJSON: () => ({ ...u }) }),
-    aggregate: vi.fn(() => Promise.resolve(h.rows)),
+    aggregate: vi.fn((pipeline: Record<string, unknown>[]) =>
+      Promise.resolve(
+        pipeline.at(-1)?.$facet ? [{ totalCount: [{ count: h.rows.length }], paginatedResults: h.rows }] : h.rows
+      )
+    ),
   },
   Project: { findById: vi.fn() },
   projectRepository: { shareable: { findAccessibleById: vi.fn() } },
-  executeFacetCompatible: () => Promise.resolve([{ totalCount: [{ count: h.rows.length }], paginatedResults: h.rows }]),
-  convertPipelineForDocumentDB: (p: unknown) => p,
   mongoose: { Types: { ObjectId: class {} } },
 }));
 vi.mock('@server/users/sharedWorkspaceUserIds', () => ({ findSharedWorkspaceUserIds: vi.fn() }));

@@ -1,7 +1,7 @@
 import type { MetadataRoute } from 'next';
 import { CANONICAL_ORIGIN } from '@client/config/general';
 import { premiumRouteIndexing } from './premium-generated/premiumRouteIndexing.generated';
-import { buildDisallowList, buildSitemapPaths, buildSitemapUrl, isCrawlableStage } from './seo/crawlPolicy';
+import { buildDisallowList, buildSitemapPaths, buildSitemapUrls, isCrawlableStage } from './seo/crawlPolicy';
 
 // Built once at build time rather than served from a Lambda per request: the policy is
 // pure data, so a static file is both cheaper and CDN-cacheable. Matches layout.tsx.
@@ -16,10 +16,10 @@ export default function robots(): MetadataRoute.Robots {
     return { rules: [{ userAgent: '*', disallow: '/' }] };
   }
 
-  const sitemapUrl = buildSitemapUrl(CANONICAL_ORIGIN, buildSitemapPaths(premiumRouteIndexing));
+  const sitemapUrls = buildSitemapUrls(CANONICAL_ORIGIN, buildSitemapPaths(premiumRouteIndexing));
 
   return {
     rules: [{ userAgent: '*', allow: '/', disallow: buildDisallowList(premiumRouteIndexing) }],
-    ...(sitemapUrl ? { sitemap: sitemapUrl } : {}),
+    ...(sitemapUrls.length > 0 ? { sitemap: sitemapUrls } : {}),
   };
 }

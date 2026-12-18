@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import type { CommentPolicy, PublishResult, PublishVisibility } from '@bike4mind/common';
 import type { ArtifactPublishOpts } from '@client/app/utils/publishApi';
 import { PublishShareModal } from '@client/app/components/common/PublishShareModal';
@@ -72,6 +72,11 @@ interface PublishAndShareOpts {
    */
   incompleteWarning?: string;
   policySource?: { artifactId?: string; sessionId?: string };
+  /**
+   * Runs when the dialog closes. The dialog can still change the page after `publish` resolves
+   * (access gate, visibility), so a caller showing live state refreshes here too.
+   */
+  onClose?: () => void;
 }
 
 /**
@@ -88,7 +93,10 @@ export function usePublishShare() {
     defaultVisibility: 'public',
   });
 
+  const onCloseRef = useRef<(() => void) | undefined>(undefined);
+
   const publishAndShare = useCallback((opts: PublishAndShareOpts) => {
+    onCloseRef.current = opts.onClose;
     setState({
       open: true,
       publish: opts.publish,
@@ -103,7 +111,12 @@ export function usePublishShare() {
     });
   }, []);
 
-  const close = useCallback(() => setState(s => ({ ...s, open: false })), []);
+  const close = useCallback(() => {
+    setState(s => ({ ...s, open: false }));
+    const onClose = onCloseRef.current;
+    onCloseRef.current = undefined;
+    onClose?.();
+  }, []);
 
   const modal = (
     <PublishShareModal

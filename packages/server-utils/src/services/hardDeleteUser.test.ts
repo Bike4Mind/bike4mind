@@ -29,6 +29,11 @@ vi.mock('./purgeDeletedUserData', () => ({
   readUserIntegrationGrants: h.readGrants,
   purgeDeletedUserData: h.purge,
 }));
+vi.mock('../dataSubject/subjectErasureExecutor', () => ({
+  SubjectErasureExecutor: class {
+    async run() {}
+  },
+}));
 vi.mock('../analytics/signupEvents', () => ({ emitBillingEvent: vi.fn() }));
 vi.mock('../analytics/billingEventDetails', () => ({ wholeDaysBetween: vi.fn() }));
 vi.mock('../analytics/resolveUserType', () => ({ resolveUserType: vi.fn() }));
@@ -39,6 +44,7 @@ vi.mock('../privacy/erasureHash', () => ({
 }));
 vi.mock('../analytics/pseudonymize', () => ({ pseudonymizeUserId: vi.fn() }));
 
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import { hardDeleteUser, type HardDeleteContext } from './hardDeleteUser';
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -160,5 +166,14 @@ describe('hardDeleteUser guarded self-serve purge', () => {
       { userId: 'user-1', reason: 'account_deleted', deadline: expect.any(Number) },
       logger
     );
+  });
+});
+
+describe('hardDeleteUser platform principal guard', () => {
+  it('refuses to delete the platform lakes system user', async () => {
+    const commit = vi.fn();
+    await expect(hardDeleteUser(PLATFORM_LAKES_SYSTEM_USER_ID, context, commit)).rejects.toThrow('cannot be deleted');
+    expect(commit).not.toHaveBeenCalled();
+    expect(h.cancelSubscriptions).not.toHaveBeenCalled();
   });
 });

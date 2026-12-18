@@ -64,12 +64,14 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
 
     // Before the session is minted, so a role lookup failure leaves nothing to undo.
     await resolveRoleAdminPermissions(result.user);
-    const { accessToken, deviceRemembered } = await completeMfaLogin(req, res, result.user, { rememberDevice });
+    const { accessToken, deviceRemembered, firstLandingPath } = await completeMfaLogin(req, res, result.user, {
+      rememberDevice,
+    });
     return respond(res, passkeyAuthenticateResponseSchema, {
       verified: true,
       deviceRemembered,
       accessToken,
-      user: redactUserSecretsForSelf(result.user),
+      user: { ...redactUserSecretsForSelf(result.user), firstLandingPath },
     });
   })
 );

@@ -1,6 +1,14 @@
 // Tab identity and visibility rules for the organization detail route.
 
-import { canReadOrganizationAudit, hasOrgPermission, type OrgPermission, type OrgRoleSubject } from '@bike4mind/common';
+import {
+  canReadOrganizationAudit,
+  hasOrgPermission,
+  hasTeamOrgPermission,
+  isOrgMember,
+  type OrgPermission,
+  type OrgPermissionActor,
+  type OrgRoleSubject,
+} from '@bike4mind/common';
 
 export enum OrganizationTabs {
   Overview = 'overview',
@@ -12,12 +20,13 @@ export enum OrganizationTabs {
   Integrations = 'integrations',
   Billing = 'billing',
   Domains = 'domains',
+  Spaces = 'spaces',
   ApiKeys = 'api-keys',
   Settings = 'settings',
   Audit = 'audit',
 }
 
-type TabViewer = { id: string; isAdmin?: boolean | null } | null | undefined;
+type TabViewer = OrgPermissionActor | null | undefined;
 type TabOrg = OrgRoleSubject | null | undefined;
 
 /**
@@ -106,13 +115,39 @@ export const canManageOrgApiKeys = permissionGate('manageKeys');
 export const canViewOrgBilling = permissionGate('manageBilling');
 
 /**
- * Who may see the Domains tab: the same `manageMembers` check `loadOrgForDomainAdmin` runs for the
- * `organizations/[id]/domains/*` routes; never a personal org.
+ * Who may see the Domains tab: the same team-only `manageMembers` check (hasTeamOrgPermission, no
+ * `orgs:manage` arm) `loadOrgForDomainAdmin` runs for the `organizations/[id]/domains/*` routes;
+ * never a personal org.
  */
 export const canManageOrgDomains = (
   currentUser: TabViewer,
   organization: (OrgRoleSubject & { personal?: boolean }) | null | undefined
+): boolean =>
+  !!currentUser &&
+  !!organization &&
+  !organization.personal &&
+  hasTeamOrgPermission(currentUser, organization, 'manageMembers');
+
+/**
+ * Spaces: `organizations/[id]/spaces/*` (`loadOrgForSpacesAdmin`) check `manageMembers` through
+ * verifyOrgPermission, so unlike Domains an `orgs:manage` delegate is admitted. Never a personal org.
+ * The page also requires EnableSpaces.
+ */
+export const canViewOrgSpaces = (
+  currentUser: TabViewer,
+  organization: (OrgRoleSubject & { personal?: boolean }) | null | undefined
 ): boolean => !!organization && !organization.personal && permissionGate('manageMembers')(currentUser, organization);
+
+/**
+ * Who may read the Team's plan (`subscriptions/organization/<id>`, gated by verifyOrgMemberOrManager in
+ * packages/server-utils/src/utils/orgAccess.ts): a member (isOrgMember) or a team manager
+ * (hasTeamOrgPermission). An `orgs:manage` delegate who is not on the roster
+ * opens the page but not the plan, so the page skips the request and the plan chip and card.
+ */
+export const canReadOrgPlan = (currentUser: TabViewer, organization: TabOrg): boolean =>
+  !!currentUser &&
+  !!organization &&
+  (isOrgMember(currentUser, organization) || hasTeamOrgPermission(currentUser, organization, 'manageMembers'));
 
 export interface OrgTabAccess {
   canManageOrg: boolean;
@@ -124,6 +159,8 @@ export interface OrgTabAccess {
   canManageConnectors: boolean;
   canManageApiKeys: boolean;
   canManageDomains: boolean;
+  /** `canViewOrgSpaces` with the EnableSpaces flag folded in by the page. */
+  canViewSpaces?: boolean;
   canViewAudit?: boolean;
   /**
    * Owner, current manager or platform admin. Such a caller gets an owner-only tab they cannot open
@@ -144,6 +181,7 @@ export const ORG_TAB_AUDIENCE: Readonly<Partial<Record<OrganizationTabs, 'owner'
   [OrganizationTabs.Integrations]: 'managers',
   [OrganizationTabs.Billing]: 'owner',
   [OrganizationTabs.Domains]: 'managers',
+  [OrganizationTabs.Spaces]: 'managers',
   [OrganizationTabs.ApiKeys]: 'managers',
   [OrganizationTabs.Audit]: 'managers',
   [OrganizationTabs.Settings]: 'managers',
@@ -178,6 +216,7 @@ export const resolveAccessibleTab = (selected: OrganizationTabs, access: OrgTabA
   if (!access.canManageGroups && selected === OrganizationTabs.Groups) return OrganizationTabs.Overview;
   if (!access.canManageApiKeys && selected === OrganizationTabs.ApiKeys) return OrganizationTabs.Overview;
   if (!access.canManageDomains && selected === OrganizationTabs.Domains) return OrganizationTabs.Overview;
+  if (!access.canViewSpaces && selected === OrganizationTabs.Spaces) return OrganizationTabs.Overview;
   // Billing has its own gate rather than riding canManageOrg; see canViewOrgBilling.
   if (!access.canViewBilling && selected === OrganizationTabs.Billing) return OrganizationTabs.Overview;
   return selected;

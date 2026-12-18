@@ -1,11 +1,18 @@
 import {
   ABSTENTION_PROMPT,
   ARTIFACT_EMISSION_PROMPT,
+  AUTO_ADDED_TOOL_SCHEMA_CHARS,
   CONTEXT_WINDOW_SAFETY_BUFFER_TOKENS,
+  DATE_CONTEXT_PREFIX,
   getTextModelCost,
   getTextModelCreditsPer1M,
+  getViewSummaryForLLM,
   HELP_CENTER_PROMPT,
   isModelDeprecated,
+  MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH,
+  MAX_CONTRIBUTED_VIEW_ID_LENGTH,
+  MAX_CONTRIBUTED_VIEW_LABEL_LENGTH,
+  MAX_CONTRIBUTED_WORKSPACE_VIEWS,
   REPLY_CHOICES_GUIDANCE,
   reservationOutputTokens,
   tokenEstimateMultiplier,
@@ -19,14 +26,55 @@ import { thinkingForSend } from './thinkingPayload';
 // ~4.3 chars per cl100k token measured on the blocks below; 4 rounds the overhead up, never down.
 const CHARS_PER_TOKEN = 4;
 
+// Longest en-US date ChatCompletionProcess's dateTimeContext line can carry.
+const DATE_CONTEXT_PROMPT = `${DATE_CONTEXT_PREFIX}Wednesday, September 30, 2026`;
+
+// The "[Current View Context]" line pushChatMessage (sessionsAPICalls.ts) sends each turn, plus the server's short
+// on-an-/admin-page navigate_view nudge. Not covered: the admin-only view list (~3,600 tokens,
+// admins only) and admin-overridden prompt settings, which the client cannot see.
+const VIEW_CONTEXT_ALLOWANCE_CHARS = 400;
+
+// The navigate_view lines for workspace views that premium overlays contribute at server startup
+// (server-utils navigation/registerContributedViews.ts). The SPA must not import that list, so this is
+// the most registerContributedViews admits: every view at the cap and field limits, each under its own
+// section heading. The line shapes must stay in sync with getViewSummaryForLLM.
+const CONTRIBUTED_VIEW_LINE_MAX_CHARS =
+  '\n- : \u2014 '.length +
+  MAX_CONTRIBUTED_VIEW_ID_LENGTH +
+  MAX_CONTRIBUTED_VIEW_LABEL_LENGTH +
+  MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH;
+const CONTRIBUTED_SECTION_HEADING_MAX_CHARS = '\n\n[]\n'.length + MAX_CONTRIBUTED_VIEW_ID_LENGTH;
+export const CONTRIBUTED_VIEW_SUMMARY_ALLOWANCE_CHARS =
+  MAX_CONTRIBUTED_WORKSPACE_VIEWS * (CONTRIBUTED_VIEW_LINE_MAX_CHARS + CONTRIBUTED_SECTION_HEADING_MAX_CHARS);
+
+const APP_PROMPT_BASE_CHARS =
+  [
+    DATE_CONTEXT_PROMPT,
+    ARTIFACT_EMISSION_PROMPT,
+    HELP_CENTER_PROMPT,
+    ABSTENTION_PROMPT,
+    getViewSummaryForLLM({ isAdmin: false }),
+    REPLY_CHOICES_GUIDANCE,
+  ].join('\n\n').length +
+  AUTO_ADDED_TOOL_SCHEMA_CHARS +
+  VIEW_CONTEXT_ALLOWANCE_CHARS;
+
 /**
- * The system prompt every in-app chat turn carries before the user types a word, sized from the
- * same defaults the server sends (see the taggedContextMessages assembly in ChatCompletionProcess).
- * Must stay in sync with that always-on floor; a new always-on block belongs here too.
+ * The most prompt an in-app chat turn carries before the user types a word, sized from the same
+ * defaults the server sends (see the taggedContextMessages assembly in ChatCompletionProcess): the
+ * always-on system blocks, the navigate_view registry (static, plus contributed at its limit) and view
+ * context, and the auto-added tool schemas. Gates admission, so it must cover that always-on floor;
+ * a new always-on block belongs here too.
  */
 export const APP_PROMPT_TOKENS = Math.ceil(
-  [ARTIFACT_EMISSION_PROMPT, HELP_CENTER_PROMPT, ABSTENTION_PROMPT, REPLY_CHOICES_GUIDANCE].join('\n\n').length /
-    CHARS_PER_TOKEN
+  (APP_PROMPT_BASE_CHARS + CONTRIBUTED_VIEW_SUMMARY_ALLOWANCE_CHARS) / CHARS_PER_TOKEN
+);
+
+// Prices the typical answer only, so the contributed views count at today's size (~2,900 chars)
+// rather than the admission bound.
+const TYPICAL_CONTRIBUTED_VIEW_SUMMARY_CHARS = 3_200;
+const TYPICAL_APP_PROMPT_TOKENS = Math.ceil(
+  (APP_PROMPT_BASE_CHARS + TYPICAL_CONTRIBUTED_VIEW_SUMMARY_CHARS) / CHARS_PER_TOKEN
 );
 
 /**
@@ -35,7 +83,7 @@ export const APP_PROMPT_TOKENS = Math.ceil(
  * each model's tokenizer, so a model that counts the same text as more tokens is billed for more.
  */
 export const TYPICAL_PROMPT_TOKENS = 1_000;
-export const TYPICAL_ANSWER_INPUT_TOKENS = APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS;
+export const TYPICAL_ANSWER_INPUT_TOKENS = TYPICAL_APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS;
 export const TYPICAL_ANSWER_OUTPUT_TOKENS = 1_000;
 
 /** Recent context in the selected model's token units plus a conservative draft estimate. */
@@ -48,7 +96,8 @@ export function estimateNextInputTokens(
   const selectedMultiplier = tokenEstimateMultiplier(selectedModelId);
   const previousMultiplier = tokenEstimateMultiplier(previousModelId ?? selectedModelId);
   const previousTokens = ((previousInputTokens ?? 0) / previousMultiplier) * selectedMultiplier;
-  return Math.ceil(Math.max(previousTokens, TYPICAL_ANSWER_INPUT_TOKENS * selectedMultiplier) + draft.length);
+  const firstTurnTokens = (APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS) * selectedMultiplier;
+  return Math.ceil(Math.max(previousTokens, firstTurnTokens) + draft.length);
 }
 
 export interface ModelAnswerCost {
@@ -56,10 +105,10 @@ export interface ModelAnswerCost {
   creditsPerAnswer: number;
 }
 
-/** Credits a typical answer costs on `model`, at the rates billing charges; null when unpriced or free. */
-export function typicalAnswerCredits(model: ModelInfo): number | null {
+/** Credits a typical answer costs on `model` at the rates billing charges at `at`; null when unpriced or free. */
+export function typicalAnswerCredits(model: ModelInfo, at: Date = new Date()): number | null {
   if (model.freeToRun) return null;
-  const rates = getTextModelCreditsPer1M(model);
+  const rates = getTextModelCreditsPer1M(model, at);
   if (!rates) return null;
   const multiplier = tokenEstimateMultiplier(model.id);
   const credits =
@@ -91,6 +140,28 @@ export function preflightAnswerCredits(
   return usdToCredits(getTextModelCost(model, inputTokens, outputTokens));
 }
 
+/**
+ * The two numbers every credit message about the selected model derives from: the admission hold
+ * a send must cover before it starts, and what a typical answer then bills. The welcome card counts
+ * answers with both (estimateAnswerCount); the affordable-model banner gates on the hold.
+ */
+export interface ModelCreditEstimate {
+  admissionCredits: number | null;
+  answer: ModelAnswerCost | null;
+}
+
+export function modelCreditEstimate(
+  model: ModelInfo,
+  inputTokens: number,
+  maxTokens: number,
+  thinking?: PreflightThinking
+): ModelCreditEstimate {
+  return {
+    admissionCredits: preflightAnswerCredits(model, inputTokens, maxTokens, thinking),
+    answer: modelAnswerCost(model),
+  };
+}
+
 export interface AffordableModelOffer {
   current: ModelAnswerCost;
   affordable: ModelInfo;
@@ -110,7 +181,7 @@ export function findAffordableModelOffer(
   if (!(credits > 0)) return null;
   const selected = models.find(model => model.id === selectedModelId);
   if (!selected || selected.type !== 'text') return null;
-  const selectedCredits = preflightAnswerCredits(selected, inputTokens, selectedMaxTokens, thinking);
+  const selectedCredits = modelCreditEstimate(selected, inputTokens, selectedMaxTokens, thinking).admissionCredits;
   if (selectedCredits === null || selectedCredits <= credits) return null;
 
   const affordable = models
@@ -149,9 +220,16 @@ export function modelAnswerCost(model: ModelInfo): ModelAnswerCost | null {
   return creditsPerAnswer ? { modelName: model.name, creditsPerAnswer } : null;
 }
 
-/** Answers `credits` buys, rounded DOWN to two significant figures so the estimate never oversells. */
-export function estimateAnswerCount(credits: number, creditsPerAnswer: number): number {
-  const raw = Math.floor(credits / creditsPerAnswer);
+/**
+ * Answers `credits` buys, rounded DOWN to two significant figures so the estimate never oversells.
+ * Each answer only starts while the balance still covers `admissionCredits` (the server's hold, which
+ * settles down to the typical cost), so a balance below the hold buys none.
+ */
+export function estimateAnswerCount(credits: number, creditsPerAnswer: number, admissionCredits = 0): number {
+  const raw = Math.max(
+    0,
+    Math.min(Math.floor(credits / creditsPerAnswer), 1 + Math.floor((credits - admissionCredits) / creditsPerAnswer))
+  );
   if (raw < 100) return raw;
   const step = 10 ** (Math.floor(Math.log10(raw)) - 1);
   return Math.floor(raw / step) * step;
@@ -160,9 +238,13 @@ export function estimateAnswerCount(credits: number, creditsPerAnswer: number): 
 const formatCount = (n: number) => n.toLocaleString('en-US');
 
 /** One-sentence estimate for a credit amount on one model, or null when there is nothing honest to say. */
-export function formatAnswersEstimate(credits: number, cost: ModelAnswerCost | null): string | null {
+export function formatAnswersEstimate(
+  credits: number,
+  cost: ModelAnswerCost | null,
+  admissionCredits = 0
+): string | null {
   if (!cost || !(credits > 0)) return null;
-  const answers = estimateAnswerCount(credits, cost.creditsPerAnswer);
+  const answers = estimateAnswerCount(credits, cost.creditsPerAnswer, admissionCredits);
   if (answers < 1) return null;
   return (
     `Estimate: about ${formatCount(answers)} ${answers === 1 ? 'answer' : 'answers'} on ${cost.modelName}. ` +

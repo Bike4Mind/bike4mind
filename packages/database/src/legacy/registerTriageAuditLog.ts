@@ -1,3 +1,4 @@
+import '../registerMongoosePlugins';
 import mongoose, { Schema, Types } from 'mongoose';
 
 /** Retained audit history for the retired feature; registration keeps account erasure effective. */

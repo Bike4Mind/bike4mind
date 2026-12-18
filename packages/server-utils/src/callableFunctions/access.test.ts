@@ -20,38 +20,36 @@ const state = vi.hoisted(() => ({
 vi.mock('../middlewares/featureFlag', () => ({
   isFeatureEnabled: vi.fn(async (key: string) => state.flags[key] === true),
 }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
-  scopedSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/ScopedSettingModel', () => ({ scopedSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findMembershipOrgIds: vi.fn(async () => state.orgIds) },
 }));
-vi.mock('@bike4mind/services', () => ({
-  scopedSettingsService: {
-    scopeForCaller: (caller: { userId: string; organizationId?: string }): Scope =>
-      caller.organizationId
-        ? { organizationId: caller.organizationId, owner: { id: caller.organizationId, type: 'Organization' } }
-        : { owner: { id: caller.userId, type: 'User' } },
-    resolveScopedSetting: vi.fn(async (key: string, scope: Scope, _db: unknown, options: unknown) => {
-      if (key === 'EnableCallableFunctionsMcp') {
-        state.mcpScopes.push(scope);
-        const override = scope.organizationId ? state.mcpOrgOverrides[scope.organizationId] : undefined;
-        return {
-          value: override ?? state.mcpPlatformValue,
-          source: override === undefined ? 'platform' : 'organization',
-        };
-      }
-      expect(key).toBe('EnableCallableFunctions');
-      state.scopes.push(scope);
-      state.options.push(options);
-      // Like the real resolver: a read failure throws only when asked to, and otherwise falls back.
-      if (state.readError) {
-        if ((options as { readFailureMode?: string } | undefined)?.readFailureMode === 'throw') throw state.readError;
-        return { value: state.platformValue, source: 'platform' };
-      }
-      const override = scope.organizationId ? state.orgOverrides[scope.organizationId] : undefined;
-      return { value: override ?? state.platformValue, source: override === undefined ? 'platform' : 'organization' };
-    }),
-  },
+vi.mock('@bike4mind/services/settings', () => ({
+  scopeForCaller: (caller: { userId: string; organizationId?: string }): Scope =>
+    caller.organizationId
+      ? { organizationId: caller.organizationId, owner: { id: caller.organizationId, type: 'Organization' } }
+      : { owner: { id: caller.userId, type: 'User' } },
+  resolveScopedSetting: vi.fn(async (key: string, scope: Scope, _db: unknown, options: unknown) => {
+    if (key === 'EnableCallableFunctionsMcp') {
+      state.mcpScopes.push(scope);
+      const override = scope.organizationId ? state.mcpOrgOverrides[scope.organizationId] : undefined;
+      return {
+        value: override ?? state.mcpPlatformValue,
+        source: override === undefined ? 'platform' : 'organization',
+      };
+    }
+    expect(key).toBe('EnableCallableFunctions');
+    state.scopes.push(scope);
+    state.options.push(options);
+    // Like the real resolver: a read failure throws only when asked to, and otherwise falls back.
+    if (state.readError) {
+      if ((options as { readFailureMode?: string } | undefined)?.readFailureMode === 'throw') throw state.readError;
+      return { value: state.platformValue, source: 'platform' };
+    }
+    const override = scope.organizationId ? state.orgOverrides[scope.organizationId] : undefined;
+    return { value: override ?? state.platformValue, source: override === undefined ? 'platform' : 'organization' };
+  }),
 }));
 
 const { assertCallableFunctionsEnabled, resolveCallableFunctionsEnabled, resolveCallableFunctionsMcpEnabled } =

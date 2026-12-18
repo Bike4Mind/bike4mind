@@ -137,11 +137,24 @@ com.bike4mind.app` (see README).
 - [ ] `https://app.bike4mind.com/notebooks/<id>` opens that chat, from a cold start and with the app already running.
       Signed out, it opens after sign-in.
 - [ ] `/briefs/<id>` opens that brief; `/notebooks` and the bare host open the chats list.
+- [ ] `/briefs` opens the latest brief, `/media` the Studio gallery and `/settings` Settings.
 - [ ] A page with no Android screen (for example `/pricing`) opens in the browser, not back in the app.
 - [ ] A push with a `deepLink` to a chat (for example a finished reply) opens that chat when tapped, from the system
       tray and from the notification the app shows in the foreground.
 - [ ] Once `assetlinks.json` lists the signing certificate: tapping an `app.bike4mind.com/notebooks/<id>` link in another
       app (mail, chat) opens the app without a chooser.
+
+## Home-screen widgets
+
+Android 12 or later. Open Studio once after sign-in so the app records the newest image.
+
+- [ ] Long-press the home screen, then Widgets, then search `Bike4Mind`: Latest creation, Credits, Agents and Decisions
+      are listed, each with a preview.
+- [ ] Added, Latest creation shows the newest image, Credits the same balance as Settings, Decisions a number, and Agents
+      the "open Bike4Mind" placeholder until a run starts from this phone.
+- [ ] Taps: Latest creation opens Studio, Credits opens Settings, Decisions opens the latest brief.
+- [ ] Start an agent run in a chat, then go Home: Agents shows the run count and the chat title, and a tap opens that chat.
+- [ ] Sign out, then go Home: all four widgets show their "Open Bike4Mind to ..." placeholder.
 
 ## Upgrade required
 

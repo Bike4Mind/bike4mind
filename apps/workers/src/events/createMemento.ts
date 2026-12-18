@@ -1,3 +1,5 @@
+import type { Context } from 'aws-lambda';
+import type { Logger } from '@bike4mind/observability';
 import {
   type BoundEmbeddingModel,
   bindEmbeddingModel,
@@ -8,7 +10,7 @@ import {
 } from '@bike4mind/utils/embeddingProviders';
 import { withEventContext } from '@workers/utils/eventContext';
 import { LLMEvents } from '@bike4mind/server-utils/utils/eventBus';
-import { apiKeyRepository, adminSettingsRepository, Memento } from '@bike4mind/database';
+import { apiKeyRepository, adminSettingsRepository, Memento, sessionRepository } from '@bike4mind/database';
 import { getSettingsByNames } from '@bike4mind/utils';
 
 import {
@@ -18,6 +20,7 @@ import {
   toMementoVector,
   MementoTier,
   MementoType,
+  isTemporarySession,
 } from '@bike4mind/common';
 import { getAvailableModels } from '@bike4mind/llm-adapters';
 import { apiKeyService, mementoService } from '@bike4mind/services';
@@ -25,11 +28,16 @@ import { MementoEvaluationService } from '@bike4mind/services/llm';
 import { isMementosV2Enabled, writeFactToLedger } from '@bike4mind/server-utils/memory/mementoLedgerMirror';
 import { generateMementoSummaryEmbedding } from '@bike4mind/server-utils/utils/mementoEmbedding';
 import { recordSessionOperationalUsage } from '@workers/events/recordSessionOperationalUsage';
+import { createMementoFailureObserver } from './mementoFailureObserver';
 import { payerCanFundSessionOperation } from '@workers/events/sessionOperationalCreditGate';
 
 const { findMostSimilarMemento } = mementoService;
 
-export const handler = withEventContext(async (event, logger) => {
+const handleMemento = async (
+  event: Parameters<Parameters<typeof withEventContext>[0]>[0],
+  logger: Logger,
+  remainingTimeInMillis?: () => number
+) => {
   // The crypto-shred fence for the V2 write, captured HERE rather than at the write. Everything
   // between this line and the ledger append - the fact extraction LLM call, the embedding call - is
   // work this job owns, and an erase landing inside that window must refuse the write. Stamping it at
@@ -48,6 +56,13 @@ export const handler = withEventContext(async (event, logger) => {
 
   if (!writeV1 && !writeV2) {
     logger.info('Neither memento pipeline is enabled for this user, skipping');
+    return;
+  }
+
+  // Every memento write (chat, agent runs, Slack) arrives through this event, so this is where a
+  // temporary session is refused even if a publisher forgot to gate it.
+  if (sessionId && isTemporarySession(await sessionRepository.findById(sessionId))) {
+    logger.info('Temporary session, skipping memento extraction');
     return;
   }
 
@@ -101,6 +116,11 @@ export const handler = withEventContext(async (event, logger) => {
     prompt,
     endUserId: userId,
     factStyle: writeV2,
+    onFailureUsage: createMementoFailureObserver({
+      userId,
+      logger,
+      remainingTimeInMillis,
+    }),
     onUsage: ({ modelInfo, completionInfo, startTime }) =>
       recordSessionOperationalUsage({
         operation: 'memento',
@@ -285,4 +305,15 @@ export const handler = withEventContext(async (event, logger) => {
     created: createdCount,
     updated: updatedCount,
   });
-});
+};
+
+export const handler = async (
+  event: Parameters<ReturnType<typeof withEventContext>>[0],
+  context?: Pick<Context, 'getRemainingTimeInMillis'>
+) => {
+  const remainingTimeInMillis =
+    typeof context?.getRemainingTimeInMillis === 'function'
+      ? context.getRemainingTimeInMillis.bind(context)
+      : undefined;
+  return withEventContext((event, logger) => handleMemento(event, logger, remainingTimeInMillis))(event);
+};

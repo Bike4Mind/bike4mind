@@ -13,7 +13,7 @@ import {
   type TutorialStep,
   type ValidationIssue,
 } from '@bike4mind/common';
-import { withTransaction } from '@bike4mind/database';
+import { withTransaction } from '@bike4mind/db-core';
 import { assertKnownEntitlements } from '../../entitlements/partnerRules';
 import type { TutorialModels } from '../models';
 import { captureSession, type CaptureDeps, type CaptureHooks } from './capture';

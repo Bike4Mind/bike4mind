@@ -1,5 +1,6 @@
-import type { ChatStreamEvent } from '@shared/chat';
+import type { ChatSessionSummary, ChatStreamEvent } from '@shared/chat';
 import {
+  CLIENT_REQUESTS_SINCE_MINOR,
   HOST_ERROR_CODES,
   hostFailure,
   hostMethods,
@@ -18,7 +19,10 @@ import {
 } from '@shared/hostProtocol';
 import { taskDecisionReplySchema } from '@shared/orchestration';
 import { sessionForRenderer } from '../../main/chat/ChatService';
+import { isValidSessionId } from '../../main/chat/SessionStore';
 import type { HostRuntime } from '../HostRuntime';
+import type { CreateDirectoryFailureReason } from '../fs/createDirectory';
+import { ClientRequestRouter, type ClientPeer } from './ClientRequestRouter';
 import type { HostEventSink } from '../ports';
 import type { HostEventSource } from './HostEventRelay';
 import type { HostControl } from './hostControl';
@@ -38,6 +42,8 @@ export type HostServerRuntime = Pick<
   HostRuntime,
   | 'listSessions'
   | 'listSessionPage'
+  | 'localUsage'
+  | 'turnCursor'
   | 'getSession'
   | 'contextNotices'
   | 'createSession'
@@ -50,18 +56,51 @@ export type HostServerRuntime = Pick<
   | 'answerTaskDecision'
   | 'listTaskDecisions'
   | 'stopBackgroundProcess'
+  | 'listBackgroundProcesses'
+  | 'readBackgroundOutput'
+  | 'moveToBackground'
+  | 'loopCommand'
+  | 'getLoop'
   | 'browseDirectory'
+  | 'createDirectory'
   | 'listRecentFolders'
   | 'sendMessage'
   | 'stopReply'
   | 'sessionStatuses'
   | 'draftDefaults'
   | 'listModels'
+  | 'listWebChatModels'
   | 'queuedMessages'
   | 'cancelQueued'
   | 'sendQueuedNow'
   | 'forgetRecentFolder'
   | 'inspectProject'
+  | 'listSkills'
+  | 'setProjectSkillsTrusted'
+  | 'continueReply'
+  | 'editMessage'
+  | 'regenerateReply'
+  | 'configureSession'
+  | 'clearContext'
+  | 'compactContext'
+  | 'setSessionPinned'
+  | 'setSessionHistory'
+  | 'searchHistory'
+  | 'historyState'
+  | 'searchMessages'
+  | 'messageSearchState'
+  | 'setMessageSearch'
+  | 'hasHistory'
+  | 'clearHistory'
+  | 'actOnTask'
+  | 'readAttachment'
+  | 'discardAttachment'
+  | 'copyDraftAttachments'
+  | 'discardDraftAttachments'
+  | 'attachStoredImage'
+  | 'attachFilePath'
+  | 'attachments'
+  | 'uploads'
 > & {
   service: Pick<HostRuntime['service'], 'eventsSince'>;
   eventLog: Pick<HostRuntime['eventLog'], 'cursor'>;
@@ -69,16 +108,28 @@ export type HostServerRuntime = Pick<
 
 export type HostServerLogger = { warn(message: string): void };
 
-/** One client's side of the server: what it is subscribed to and where its notifications go. */
+/**
+ * One client's side of the server: what it is subscribed to, where its notifications go, and
+ * its place among the clients this host may send a client request.
+ */
 type Connection = {
   readonly subscriptions: Set<string>;
   notify(notification: HostNotification): void;
+  readonly peer: ClientPeer;
 };
+
+/** What the server sends a client: notifications, and since 1.6 the requests of ClientRequestRouter. */
+export type HostServerOutgoing = HostNotification | HostRequest;
 
 export type HostServerConnection = {
   /** Never rejects: every failure, a handler's included, comes back as a JSON-RPC error response. */
   handle(request: HostRequest): Promise<HostResponse>;
-  /** Drops the connection's subscriptions; nothing more is sent to it. */
+  /** A client's response to a request the host sent it; false when it answers none. */
+  receive(response: HostResponse): boolean;
+  /**
+   * Drops the connection's subscriptions and fails every client request still waiting on it;
+   * nothing more is sent to it.
+   */
   close(): void;
 };
 
@@ -92,7 +143,38 @@ const pendingMethods: ReadonlySet<string> = new Set(pendingHostMethods);
 
 const isServed = (method: HostMethod): method is ServedHostMethod => !pendingMethods.has(method);
 
+/**
+ * Session, draft and attachment ids become path components on the host, so each must have the
+ * store's id shape (isValidSessionId) before anything reaches the store.
+ */
+function requireIds(...ids: string[]): void {
+  const invalid = ids.find(id => !isValidSessionId(id));
+  if (invalid !== undefined) throw new HostMethodError(HOST_ERROR_CODES.invalidParams, `Invalid id: ${invalid}`);
+}
+
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** The fs/createDirectory refusal a person reads in the folder picker. */
+function createDirectoryMessage(failure: { reason: CreateDirectoryFailureReason; path: string }, name: string): string {
+  switch (failure.reason) {
+    case 'invalidName':
+      return `"${name}" is not a valid folder name`;
+    case 'exists':
+      return `${failure.path} already exists`;
+    case 'notFound':
+      return `Cannot find ${failure.path}`;
+    case 'notDirectory':
+      return `${failure.path} is not a folder`;
+    case 'permissionDenied':
+      return `No permission to create ${failure.path}`;
+    case 'nameTooLong':
+      return `${failure.path} is too long a path`;
+    case 'readOnly':
+      return `${failure.path} is on a read-only disk`;
+    case 'noSpace':
+      return `No space left to create ${failure.path}`;
+  }
+}
 
 function notification<N extends HostNotificationName>(name: N, params: HostNotificationParams<N>): HostNotification {
   return hostNotification(name, params);
@@ -105,6 +187,8 @@ function notification<N extends HostNotificationName>(name: N, params: HostNotif
  * it, while list-level changes go to all of them.
  */
 export class HostServer {
+  /** Where the host's tools send the requests only a client app can serve. */
+  readonly clientRequests: ClientRequestRouter;
   private readonly connections = new Set<Connection>();
   private readonly handlers: Handlers;
   private readonly unsubscribe: () => void;
@@ -115,8 +199,11 @@ export class HostServer {
     private readonly runtime: HostServerRuntime,
     events: HostEventSource,
     private readonly logger: HostServerLogger,
-    private readonly control?: HostControl
+    private readonly control?: HostControl,
+    /** Built by the host's composer when its tools need the router before the server exists. */
+    clientRequests: ClientRequestRouter = new ClientRequestRouter()
   ) {
+    this.clientRequests = clientRequests;
     this.handlers = this.createHandlers();
     this.unsubscribe = events.subscribe(this.eventSink());
     this.unwatchAccount = control
@@ -124,14 +211,21 @@ export class HostServer {
       : () => undefined;
   }
 
-  connect(notify: (notification: HostNotification) => void): HostServerConnection {
-    const connection: Connection = { subscriptions: new Set(), notify };
+  connect(send: (message: HostServerOutgoing) => void): HostServerConnection {
+    const connection: Connection = {
+      subscriptions: new Set(),
+      notify: send,
+      peer: this.clientRequests.attach(send),
+    };
     this.connections.add(connection);
     return {
       handle: request => this.handle(request, connection),
+      receive: response => connection.peer.receive(response),
       close: () => {
         connection.subscriptions.clear();
         this.connections.delete(connection);
+        connection.peer.detach();
+        void this.runtime.uploads?.abortOwner(connection);
       },
     };
   }
@@ -140,6 +234,7 @@ export class HostServer {
   dispose(): void {
     this.unsubscribe();
     this.unwatchAccount();
+    for (const connection of this.connections) connection.peer.detach();
     this.connections.clear();
   }
 
@@ -176,8 +271,22 @@ export class HostServer {
 
   private createHandlers(): Handlers {
     const runtime = this.runtime;
+    const control = hostControlHandlers(this.control);
     return {
-      ...hostControlHandlers(this.control),
+      ...control,
+      // A client below 1.6 lists nothing, and one that agreed to a lower minor gets nothing sent.
+      'host/initialize': async (params, connection) => {
+        const info = await control['host/initialize'](params);
+        const offered = info.protocol.minor >= CLIENT_REQUESTS_SINCE_MINOR ? (params.clientCapabilities ?? []) : [];
+        connection.peer.declare(offered);
+        return info;
+      },
+      'client/focus': (_params, connection) => {
+        connection.peer.focus();
+        return {};
+      },
+      'session/turnCursor': ({ sessionId }) => ({ turn: runtime.turnCursor(sessionId) }),
+      'usage/local': ({ window, force }) => runtime.localUsage.usage(window, force === true),
       'session/list': async () => ({ sessions: await runtime.listSessions() }),
       'session/page': request => runtime.listSessionPage(request),
       'session/get': async ({ sessionId, viewed }) => {
@@ -231,16 +340,6 @@ export class HostServer {
         await runtime.answerTaskDecision(reply.data.sessionId, reply.data.decisionId, reply.data.answer);
         return {};
       },
-      'background/stop': async ({ sessionId, processId }) => {
-        const stopped = await runtime.stopBackgroundProcess(sessionId, processId);
-        if (!stopped.ok) {
-          throw new HostMethodError(HOST_ERROR_CODES.processNotFound, `No background process ${processId}`, {
-            sessionId,
-            processId,
-          } satisfies HostErrorData<'processNotFound'>);
-        }
-        return { process: stopped.process };
-      },
       'fs/browse': async params => {
         const browsed = await runtime.browseDirectory(params?.path);
         if (!browsed.ok) {
@@ -250,6 +349,16 @@ export class HostServer {
           } satisfies HostErrorData<'pathUnavailable'>);
         }
         return browsed.listing;
+      },
+      'fs/createDirectory': async ({ parent, name }) => {
+        const created = await runtime.createDirectory(parent, name);
+        if (!created.ok) {
+          throw new HostMethodError(HOST_ERROR_CODES.pathUnavailable, createDirectoryMessage(created, name.trim()), {
+            path: created.path,
+            reason: created.reason,
+          } satisfies HostErrorData<'pathUnavailable'>);
+        }
+        return { path: created.path };
       },
       'project/recent': async () => ({ folders: await runtime.listRecentFolders() }),
       'queue/list': async ({ sessionId }) => ({ queued: await runtime.queuedMessages(sessionId) }),
@@ -263,9 +372,211 @@ export class HostServer {
       },
       'project/forgetRecent': async ({ path }) => ({ folders: await runtime.forgetRecentFolder(path) }),
       'project/inspect': async ({ directory }) => ({ inspection: await runtime.inspectProject(directory) }),
-      'model/list': async ({ force }) => ({ models: await runtime.listModels(force ?? false) }),
+      'skills/list': async ({ scope }) => ({ state: await runtime.listSkills(scope) }),
+      'skills/setProjectTrusted': async ({ scope, trusted, expectedProjectDirectory }) => ({
+        state: await runtime.setProjectSkillsTrusted(scope, trusted, expectedProjectDirectory),
+      }),
+      'model/list': async ({ force, scope }) => ({
+        models:
+          scope === 'webChat'
+            ? await runtime.listWebChatModels(force === true)
+            : await runtime.listModels(force ?? false),
+      }),
       'draft/defaults': async () => ({ defaults: await runtime.draftDefaults() }),
       'taskDecision/list': async () => ({ decisions: await runtime.listTaskDecisions() }),
+      'session/configure': async ({ sessionId, patch }) => {
+        requireIds(sessionId);
+        const summary = await runtime.configureSession(sessionId, patch);
+        if (!summary) throw new HostMethodError(HOST_ERROR_CODES.sessionNotFound, `No session ${sessionId}`);
+        return { summary };
+      },
+      ...this.sessionActionHandlers(),
+      ...this.historyHandlers(),
+      ...this.backgroundHandlers(),
+      ...this.loopHandlers(),
+      'turn/continue': ({ sessionId }) => {
+        requireIds(sessionId);
+        return runtime.continueReply(sessionId);
+      },
+      'turn/edit': ({ sessionId, messageId, text }) => {
+        requireIds(sessionId);
+        return runtime.editMessage(sessionId, messageId, text);
+      },
+      'turn/regenerate': ({ sessionId, messageId }) => {
+        requireIds(sessionId);
+        return runtime.regenerateReply(sessionId, messageId);
+      },
+      ...this.attachmentHandlers(),
+    };
+  }
+
+  private sessionActionHandlers(): Pick<
+    Handlers,
+    Extract<ServedHostMethod, 'session/clearContext' | 'session/compact' | 'session/setPinned' | 'task/action'>
+  > {
+    const runtime = this.runtime;
+    const summaryOrNotFound = (sessionId: string, summary: ChatSessionSummary | null) => {
+      if (!summary) throw new HostMethodError(HOST_ERROR_CODES.sessionNotFound, `No session ${sessionId}`);
+      return { summary };
+    };
+    return {
+      'session/clearContext': ({ sessionId }) => {
+        requireIds(sessionId);
+        return runtime.clearContext(sessionId);
+      },
+      'session/compact': ({ sessionId, focus }) => {
+        requireIds(sessionId);
+        return runtime.compactContext(sessionId, focus);
+      },
+      'session/setPinned': async ({ sessionId, pinned }) => {
+        requireIds(sessionId);
+        return summaryOrNotFound(sessionId, await runtime.setSessionPinned(sessionId, pinned));
+      },
+      'task/action': async ({ sessionId, action }) => {
+        requireIds(sessionId);
+        return summaryOrNotFound(sessionId, await runtime.actOnTask(sessionId, action));
+      },
+    };
+  }
+
+  private historyHandlers(): Pick<Handlers, Extract<ServedHostMethod, `history/${string}`>> {
+    const runtime = this.runtime;
+    const requireHistory = () => {
+      if (!runtime.hasHistory) {
+        throw new HostMethodError(HOST_ERROR_CODES.capabilityUnavailable, 'Local history is unavailable on this host.');
+      }
+    };
+    return {
+      'history/state': () => {
+        requireHistory();
+        return { state: runtime.historyState() };
+      },
+      'history/setForSession': async ({ sessionId, enabled }) => {
+        requireIds(sessionId);
+        if (enabled) requireHistory();
+        return { summary: await runtime.setSessionHistory(sessionId, enabled) };
+      },
+      'history/search': ({ query, limit }) => {
+        requireHistory();
+        return { results: runtime.searchHistory(query, limit) };
+      },
+      'history/clear': () => {
+        requireHistory();
+        return { state: runtime.clearHistory() };
+      },
+      'history/searchMessages': ({ query, mode, limit }) => {
+        requireHistory();
+        return runtime.searchMessages(query, mode, limit);
+      },
+      'history/messageSearch': () => {
+        requireHistory();
+        return { state: runtime.messageSearchState() };
+      },
+      'history/setMessageSearch': async ({ enabled, nudgeDismissed }) => {
+        requireHistory();
+        return {
+          state: await runtime.setMessageSearch({
+            ...(enabled !== undefined ? { enabled } : {}),
+            ...(nudgeDismissed ? { nudgeDismissed } : {}),
+          }),
+        };
+      },
+    };
+  }
+
+  private backgroundHandlers(): Pick<Handlers, Extract<ServedHostMethod, `background/${string}`>> {
+    const runtime = this.runtime;
+    return {
+      'background/stop': async ({ sessionId, processId }) => {
+        const stopped = await runtime.stopBackgroundProcess(sessionId, processId);
+        if (!stopped.ok) {
+          throw new HostMethodError(HOST_ERROR_CODES.processNotFound, `No background process ${processId}`, {
+            sessionId,
+            processId,
+          } satisfies HostErrorData<'processNotFound'>);
+        }
+        return { process: stopped.process };
+      },
+      'background/list': ({ sessionId }) => ({ processes: runtime.listBackgroundProcesses(sessionId) }),
+      'background/read': ({ sessionId, processId, cursor }) => {
+        const read = runtime.readBackgroundOutput(sessionId, processId, cursor);
+        if (!read) {
+          throw new HostMethodError(HOST_ERROR_CODES.processNotFound, `No background process ${processId}`, {
+            sessionId,
+            processId,
+          } satisfies HostErrorData<'processNotFound'>);
+        }
+        return { process: read.info, text: read.text, cursor: read.cursor, missed: read.missed };
+      },
+      'background/moveToBackground': ({ sessionId, callId }) => runtime.moveToBackground(sessionId, callId),
+    };
+  }
+
+  private loopHandlers(): Pick<Handlers, Extract<ServedHostMethod, `loop/${string}`>> {
+    const runtime = this.runtime;
+    return {
+      'loop/command': ({ sessionId, command }) => runtime.loopCommand(sessionId, command),
+      'loop/get': ({ sessionId }) => ({ state: runtime.getLoop(sessionId) }),
+    };
+  }
+
+  private attachmentHandlers(): Pick<Handlers, Extract<ServedHostMethod, `attachment/${string}`>> {
+    const runtime = this.runtime;
+    const uploads = () => {
+      if (!runtime.uploads) {
+        throw new HostMethodError(HOST_ERROR_CODES.capabilityUnavailable, 'This host keeps no attachments');
+      }
+      return runtime.uploads;
+    };
+    const withStore = <T>(run: () => Promise<T>): Promise<T> => {
+      uploads();
+      return run();
+    };
+    return {
+      'attachment/uploadBegin': (request, connection) => uploads().begin(connection, request),
+      'attachment/uploadBeginTruncated': (request, connection) => uploads().begin(connection, request),
+      'attachment/uploadChunk': ({ uploadId, index, data }, connection) =>
+        uploads().chunk(connection, uploadId, index, data),
+      'attachment/uploadCommit': ({ uploadId, sha256 }, connection) => uploads().commit(connection, uploadId, sha256),
+      'attachment/uploadAbort': async ({ uploadId }, connection) => {
+        await uploads().abort(connection, uploadId);
+        return {};
+      },
+      'attachment/read': ({ sessionId, attachmentId }) =>
+        withStore(async () => {
+          requireIds(sessionId, attachmentId);
+          const read = await runtime.readAttachment(sessionId, attachmentId);
+          if (!read.ok) {
+            throw new HostMethodError(
+              HOST_ERROR_CODES.attachmentRefused,
+              'That attachment cannot be read as text or an image',
+              {
+                reason: read.reason,
+              } satisfies HostErrorData<'attachmentRefused'>
+            );
+          }
+          return { content: read.content };
+        }),
+      'attachment/discard': ({ sessionId, attachmentId }) =>
+        withStore(async () => {
+          requireIds(sessionId, attachmentId);
+          await runtime.discardAttachment(sessionId, attachmentId);
+          return {};
+        }),
+      'attachment/copyDraft': ({ draftId, sessionId, attachmentIds }) =>
+        withStore(async () => {
+          requireIds(draftId, sessionId, ...attachmentIds);
+          await runtime.copyDraftAttachments(draftId, sessionId, attachmentIds);
+          return {};
+        }),
+      'attachment/discardDraft': ({ draftId }) =>
+        withStore(async () => {
+          requireIds(draftId);
+          await runtime.discardDraftAttachments(draftId);
+          return {};
+        }),
+      'attachment/fromMedia': ({ sessionId, ref }) => withStore(() => runtime.attachStoredImage(sessionId, ref)),
+      'attachment/fromPath': ({ sessionId, path }) => withStore(() => runtime.attachFilePath(sessionId, path)),
     };
   }
 
@@ -335,8 +646,20 @@ export class HostServer {
       sessionStatus: event => this.broadcast(notification('session/statusChanged', { event })),
       queueChanged: event => this.broadcast(notification('session/queueChanged', { event })),
       taskDecisions: decisions => this.broadcast(notification('session/taskDecisionsChanged', { decisions })),
-      // The protocol has no loop notification yet; Desktop's renderer still takes it over IPC.
-      loopChanged: () => undefined,
+      backgroundChanged: sessionId =>
+        this.broadcast(
+          notification('background/changed', { sessionId, processes: this.runtime.listBackgroundProcesses(sessionId) })
+        ),
+      historyChanged: () => {
+        try {
+          this.broadcast(notification('history/changed', { state: this.runtime.historyState() }));
+        } catch (error) {
+          this.logger.warn(`HOST: could not report a history change: ${errorMessage(error)}`);
+        }
+      },
+      historyIndexing: progress => this.broadcast(notification('history/indexing', progress)),
+      messageSearchChanged: state => this.broadcast(notification('history/messageSearchChanged', { state })),
+      loopChanged: (sessionId, state) => this.broadcast(notification('session/loopChanged', { sessionId, state })),
     };
   }
 }

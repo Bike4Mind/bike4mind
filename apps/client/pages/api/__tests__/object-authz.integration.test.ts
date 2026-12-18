@@ -101,8 +101,89 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+// The agents route and assertSessionAccess import these from the model subpaths.
+vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    sessionRepository: {
+      ...(actual.sessionRepository as object),
+      findById: (...a: unknown[]) => mockSessionFindById(...a),
+      getAttachedAgents: (...a: unknown[]) => mockGetAttachedAgents(...a),
+      detachAgent: (...a: unknown[]) => mockDetachAgent(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/ai/AgentModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    agentRepository: {
+      ...(actual.agentRepository as object),
+      shareable: {
+        ...((actual.agentRepository as { shareable?: object })?.shareable ?? {}),
+        findAccessibleById: (...a: unknown[]) => mockAgentFindAccessibleById(...a),
+      },
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/ai/SessionAgentConfigModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    sessionAgentConfigRepository: {
+      ...(actual.sessionAgentConfigRepository as object),
+      deleteBySessionAndAgent: (...a: unknown[]) => mockDeleteBySessionAndAgent(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  withTransaction: (fn: (session: unknown) => Promise<unknown>) => fn(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    adminSettingsRepository: {
+      ...(actual.adminSettingsRepository as object),
+      getSettingsValue: (...a: unknown[]) => mockGetSettingsValue(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
+    },
+  };
+});
 
 vi.mock('@bike4mind/database/infra', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    secretRotationRepository: {
+      ...(actual.secretRotationRepository as object),
+      findByKeyName: (...a: unknown[]) => mockFindRotation(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,

@@ -17,6 +17,13 @@ export const ADMIN_AI_FEATURES = [
 ] as const;
 export type AdminAiFeature = (typeof ADMIN_AI_FEATURES)[number];
 
+/**
+ * Everything that spends the admin AI budget (packages/server-utils/src/admin/ai/budget.ts): the
+ * suggestion features plus the admin assistant chat, which is platform-paid but produces no suggestions.
+ */
+export const ADMIN_AI_SPEND_FEATURES = [...ADMIN_AI_FEATURES, 'adminAssistant'] as const;
+export type AdminAiSpendFeature = (typeof ADMIN_AI_SPEND_FEATURES)[number];
+
 /** decision: a Decisions-catalog model picks from fixed choices. text: the operations model writes JSON. */
 export const ADMIN_AI_ENGINES = ['decision', 'text'] as const;
 export type AdminAiEngine = (typeof ADMIN_AI_ENGINES)[number];
@@ -106,7 +113,13 @@ export const dlqTriageEvidenceSchema = z.object({
   sentTimestamp: z.string().nullable().optional(),
   retentionSeconds: z.number().nullable().optional(),
   consumerVersion: z.string(),
-  fixVerification: z.literal('unavailable'),
+  // Optional: evidence stored before deploy commits were recorded has none of these.
+  failedCommit: z.string().optional(),
+  runningCommit: z.string().optional(),
+  commitRelation: z.enum(['same-commit', 'different-commit', 'unknown']).optional(),
+  failureSignature: z.string().optional(),
+  fixPr: z.object({ repository: z.string(), pullNumber: z.number().int().positive() }).nullable().optional(),
+  fixVerification: z.enum(['unavailable', 'unverified', 'verified']),
   entityContext: z.enum(['present-id-withheld', 'unavailable']),
   owner: z.string().nullable(),
   expiry: z.object({

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_THINKING_BUDGET_TOKENS } from '../constants/llmLimits';
+import { PUBLIC_LAKES_RETRIEVAL_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 
 /**
  * Public wire schemas for the agent-executor (ReAct) endpoints:
@@ -99,6 +100,9 @@ export const AgentExecutionStartRequestSchema = z.object({
         '(currently 2), so script one low entry per iteration you want in the streak. Only iterations that ran ' +
         'tools are evaluated, scripted or not, and a finished run never pauses. A non-admin caller gets 403.'
     ),
+  public_lakes: PublicLakeScopeSchema.optional().describe(
+    `${PUBLIC_LAKES_RETRIEVAL_DESCRIPTION} Inherited by any subagent this run dispatches.`
+  ),
 });
 
 export type AgentExecutionStartRequest = z.infer<typeof AgentExecutionStartRequestSchema>;

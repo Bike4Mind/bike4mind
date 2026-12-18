@@ -13,10 +13,18 @@ vi.mock('@tanstack/react-router', () => ({
   useLocation: () => ({ pathname: '/' }),
 }));
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (_k: string, fallback?: string) => fallback ?? _k }),
-  initReactI18next: { type: '3rdParty', init: vi.fn() },
-}));
+// Object options go through a real i18next instance so its interpolation (and HTML escaping) is exercised.
+vi.mock('react-i18next', async () => {
+  const i18n = (await import('i18next')).default.createInstance();
+  await i18n.init({ lng: 'en', resources: {} });
+  return {
+    useTranslation: () => ({
+      t: (_k: string, opts?: string | Record<string, unknown>) =>
+        typeof opts === 'object' ? i18n.t(_k, opts) : (opts ?? _k),
+    }),
+    initReactI18next: { type: '3rdParty', init: vi.fn() },
+  };
+});
 
 vi.mock('@client/config/general', () => ({ APP_NAME: 'TestApp' }));
 
@@ -63,8 +71,9 @@ vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({ currentUser: { id: 'user-1', createdAt: '2020-01-01T00:00:00Z' } }),
 }));
 
+let mockAgentsEnabled = false;
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
-  useFeatureEnabled: () => ({ isFeatureEnabled: () => false }),
+  useFeatureEnabled: () => ({ isFeatureEnabled: () => mockAgentsEnabled }),
 }));
 
 vi.mock('@client/app/hooks/useIsMobile', () => ({
@@ -152,7 +161,11 @@ vi.mock('./ProjectModal', () => ({ default: () => null }));
 vi.mock('./TagModal', () => ({ default: () => null }));
 vi.mock('@client/app/components/common/ShareModal', () => ({ default: () => null }));
 vi.mock('@client/app/components/ConfirmActionModal', () => ({ default: () => null }));
-vi.mock('@client/app/components/Session/SearchBar', () => ({ default: () => null }));
+vi.mock('@client/app/components/Session/SearchBar', () => ({
+  default: ({ handleChange }: { handleChange: (v: string) => void }) => (
+    <input data-testid="search-stub" onChange={e => handleChange(e.target.value)} />
+  ),
+}));
 vi.mock('@client/app/components/Notebook/Search/AdvancedSearchDrawer', () => ({ default: () => null }));
 
 // Test wrapper
@@ -194,6 +207,7 @@ const emptyInfiniteQuery = {
 // Setup
 beforeEach(() => {
   vi.clearAllMocks();
+  mockAgentsEnabled = false;
   mockUseGetSharedSessions.mockReturnValue(emptyInfiniteQuery);
   mockUseGetFavoriteSessions.mockReturnValue({ data: undefined, isFetching: false });
   mockUseGetAgents.mockReturnValue({ data: undefined, isLoading: false });
@@ -255,6 +269,130 @@ describe('CombinedNotebooks — project-session deduplication', () => {
 
     expect(selectableIds).not.toContain('session-p1');
     expect(selectableIds).toContain('session-loose');
+  });
+});
+
+describe('CombinedNotebooks - search empty state', () => {
+  const search = (value: string) => fireEvent.change(screen.getByTestId('search-stub'), { target: { value } });
+
+  it('shows an empty state when a query matches nothing', async () => {
+    mockUseGetOwnSessions.mockReturnValue({
+      data: { pages: [{ data: [], hasMore: false }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetching: false,
+    });
+    renderComponent();
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+
+    search('zzqx');
+
+    expect(await screen.findByTestId('notebook-search-empty-state')).toHaveTextContent('No results for "zzqx"');
+  });
+
+  it('shows the query as typed, without HTML escapes', async () => {
+    mockUseGetOwnSessions.mockReturnValue({
+      data: { pages: [{ data: [], hasMore: false }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetching: false,
+    });
+    renderComponent();
+
+    search(`it's Q&A "a/b"`);
+
+    expect(await screen.findByTestId('notebook-search-empty-state')).toHaveTextContent(
+      `No results for "it's Q&A "a/b""`
+    );
+  });
+
+  it('treats a whitespace-only query as an empty box', async () => {
+    renderComponent();
+    search('Chain');
+    await waitFor(() => expect(mockUseGetOwnSessions).toHaveBeenLastCalledWith('Chain', undefined, undefined));
+
+    search('   ');
+
+    await waitFor(() => expect(mockUseGetOwnSessions).toHaveBeenLastCalledWith('', undefined, undefined));
+    expect(mockUseGetSharedSessions).toHaveBeenLastCalledWith('', undefined);
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+  });
+
+  it('sends the query to the server lists without surrounding whitespace', async () => {
+    renderComponent();
+
+    search('  Chain  ');
+
+    await waitFor(() => expect(mockUseGetOwnSessions).toHaveBeenLastCalledWith('Chain', undefined, undefined));
+    expect(mockUseGetSharedSessions).toHaveBeenLastCalledWith('Chain', undefined);
+  });
+
+  it('does not show it when the query has results', () => {
+    mockUseGetOwnSessions.mockReturnValue({
+      data: { pages: [{ data: [makeSession('s1')], hasMore: false }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetching: false,
+    });
+    renderComponent();
+    search('Session');
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+  });
+
+  it.each([
+    [
+      'a favorite',
+      () => mockUseGetFavoriteSessions.mockReturnValue({ data: [makeSession('fav-1')], isFetching: false }),
+    ],
+    [
+      'a project',
+      () =>
+        mockUseSearchProjects.mockReturnValue({
+          data: { pages: [{ data: [makeProject('project-1', [])], hasMore: false }] },
+          isLoading: false,
+        }),
+    ],
+    [
+      'an agent',
+      () => {
+        mockAgentsEnabled = true;
+        mockUseGetAgents.mockReturnValue({
+          data: [{ id: 'agent-1', name: 'Agent agent-1', triggerWords: [] }],
+          isLoading: false,
+        });
+      },
+    ],
+  ])('does not show it when only %s matches', (_label, arrange) => {
+    arrange();
+    renderComponent();
+    search('1');
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+  });
+
+  it('shows it when the notebooks filter hides the only match, a project', async () => {
+    mockUseSearchProjects.mockReturnValue({
+      data: { pages: [{ data: [makeProject('project-1', [])], hasMore: false }] },
+      isLoading: false,
+    });
+    renderComponent();
+    await openFiltersPanel();
+    fireEvent.click(screen.getByTestId('sidenav-filter-notebooks'));
+    search('project');
+    expect(await screen.findByTestId('notebook-search-empty-state')).toBeInTheDocument();
+  });
+
+  it('does not show it when a session query failed', () => {
+    mockUseGetOwnSessions.mockReturnValue({ ...emptyInfiniteQuery, isError: true });
+    renderComponent();
+    search('zzqx');
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
+  });
+
+  it('does not show it while the list is still fetching', () => {
+    mockUseGetOwnSessions.mockReturnValue({ ...emptyInfiniteQuery, isFetching: true });
+    renderComponent();
+    search('zzqx');
+    expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
   });
 });
 

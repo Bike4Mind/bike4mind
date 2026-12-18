@@ -206,6 +206,23 @@ describe('approveApproval', () => {
     expect(mocks.repo.claim).not.toHaveBeenCalled();
   });
 
+  it('lets any holder of credits:approve_self_grant, a Super Admin included, decide that request', async () => {
+    mocks.repo.findById.mockResolvedValue(approvalOf({ requiredPermission: 'credits:approve_self_grant' }));
+    const holder = { adminPermissions: ['credits:approve_self_grant'] };
+
+    await approveApproval(fullAdmin(APPROVER), ID);
+    await approveApproval(fullAdmin(APPROVER, holder), ID);
+    expect(mocks.execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a delegated admin without credits:approve_self_grant for that request', async () => {
+    mocks.repo.findById.mockResolvedValue(approvalOf({ requiredPermission: 'credits:approve_self_grant' }));
+    const delegated = reqAs({ id: APPROVER, adminPermissions: ['credits:adjust'] });
+
+    await expect(approveApproval(delegated, ID)).rejects.toMatchObject({ statusCode: 403 });
+    expect(mocks.repo.claim).not.toHaveBeenCalled();
+  });
+
   it('answers 410 and closes an expired record', async () => {
     mocks.repo.findById.mockResolvedValue(approvalOf({ expiresAt: new Date(Date.now() - 1) }));
     await expect(approveApproval(fullAdmin(APPROVER), ID)).rejects.toMatchObject({ statusCode: 410 });

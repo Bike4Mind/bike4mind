@@ -4,6 +4,7 @@ import {
   type ISecurityFindingRunDocument,
 } from '@bike4mind/database';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { IInternalTeamMemberDocument, type CreateIpBlockRequest, type IpBlockScope } from '@bike4mind/common';
 import type {
@@ -12,7 +13,6 @@ import type {
   IncidentState,
 } from '@bike4mind/server-utils/app/components/admin/SecurityDashboard/incidentTypes';
 import type { SignupAnomalySnapshot } from '@bike4mind/server-utils/app/utils/signupAnomaly';
-import type { SecopsTriageStatusResponse } from '@client/pages/api/admin/secops-triage/status';
 
 export interface DeploymentInfo {
   stage: string;
@@ -181,7 +181,7 @@ export const useGetApiUsage = (options?: { refetchInterval?: number }) => {
 // Security Dashboard (Admin)
 export type SecurityCheckStatus = 'pass' | 'warning' | 'fail' | 'disabled';
 
-export type SecurityCheckId = 'web' | 'cloud';
+export type SecurityCheckId = 'web';
 
 export interface SecurityCheckSummary {
   id: SecurityCheckId;
@@ -255,46 +255,6 @@ export const useSecurityDashboardWeb = () => {
     refetchOnMount: true,
   });
 };
-
-export interface RunSecurityScanResponse {
-  canRun: boolean;
-  queued?: boolean;
-  reason?: string;
-  hoursRemaining?: number;
-}
-
-export const useRunWebSecurityScan = () => {
-  const queryClient = useQueryClient();
-
-  return useMutation<RunSecurityScanResponse>({
-    mutationFn: async () => {
-      const res = await api.post<RunSecurityScanResponse>('/api/admin/security-dashboard/web');
-      return res.data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'security-dashboard', 'overview'] });
-      queryClient.invalidateQueries({ queryKey: ['admin', 'security-dashboard', 'web'] });
-    },
-  });
-};
-
-export interface SecurityDashboardCloudSnapshot {
-  stage: string;
-  scanType: 'cloud';
-  targetUrl: string;
-  status: SecurityCheckStatus; // 'pass' | 'warning' | 'fail'
-  score: number;
-  summary: string;
-  findings: Array<{
-    id: string;
-    title: string;
-    severity: 'critical' | 'high' | 'medium' | 'low';
-    description: string;
-    recommendation?: string;
-    documentationUrl?: string;
-  }>;
-  checkedAt: string;
-}
 
 export interface SecurityDashboardProwlerSnapshot {
   stage: string;
@@ -397,23 +357,6 @@ export interface SecurityDashboardWafLogsInsightsOverview {
   };
   reason?: 'no-webacl' | 'no-logging-config' | 'no-log-destination' | 'no-data';
 }
-
-export const SECURITY_DASHBOARD_CLOUD_QUERY_KEY = ['admin', 'security-dashboard', 'cloud'] as const;
-
-export const useSecurityDashboardCloud = (refetchInterval: number | false = false) => {
-  return useQuery<SecurityDashboardCloudSnapshot>({
-    queryKey: SECURITY_DASHBOARD_CLOUD_QUERY_KEY,
-    queryFn: async () => {
-      const res = await api.get<SecurityDashboardCloudSnapshot>('/api/admin/security-dashboard/cloud');
-      return res.data;
-    },
-    refetchInterval,
-    staleTime: 5 * 60 * 1000, // 5 minutes
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
-    refetchOnMount: true,
-  });
-};
 
 export const SECURITY_DASHBOARD_PROWLER_QUERY_KEY = ['admin', 'security-dashboard', 'cloud-prowler'] as const;
 
@@ -522,106 +465,63 @@ export const useSecurityDashboardWafBlockedRequests = (params: { range: WafRange
   });
 };
 
-export const useRunCloudSecurityScan = () => {
-  return useMutation<RunSecurityScanResponse>({
-    mutationFn: async () => {
-      const res = await api.post<RunSecurityScanResponse>('/api/admin/security-dashboard/cloud');
-      return res.data;
-    },
-  });
-};
+export interface IssueFilingRun {
+  /** The scan source the findings came from, e.g. 'web-owasp' or 'cloud'. */
+  scanSource: string;
+  status: 'completed' | 'failed' | 'skipped';
+  /** Why a run was skipped. */
+  reason?: string;
+  dryRun: boolean;
+  findingCount: number;
+  counts?: {
+    created: number;
+    updated: number;
+    reopened: number;
+    closed: number;
+    suppressed: number;
+    belowThreshold: number;
+    overCap: number;
+  };
+  error?: string;
+  startedAt: string;
+  durationMs?: number;
+}
 
-export const useRunProwlerScan = () => {
-  return useMutation<{ queued: boolean; environment: string }>({
-    mutationFn: async () => {
-      const res = await api.post<{ queued: boolean; environment: string }>(
-        '/api/admin/security-dashboard/cloud-prowler'
-      );
-      return res.data;
-    },
-    // Prowler results arrive asynchronously (~10 min via GitHub Actions).
-    // No automatic invalidation - the user refreshes the Prowler Audit tab
-    // when they expect the scan to be complete.
-  });
-};
-
-export const SECOPS_TRIAGE_STATUS_QUERY_KEY = ['admin', 'secops-triage', 'status'] as const;
-
-/** Issue filing readiness for the saved settings, plus the recent filing runs. */
-export const useSecopsTriageStatus = () => {
-  return useQuery<SecopsTriageStatusResponse>({
-    queryKey: SECOPS_TRIAGE_STATUS_QUERY_KEY,
-    queryFn: async () => (await api.get<SecopsTriageStatusResponse>('/api/admin/secops-triage/status')).data,
-  });
-};
-
-// Security Scan Schedules
-export interface SecurityScanSchedule {
+/** What the issue filing status endpoint answers, served by the package that registers the Issue filing page. */
+export interface IssueFilingStatus {
   stage: string;
-  scanType: string;
   enabled: boolean;
-  dayOfWeek: number;
-  timeOfDay: string;
-  nextRunAt: string | null;
-  lastRunAt?: string | null;
+  dryRun: boolean;
+  severityThreshold: 'critical' | 'high';
+  maxIssuesPerScan: number;
+  github: {
+    connected: boolean;
+    repo: string | null;
+    /** Null when there is no connection, or when the lookup failed (`checkError`). */
+    check: { ok: true } | { ok: false; reason: string } | null;
+    checkError?: boolean;
+  };
+  /** Newest first. */
+  recentRuns: IssueFilingRun[];
+  /** The newest run of each scan source, newest first. */
+  latestRunPerSource: IssueFilingRun[];
 }
 
-export const useSecurityScanSchedule = (scanType: string) => {
-  return useQuery<SecurityScanSchedule>({
-    queryKey: ['admin', 'security-scan-schedule', scanType],
+export const ISSUE_FILING_STATUS_QUERY_KEY = ['admin', 'issue-filing', 'status'] as const;
+
+/** Issue filing status; null when the endpoint is not deployed. Pass whether the Issue filing page is registered. */
+export const useIssueFilingStatus = (enabled: boolean) => {
+  return useQuery<IssueFilingStatus | null>({
+    queryKey: ISSUE_FILING_STATUS_QUERY_KEY,
     queryFn: async () => {
-      const res = await api.get<SecurityScanSchedule>(`/api/admin/security-scan-schedule/${scanType}`);
-      return res.data;
+      try {
+        return (await api.get<IssueFilingStatus>('/api/premium-sentinel/secops-triage/status')).data;
+      } catch (error) {
+        if (isAxiosError(error) && error.response?.status === 404) return null;
+        throw error;
+      }
     },
-    staleTime: 60 * 1000, // 1 minute
-    refetchOnWindowFocus: true,
-  });
-};
-
-/**
- * Batch response interface for all security scan schedules
- * Solves N+1 API problem by fetching all schedules in a single request
- */
-export interface SecurityScanSchedules {
-  web: Omit<SecurityScanSchedule, 'stage' | 'scanType'> | null;
-  cloud: Omit<SecurityScanSchedule, 'stage' | 'scanType'> | null;
-}
-
-/**
- * Fetch all security scan schedules in a single request
- * Replaces individual `useSecurityScanSchedule` calls with one batch request
- */
-export const useSecurityScanSchedules = () => {
-  return useQuery<SecurityScanSchedules>({
-    queryKey: ['admin', 'security-scan-schedules'],
-    queryFn: async () => {
-      const res = await api.get<SecurityScanSchedules>('/api/admin/security-scan-schedules');
-      return res.data;
-    },
-    staleTime: 60 * 1000, // 1 minute
-    refetchOnWindowFocus: true,
-  });
-};
-
-export const useUpdateSecurityScanSchedule = (scanType: string) => {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (config: { enabled: boolean }) => {
-      const res = await api.post(`/api/admin/security-scan-schedule/${scanType}`, config);
-      return res.data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ['admin', 'security-scan-schedule', scanType],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['admin', 'security-scan-schedules'],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['admin', 'security-dashboard', 'overview'],
-      });
-    },
+    enabled,
   });
 };
 
@@ -725,8 +625,9 @@ export const useRunAttackSimulation = () => {
   });
 };
 
-export const useSecurityIncidentSignals = (range: IncidentRange) => {
+export const useSecurityIncidentSignals = (range: IncidentRange, options?: { enabled?: boolean }) => {
   return useQuery<IncidentSignals>({
+    enabled: options?.enabled ?? true,
     queryKey: ['admin', 'security-dashboard', 'incident-signals', range],
     queryFn: async () => {
       const res = await api.get<IncidentSignals>('/api/admin/security-dashboard/incident-signals', {

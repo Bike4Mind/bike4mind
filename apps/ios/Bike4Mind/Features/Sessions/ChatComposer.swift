@@ -20,6 +20,7 @@ struct ChatComposer: View {
   @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 24
   @ScaledMetric(relativeTo: .title) private var sendSize: CGFloat = 32
   @ScaledMetric(relativeTo: .title) private var sendGlyphSize: CGFloat = 14
+  @State private var sendTicks = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: Tokens.Spacing.xs) {
@@ -31,6 +32,7 @@ struct ChatComposer: View {
       }
       row
     }
+    .sensoryFeedback(Haptic.tap.feedback, trigger: sendTicks)
     .padding(Tokens.Spacing.s + Tokens.Spacing.xs)
     .background {
       Tokens.Palette.panel
@@ -117,16 +119,16 @@ struct ChatComposer: View {
     .padding(.horizontal, Tokens.Spacing.xs)
     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     .submitLabel(.send)
-    .onSubmit { if canSend { onSend() } }
+    .onSubmit(submit)
     .accessibilityIdentifier("chat-composer-field")
   }
 
   /// Web SessionToolbar: a solid primary 32pt square at radius sm with a small arrow.
   private var sendButton: some View {
-    Button(action: onSend) {
+    Button(action: submit) {
       Image(systemName: "arrow.up")
         .font(.system(size: sendGlyphSize, weight: .semibold))
-        .foregroundStyle(.white)
+        .foregroundStyle(canSend ? Tokens.Palette.sendButtonGlyph : .white)
         .frame(width: sendSize, height: sendSize)
         .background(
           Tokens.Palette.sendButton.opacity(canSend ? 1 : 0.4),
@@ -137,6 +139,12 @@ struct ChatComposer: View {
     .frame(minWidth: 44, minHeight: 44)
     .accessibilityLabel("Send")
     .accessibilityIdentifier("chat-composer-send")
+  }
+
+  private func submit() {
+    guard canSend else { return }
+    sendTicks += 1
+    onSend()
   }
 
   private func icon(_ name: String) -> some View {

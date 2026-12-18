@@ -1,11 +1,4 @@
-import {
-  Organization,
-  User,
-  billingMismatchRepository,
-  convertPipelineForDocumentDB,
-  executeFacetCompatible,
-  mongoose,
-} from '@bike4mind/database';
+import { Organization, User, billingMismatchRepository, mongoose } from '@bike4mind/database';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { userService } from '@bike4mind/services';
 import type {
@@ -298,13 +291,16 @@ export async function listAdminSubscriptions(
   const catalog = subscriptionPlanCatalog();
   const { match, searchTruncated, mismatchTruncated } = await adminSubscriptionsMatch(params, now, catalog);
   const pipeline = asStages([{ $match: match }, { $sort: adminSubscriptionsSort(params.sortField, params.sortOrder) }]);
-  const [result] = await executeFacetCompatible(
-    Subscription,
-    convertPipelineForDocumentDB(pipeline),
-    {
-      totalCount: [{ $count: 'count' }],
-      paginatedResults: [{ $skip: (params.page - 1) * params.limit }, { $limit: params.limit }],
-    },
+  const [result] = await Subscription.aggregate(
+    [
+      ...pipeline,
+      {
+        $facet: {
+          totalCount: [{ $count: 'count' }],
+          paginatedResults: [{ $skip: (params.page - 1) * params.limit }, { $limit: params.limit }],
+        },
+      },
+    ],
     { maxTimeMS: LIST_MAX_TIME_MS }
   );
   const total: number = result.totalCount[0]?.count ?? 0;
@@ -333,19 +329,22 @@ export async function adminSubscriptionsSummary(
   // rather than relying on the `mismatch` filter being set.
   const mismatched = await mismatchRowCondition();
   const [[result], counts, orphans] = await Promise.all([
-    executeFacetCompatible(
-      Subscription,
-      convertPipelineForDocumentDB(asStages([{ $match: match }])),
-      {
-        total: [{ $count: 'count' }],
-        paying: [{ $match: views.paying }, { $count: 'count' }],
-        pastDue: [{ $match: views.pastDue }, { $count: 'count' }],
-        comped: [{ $match: views.comped }, { $count: 'count' }],
-        churned: [{ $match: views.churned }, { $count: 'count' }],
-        mismatched: [{ $match: mismatched.condition }, { $count: 'count' }],
-        mrr: mrrGroupStages(),
-        pastDueMrr: mrrGroupStages(views.pastDue),
-      },
+    Subscription.aggregate(
+      asStages([
+        { $match: match },
+        {
+          $facet: {
+            total: [{ $count: 'count' }],
+            paying: [{ $match: views.paying }, { $count: 'count' }],
+            pastDue: [{ $match: views.pastDue }, { $count: 'count' }],
+            comped: [{ $match: views.comped }, { $count: 'count' }],
+            churned: [{ $match: views.churned }, { $count: 'count' }],
+            mismatched: [{ $match: mismatched.condition }, { $count: 'count' }],
+            mrr: mrrGroupStages(),
+            pastDueMrr: mrrGroupStages(views.pastDue),
+          },
+        },
+      ]),
       { maxTimeMS: LIST_MAX_TIME_MS }
     ),
     billingMismatchRepository.openCounts(),
@@ -366,6 +365,7 @@ export async function adminSubscriptionsSummary(
       lastSeenAt: counts.lastSeenAt?.toISOString() ?? null,
       orphans: orphans.map(finding => ({
         stripeSubscriptionId: finding.stripeSubscriptionId,
+        kind: finding.kind === 'duplicate_live' ? 'duplicate_live' : 'orphan_stripe',
         ownerType: finding.ownerType,
         ownerId: finding.ownerId,
         stripeStatus: finding.stripeStatus,

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_TOOL_CALLS_CEILING } from '../constants/llmLimits';
+import { KB_TOOL_LIMIT_MAX, KB_TOOL_LIMIT_MIN, MAX_TOOL_CALLS_CEILING } from '../constants/llmLimits';
 import { DATA_LAKE_GROUNDING_MODES } from '../constants/dataLakes';
 import {
   CHAT_HISTORY_ITEM_TYPES,
@@ -7,10 +7,13 @@ import {
   SESSION_ORIGIN_CHANNELS,
 } from '../types/entities/SessionTypes';
 import { PaginationQuerySchema, paginatedResponseSchema } from './pagination';
+import { SESSION_RETENTION_MODES } from '../sessionRetention';
 
 // Shared by the request and response schemas below - kept to one definition so the two
 // can't quietly diverge on what a tag looks like.
 const SessionTagSchema = z.object({ name: z.string(), strength: z.number() });
+
+const kbToolLimit = z.number().int().min(KB_TOOL_LIMIT_MIN).max(KB_TOOL_LIMIT_MAX).optional();
 
 /**
  * Request schema for PUT /api/sessions/{id}. This is the exact field allowlist
@@ -153,6 +156,10 @@ export const SessionResponseSchema = z.object({
     .optional()
     .describe("The chat's prompt-cache lifetime. Absent when never set, which follows your default."),
   lastUsedModel: z.string().nullish(),
+  retentionMode: z
+    .enum(SESSION_RETENTION_MODES)
+    .optional()
+    .describe('`temporary` for a temporary chat. Absent on an ordinary notebook.'),
   // Plain z.date(), not z.coerce.date(): these are always set on a session (ISession has
   // them as required Date fields), and coerce accepts null (Date(null) -> epoch) which
   // zod-to-openapi then renders as a falsely-nullable field in the generated spec.
@@ -194,7 +201,9 @@ export const ListSessionsQuerySchema = PaginationQuerySchema.extend({
     .min(1)
     .max(200)
     .optional()
-    .describe('Case-insensitive substring match on the session name, its summary, or a tag name.'),
+    .describe(
+      'Case-insensitive substring match on the session name, its summary, or a tag name. Leading and trailing whitespace is ignored; a whitespace-only term lists all sessions.'
+    ),
   surface: z
     .string()
     .min(1)
@@ -282,15 +291,34 @@ export const CreateSessionRequestSchema = z.object({
   citationStyle: z.enum(['named', 'indexed']).optional(),
   temperature: z.number().optional(),
   maxToolCalls: z.number().int().positive().max(MAX_TOOL_CALLS_CEILING).optional(),
+  kbMaxSearches: kbToolLimit.describe('Knowledge-base searches allowed per completion. Absent uses the default of 3.'),
+  kbMaxRetrieves: kbToolLimit.describe(
+    'Knowledge-base retrieves allowed per completion. Absent uses the default of 2.'
+  ),
   autoNamePlaceholder: z.string().optional(),
   tags: z.array(SessionTagSchema).optional(),
   lastUsedModel: z.string().nullish(),
+  retentionMode: z
+    .enum(SESSION_RETENTION_MODES)
+    .optional()
+    .describe(
+      'Send `temporary` for a temporary chat: kept out of notebook lists and search, never shared, ' +
+        'exported or used for memory, and deleted 30 days after it is created. `standard` or absent ' +
+        'creates an ordinary notebook. A temporary chat never joins a project, so `projectId` is ignored.'
+    ),
 });
 
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>;
 
-/** Query for GET /api/v1/sessions/{id}/quests: the pagination convention, nothing more. */
-export const ListSessionQuestsQuerySchema = PaginationQuerySchema;
+/** Query for GET /api/v1/sessions/{id}/quests: the pagination convention plus the listing order. */
+export const ListSessionQuestsQuerySchema = PaginationQuerySchema.extend({
+  order: z
+    .enum(['asc', 'desc'])
+    .default('asc')
+    .describe(
+      'Listing order: `asc` is oldest first (the default), `desc` is newest first. A cursor only continues the order it was issued for.'
+    ),
+});
 
 export type ListSessionQuestsQuery = z.infer<typeof ListSessionQuestsQuerySchema>;
 

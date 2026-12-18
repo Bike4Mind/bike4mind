@@ -97,6 +97,19 @@ public final class ChatViewModel {
     TranscriptMapper.messages(from: turns)
   }
 
+  /// `turns` for Copy/Share transcript: a prompt that never reached the server is left out, and the note
+  /// written on the client for an untracked agent run is not passed off as the assistant's reply.
+  public var exportTurns: [QuestTurn] {
+    turns.compactMap { turn in
+      guard sendFailures[turn.id] == nil else { return nil }
+      guard turn.id.hasPrefix("local-"), turn.reply == Self.untrackedRunReply else { return turn }
+      return QuestTurn(
+        id: turn.id, prompt: turn.prompt, reply: nil, status: turn.status, kind: turn.kind,
+        errorCode: turn.errorCode, createdAt: turn.createdAt, creditsUsed: turn.creditsUsed,
+        pendingAction: turn.pendingAction, rawReplyLength: nil)
+    }
+  }
+
   /// Whether the composer can offer "run as agent": only when this build wires a run service.
   public var canRunAgent: Bool { agentRuns != nil }
 
@@ -170,17 +183,23 @@ public final class ChatViewModel {
     guard let pendingActions else { return }
     let target = PendingActionTarget(questID: questID, pendingActionTs: action.timestampMillis)
     guard approvalStates[target]?.offersDecision ?? true else { return }
-    approvalStates[target] = .submitting(decision)
+    setApprovalState(.submitting(decision), for: target)
     do {
       let result = try await pendingActions.respond(to: target, decision: decision)
-      approvalStates[target] = .answered(result)
+      setApprovalState(.answered(result), for: target)
       await refresh()
     } catch let failure as PendingActionFailure {
-      approvalStates[target] = .failed(failure)
+      setApprovalState(.failed(failure), for: target)
       if !failure.isRetryable { await refresh() }
     } catch {
-      approvalStates[target] = .failed(.api(.malformedResponse))
+      setApprovalState(.failed(.api(.malformedResponse)), for: target)
     }
+  }
+
+  private func setApprovalState(_ state: ApprovalCardState, for target: PendingActionTarget) {
+    let old = approvalStates[target]
+    approvalStates[target] = state
+    play(Haptic.approval(from: old, to: state))
   }
 
   // MARK: - Sending
@@ -202,6 +221,7 @@ public final class ChatViewModel {
       let prompt = liveTurns[index].prompt
     else { return }
     sendFailures[questID] = nil
+    play(.tap)
     liveTurns[index] = liveTurns[index].updating(status: .pending)
     await submit(prompt, localID: questID)
   }
@@ -464,7 +484,7 @@ public final class ChatViewModel {
     liveTurns.removeAll { finished.contains($0.id) || (settled.contains($0.id) && ($0.status?.isTerminal ?? true)) }
   }
 
-  private func play(_ haptic: ChatHaptic?) {
+  private func play(_ haptic: Haptic?) {
     guard let haptic else { return }
     hapticSequence += 1
     hapticTrigger = HapticTrigger(haptic: haptic, sequence: hapticSequence)

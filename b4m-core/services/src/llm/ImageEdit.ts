@@ -1,5 +1,6 @@
 import { getEffectiveLLMApiKeys, GetEffectiveApiKeyAdapters } from '../apiKeyService';
 import {
+  type IImageProviderUsage,
   IChatHistoryItemDocument,
   IConnection,
   ISessionDocument,
@@ -74,6 +75,7 @@ import { z } from 'zod';
 import type { ImageCreditHolds } from './imageCreditHolds';
 import type { ImageGenerationRun } from './ImageGeneration';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
+import { assertKeyMonthlySpendWithinCap, type KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
 import { moderateImageOrThrow } from './imageModerationGate';
 import { resolveModerationOpenaiKey } from './moderationOpenaiKey';
@@ -166,6 +168,8 @@ interface IImageEditServiceOptions {
     imageModerationIncidents?: { record(input: ImageModerationIncidentInput): Promise<unknown> };
     /** Checked before the provider call when credits are off; the credit hold checks it otherwise. */
     spendFreezes: Pick<ISpendFreezeRepository, 'findActiveForSubject'>;
+    /** Per-key monthly spend cap, checked before the hold with credits on or off. */
+    keySpend: KeySpendMeterDb;
   } & GetEffectiveApiKeyAdapters['db'];
   startImageEditProcess: (body: ImageEditBody) => Promise<void>;
   /** Reserves the estimate before the provider call. Required so the app factory cannot drop the hold. */
@@ -686,6 +690,7 @@ export class ImageEditService {
       if (!providerApiKey) throw new NotFoundError(`API Key not found for ${provider}`);
 
       let usageCostUsd = 0;
+      await assertKeyMonthlySpendWithinCap(apiKeyId, this.db.keySpend);
       if (adminSettingsEnforceCredits && model && this.db.creditTransactions) {
         const { requiredCredits, usdCost } = await this.estimateCredits(userId, model, {
           size,
@@ -804,13 +809,16 @@ export class ImageEditService {
         );
       }
 
+      let imageProviderUsage: IImageProviderUsage | undefined;
       let service: BFLImageService | GeminiImageService | OpenAIImageService;
       if (provider === 'bfl') {
         service = aiImageService('bfl', providerApiKey, logger, this.imageProcessorLambdaName);
       } else if (provider === 'gemini') {
         service = aiImageService('gemini', providerApiKey, logger, this.imageProcessorLambdaName);
       } else {
-        service = aiImageService('openai', providerApiKey, logger, this.imageProcessorLambdaName);
+        service = aiImageService('openai', providerApiKey, logger, this.imageProcessorLambdaName, usage => {
+          imageProviderUsage = usage;
+        });
       }
 
       const sourceBase64Image = await imageUrlToBase64(sourceImageUrl);
@@ -1050,6 +1058,7 @@ export class ImageEditService {
             ownerType: organization ? CreditHolderType.Organization : CreditHolderType.User,
             sessionId,
             feature: 'image_edit',
+            ...(imageProviderUsage && { imageProviderUsage }),
             provider,
             model,
             // Prompt tokens actually sent to the model, as reported by truncateImagePrompt. Image

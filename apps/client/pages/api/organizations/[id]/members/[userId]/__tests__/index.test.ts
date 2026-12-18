@@ -46,6 +46,7 @@ const revokeAccess = vi.hoisted(() =>
     return {
       organization: { id: 'org1', userId: 'owner1', name: 'Acme', stripeCustomerId: 'cus_SECRET', users: [] },
       revokedOrgBilledApiKeyIds: ['key-1', 'key-2'],
+      transferredPageCount: 4,
     };
   })
 );
@@ -96,9 +97,23 @@ vi.mock('@bike4mind/database', () => ({
   projectRepository: {},
   sessionRepository: {},
   dataLakeAccessGrantRepository: {},
+  dataLakeGrantOfferRepository: {},
   lakeConfigChangeEventRepository: {},
   adminSettingsRepository: {},
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    lakeConfigChangeEventRepository: root.lakeConfigChangeEventRepository,
+  };
+});
 vi.mock('@bike4mind/database/infra', () => ({ organizationRepository: {} }));
 vi.mock('@bike4mind/database/auth', () => ({ userRepository: {}, userApiKeyRepository: {} }));
 vi.mock('@bike4mind/database/social', () => ({ groupRepository: {}, inviteRepository: {} }));
@@ -180,7 +195,7 @@ describe('DELETE /api/organizations/[id]/members/[userId]', () => {
         actorScope: 'organization',
         target: expect.objectContaining({ kind: 'user', id: 'member2' }),
         organizationId: 'org1',
-        details: { organizationName: 'Acme', revokedOrgBilledKeys: 2 },
+        details: { organizationName: 'Acme', revokedOrgBilledKeys: 2, transferredPages: 4 },
       })
     );
     expect(res._getJSONData().revokedOrgBilledKeys).toBe(2);
@@ -294,6 +309,11 @@ describe('DELETE /api/organizations/[id]/members/[userId] - content transfer', (
       expect.objectContaining({ db: expect.objectContaining({ fabFiles: expect.anything() }) })
     );
     expect(txState.persisted).toEqual(['reassign', 'revoke']);
+    expect(revokeAccess).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ pageSuccessorUserId: 'member3' }),
+      expect.anything()
+    );
     expect(recordAdminActionFromRequest).toHaveBeenCalledTimes(2);
     expect(recordAdminActionFromRequest).toHaveBeenLastCalledWith(
       req,

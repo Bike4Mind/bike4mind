@@ -1,32 +1,6 @@
 import type { BrowserPaneBounds } from '@shared/ipc';
 
 /**
- * Whether the agent's browser is showing, remembered per machine.
- *
- * Window chrome rather than anything about a conversation - the same reasoning, the same key
- * prefix and the same blocked-storage fallback as the task panel flags in backgroundTasks.ts.
- * Off until it is asked for: a pane that takes half the window has to be opened deliberately.
- */
-const STORAGE_KEY = 'b4m.browserPane.open';
-
-export function readBrowserPaneOpen(): boolean {
-  try {
-    return window.localStorage.getItem(STORAGE_KEY) === '1';
-  } catch {
-    // Storage blocked. Closed for this run, which is the default anyway.
-    return false;
-  }
-}
-
-export function writeBrowserPaneOpen(open: boolean): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, open ? '1' : '0');
-  } catch {
-    // Kept for this run; losing it on the next launch beats throwing out of a click.
-  }
-}
-
-/**
  * How wide the pane opens, until it is dragged; see browserPaneWidth.ts.
  *
  * A page rendered at the pane's width is the page the agent then snapshots, so this is not

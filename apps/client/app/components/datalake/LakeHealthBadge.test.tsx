@@ -259,7 +259,7 @@ describe('LakeHealthBadge render', () => {
       </Wrapper>
     );
     const badge = screen.getByTestId('datalake-health-badge-l1');
-    expect(badge).toHaveTextContent('Not serving: draft');
+    expect(badge).toHaveTextContent('Draft, not used in answers');
     expect(badge).not.toHaveTextContent('Reachable');
   });
 });

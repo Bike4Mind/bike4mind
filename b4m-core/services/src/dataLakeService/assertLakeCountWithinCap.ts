@@ -3,8 +3,9 @@ import {
   DATA_LAKE_LIMIT_REACHED_CODE,
   DATA_LAKE_MAX_LAKES_PER_USER_DEFAULT,
   DATA_LAKE_MAX_LAKES_PER_USER_MAX,
+  ForbiddenError,
 } from '@bike4mind/common';
-import { ForbiddenError, getSettingsByNames } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
 
 const SETTING_KEY = 'dataLakeMaxLakesPerUser';
 

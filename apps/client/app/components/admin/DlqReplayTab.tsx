@@ -22,6 +22,7 @@ import {
 } from '@client/app/components/admin/shared';
 import { useAdminListUrlState } from '@client/app/components/admin/shared/useAdminListUrlState';
 import { ADMIN_REGION_GAP, adminSurface } from '@client/app/components/admin/shared/adminStyles';
+import { AnalyticsTermHelp } from './EventMetrics/components/AnalyticsTermHelp';
 import { DlqMessageDrawer } from './DlqMessageDrawer';
 import { DlqHistoryView } from './DlqHistoryView';
 import { DlqMessagesTable } from './DlqMessagesTable';
@@ -186,7 +187,13 @@ const DlqReplayTab: React.FC = () => {
         <StatStrip aria-label="Dead-letter queue totals">
           <StatTile
             label="Dead-letter queues"
-            help="Queues this stage creates. The rest of the registry are stage-gated queues (for example scheduled jobs) that this stage does not create."
+            help={
+              <AnalyticsTermHelp
+                term="Dead-letter queues"
+                testId="dlq-stats-total-help-btn"
+                description="Queues this stage creates. The rest of the registry are stage-gated queues (for example scheduled jobs) that this stage does not create."
+              />
+            }
             value={<span data-testid="dlq-stats-total">{stageQueues.length.toLocaleString()}</span>}
             comparison={
               <span data-testid="dlq-stats-registry">

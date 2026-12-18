@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { chatCompletionScaling } from '../chatCompletionCapacity';
+import { chatCompletionScaling, subscriberFanoutScaling } from '../chatCompletionCapacity';
 import { PREVIEW_ASLEEP, PREVIEW_SLEEP_CRON, PREVIEW_WAKE_CRON, previewSleepTargets } from '../previewSleepConfig';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -35,6 +35,12 @@ describe('preview sleep config', () => {
       'subscriber-fanout': { min: 1, max: 1 },
     });
     expect(chatCompletionScaling(false)).toEqual({ min: 1, max: 2 });
+  });
+
+  it('wakes subscriber-fanout to the bounds its preview service is deployed with', () => {
+    const awake = previewSleepTargets().find(t => t.label === 'subscriber-fanout')?.awake;
+    const deployed = subscriberFanoutScaling(true);
+    expect(awake).toEqual({ min: deployed?.min, max: deployed?.max });
   });
 });
 
@@ -68,10 +74,12 @@ describe('preview sleep wiring', () => {
   });
 
   it('gives the web Lambda grants and targets only on preview, scoped to the own targets', () => {
-    const web = source.slice(source.indexOf('export const previewSleepForWeb'));
+    const exported = source.slice(source.indexOf('export const previewSleepForWeb'));
+    const web = exported.slice(0, exported.indexOf('export const previewSleepTargetsLink'));
     expect(web).toMatch(/^export const previewSleepForWeb = previewSleepEnabled\n\s*\?/);
-    expect(web.trimEnd()).toMatch(/: \{ environment: \{\}, permissions: \[\] \};$/);
+    expect(web.trimEnd()).toMatch(/: \{ environment: \{\}, targetsJson: '', permissions: \[\] \};$/);
     expect(web.slice(0, web.indexOf(': { environment: {}'))).toContain("NEXT_PUBLIC_PREVIEW_SLEEP_ENABLED: 'true',");
+    expect(exported).toContain("new sst.Linkable('previewSleepTargets', {");
     const register = web.slice(web.indexOf("'application-autoscaling:RegisterScalableTarget'"));
     expect(register.slice(0, register.indexOf('\n          },'))).toContain(
       'resources: targets.map(({ target }) => target.arn)'
@@ -87,6 +95,7 @@ describe('preview sleep wiring', () => {
     const webTs = readInfra('web.ts');
     expect(webTs).toContain('...previewSleepForWeb.permissions,');
     expect(webTs).toContain('...previewSleepForWeb.environment,');
+    expect(webTs).toMatch(/link: \[[^\]]*\n\s+previewSleepTargetsLink,/);
   });
 
   it('stands down on any stage the no-tasks alarms watch', () => {

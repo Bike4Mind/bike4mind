@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { ImageProviderUsage } from '../../imageProviderUsage';
+import { OpenAiNativeUsageObservations } from '../../openAiCacheWrite';
 import { PlatformAttribution, platformAccountingPayload } from './PlatformAccountingTypes';
 import { IBaseRepository } from './BaseTypes';
 import { IMongoDocument } from './common';
@@ -77,6 +79,8 @@ export const UsageEventRates = z.object({
   cacheWrite: z.number().optional(),
   /** Stamped only on a row that wrote with the 1-hour TTL. */
   cacheWrite1h: z.number().optional(),
+  /** The off-peak factor (ModelInfo.offPeak) already applied to every rate above; absent for an unscheduled model. */
+  offPeakMultiplier: z.number().optional(),
 });
 
 export type IUsageEventRates = z.infer<typeof UsageEventRates>;
@@ -89,6 +93,9 @@ export const UsageEventTurn = z.object({
   cacheWriteTokens: z.number().optional(),
   cacheWrite1hTokens: z.number().optional(),
   tierKey: z.number(),
+  /** Epoch ms the request was sent and its usage arrived (TurnUsage), which decide its off-peak multiplier. */
+  startedAt: z.number().optional(),
+  finishedAt: z.number().optional(),
 });
 
 export type IUsageEventTurn = z.infer<typeof UsageEventTurn>;
@@ -128,6 +135,8 @@ export const USAGE_EVENT_OPERATIONS = [
   'delegated_item',
   'document_obligation',
   'org_feedback_summary',
+  'quest_export_summary',
+  'lake_inconsistency_detection',
 ] as const;
 
 export type UsageEventOperation = (typeof USAGE_EVENT_OPERATIONS)[number];
@@ -263,7 +272,7 @@ export const AttributedUsageEvent = z.object({
   // source/apiKeyId. Both optional: recorders whose ledger write carries no
   // source leave them unset, and those rows fall into the UNCLASSIFIED_SOURCE
   // bucket in aggregation (mirrors the ledger).
-  /** Originating surface (web/cli/api/agent/system); unset => unclassified. */
+  /** Originating surface (web/cli/desktop/mcp/api/agent/system); unset => unclassified. */
   source: z.enum(COMPLETION_SOURCES).optional(),
   /** API key that authed the call; present only for API-key-authed usage. */
   apiKeyId: z.string().optional(),
@@ -278,9 +287,10 @@ export const AttributedUsageEvent = z.object({
   /** The ModelPrice row in force; set only when priceSource is 'catalog'. */
   priceRowId: z.string().optional(),
   /**
-   * Rates of the tier applied. A multi-turn row whose turns hit different tiers carries the
-   * tier of its largest turn; turnUsage has each turn's own tierKey, but not that tier's rates,
-   * so only a single-tier text charge is recomputable from its own fields. Provider-basis chat
+   * Rates of the tier applied, after any off-peak discount (rates.offPeakMultiplier). A multi-turn
+   * row whose turns hit different tiers or sides of an off-peak boundary carries the rates of its
+   * largest turn; turnUsage has each turn's own tierKey and timestamps, but not that turn's rates,
+   * so only a single-tier, single-period text charge is recomputable from its own fields. Provider-basis chat
    * rows use providerInputTokens/providerOutputTokens plus the cache buckets. Local-estimate chat
    * rows use input * (inputTokens - cachedInputTokens) + cacheRead * cachedInputTokens
    * + output * outputTokens. Operational and CLI rows use disjoint input/cache buckets instead:
@@ -299,6 +309,8 @@ export const AttributedUsageEvent = z.object({
   turnUsageTruncated: z.boolean().optional(),
   /** The part of cacheWriteTokens written with the 1-hour TTL, priced at rates.cacheWrite1h. Absent when none. */
   cacheWrite1hTokens: z.number().optional(),
+  openAiUsageObservations: OpenAiNativeUsageObservations.optional(),
+  imageProviderUsage: ImageProviderUsage.optional(),
   /** How the request ran, for the admin usage receipt (see UsageEventRequestMeta). */
   requestMeta: UsageEventRequestMeta.optional(),
   /** The completion run this call's spend belongs to (see UsageEventRun). */

@@ -5,6 +5,7 @@ import {
   HOST_ERROR_CODES,
   hostFailure,
   isHostRequest,
+  isHostResponse,
   type HostError,
   type HostMessage,
 } from '@shared/hostProtocol';
@@ -21,7 +22,7 @@ export type ServeSocketOptions = { maxUnreadOutputBytes?: number };
 
 /**
  * Serves one client over a stream socket (created with `allowHalfOpen`): newline-delimited
- * JSON-RPC in both directions, one HostServer connection per socket. A frame that is not valid
+ * JSON-RPC in both directions, requests included, one HostServer connection per socket. A frame that is not valid
  * JSON, is not a host message or is over the frame limit ends this connection with a protocol
  * error; the host and its other clients carry on.
  */
@@ -65,7 +66,11 @@ export function serveHostSocket(
     if (!open) return;
     for (const frame of decoder.push(chunk)) {
       if (!frame.ok) return refuse(frame.error);
-      // A client sends requests only; the host asks nothing of it, so anything else is ignored.
+      // Responses answer the host's own client requests (since 1.6); a client sends no notifications.
+      if (isHostResponse(frame.message)) {
+        if (!connection.receive(frame.message)) logger.debug('HOST: ignored a response no request waits for');
+        continue;
+      }
       if (!isHostRequest(frame.message)) continue;
       pending++;
       const { id } = frame.message;

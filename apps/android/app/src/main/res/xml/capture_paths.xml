@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="capture" path="capture/" />
+    <!-- Media exports handed to the share sheet (kit MediaExporter). -->
+    <cache-path name="exports" path="exports/" />
+    <!-- Lake files opened in another app (app LakeTempFiles). -->
+    <cache-path name="lakes" path="lakes/" />
 </paths>

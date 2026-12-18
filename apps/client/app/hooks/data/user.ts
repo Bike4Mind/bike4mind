@@ -21,7 +21,7 @@ import { buildLoginRedirectUrl } from '@client/app/utils/authRedirect';
 import { useUser } from '@client/app/contexts/UserContext';
 import { ErrorResponse } from '@client/app/utils/error';
 import { updateAllQueryData } from '@client/app/utils/react-query';
-import { revokeSharingOnServer } from '@client/app/utils/sharingApi';
+import { revokeSharingOnServer, setSessionMemberPermissionsOnServer } from '@client/app/utils/sharingApi';
 import { isStepUpCancelled } from '@client/app/utils/stepUpInterceptor';
 import {
   fetchUsers,
@@ -211,6 +211,22 @@ export function useDeleteUser() {
       const data = isAxiosError(error) ? (error.response?.data as ErrorResponse | undefined) : undefined;
       toast.error(data?.error ?? 'Failed to delete user');
     },
+  });
+}
+
+export function useSetSessionMemberPermissions() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      sessionId,
+      userId,
+      permissions,
+    }: {
+      sessionId: string;
+      userId: string;
+      permissions: string[];
+    }) => setSessionMemberPermissionsOnServer(sessionId, userId, permissions),
+    onSuccess: session => updateAllQueryData(queryClient, 'sessions', 'write', session),
   });
 }
 

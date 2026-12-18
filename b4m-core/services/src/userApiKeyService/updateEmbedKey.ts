@@ -7,8 +7,10 @@ import {
   isAgentOwnedByEmbedKey,
   IUserApiKeyDocument,
   IUserApiKeyRepository,
+  secureParameters,
+  BadRequestError,
+  NotFoundError,
 } from '@bike4mind/common';
-import { secureParameters, BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { z } from 'zod';
 import { resolveOwnedApiKey } from './resolveOwnedApiKey';
 
@@ -23,6 +25,7 @@ const updateEmbedKeySchema = z.object({
   branding: EmbedBrandingSchema.optional(),
   // `[]` explicitly turns identified mode off for the key.
   identifiedClientIds: z.array(z.string().min(1).max(200)).max(10).optional(),
+  identifiedOnly: z.boolean().optional(),
 });
 
 export type UpdateEmbedKeyParameters = z.infer<typeof updateEmbedKeySchema>;
@@ -47,6 +50,7 @@ export interface UpdateEmbedKeyResult {
   agentId?: string;
   allowedOrigins?: string[];
   identifiedClientIds?: string[];
+  identifiedOnly?: boolean;
   branding?: {
     primaryColor?: string;
     logoUrl?: string;
@@ -99,11 +103,16 @@ export const updateEmbedKey = async (
     if (!agent || !isAgentOwnedByEmbedKey(agent, apiKey)) {
       throw new BadRequestError('agentId must reference an agent owned by the billing organization or the key owner');
     }
+    // An org admin may configure a teammate's key, but only the owner of a personal agent may publish it.
+    if (!isAgentOwnedByEmbedKey(agent, { organizationId: apiKey.organizationId, userId })) {
+      throw new BadRequestError('Only the owner of a personal agent can bind it to an embed key');
+    }
     patch.agentId = params.agentId;
   }
   if (params.allowedOrigins !== undefined) patch.allowedOrigins = params.allowedOrigins;
   if (params.branding !== undefined) patch.branding = params.branding;
   if (params.identifiedClientIds !== undefined) patch.identifiedClientIds = [...new Set(params.identifiedClientIds)];
+  if (params.identifiedOnly !== undefined) patch.identifiedOnly = params.identifiedOnly;
 
   Object.assign(apiKey, patch);
   await db.userApiKeys.update(patch);
@@ -114,6 +123,7 @@ export const updateEmbedKey = async (
     agentId: apiKey.agentId,
     allowedOrigins: apiKey.allowedOrigins,
     identifiedClientIds: apiKey.identifiedClientIds,
+    identifiedOnly: apiKey.identifiedOnly,
     branding: apiKey.branding,
   };
 };

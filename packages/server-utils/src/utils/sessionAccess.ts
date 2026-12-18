@@ -15,7 +15,7 @@
  * NotFoundError so a caller cannot probe which session ids exist.
  */
 
-import { sessionRepository } from '@bike4mind/database';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import {
   ISessionDocument,
   BadRequestError,

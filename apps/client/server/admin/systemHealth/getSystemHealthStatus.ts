@@ -168,7 +168,7 @@ export async function getSystemHealthStatus(): Promise<SystemHealthResponse> {
   return {
     email: await loadMailConfigStatus(),
     database: {
-      type: process.env.MAIN_DB_TYPE || 'MongoAtlas',
+      type: process.env.B4M_SELF_HOST === 'true' ? 'MongoDB' : 'MongoAtlas',
       connected: mongoose.connection.readyState === 1,
       readyState: mongoose.connection.readyState,
     },

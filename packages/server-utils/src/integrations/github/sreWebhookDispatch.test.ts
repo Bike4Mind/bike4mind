@@ -36,7 +36,12 @@ vi.mock('../../utils/sqs', () => ({
   sendToQueue: (...args: unknown[]) => mockSendToQueue(...args),
 }));
 
-import { dispatchIssueToSre, syncSreIssueStateFromWebhook, type SreIssuePayload } from './sreWebhookDispatch';
+import {
+  dispatchIssueToSre,
+  syncSreIssueStateFromWebhook,
+  SreIssuePayloadSchema,
+  type SreIssuePayload,
+} from './sreWebhookDispatch';
 
 function makePayload(overrides: Partial<SreIssuePayload> = {}): SreIssuePayload {
   return {
@@ -49,6 +54,7 @@ function makePayload(overrides: Partial<SreIssuePayload> = {}): SreIssuePayload 
       labels: overrides.issue?.labels ?? [{ name: 'bug' }],
     },
     repository: overrides.repository ?? { full_name: 'MillionOnMars/lumina5' },
+    sender: overrides.sender,
   };
 }
 
@@ -181,6 +187,69 @@ describe('dispatchIssueToSre', () => {
 
       expect(result).toEqual({ dispatched: false, reason: 'label-mismatch' });
       expect(mockSendToQueue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('ignored senders', () => {
+    const ignoringConfig = {
+      ...eligibleConfig,
+      sources: {
+        github: { ...eligibleConfig.sources.github, ignoredSenderLogins: ['  Some-Bot[bot] ', 'other-user'] },
+      },
+    };
+
+    beforeEach(() => {
+      mockResolveFullConfig.mockReturnValue(ignoringConfig);
+    });
+
+    it.each(['labeled', 'reopened'])('skips `%s` from a listed sender', async action => {
+      const result = await dispatchIssueToSre(makePayload({ action, sender: { login: 'other-user' } }));
+
+      expect(result).toEqual({ dispatched: false, reason: 'ignored-sender' });
+      expect(mockSendToQueue).not.toHaveBeenCalled();
+    });
+
+    it('dispatches `labeled` from an unlisted sender', async () => {
+      const result = await dispatchIssueToSre(makePayload({ action: 'labeled', sender: { login: 'someone-else' } }));
+
+      expect(result).toEqual({ dispatched: true });
+      expect(mockSendToQueue).toHaveBeenCalledTimes(1);
+    });
+
+    it('matches logins case-insensitively and ignores surrounding whitespace', async () => {
+      const result = await dispatchIssueToSre(makePayload({ action: 'labeled', sender: { login: 'SOME-bot[BOT]' } }));
+
+      expect(result).toEqual({ dispatched: false, reason: 'ignored-sender' });
+    });
+
+    it('still dispatches `opened` from a listed sender', async () => {
+      const result = await dispatchIssueToSre(makePayload({ action: 'opened', sender: { login: 'other-user' } }));
+
+      expect(result).toEqual({ dispatched: true });
+      expect(mockSendToQueue).toHaveBeenCalledTimes(1);
+    });
+
+    it('dispatches when the payload has no sender', async () => {
+      const result = await dispatchIssueToSre(makePayload({ action: 'labeled' }));
+
+      expect(result).toEqual({ dispatched: true });
+    });
+  });
+
+  describe('SreIssuePayloadSchema', () => {
+    const base = {
+      action: 'labeled',
+      issue: { title: 't', number: 1, html_url: 'https://github.com/o/r/issues/1' },
+    };
+
+    it('passes sender through', () => {
+      const parsed = SreIssuePayloadSchema.parse({ ...base, sender: { login: 'octocat', id: 1 } });
+
+      expect(parsed.sender).toEqual({ login: 'octocat' });
+    });
+
+    it('accepts a payload without sender', () => {
+      expect(SreIssuePayloadSchema.parse(base).sender).toBeUndefined();
     });
   });
 

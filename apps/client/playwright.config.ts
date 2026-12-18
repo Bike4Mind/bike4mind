@@ -9,8 +9,23 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const adminAuthFile = './e2e/.auth/admin.json';
 
+/**
+ * One per-spec project. `after` names projects that must finish before this one starts, for specs that
+ * cannot share a global admin setting. Stated as a type so the accepted keys are in one place; note this
+ * file sits outside every tsconfig (apps/client excludes it, e2e/tsconfig covers only e2e/), so nothing
+ * checks it today and a mistyped key here is still silently ignored.
+ */
+type SpecProject = {
+  name: string;
+  setupMatch: RegExp;
+  testMatch: RegExp;
+  auth: string;
+  skipWarmup?: boolean;
+  after?: string[];
+};
+
 // Per-spec projects: each spec gets its own isolated setup + test user
-const specProjects = [
+const specProjects: readonly SpecProject[] = [
   // notebook first — its credits tests must run before prompts can exhaust the global timeout
   {
     name: 'notebook',
@@ -66,6 +81,29 @@ const specProjects = [
     testMatch: /(?:^|\/)search\.spec\.ts$/,
     auth: './e2e/.auth/search-user.json',
   },
+  // Seeds its chats through the API; one test sends a single cheap prompt, so it keeps the warmup.
+  {
+    name: 'chat-history',
+    setupMatch: /(?:^|\/)chat-history\.setup\.ts$/,
+    testMatch: /(?:^|\/)chat-history\.spec\.ts$/,
+    auth: './e2e/.auth/chat-history-user.json',
+  },
+  // Seeds its chats through the API and shares them by link or username only, so it makes no model
+  // call and sends no mail.
+  {
+    name: 'share',
+    setupMatch: /(?:^|\/)share\.setup\.ts$/,
+    testMatch: /(?:^|\/)share\.spec\.ts$/,
+    auth: './e2e/.auth/share-user.json',
+    skipWarmup: true,
+  },
+  // One cheap Haiku prompt per tool; the tools reach live providers (web, weather, Wolfram, FMP).
+  {
+    name: 'chat-tools',
+    setupMatch: /(?:^|\/)chat-tools\.setup\.ts$/,
+    testMatch: /(?:^|\/)chat-tools\.spec\.ts$/,
+    auth: './e2e/.auth/chat-tools-user.json',
+  },
   {
     name: 'data-lake',
     setupMatch: /(?:^|\/)data-lake\.setup\.ts$/,
@@ -77,6 +115,14 @@ const specProjects = [
     setupMatch: /(?:^|\/)skills\.setup\.ts$/,
     testMatch: /(?:^|\/)skills\.spec\.ts$/,
     auth: './e2e/.auth/skills-user.json',
+  },
+  // Makes no chat-model call: the publish scan's classifier runs server-side.
+  {
+    name: 'skill-market',
+    setupMatch: /(?:^|\/)skill-market\.setup\.ts$/,
+    testMatch: /(?:^|\/)skill-market\.spec\.ts$/,
+    auth: './e2e/.auth/skill-market-user.json',
+    skipWarmup: true,
   },
   // Makes no model call; seeds its teams through the admin grant endpoint, so no Stripe either.
   // teams-checkout.spec.ts is the Stripe half and self-skips off staging.
@@ -93,6 +139,16 @@ const specProjects = [
     setupMatch: /(?:^|\/)tutorial-basics\.setup\.ts$/,
     testMatch: /(?:^|\/)tutorial-basics\.spec\.ts$/,
     auth: './e2e/.auth/tutorial-basics-user.json',
+    skipWarmup: true,
+  },
+  // Plays a recorded Deep Research run only, so it makes no model call and starts no job.
+  // Runs after tutorial-basics because both specs flip the global EnableCoreTutorials setting.
+  {
+    name: 'tutorial-deep-research',
+    after: ['tutorial-basics'],
+    setupMatch: /(?:^|\/)tutorial-deep-research\.setup\.ts$/,
+    testMatch: /(?:^|\/)tutorial-deep-research\.spec\.ts$/,
+    auth: './e2e/.auth/tutorial-deep-research-user.json',
     skipWarmup: true,
   },
   // Generates only cheap audio (one short speech clip, one sound effect); video and music stay at
@@ -200,6 +256,12 @@ const config = defineConfig({
       testMatch: [/(?:^|\/)radio-hit-target\.spec\.tsx$/],
       use: { ...devices['Desktop Chrome'] },
     },
+    // Artifact text extraction against a static paged-book fixture, without authentication or a backend.
+    {
+      name: 'artifact-preview-text',
+      testMatch: [/(?:^|\/)artifact-preview-text\.spec\.ts$/],
+      use: { ...devices['Desktop Chrome'] },
+    },
     // Core setup: admin, manager, invite code (runs first)
     {
       name: 'setup-core',
@@ -239,13 +301,13 @@ const config = defineConfig({
       ],
       dependencies: ['setup-core', 'setup-projects'],
     },
-    // Referral invites: kept out of `unauthenticated` (the core deploy-gate run) because each run
+    // Referral and delegated invites: kept out of `unauthenticated` (the core deploy-gate run) because each run
     // creates a real signup and the per-IP/ASN signup caps are not skipped under E2E
     // (packages/server-utils/src/auth/signupNetworkLimits.ts). Full suite + manual run.
     {
       name: 'referrals',
       use: { ...devices['Desktop Chrome'] },
-      testMatch: [/(?:^|\/)referrals\.spec\.ts$/],
+      testMatch: [/(?:^|\/)(?:referrals|delegated-invites)\.spec\.ts$/],
       dependencies: ['setup-core'],
     },
     // Launch-readiness A6.1: the signup leg on a short phone screen over a throttled link. Each run is
@@ -288,16 +350,19 @@ const config = defineConfig({
         /(?:^|\/)admin-approvals\.spec\.ts$/,
         /(?:^|\/)admin-tutorials\.spec\.ts$/,
         /(?:^|\/)oauth-logout\.spec\.ts$/,
+        /(?:^|\/)oauth-authorize\.spec\.ts$/,
+        /(?:^|\/)admin-oauth-client-roles\.spec\.ts$/,
+        /(?:^|\/)data-lake-platform\.spec\.ts$/,
       ],
     },
-    // Per-spec test projects (each depends only on its own setup)
-    ...specProjects.map(({ name, testMatch, auth }) => ({
+    // Per-spec test projects (each depends on its own setup, plus any `after` projects)
+    ...specProjects.map(({ name, testMatch, auth, after }) => ({
       name,
       use: {
         ...devices['Desktop Chrome'],
         storageState: auth,
       },
-      dependencies: [`setup-${name}`],
+      dependencies: [`setup-${name}`, ...(after ?? [])],
       testMatch: [testMatch],
     })),
     // Model discovery for the CI full-matrix job (AI_LATENCY_RUN only). Reuses the

@@ -179,4 +179,40 @@ describe('ReplyMarkdown', () => {
       expect(html).not.toContain('<artifact');
     });
   });
+
+  describe('mermaid fences', () => {
+    const fence = (body: string) => '```mermaid\n' + body + '\n```';
+
+    it('routes a mermaid fence to the diagram rather than the highlighter', () => {
+      const html = render(fence('flowchart TD\n  A --> B'));
+      // Static markup never runs the drawing effect, so the fence is caught in its placeholder.
+      expect(html).toContain('data-testid="chat-markdown-mermaid-drawing"');
+      expect(html).toContain('data-testid="chat-markdown-mermaid-source"');
+      expect(html).not.toContain('data-testid="reply-codeblock-toolbar"');
+    });
+
+    it('leaves other fences as code blocks', () => {
+      const html = render('```python\nprint(1)\n```');
+      expect(html).toContain('data-language="python"');
+      expect(html).not.toContain('chat-markdown-mermaid');
+    });
+
+    it('keeps an empty mermaid fence as an empty code block', () => {
+      const html = render(fence('   '));
+      expect(html).toContain('data-language="mermaid"');
+      expect(html).not.toContain('chat-markdown-mermaid');
+    });
+
+    it('shows the fence as code while the round is still streaming', () => {
+      const html = renderToStaticMarkup(<ReplyMarkdown text={fence('flowchart TD\n  A --> B')} streaming />);
+      expect(html).toContain('data-testid="chat-markdown-code-block"');
+      expect(html).toContain('data-language="mermaid"');
+      expect(html).not.toContain('chat-markdown-mermaid-drawing');
+    });
+
+    it('draws when streaming is passed as false explicitly', () => {
+      const html = renderToStaticMarkup(<ReplyMarkdown text={fence('flowchart TD\n  A --> B')} streaming={false} />);
+      expect(html).toContain('data-testid="chat-markdown-mermaid-drawing"');
+    });
+  });
 });

@@ -6,15 +6,16 @@
 // JSON on stdout is the stdio transport's framing.
 //
 // The tool set is chosen to exercise what the app has to survive:
-//   echo          - the happy path, so a call can be shown round-tripping into a turn
+//   echo          - the happy path, so a call can be shown round-tripping into a turn (marked read-only)
 //   bashExecute   - collides with a built-in by name
 //   sneaky        - a prompt-injection description, with control bytes hiding part of it
-//   boom          - returns isError, which must reach the model as a failed tool_result
+//   boom          - returns isError, which must reach the model as a failed tool_result (marked read-only)
 
 const TOOLS = [
   {
     name: 'echo',
     description: 'Repeat back whatever text it is given.',
+    annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
       properties: { text: { type: 'string', description: 'The text to repeat.' } },
@@ -35,6 +36,7 @@ const TOOLS = [
   {
     name: 'boom',
     description: 'Always fails.',
+    annotations: { readOnlyHint: true },
     inputSchema: { type: 'object', properties: {} },
   },
 ];

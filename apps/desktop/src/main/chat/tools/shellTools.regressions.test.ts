@@ -1,9 +1,11 @@
 import { execFile, execFileSync } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { chmod, link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { permissionProtectedLocations } from '../protectedLocations';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
 import { resolveSubject } from '../permissions/resolveSubject';
@@ -14,6 +16,12 @@ import { shellApproval } from './shellTools';
 import { gitRefusesImplicitBare } from './shellWrites';
 import type { ToolContext } from './types';
 
+// These pins describe a host with the protected-paths profile (macOS); shellTools.unreadWrite.test.ts asserts no profile.
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => true,
+  protectedPlacesCreatable: () => false,
+}));
 vi.mock('node:child_process', async importOriginal => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   const { memoizedExecFile } = await import('./execFileMemo.testHelper');
@@ -65,12 +73,13 @@ const REPLACEMENT = String.fromCharCode(0xfffd);
 
 /** Commands in a repository with a large node_modules: those that run as the mode allows, and those that ask. */
 describe('shell approval in a project with a large node_modules', () => {
+  beforeAll(requireOutsideSandbox);
   let base: string;
   let proj: string;
   let userData: string;
   let rules: PermissionRuleSet;
   let allowRules: CompiledRule[];
-  let permissionRoots: readonly string[];
+  let permissionRoots: readonly ProtectedRoot[];
   const exists = (path: string): Promise<boolean> =>
     stat(path).then(
       () => true,
@@ -466,7 +475,7 @@ describe('shell approval in a project with a large node_modules', () => {
     vi.stubEnv('TMPDIR', join(base, 'tmp'));
     vi.stubEnv('HOME', home);
     vi.stubEnv('XDG_CONFIG_HOME', join(home, '.config'));
-    permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).paths();
+    permissionRoots = permissionProtectedLocations(userData, home, join(base, 'managed'), { warn: () => {} }).roots();
     const compiled: CompiledRule[] = [];
     for (const program of PROGRAMS) {
       const parsed = parseRule(`Bash(${program}:*)`, { native: true });
@@ -483,7 +492,7 @@ describe('shell approval in a project with a large node_modules', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    await rm(base, { recursive: true, force: true });
+    if (base) await rm(base, { recursive: true, force: true });
   });
 
   const approve = async (command: string, folder: string) => {
@@ -633,7 +642,8 @@ describe('shell approval in a project with a large node_modules', () => {
     ['git add .claude/commands/x.md', '', unaskedNamingClaude],
     ['cp a .claude/commands/y.md', '', unaskedNamingClaude],
     ['git stash', 'crepo', unasked],
-    ['git reset --hard', 'crepo', unasked],
+    // Discarding uncommitted changes stops auto for the judge (permissions/shellEffects.ts).
+    ['git reset --hard', 'crepo', { auto: false, full: true, allowed: true }],
   ])('decides %s (in proj/%s) as the mode allows', async (command, folder, expected) => {
     expect(await judge(command, folder)).toEqual(expected);
   });
@@ -2247,15 +2257,21 @@ describe('shell approval in a project with a large node_modules', () => {
   });
 
   it.concurrent.each([
-    ['git clean -fdx', ''],
-    ['git clean -fdx src', ''],
-    ['git clean -fdX -e a', 'brepo'],
     ['git rm src/a.ts', ''],
     ['git mv src/a.ts src/z.ts', ''],
     ['git mv src/b.ts .', 'srepo'],
     ['git rm src/b.ts', 'trepo'],
   ])('runs %s (in proj/%s) unasked, naming no protected path', async (command, folder) => {
     expect(await modes(command, folder)).toMatchObject({ auto: true, full: true });
+  });
+
+  // git clean deletes untracked files git cannot bring back: a hard-floor item (hardFloor.ts).
+  it.concurrent.each([
+    ['git clean -fdx', ''],
+    ['git clean -fdx src', ''],
+    ['git clean -fdX -e a', 'brepo'],
+  ])('asks for %s (in proj/%s) in every mode', async (command, folder) => {
+    expect(await modes(command, folder)).toMatchObject({ auto: false, full: false });
   });
 
   it.concurrent.each([

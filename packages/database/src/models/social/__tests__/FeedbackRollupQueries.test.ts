@@ -107,8 +107,7 @@ describe('buildFeedbackRollupPipeline', () => {
   it('joins the FeedbackText sibling by _id using the plain localField/foreignField form, with no pipeline key', () => {
     const [, lookup] = stages({ userId: 'a' });
 
-    // Regression pin: a $lookup with both localField/foreignField AND a pipeline is passed
-    // through untouched by convertLookupForDocumentDB, which only certifies the plain form.
+    // Regression pin: the join stays the plain localField/foreignField form.
     expect(lookup.$lookup).not.toHaveProperty('pipeline');
     expect(lookup.$lookup).toEqual({
       from: FeedbackTextModel.collection.name,

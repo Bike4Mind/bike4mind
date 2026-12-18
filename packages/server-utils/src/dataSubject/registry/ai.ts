@@ -57,7 +57,8 @@ export const aiHolders = {
   },
   CuratedCatalogVersion: {
     kind: 'holder',
-    // Published versions are append-only: the model rejects every update.
+    // Published versions are append-only: the model rejects every update. The retention job writes
+    // `publishedBy` through the raw collection once the period ends; it is not part of the signed manifest.
     references: [
       {
         path: 'publishedBy',
@@ -102,6 +103,11 @@ export const aiHolders = {
       { path: 'principal.onBehalfOfUserId', matchBy: 'userId', action: 'anonymize' },
     ],
   },
+  LakeMemorySourceCoverage: {
+    kind: 'holder',
+    secretPaths: ['token'],
+    references: [{ path: 'ownerUserId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   DataLakeFinding: {
     kind: 'holder',
     references: [
@@ -113,6 +119,20 @@ export const aiHolders = {
     kind: 'noUserData',
     note: 'Aggregate health counters per lake and day; names no person.',
     unrelatedPaths: ['measuredMembers'],
+  },
+  DataLakeGrantOffer: {
+    kind: 'holder',
+    references: [
+      { path: 'offeredByUserId', matchBy: 'userId', action: 'anonymize' },
+      { path: 'recipientUserId', matchBy: 'userId', action: 'deleteDocument' },
+      {
+        path: 'auditPrincipal.principalId',
+        matchBy: 'userId',
+        action: 'anonymize',
+        where: { 'auditPrincipal.principalKind': 'user' },
+      },
+      { path: 'auditPrincipal.onBehalfOfUserId', matchBy: 'userId', action: 'anonymize' },
+    ],
   },
   DataLakeOwnershipOffer: {
     kind: 'holder',
@@ -142,7 +162,7 @@ export const aiHolders = {
   },
   DataLakeResearchRun: {
     kind: 'holder',
-    references: [{ path: 'startedByUserId', matchBy: 'userId', action: 'anonymize' }],
+    references: [{ path: 'startedByUserId', matchBy: 'userId', action: 'anonymize', alsoRedact: ['apiKeyId'] }],
   },
   DataLakeSpendNotification: {
     kind: 'holder',
@@ -181,6 +201,18 @@ export const aiHolders = {
       { path: 'requestedBy', matchBy: 'userId', action: 'anonymize' },
     ],
     secretPaths: ['rawProviderError'],
+  },
+  LakeDigestSubscription: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
+  LakeDigestClaim: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
+  LakeFollow: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
   LakeAccessEvent: {
     kind: 'holder',
@@ -401,6 +433,13 @@ export const aiHolders = {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
+  SkillListingProposal: {
+    kind: 'holder',
+    references: [
+      { path: 'proposerUserId', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'decidedByUserId', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
   SkillListingReport: {
     kind: 'holder',
     references: [
@@ -416,6 +455,7 @@ export const aiHolders = {
     attribution: [
       { path: 'reviewerUserId', matchBy: 'userId', action: 'anonymize' },
       { path: 'auditedByUserId', matchBy: 'userId', action: 'anonymize' },
+      { path: 'submittedByUserId', matchBy: 'userId', action: 'anonymize' },
     ],
   },
   ToolDefinitionOverride: {

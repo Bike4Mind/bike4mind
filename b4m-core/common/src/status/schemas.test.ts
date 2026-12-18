@@ -151,12 +151,19 @@ describe('probesTrigger', () => {
 });
 
 describe('https refinement', () => {
-  const bad = ['http://example.com', 'javascript:alert(1)', 'data:text/html,x', '//example.com', 'example.com', ''];
+  const notWeb = ['javascript:alert(1)', 'data:text/html,x', '//example.com', 'example.com', ''];
+  const bad = ['http://example.com', ...notWeb];
 
-  it.each(bad)('appUrl %j is rejected by strict and lenient', value => {
+  it.each(notWeb)('appUrl %j is rejected by strict and lenient', value => {
     const summary = { ...makeSummary(), page: { ...makeSummary().page, appUrl: value } };
     expect(parseSummaryStrict(summary).ok).toBe(false);
     expect(parseSummaryLenient(summary).ok).toBe(false);
+  });
+
+  it('accepts a plain http appUrl, the address of a self-hosted app', () => {
+    const summary = { ...makeSummary(), page: { ...makeSummary().page, appUrl: 'http://localhost:3000' } };
+    expect(parseSummaryStrict(summary).ok).toBe(true);
+    expect(parseSummaryLenient(summary).ok).toBe(true);
   });
 
   it.each(bad)('vendor statusPageUrl %j is rejected', value => {

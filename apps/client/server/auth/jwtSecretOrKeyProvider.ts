@@ -1,5 +1,5 @@
 import type { SecretOrKeyProvider } from 'passport-jwt';
-import { secretRotationRepository } from '@bike4mind/database/infra';
+import { secretRotationRepository } from '@bike4mind/database/models/infra/security/SecretRotationModel';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { decryptAtRest } from '@bike4mind/utils/security';
 import { authTokenGenerator } from './tokenGenerator';

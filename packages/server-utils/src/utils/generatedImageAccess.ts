@@ -27,6 +27,10 @@ export async function userCanAccessGeneratedImage(
   // includeDeleted mirrors findSessionIdsByImage: a key from a soft-deleted quest or session still
   // belongs to that session's owner, so the owner must not lose access to their own image.
   // The shared read arms (owner, users[], groups[]), so whoever can read the chat can read its images.
-  const sessions = await sessionRepository.shareable.findAllAccessibleByIds(user, sessionIds, { includeDeleted: true });
+  // includeTemporary: an image from a temporary chat stays viewable to whoever can read that chat.
+  const sessions = await sessionRepository.shareable.findAllAccessibleByIds(user, sessionIds, {
+    includeDeleted: true,
+    includeTemporary: true,
+  });
   return sessions.length > 0;
 }

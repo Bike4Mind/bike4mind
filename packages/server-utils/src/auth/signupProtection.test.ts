@@ -4,6 +4,13 @@ import { postMessageToSlackWithOutcome } from '../integrations/slack/slack';
 import { emitMetrics } from '../utils/cloudwatch';
 import { signupProtection } from './signupProtection';
 
+vi.mock('@bike4mind/database/models/auth/SignupProtectionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    signupProtectionRepository: root.signupProtectionRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ signupProtectionRepository: {} }));
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
 vi.mock('../utils/cloudwatch', () => ({ emitMetrics: vi.fn() }));

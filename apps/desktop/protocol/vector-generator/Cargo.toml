@@ -1,0 +1,16 @@
+[package]
+name = "b4m-secure-channel-vectors"
+version = "1.0.0"
+edition = "2021"
+publish = false
+description = "Generates apps/desktop/protocol/secure-channel-vectors.json with independent implementations"
+
+[dependencies]
+snow = "=0.10.3"
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+aes-gcm = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+serde_json = { version = "1", features = ["preserve_order"] }

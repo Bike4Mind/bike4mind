@@ -33,6 +33,7 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({ variant = 'header', tes
   return (
     <Button
       data-testid={testId || 'create-agent-btn'}
+      aria-label={buttonText}
       sx={buttonSx}
       startDecorator={
         <Box
@@ -53,7 +54,7 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({ variant = 'header', tes
     >
       <Box
         sx={{
-          display: { xs: 'none', sm: 'block' },
+          display: variant === 'header' ? { xs: 'none', sm: 'block' } : 'block',
         }}
       >
         {buttonText}

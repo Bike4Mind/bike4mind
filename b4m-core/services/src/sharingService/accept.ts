@@ -10,6 +10,7 @@ import {
   IProjectRepository,
   ISessionRepository,
   IShareableDocument,
+  ISpaceAuditRepository,
   ISpaceRepository,
   IUserDocument,
   IUserRepository,
@@ -23,14 +24,12 @@ import {
   isSpaceManager,
   isSpaceMember,
   roleForPermissions,
-} from '@bike4mind/common';
-import {
   BadRequestError,
   ForbiddenError,
   NotFoundError,
   secureParameters,
   UnprocessableEntityError,
-} from '@bike4mind/utils';
+} from '@bike4mind/common';
 import { z } from 'zod';
 import { pendingOrgInviteRecipients } from './orgSeatReservations';
 import { resolveRedeemableInvite } from './resolveRedeemableInvite';
@@ -68,6 +67,7 @@ interface AcceptInviteAdapters {
       update: (data: Partial<IUserDocument>) => Promise<unknown>;
     };
     spaces: Pick<ISpaceRepository, 'findLiveById' | 'addMember'>;
+    spaceAudit: Pick<ISpaceAuditRepository, 'record'>;
   };
   limits: { spaceMaxMembers: number; spacesEnabled: boolean };
 }
@@ -481,6 +481,15 @@ const acceptSpace = async (
     }
     throw new ForbiddenError('This space is full');
   }
+
+  await db.spaceAudit.record({
+    spaceId,
+    actorUserId: user.id,
+    action: 'member.joined',
+    targetUserId: user.id,
+    newRole: 'member',
+    metadata: { via: isLink ? 'link' : 'invite' },
+  });
 
   // A named invite addressed to someone who joined by link is spent by the join; leaving it pending
   // would let a later removal be undone by accepting it. Inside the caller's transaction.

@@ -1,5 +1,5 @@
 import type { IDataLakeBatchDocument, IDataLakeBatchRepository } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 
 /**
  * Assert the caller owns the batch a request is trying to attach a new file to. `batchId` is

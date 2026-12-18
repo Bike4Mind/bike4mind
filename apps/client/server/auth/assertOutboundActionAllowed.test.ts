@@ -13,8 +13,8 @@ vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({
   getRequestActiveSubscriptions,
 }));
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: settingsMap,
 }));
 

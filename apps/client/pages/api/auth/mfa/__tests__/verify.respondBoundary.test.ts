@@ -28,6 +28,15 @@ vi.mock('@bike4mind/database', () => ({
   },
   adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindRoles(...a) },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: {
+    findByIdWithMfaSecrets: (...a: unknown[]) => mockFindWithSecrets(...a),
+    atomicRecordMfaFailedAttempt: (...a: unknown[]) => mockRecordFailed(...a),
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
+  adminRoleRepository: { findByIds: (...a: unknown[]) => mockFindRoles(...a) },
+}));
 vi.mock('@bike4mind/services', async () => {
   const { isMfaAttemptRejectedError, recordFailedMfaAttempt } =
     await vi.importActual<typeof import('@bike4mind/auth/mfaService')>('@bike4mind/auth/mfaService');
@@ -76,6 +85,17 @@ describe('POST /api/auth/mfa/verify - response boundary', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toMatchObject({ verified: true, accessToken: 'tok', deviceRemembered: false });
     expect(mockRecordFailed).not.toHaveBeenCalled();
+  });
+
+  it('hands the one-time landing from the completed login to the client on the user', async () => {
+    mockCompleteMfaLogin.mockResolvedValue({
+      accessToken: 'tok',
+      deviceRemembered: false,
+      firstLandingPath: '/some/route',
+    });
+    const { res, promise } = run();
+    await promise;
+    expect(res._getJSONData().user.firstLandingPath).toBe('/some/route');
   });
 
   it('strips secrets and undeclared fields from the user in the response', async () => {

@@ -5,7 +5,12 @@ import { AGENTS_WRITE_SCOPES } from '@server/agents/agentScopes';
 import { assertAgentLimit } from '@server/agents/createAgent';
 import { canCreateAgentInSession, createAgentFromContext } from '@server/agents/createAgentFromContext';
 import { sessionRepository } from '@bike4mind/database';
-import { IAgent, UnprocessableEntityError, isTerminalCreditRefusal } from '@bike4mind/common';
+import {
+  IAgent,
+  UnprocessableEntityError,
+  assertSessionNotTemporary,
+  isTerminalCreditRefusal,
+} from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
@@ -52,6 +57,9 @@ const handler = baseApi({ requiredScopes: AGENTS_WRITE_SCOPES }).post<
       );
       throw new ForbiddenError('You do not have permission to create agents in this session');
     }
+
+    // The agent's prompt is built from the chat, and the agent outlives the temporary-session cleanup.
+    assertSessionNotTemporary(session, 'export');
 
     // Outside the try below, which turns every error into a 500; also ahead of the LLM generation.
     await assertAgentLimit(req.user!);

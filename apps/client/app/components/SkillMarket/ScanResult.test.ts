@@ -39,8 +39,28 @@ describe('versionOutcome: approved version', () => {
     expect(approved('u2', 'u1').title).toBe('Approved by a reviewer');
   });
 
+  it('compares against the submitter, not the author, when a maintainer submitted', () => {
+    const v = { scanStatus: 'passed', reviewStatus: 'approved', reviewerUserId: 'm1', submittedByUserId: 'm1' };
+    expect(versionOutcome(v as ISkillListingVersion, 'organization', 'u1').title).toBe(SELF_APPROVED_LABEL);
+    const author = { ...v, reviewerUserId: 'u1' };
+    expect(versionOutcome(author as ISkillListingVersion, 'organization', 'u1').title).toBe('Approved by a reviewer');
+  });
+
   it('keeps "Approved by a reviewer" when the author is not supplied', () => {
     expect(approved('u1').title).toBe('Approved by a reviewer');
+  });
+});
+
+describe('versionOutcome: listing no longer open', () => {
+  it.each(['auto_approved', 'approved'] as const)('shows an %s version as was live', reviewStatus => {
+    const v = { scanStatus: 'passed', reviewStatus } as ISkillListingVersion;
+    expect(versionOutcome(v, 'public', undefined, false)).toMatchObject({ color: 'neutral', title: 'Was live' });
+    expect(versionOutcome(v, 'public', undefined, true).title).not.toBe('Was live');
+  });
+
+  it('leaves a rejected version alone', () => {
+    const v = { scanStatus: 'passed', reviewStatus: 'rejected' } as ISkillListingVersion;
+    expect(versionOutcome(v, 'public', undefined, false).title).toBe('Not approved');
   });
 });
 

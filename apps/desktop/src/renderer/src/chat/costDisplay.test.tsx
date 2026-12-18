@@ -9,6 +9,7 @@ import { MessageThread } from './MessageThread';
 import { Composer } from './Composer';
 import { useCostDisplayPreference } from './costDisplay';
 import { DEFAULT_WATCH_PREFERENCES } from '@shared/watch';
+import { localHostConnections } from '../__fixtures__/chatBackedHostBridge';
 
 vi.mock('./PermissionsSettings', () => ({
   PermissionsSettings: () => null,
@@ -24,6 +25,11 @@ vi.mock('./AutoFixAttemptsSettings', () => ({
   AutoFixAttemptsSettings: () => null,
   autoFixAttemptsSummary: () => 'Up to 5 attempts per pull request',
   useAutoFixAttempts: () => [null, () => undefined, null],
+}));
+vi.mock('./PrAutomationDefaultsSettings', () => ({
+  PrAutomationDefaultsSettings: () => null,
+  prAutomationDefaultsSummary: () => 'All off for new pull requests',
+  usePrAutomationDefaults: () => [null, () => undefined, null],
 }));
 vi.mock('./ModelServersSettings', () => ({
   ModelServersSettings: () => null,
@@ -75,6 +81,11 @@ function CostSurfaces({ composer = false }: { composer?: boolean }) {
         attachments: [],
         busy: false,
         rejected: [],
+        uploads: [],
+        failed: [],
+        cancel: () => undefined,
+        retry: async () => undefined,
+        dismissFailed: () => undefined,
         dismissRejected: () => undefined,
         add: async () => undefined,
         attachImage: async () => undefined,
@@ -82,6 +93,7 @@ function CostSurfaces({ composer = false }: { composer?: boolean }) {
         pick: async () => undefined,
         remove: () => undefined,
         clear: () => undefined,
+        restore: () => undefined,
       }}
       onSend={() => undefined}
       onStop={() => undefined}
@@ -103,6 +115,7 @@ describe('developer dollar cost preference', () => {
     }));
     // The Advanced page (dollar costs, worktrees) and the rest of the screen read their state from main.
     vi.stubGlobal('b4m', {
+      host: localHostConnections(),
       watch: {
         getPreferences: async () => DEFAULT_WATCH_PREFERENCES,
         setPreferences: async () => DEFAULT_WATCH_PREFERENCES,
@@ -118,6 +131,8 @@ describe('developer dollar cost preference', () => {
         setSpawnLocation: async () => 'worktree',
         onSpawnLocation: () => () => undefined,
         getTurnExtensions: async () => 3,
+        getShellSandbox: async () => ({ enabled: false, available: true }),
+        setShellSandbox: async () => ({ enabled: false, available: true }),
         setTurnExtensions: async (extensions: number) => extensions,
         listRecentFolders: async () => [],
       },

@@ -6,11 +6,9 @@ import { Fragment, ReactNode, useEffect, useRef, useState } from 'react';
 import FolderSharedIcon from '@mui/icons-material/FolderSharedOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import HubOutlinedIcon from '@mui/icons-material/HubOutlined';
-import TempleBuddhistOutlinedIcon from '@mui/icons-material/TempleBuddhistOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import CastleOutlinedIcon from '@mui/icons-material/CastleOutlined';
 import Diversity3OutlinedIcon from '@mui/icons-material/Diversity3Outlined';
-import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
 import WidgetsOutlinedIcon from '@mui/icons-material/WidgetsOutlined';
 import FunctionsIcon from '@mui/icons-material/Functions';
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
@@ -28,7 +26,8 @@ import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
 import { useUser } from '@client/app/contexts/UserContext';
 import { userIsDeveloper } from '@client/app/utils/user';
-import { useOptiVisible } from '@client/app/hooks/data/opti';
+import { isUnderRoutePrefix, useVisibleWorkspaces } from '@client/app/hooks/data/workspaceAccess';
+import { WorkspaceIcon } from '@client/app/components/Session/workspaceIcons';
 import { useMeetingsAccess } from '@client/app/hooks/data/meetings';
 import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunctions';
 import { useFileBrowser } from '@client/app/components/Files/Browser';
@@ -99,8 +98,8 @@ type NavItem = {
 };
 
 /**
- * Primary sidebar navigation - a vertical icon list (New Chat, Files Manager, Agents, Projects,
- * OptiHashi, Tavern). OptiHashi/Tavern keep the same entitlement gating as the footer menu, and
+ * Primary sidebar navigation - a vertical icon list (New Chat, Files Manager, Live Artifacts, Projects,
+ * contributed workspaces, Tavern). Workspaces and Tavern keep the same entitlement gating as the footer menu, and
  * Agents follows the `enableAgents` flag. The active row is highlighted by route (Files Manager
  * by the file-browser drawer's open state, since it isn't a route). Past MAX_NAV_ROWS rows, the
  * lowest-priority ones fold into a trailing More menu; the pinned rows never fold.
@@ -123,10 +122,10 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
   const isAgentsEnabled = isFeatureEnabled('enableAgents');
   // Hidden until the authenticated settings land: EnableSpaces is not in the public projection.
   const { enabled: isSpacesEnabled } = useSpacesEnabled();
-  // Mirror the footer gating: entitlement-aware opti access (admin/developer/OptiHashi Pro, plus
-  // email-domain grantees) sees OptiHashi without flipping the feature flag, unless the user hid
-  // the workspace in Settings (display only; /opti itself stays reachable).
-  const isOptiEnabled = useOptiVisible();
+  // Contributed workspaces with a primary nav row, for users who can open them and have not hidden
+  // them in Settings (display only; the route itself stays reachable).
+  const visibleWorkspaces = useVisibleWorkspaces();
+  const navWorkspaces = visibleWorkspaces.filter(surface => surface.primaryNav);
   // /meetings is a codegen-mounted premium route. The hook folds the route-exists check in
   // with product access, so an open-core build has no row and no dead-end.
   const isMeetingsEnabled = useMeetingsAccess();
@@ -201,26 +200,21 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
         navigate({ to: '/new' });
       },
     },
-    ...(isOptiEnabled
-      ? [
-          {
-            key: 'opti',
-            priority: 1,
-            label: 'OptiHashi',
-            icon: (
-              <NavIcon>
-                <TempleBuddhistOutlinedIcon sx={{ fontSize: '18px' }} />
-              </NavIcon>
-            ),
-            isActive: location.pathname.startsWith('/opti'),
-            onClick: () => {
-              closeOnMobile();
-              // @ts-expect-error - /opti is a premium route, not in static route tree
-              navigate({ to: '/opti' });
-            },
-          },
-        ]
-      : []),
+    ...navWorkspaces.map(surface => ({
+      key: surface.id as string,
+      priority: 1,
+      label: surface.primaryNav?.label ?? surface.label,
+      icon: (
+        <NavIcon>
+          <WorkspaceIcon iconKey={surface.iconKey} sx={{ fontSize: '18px' }} />
+        </NavIcon>
+      ),
+      isActive: isUnderRoutePrefix(location.pathname, surface.routePrefix),
+      onClick: () => {
+        closeOnMobile();
+        navigate({ href: surface.routePrefix });
+      },
+    })),
     ...(isSpacesEnabled
       ? [
           {
@@ -319,27 +313,6 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
         },
       };
     }),
-    ...(isAgentsEnabled
-      ? [
-          {
-            key: 'agents',
-            priority: 0,
-            label: t('agents.title'),
-            icon: (
-              <NavIcon>
-                <SmartToyOutlinedIcon sx={{ fontSize: '18px' }} />
-              </NavIcon>
-            ),
-            // Active only on the overall agents grid, not a specific agent screen (/agents/:id),
-            // which highlights its own row in the list below instead.
-            isActive: location.pathname === '/agents',
-            onClick: () => {
-              closeOnMobile();
-              navigate({ to: '/agents' });
-            },
-          },
-        ]
-      : []),
     {
       key: 'projects',
       priority: 3,
@@ -377,9 +350,10 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
         ]
       : []),
     {
-      // Everything the user saved as an artifact (notebook, project or API), published or not.
+      // Everything the user made or published, live pages first. It took over Live Artifacts, the
+      // product's lead-gen surface, so it keeps that row's top priority rather than folding into More.
       key: 'artifacts',
-      priority: 4,
+      priority: 0,
       label: t('sidenav.artifacts', 'Artifacts'),
       icon: (
         <NavIcon>
@@ -412,23 +386,27 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
           },
         ]
       : []),
-    {
-      // Live Artifacts (published shares) are the product's lead-gen surface -
-      // a first-class destination instead of Profile -> Live Artifacts (3 clicks deep).
-      key: 'published',
-      priority: 2,
-      label: t('sidenav.published', 'Live Artifacts'),
-      icon: (
-        <NavIcon>
-          <PublicOutlinedIcon sx={{ fontSize: '18px' }} />
-        </NavIcon>
-      ),
-      isActive: location.pathname === '/profile' && (location.search as { tab?: string }).tab === 'published',
-      onClick: () => {
-        closeOnMobile();
-        navigate({ to: '/profile', search: { tab: 'published' } });
-      },
-    },
+    ...(isAgentsEnabled
+      ? [
+          {
+            key: 'agents',
+            priority: 2,
+            label: t('agents.title'),
+            icon: (
+              <NavIcon>
+                <SmartToyOutlinedIcon sx={{ fontSize: '18px' }} />
+              </NavIcon>
+            ),
+            // Active only on the overall agents grid, not a specific agent screen (/agents/:id),
+            // which highlights its own row in the list below instead.
+            isActive: location.pathname === '/agents',
+            onClick: () => {
+              closeOnMobile();
+              navigate({ to: '/agents' });
+            },
+          },
+        ]
+      : []),
     {
       // A discovery surface, so it sits in the nav rather than behind Profile -> Skills.
       key: 'skill-market',

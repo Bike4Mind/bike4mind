@@ -1,7 +1,7 @@
 /** GET /api/v1/video-models - the video models this caller can use right now. */
 import { listVideoModelsContract } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
-import { getVideoJobDeps } from '@bike4mind/server-utils/generationJobs/wiring';
+import { getVideoModelAvailabilityDeps } from '@bike4mind/server-utils/generationJobs/modelAvailability';
 import { listUsableVideoModels } from '@bike4mind/server-utils/videoGenerations/listUsableVideoModels';
 import { filterAdmittedMediaModels } from '@bike4mind/server-utils/billing/assertMediaModelAdmission';
 import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
@@ -14,7 +14,7 @@ const handler = nextRouteForContract(listVideoModelsContract, {
   res.json({
     models: await filterAdmittedMediaModels(
       req.user,
-      await listUsableVideoModels(req.user.id, getVideoJobDeps()),
+      await listUsableVideoModels(req.user.id, getVideoModelAvailabilityDeps()),
       await resolveMediaBillingOrgId(req, undefined)
     ),
   })

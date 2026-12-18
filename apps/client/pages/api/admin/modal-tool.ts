@@ -90,7 +90,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).post(
               return await updateModal(toolParams.modalId, toolParams, req.user!.id);
             case 'delete':
               logger.info(`Executing DELETE action for modal ${toolParams.modalId}`);
-              return await deleteModal(toolParams.modalId);
+              return await deleteModal(toolParams.modalId, toolParams);
             default:
               logger.error(`Unknown action: ${toolParams.action}`);
               return { success: false, error: 'Unknown action' };

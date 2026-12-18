@@ -1,12 +1,18 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useRouter } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { walkIsCurrent, type TutorialRunModule } from '@bike4mind/common';
+import { useSessions } from '@client/app/contexts/SessionsContext';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useTutorialHost } from '../hostBase';
+import { notify } from '../notify';
+import { LANDED_EARLIER_NOTICE } from '../TutorialRunner';
 import { tutorialProgressKey } from '../tutorialKeys';
 import { useTutorialStoreApi } from '../useTutorialStore';
+import { pickUpStep } from './pickUp';
+import { isUnderPage, stepDestinationOf } from './stepPage';
 import { useTutorialPicker } from './tutorialPickerStore';
 
 export const START_FAILED_NOTICE = "Couldn't start that tutorial - please try again.";
@@ -38,12 +44,44 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
   const store = useTutorialStoreApi();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const router = useRouter();
+  const { changeSession } = useSessions();
   const closePicker = useTutorialPicker(s => s.setOpen);
   const setLaunching = useTutorialPicker(s => s.setLaunching);
+  const pickerOpen = useTutorialPicker(s => s.open);
+
+  const pickerOpenedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pickerOpen) {
+      pickerOpenedAt.current = null;
+      return;
+    }
+    pickerOpenedAt.current = Date.now();
+    void queryClient.prefetchQuery({
+      queryKey: tutorialProgressKey(apiBase),
+      queryFn: transport.progress,
+      staleTime: 0,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickerOpen]);
 
   const goToSession = (sessionId: string) => navigate({ to: '/notebooks/$id', params: { id: sessionId } });
 
-  // One launch at a time: a double click must not open two tutorial notebooks.
+  /** Opens the walk where its step shows: its notebook, or the page an off-notebook step points into. */
+  const goToStep = async (tutorial: TutorialRunModule, sessionId: string, stepId: string) => {
+    const destination = stepDestinationOf(tutorial.steps, stepId);
+    if (!destination) return goToSession(sessionId);
+    // Off a notebook the host shows the walk only while its notebook is the current one (CoreTutorialHost), as it
+    // is when the user walked from it to this page.
+    await changeSession(sessionId);
+    const { pathname, search: current } = router.state.location;
+    // A page that needs a tab to render the step's anchor is not the step's page while another tab is open.
+    const onTab = !destination.search || (current as { tab?: string } | undefined)?.tab === destination.search.tab;
+    if (!isUnderPage(pathname, destination.to) || !onTab) await navigate(destination);
+  };
+
+  // One launch at a time: a double click must not open two tutorial notebooks. The picker stays open while the launch
+  // is pending, closes just before navigating, and stays open on failure so the user can retry from it.
   const launching = useRef(false);
   const once =
     (launch: (moduleId: string) => Promise<void>) =>
@@ -62,22 +100,24 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
   const startNow = async (moduleId: string) => {
     const tutorial = modules.find(m => m.id === moduleId);
     if (!tutorial || tutorial.steps.length === 0) return;
-    closePicker(false);
     let started: Awaited<ReturnType<typeof transport.start>>;
     try {
       started = await transport.start({ moduleId });
     } catch (error) {
       console.warn('Tutorial start failed', error);
-      toast(START_FAILED_NOTICE);
+      notify(START_FAILED_NOTICE);
       return;
     }
     void queryClient.invalidateQueries({ queryKey: tutorialProgressKey(apiBase) });
     void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    // The start issues the module's sample file, or lifts the user's copy to the top of Recent, server-side.
+    void queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
     const { sessionId, version, revision } = started;
     store.getState().begin({ moduleId, sessionId, stepId: tutorial.steps[0].id, version, revision });
     const opening = openingPromptOf(tutorial);
     const input = useChatInput.getState();
     if (opening) input.setDraft(sessionId, opening);
+    closePicker(false);
     await goToSession(sessionId);
     if (opening) {
       input.setChatInputValue(opening);
@@ -88,10 +128,10 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
   const resumeNow = async (moduleId: string) => {
     const tutorial = modules.find(m => m.id === moduleId);
     if (!tutorial) return;
-    closePicker(false);
     const live = store.getState().active;
     if (live?.moduleId === moduleId) {
-      await goToSession(live.sessionId);
+      closePicker(false);
+      await goToStep(tutorial, live.sessionId, live.stepId);
       return;
     }
     let progress: Awaited<ReturnType<typeof transport.progress>>;
@@ -99,11 +139,16 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       progress = await queryClient.fetchQuery({
         queryKey: tutorialProgressKey(apiBase),
         queryFn: transport.progress,
-        staleTime: 0,
+        // Progress fetched since the picker opened is fresh, so Resume does not wait on a second fetch. Compared by
+        // timestamp rather than as an age, so a clock tick between here and the cache's own check cannot expire it.
+        staleTime: query => {
+          const openedAt = pickerOpenedAt.current;
+          return openedAt !== null && query.state.dataUpdatedAt >= openedAt ? Infinity : 0;
+        },
       });
     } catch (error) {
       console.warn('Tutorial progress failed', error);
-      toast(RESUME_FAILED_NOTICE);
+      notify(RESUME_FAILED_NOTICE);
       return;
     }
     const entry = progress[moduleId];
@@ -118,24 +163,29 @@ export function useCoreTutorialLauncher(modules: readonly TutorialRunModule[]) {
       // A transient failure must not throw the saved walk away for a fresh one.
       if (!resumeRefused(error)) {
         console.warn('Tutorial resume failed', error);
-        toast(RESUME_FAILED_NOTICE);
+        notify(RESUME_FAILED_NOTICE);
         return;
       }
-      toast(RESUME_FELL_BACK_NOTICE);
+      notify(RESUME_FELL_BACK_NOTICE);
       await startNow(moduleId);
       return;
     } finally {
       void queryClient.invalidateQueries({ queryKey: tutorialProgressKey(apiBase) });
     }
-    const stepId = tutorial.steps.some(s => s.id === entry.stepId) ? entry.stepId! : tutorial.steps[0].id;
+    // A dialog step the reload closed goes back to the step that opens it, as a pick-up does.
+    const picked = pickUpStep(tutorial.steps, entry.stepId);
+    const stepId = picked?.step.id ?? tutorial.steps[0].id;
     store.getState().begin({
       moduleId,
       sessionId: resumed.sessionId,
       stepId,
       version: resumed.version,
       revision: resumed.revision,
+      settledQuestIds: resumed.settledQuestIds,
     });
-    await goToSession(resumed.sessionId);
+    if (picked?.earlier) toast(LANDED_EARLIER_NOTICE);
+    closePicker(false);
+    await goToStep(tutorial, resumed.sessionId, stepId);
   };
 
   return { start: once(startNow), resume: once(resumeNow) };

@@ -9,6 +9,13 @@ import { shellApproval } from './shellTools';
 import * as sessionScripts from './sessionScripts';
 import type { ApprovalPrompt, ToolContext } from './types';
 
+// The approval depends on the sandbox profile, which a test host would otherwise pick: decide as on macOS,
+// where the guard profile wraps every unsandboxed call (shellTools.unreadWrite.test.ts covers no profile).
+vi.mock('./sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./sandbox')>()),
+  sandboxAvailable: () => true,
+  protectedPlacesCreatable: () => false,
+}));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
   resolveLoginShellVariables: async () => ({}),
@@ -110,13 +117,22 @@ describe('shellApproval per part', () => {
   it.each([
     ['a script written during this session', 'git status && node generated.js', true],
     ['a failed check for session-written scripts', 'git status && printf ok', false],
-  ])('decides %s as a whole, which auto mode still runs', async (_, command, written) => {
+  ])('decides %s as a whole, which auto mode asks for under the guard profile', async (_, command, written) => {
     const check = vi.spyOn(sessionScripts, 'sessionScriptRun');
-    if (written) check.mockResolvedValueOnce({ names: ['generated.js'], hooks: [], untracked: false, generation: '1' });
+    if (written)
+      check.mockResolvedValueOnce({
+        names: ['generated.js'],
+        hooks: [],
+        hookWrites: [],
+        configWrites: [],
+        untracked: false,
+        generation: '1',
+      });
     else check.mockRejectedValueOnce(new Error('cannot inspect scripts'));
     const prompt = await approve(command, { sessionId: 'written-script' });
     expect(prompt.byPart).toBeUndefined();
-    expect(runsCheckedInAuto(prompt)).toBe(true);
+    expect(prompt.reasonCodes).toContain('session-code-outside');
+    expect(runsCheckedInAuto(prompt)).toBe(false);
   });
 
   describe('floors that hold for the whole script', () => {
@@ -213,6 +229,59 @@ describe('shellApproval per part', () => {
     it('covers no part of a script that names a permission file', async () => {
       const subject = await subjectOf('git status && cat .claude/settings.json');
       expect(rules(['Bash(git status:*)', 'Bash(cat:*)']).shellParts(subject)).toBeNull();
+    });
+  });
+
+  /** A script whose only reasons to stop auto belong to single parts: those parts need a rule, the rest the mode. */
+  describe('parts that need a rule', () => {
+    const needs = (prompt: ApprovalPrompt) =>
+      (prompt.always?.commands ?? []).map(({ text, needsRule }) => [text, needsRule?.codes ?? null]);
+
+    it('marks the write part of a checked PR review, and leaves its read-only checks to the mode', async () => {
+      const prompt = await approve(
+        'test "$(gh pr view 5 --json headRefOid -q .headRefOid)" = abc && gh pr review 5 --approve --body x'
+      );
+      expect(prompt.byPart).toBeUndefined();
+      expect(prompt.byPartWithRules).toBe(true);
+      expect(prompt.askInAuto).toBe(true);
+      expect(needs(prompt)).toEqual([
+        ['gh pr view 5 --json headRefOid -q .headRefOid', null],
+        ['test "$(gh pr view 5 --json headRefOid -q .headRefOid)" = abc', null],
+        ['gh pr review 5 --approve --body x', ['outbound-write']],
+      ]);
+    });
+
+    it('marks a part that writes locally even with no effect of its own', async () => {
+      const prompt = await approve('gh pr review 5 --approve --body x && touch y');
+      expect(needs(prompt)).toEqual([
+        ['gh pr review 5 --approve --body x', ['outbound-write']],
+        ['touch y', []],
+      ]);
+    });
+
+    it('marks a part that runs code the scan cannot read', async () => {
+      const prompt = await approve('gh pr review 5 --approve --body x && eval "$Y"');
+      expect(needs(prompt)).toEqual([
+        ['gh pr review 5 --approve --body x', ['outbound-write']],
+        ['eval "$Y"', []],
+      ]);
+    });
+
+    it('decides a script that sets the environment whole', async () => {
+      const prompt = await approve('export X=1 && gh pr review 5 --approve --body x');
+      expect(prompt.byPartWithRules).toBeUndefined();
+      expect(prompt.always?.commands.some(part => part.needsRule)).toBe(false);
+    });
+
+    it('decides a script whole when a reason to stop auto belongs to no one part', async () => {
+      const prompt = await approve('gh pr review 5 --approve --body x && rm "$TARGET"');
+      expect(prompt.byPartWithRules).toBeUndefined();
+    });
+
+    it('decides a script with a floor code whole', async () => {
+      const prompt = await approve('git push --force origin main && git log');
+      expect(prompt.reasonCodes).toContain('force-push');
+      expect(prompt.byPartWithRules).toBeUndefined();
     });
   });
 });

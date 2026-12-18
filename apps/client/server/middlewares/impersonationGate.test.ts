@@ -117,6 +117,7 @@ describe('impersonation route policy', () => {
     '/api/v1/image-models',
     '/api/v1/video-models',
     '/api/v1/music-models',
+    '/api/v1/client-config',
   ])('admits notebook navigation without enabling writes: %s', path => {
     expect(impersonationDecision('GET', path, false)).toBe('allow');
     expect(impersonationDecision('POST', path, false)).toBe('readonly');

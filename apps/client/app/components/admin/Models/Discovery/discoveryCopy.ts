@@ -170,6 +170,7 @@ const FLAG_COPY: Record<string, string> = {
   'single-source-untrusted': 'Only one untrusted source quoted this price',
   'operator-owned-divergence': 'A source now differs from the price an admin set',
   'tiered-pricing-manual': 'This model has tiered pricing that must be entered by hand',
+  'scheduled-pricing': 'The price row differs from the peak price in this release',
 };
 // The flag stores no band; its detail line ends "(band 50%): ..." (pricePlan.ts in the discovery service), which is
 // the band the run applied, not today's setting.
@@ -187,6 +188,7 @@ const PRICE_SKIP_COPY: Record<string, string> = {
   'tiered-pricing': 'Tiered pricing, entered by hand',
   untrusted: 'Source not trusted on its own',
   unchanged: 'Price unchanged',
+  'scheduled-pricing': 'Peak and off-peak prices, set by a release',
 };
 export const priceSkipCopy = (reason: string): string => PRICE_SKIP_COPY[reason] ?? reason;
 
@@ -205,6 +207,13 @@ const SIGNAL_COPY: Record<string, string> = {
 export const signalCopy = (signal: string): string => SIGNAL_COPY[signal] ?? signal;
 
 export const lifecycleWord = (status: string | undefined): string => (status ? capitalize(status) : 'None');
+
+/**
+ * The status an Accept records, resolved as the accept route and AcceptSuggestionDialog resolve it: a
+ * successor-only suggestion carries no status, so the status in force stays (deprecated when none is held).
+ */
+export const suggestedStatusLabel = (suggested: string | undefined, current: string | undefined): string =>
+  suggested ? lifecycleWord(suggested) : `${lifecycleWord(current ?? 'deprecated')} (unchanged)`;
 
 const STATUS_COPY: Record<AdminModelStatus, { label: string; tone: AdminStatusTone }> = {
   listed: { label: 'Listed', tone: 'good' },

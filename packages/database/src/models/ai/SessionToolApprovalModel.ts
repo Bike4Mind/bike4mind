@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import { ISessionToolApproval, ISessionToolApprovalDocument, ISessionToolApprovalRepository } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
@@ -54,7 +55,7 @@ export class SessionToolApprovalRepository
     const result = await this.sessionToolApprovalModel.findOneAndUpdate(
       { userId, sessionId },
       { $addToSet: { [addField]: toolName }, $pull: { [pullField]: toolName } },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
     );
     return result.toJSON();
   }
@@ -63,7 +64,7 @@ export class SessionToolApprovalRepository
     const result = await this.sessionToolApprovalModel.findOneAndUpdate(
       { userId, sessionId },
       { $pull: { approvedTools: toolName, deniedTools: toolName } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }

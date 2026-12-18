@@ -12,7 +12,7 @@ function makeAccounting(): SreAccountingContext {
     },
     deadlineAt: Date.now() + 120_000,
     accounting: {
-      diagnostics: vi.fn().mockResolvedValue({ attempts: [], total: 0, byState: {} }),
+      get: vi.fn().mockResolvedValue(null),
       register: vi.fn(async input => ({ ...input, state: 'registered', createdAt: new Date(), updatedAt: new Date() })),
       claimDispatch: vi.fn().mockResolvedValue(true),
       settle: vi.fn().mockResolvedValue(undefined),

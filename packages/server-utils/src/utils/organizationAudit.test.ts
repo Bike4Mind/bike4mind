@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const create = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationAuditEventModel', () => ({
   ORGANIZATION_AUDIT_ACTIONS: ['policy.updated', 'api_key.created', 'api_key.revoked'],
   OrganizationAuditEventModel: { create },
 }));

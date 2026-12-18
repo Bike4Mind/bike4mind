@@ -6,6 +6,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 const mocks = vi.hoisted(() => ({
   useUsers: vi.fn(),
   useUser: vi.fn(),
+  currentUser: { isAdmin: true } as { isAdmin: boolean },
   navigate: vi.fn(),
   refetch: vi.fn(),
 }));
@@ -14,6 +15,7 @@ vi.mock('@client/app/hooks/data/user', () => ({
   useGetUser: mocks.useUser,
   userQueryKey: (id: string) => ['users', id],
 }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: mocks.currentUser }) }));
 vi.mock('../../Users/Profile/useOpenUserProfile', () => ({ useOpenUserProfile: () => mocks.navigate }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
 vi.mock('../../Users/Profile/actions/AdjustCreditsDialog', () => ({
@@ -71,6 +73,7 @@ const manager = (override: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.currentUser = { isAdmin: true };
   mocks.useUsers.mockReturnValue(manager());
   mocks.useUser.mockReturnValue({ data: row, isLoading: false, error: null, refetch: mocks.refetch });
 });
@@ -88,6 +91,15 @@ describe('UserCreditsManager', () => {
     fireEvent.click(screen.getByTestId('credits-user-view-user-1'));
     expect(mocks.navigate).toHaveBeenCalledWith('user-1');
     expect(screen.queryByTestId('admin-table-sort-credits-btn')).toBeNull();
+  });
+
+  it('says the list needs full admin access, with no refresh action, for a delegate with an empty list', () => {
+    mocks.currentUser = { isAdmin: false };
+    mocks.useUsers.mockReturnValue(manager({ users: [], totalUsers: 0 }));
+    renderManager();
+    expect(screen.getByTestId('admin-empty-state')).toHaveTextContent('The user list needs full admin access');
+    expect(screen.queryByTestId('credits-user-empty-action')).toBeNull();
+    expect(screen.queryByTestId('credits-refresh-btn')).toBeNull();
   });
 
   it('retains online, recent activity and admin status', () => {

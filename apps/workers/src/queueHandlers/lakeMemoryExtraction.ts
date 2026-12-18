@@ -30,8 +30,7 @@ const LakeMemoryPayload = z.object({
  * non-null cursor, precisely so the gap between two slices of a live chain still reads as busy. When a
  * chain instead STOPS here - the kill-switch flipped, or the lake opted out - nothing will ever clear
  * that cursor, so the lake reads `building` forever and a UI that hides its build control while
- * building leaves no way out. Clearing costs only a full re-scan next time, which the ledger's
- * semantic de-dup already makes safe and cheap.
+ * building leaves no way out. A later pass walks sources again; matching extraction receipts avoid paid work.
  *
  * Best-effort: this runs after the drop decision, so a failure must not resurrect work the flag just
  * stopped. The next build clears the cursor itself, so a missed clear self-heals.
@@ -51,8 +50,7 @@ async function clearParkedCursor(dataLakeId: string, why: string, logger: Logger
 /**
  * Background lake-memory extraction for a data-lake batch (#1440 producer), triggered once by
  * `finalizeBatchIfComplete` after ingest, gated on the `EnableLakeMemory` admin flag and a per-lake
- * daily cap (see enqueueLakeMemoryExtractionIfWanted). Never blocks upload. Re-scans the whole lake and
- * relies on the ledger's semantic de-dup for idempotency, so a redelivery is safe.
+ * daily cap (see enqueueLakeMemoryExtractionIfWanted). Matching source coverage avoids re-extraction.
  */
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   try {

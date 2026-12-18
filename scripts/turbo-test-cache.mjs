@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-// CI glue for the cached test lanes in .github/workflows/ci.yml (the `test-shards` job).
+// CI glue for the cached test lanes in .github/workflows/ci.yml (the `test-shards` job). The
+// Core Build job reuses `prune` for its build cache.
 //
 //   node scripts/turbo-test-cache.mjs context <task> <turbo filter args...>
 //     The legs run `turbo run <task> --only`: the full graph would also execute every
@@ -19,7 +20,8 @@
 //
 //   node scripts/turbo-test-cache.mjs prune <runs dir> <cache dir>
 //     Drops cache entries no run of this job used, so the saved cache holds the leg's current
-//     state instead of growing with every save.
+//     state instead of growing with every save. Also sets the step output `missed` to the
+//     number of task runs that were not cache hits, so a job can skip saving an unchanged cache.
 
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -119,7 +121,7 @@ export function formatReport(rows) {
 
 function runContext(taskName, filterArgs) {
   if (!taskName || filterArgs.length === 0) throw new Error('usage: context <task> <turbo filter args...>');
-  const stdout = execFileSync('pnpm', ['exec', 'turbo', 'run', taskName, ...filterArgs, '--dry=json'], {
+  const stdout = execFileSync('pnpm', ['--silent', 'exec', 'turbo', 'run', taskName, ...filterArgs, '--dry=json'], {
     cwd: repoRoot,
     encoding: 'utf8',
     maxBuffer: 512 * 1024 * 1024,
@@ -160,10 +162,13 @@ function runReport(runsDir) {
 
 function runPrune(runsDir, cacheDir) {
   if (!runsDir || !cacheDir) throw new Error('usage: prune <runs dir> <cache dir>');
-  const used = readRunSummaries(runsDir).flatMap(summary => summarizeRun(summary).map(row => row.hash));
+  const rows = readRunSummaries(runsDir).flatMap(summary => summarizeRun(summary));
+  const used = rows.map(row => row.hash);
   const stale = staleCacheEntries(readdirSync(cacheDir), used);
   for (const name of stale) rmSync(join(cacheDir, name), { force: true });
   console.log(`Kept the cache entries of ${new Set(used).size} task run(s); pruned ${stale.length} file(s).`);
+  if (process.env.GITHUB_OUTPUT)
+    appendFileSync(process.env.GITHUB_OUTPUT, `missed=${rows.filter(row => !row.skipped).length}\n`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -7,12 +7,18 @@ import type {
   ModelViewState,
 } from '@shared/model3d';
 import type { SpawnOptions, TaskAction } from '@shared/orchestration';
+import type { SandboxRoute } from '../permissions/approvalReasons';
+import type { SandboxNetworkAccess, SandboxNetworkReport } from './sandboxNetwork';
+import type { SandboxRunReport } from './sandboxRunNote';
+import type { GitHubGrant } from './githubGrant';
+import type { ProxyDeferral } from './sandboxRouting';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
+import type { McpToolHints } from '@bike4mind/mcp';
 import type { BrowserSnapshot } from '@shared/browserPage';
 import type { McpServerState, McpServersState } from '@shared/mcp';
 import type { LoopResult, LoopStart, LoopState } from '@shared/loop';
-import type { PrActionResult, PrBindOutcome } from '@shared/pullRequest';
+import type { PrActionResult, PrBindOutcome, PrRole } from '@shared/pullRequest';
 import type {
   ChatApprovalOption,
   ChatArtifact,
@@ -23,8 +29,10 @@ import type {
   ChatSpawnSuggestion,
   ChatToolNotice,
   ChatUsage,
+  OrchestratorLabel,
   RelayRefusal,
   SpawnRefusal,
+  ChatApprovalMode,
 } from '@shared/chat';
 
 import { HEAD_SHARE } from './cappedOutput';
@@ -37,9 +45,14 @@ import type { BranchReservation } from '../project/workspace';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import type { MediaStore } from '../media/MediaStore';
 import type { VideoJobScheduler } from '../media/VideoJobScheduler';
+import type { ApprovalReasonCode } from '../permissions/approvalReasons';
+import type { Effect } from '../permissions/decide';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
+import type { TurnSourceCounter } from '@shared/webSearch';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
+import type { ProductionToolContext } from './productionTools';
 
 /**
  * What the server-backed generation tools need, and nothing else.
@@ -102,6 +115,8 @@ export interface WebContext {
   fetch(body: { url: string; offset?: number }, signal: AbortSignal): Promise<string>;
   /** The turn's budget, slots and cache; see webSearchLimits.ts. Absent, every search is sent. */
   searches?: WebSearchTurn;
+  /** The turn's source numbers, shared by every search and page read in it. */
+  sources?: TurnSourceCounter;
   /** The main-process log, for the raw reason behind a failure the tool result words plainly. */
   log?: (line: string) => void;
 }
@@ -163,6 +178,7 @@ export interface BrowserPage {
   /** Scroll and describe what moved; an element target resolves to its visible name. */
   scroll(target: ScrollTarget): Promise<string>;
   fill(ref: string, text: string): Promise<string>;
+  setFiles(ref: string, paths: readonly string[], expectedUrl: string, signal: AbortSignal): Promise<void>;
   /** A named key such as Enter, Tab, Escape or ArrowDown, sent as real input to the focused element. */
   press(key: string): Promise<void>;
   screenshot(): Promise<Buffer>;
@@ -181,6 +197,8 @@ export interface BrowserProvider {
     keepScreenshot: (bytes: Buffer, caption: string) => Promise<ChatMedia | undefined>
   ): BrowserContext;
   closeSession(sessionId: string): Promise<void>;
+  /** Wipe what the conversation's own browser profile stored. Only for a deleted conversation. */
+  forgetSession?(sessionId: string): Promise<void>;
   /** Reload, in place, any of the conversation's tabs showing one of these artifacts at an older version. */
   refreshArtifacts?(sessionId: string, artifacts: readonly ChatArtifact[]): void;
 }
@@ -268,13 +286,26 @@ export type ScreenAccess =
   /** `message` is what the model is told, with where the user can change it. */
   | { state: 'denied' | 'unsupported'; message: string };
 
-/** The desktop's windows and displays: Electron's desktopCapturer in the app, a fake in tests. */
+/** What one look at the desktop found: whether capture is allowed and, when it is, what is open. */
+export interface ScreenInspection {
+  access: ScreenAccess;
+  /** Empty unless access is granted. */
+  sources: ScreenSource[];
+}
+
+/**
+ * The desktop's windows and displays, as a connected app window offers them (host/clientScreenCapturer.ts);
+ * a fake in tests. Nothing is cached: the user can grant access in System Settings at any time.
+ */
 export interface ScreenCapturer {
-  /** Read on every call, never cached: the user can grant it in System Settings at any time. */
-  access(): ScreenAccess;
-  list(): Promise<ScreenSource[]>;
-  /** A PNG at most `maxEdge` pixels on its long side; null when the source is gone or came back blank. */
-  capture(id: string, maxEdge: number): Promise<Buffer | null>;
+  inspect(): Promise<ScreenInspection>;
+  /**
+   * Asks the OS for access when it has not been asked yet, which raises its prompt. The answer
+   * applies only after the app relaunches, so this resolves with nothing to report.
+   */
+  requestAccess(): Promise<void>;
+  /** A PNG; null when the source is gone, minimized or came back blank. */
+  capture(id: string): Promise<Buffer | null>;
 }
 
 export interface ScreenContext {
@@ -368,6 +399,13 @@ export interface ModelContext {
   keepScreenshot(bytes: Buffer, caption: string): Promise<ChatMedia | undefined>;
 }
 
+export type OrchestratorLabelOutcome = { ok: true } | { ok: false; reason: 'gone' | 'live-agents' };
+
+/** Sets the calling session's orchestrator label override. */
+export interface OrchestratorLabelContext {
+  set(label: OrchestratorLabel): Promise<OrchestratorLabelOutcome>;
+}
+
 /**
  * Everything a tool may use. Narrow by default: no api client and no token, except for the
  * server-backed generation tools, which get exactly {@link MediaContext}, and the web tools,
@@ -376,6 +414,18 @@ export interface ModelContext {
 export interface ToolContext {
   /** Granted roots. Empty means the user has allowed nothing, and every path tool denies. */
   roots: readonly string[];
+  /**
+   * Folders the read tools may also open but nothing may write to or run in: the installed skills'
+   * own folders (SkillCatalog.readableDirectories), so a running skill reads its files without a
+   * folder card. Only file_read, glob_files, grep_search and skill `@file` inlining take these, via
+   * readableRoots; every other path tool keeps to `roots`.
+   */
+  readOnlyRoots?: readonly string[];
+  /**
+   * Where links directly inside the shared folders point (linkedReadTargets); also in `readOnlyRoots`.
+   * A shell scan counts them as inside the shared folders for a command that only reads.
+   */
+  linkedRoots?: readonly string[];
   /**
    * Where this session's work happens: a Code session's resolved working directory, which is
    * its worktree when the workspace toggle is on. Commands default to running here and
@@ -399,6 +449,18 @@ export interface ToolContext {
    * the access token. A granted home folder would otherwise expose the vault to a shell command.
    */
   protectedPaths?: readonly string[];
+  /** The user turned on the shell sandbox (sandboxRouting.ts); commands are routed into it at approval. */
+  shellSandbox?: boolean;
+  /** The chat's approval mode; Ask keeps asking to leave the sandbox on every request (shellTools.ts `leavesSandbox`). */
+  approvalMode?: ChatApprovalMode;
+  /** Network inside the sandbox through the app's proxy (sandboxNetwork.ts). Absent: network calls run outside. */
+  sandboxNetwork?: SandboxNetworkAccess;
+  /** The project folder the session belongs to; keys the proxy's per-project allowlist. */
+  projectDirectory?: string;
+  /** Receives what a call routed through the proxy reached, once it ends, for the approval log. */
+  reportSandboxNetwork?: (report: SandboxNetworkReport) => void;
+  /** Receives how a run in the full sandbox ended (exit status, denial count), for the approval log. */
+  reportSandboxRun?: (report: SandboxRunReport) => void;
   /** Folders inside protectedPaths that request_directory may still share, such as chat attachments. */
   shareableUnderProtected?: readonly string[];
   /** Protected folders not yet resolved: where a write lands relative to them is unknown, so every write is refused. */
@@ -407,7 +469,7 @@ export interface ToolContext {
    * Folders no allow rule may cover (see protectedLocations.ts). A shell command reaching one asks in auto
    * mode, as the rules would refuse it.
    */
-  uncoverablePaths?: readonly string[];
+  uncoverablePaths?: readonly ProtectedRoot[];
   /**
    * The conversation this call belongs to. Background processes are scoped by it, so one
    * conversation cannot read or stop another's just by naming a handle.
@@ -424,6 +486,8 @@ export interface ToolContext {
   foreground?: ForegroundCommandRegistry;
   /** Absent when signed out, and in tests; the generation tools then refuse rather than run. */
   media?: MediaContext;
+  /** Set only in a directed session (ChatSession.productionId); the production tools refuse without it. */
+  production?: ProductionToolContext;
   /** Absent outside a Code session; the host-control tools are then not declared at all. */
   host?: HostContext;
   /** Absent in tests and when signed out; `explore` then refuses rather than runs. */
@@ -454,6 +518,11 @@ export interface ToolContext {
   mcp?: McpToolContext;
   /** The calling session's PR binding. Absent in tests; set_session_pull_request then refuses. */
   pullRequests?: PullRequestContext;
+  /**
+   * The calling session's sidebar orchestrator label, bound to that session alone. Absent in tests
+   * and in a turn the user did not type; orchestrator_label then refuses.
+   */
+  orchestratorLabel?: OrchestratorLabelContext;
   /** The calling session's /loop. Absent when no user is present; the `loop` tool then refuses. */
   loop?: LoopContext;
   /** Absent outside the chat loop; every tool treats it as optional. */
@@ -473,6 +542,11 @@ export interface ToolContext {
   approvedKey?: string;
   /** Whether the user said "always" to this key in this conversation. Absent outside the chat loop. */
   isStanding?(key: string): boolean;
+  /**
+   * What the user typed in this conversation, oldest first. Never page content, tool output, an
+   * attachment or a skill body: a tool that treats a site as named by the user reads only this.
+   */
+  userText?(): Promise<readonly string[]>;
 }
 
 /**
@@ -499,7 +573,7 @@ export interface LoopContext {
 
 /** One session's PR binding, as set_session_pull_request may change it. See PrMonitor. */
 export interface PullRequestContext {
-  bind(target: string): Promise<PrBindOutcome>;
+  bind(target: string, role?: PrRole): Promise<PrBindOutcome>;
   clear(): Promise<PrActionResult>;
 }
 
@@ -532,6 +606,8 @@ export interface HostSessionView {
   archived: boolean;
   /** Set when the agent spawned it; `self` marks the calling conversation's own children. */
   spawnedBy?: string;
+  /** The name the orchestrator stage shows for one of the caller's own agents; see sceneNamesOf. */
+  sceneName?: string;
   /** Present-tense state, the same one the sidebar row draws. */
   status: 'processing' | 'needs-action' | 'done';
   /** What a 'needs-action' session waits on; absent otherwise. */
@@ -644,6 +720,8 @@ export interface HostContext {
    * is the base the child gets.
    */
   spawnBase(): Promise<string>;
+  /** The stage's name for one of this conversation's own agents; undefined for any other session. */
+  sceneName?(sessionId: string): Promise<string | undefined>;
   /**
    * Sessions newest first, flagging archived ones. 'project' is this one's project; 'all' is every
    * conversation of the signed-in account, which is as far as the session store reaches.
@@ -740,6 +818,10 @@ export interface SpawnSuggestionHost {
 export interface ApprovalPrompt {
   /** Shown to the user verbatim. */
   detail: string;
+  /** Effects that hold for the call as a whole, not for one sub-command. */
+  effects?: readonly Effect[];
+  /** The shell scan verified a local read confined to skill folders in the session's catalog. */
+  catalogSkillRead?: true;
   /**
    * The model's own few words on what a shell command does, shown beside `detail`. Display
    * only: it can be wrong, so it never feeds `key`, `reasons`, rules or refusals.
@@ -751,6 +833,13 @@ export interface ApprovalPrompt {
    * carries a reason it would otherwise drop.
    */
   reasons?: readonly string[];
+  /** One code per entry of `reasons`, in the same order, for the approval log. */
+  reasonCodes?: readonly ApprovalReasonCode[];
+  /**
+   * The subset of `reasonCodes` that stops each mode; the rest is context the card shows without
+   * stopping the call. For the approval log only. Unset means every code in `reasonCodes` stops.
+   */
+  stopCodes?: { auto: readonly ApprovalReasonCode[]; full: readonly ApprovalReasonCode[] };
   /** Identity for "always allow": two calls share a key only if they would do the same thing. */
   key: string;
   /**
@@ -779,12 +868,33 @@ export interface ApprovalPrompt {
    */
   askInAuto?: true;
   /**
+   * Set on a signed-in-site card when the user's own typed messages name that site (the host). The tool still
+   * reports the ask; ChatService decides in Approve for me whether that naming waives it.
+   */
+  namedSite?: string;
+  /**
    * Repeating this exact call is not a sign the model is stuck: it only observes (a read-only shell
    * command, or `sleep N && <read-only command>` polling), so the repeat-call guard leaves it alone.
    */
   repeatSafe?: true;
   /** An "always" on this card allows this call only and is never recorded. */
   allowOnce?: true;
+  /**
+   * An app launch the card may remember for its project: once approved there, the same command in the
+   * same folder runs unasked in Approve for me and Full access. `script` is the package.json script it
+   * runs, so one edited since the user approved it asks again.
+   */
+  launch?: { directory: string; command: string; script?: string };
+  /** A shell command that will run under the macOS sandbox, for the approval log. */
+  sandboxed?: boolean;
+  /** Why a shell command was routed out of the sandbox, for the approval log. */
+  sandboxRoute?: SandboxRoute;
+  /** A `network` route whose network parts could all run through the sandbox proxy; `proxy` routes it there. */
+  networkProxyable?: true;
+  /** A proxyable call kept on the `network` route for now, and why (sandboxRouting.ts `proxyDeferral`); logged only. */
+  proxyDeferred?: ProxyDeferral;
+  /** A `proxy` route given the GitHub read grant (sandboxRouting.ts `githubReadGrant`); logged only. */
+  githubGrant?: GitHubGrant;
   /**
    * Asked in every mode, 'full' included, and so stronger than `askInAuto` - a call 'full' must
    * stop for is not one 'auto' may run. For a call whose risk is NOT the filesystem risk that
@@ -804,6 +914,12 @@ export interface ApprovalPrompt {
    * that holds for the whole script: each part is then decided on its own, and only the undecided ones ask.
    */
   byPart?: true;
+  /**
+   * Like `byPart`, for a script whose only reasons to stop auto belong to single parts (shellEffects.ts):
+   * a part marked `needsRule` runs unasked only under an allow rule, and the mode covers only the parts
+   * that are not. Never set with `byPart`, `askInFull` or `allowOnce`.
+   */
+  byPartWithRules?: true;
   /**
    * For a shell command: what "always allow" remembers. Each sub-command of the script is
    * covered by a prefix pattern, and each directory outside the project by the directory.
@@ -828,11 +944,20 @@ export interface ApprovalPart {
   words?: string;
   expanded?: string;
   opaque?: string;
+  /** A text-level part of a script the scan could not read (shellText.ts): a deny rule naming it asks instead. */
+  fromText?: true;
   /**
    * Why this part asks, and the most permissive mode that still asks: 'ask' only in "Ask for approval",
-   * 'auto' there and in "Approve for me". Only set with `byPart`.
+   * 'auto' there and in "Approve for me". Only set with `byPart` or `byPartWithRules`.
    */
   ask?: { mode: 'ask' | 'auto'; reason: string; kinds: readonly PartAskKind[] };
+  /**
+   * Only with `byPartWithRules`: this part is covered by an allow rule or not at all, never by the mode or
+   * "Allow in this chat". `codes` are the reasons to stop auto it carries, empty for a part that only writes locally.
+   */
+  needsRule?: { codes: readonly ApprovalReasonCode[] };
+  /** What this sub-command does beyond a plain read or write; see permissions/decide.ts. */
+  effects?: readonly Effect[];
 }
 
 /** What makes a part ask: an "Allow in this chat" covers it only when given over every one of these. */
@@ -871,6 +996,8 @@ export interface ApprovalAlways {
   writes?: readonly string[];
   /** See ShellScan.writtenTrees. */
   writtenTrees?: readonly string[];
+  /** The scan read every part of the command, so the paths above are all it can reach (PermissionSubject.shell.followed). */
+  followed?: true;
 }
 
 /** See ChatApprovalOption: this is that, plus what main does with the answer. */
@@ -911,6 +1038,8 @@ export interface ToolSchema {
 
 export interface ToolDefinition {
   schema: ToolSchema;
+  /** An MCP server tool's own annotations: facts for the approval log, never a reason to run unasked. */
+  mcpHints?: McpToolHints;
   /**
    * Waits on the user for an answer rather than for permission. ChatService validates the call,
    * shows the card, and hands `run` the outcome as `input.outcome`. Never approval-gated and

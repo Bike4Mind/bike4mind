@@ -1,6 +1,6 @@
 import { Resource } from 'sst';
-import { S3Storage } from '@bike4mind/fab-pipeline';
-import { AdminSettings } from '@bike4mind/database/infra';
+import { S3Storage } from '@bike4mind/fab-pipeline/storage';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import {
   buildPublicSettingsProjection,
   publicSafeSettingKeys,
@@ -49,11 +49,10 @@ interface MinimalLogger {
 export async function materializePublicSettingsArtifact(logger?: MinimalLogger): Promise<void> {
   // Project to only the two fields at query time (defense in depth) so Mongo/soft-delete
   // metadata (_id/__v/createdAt/updatedAt/deletedAt) never reaches the unauthenticated file.
-  // buildPublicSettingsProjection slims again regardless - belt and suspenders.
-  const docs = await AdminSettings.find(
-    { settingName: { $in: publicSafeSettingKeys() } },
-    { settingName: 1, settingValue: 1, _id: 0 }
-  ).lean();
+  // buildPublicSettingsProjection slims again regardless - belt and suspenders. Contributed settings have keys
+  // outside the SettingKey registry, so IAdminSettings cannot type this filter.
+  const publicSafe: Record<string, unknown> = { settingName: { $in: publicSafeSettingKeys() } };
+  const docs = await AdminSettings.find(publicSafe, { settingName: 1, settingValue: 1, _id: 0 }).lean();
   const settings = buildPublicSettingsProjection(docs as unknown as AdminSettingDoc[]);
 
   const artifact: PublicSettingsArtifact = {

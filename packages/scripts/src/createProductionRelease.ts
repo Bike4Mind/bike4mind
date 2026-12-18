@@ -10,10 +10,10 @@
  *
  * Usage:
  *   # Using environment variables
- *   pnpm sst shell pnpm --filter @bike4mind/scripts create-prod-release --dry-run
+ *   pnpm --filter @bike4mind/scripts create-prod-release --dry-run
  *
  *   # Using CLI flags
- *   pnpm sst shell pnpm --filter @bike4mind/scripts create-prod-release \
+ *   pnpm --filter @bike4mind/scripts create-prod-release \
  *     --dry-run \
  *     --repo owner/repo \
  *     --github-token ghp_xxx \
@@ -23,7 +23,7 @@
  * - GITHUB_TOKEN: GitHub API token
  * - GITHUB_REPOSITORY: Repository in format owner/repo
  * - SLACK_WEBHOOK_URL: Slack webhook URL (optional)
- * - AWS credentials (provided by SST shell)
+ * - AWS credentials (ambient; Bedrock access for the AI changelog)
  */
 
 import { appendFileSync } from 'node:fs';
@@ -177,6 +177,10 @@ async function main(): Promise<void> {
     });
 
     console.log(`   Title: ${changelog.title}\n`);
+
+    if (process.env.GITHUB_OUTPUT) {
+      appendFileSync(process.env.GITHUB_OUTPUT, `ai_changelog=${changelog.aiFallback ? 'fallback' : 'ok'}\n`);
+    }
 
     // Step 4: Create GitHub Release
     const releaseBody = formatChangelogMarkdown(changelog);

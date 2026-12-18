@@ -6,14 +6,21 @@ import { ADMIN_TAB_PARAM, ADMIN_USERS_TAB_SLUG } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { AiAdvisorySummaryResponse } from '@client/app/hooks/data/aiAdvisory';
 import { AiAdvisoryStrip } from './AiAdvisoryStrip';
+import { useUser } from '@client/app/contexts/UserContext';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   data: undefined as AiAdvisorySummaryResponse | undefined,
+  options: undefined as { enabled?: boolean } | undefined,
 }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
-vi.mock('@client/app/hooks/data/aiAdvisory', () => ({ useAiAdvisory: () => ({ data: mocks.data }) }));
+vi.mock('@client/app/hooks/data/aiAdvisory', () => ({
+  useAiAdvisory: (options?: { enabled?: boolean }) => {
+    mocks.options = options;
+    return { data: mocks.data };
+  },
+}));
 vi.mock('../CampaignWatches/WatchAccountsButton', () => ({
   WatchAccountsButton: ({
     label,
@@ -58,10 +65,25 @@ const summary = (overrides: Partial<AiAdvisorySummaryResponse> = {}): AiAdvisory
   ...overrides,
 });
 
+type CurrentUser = ReturnType<typeof useUser.getState>['currentUser'];
+const signIn = (user: { isAdmin: boolean; adminPermissions?: string[] }) =>
+  useUser.setState({ currentUser: user as unknown as CurrentUser });
+
 describe('AiAdvisoryStrip', () => {
   beforeEach(() => {
+    signIn({ isAdmin: true });
     vi.clearAllMocks();
     mocks.data = undefined;
+  });
+
+  it.each([
+    ['a full admin', { isAdmin: true }, true],
+    ['a support:read delegate', { isAdmin: false, adminPermissions: ['support:read'] }, true],
+    ['an analytics:read-only delegate', { isAdmin: false, adminPermissions: ['analytics:read'] }, false],
+  ])('requests the advisory only for a viewer who can read it: %s', (_label, user, enabled) => {
+    signIn(user);
+    render(<AiAdvisoryStrip />, { wrapper: Wrapper });
+    expect(mocks.options).toEqual({ enabled });
   });
 
   it('renders nothing while loading or when nothing is flagged', () => {
@@ -221,5 +243,34 @@ describe('AiAdvisoryStrip', () => {
       params: { userId: sourceId },
       search: { tab: 'signins' },
     });
+  });
+});
+
+describe('AiAdvisoryStrip block IP for a delegate', () => {
+  const sharedNetwork = () =>
+    summary({
+      advisories: [advisory('1'.repeat(24), 'accountCampaign')],
+      networks: [
+        { ip: '10.0.0.1', country: 'EG', asnOrg: 'Org', hosting: false, accountCount: 2, detectorWouldBlock: false },
+      ],
+      mailDomains: [{ domain: 'example.test', accountCount: 2 }],
+    });
+
+  it('disables Block IP for a support reader, since blocking needs settings:manage', () => {
+    mocks.data = sharedNetwork();
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    render(<AiAdvisoryStrip />, { wrapper: Wrapper });
+    expect(screen.getByTestId('admin-dashboard-ai-advisory-ip-10.0.0.1')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('admin-dashboard-ai-advisory-ip-10.0.0.1'));
+    expect(screen.queryByTestId('block-ip-dialog')).not.toBeInTheDocument();
+    expect(screen.getByTestId('admin-dashboard-ai-advisory-domain-example.test')).not.toBeDisabled();
+  });
+
+  it('opens Block IP for a delegate holding settings:manage', () => {
+    mocks.data = sharedNetwork();
+    signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
+    render(<AiAdvisoryStrip />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByTestId('admin-dashboard-ai-advisory-ip-10.0.0.1'));
+    expect(screen.getByTestId('block-ip-dialog')).toHaveTextContent('10.0.0.1');
   });
 });

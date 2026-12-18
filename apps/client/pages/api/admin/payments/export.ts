@@ -70,7 +70,7 @@ export const toPaymentCsvLine = (row: AdminPaymentRow): string =>
  * `#` lines with the range, the definitions and any truncation.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: 'analytics:read' },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 })

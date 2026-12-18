@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import { createHash } from 'node:crypto';
 import {
@@ -13,6 +14,7 @@ import {
   completionSynchronyEvidenceSchema,
   type CompletionSynchronyEvidence,
   REVIEW_ONLY_COMPLETION_DETECTORS,
+  MEASURED_NO_ACTION_SHADOW_DETECTORS,
   isReviewOnlyCompletionDetector,
   type CompletionSequenceEvidence,
   SHADOW_DETECTION_VERDICTS,
@@ -33,8 +35,12 @@ import {
   type ShadowDetector,
   SHADOW_DETECTION_AUTOMATION_REVIEWER_ID,
   SHADOW_DETECTION_VERDICT_SOURCES,
+  isAbuseSuspensionCategory,
+  isAbuseSuspensionReason,
 } from '@bike4mind/common';
-import { User } from '../../auth/UserModel';
+import { User, userRepository } from '../../auth/UserModel';
+import { userApiKeyRepository } from '../../auth/UserApiKeyModel';
+import { AdminAuditLogModel } from '../admin/AdminAuditLogModel';
 
 /**
  * What an abuse detector would have done, recorded without acting (contract and rationale in
@@ -109,6 +115,7 @@ const VerdictEntrySchema = new Schema<ShadowDetectionVerdictEntry>(
     reviewedAt: { type: Date, required: true },
     source: { type: String, enum: SHADOW_DETECTION_VERDICT_SOURCES },
     accountId: { type: String },
+    batchId: { type: String },
   },
   { _id: false }
 );
@@ -243,6 +250,19 @@ export type BulkShadowDetectionVerdictResult = {
   failed: string[];
 };
 
+export type BulkBatchGradeResult = {
+  graded: ShadowDetectionItem[];
+  /** Ids already reading confirmed_abuse; left as they are. */
+  alreadyConfirmed: string[];
+  /** Records changed since they were selected, at their current state; not graded. */
+  conflicts: ShadowDetectionItem[];
+  /** Ids naming none of the batch's accounts in the action's state; not graded. */
+  unrelated: string[];
+  missing: string[];
+  /** Ids whose write threw; their state is unknown. */
+  failed: string[];
+};
+
 export type AccountStatusVerdictInput = {
   userId: string;
   /** The suspend or reinstate reason, as audited. */
@@ -253,6 +273,11 @@ export type AccountStatusVerdictInput = {
 
 /** Signups read per burst IP when listing peers; enough for every row sharing it to fill its limit. */
 const BURST_PEER_SCAN = 200;
+/** Detectors whose `wouldAction: 'none'` records still count their verdicts in summarize(). */
+const VERDICT_COUNTED_NO_ACTION_DETECTORS: string[] = [
+  ...REVIEW_ONLY_COMPLETION_DETECTORS,
+  ...MEASURED_NO_ACTION_SHADOW_DETECTORS,
+];
 
 type AccountContextDoc = {
   _id: Types.ObjectId;
@@ -324,10 +349,53 @@ const toItem = (doc: LeanShadowDetection): ShadowDetectionItem => {
       reviewedAt: entry.reviewedAt,
       ...(entry.source ? { source: entry.source } : {}),
       ...(entry.accountId ? { accountId: entry.accountId } : {}),
+      ...(entry.batchId ? { batchId: entry.batchId } : {}),
     })),
     revision: doc.revision ?? 0,
   };
 };
+
+/** Fields a new record is stored with when one of its accounts is already suspended for abuse. */
+type AbuseSuspensionGrade = Pick<ShadowDetectionItem, 'verdict' | 'verdicts' | 'revision'>;
+
+/**
+ * Grades a detection at write time when it names an account that is already suspended for abuse, so it
+ * does not wait in the review queue for a status change that already happened. Same gate and verdict
+ * shape as gradeForSuspension: the suspension counts with an abuse category on the account or an abuse
+ * reason on its latest suspend audit entry (the reason text lives only there). Null when no named
+ * account qualifies, so non-abuse suspensions and active accounts stay ungraded.
+ */
+async function abuseSuspensionGrade(userIds: string[]): Promise<AbuseSuspensionGrade | null> {
+  const ids = userIds.filter(id => Types.ObjectId.isValid(id));
+  if (ids.length === 0) return null;
+  const suspended = await User.find(
+    { _id: { $in: ids }, isBanned: true },
+    { _id: 1, suspensionReasonCategory: 1 }
+  ).lean<{ _id: Types.ObjectId; suspensionReasonCategory?: string | null }[]>();
+  for (const account of suspended) {
+    const accountId = account._id.toString();
+    const suspension = await AdminAuditLogModel.findOne(
+      { 'target.kind': 'user', 'target.id': accountId, action: 'user.suspended' },
+      { reason: 1, 'actor.userId': 1 }
+    )
+      .sort({ occurredAt: -1, _id: -1 })
+      .lean<{ reason?: string; actor?: { userId?: string } }>();
+    const reason = suspension?.reason;
+    const abusive =
+      isAbuseSuspensionCategory(account.suspensionReasonCategory) || (!!reason && isAbuseSuspensionReason(reason));
+    if (!abusive) continue;
+    const entry: ShadowDetectionVerdictEntry = {
+      verdict: 'confirmed_abuse',
+      reason: `Account suspended: ${reason ?? account.suspensionReasonCategory}`,
+      reviewerId: suspension?.actor?.userId ?? SHADOW_DETECTION_AUTOMATION_REVIEWER_ID,
+      reviewedAt: new Date(),
+      source: 'suspension',
+      accountId,
+    };
+    return { verdict: 'confirmed_abuse', verdicts: [entry], revision: 1 };
+  }
+  return null;
+}
 
 class ShadowDetectionRepository {
   async recordCompletionSequence(input: RecordShadowDetectionInput): Promise<'created' | 'updated' | 'unchanged'> {
@@ -377,7 +445,13 @@ class ShadowDetectionRepository {
     const created = await ShadowDetectionModel.updateOne(
       { _id: id },
       {
-        $setOnInsert: { ...input, userIds, createdAt: input.detectedAt, updatedAt: input.detectedAt },
+        $setOnInsert: {
+          ...input,
+          ...(await abuseSuspensionGrade(userIds)),
+          userIds,
+          createdAt: input.detectedAt,
+          updatedAt: input.detectedAt,
+        },
       },
       { upsert: true, timestamps: false }
     );
@@ -404,7 +478,7 @@ class ShadowDetectionRepository {
   }
 
   async record(input: RecordShadowDetectionInput): Promise<string> {
-    const doc = await ShadowDetectionModel.create(input);
+    const doc = await ShadowDetectionModel.create({ ...input, ...(await abuseSuspensionGrade(input.userIds)) });
     return doc._id.toString();
   }
 
@@ -447,14 +521,14 @@ class ShadowDetectionRepository {
     const existing = matchingCampaignRecord(candidates, direct);
 
     if (!existing?.group) {
-      await ShadowDetectionModel.create(record);
+      await ShadowDetectionModel.create({ ...record, ...(await abuseSuspensionGrade(record.userIds)) });
       return 'created';
     }
 
     if (existing.verdict) {
       const reviewed = new Set(directUserIds(existing.group));
       if (direct.some(userId => !reviewed.has(userId))) {
-        await ShadowDetectionModel.create(record);
+        await ShadowDetectionModel.create({ ...record, ...(await abuseSuspensionGrade(record.userIds)) });
         return 'created';
       }
       await ShadowDetectionModel.updateOne(
@@ -568,17 +642,6 @@ class ShadowDetectionRepository {
     return { data: docs.slice(0, query.limit).map(toItem), truncated: docs.length > query.limit };
   }
 
-  /** Which of `userIds` are named by a detection an admin graded confirmed abuse. */
-  async findConfirmedAbuseUserIds(userIds: string[]): Promise<string[]> {
-    if (userIds.length === 0) return [];
-    const named: unknown[] = await ShadowDetectionModel.distinct('userIds', {
-      userIds: { $in: userIds },
-      verdict: 'confirmed_abuse',
-    });
-    const wanted = new Set(userIds);
-    return named.filter((id): id is string => typeof id === 'string' && wanted.has(id));
-  }
-
   /**
    * Detections naming any of these users, newest first, at most `limit`. The `$in` uses the userIds
    * index but the detectedAt sort is in memory. `userIds` holds only the requested members, since a
@@ -642,15 +705,18 @@ class ShadowDetectionRepository {
   }
 
   /**
-   * Ungraded detections recorded at or after `since`, newest first. `excludeDetectors` filters in
-   * the query, so excluded detectors never take a slot from the `limit`.
+   * Ungraded detections recorded at or after `since` (and before `until`, when set), newest first.
+   * `excludeDetectors` filters in the query, so excluded detectors never take a slot from the `limit`.
    */
   async listUnreviewedSince(
     since: Date,
     limit: number,
-    options: { excludeDetectors?: readonly ShadowDetector[] } = {}
+    options: { excludeDetectors?: readonly ShadowDetector[]; until?: Date } = {}
   ): Promise<ShadowDetectionItem[]> {
-    const filter: Record<string, unknown> = { verdict: null, detectedAt: { $gte: since } };
+    const filter: Record<string, unknown> = {
+      verdict: null,
+      detectedAt: options.until ? { $gte: since, $lt: options.until } : { $gte: since },
+    };
     if (options.excludeDetectors?.length) filter.detector = { $nin: [...options.excludeDetectors] };
     const docs = await ShadowDetectionModel.find(filter)
       .sort({ detectedAt: -1, _id: -1 })
@@ -682,7 +748,7 @@ class ShadowDetectionRepository {
     const updated = await ShadowDetectionModel.findOneAndUpdate(
       { _id: input.id, revision: input.expectedRevision },
       { $push: { verdicts: entry }, $set: { verdict: input.verdict }, $inc: { revision: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanShadowDetection>();
     if (updated) return { status: 'updated', item: toItem(updated) };
 
@@ -782,7 +848,7 @@ class ShadowDetectionRepository {
     const updated = await ShadowDetectionModel.findOneAndUpdate(
       { _id: input.id, revision: input.expectedRevision, verdict: null },
       { $push: { verdicts: entry }, $set: { verdict: input.verdict }, $inc: { revision: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanShadowDetection>();
     return updated ? toItem(updated) : null;
   }
@@ -792,7 +858,7 @@ class ShadowDetectionRepository {
    * is graded confirmed_abuse, including one an earlier reinstatement set to legitimate_human. Returns the records it graded.
    */
   async gradeForSuspension(input: AccountStatusVerdictInput): Promise<ShadowDetectionItem[]> {
-    const open = { verdict: { $ne: 'confirmed_abuse' }, $nor: [HAS_REVIEW_VERDICT] };
+    const open = { verdict: { $ne: 'confirmed_abuse' as const }, $nor: [HAS_REVIEW_VERDICT] };
     const candidates = await ShadowDetectionModel.find({ userIds: input.userId, ...open }).lean<
       LeanShadowDetection[]
     >();
@@ -806,7 +872,7 @@ class ShadowDetectionRepository {
    * is still suspended (one reinstated member does not clear a burst). Returns the records it graded.
    */
   async gradeForReinstatement(input: AccountStatusVerdictInput): Promise<ShadowDetectionItem[]> {
-    const open = { verdict: { $ne: 'legitimate_human' }, $nor: [HAS_REVIEW_VERDICT] };
+    const open = { verdict: { $ne: 'legitimate_human' as const }, $nor: [HAS_REVIEW_VERDICT] };
     const candidates = await ShadowDetectionModel.find({ userIds: input.userId, ...open }).lean<
       LeanShadowDetection[]
     >();
@@ -836,11 +902,112 @@ class ShadowDetectionRepository {
       const updated = await ShadowDetectionModel.findOneAndUpdate(
         { _id: doc._id, revision: doc.revision },
         { $pop: { verdicts: 1 }, $set: { verdict: entries.at(-2)?.verdict ?? null }, $inc: { revision: 1 } },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean<LeanShadowDetection>();
       if (updated) reverted.push(toItem(updated));
     }
     return reverted;
+  }
+
+  /**
+   * Grades confirmed_abuse as part of a users bulk batch that suspended or contained the accounts. Each
+   * entry is a review stamped with `batchId`, so the batch's undo can remove it (revertBatchGrades).
+   * Conditional on each item's revision: a record changed since it was selected is a conflict, left
+   * ungraded. A record already reading confirmed_abuse is skipped, neither graded nor a conflict.
+   */
+  async gradeForBulkBatch(input: {
+    items: { id: string; expectedRevision: number }[];
+    /** A record is graded only when it names at least one of these accounts. */
+    userIds: string[];
+    reason: string;
+    reviewerId: string;
+    batchId: string;
+    onError: (id: string, error: unknown) => void;
+  }): Promise<BulkBatchGradeResult> {
+    const result: BulkBatchGradeResult = {
+      graded: [],
+      alreadyConfirmed: [],
+      conflicts: [],
+      unrelated: [],
+      missing: [],
+      failed: [],
+    };
+    const userIds = new Set(input.userIds);
+    for (const { id, expectedRevision } of input.items) {
+      if (!Types.ObjectId.isValid(id)) {
+        result.missing.push(id);
+        continue;
+      }
+      try {
+        const entry: ShadowDetectionVerdictEntry = {
+          verdict: 'confirmed_abuse',
+          reason: input.reason,
+          reviewerId: input.reviewerId,
+          reviewedAt: new Date(),
+          source: 'review',
+          batchId: input.batchId,
+        };
+        const updated = await ShadowDetectionModel.findOneAndUpdate(
+          { _id: id, revision: expectedRevision, verdict: { $ne: 'confirmed_abuse' }, userIds: { $in: input.userIds } },
+          { $push: { verdicts: entry }, $set: { verdict: 'confirmed_abuse' }, $inc: { revision: 1 } },
+          { returnDocument: 'after', runValidators: true }
+        ).lean<LeanShadowDetection>();
+        if (updated) {
+          result.graded.push(toItem(updated));
+          continue;
+        }
+        const current = await ShadowDetectionModel.findById(id).lean<LeanShadowDetection>();
+        if (!current) result.missing.push(id);
+        else if (!(current.userIds ?? []).some(userId => userIds.has(userId))) result.unrelated.push(id);
+        else if (current.verdict === 'confirmed_abuse') result.alreadyConfirmed.push(id);
+        else result.conflicts.push(toItem(current));
+      } catch (error) {
+        result.failed.push(id);
+        input.onError(id, error);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Undoes gradeForBulkBatch: on every record whose latest entry is that batch's grade, removes the
+   * entry and restores the verdict before it (null when it had none). A record graded again since keeps
+   * its later verdict. Each write is conditional on the revision read and retried once on a race;
+   * records still racing come back in `raced`, left graded.
+   */
+  async revertBatchGrades(batchId: string): Promise<{ reverted: ShadowDetectionItem[]; raced: string[] }> {
+    // A record this batch still owns reads confirmed_abuse, so the detector+verdict index bounds the scan.
+    const candidates = await ShadowDetectionModel.find({
+      detector: { $in: SHADOW_DETECTORS },
+      verdict: 'confirmed_abuse',
+      'verdicts.batchId': batchId,
+    }).lean<LeanShadowDetection[]>();
+    const reverted: ShadowDetectionItem[] = [];
+    const raced: string[] = [];
+    for (const candidate of candidates) {
+      let doc: LeanShadowDetection | null = candidate;
+      let done = false;
+      for (let attempt = 0; attempt < 2 && doc && !done; attempt++) {
+        const entries = doc.verdicts ?? [];
+        if (entries.at(-1)?.batchId !== batchId) {
+          done = true;
+          break;
+        }
+        const updated: LeanShadowDetection | null = await ShadowDetectionModel.findOneAndUpdate(
+          { _id: doc._id, revision: doc.revision },
+          { $pop: { verdicts: 1 }, $set: { verdict: entries.at(-2)?.verdict ?? null }, $inc: { revision: 1 } },
+          { returnDocument: 'after', runValidators: true }
+        ).lean<LeanShadowDetection>();
+        if (updated) {
+          reverted.push(toItem(updated));
+          done = true;
+        } else {
+          doc = await ShadowDetectionModel.findById(candidate._id).lean<LeanShadowDetection>();
+        }
+      }
+      if (!done && doc) raced.push(candidate._id.toString());
+    }
+    return { reverted, raced };
   }
 
   /** Drops records that name an account other than `userId` that is still suspended. */
@@ -884,7 +1051,7 @@ class ShadowDetectionRepository {
       const updated = await ShadowDetectionModel.findOneAndUpdate(
         { _id: doc._id, revision: doc.revision, ...stillOpen },
         { $push: { verdicts: entry }, $set: { verdict }, $inc: { revision: 1 } },
-        { new: true }
+        { returnDocument: 'after' }
       ).lean<LeanShadowDetection>();
       if (updated) graded.push(toItem(updated));
     }
@@ -894,8 +1061,8 @@ class ShadowDetectionRepository {
   /**
    * The context the Detections page shows beside listed detections: for every signupNetworkBurst
    * detection with an IP, the other accounts that signed up from that IP in its window (one user read
-   * per distinct IP, served by user_signupMeta_ip); and the current status, signup method and balance
-   * of every account the detections and those peers name.
+   * per distinct IP, served by user_signupMeta_ip); and the current status, signup method, balance,
+   * active API key count and same-mailbox account count of every account the detections and those peers name.
    */
   async listContext(items: ShadowDetectionItem[]): Promise<{
     accounts: ShadowDetectionAccount[];
@@ -905,22 +1072,39 @@ class ShadowDetectionRepository {
     const burstPeers = await this.findBurstPeers(items);
     const ids = [...new Set([...items.flatMap(item => item.userIds), ...burstPeers.flatMap(peers => peers.userIds)])];
     const validIds = ids.filter(id => Types.ObjectId.isValid(id));
-    const docs =
+    const [docs, apiKeys, sameMailbox] = await Promise.all([
       validIds.length === 0
         ? []
-        : await User.find({ _id: { $in: validIds } })
+        : User.find({ _id: { $in: validIds } })
             .select('isBanned deletedAt currentCredits acquisition.signupMethod authProviders.strategy')
-            .lean<AccountContextDoc[]>();
+            .lean<AccountContextDoc[]>(),
+      userApiKeyRepository.countActiveByUserIds(validIds),
+      userRepository.countSameMailboxPeers(validIds),
+    ]);
     const byId = new Map(docs.map(doc => [doc._id.toString(), doc]));
     const accounts = ids.map((userId): ShadowDetectionAccount => {
       const doc = byId.get(userId);
-      if (!doc) return { userId, status: 'missing', signupMethod: null, currentCredits: null };
+      // Counted for missing and deleted accounts too: a key that outlived its user still matters to a reviewer.
+      const activeApiKeys = apiKeys[userId] ?? 0;
+      const sameMailboxAccounts = sameMailbox.get(userId) ?? 0;
+      if (!doc) {
+        return {
+          userId,
+          status: 'missing',
+          signupMethod: null,
+          currentCredits: null,
+          activeApiKeys,
+          sameMailboxAccounts,
+        };
+      }
       return {
         userId,
         status: accountStatus(doc),
         // acquisition is consent-gated; the first auth provider is the durable fallback (findSignupLinkFacts).
         signupMethod: doc.acquisition?.signupMethod ?? doc.authProviders?.[0]?.strategy ?? 'email',
         currentCredits: doc.currentCredits ?? null,
+        activeApiKeys,
+        sameMailboxAccounts,
       };
     });
     return { accounts, burstPeers, reviewers: await this.findReviewers(items) };
@@ -941,7 +1125,11 @@ class ShadowDetectionRepository {
     return ids.map(userId => ({ userId, name: nameOf.get(userId) ?? null }));
   }
 
-  private async findBurstPeers(items: ShadowDetectionItem[]): Promise<ShadowDetectionBurstPeers[]> {
+  /**
+   * For each signupNetworkBurst detection with an IP, the other accounts that signed up from that IP in
+   * its window. The detection stores only the signup that tripped it, so its peers are read here.
+   */
+  async findBurstPeers(items: ShadowDetectionItem[]): Promise<ShadowDetectionBurstPeers[]> {
     const windowOf = (item: ShadowDetectionItem) => ({
       from: new Date(item.detectedAt.getTime() - (item.windowMinutes ?? 0) * 60_000),
       to: item.detectedAt,
@@ -986,7 +1174,8 @@ class ShadowDetectionRepository {
    * only for records that would have acted. A `wouldAction: 'none'` record counts in `recorded` and
    * `noAction` only, so agreeing with it never moves precision. Review-only detectors are the
    * exception: every record they write is `wouldAction: 'none'`, so their verdicts count as graded and
-   * measure review yield. A record whose latest verdict is the automation grader's counts in
+   * measure review yield, and so are the detectors measured with no action
+   * (MEASURED_NO_ACTION_SHADOW_DETECTORS), whose grades count toward the bars. A record whose latest verdict is the automation grader's counts in
    * `automated` only, so the verdict counts stay human.
    */
   async summarize(): Promise<ShadowDetectionSummaryRow[]> {
@@ -1009,7 +1198,7 @@ class ShadowDetectionRepository {
             noAction: {
               $and: [
                 { $eq: ['$wouldAction', 'none'] },
-                { $not: [{ $in: ['$detector', [...REVIEW_ONLY_COMPLETION_DETECTORS]] }] },
+                { $not: [{ $in: ['$detector', VERDICT_COUNTED_NO_ACTION_DETECTORS] }] },
               ],
             },
             automated: { $and: [{ $ne: [{ $ifNull: ['$verdict', null] }, null] }, LATEST_VERDICT_IS_AUTOMATION] },

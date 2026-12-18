@@ -10,18 +10,43 @@ const { mockGetDynamicDataLakeAccess, mockGetRequestEntitlements, mockGetUserEnt
     mockFindMembershipOrgIds: vi.fn().mockResolvedValue([]),
   }));
 
-// The services barrel is mocked with a factory rather than vi.spyOn: under ESM a spy on a
+// The lake access module is mocked with a factory rather than vi.spyOn: under ESM a spy on a
 // re-exported binding does not reliably intercept the consumer's reference.
 //
-// Only `getDynamicDataLakeAccess` is replaced; the rest of `dataLakeService` comes from the real
-// module. `withStaticRegistryBypass` calls `registryMembershipScope`, and a hand-written stand-in
-// for it here would be a second copy of the very predicate this file's assertions claim parity
-// with - the drift #2265 removed. Keep new helpers coming from importOriginal, not from a literal.
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = (await importOriginal()) as typeof import('@bike4mind/services');
+// Only `getDynamicDataLakeAccess` is replaced. `withStaticRegistryBypass` calls the real
+// `registryMembershipScope`, and a hand-written stand-in for it here would be a second copy of the
+// very predicate this file's assertions claim parity with. Keep new helpers coming from the real
+// modules, not from a literal.
+vi.mock('@bike4mind/services/dataLakeService/getDynamicDataLakeTags', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/services/dataLakeService/getDynamicDataLakeTags')>()),
+  getDynamicDataLakeAccess: mockGetDynamicDataLakeAccess,
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
   return {
-    ...actual,
-    dataLakeService: { ...actual.dataLakeService, getDynamicDataLakeAccess: mockGetDynamicDataLakeAccess },
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    dataLakeAccessGrantRepository: root.dataLakeAccessGrantRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    dataLakeRepository: root.dataLakeRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
   };
 });
 vi.mock('@bike4mind/database', () => ({
@@ -216,7 +241,7 @@ describe('resolveRetrievalLakeScope', () => {
   });
 
   it('calls the shared resolver with exactly the context the chat tool passes', async () => {
-    mockGetRequestEntitlements.mockResolvedValue(['optihashi:pro']);
+    mockGetRequestEntitlements.mockResolvedValue(['meetings:pro']);
 
     await resolveRetrievalLakeScope(asReq({ id: 'u1', tags: ['Opti'], organizationId: 'org1' }));
 
@@ -230,6 +255,7 @@ describe('resolveRetrievalLakeScope', () => {
         db: {
           dataLakes: dataLakeRepository,
           organizations: expect.objectContaining({ findMembershipOrgIds: expect.any(Function) }),
+          spaceMembership: expect.anything(),
           // The grant rung. Both adapters are optional on the resolver, so an unthreaded one is not
           // a type error - it just silently drops a grant-reached lake out of retrieval, which is
           // exactly the divergence this deep-equality assertion exists to catch.
@@ -237,7 +263,7 @@ describe('resolveRetrievalLakeScope', () => {
           adminSettings: adminSettingsRepository,
         },
         user: { id: 'u1', tags: ['Opti'] },
-        entitlementKeys: ['optihashi:pro'],
+        entitlementKeys: ['meetings:pro'],
         // Stated, not omitted: this seam's entitlement resolution propagates a failure instead of
         // degrading to `[]`, so the keys above are always the caller's real ones.
         entitlementKeysResolved: true,
@@ -306,6 +332,7 @@ describe('resolveRetrievalLakeScope', () => {
         db: {
           dataLakes: dataLakeRepository,
           organizations: expect.objectContaining({ findMembershipOrgIds: expect.any(Function) }),
+          spaceMembership: expect.anything(),
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           adminSettings: adminSettingsRepository,
         },
@@ -330,6 +357,7 @@ describe('resolveRetrievalLakeScope', () => {
         db: {
           dataLakes: dataLakeRepository,
           organizations: expect.objectContaining({ findMembershipOrgIds: expect.any(Function) }),
+          spaceMembership: expect.anything(),
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           adminSettings: adminSettingsRepository,
         },

@@ -1,5 +1,5 @@
 import { baseApi } from '@server/middlewares/baseApi';
-import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
+import { isFeatureEnabled, requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { DATA_LAKE_SHARE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { dataLakeService } from '@bike4mind/services';
 import { DATA_LAKE_ACCESS_ROLES, DATA_LAKE_PRINCIPAL_TYPES } from '@bike4mind/common';
@@ -9,12 +9,15 @@ import {
   dataLakeAccessGrantRepository,
   userRepository,
 } from '@bike4mind/database';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
 import { Request } from 'express';
 import { z } from 'zod';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { firstQueryValue } from '@bike4mind/server-utils/dataLakes/firstQueryValue';
+import { lakeGrantOfferDb } from '@server/dataLakes/lakeGrantOfferDb';
+import { sendLakeGrantOfferEmail } from '@server/utils/dataLakeGrantOfferNotifier';
 
 const GrantInput = z.object({
   principalType: z.enum(DATA_LAKE_PRINCIPAL_TYPES),
@@ -53,7 +56,8 @@ interface GrantsQuery {
  * Access-gated first with `assertLakeAccess`, so a caller who cannot even see the lake gets the
  * not-found-style denial and learns nothing; the service then applies the manage gate and the
  * grant-write rules (no `owner` role here, an organization principal must be the lake's own, and it
- * can only be a reader).
+ * can only be a reader; a Space principal is a reader, live, joined by the granter and, on an org
+ * lake, inside that org).
  *
  * DELETE takes the principal in the query rather than a body: the pair is an identifier, and a
  * request body on DELETE is unevenly supported by intermediaries.
@@ -63,6 +67,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES })
   .post(async (req: Request<{}, unknown, unknown, GrantsQuery>, res) => {
     const { id } = req.query;
     const input = GrantInput.parse(req.body);
+    const spacesEnabled = input.principalType === 'space' && (await isFeatureEnabled('EnableSpaces'));
     const ctx = await toAccessContext(req);
     const actor = { ...ctx, auditPrincipal: lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo) };
 
@@ -78,11 +83,30 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES })
           dataLakes: dataLakeRepository,
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           users: userRepository,
+          organizations: lakeGrantOfferDb.organizations,
+          grantOffers: lakeGrantOfferDb.grantOffers,
+          ...(spacesEnabled ? { spaces: spaceRepository } : {}),
           ...lakeConfigAuditDb,
         },
         logger: req.logger,
       });
     });
+
+    // After commit: a recipient outside the lake's organization was sent an offer, not a grant.
+    if (data.pendingOffer && data.role !== 'owner') {
+      const offererName = req.user?.name || req.user?.username;
+      await sendLakeGrantOfferEmail(
+        {
+          kind: 'offered',
+          toUserId: data.principalId,
+          dataLakeId: id,
+          role: data.role,
+          expiresAt: data.pendingOffer.expiresAt,
+          ...(offererName ? { counterpartName: offererName } : {}),
+        },
+        { logger: req.logger }
+      );
+    }
 
     return res.json({ data });
   })
@@ -107,6 +131,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES })
           dataLakes: dataLakeRepository,
           dataLakeAccessGrants: dataLakeAccessGrantRepository,
           users: userRepository,
+          organizations: lakeGrantOfferDb.organizations,
+          grantOffers: lakeGrantOfferDb.grantOffers,
           ...lakeConfigAuditDb,
         },
         logger: req.logger,

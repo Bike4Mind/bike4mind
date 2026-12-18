@@ -23,4 +23,6 @@ export interface IStudioCompositionRepository {
     unset?: ReadonlyArray<keyof StudioCompositionContent>
   ): Promise<IStudioCompositionDocument | null>;
   deleteOwned(id: string, userId: string): Promise<boolean>;
+  /** Records the production's Direct notebook without touching `updatedAt`, so an open editor does not reload. */
+  setDirectSession(id: string, userId: string, sessionId: string): Promise<void>;
 }

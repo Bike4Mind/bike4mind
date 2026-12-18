@@ -1,5 +1,4 @@
 import { CollectionType } from '@bike4mind/common';
-import { convertPipelineForDocumentDB, USE_DOCUMENTDB } from '../utils/documentdb-compat';
 import { escapeRegex } from './fabFileSearchQuery';
 
 export interface CollectionSearchParams {
@@ -12,7 +11,6 @@ export interface CollectionSearchParams {
 
 export interface CollectionSearchDeps {
   findSessionIdsByUserId: (userId: string) => Promise<string[]>;
-  useDocumentDB?: boolean;
 }
 
 export interface CollectionSearchPipeline {
@@ -25,15 +23,13 @@ export interface CollectionSearchPipeline {
  * Builder function - performs no DB execution itself, but the injected
  * findSessionIdsByUserId dependency may perform I/O.
  *
- * Returns the pipeline and facet stages for the caller to execute
- * via executeFacetCompatible().
+ * Returns the pipeline and facet stages for the caller to run as `[...pipeline, { $facet: facetStages }]`.
  */
 export async function buildCollectionSearchPipeline(
   params: CollectionSearchParams,
   deps: CollectionSearchDeps
 ): Promise<CollectionSearchPipeline> {
   const { userId, page, limit, search, type } = params;
-  const useDocumentDB = deps.useDocumentDB ?? USE_DOCUMENTDB();
   const skip = (page - 1) * limit;
 
   const deletedAtFilter = {
@@ -148,7 +144,7 @@ export async function buildCollectionSearchPipeline(
             {
               $unionWith: {
                 coll: 'quests',
-                pipeline: (useDocumentDB ? convertPipelineForDocumentDB : (p: Record<string, unknown>[]) => p)([
+                pipeline: [
                   {
                     $match: {
                       sessionId: { $in: userSessionIds },
@@ -175,7 +171,7 @@ export async function buildCollectionSearchPipeline(
                       sessionId: 1,
                     },
                   },
-                ]),
+                ],
               },
             },
           ]

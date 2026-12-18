@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Box, Button, Chip, FormControl, FormLabel, Input, Option, Select, Stack, Typography } from '@mui/joy';
 import { toast } from 'sonner';
-import { INVITE_HOSTNAME_PATTERN, MAX_INVITE_ALLOWED_DOMAINS } from '@bike4mind/common';
+import { INVITE_HOSTNAME_PATTERN, MAX_INVITE_ALLOWED_DOMAINS, MAX_ORG_LINK_AVAILABLE } from '@bike4mind/common';
 import {
   useCreateSpaceInviteLink,
   useRevokeSpaceInviteLink,
@@ -23,6 +23,10 @@ const linkStatus = (link: SpaceInviteLink): string => {
   return 'Active';
 };
 
+/** A link minted without a cap is stored at the maximum, so a full count at that size reads as no limit. */
+export const joinsLeftLabel = (link: Pick<SpaceInviteLink, 'accepted' | 'remaining'>): string =>
+  link.remaining + link.accepted >= MAX_ORG_LINK_AVAILABLE ? 'no limit' : `${Math.max(link.remaining, 0)} left`;
+
 /** Expiry for a link of `days`, held a minute under the 90-day cap so client/server clock skew cannot tip it over. */
 export const linkExpiry = (days: number, now = Date.now()): string => {
   const clamped = Math.min(days, MAX_SPACE_LINK_DAYS);
@@ -38,6 +42,8 @@ const SpaceLinksTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
   const create = useCreateSpaceInviteLink(spaceId);
   const revoke = useRevokeSpaceInviteLink(spaceId);
   const confirm = useConfirmation();
+  // A ref, not create.isPending: isPending only flips after a re-render, so a fast second click would still get through.
+  const createInFlight = useRef(false);
 
   const capValue = cap.trim() === '' ? undefined : Number(cap);
   const capInvalid = capValue !== undefined && (!Number.isInteger(capValue) || capValue < 1);
@@ -46,14 +52,20 @@ const SpaceLinksTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
     allowedDomains.length > MAX_INVITE_ALLOWED_DOMAINS || allowedDomains.some(d => !INVITE_HOSTNAME_PATTERN.test(d));
 
   const handleCreate = () => {
-    if (capInvalid || domainsInvalid) return;
+    if (capInvalid || domainsInvalid || createInFlight.current) return;
+    createInFlight.current = true;
     create.mutate(
       {
         expiresAt: linkExpiry(days),
         ...(capValue !== undefined && { available: capValue }),
         ...(allowedDomains.length > 0 && { allowedDomains }),
       },
-      { onSuccess: () => setCap('') }
+      {
+        onSuccess: () => setCap(''),
+        onSettled: () => {
+          createInFlight.current = false;
+        },
+      }
     );
   };
 
@@ -141,7 +153,8 @@ const SpaceLinksTab: React.FC<{ spaceId: string }> = ({ spaceId }) => {
                 {status}
               </Chip>
               <Typography level="body-sm" sx={{ flex: 1, minWidth: 0 }} noWrap>
-                {link.accepted} joined, {Math.max(link.remaining, 0)} left
+                {link.createdAt && `Created ${new Date(link.createdAt).toLocaleDateString()} - `}
+                {link.accepted} joined, {joinsLeftLabel(link)}
                 {link.expiresAt && ` - expires ${new Date(link.expiresAt).toLocaleDateString()}`}
                 {link.allowedDomains.length > 0 && ` - ${link.allowedDomains.join(', ')} only`}
               </Typography>

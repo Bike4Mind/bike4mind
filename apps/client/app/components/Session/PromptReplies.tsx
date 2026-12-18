@@ -11,7 +11,6 @@ import React, {
   useState,
   useRef,
   useEffect,
-  ReactNode,
   useMemo,
   useContext,
   createContext,
@@ -30,10 +29,10 @@ import {
 import './markdown/observatory.css';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
 import ErrorBoundary from '@client/app/components/common/ErrorBoundary';
-import { highlightTextSearch } from '@client/app/components/GenAI/highlight';
 import LegacyQuestMasterNote from '@client/app/components/GenAI/LegacyQuestMasterNote';
 import { isLegacyQuestMasterMessage } from '@client/app/components/GenAI/legacyQuestMasterPlan';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
+import { useUser } from '@client/app/contexts/UserContext';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useContentTruncation } from '@client/app/hooks/useContentTruncation';
 import QuoteActions from './QuoteActions';
@@ -48,12 +47,14 @@ import MermaidIcon from '@mui/icons-material/AccountTree';
 import InsertDriveFileOutlined from '@mui/icons-material/InsertDriveFileOutlined';
 import ImageDisplay from './ImageDisplay';
 import { InsufficientCreditsNotice } from './InsufficientCreditsNotice';
+import { AdminAiBudgetNotice } from './AdminAiBudgetNotice';
 import MementoIndicator from './MementoIndicator';
 import { agentAvatarFallbackSx } from '@client/app/components/Agent/AgentAvatar';
 import { assistantReplyRemarkPlugins, promoteInlineLatexDollars } from '@client/app/utils/remarkPlugins';
 import rehypeKatex from 'rehype-katex';
 import { questGenerationJobs, type ChessArtifact, type MermaidArtifact } from '@bike4mind/common';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
+import { useArtifactViewerAvailable } from './ArtifactViewerContext';
 import EditModeContent from './EditModeContent';
 import { ExpandCollapseButton } from './ExpandCollapseButton';
 import {
@@ -97,7 +98,7 @@ import EnableWebSearchAction from './EnableWebSearchAction';
 import AttachmentNotices from './AttachmentNotices';
 import { TurnTimingNotice } from './TurnTimingNotice';
 import { NotebookExecutionButtons } from './NotebookExecutionButtons';
-import type { UiSideEffect } from '@bike4mind/common';
+import type { IChatHistoryItem, UiSideEffect } from '@bike4mind/common';
 import {
   claimLiveDispatch,
   claimReplayDispatch,
@@ -116,7 +117,11 @@ import type { CitableSource, WebSearchPlace } from '@bike4mind/common';
 
 // Artifact system (extracted modules)
 import ArtifactRenderer from './artifacts/ArtifactRenderer';
-import { isConfirmableMcpTool, isCustomConnectorAction } from '@client/app/utils/confirmableMcpTool';
+import {
+  isBlogPendingAction,
+  isConfirmableMcpTool,
+  isCustomConnectorAction,
+} from '@client/app/utils/confirmableMcpTool';
 import {
   extractChessJson,
   validateChessFen,
@@ -163,7 +168,6 @@ const SearchResultCardsInReply: FC<{ content: string }> = ({ content }) => {
 };
 
 const NO_CITABLES: readonly CitableSource[] = [];
-const REPLY_REHYPE_PLUGINS: ReactMarkdownOptions['rehypePlugins'] = [rehypeKatex];
 
 // The web_search places of the reply being rendered, keyed by place id - the only source of map
 // pins. Context for the same identity-stability reason as ReplyCompleteContext above.
@@ -175,10 +179,11 @@ const LocationMapInReply: FC<{ content: string }> = ({ content }) => {
   return <LocationMap content={content} placesById={placesById} replyComplete={replyComplete} />;
 };
 
-// Markdown `code` component: handles inline artifacts in code blocks. Takes no arguments -
-// HighlightedCode resolves the syntax theme from a hook of its own, so this stays a plain
-// render helper with nothing to close over.
-export const createCodeComponent = () => {
+// Markdown `code` component: handles inline artifacts in code blocks. HighlightedCode resolves
+// the syntax theme from a hook of its own, so the only input is viewerAvailable: whether the host
+// renders the side-panel viewer (ArtifactViewerContext). Without one, the chess and Mermaid blocks
+// show their content without offering to open it there.
+export const createCodeComponent = ({ viewerAvailable = true }: { viewerAvailable?: boolean } = {}) => {
   const code = ({ node, className, children, ref, ...props }: ComponentProps<'code'> & ExtraProps) => {
     const match = /language-(\w+)/.exec(className || '');
     const language = match ? match[1] : 'text';
@@ -354,15 +359,15 @@ export const createCodeComponent = () => {
 
         return (
           <Box
-            onClick={openChessInSidePanelFromCode}
+            onClick={viewerAvailable ? openChessInSidePanelFromCode : undefined}
+            data-testid="code-chess-board"
             sx={{
               my: 2,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
               gap: 1,
-              cursor: 'pointer',
-              '&:hover': { opacity: 0.85 },
+              ...(viewerAvailable && { cursor: 'pointer', '&:hover': { opacity: 0.85 } }),
             }}
           >
             <ChessBoard
@@ -373,9 +378,11 @@ export const createCodeComponent = () => {
               {statusText}
               {chessData.moveNumber ? ` \u2014 Move ${chessData.moveNumber}` : ''}
             </Typography>
-            <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-              Click to open interactive board
-            </Typography>
+            {viewerAvailable && (
+              <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+                Click to open interactive board
+              </Typography>
+            )}
           </Box>
         );
       } catch (err) {
@@ -412,18 +419,17 @@ export const createCodeComponent = () => {
 
       return (
         <Box
+          data-testid="code-mermaid-block"
           sx={{
             my: 2,
-            cursor: 'pointer',
             border: '1px solid',
             borderColor: 'divider',
             borderRadius: 'sm',
             p: 2,
-            '&:hover': {
-              bgcolor: 'background.level1',
-            },
+            ...(viewerAvailable && { cursor: 'pointer', '&:hover': { bgcolor: 'background.level1' } }),
           }}
           onClick={() => {
+            if (!viewerAvailable) return;
             const mermaidArtifact: MermaidArtifact = {
               id: `mermaid-${Math.random().toString(36).substring(2, 11)}`,
               type: 'mermaid',
@@ -450,7 +456,9 @@ export const createCodeComponent = () => {
         >
           <Stack direction="row" spacing={1} alignItems="center" mb={1}>
             <MermaidIcon sx={{ color: 'neutral.300', fontSize: '1.25rem' }} />
-            <Typography level="body-sm">Click to view Mermaid diagram</Typography>
+            <Typography level="body-sm">
+              {viewerAvailable ? 'Click to view Mermaid diagram' : 'Mermaid diagram'}
+            </Typography>
           </Stack>
           <Box
             component="pre"
@@ -462,7 +470,8 @@ export const createCodeComponent = () => {
               fontSize: '0.875rem',
               fontFamily: 'monospace',
               whiteSpace: 'pre-wrap',
-              maxHeight: '100px',
+              // With no viewer to open, this source is all the reader gets, so it is not clipped.
+              maxHeight: viewerAvailable ? '100px' : undefined,
             }}
           >
             {displayContent}
@@ -556,9 +565,10 @@ const PromptReplies: FC<PromptReplyProps> = ({
   messageData,
   onSendMessage,
   showSyntaxHighlight,
-  search,
   isExpandable,
   onEdit,
+  comparisonCard,
+  footnoteScope,
 }) => {
   const replies = useMemo(() => extractReplies(messageData), [messageData]);
 
@@ -640,7 +650,6 @@ const PromptReplies: FC<PromptReplyProps> = ({
         videos={videos}
         generationJobs={questGenerationJobs(messageData)}
         audio={audio}
-        search={search}
         isExpandable={isExpandable}
         promptMeta={messageData.promptMeta}
         onSendMessage={onSendMessage}
@@ -664,6 +673,8 @@ const PromptReplies: FC<PromptReplyProps> = ({
         replySessionId={messageData.sessionId}
         jupyterNotebook={messageData.jupyterNotebook}
         notebookContent={notebookContent}
+        comparisonCard={comparisonCard}
+        footnoteScope={footnoteScope}
       />
     </>
   );
@@ -803,8 +814,38 @@ const formatConfirmedOutput = (output: string) => {
   }
 };
 
+const BLOG_PREVIEW_MAX = 500;
+
+/** Card text for a blog_publish / blog_edit action (params written by those tools, see blogPendingAction.ts). */
+function blogCardText({ tool, params }: PendingActionButtonsProps['pendingAction']) {
+  const str = (value: unknown) => (typeof value === 'string' ? value : '');
+  const publishing = tool === 'blog_publish' || params.status === 'published';
+  const preview = str(params.preview) || str(params.content);
+  return {
+    heading: publishing ? 'Publish this post?' : 'Update this blog post?',
+    note: tool === 'blog_edit' ? 'If the post is published, the change shows right away.' : '',
+    title: str(params.title),
+    preview:
+      preview.length > BLOG_PREVIEW_MAX
+        ? `${preview.slice(0, BLOG_PREVIEW_MAX)}... (only the first ${BLOG_PREVIEW_MAX} characters are shown)`
+        : preview,
+    tags: Array.isArray(params.tags) ? params.tags.filter(tag => typeof tag === 'string').join(', ') : '',
+    // Every changed field is listed; long text shows only its start (see the preview cut note).
+    details: [
+      str(params.postId) && `Post ID: ${str(params.postId)}`,
+      str(params.summary) && `Summary: ${str(params.summary)}`,
+      typeof params.publishedAt === 'number' &&
+        `Publish date: ${new Date(params.publishedAt).toISOString().slice(0, 10)}`,
+      tool === 'blog_edit' && params.status === 'draft' && 'Status: draft (hidden from readers)',
+    ].filter((line): line is string => !!line),
+    confirmLabel: publishing ? 'Publish' : 'Update',
+  };
+}
+
 export const PendingActionButtons: FC<PendingActionButtonsProps> = props =>
-  isConfirmableMcpTool(props.pendingAction.tool) || isCustomConnectorAction(props.pendingAction) ? (
+  isConfirmableMcpTool(props.pendingAction.tool) ||
+  isCustomConnectorAction(props.pendingAction) ||
+  isBlogPendingAction(props.pendingAction.tool) ? (
     <PendingActionButtonsContent key={props.pendingAction.ts} {...props} />
   ) : null;
 
@@ -930,6 +971,7 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
   }
 
   const customConnector = pendingAction.customConnector;
+  const blog = !customConnector && isBlogPendingAction(pendingAction.tool) ? blogCardText(pendingAction) : null;
   const toolDisplayName = pendingAction.tool.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
 
   return (
@@ -943,10 +985,47 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
         borderColor: 'primary.outlinedBorder',
       }}
     >
-      <Typography level="body-sm" sx={{ mb: 1.5, fontWeight: 'md' }}>
-        Ready to execute: {toolDisplayName}
-        {customConnector && ` on ${customConnector.displayName} (${customConnector.urlHost})`}
-      </Typography>
+      {blog ? (
+        <Box data-testid="blog-confirm-card" sx={{ mb: 1.5 }}>
+          <Typography level="body-sm" sx={{ fontWeight: 'md' }}>
+            {blog.heading}
+          </Typography>
+          {blog.note && (
+            <Typography level="body-xs" sx={{ mt: 0.5 }}>
+              {blog.note}
+            </Typography>
+          )}
+          {blog.title && (
+            <Typography level="body-sm" sx={{ mt: 1, fontWeight: 'lg' }}>
+              {blog.title}
+            </Typography>
+          )}
+          {blog.preview && (
+            <Typography
+              level="body-sm"
+              data-testid="blog-confirm-preview"
+              sx={{ mt: 0.5, whiteSpace: 'pre-wrap', maxHeight: 200, overflow: 'auto' }}
+            >
+              {blog.preview}
+            </Typography>
+          )}
+          {blog.tags && (
+            <Typography level="body-xs" sx={{ mt: 0.5 }}>
+              Tags: {blog.tags}
+            </Typography>
+          )}
+          {blog.details.map(line => (
+            <Typography key={line} level="body-xs" sx={{ mt: 0.5 }}>
+              {line}
+            </Typography>
+          ))}
+        </Box>
+      ) : (
+        <Typography level="body-sm" sx={{ mb: 1.5, fontWeight: 'md' }}>
+          Ready to execute: {toolDisplayName}
+          {customConnector && ` on ${customConnector.displayName} (${customConnector.urlHost})`}
+        </Typography>
+      )}
       {customConnector && (
         <Box
           component="pre"
@@ -957,7 +1036,9 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
         </Box>
       )}
       {/* display_* params are injected by the built-in wrappers; on a custom action they are model-supplied. */}
-      {!customConnector && <GitHubProjectActionTarget tool={pendingAction.tool} params={pendingAction.params} />}
+      {!customConnector && !blog && (
+        <GitHubProjectActionTarget tool={pendingAction.tool} params={pendingAction.params} />
+      )}
       <Stack direction="row" spacing={1}>
         <Button
           size="sm"
@@ -968,7 +1049,7 @@ const PendingActionButtonsContent: FC<PendingActionButtonsProps> = ({ pendingAct
           startDecorator="✅"
           data-testid="mcp-confirm-btn"
         >
-          Confirm
+          {blog?.confirmLabel ?? 'Confirm'}
         </Button>
         <Button
           size="sm"
@@ -1231,10 +1312,14 @@ const UiSideEffectDispatcher: FC<{
   completed: boolean;
   dedupeKey: string;
   sessionId?: string;
-}> = ({ effects, completed, dedupeKey, sessionId }) => {
+  /** Another person in a shared notebook sent this turn: its effects are never applied live here. */
+  sentByOther?: boolean;
+}> = ({ effects, completed, dedupeKey, sessionId, sentByOther = false }) => {
   useEffect(() => {
     if (!completed) {
-      noteReplyInFlight(dedupeKey, sessionId);
+      // Someone else's turn never arrives live here, so it is replayed once it finishes, which
+      // cannot overwrite what this viewer has open.
+      if (!sentByOther) noteReplyInFlight(dedupeKey, sessionId);
       return;
     }
     if (!effects?.length) {
@@ -1243,14 +1328,41 @@ const UiSideEffectDispatcher: FC<{
     }
     // Live only for the first dispatch of a reply this client watched finish; anything else
     // is a replay, once per view of the session. See claimLiveDispatch / claimReplayDispatch.
-    if (claimLiveDispatch(dedupeKey, sessionId)) {
+    if (!sentByOther && claimLiveDispatch(dedupeKey, sessionId)) {
       dispatchUiSideEffects(effects, { live: true, dedupeKey });
     } else if (claimReplayDispatch(dedupeKey, sessionId)) {
       dispatchUiSideEffects(effects, { dedupeKey });
     }
-  }, [completed, effects, dedupeKey, sessionId]);
+  }, [completed, effects, dedupeKey, sessionId, sentByOther]);
 
   return null;
+};
+
+/**
+ * A Research Mode turn's own actions, rendered once for the real quest. Its configurations run
+ * tools, which can leave a pending confirmation or UI side effects on the quest, and the cards
+ * (comparisonCard) render under synthetic ids these must never act on.
+ */
+export const ComparisonTurnActions: FC<{ quest: IChatHistoryItem }> = ({ quest }) => {
+  const viewerId = useUser(state => state.currentUser)?.id;
+  const senderId = quest.promptMeta?.session?.userId;
+  const completed = quest.status === 'done';
+  return (
+    <>
+      {quest.pendingAction && completed && (
+        <PendingActionButtons pendingAction={quest.pendingAction} messageId={quest.id} sessionId={quest.sessionId} />
+      )}
+      {quest.id && (
+        <UiSideEffectDispatcher
+          effects={quest.uiSideEffects}
+          completed={completed}
+          dedupeKey={quest.id}
+          sessionId={quest.sessionId}
+          sentByOther={!!senderId && !!viewerId && senderId !== viewerId}
+        />
+      )}
+    </>
+  );
 };
 
 // ReplyContainer: the main rendering workhorse
@@ -1264,7 +1376,6 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   videos = [],
   generationJobs = [],
   audio = [],
-  search,
   isExpandable = false,
   completed = false,
   settled = completed,
@@ -1292,6 +1403,8 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   replySessionId,
   jupyterNotebook,
   notebookContent,
+  comparisonCard = false,
+  footnoteScope,
 }) => {
   const { currentSessionId } = useSessions();
   const [isEditMode, setIsEditMode] = useState(false);
@@ -1372,18 +1485,13 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
     }
   }, [editingMessageId, editTarget, messageId, clearEdit]);
 
-  const highlightText = useCallback(
-    (node: ReactNode[] | string) => {
-      return highlightTextSearch(node, search);
-    },
-    [search]
-  );
-
   // The reply's react-markdown override map. Everything not listed there renders
   // as a bare semantic tag and is styled by observatory.css.
-  const markdownComponents = useMemo(() => createMarkdownComponents({ highlightText }), [highlightText]);
+  const markdownComponents = useMemo(() => createMarkdownComponents(), []);
+  const replyRehypePlugins = useMemo((): ReactMarkdownOptions['rehypePlugins'] => [rehypeKatex], []);
 
-  const codeComponent = useMemo(() => createCodeComponent(), []);
+  const viewerAvailable = useArtifactViewerAvailable();
+  const codeComponent = useMemo(() => createCodeComponent({ viewerAvailable }), [viewerAvailable]);
   const currentReply = reply ?? '';
   const [imageApproval, setImageApproval] = useState(() => ({
     reply: currentReply,
@@ -1416,8 +1524,8 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
     [sendFromImage, approvedImageSources]
   );
   const placesById = useMemo(() => placesFromCitables(promptMeta?.citables), [promptMeta?.citables]);
-  // Off until the reply is done and the markers can link, so any other reply keeps its `[N]` as ordinary text (search
-  // highlighting matches across it) rather than one element per marker.
+  // Off until the reply is done and the markers can link, so any other reply keeps its `[N]` as ordinary text
+  // rather than one element per marker.
   const linksCitationMarkers = shouldLinkCitationMarkers(promptMeta?.citables ?? NO_CITABLES, !!completed);
   const replyRemarkPlugins = useMemo(
     (): ReactMarkdownOptions['remarkPlugins'] => [
@@ -1436,13 +1544,17 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
     }),
     [markdownComponents, codeComponent, markdownImage]
   );
-  const replyRemarkRehypeOptions = useMemo(() => ({ clobberPrefix: `fn-${messageId ?? 'reply'}-` }), [messageId]);
+  const footnotePrefix = footnoteScope ?? messageId ?? 'reply';
+  const replyRemarkRehypeOptions = useMemo(() => ({ clobberPrefix: `fn-${footnotePrefix}-` }), [footnotePrefix]);
 
   const cleanReply = useMemo(() => {
     return omitBetweenTags(reply || '', '<think>', '</think>');
   }, [reply]);
 
   const { settings: userSettings } = useUserSettings();
+  const viewerId = useUser(state => state.currentUser)?.id;
+  const senderId = promptMeta?.session?.userId;
+  const sentByOther = !!senderId && !!viewerId && senderId !== viewerId;
   const { isFeatureEnabled } = useFeatureEnabled();
   const rechartsDisplayMode = isFeatureEnabled('enableArtifacts')
     ? userSettings.rechartsDisplayMode || 'inline'
@@ -1544,13 +1656,17 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
           fen={fenResult.fen}
           chessData={chessData}
           fenResult={fenResult}
-          onOpenPanel={() => openChessInSidePanel(fenResult.fen, jsonStr, chessData, currentSessionId ?? undefined)}
+          onOpenPanel={
+            viewerAvailable
+              ? () => openChessInSidePanel(fenResult.fen, jsonStr, chessData, currentSessionId ?? undefined)
+              : undefined
+          }
         />
       );
     } catch {
       return null;
     }
-  }, [chessArtifacts, promptMeta?.artifacts, currentSessionId]);
+  }, [chessArtifacts, promptMeta?.artifacts, currentSessionId, viewerAvailable]);
 
   // Track latest chess state per session AND auto-update side panel
   useEffect(() => {
@@ -1578,13 +1694,14 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
 
       trackChessState(currentSessionId, chessData, fen, jsonStr);
 
-      if (completed) {
+      // The push opens the side panel, so a host without one must not switch its layout to it.
+      if (completed && viewerAvailable) {
         pushChessToSidePanel(currentSessionId, fen, jsonStr, chessData);
       }
     } catch (err) {
       console.error('[Chess auto-update] Error:', err);
     }
-  }, [chessArtifacts, completed, currentSessionId, promptMeta?.artifacts]);
+  }, [chessArtifacts, completed, currentSessionId, promptMeta?.artifacts, viewerAvailable]);
 
   const { needsTruncation, isExpanded, toggleExpanded, displayContent } = useContentTruncation({
     content: processedContent,
@@ -1602,7 +1719,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   const navSuggestions = completed && navigationIntents && navigationIntents.length > 0 ? navigationIntents : null;
   // Choices need a persisted turn in a session: a click records the pick against both ids.
   const choiceButtons =
-    completed && suggestedChoices?.options.length && messageId && currentSessionId ? (
+    completed && !comparisonCard && suggestedChoices?.options.length && messageId && currentSessionId ? (
       <ReplyChoiceButtons questId={messageId} sessionId={currentSessionId} suggestedChoices={suggestedChoices} />
     ) : null;
   // Partial grounding coverage: the knowledge-base scan behind this reply stopped short of the
@@ -1626,6 +1743,9 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   // message (with the credit numbers).
   if (errorCode === 'insufficient_credits') {
     return <InsufficientCreditsNotice message={reply} />;
+  }
+  if (errorCode === 'admin_ai_budget_exhausted') {
+    return <AdminAiBudgetNotice message={reply} />;
   }
 
   return (
@@ -1704,12 +1824,18 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
               the reply, so they follow whichever body this view rendered. Edit mode is the
               one body they are deliberately left out of. */}
           {retrievalCoverageNotice}
-          {completed && <ReplyAccessories questId={messageId} sessionId={currentSessionId ?? undefined} />}
+          {completed && !comparisonCard && (
+            <ReplyAccessories questId={messageId} sessionId={currentSessionId ?? undefined} />
+          )}
           {replyActions}
         </>
       ) : (
         <>
-          <ThoughtBubbles content={thought || ''} isStreaming={!completed} defaultFolded={isExpandable} />
+          <ThoughtBubbles
+            content={thought || ''}
+            isStreaming={!completed}
+            defaultFolded={isExpandable || comparisonCard}
+          />
           {deepResearchState && (
             <DeepResearchProgress
               activities={deepResearchState.activities}
@@ -1937,7 +2063,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                                     streaming={streaming}
                                     components={replyComponents}
                                     remarkPlugins={replyRemarkPlugins}
-                                    rehypePlugins={REPLY_REHYPE_PLUGINS}
+                                    rehypePlugins={replyRehypePlugins}
                                     remarkRehypeOptions={replyRemarkRehypeOptions}
                                   />
                                 </ReplyCitablesContext.Provider>
@@ -1949,8 +2075,10 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                     )}
 
                     {retrievalCoverageNotice}
-                    {completed && <ReplyAccessories questId={messageId} sessionId={currentSessionId ?? undefined} />}
-                    {completed && <EnableWebSearchAction reply={cleanReply} />}
+                    {completed && !comparisonCard && (
+                      <ReplyAccessories questId={messageId} sessionId={currentSessionId ?? undefined} />
+                    )}
+                    {completed && !comparisonCard && <EnableWebSearchAction reply={cleanReply} />}
                     {replyActions}
                   </Typography>
                 </Box>
@@ -1997,7 +2125,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
         </Stack>
       )}
 
-      {pendingAction && completed && (
+      {pendingAction && completed && !comparisonCard && (
         <PendingActionButtons
           pendingAction={pendingAction}
           messageId={messageId}
@@ -2016,16 +2144,17 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
       {/* Not gated on `completed` either: during a stall the retries are the one thing worth reporting. */}
       <TurnTimingNotice questId={messageId} timing={turnTiming} />
 
-      {messageId && (
+      {messageId && !comparisonCard && (
         <UiSideEffectDispatcher
           effects={uiSideEffects}
           completed={completed}
           dedupeKey={messageId}
           sessionId={replySessionId}
+          sentByOther={sentByOther}
         />
       )}
 
-      {notebookContent && completed && (
+      {notebookContent && completed && !comparisonCard && (
         <NotebookExecutionButtons
           jupyterNotebook={jupyterNotebook}
           notebookContent={notebookContent}

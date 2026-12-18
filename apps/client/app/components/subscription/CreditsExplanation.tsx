@@ -4,7 +4,8 @@ import { useLLM } from '@client/app/contexts/LLMContext';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useSignupGrantCredits } from '@client/app/hooks/useSignupGrantCredits';
 import { useEffectiveCredits } from '@client/app/hooks/useEffectiveCredits';
-import { estimateAnswerCount, typicalAnswerCredits } from '@client/app/utils/creditEstimate';
+import { estimateAnswerCount } from '@client/app/utils/creditEstimate';
+import { useSelectedModelCreditEstimate } from '@client/app/hooks/useSelectedModelCreditEstimate';
 import { formatCreditAmount } from '@client/app/utils/formatCredits';
 import SignupGrantStatus from './SignupGrantStatus';
 
@@ -16,8 +17,10 @@ const CreditsExplanation = () => {
   const credits = useEffectiveCredits();
   const { data: models } = useModelInfo();
   const selected = useMemo(() => models?.find(candidate => candidate.id === model), [models, model]);
-  const answerCost = selected ? typicalAnswerCredits(selected) : null;
-  const answers = answerCost ? estimateAnswerCount(credits, answerCost) : null;
+  const estimate = useSelectedModelCreditEstimate({ ignoreDraft: true });
+  const answers = estimate?.answer
+    ? estimateAnswerCount(credits, estimate.answer.creditsPerAnswer, estimate.admissionCredits ?? 0)
+    : null;
 
   return (
     <Box data-testid="credits-explanation" sx={{ mt: 2 }}>

@@ -864,20 +864,6 @@ const AdminSystemHealthTab = () => {
             </Stack>
           </Box>
 
-          {database?.type === 'DocumentDB' && (
-            <Alert color="neutral" variant="outlined">
-              <Stack spacing={0.5} sx={{ color: 'text.primary' }}>
-                <Typography level="body-sm" fontWeight="bold">
-                  DocumentDB detected
-                </Typography>
-                <Typography level="body-xs">
-                  Ensure <code>MAIN_DB_TYPE=DocumentDB</code> is set in your environment to disable retryable writes
-                  (not supported by DocumentDB).
-                </Typography>
-              </Stack>
-            </Alert>
-          )}
-
           <Stack direction="row" alignItems="center" flexWrap="wrap" gap={2}>
             <Button
               variant="outlined"
@@ -1353,7 +1339,7 @@ const AdminSystemHealthTab = () => {
             </li>
             <li>
               <Typography level="body-sm">
-                For database issues, ensure your MongoDB/DocumentDB connection string is correct
+                For database issues, ensure your MongoDB connection string is correct
               </Typography>
             </li>
           </Box>

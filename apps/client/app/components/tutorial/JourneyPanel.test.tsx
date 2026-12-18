@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { JourneyPanel, type JourneyModule } from './JourneyPanel';
+import { COACH_ABOVE_SELECTOR } from './coachCover';
 
 const steps = [
   { id: 'intro', type: 'point', body: 'b', title: 'Start' },
@@ -162,5 +163,10 @@ describe('JourneyPanel', () => {
     fireEvent.click(screen.getByTestId('journey-resume-one'));
     fireEvent.click(screen.getByTestId('journey-resume-two'));
     expect(onResume.mock.calls).toEqual([['one'], ['two']]);
+  });
+
+  it('marks its root as drawn above the coach card, so the card stays under it', () => {
+    renderPanel([{ id: 'one', title: 'One', steps }]);
+    expect(screen.getByTestId('tutorial-journey-panel').closest(COACH_ABOVE_SELECTOR)).not.toBeNull();
   });
 });

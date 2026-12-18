@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/fab-pipeline",
-  "version": "3.3.5",
+  "version": "4.0.18",
   "publishConfig": {
     "access": "restricted"
   },
@@ -33,6 +33,46 @@
         "types": "./dist/ssrf.d.cts",
         "default": "./dist/ssrf.cjs"
       }
+    },
+    "./ssrfProtection": {
+      "import": {
+        "types": "./dist/ssrfProtection.d.mts",
+        "default": "./dist/ssrfProtection.mjs"
+      },
+      "require": {
+        "types": "./dist/ssrfProtection.d.cts",
+        "default": "./dist/ssrfProtection.cjs"
+      }
+    },
+    "./atlasSearchIndex": {
+      "import": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.mts",
+        "default": "./dist/dataLake/atlasSearchIndex.mjs"
+      },
+      "require": {
+        "types": "./dist/dataLake/atlasSearchIndex.d.cts",
+        "default": "./dist/dataLake/atlasSearchIndex.cjs"
+      }
+    },
+    "./storage": {
+      "import": {
+        "types": "./dist/storage/index.d.mts",
+        "default": "./dist/storage/index.mjs"
+      },
+      "require": {
+        "types": "./dist/storage/index.d.cts",
+        "default": "./dist/storage/index.cjs"
+      }
+    },
+    "./chunkTokenLimit": {
+      "import": {
+        "types": "./dist/chunkTokenLimit.d.mts",
+        "default": "./dist/chunkTokenLimit.mjs"
+      },
+      "require": {
+        "types": "./dist/chunkTokenLimit.d.cts",
+        "default": "./dist/chunkTokenLimit.cjs"
+      }
     }
   },
   "files": [
@@ -44,7 +84,7 @@
     "incremental": "tsdown",
     "dev": "tsdown --watch",
     "typecheck:tsc": "tsc --noEmit",
-    "typecheck":"tsgo --noEmit --types node",
+    "typecheck": "tsgo --noEmit --types node",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -70,13 +110,13 @@
     "zod": "^4.6.6"
   },
   "peerDependencies": {
-    "mongoose": "^8.22.1"
+    "mongoose": "^9.13.6"
   },
   "devDependencies": {
     "@types/mime-types": "^3.0.1",
-    "mongoose": "^8.24.7",
+    "mongoose": "^9.13.6",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

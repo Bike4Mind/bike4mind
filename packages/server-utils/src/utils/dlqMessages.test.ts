@@ -132,7 +132,7 @@ describe('messageLogsUrl', () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it('keeps the source-queue window link when there is no request id', () => {
-    const logs = { region: 'us-east-2', logGroups: ['/aws/lambda/consumer'], retryWindowMs: 60_000 };
+    const logs = { region: 'us-east-2', logGroups: ['/aws/lambda/consumer'], retryWindowMs: 60_000, resolvedAt: 0 };
     const link = messageLogsUrl({ ...base, logs });
     expect(link?.scope).toBe('window');
     expect(decode(link!.url)).toContain("'/aws/lambda/consumer");

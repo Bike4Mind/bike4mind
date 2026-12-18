@@ -47,6 +47,9 @@ export function initialMainWindowPlacement(
   return { bounds: fitted ?? MAIN_WINDOW_DEFAULT_SIZE, maximized: saved.maximized };
 }
 
+/** Where tracked bounds go: the main window's own file, or one app's entry (apps/windowState.ts). */
+export type WindowStateSink = { update(patch: Partial<MainWindowPreferences>): Promise<unknown> };
+
 type TrackedWindow = Pick<BrowserWindow, 'getNormalBounds' | 'isMaximized' | 'isFullScreen' | 'isDestroyed'> & {
   on(event: 'move' | 'resize' | 'maximize' | 'unmaximize' | 'close', listener: () => void): unknown;
 };
@@ -56,7 +59,7 @@ type TrackedWindow = Pick<BrowserWindow, 'getNormalBounds' | 'isMaximized' | 'is
  * closes so a quit straight after a drag is not lost. Full screen is a mode the user enters each
  * time, not a place, so it is neither saved nor allowed to overwrite the bounds underneath it.
  */
-export function trackMainWindowState(window: TrackedWindow, store: MainWindowStateStore): void {
+export function trackMainWindowState(window: TrackedWindow, store: WindowStateSink): void {
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
   const snapshot = (): Partial<MainWindowPreferences> | null => {

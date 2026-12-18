@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IInboxDocument, InboxType, IInboxRepository, SAFE_USER_LOOKUP_PROJECT } from '@bike4mind/common';
 import mongoose, { PipelineStage } from 'mongoose';
 import { softDeletePlugin } from '../../utils/mongo';
@@ -134,7 +135,7 @@ class InboxRepository extends BaseRepository<IInboxDocument> implements IInboxRe
     const query = this.model.findOneAndUpdate(
       { _id: messageId, receiverId },
       { $set: { deletedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     // Only attach an explicit session when one is set; .session(null) overrides
     // transactionAsyncLocalStorage propagation and silently breaks atomicity.

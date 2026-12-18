@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NeedsYouMonitor, type NeedsYouMonitorDeps } from './needsYouMonitor';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { NotifyScopeStore } from './NotifyScopeStore';
-import type { ChatSessionSummary, ChatMessage } from '@shared/chat';
+import type { ChatSessionStatusEvent, ChatSessionSummary, ChatMessage } from '@shared/chat';
+import { fakeLocalSessions } from '../localHost/__fixtures__/fakeLocalSessions';
 import type { AttentionNotice, NotifyScope } from '@shared/attention';
 
 type Handler = (event: unknown, value?: unknown) => unknown;
@@ -255,14 +256,44 @@ describe('registerAttention', () => {
         origin: { parentSessionId: 'root-1', seedPrompt: 'review' },
       },
     ] as ChatSessionSummary[];
-    const watch = () =>
-      attention.watchNeedsYou({
-        listSessions: async () => sessions,
-        sessionMessages: async () => [],
-      });
+    let host: ReturnType<typeof fakeLocalSessions>;
+    beforeEach(() => {
+      host = fakeLocalSessions({ sessions });
+    });
+    const watch = () => attention.watchNeedsYou(host.local);
 
     it('hands back the same monitor when asked twice', () => {
       expect(watch()).toBe(watch());
+    });
+
+    it("follows the local host's status notifications", async () => {
+      windows.open = [];
+      const monitor = watch();
+      host.status({ sessionId: 'agent-1', status: 'needs-action' });
+      await monitor.settled();
+      expect(electron.shown.map(shown => shown.options.title)).toEqual([expect.stringMatching(/ needs you$/)]);
+      expect(electron.app.dock.setBadge).toHaveBeenLastCalledWith('1');
+    });
+
+    it('shows no count while the local host is away, and recounts when it is back', async () => {
+      windows.open = [];
+      const monitor = watch();
+      host.status({ sessionId: 'agent-1', status: 'needs-action' });
+      await monitor.settled();
+      expect(electron.app.dock.setBadge).toHaveBeenLastCalledWith('1');
+
+      host.setAvailable(false);
+      await monitor.settled();
+      expect(electron.app.dock.setBadge).toHaveBeenLastCalledWith('');
+
+      // Answered elsewhere while the connection was down: no notification ever arrives for it.
+      host.statusWhileAway({ sessionId: 'agent-1', status: 'done' });
+      host.statusWhileAway({ sessionId: 'root-1', status: 'needs-action' });
+      host.setAvailable(true);
+      await monitor.settled();
+      expect(electron.app.dock.setBadge).toHaveBeenLastCalledWith('1');
+      // The root started asking during the gap, so it is announced; agent-1 is not announced again.
+      expect(electron.shown).toHaveLength(2);
     });
 
     it('announces an entry and keeps the badge with every window closed', async () => {
@@ -327,7 +358,13 @@ describe('needsYouMonitor', () => {
       content: '',
       createdAt: at,
       toolCalls: [
-        { id: 'c1', name: 'bash', input: { command: 'pnpm test' }, status: 'awaiting-approval', approvalId: 'a1' },
+        {
+          id: 'c1',
+          name: 'bash_execute',
+          input: { command: 'pnpm test' },
+          status: 'awaiting-approval',
+          approvalId: 'a1',
+        },
       ],
     } as ChatMessage,
   ];
@@ -339,10 +376,12 @@ describe('needsYouMonitor', () => {
   const setBadge = vi.fn<(count: number) => void>();
   const claim = vi.fn<(sessionIds: readonly string[]) => string[]>();
   let deps: NeedsYouMonitorDeps;
+  let hostStatuses: ChatSessionStatusEvent[];
   let monitor: NeedsYouMonitor;
 
   beforeEach(() => {
     sessions = [session('root'), session('agent', 'root'), session('plain')];
+    hostStatuses = [];
     hasWindow = false;
     scope = 'agents';
     notices = [];
@@ -351,6 +390,7 @@ describe('needsYouMonitor', () => {
     deps = {
       listSessions: vi.fn(async () => sessions),
       sessionMessages: vi.fn(async () => parked),
+      sessionStatuses: () => hostStatuses,
       hasWindow: () => hasWindow,
       notifyScope: () => scope,
       claim,
@@ -370,7 +410,7 @@ describe('needsYouMonitor', () => {
     it('announces an agent entering needs-action, named and described as the renderer would', async () => {
       await enter('agent');
       expect(notices).toEqual([
-        { sessionId: 'agent', rootId: 'root', title: expect.stringMatching(/ needs you$/), body: 'bash pnpm test' },
+        { sessionId: 'agent', rootId: 'root', title: expect.stringMatching(/ needs you$/), body: 'Run pnpm test' },
       ]);
       expect(notices[0]?.title).not.toContain('Session agent');
       expect(setBadge).toHaveBeenLastCalledWith(1);
@@ -394,6 +434,30 @@ describe('needsYouMonitor', () => {
       monitor.observe({ sessionId: 'agent', status: 'done' });
       await monitor.settled();
       expect(setBadge).toHaveBeenLastCalledWith(0);
+    });
+
+    it('seeds from the host on the first connect without announcing what was already waiting', async () => {
+      hostStatuses = [{ sessionId: 'agent', status: 'needs-action' }];
+      monitor.hostAvailable();
+      await monitor.settled();
+      expect(notices).toEqual([]);
+      expect(setBadge).toHaveBeenLastCalledWith(1);
+    });
+
+    it('announces after a gap only what started asking during it', async () => {
+      monitor.hostAvailable();
+      await enter('agent');
+      monitor.hostUnavailable();
+      await monitor.settled();
+      expect(setBadge).toHaveBeenLastCalledWith(0);
+      hostStatuses = [
+        { sessionId: 'agent', status: 'needs-action' },
+        { sessionId: 'root', status: 'needs-action' },
+      ];
+      monitor.hostAvailable();
+      await monitor.settled();
+      expect(notices.map(notice => notice.sessionId)).toEqual(['agent', 'root']);
+      expect(setBadge).toHaveBeenLastCalledWith(2);
     });
 
     it('announces once per entry, and again after the session left needs-action', async () => {
@@ -434,7 +498,7 @@ describe('needsYouMonitor', () => {
       await enter('plain');
       await enter('shelved');
       expect(notices).toEqual([
-        { sessionId: 'plain', rootId: 'plain', title: 'Session plain needs you', body: 'bash pnpm test' },
+        { sessionId: 'plain', rootId: 'plain', title: 'Session plain needs you', body: 'Run pnpm test' },
       ]);
       expect(setBadge).toHaveBeenLastCalledWith(1);
     });

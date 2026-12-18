@@ -11,7 +11,7 @@ function hasStrategyLookup(authenticator: unknown): authenticator is StrategyLoo
 /**
  * Whether `name` is registered with passport, i.e. whether passport.authenticate(name) can run
  * rather than throw "Unknown authentication strategy". Providers are registered only when their
- * credentials are configured (server/auth/auth.ts), so this is the one availability check the
+ * credentials are configured (server/auth/passportProviders.ts), so this is the one availability check the
  * /api/auth/[strategy] start and callback routes share.
  *
  * Reads passport's `_strategy` lookup, which its own authenticate middleware uses but its typings

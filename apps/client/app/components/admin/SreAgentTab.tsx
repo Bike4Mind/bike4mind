@@ -757,6 +757,16 @@ function RepoConfigCard({
                     }}
                   />
                 </Stack>
+                <GithubLabelInput
+                  label="Ignored Senders"
+                  placeholder="e.g. some-bot[bot], some-user"
+                  helperText="Comma-separated GitHub logins. Labeled and reopened events from these senders are not dispatched"
+                  value={repo.sources?.github?.ignoredSenderLogins}
+                  onCommit={logins => {
+                    const ghSource = { ...repo.sources?.github, ignoredSenderLogins: logins };
+                    onChange({ ...repo, sources: { ...repo.sources, github: ghSource } });
+                  }}
+                />
               </Stack>
             )}
           </Stack>
@@ -1202,7 +1212,7 @@ function useHideClosedIssues(): [boolean, (next: boolean) => void] {
 }
 
 // Keep in sync with RETRYABLE_STATUSES in packages/database/src/models/SreErrorTrackingModel.ts
-// (cannot import from @bike4mind/database in client components - pulls in node:fs via documentdb-cert-manager)
+// (cannot import from @bike4mind/database in client components - it pulls in server-only modules)
 const RETRYABLE_STATUSES = new Set([
   'failed',
   'wont_fix',

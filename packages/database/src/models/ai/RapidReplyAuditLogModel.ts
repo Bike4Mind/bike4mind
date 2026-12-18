@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 
@@ -18,7 +19,11 @@ export interface IRapidReplyAuditLogDocument extends Document {
 
 export interface IRapidReplyAuditLogRepository {
   findAll(limit?: number): Promise<IRapidReplyAuditLogDocument[]>;
-  findByEntity(entityType: string, entityId: string, limit?: number): Promise<IRapidReplyAuditLogDocument[]>;
+  findByEntity(
+    entityType: IRapidReplyAuditLogDocument['entityType'],
+    entityId: string,
+    limit?: number
+  ): Promise<IRapidReplyAuditLogDocument[]>;
   findByUser(userId: string, limit?: number): Promise<IRapidReplyAuditLogDocument[]>;
   findByDateRange(startDate: Date, endDate: Date, limit?: number): Promise<IRapidReplyAuditLogDocument[]>;
   createLog(data: Partial<IRapidReplyAuditLogDocument>): Promise<IRapidReplyAuditLogDocument>;
@@ -108,7 +113,11 @@ class RapidReplyAuditLogRepository
     return this.model.find({}).sort({ createdAt: -1 }).limit(limit);
   }
 
-  async findByEntity(entityType: string, entityId: string, limit = 50): Promise<IRapidReplyAuditLogDocument[]> {
+  async findByEntity(
+    entityType: IRapidReplyAuditLogDocument['entityType'],
+    entityId: string,
+    limit = 50
+  ): Promise<IRapidReplyAuditLogDocument[]> {
     return this.model.find({ entityType, entityId }).sort({ createdAt: -1 }).limit(limit);
   }
 

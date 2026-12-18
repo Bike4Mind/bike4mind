@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 
 const ModelName = 'DungeonInstance';
@@ -129,7 +130,7 @@ export const dungeonInstanceRepository = {
     return DungeonInstance.findOneAndUpdate(
       { dungeonId, status: 'active' },
       { $set: { status: 'expiring' } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean() as unknown as IDungeonInstanceDoc | null;
   },
 
@@ -138,7 +139,7 @@ export const dungeonInstanceRepository = {
     return DungeonInstance.findOneAndUpdate(
       { dungeonId, status: { $ne: 'expired' } },
       { $set: { status: 'expired', expiredAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean() as unknown as IDungeonInstanceDoc | null;
   },
 
@@ -154,7 +155,7 @@ export const dungeonInstanceRepository = {
     return DungeonInstance.findOneAndUpdate(
       { dungeonId },
       { $set: content },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean() as unknown as IDungeonInstanceDoc | null;
   },
 };

@@ -18,7 +18,11 @@
   "apps/client/pages/api/auth/unlink.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/business-links/import.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/cc-bridge/redeem.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/feedback/[id]/update.ts": { "b4m/require-update-validators": { "count": 1 } },
+  "apps/client/pages/api/feedback/[id]/read.ts": { "b4m/no-raw-entity-response": { "count": 1 } },
+  "apps/client/pages/api/feedback/[id]/update.ts": {
+    "b4m/require-update-validators": { "count": 1 },
+    "b4m/no-raw-entity-response": { "count": 1 }
+  },
   "apps/client/pages/api/google-drive/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/google-drive/disconnect.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/google-drive/token.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -38,12 +42,10 @@
   "apps/client/pages/api/organizations/[id]/library.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/organizations/[id]/mfa-policy.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/organizations/[id]/upload-logo.ts": { "b4m/require-update-validators": { "count": 2 } },
-  "apps/client/pages/api/publish/[publicId]/restore.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/client/pages/api/publish/[publicId]/revise.ts": { "b4m/require-update-validators": { "count": 4 } },
-  "apps/client/pages/api/publish/[publicId]/share-token.ts": { "b4m/require-update-validators": { "count": 2 } },
-  "apps/client/pages/api/publish/artifact/finalize.ts": { "b4m/require-update-validators": { "count": 1 } },
+  "apps/client/server/services/publish/restorePublishedVersion.ts": { "b4m/require-update-validators": { "count": 3 } },
+  "apps/client/server/services/publish/shareLinks.ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/publish/artifacts/[id]/report.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/publish/serve/[...path].ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/publish/view.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/skills/market/[id]/moderate.ts": { "b4m/require-update-validators": { "count": 6 } },
   "apps/client/pages/api/skills/market/[id]/rating.ts": { "b4m/require-update-validators": { "count": 2 } },
@@ -105,7 +107,6 @@
   "apps/workers/src/jobs/dataSyncerHandler.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/workers/src/queueHandlers/accountExportLease.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/workers/src/queueHandlers/fabFileChunk.ts": { "b4m/require-update-validators": { "count": 5 } },
-  "apps/workers/src/queueHandlers/orgFeedbackSummary.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/workers/src/queueHandlers/whatsNewHighlights.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/workers/src/s3/moderationRescueSweep.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/workers/src/s3/objectCreated.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -170,7 +171,6 @@
   "packages/database/src/models/auth/ErasureRecordModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/IdentityProviderModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/OAuthAuthorizationCodeModel.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "packages/database/src/models/auth/OAuthGrantModel.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/database/src/models/auth/OAuthRefreshTokenModel.ts": { "b4m/require-update-validators": { "count": 4 } },
   "packages/database/src/models/auth/PasskeyChallengeModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/auth/PasskeyCredentialModel.ts": { "b4m/require-update-validators": { "count": 2 } },
@@ -297,7 +297,7 @@
   "packages/scripts/migrate/migrations/20250108123000_add_system_prompts_to_projects.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/scripts/migrate/migrations/20250123223300_add-clonedsourceid-and-forkedsourceid-to-sessionmodels.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/scripts/migrate/migrations/20250128133728_add-photourl-to-collection.ts": { "b4m/require-update-validators": { "count": 2 } },
-  "packages/scripts/migrate/migrations/20250210183952_change-ids-to-strings-in-quests.ts": { "b4m/require-update-validators": { "count": 12 } },
+  "packages/scripts/migrate/migrations/20250210183952_change-ids-to-strings-in-quests.ts": { "b4m/require-update-validators": { "count": 6 } },
   "packages/scripts/migrate/migrations/20250313152624_add-lastusedmodel-to-sessionmodels.ts": { "b4m/require-update-validators": { "count": 2 } },
   "packages/scripts/migrate/migrations/20250325153205_fix-existing-organization-data.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/scripts/migrate/migrations/20250422132525_add-api-key-expiration.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -504,26 +504,6 @@
     }
   },
   "apps/client/__tests__/users.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "apps/client/app/components/AdminToolModals/AdminModalPreview.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "apps/client/app/components/AdminToolModals/AdminToolIndicator.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "apps/client/app/components/AdminToolModals/ModalListPopup.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "apps/client/app/components/AdminToolModals/ModalListRenderer.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
@@ -763,11 +743,6 @@
       "count": 1
     }
   },
-  "apps/client/app/components/Session/ResearchModeResponseDisplay.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "apps/client/app/components/Session/SearchBar.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -780,7 +755,7 @@
   },
   "apps/client/app/components/Session/SessionBottom/SessionBottomModals.tsx": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 4
+      "count": 1
     }
   },
   "apps/client/app/components/Session/SessionBottom/SessionFilePond.tsx": {
@@ -795,7 +770,7 @@
   },
   "apps/client/app/components/Session/SessionBottom/useModalState.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 6
+      "count": 2
     }
   },
   "apps/client/app/components/Session/SessionBottom/useSendMessage.ts": {
@@ -1158,11 +1133,6 @@
       "count": 1
     }
   },
-  "apps/client/app/hooks/useAdminTools.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
   "apps/client/app/hooks/useAudioAnalyzer.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -1174,11 +1144,6 @@
     }
   },
   "apps/client/app/hooks/useIsPWA.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "apps/client/app/hooks/useModalListRestore.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
@@ -1460,10 +1425,7 @@
     }
   },
   "apps/client/pages/api/admin/context-telemetry/[id].ts": {
-    "b4m/require-update-validators": { "count": 1 },
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
+    "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/admin/create-user.ts": {
     "@typescript-eslint/no-explicit-any": {
@@ -1597,11 +1559,6 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/admin/published-artifacts/index.ts": {
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
   "apps/client/pages/api/admin/rapid-reply/mappings/[id].ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -1666,11 +1623,6 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/admin/security-dashboard/cloud.ts": {
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
   "apps/client/pages/api/admin/security-dashboard/web-owasp-ingest.ts": {
     "b4m/no-raw-entity-response": {
       "count": 1
@@ -1679,16 +1631,6 @@
   "apps/client/pages/api/admin/security-dashboard/web.ts": {
     "b4m/no-raw-entity-response": {
       "count": 1
-    }
-  },
-  "apps/client/pages/api/admin/security-scan-schedule/[scanType].ts": {
-    "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
-  "apps/client/pages/api/admin/security-scan-schedule/__tests__/scanType.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
     }
   },
   "apps/client/pages/api/admin/slack-app/__tests__/create.test.ts": {
@@ -2104,11 +2046,8 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/chat.ts": {
-    "b4m/require-update-validators": { "count": 1 },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
+  "apps/client/server/chatCompletion/turns/chatTurnRoute.ts": {
+    "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/elabs/voice/[id]/index.ts": {
     "b4m/no-raw-entity-response": {
@@ -2160,7 +2099,7 @@
   },
   "apps/client/pages/api/feedback/index.ts": {
     "b4m/no-raw-entity-response": {
-      "count": 2
+      "count": 3
     }
   },
   "apps/client/pages/api/files/__tests__/getFabFileNameById.test.ts": {
@@ -2427,11 +2366,6 @@
       "count": 6
     }
   },
-  "apps/client/pages/api/oauth/grants/__tests__/[clientId].test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    }
-  },
   "apps/client/pages/api/oauth/grants/__tests__/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 6
@@ -2454,7 +2388,7 @@
   },
   "apps/client/pages/api/organizations/[id]/__tests__/addUser.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 8
+      "count": 5
     }
   },
   "apps/client/pages/api/organizations/[id]/__tests__/admins.test.ts": {
@@ -2544,7 +2478,7 @@
   },
   "apps/client/pages/api/organizations/__tests__/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 11
+      "count": 9
     }
   },
   "apps/client/pages/api/organizations/__tests__/stats.test.ts": {
@@ -2747,7 +2681,7 @@
   },
   "apps/client/pages/api/research/agents/[id]/tasks/index.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 3
+      "count": 2
     }
   },
   "apps/client/pages/api/research/agents/index.ts": {
@@ -3018,7 +2952,7 @@
   },
   "apps/client/pages/api/users/__tests__/index.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 21
+      "count": 18
     }
   },
   "apps/client/pages/api/users/__tests__/report.test.ts": {
@@ -3136,6 +3070,7 @@
       "count": 1
     }
   },
+  "apps/client/pages/api/work-items/index.ts": { "b4m/no-raw-entity-response": { "count": 1 } },
   "apps/client/pages/api/work-items/__tests__/workItems.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 5
@@ -3367,7 +3302,7 @@
       "count": 7
     }
   },
-  "apps/client/server/services/publish/reactArtifact.dom.test.ts": {
+  "packages/server-utils/src/services/publish/reactArtifact.dom.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 22
     }
@@ -3498,11 +3433,6 @@
   },
   "apps/workers/src/organizations/retentionCleanup.ts": {
     "b4m/require-update-validators": { "count": 7 }
-  },
-  "apps/workers/src/queueHandlers/emailJobOrchestrator.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
   },
   "apps/workers/src/queueHandlers/notebookCuration.test.ts": {
     "@typescript-eslint/no-explicit-any": {
@@ -3767,11 +3697,6 @@
       "count": 1
     }
   },
-  "b4m-core/services/src/artifactService/list.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "b4m-core/services/src/artifactService/update.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 6
@@ -3872,11 +3797,6 @@
       "count": 3
     }
   },
-  "b4m-core/services/src/countersService/agnosticAiInsights.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "b4m-core/services/src/dataLakeService/applyTaxonomySuggestions.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 24
@@ -3949,7 +3869,7 @@
   },
   "b4m-core/services/src/fabFileService/reconcileLakeTags.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 13
+      "count": 12
     }
   },
   "b4m-core/services/src/fabFileService/search.test.ts": {
@@ -3959,7 +3879,7 @@
   },
   "b4m-core/services/src/fabFileService/toggleTags.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 5
+      "count": 4
     }
   },
   "b4m-core/services/src/fabFileService/update.test.ts": {
@@ -4002,11 +3922,6 @@
       "count": 14
     }
   },
-  "b4m-core/services/src/llm/ResearchModeService.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 8
-    }
-  },
   "b4m-core/services/src/llm/features/AgentDetectionFeature.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3
@@ -4025,11 +3940,6 @@
   "b4m-core/services/src/llm/tools/ToolValidator.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
-    }
-  },
-  "b4m-core/services/src/llm/tools/implementation/blogEdit/index.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
     }
   },
   "b4m-core/services/src/llm/tools/implementation/excelGeneration/index.characterization.test.ts": {
@@ -4659,39 +4569,14 @@
       "count": 1
     }
   },
-  "packages/database/src/__tests__/collation-compatibility.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "packages/database/src/__tests__/fabFilePullTags.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
   },
-  "packages/database/src/__tests__/facet-compatibility.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    }
-  },
-  "packages/database/src/__tests__/flag-validation.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 11
-    }
-  },
-  "packages/database/src/__tests__/lookup-compatibility.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
   "packages/database/src/__tests__/mfa-secret-select.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 5
-    }
-  },
-  "packages/database/src/__tests__/real-world-validation.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
     }
   },
   "packages/database/src/models/ai/RapidReplyAuditLogModel.ts": {
@@ -4705,7 +4590,7 @@
     }
   },
   "packages/database/src/models/auth/UserApiKeyModel.ts": {
-    "b4m/require-update-validators": { "count": 17 },
+    "b4m/require-update-validators": { "count": 16 },
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
@@ -4766,11 +4651,6 @@
     }
   },
   "packages/database/src/models/infra/email/EmailSendAttemptModel.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "packages/database/src/models/social/FeedbackReportQueries.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
@@ -4909,10 +4789,7 @@
     }
   },
   "packages/server-utils/src/utils/analyticsLog.ts": {
-    "b4m/require-update-validators": { "count": 1 },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
+    "b4m/require-update-validators": { "count": 1 }
   },
   "packages/server-utils/src/utils/auditLog.ts": {
     "@typescript-eslint/no-explicit-any": {

@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { ReleaseNote } from '@bike4mind/database/content';
+import { ReleaseNote } from '@bike4mind/database/models/content/ReleaseNoteModel';
 import { decodeTimeIdCursor, encodeCursor, encodeTimeIdCursor } from '@server/utils/cursorPagination';
 
 const { mockListPublished, mockGetSettings, mockFeedUrl, mockFetchUpstream, rateLimitOptions } = vi.hoisted(() => ({
@@ -49,11 +49,12 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
     return (_req: unknown, _res: unknown, next: () => void) => next();
   },
 }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ReleaseNoteModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   releaseNoteRepository: { listPublished: mockListPublished },
 }));
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: mockGetSettings }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: mockGetSettings }));
 vi.mock('sst', () => ({ Resource: { fabFileBucket: { name: 'files-bucket' } } }));
 vi.mock('@server/releaseNotes/upstreamFeed', () => ({
   getWhatsNewFeedUrl: mockFeedUrl,
@@ -151,6 +152,23 @@ describe('GET /api/v1/whats-new', () => {
       expect(serialized).not.toContain(leaked);
     }
     expect(res.getHeader('Cache-Control')).toBe('public, s-maxage=300, stale-while-revalidate=600');
+  });
+
+  it('allows any origin even when the request carries no Origin, so a CDN copy it fills stays readable cross-origin', async () => {
+    expect((await run()).getHeader('Access-Control-Allow-Origin')).toBe('*');
+  });
+
+  it('allows any origin on a validation error, set before the limiter and validation run', async () => {
+    const { req, res } = mocks({ limit: '0' });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see run()
+    await expect((handler as any)(req, res)).rejects.toMatchObject({ name: 'ZodError' });
+    expect(res.getHeader('Access-Control-Allow-Origin')).toBe('*');
+  });
+
+  it('allows any origin on an upstream page too', async () => {
+    mockFeedUrl.mockReturnValue('https://upstream.example.com/api/v1/whats-new');
+    mockFetchUpstream.mockResolvedValue({ data: [], next_cursor: null });
+    expect((await run()).getHeader('Access-Control-Allow-Origin')).toBe('*');
   });
 
   it('includes the video when the note has one and omits the key otherwise', async () => {

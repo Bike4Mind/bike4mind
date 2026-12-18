@@ -27,6 +27,20 @@ vi.mock('@server/middlewares/baseApi', async () => {
 vi.mock('@server/middlewares/csrfProtection', () => ({
   csrfProtection: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   authSessionRepository: { findBySid: h.findBySid },
   passkeyCredentialRepository: {},

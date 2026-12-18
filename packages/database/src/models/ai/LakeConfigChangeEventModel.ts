@@ -1,7 +1,9 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import type {
   ILakeConfigChangeEventDocument,
   ILakeConfigChangeEventRepository,
+  LakeEventPageBefore,
   RecordLakeConfigChangeInput,
 } from '@bike4mind/common';
 import {
@@ -20,6 +22,7 @@ import {
   resolveLakeConfigAuditRetentionDays,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
+import { keysetFilter } from './DataLakeResearchConfigModel';
 
 const ModelName = 'LakeConfigChangeEvent';
 
@@ -99,23 +102,22 @@ const LakeConfigLeverChangeSchema = new Schema(
  * three-year-retention collection is the outcome worth making structurally impossible. A change
  * naming a fingerprinted field must be a fingerprint change and must carry no literal value.
  */
-LakeConfigFieldChangeSchema.pre('validate', function enforceFingerprintedFields(next) {
+LakeConfigFieldChangeSchema.pre('validate', function enforceFingerprintedFields() {
   const change = this as unknown as { field?: string; kind?: string; before?: unknown; after?: unknown };
   const fingerprinted = (LAKE_CONFIG_FINGERPRINTED_FIELDS as readonly string[]).includes(change.field ?? '');
   if (fingerprinted && change.kind !== 'fingerprint') {
-    return next(new Error(`[lakeConfigChangeEvent] ${change.field} must be recorded as a fingerprint, not a literal`));
+    throw new Error(`[lakeConfigChangeEvent] ${change.field} must be recorded as a fingerprint, not a literal`);
   }
   if (fingerprinted && (change.before !== undefined || change.after !== undefined)) {
-    return next(new Error(`[lakeConfigChangeEvent] ${change.field} must not carry a literal before/after value`));
+    throw new Error(`[lakeConfigChangeEvent] ${change.field} must not carry a literal before/after value`);
   }
   // The caller-side cap (capLakeConfigValue) is the primary bound; this is the backstop for a
   // writer that never went through it.
   for (const value of [change.before, change.after]) {
     if (typeof value === 'string' && Array.from(value).length > LAKE_CONFIG_VALUE_MAX_CHARS) {
-      return next(new Error(`[lakeConfigChangeEvent] ${change.field} literal exceeds the stored-value cap`));
+      throw new Error(`[lakeConfigChangeEvent] ${change.field} literal exceeds the stored-value cap`);
     }
   }
-  return next();
 });
 
 const LakeConfigChangeEventSchema = new Schema<ILakeConfigChangeEventDocument>(
@@ -151,7 +153,7 @@ const LakeConfigChangeEventSchema = new Schema<ILakeConfigChangeEventDocument>(
 LakeConfigChangeEventSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 // "What changed on this lake, newest first?" - the owner-facing history query, and the reason
 // this collection exists. The only query index carried, because it is the only one with a reader:
-// the repository exposes `record` and `listByLake` and nothing else.
+// History (`listByLake`) and the lake feed (`listAdmissionsBefore`) both page on it.
 //
 // Deliberately NOT carried: by-principal and by-organization compounds. Both were speculative -
 // an org-wide admin audit browser is out of scope for this issue by design, and no by-principal
@@ -216,6 +218,18 @@ class LakeConfigChangeEventRepository
     const query = this.eventModel.find({ dataLakeId: lakeId }).sort({ createdAt: -1, _id: -1 });
     if (opts?.limit) query.limit(opts.limit);
     const docs = await query;
+    return docs.map(d => d.toJSON() as unknown as ILakeConfigChangeEventDocument);
+  }
+
+  async listAdmissionsBefore(lakeId: string, page: LakeEventPageBefore): Promise<ILakeConfigChangeEventDocument[]> {
+    const docs = await this.eventModel
+      .find({
+        dataLakeId: lakeId,
+        action: { $in: ['approve-proposal', 'auto-approve-proposal'] },
+        ...keysetFilter(page.before),
+      })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(page.limit);
     return docs.map(d => d.toJSON() as unknown as ILakeConfigChangeEventDocument);
   }
 }

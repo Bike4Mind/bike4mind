@@ -36,12 +36,22 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 
 const listFabFilesBySession = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/services', () => ({ fabFilesService: { listFabFilesBySession } }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/services/fabFileService/listBySession', () => ({ listFabFilesBySession }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/FabFileModel')>()),
   fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/content/QuestModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/QuestModel')>()),
   questRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/SessionModel')>()),
   sessionRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
   userRepository: {},
 }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({

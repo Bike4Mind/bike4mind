@@ -1,12 +1,13 @@
 import type { IUser, ThinkingVisibility } from '@bike4mind/common';
-import { adminSettingsRepository, userRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { Logger } from '@bike4mind/observability';
 import {
   fallbackThinkingVisibility,
   loadThinkingVisibilitySettings,
   resolveAccountThinkingVisibility,
   type ThinkingVisibilitySettings,
-} from '@bike4mind/services';
+} from '@bike4mind/services/thinkingVisibility';
 import { getActiveSubscriptionsForUser } from '../entitlements/activeSubscriptions';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
 

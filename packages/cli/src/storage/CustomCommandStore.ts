@@ -22,6 +22,9 @@ export interface CustomCommandStoreOptions {
   /** Parsed files kept across stores by a long-lived caller, so an unchanged file is neither
    *  re-parsed nor re-warned about on every scan. Keyed by file path. */
   fileCache?: Map<string, CachedCommandFile>;
+  /** The Claude Code config folder whose commands/ and skills/ are global (Claude Code's own
+   *  CLAUDE_CONFIG_DIR). Defaults to ~/.claude. */
+  claudeConfigDirectory?: string;
 }
 
 /** One file's parse, valid while its mtime and size hold. `command` is null when it was skipped.
@@ -32,6 +35,16 @@ export interface CachedCommandFile {
   size: number;
   command: CustomCommand | null;
   pending?: Promise<CustomCommand | null>;
+}
+
+/** The global command and skill folders, in load order (a later folder wins a name clash). */
+export function globalCommandDirectories(home: string, claudeConfigDirectory?: string): string[] {
+  const claudeDirectory = claudeConfigDirectory ?? path.join(home, '.claude');
+  return [
+    path.join(home, '.bike4mind', 'commands'),
+    path.join(claudeDirectory, 'commands'),
+    path.join(claudeDirectory, 'skills'),
+  ];
 }
 
 export class CustomCommandStore {
@@ -62,11 +75,7 @@ export class CustomCommandStore {
 
     // Global commands directories (loaded first, later directories override earlier)
     // Supports Bike4Mind commands, Claude Code commands, and Claude Code skills
-    this.globalCommandsDirs = [
-      path.join(home, '.bike4mind', 'commands'),
-      path.join(home, '.claude', 'commands'),
-      path.join(home, '.claude', 'skills'),
-    ];
+    this.globalCommandsDirs = globalCommandDirectories(home, options.claudeConfigDirectory);
 
     // Project commands directories (loaded second, override global with same name)
     // Supports Bike4Mind commands, Claude Code commands, and Claude Code skills

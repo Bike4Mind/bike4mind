@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import { IResearchAgent, IResearchAgentRepository } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';

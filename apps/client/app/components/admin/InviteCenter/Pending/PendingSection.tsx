@@ -423,7 +423,7 @@ export function PendingSection() {
             userIds={selectedIds}
             onClose={() => setDialog(null)}
             onDone={outcome => {
-              setFailed(outcome.failedIds);
+              setFailed([...outcome.failedIds, ...outcome.refused.map(row => row.userId)]);
               setSelection(NO_SELECTION);
             }}
           />

@@ -1722,6 +1722,14 @@ describe('McpConnectionModel', () => {
       for (const path of MCP_CONNECTION_SECRET_PATHS) expect(listed[0]).not.toHaveProperty(path);
     });
 
+    it('lists the platform connectors to one host and no user connection to it', async () => {
+      const onHost = await mcpConnectionRepository.create(platformConnection());
+      await mcpConnectionRepository.create(platformConnection({ slug: 'wiki', urlHost: 'wiki.example.com' }));
+      await mcpConnectionRepository.create(apiKeyConnection({ slug: 'mine', urlHost: 'mcp.example.com' }));
+
+      expect((await mcpConnectionRepository.listPlatformByHost('MCP.example.com')).map(c => c.id)).toEqual([onHost.id]);
+    });
+
     it('is in none of the per-user reads or deletes, not even those of the admin who created it', async () => {
       const shared = await mcpConnectionRepository.create(platformConnection());
 

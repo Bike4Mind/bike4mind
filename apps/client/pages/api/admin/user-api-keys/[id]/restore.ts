@@ -1,5 +1,10 @@
-import { ADMIN_API_KEY_RESTORE_WINDOW_MINUTES, ApiKeyStatus, ConflictError } from '@bike4mind/common';
-import { userRepository, withTransaction } from '@bike4mind/database';
+import {
+  ADMIN_API_KEY_RESTORE_WINDOW_MINUTES,
+  ApiKeyStatus,
+  ConflictError,
+  isExchangeKeyMetadata,
+} from '@bike4mind/common';
+import { oauthClientRepository, userRepository, withTransaction } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { userService } from '@bike4mind/services';
 import { adminApi } from '@server/middlewares/adminApi';
@@ -45,6 +50,15 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { POST: 'keys:revo
     }
     if (key.expiresAt && key.expiresAt.getTime() <= now) {
       throw new ConflictError('API key has expired and cannot be restored');
+    }
+
+    if (isExchangeKeyMetadata(key.metadata)) {
+      const client = key.metadata.oauthClientId
+        ? await oauthClientRepository.findByClientId(key.metadata.oauthClientId)
+        : null;
+      if (!client) {
+        throw new ConflictError('The OAuth client that minted this key is inactive, so it cannot be restored');
+      }
     }
 
     const owner = await userRepository.findById(key.userId);

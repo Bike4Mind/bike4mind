@@ -39,6 +39,7 @@ function adapters() {
       users: {
         findById: vi.fn().mockResolvedValue({ id: 'user-1', storageLimit: 1_000_000, currentStorageSize: 0 } as never),
       },
+      dataLakes: { findByDatalakeTag: vi.fn().mockResolvedValue(null), find: vi.fn().mockResolvedValue([]) },
     },
     storage: {
       upload: storageUpload,
@@ -522,5 +523,16 @@ describe('createFabFileByUrl MaxFileSize', () => {
     await createFabFileByUrl('user-1', { url: URL_UNDER_TEST }, limitedAdapters());
     expect(fabFilesCreate).toHaveBeenCalledTimes(1);
     expect(storageUpload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('createFabFileByUrl storageExempt', () => {
+  it('stamps the row exempt when the caller asks, and not otherwise', async () => {
+    await createFabFileByUrl('user-1', { url: URL_UNDER_TEST }, { ...adapters(), storageExempt: true });
+    expect(fabFilesCreate.mock.calls[0][0].storageExempt).toBe(true);
+
+    fabFilesCreate.mockClear();
+    await createFabFileByUrl('user-1', { url: URL_UNDER_TEST }, adapters());
+    expect(fabFilesCreate.mock.calls[0][0].storageExempt).toBeUndefined();
   });
 });

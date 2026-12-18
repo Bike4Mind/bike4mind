@@ -11,7 +11,6 @@ describe('vector-backend', () => {
   const originalEnv = { ...process.env };
 
   beforeEach(() => {
-    delete process.env.USE_DOCUMENTDB_COMPATIBILITY;
     delete process.env.B4M_SELF_HOST;
     delete process.env.B4M_SELF_HOST_OPENSEARCH;
     delete process.env.OPENSEARCH_ENDPOINT;
@@ -26,22 +25,10 @@ describe('vector-backend', () => {
     expect(supportsAtlasVectorSearch()).toBe(true);
   });
 
-  it('resolves to documentdb when USE_DOCUMENTDB_COMPATIBILITY is true', () => {
-    process.env.USE_DOCUMENTDB_COMPATIBILITY = 'true';
-    expect(getVectorBackend()).toBe(VectorBackend.DOCUMENTDB);
-    expect(supportsAtlasVectorSearch()).toBe(false);
-  });
-
   it('resolves to community when B4M_SELF_HOST is true', () => {
     process.env.B4M_SELF_HOST = 'true';
     expect(getVectorBackend()).toBe(VectorBackend.COMMUNITY);
     expect(supportsAtlasVectorSearch()).toBe(false);
-  });
-
-  it('documentdb compat takes precedence over self-host', () => {
-    process.env.USE_DOCUMENTDB_COMPATIBILITY = 'true';
-    process.env.B4M_SELF_HOST = 'true';
-    expect(getVectorBackend()).toBe(VectorBackend.DOCUMENTDB);
   });
 });
 
@@ -49,7 +36,6 @@ describe('selfHostOpenSearchEnabled', () => {
   const originalEnv = { ...process.env };
 
   beforeEach(() => {
-    delete process.env.USE_DOCUMENTDB_COMPATIBILITY;
     delete process.env.B4M_SELF_HOST;
     delete process.env.B4M_SELF_HOST_OPENSEARCH;
     delete process.env.OPENSEARCH_ENDPOINT;

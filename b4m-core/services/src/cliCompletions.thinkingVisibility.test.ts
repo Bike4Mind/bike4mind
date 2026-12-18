@@ -46,6 +46,12 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   getSettingsValue: vi.fn((key: string) => (key.startsWith('thinkingVisibility') ? freeLevel : true)),
   getSettingsByNames: vi.fn(),
 }));
+// thinkingVisibility reads its settings through the subpath; it has to see the same mocks as cliCompletions.
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getSettingsMap: vi.fn().mockResolvedValue({}),
+  getSettingsValue: vi.fn((key: string) => (key.startsWith('thinkingVisibility') ? freeLevel : true)),
+}));
 vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),
   getTextModelCost: vi.fn(() => 0.001),

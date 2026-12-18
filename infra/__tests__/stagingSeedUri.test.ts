@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { isPreviewStageName } from '@bike4mind/infra';
 import { stagingSeedUri } from '../stagingSeedUri';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -15,13 +16,16 @@ const readInfra = (file: string) =>
   readFileSync(path.join(REPO_ROOT, 'infra', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
 // Mirrors the isPreviewStage expression in infra/constants.ts, minus the IS_PREVIEW env override.
-const isPreviewStageName = (stage: string) => /^pr\d+$/.test(stage);
 
 describe('stagingSeedUri', () => {
   const uri = 'mongodb://staging.example/db';
 
   it('passes the URI through on a preview stage', () => {
     expect(stagingSeedUri(isPreviewStageName('pr1234'), uri)).toBe(uri);
+  });
+
+  it('passes the URI through on a tagged preview stage', () => {
+    expect(stagingSeedUri(isPreviewStageName('pr-demo-123'), uri)).toBe(uri);
   });
 
   it.each(['dev', 'staging', 'production', 'personal-stage'])('returns empty on stage %s', stage => {
@@ -36,7 +40,7 @@ describe('stagingSeedUri', () => {
 
 describe('preview stage definition', () => {
   it('still treats pr<digits> stages as previews, matching the local mirror above', () => {
-    expect(readInfra('constants.ts')).toContain('/^pr\\d+$/.test($app.stage)');
+    expect(readInfra('constants.ts')).toContain('isPreviewStageName($app.stage)');
   });
 });
 

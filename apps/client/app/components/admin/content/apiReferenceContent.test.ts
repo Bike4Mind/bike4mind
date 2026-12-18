@@ -50,19 +50,19 @@ describe('API reference scopes table', () => {
     }
   });
 
-  it('names no premium scope when built from the list offered without Opti access', () => {
-    expect(
-      getApiReferenceContent(
-        'https://b4m.test',
-        genericApiKeyScopesFor({
-          hasOptiAccess: false,
-          hasOverwatchAccess: false,
-          hearthEnabled: false,
-          bypass: false,
-          entitlements: new Set(),
-        })
-      )
-    ).not.toContain('optihashi:');
+  it('names no product scope when built from the list offered without product access', () => {
+    const offered = (hasOverwatchAccess: boolean) =>
+      genericApiKeyScopesFor({
+        hasOverwatchAccess,
+        hearthEnabled: false,
+        bypass: false,
+        entitlements: new Set(),
+      });
+    const without = offered(false);
+    const premium = offered(true).filter(s => !without.some(w => w.value === s.value));
+    expect(premium.length).toBeGreaterThan(0);
+    const content = getApiReferenceContent('https://b4m.test', without);
+    for (const scope of premium) expect(content).not.toContain(scope.value);
   });
 
   it('escapes pipes so a description cannot split its table row', () => {
@@ -75,7 +75,7 @@ describe('API reference scopes table', () => {
 describe('API reference base URL', () => {
   it('uses the given origin in place of a placeholder host', () => {
     expect(API_REFERENCE_CONTENT).toContain('served from `https://b4m.test`');
-    expect(API_REFERENCE_CONTENT).toContain('curl -i -X POST https://b4m.test/api/chat');
+    expect(API_REFERENCE_CONTENT).toContain('curl -i -N -X POST https://b4m.test/api/v1/turns');
     expect(API_REFERENCE_CONTENT).not.toContain('https://your-deployment.example.com');
   });
 });
@@ -153,6 +153,10 @@ describe('API reference facts shared with the generated docs', () => {
   it('names the text-refinement endpoint in the generated-docs inventory', () => {
     // The only pointer a reader gets to the v1 route this page does not document by hand.
     expect(section('## Public endpoints (generated docs)')).toContain('`/api/v1/text-refinements`');
+  });
+
+  it('names the medium-description endpoint in the generated-docs inventory', () => {
+    expect(section('## Public endpoints (generated docs)')).toContain('`/api/v1/medium-descriptions`');
   });
 
   it('points at the generated docs for the reads exempt from the per-day ceiling', () => {

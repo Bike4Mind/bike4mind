@@ -1,18 +1,19 @@
+import { anyTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { assertPublicationPublicLink } from '@server/services/publish/organizationPolicy';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Quest, Session } from '@bike4mind/database';
-import { PublishReplyRequestSchema, type PublishResult, type CitableSource, visibleReplyText } from '@bike4mind/common';
+import {
+  PublishReplyRequestSchema,
+  type PublishResult,
+  type CitableSource,
+  visibleReplyText,
+  TEMPORARY_SESSION_REFUSAL,
+} from '@bike4mind/common';
 import { resolveVisibility, checkScopePermission, type PublishUser } from '@server/services/publish';
 import { settlePublication } from '@server/services/publish/settlePublication';
 import { unpublishUserArtifactsBySource } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';
-import { parseArtifactsWithFallback } from '@bike4mind/server-utils/app/utils/artifactParser';
-import {
-  REPLY_TITLE_MAX,
-  replyFirstLine,
-  stripInlineMarkdown,
-  truncateAtWord,
-} from '@server/services/publish/plainTitle';
+import { deriveReplyTitle, truncateAtWord } from '@server/services/publish/plainTitle';
 
 /**
  * POST /api/publish/reply - publish a single assistant reply as a public viewer
@@ -100,6 +101,9 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   if (String(session.userId) !== userId && !req.user.isAdmin) {
     return res.status(403).json({ error: 'You can only publish your own replies' });
   }
+  if (await anyTemporarySession([body.sessionId])) {
+    return res.status(403).json({ error: `${TEMPORARY_SESSION_REFUSAL} published.` });
+  }
   const markdown = extractReplyMarkdown(quest);
   if (!markdown) {
     return res.status(400).json({ error: 'This message has no reply content to publish' });
@@ -144,7 +148,7 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
     tier,
     scopeId,
     visibility: viz.visibility,
-    title: body.title?.trim() || deriveTitle(markdown),
+    title: body.title?.trim() || deriveReplyTitle(markdown),
     renderedBody: markdown,
     extraSet: { citables: quest.promptMeta?.citables ?? undefined },
     logger: req.logger,
@@ -181,26 +185,6 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   };
   return res.status(200).json(response);
 });
-
-/**
- * First non-empty markdown line (stripped of leading #/* and inline markdown), capped, as a title. Embedded
- * `<artifact>` blocks are removed first so a reply that LEADS with an artifact doesn't take
- * the raw `<artifact ...>` wrapper tag as its title (#708); if the reply is nothing but an
- * artifact, fall back to the artifact's own title attribute. Serve's displayReplyTitle
- * (server/services/publish/plainTitle.ts) recognizes rows this cut before it stripped markers.
- */
-export function deriveTitle(markdown: string): string {
-  const firstLine = replyFirstLine(markdown);
-  if (firstLine) {
-    const cleaned = truncateAtWord(
-      stripInlineMarkdown(firstLine.slice(0, REPLY_TITLE_MAX * 4).replace(/^#+\s*/, '')).replace(/^[*_>-]+\s*/, ''),
-      REPLY_TITLE_MAX
-    );
-    if (cleaned) return cleaned;
-  }
-  const named = parseArtifactsWithFallback(markdown).artifacts.find(a => a.title && a.title !== 'Untitled Artifact');
-  return (named?.title && truncateAtWord(named.title, REPLY_TITLE_MAX)) || 'Shared reply';
-}
 
 export { truncateAtWord };
 

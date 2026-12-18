@@ -159,6 +159,7 @@ beforeEach(() => {
         // The bridge's `[]` default is truthy, so the changes bar would render it as a reading.
         workspaceChanges: async () => null,
         inspectProject,
+        pickProjectDirectory: async () => PROJECT.directory,
         createCodeSession,
       }),
       sidebar: quietBridge({ getSections: async () => ({ sections: [], assignments: {} }) }),
@@ -224,6 +225,26 @@ async function clickNewInProject() {
   await act(async () => undefined);
 }
 
+describe('adding a project from the host menu', () => {
+  it('starts it in a worktree when the user wants that by default', async () => {
+    setWorktreeByDefault(true);
+    (window as unknown as { b4m: { host: unknown } }).b4m.host = chatBackedHostBridge({
+      remote: { hostId: 'devbox', label: 'Devbox' },
+    });
+    await mount();
+    await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+
+    await act(async () => el('host-new-menu-btn').click());
+    await act(async () => el('host-add-project').click());
+    await act(async () => el('add-project-continue-btn').click());
+    await act(async () => undefined);
+
+    expect(el('chat-code-workspace-setup').textContent).toContain(PROJECT.name);
+    const toggle = el('session-workspace-worktree-row').querySelector<HTMLInputElement>('input');
+    expect(toggle?.checked).toBe(true);
+  });
+});
+
 describe("starting a new session from a project group's header", () => {
   it('starts it in a worktree when the user wants that by default', async () => {
     setWorktreeByDefault(true);
@@ -236,7 +257,7 @@ describe("starting a new session from a project group's header", () => {
     expect(el('chat-code-workspace-setup').textContent).toContain(PROJECT.name);
   });
 
-  it('opens a project draft without persisting, and saves orchestration on it before the first send', async () => {
+  it('opens a scene on a project draft and keeps it when the first send creates the chat', async () => {
     await mount();
     await clickNewInProject();
     expect(createCodeSession).not.toHaveBeenCalled();
@@ -246,12 +267,17 @@ describe("starting a new session from a project group's header", () => {
     await act(async () => el('orchestrate-budget-start-btn').click());
     expect(el('composer-orchestrate-toggle').getAttribute('aria-pressed')).toBe('true');
     expect(setSessionOrchestrate).not.toHaveBeenCalled();
-    await act(async () => el('orchestrator-example-quest-1').click());
+    await act(async () => el('orchestrate-scene-picker-office').click());
+    expect(el('orchestrator-office')).toBeTruthy();
+    expect(createCodeSession).not.toHaveBeenCalled();
+    type('Review this project');
     await act(async () => el('chat-send-btn').click());
     expect(createCodeSession).toHaveBeenCalledOnce();
     expect(setSessionOrchestrate).toHaveBeenCalledExactlyOnceWith(FRESH.id, true);
     expect(sendMessage).toHaveBeenCalledOnce();
     expect(setSessionOrchestrate.mock.invocationCallOrder[0]).toBeLessThan(sendMessage.mock.invocationCallOrder[0]);
+    expect(el('orchestrator-office')).toBeTruthy();
+    expect(window.localStorage.getItem(`b4m.orchestrator.view.${FRESH.id}`)).toBe('office');
   });
 
   it('keeps orchestration unavailable on a draft whose model cannot use tools', async () => {

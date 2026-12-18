@@ -106,15 +106,16 @@ const baseTier = (pricing: AdminModelPrice['pricing']) => {
 /**
  * Provider cost per unit for the Price column: per 1M tokens in and out for a token price, per image or minute
  * otherwise. A build-table price on a non-text model is shown by source only; its unit is not on the wire.
+ * `peak` marks a model with an off-peak discount, whose price is its peak rate.
  */
-export const priceSummary = (price: AdminModelPrice | null, type: string): string => {
+export const priceSummary = (price: AdminModelPrice | null, type: string, peak = false): string => {
   if (!price) return '-';
   const tier = baseTier(price.pricing);
   if (!tier) return '-';
   const unit = price.source === 'row' ? price.unit : type === 'text' ? 'per_token' : undefined;
   if (unit === 'per_token') {
-    const tiered = Object.keys(price.pricing).length > 1 ? ' (tiered)' : '';
-    return `${usd(tier.input * 1e6)} / ${usd(tier.output * 1e6)}${tiered}`;
+    const notes = [Object.keys(price.pricing).length > 1 && 'tiered', peak && 'peak'].filter(Boolean);
+    return `${usd(tier.input * 1e6)} / ${usd(tier.output * 1e6)}${notes.length ? ` (${notes.join(', ')})` : ''}`;
   }
   if (unit === 'per_image') return `${usd(tier.input)} / image`;
   if (unit === 'per_minute') return `${usd(tier.input)} / min`;

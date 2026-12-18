@@ -29,7 +29,7 @@ vi.mock('@server/middlewares/baseApi', () => {
   return { baseApi: () => chain };
 });
 
-vi.mock('@bike4mind/database/social', () => ({
+vi.mock('@bike4mind/database/models/social/ModalModel', () => ({
   ModalModel: {
     find: (filter: any) => {
       mockRefs.findFilter = filter;
@@ -38,7 +38,7 @@ vi.mock('@bike4mind/database/social', () => ({
   },
 }));
 
-vi.mock('@bike4mind/services', () => ({
+vi.mock('@bike4mind/services/audienceVariants', () => ({
   extractVariantForViewer: (doc: any) => doc,
   viewerClassifier: {
     classify: vi.fn(async () => 'customer'),

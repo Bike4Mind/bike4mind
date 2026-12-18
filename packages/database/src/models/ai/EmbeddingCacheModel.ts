@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import { IEmbeddingCacheDocument, IEmbeddingCacheRepository } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
@@ -33,7 +34,7 @@ export class EmbeddingCacheRepository
           lastAccessedAt: new Date(),
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     return result.toJSON() as IEmbeddingCacheDocument;

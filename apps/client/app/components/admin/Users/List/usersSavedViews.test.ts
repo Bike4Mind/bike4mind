@@ -59,7 +59,7 @@ describe('toUsersSavedView', () => {
   });
 
   it('round-trips to the same list view on page 1, clearing whatever was set before', () => {
-    const before: UsersListParams = { ...DEFAULT_USERS_PARAMS, risk: 'high', plan: 'PaidUser', page: 9 };
+    const before: UsersListParams = { ...DEFAULT_USERS_PARAMS, risk: 'high', plan: 'paid', page: 9 };
     const reopened = { ...before, ...usersParamsFromSavedView(toUsersSavedView(FILTERED)) };
     expect(reopened).toEqual({ ...FILTERED, search: 'bot', page: 1, risk: undefined, plan: undefined });
     expect(usersViewToSearch(reopened)).toEqual(usersViewToSearch({ ...FILTERED, page: 1 }));

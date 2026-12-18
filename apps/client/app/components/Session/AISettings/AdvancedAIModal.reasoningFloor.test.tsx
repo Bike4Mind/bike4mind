@@ -23,6 +23,12 @@ vi.mock('@client/app/contexts/LLMContext', () => {
   return { useLLM };
 });
 
+// The modal reads adminAiConfig to decide whether the admin assistant's model is locked (modelLock.ts).
+vi.mock('@client/app/hooks/data/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@client/app/hooks/data/settings')>()),
+  useGetSettingsValue: () => undefined,
+}));
+
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSessionId: 'session-1' }),
 }));

@@ -7,13 +7,13 @@ import {
   IUserRepository,
   WithId,
 } from '@bike4mind/common';
-import { BadRequestError, ForbiddenError, secureParameters } from '@bike4mind/utils';
+import { BadRequestError, ForbiddenError, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 import {
   lapseDissolvedOrganizationLakeAccess,
   type LakeAccessLapseTrigger,
   type LapseDepartedMemberLakeAccessAdapters,
-} from '../dataLakeService';
+} from '../dataLakeService/lapseDepartedMemberLakeAccess';
 import { findOrgServiceAccount } from '../userApiKeyService/orgServiceAccount';
 import { get } from './get';
 

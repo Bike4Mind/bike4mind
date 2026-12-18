@@ -53,7 +53,7 @@ const ecsServiceArn = (resourceId: $util.Input<string>) =>
 
 /**
  * Wiring for the web Lambda's wake route (apps/client/server/previewSleep). Empty off-preview, so
- * the route sees no PREVIEW_SLEEP_TARGETS and 404s; the grants reach only this stage's own targets.
+ * the route sees no PREVIEW_SLEEP_ENABLED and 404s; the grants reach only this stage's own targets.
  */
 export const previewSleepForWeb = previewSleepEnabled
   ? (() => {
@@ -66,15 +66,15 @@ export const previewSleepForWeb = previewSleepEnabled
         environment: {
           PREVIEW_SLEEP_ENABLED: 'true',
           NEXT_PUBLIC_PREVIEW_SLEEP_ENABLED: 'true',
-          PREVIEW_SLEEP_TARGETS: $jsonStringify(
-            targets.map(({ label, awake, target }) => ({
-              label,
-              resourceId: target.resourceId,
-              min: awake.min,
-              max: awake.max,
-            }))
-          ),
         },
+        targetsJson: $jsonStringify(
+          targets.map(({ label, awake, target }) => ({
+            label,
+            resourceId: target.resourceId,
+            min: awake.min,
+            max: awake.max,
+          }))
+        ),
         permissions: [
           {
             actions: ['application-autoscaling:RegisterScalableTarget'],
@@ -92,4 +92,13 @@ export const previewSleepForWeb = previewSleepEnabled
         ],
       };
     })()
-  : { environment: {}, permissions: [] };
+  : { environment: {}, targetsJson: '', permissions: [] };
+
+/**
+ * The wake route's targets as a JSON list, read as Resource.previewSleepTargets.list. Linked rather than set in the
+ * environment, which the web Lambda keeps under the 4 KB limit (infra/lambdaEnvironmentSize.ts). Linked on every
+ * stage, since sst's Resource throws on an unlinked name; empty off-preview.
+ */
+export const previewSleepTargetsLink = new sst.Linkable('previewSleepTargets', {
+  properties: { list: previewSleepForWeb.targetsJson },
+});

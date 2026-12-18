@@ -11,7 +11,13 @@ type BulkRow = { userId: string; outcome: 'applied' | 'would_apply' | 'noop' | '
 type BulkResult = { dryRun: boolean; results: BulkRow[]; undoUserIds: string[] };
 type ReleaseResult = {
   batchId: string;
-  results: { userId: string; outcome: 'released' | 'not_held' | 'withheld' | 'failed'; credits: number }[];
+  results: {
+    userId: string;
+    outcome: 'released' | 'not_held' | 'withheld' | 'failed' | 'refused' | 'capped';
+    credits: number;
+    /** The balance cap's room-left message; set only on `refused`. */
+    message?: string;
+  }[];
 };
 type RevokeResult = {
   batchId: string;
@@ -29,6 +35,10 @@ export type PendingBulkOutcome = {
   applied: number;
   appliedIds: string[];
   failedIds: string[];
+  /** Release rows the balance cap refused: the grant stays held, and the message says how much room is left. */
+  refused: { userId: string; message?: string }[];
+  /** Release rows the balance cap clamped to nothing: counted as released, no credits paid. */
+  capped: number;
   undo: PendingUndo | null;
 };
 export type PendingUndoOutcome = {
@@ -68,6 +78,10 @@ export const bulkOutcome = (kind: PendingBulkKind, data: ReleaseResult | BulkRes
       applied: appliedIds.length,
       appliedIds,
       failedIds: results.filter(row => row.outcome === 'failed').map(row => row.userId),
+      refused: results
+        .filter(row => row.outcome === 'refused')
+        .map(row => ({ userId: row.userId, message: row.message })),
+      capped: results.filter(row => row.outcome === 'capped').length,
       undo: appliedIds.length > 0 ? { kind: 'release', batchId } : null,
     };
   }
@@ -77,6 +91,8 @@ export const bulkOutcome = (kind: PendingBulkKind, data: ReleaseResult | BulkRes
     applied: appliedIds.length,
     appliedIds,
     failedIds: results.filter(row => row.outcome === 'failed').map(row => row.userId),
+    refused: [],
+    capped: 0,
     undo: undoUserIds.length > 0 ? { kind: 'block', userIds: undoUserIds } : null,
   };
 };

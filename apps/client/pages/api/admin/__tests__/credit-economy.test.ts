@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { CREDITS_PAGE_READ } from '@bike4mind/common';
+import { CREDITS_ANALYTICS_READ } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({ page: vi.fn(), report: vi.fn(), config: vi.fn() }));
 vi.mock('@server/admin/creditEconomy', () => ({ readEconomyPage: mocks.page, readEconomyReport: mocks.report }));
@@ -25,7 +25,7 @@ beforeEach(() => {
 
 describe('credit economy API boundary', () => {
   it('requires JWT admin authentication and existing credit read permissions', () => {
-    expect(mocks.config).toHaveBeenCalledWith({ auth: 'jwtOnly', adminPermissions: { GET: CREDITS_PAGE_READ } });
+    expect(mocks.config).toHaveBeenCalledWith({ auth: 'jwtOnly', adminPermissions: { GET: CREDITS_ANALYTICS_READ } });
   });
   it('validates the date, owner, pagination and view before reading', async () => {
     for (const invalid of [

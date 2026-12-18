@@ -23,7 +23,7 @@ describe('resolveProxyTarget', () => {
   it.each([
     ['proxied-images/hash.jpg', 'proxied-images/hash.jpg'],
     ['profile-photos/u1/p.png', 'profile-photos/u1/p.png'],
-    ['tavern-sounds/custom/u1/slot.mp3', 'tavern-sounds/custom/u1/slot.mp3'],
+    ['tavern-sounds/defaults/slot.mp3', 'tavern-sounds/defaults/slot.mp3'],
     ['tavern-icons/pack/bg/1.png', 'tavern-icons/pack/bg/1.png'],
     ['app-config/public-settings.json', 'app-config/public-settings.json'],
   ])('passes through %s unchanged to appFiles', (input, expectedKey) => {
@@ -38,6 +38,7 @@ describe('resolveProxyTarget', () => {
     'organizations/123/x.png',
     'admin/logos/raw-key.png',
     'random/foo',
+    'tavern-sounds/custom/u1/slot.mp3',
     '',
   ])('returns null for blocked prefix: %s', input => {
     expect(resolveProxyTarget(input)).toBeNull();

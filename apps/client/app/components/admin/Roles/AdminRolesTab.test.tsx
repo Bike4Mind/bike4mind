@@ -95,13 +95,14 @@ describe('AdminRolesTab create', () => {
     const card = await screen.findByTestId('admin-role-template-billing');
     expect(card).toHaveTextContent(billing.description);
     expect(screen.getByTestId('admin-role-template-billing-permissions')).toHaveTextContent(
-      'Support read, Adjust credits'
+      'Support read, Adjust credits, Analytics read'
     );
     fireEvent.click(card);
 
     expect(screen.getByTestId('admin-role-name-input')).toHaveValue('Billing');
     expect(permission('support:read')).toBeChecked();
     expect(permission('credits:adjust')).toBeChecked();
+    expect(permission('analytics:read')).toBeChecked();
     expect(permission('users:export')).not.toBeChecked();
 
     fireEvent.click(screen.getByTestId('admin-role-form-save-btn'));
@@ -109,7 +110,7 @@ describe('AdminRolesTab create', () => {
       expect(postMock).toHaveBeenCalledWith('/api/admin/admin-roles', {
         name: 'Billing',
         description: billing.description,
-        permissions: ['support:read', 'credits:adjust'],
+        permissions: ['support:read', 'credits:adjust', 'analytics:read'],
       })
     );
   });

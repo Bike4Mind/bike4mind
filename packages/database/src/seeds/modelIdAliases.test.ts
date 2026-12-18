@@ -48,6 +48,10 @@ const INDEXES: Record<AggregatorName, ReturnType<typeof buildAggregatorKeyIndex>
  * BFL image models bill from the adapter literals (FluxImageCostCalculator), not
  * from an aggregator.
  *
+ * On 2026-11-29 the fixture was topped up, not re-captured, with the live keys for Claude Fable 5.2 and
+ * Gemini 4 Argon, Carbon, Hydrogen and Neon, which the seed (149 ids) gained or held before either
+ * aggregator in the 2026-10-07 capture published them.
+ *
  * Raise these when the seed is next regenerated, never lower them without saying
  * why here.
  */

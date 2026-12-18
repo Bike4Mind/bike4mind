@@ -1,4 +1,4 @@
-import { FC, useState, useCallback, useRef, ChangeEvent } from 'react';
+import { FC, MutableRefObject, useState, useCallback, useEffect, useRef, ChangeEvent } from 'react';
 import { Box, Input, IconButton } from '@mui/joy';
 import SearchIcon from '@mui/icons-material/Search';
 import CloseIcon from '@mui/icons-material/Close';
@@ -8,17 +8,35 @@ interface SearchBarWithToggleProps {
   placeHolder?: string;
   className?: string;
   debounceTimeout?: number;
+  /** The owner's current search value; when it becomes '', the input empties. */
+  value?: string;
 }
+
+// Every path that empties the input must drop a pending debounce, or the timer later
+// reports the cleared text back to the owner.
+const cancelPending = (timerRef: MutableRefObject<number | null>) => {
+  if (timerRef.current) clearTimeout(timerRef.current);
+  timerRef.current = 0;
+};
 
 const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
   handleChange,
   placeHolder = 'Search',
   className,
   debounceTimeout = 300,
+  value,
 }) => {
   const [isActive, setIsActive] = useState(false);
   const [inputValue, setInputValue] = useState('');
   const timerRef = useRef<number | null>(null);
+
+  // When the owner clears the search (e.g. the notebook's "Clear search" button), drop the
+  // local text and any pending debounce, which would otherwise put the stale query back.
+  useEffect(() => {
+    if (value !== '') return;
+    cancelPending(timerRef);
+    setInputValue('');
+  }, [value]);
 
   const onChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -39,6 +57,7 @@ const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
   );
 
   const handleClear = () => {
+    cancelPending(timerRef);
     setInputValue('');
     handleChange('');
     setIsActive(false);
@@ -48,6 +67,7 @@ const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
     setIsActive(!isActive);
     if (isActive) {
       // If closing, clear the search
+      cancelPending(timerRef);
       setInputValue('');
       handleChange('');
     }
@@ -75,6 +95,7 @@ const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
       {/* Search Icon */}
       <IconButton
         data-testid="search-toggle-btn"
+        aria-label={placeHolder}
         onClick={handleSearchClick}
         variant="plain"
         color="neutral"
@@ -105,6 +126,7 @@ const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
         value={inputValue}
         onChange={onChange}
         placeholder={placeHolder}
+        slotProps={{ input: { 'aria-label': placeHolder } }}
         sx={theme => ({
           position: 'absolute',
           top: '50%',
@@ -130,6 +152,7 @@ const SearchBarWithToggle: FC<SearchBarWithToggleProps> = ({
       {/* Clear Icon */}
       <IconButton
         data-testid="search-clear-btn"
+        aria-label="Clear search"
         onClick={handleClear}
         variant="plain"
         color="neutral"

@@ -11,6 +11,8 @@ export type QuestItem = {
   parameters: Record<string, unknown>; // The parameters for the tool function
 };
 
+export type SessionQuestCursor = Pick<IChatHistoryItemDocument, 'id' | 'timestamp'>;
+
 export interface IChatHistoryItemRepository extends IBaseRepository<IChatHistoryItemDocument> {
   findAllBySessionId: (sessionId: string) => Promise<IChatHistoryItemDocument[]>;
   // One page of a session's turns, projected to the conversation fields. Ordered
@@ -19,10 +21,10 @@ export interface IChatHistoryItemRepository extends IBaseRepository<IChatHistory
     sessionId: string,
     options: { limit: number; page: number; sort?: 'asc' | 'desc' }
   ) => Promise<{ data: IChatHistoryItemDocument[]; hasMore: boolean }>;
-  // Keyset twin of findPageBySessionId: oldest first, strictly after the `after` position, at most `limit` rows.
+  // Keyset twin of findPageBySessionId: oldest first (newest first for order 'desc'), strictly after the `after` position, at most `limit` rows.
   findPageAfterBySessionId: (
     sessionId: string,
-    options: { limit: number; after?: { timestamp: Date; id: string } }
+    options: { limit: number; after?: SessionQuestCursor; order?: 'asc' | 'desc' }
   ) => Promise<IChatHistoryItemDocument[]>;
   findAllBySessionIdAndLessThanOrEqualToTimestamp(
     sessionId: string,
@@ -32,9 +34,14 @@ export interface IChatHistoryItemRepository extends IBaseRepository<IChatHistory
     sessionId: string,
     timestamp: Date
   ): Promise<IChatHistoryItemDocument[]>;
-  getMostRecentChatHistory: (sessionId: string, limit: number) => Promise<IChatHistoryItemDocument[]>;
-  // Live (not soft-deleted) quests in the session, the current turn included. Served from the session index alone.
-  countBySessionId: (sessionId: string) => Promise<number>;
+  // With a cursor, the newest eligible row is that turn, ordered by timestamp and ID.
+  getMostRecentChatHistory: (
+    sessionId: string,
+    limit: number,
+    through?: SessionQuestCursor
+  ) => Promise<IChatHistoryItemDocument[]>;
+  // Counts live quests, restricted to the turns strictly before the cursor when supplied.
+  countBySessionId: (sessionId: string, before?: SessionQuestCursor) => Promise<number>;
   findBySessionIdAndId: (sessionId: string, id: string) => Promise<IChatHistoryItemDocument | null>;
   // Partial update matched on the quest id AND sessionId; null when no live (not soft-deleted) quest of that session matches.
   updateInSession: (

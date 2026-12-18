@@ -1,18 +1,21 @@
+import { ApiKeyScope } from '@bike4mind/common';
+import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Config } from '@bike4mind/server-utils/utils/config';
-import { apiKeyService } from '@bike4mind/services';
+import * as apiKeyService from '@bike4mind/auth/apiKeyService';
 import {
   resolveToolAvailability,
   isLocalImageBackendAvailable,
   isLocalEmbedderAvailable,
   type ToolAvailability,
 } from '@bike4mind/services/llm/toolAvailability';
-import { getSettingsByNames } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
 import { stageHiddenSettingKeys } from '@bike4mind/common';
 import { PRODUCTION_STAGES } from '@bike4mind/infra';
 import { resolveEffectiveEmbeddingModel } from '@bike4mind/server-utils/embeddings/effectiveEmbeddingModel';
-import { apiKeyRepository, adminSettingsRepository } from '@bike4mind/database';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { isTurnstileSecretConfigured } from '@bike4mind/server-utils/utils/turnstile';
 import { Resource } from 'sst';
 import { resolveWhatsNewUpstreamOrigin } from '@server/utils/deploymentMediaOrigins';
@@ -31,6 +34,11 @@ export type ServerConfig = {
    * origin, e.g. http://localhost:8788) advertises the direct endpoint instead.
    */
   sseCompletionsUrl: string;
+  /**
+   * Optional direct URL for the session turns endpoint, advertised on the same terms as
+   * `sseCompletionsUrl`: empty when CloudFront serves `/api/v1/turns` on the app origin.
+   */
+  sseTurnsUrl: string;
   appfileBucketName: string;
   fabfileBucketName: string;
   googleClientId: string;
@@ -64,8 +72,12 @@ export type ServerConfig = {
 
 // Get Admin Settings - requires authentication
 // Public pre-login fields (apiUrl, defaultTheme) are served by /api/settings/serverConfigPublic
-const handler = baseApi({ auth: true }).get(
-  asyncHandler(async (req, res) => {
+const handler = baseApi({
+  requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
+  grandfatherLegacyKeys: true,
+}).get(
+  asyncHandler<unknown, unknown, unknown, Record<string, string>>(async (req, res) => {
+    if (refuseExchangeKey(req, res)) return;
     // One key-table lookup, shared. Both computations below need the caller's effective LLM keys,
     // and this route is hit on every page load - resolving it twice was a second
     // `findByUserIdAndTypes` per request for an identical answer.
@@ -90,15 +102,16 @@ const handler = baseApi({ auth: true }).get(
       computeEffectiveEmbeddingModel(req.user?.id, llmKeys),
     ]);
 
+    const chatCompletionPublicOrigin = process.env.CHAT_COMPLETION_PUBLIC_URL?.replace(/\/+$/, '');
+
     const config: ServerConfig = {
       websocketUrl: Resource.websocket.url,
       // Hosted: served by the ChatCompletion service via CloudFront at /api/ai/v1/completions,
       // so there is no direct URL to advertise (empty -> the CLI uses that same-origin path).
       // Self-host: nothing routes that path on the app origin, so advertise the service's
       // published endpoint from CHAT_COMPLETION_PUBLIC_URL (see the ServerConfig type doc).
-      sseCompletionsUrl: process.env.CHAT_COMPLETION_PUBLIC_URL
-        ? `${process.env.CHAT_COMPLETION_PUBLIC_URL.replace(/\/+$/, '')}/api/ai/v1/completions`
-        : '',
+      sseCompletionsUrl: chatCompletionPublicOrigin ? `${chatCompletionPublicOrigin}/api/ai/v1/completions` : '',
+      sseTurnsUrl: chatCompletionPublicOrigin ? `${chatCompletionPublicOrigin}/api/v1/turns` : '',
       appfileBucketName: Resource.appFilesBucket.name,
       fabfileBucketName: Resource.fabFileBucket.name,
       // Sanitize placeholder values - don't expose 'not-configured' to frontend

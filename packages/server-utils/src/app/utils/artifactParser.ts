@@ -286,11 +286,23 @@ export function validateArtifactContent(
 // Key: quest ID or message ID
 const artifactTimestampCache = new Map<string, number>();
 
+const OBJECT_ID_PATTERN = /^[0-9a-f]{24}$/i;
+
 /**
  * Get or generate a timestamp for a specific quest/message
- * This ensures all artifacts in the same quest use the same timestamp
+ * This ensures all artifacts in the same quest use the same timestamp.
+ *
+ * For a Mongo ObjectId the value comes from the id itself, so every open client of a notebook
+ * mints the same artifact id and the server saves the artifact once (POST /api/artifacts treats a
+ * repeat id as already saved). Creation seconds * 1000, plus the id's counter mod 1000 so two
+ * quests started in the same second rarely share a value: artifact ids are global across users.
  */
 export function getArtifactTimestamp(questOrMessageId: string): number {
+  if (OBJECT_ID_PATTERN.test(questOrMessageId)) {
+    const seconds = parseInt(questOrMessageId.slice(0, 8), 16);
+    const counter = parseInt(questOrMessageId.slice(21, 24), 16);
+    return seconds * 1000 + (counter % 1000);
+  }
   if (!artifactTimestampCache.has(questOrMessageId)) {
     const timestamp = Date.now();
     artifactTimestampCache.set(questOrMessageId, timestamp);

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import type { SystemSecretCategory, SystemSecretSource, ISystemSecret } from '@bike4mind/common';
@@ -109,7 +110,7 @@ class SystemSecretRepository extends BaseRepository<ISystemSecretDocument> imple
       },
       {
         upsert: true,
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
       }
     );
@@ -130,7 +131,7 @@ class SystemSecretRepository extends BaseRepository<ISystemSecretDocument> imple
       }
     }
 
-    const result = await this.model.findByIdAndUpdate(id, data, { new: true, runValidators: true });
+    const result = await this.model.findByIdAndUpdate(id, data, { returnDocument: 'after', runValidators: true });
     return result?.toJSON() as unknown as ISystemSecretDocument | null;
   }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Box from '@mui/joy/Box';
 import type { IChatHistoryItem } from '@bike4mind/common';
+import { visibleReplyForExport } from '@bike4mind/server-utils/shared/replyUtils';
 import { visuallyHidden } from '@client/app/utils/a11yStyles';
 
 // Long replies are cut so the announcement stays a cue; the full text is in the transcript.
@@ -37,7 +38,7 @@ type AnnounceableItem = Pick<IChatHistoryItem, 'reply' | 'replies'> &
  * they are not silent; null means there is nothing to say (yet).
  */
 export const replyAnnouncementText = (item: AnnounceableItem): string | null => {
-  const text = flattenMarkdown(item.reply || item.replies?.find(Boolean) || '');
+  const text = flattenMarkdown(visibleReplyForExport(item));
   if (text) return text.length > MAX_ANNOUNCED_CHARS ? `${text.slice(0, MAX_ANNOUNCED_CHARS).trimEnd()}...` : text;
   if (item.videos?.length) return 'Video ready';
   if (item.images?.length) return 'Image ready';

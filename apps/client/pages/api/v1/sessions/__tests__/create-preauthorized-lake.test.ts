@@ -38,8 +38,8 @@ vi.mock('@server/middlewares/defineNextRoute', () => ({
 }));
 // dispatchByMethod (the page also serves GET) pulls the real baseApi, which needs a live DB module.
 vi.mock('@server/middlewares/baseApi', () => ({ methodNotAllowedHandler: () => () => undefined }));
-vi.mock('@bike4mind/database', () => ({
-  dataLakeRepository: { findById: h.findById },
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: { findById: h.findById } }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
   dataLakeAccessGrantRepository: {
     listByLake: vi.fn().mockResolvedValue([]),
     listActiveByLakes: vi.fn().mockResolvedValue([]),
@@ -49,24 +49,33 @@ vi.mock('@bike4mind/database', () => ({
     removeGrant: vi.fn().mockResolvedValue(true),
     removeAllForLake: vi.fn().mockResolvedValue(0),
   },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   organizationRepository: { findIdsWithAdminRights: h.findIdsWithAdminRights },
-  projectRepository: {},
-  agentRepository: {},
-  sessionRepository: { update: h.sessionUpdate },
-  fabFileRepository: {},
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: { update: h.sessionUpdate } }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/FallbackLakeSettingModel', () => ({
   fallbackLakeSettingsRepository: {},
-  adminSettingsRepository: {},
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: {},
-  activityRepository: {},
   User: { findByIdAndUpdate: h.findByIdAndUpdate },
 }));
+vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRepository: {} }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: h.logEvent }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: vi.fn() }));
-vi.mock('@bike4mind/services', () => ({
-  sessionService: { createSession: h.createSession },
-  dataLakeService: { resolveCanManageLake: h.resolveCanManageLake, assertLakeAccess: vi.fn() },
-  projectService: { get: vi.fn() },
+vi.mock('@bike4mind/services/sessionService/create', () => ({ createSession: h.createSession }));
+vi.mock('@bike4mind/services/dataLakeService/authorizeLakeManage', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  resolveCanManageLake: h.resolveCanManageLake,
 }));
+vi.mock('@bike4mind/services/dataLakeService/assertLakeAccess', () => ({ assertLakeAccess: vi.fn() }));
+vi.mock('@bike4mind/services/projectService', () => ({ get: vi.fn() }));
 
 import handler from '../index';
 

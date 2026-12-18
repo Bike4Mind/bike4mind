@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import { DELEGATION_LIMITS, DELEGATION_STATUSES, type DelegationStatus } from '@bike4mind/common';
 

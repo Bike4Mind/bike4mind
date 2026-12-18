@@ -6,8 +6,8 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const { useLedger, refetch } = vi.hoisted(() => ({ useLedger: vi.fn(), refetch: vi.fn() }));
 vi.mock('../hooks/useTransactionLedger', () => ({ useTransactionLedger: useLedger }));
-vi.mock('@client/app/hooks/data/organizations', () => ({
-  useSearchOrganizations: () => ({ data: { data: [] }, isLoading: false }),
+vi.mock('@client/app/hooks/data/adminOrganizations', () => ({
+  useAdminOrgPicker: () => ({ data: { data: [] }, isLoading: false }),
 }));
 vi.mock('./SessionUsageDetailModal', () => ({
   SessionUsageDetailModal: ({ sessionId, organizationId }: { sessionId: string | null; organizationId?: string }) => (

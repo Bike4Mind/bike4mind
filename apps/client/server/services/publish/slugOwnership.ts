@@ -4,10 +4,16 @@
  */
 export { SLUG_OWNED_BY_OTHER } from '@bike4mind/common';
 
+import { mayManagePublication, type ControlledPublication } from './publicationControl';
+
 /**
- * Only the owner (or an admin) may republish an existing {tier, scopeId, slug}. Checked at
- * upload-url so a refused publish uploads nothing, and again at finalize.
+ * Only someone who may manage the existing {tier, scopeId, slug} may republish it: the owner while
+ * they hold it, an org content manager on the org tier, or an admin. Checked at upload-url so a
+ * refused publish uploads nothing, and again at finalize.
  */
-export function mayRepublishSlug(ownerId: string, user: { id: string; isAdmin?: boolean }): boolean {
-  return ownerId === user.id || !!user.isAdmin;
+export function mayRepublishSlug(
+  existing: ControlledPublication,
+  user: { id: string; isAdmin?: boolean }
+): Promise<boolean> {
+  return mayManagePublication(existing, user);
 }

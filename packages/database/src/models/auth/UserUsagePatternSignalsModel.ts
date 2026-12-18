@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   type IUserUsagePatternSignals,
   USAGE_PATTERN_SIGNAL_IDS,

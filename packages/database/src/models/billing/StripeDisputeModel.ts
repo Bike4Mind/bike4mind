@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import {
   STRIPE_DISPUTE_ADMIN_RESOLVABLE,
@@ -149,7 +150,7 @@ const toItem = (doc: LeanStripeDispute): StripeDisputeItem => ({
 const insertOnly = ({ stripeStatus: _stripeStatus, ...facts }: StripeDisputeFacts) => facts;
 
 /** isStripeDisputeAdminResolvable as a query: what resolveByAdmin may close and the admin queue counts. */
-const ADMIN_RESOLVABLE_FILTER = {
+const ADMIN_RESOLVABLE_FILTER: mongoose.QueryFilter<IStripeDisputeDocument> = {
   state: 'open',
   $or: [
     { subject: { $in: STRIPE_DISPUTE_ADMIN_RESOLVABLE } },
@@ -163,7 +164,7 @@ class StripeDisputeRepository {
     const doc = await StripeDisputeModel.findOneAndUpdate(
       { stripeDisputeId: facts.stripeDisputeId },
       { $setOnInsert: { ...insertOnly(facts), stripeStatus: facts.stripeStatus } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     ).lean<LeanStripeDispute>();
     return toItem(doc as LeanStripeDispute);
   }
@@ -177,7 +178,7 @@ class StripeDisputeRepository {
     const before = await StripeDisputeModel.findOneAndUpdate(
       { stripeDisputeId: facts.stripeDisputeId },
       { $setOnInsert: insertOnly(facts), $set: { stripeStatus: facts.stripeStatus, closedAt } },
-      { upsert: true, new: false }
+      { upsert: true, returnDocument: 'before' }
     ).lean<LeanStripeDispute>();
     // A close that found the user upgrades a still-open org/unmatched row, so the lost handler contains
     // the account the close names. Anything else keeps the subject the record was created with.
@@ -200,7 +201,7 @@ class StripeDisputeRepository {
     const doc = await StripeDisputeModel.findOneAndUpdate(
       { stripeDisputeId, subject: 'user', state: 'open' },
       { $set: { subject: 'unmatched', subjectId: null } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanStripeDispute>();
     return doc ? toItem(doc) : null;
   }
@@ -226,7 +227,7 @@ class StripeDisputeRepository {
     const doc = await StripeDisputeModel.findOneAndUpdate(
       { stripeDisputeId, state: 'open' },
       { $set: { state: 'resolved', resolution, ...(containDoc ? { contain: containDoc } : {}) } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanStripeDispute>();
     return doc ? toItem(doc) : null;
   }
@@ -243,7 +244,7 @@ class StripeDisputeRepository {
     const updated = await StripeDisputeModel.findOneAndUpdate(
       { _id: input.id, ...ADMIN_RESOLVABLE_FILTER },
       { $set: { state: 'resolved', resolution } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanStripeDispute>();
     return this.updateResult(input.id, updated);
   }
@@ -259,7 +260,7 @@ class StripeDisputeRepository {
     const updated = await StripeDisputeModel.findOneAndUpdate(
       { _id: input.id, contain: { $ne: null }, 'contain.undoneAt': null },
       { $set: { 'contain.undoneAt': new Date(), 'contain.undoneBy': input.adminId } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean<LeanStripeDispute>();
     return this.updateResult(input.id, updated);
   }

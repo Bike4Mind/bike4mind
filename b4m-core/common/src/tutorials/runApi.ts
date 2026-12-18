@@ -1,3 +1,4 @@
+import type { TutorialTurn } from './capture';
 import type { TutorialProgressEntry, TutorialStatus, TutorialStep, TutorialTrack } from './tutorial';
 
 export type TutorialRunRequest =
@@ -45,6 +46,7 @@ export interface TutorialRunQuest {
   status: 'done';
   fabFileIds?: string[];
   toolResults?: { tool_use_id: string; content: string; is_error?: boolean }[];
+  deepResearchState?: TutorialTurn['deepResearchState'];
   uiSideEffects: { type: string; payload: unknown }[];
   promptMeta: { session: { id: string; userId: string } };
 }

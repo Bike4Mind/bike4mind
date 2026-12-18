@@ -179,9 +179,13 @@ describe('persisted organization sharing boundary', () => {
     const org = await seed();
     const project = await Project.create({ name: 'bound', userId: 'owner', organizationId: org.id });
     await expect(
-      Project.updateOne({ _id: project.id }, [{ $set: { users: [{ userId: 'outsider', permissions: ['read'] }] } }])
+      Project.updateOne({ _id: project.id }, [{ $set: { users: [{ userId: 'outsider', permissions: ['read'] }] } }], {
+        updatePipeline: true,
+      })
     ).rejects.toThrow('checked update');
-    await expect(Project.updateOne({ _id: project.id }, [{ $unset: 'organizationId' }])).rejects.toThrow('immutable');
+    await expect(
+      Project.updateOne({ _id: project.id }, [{ $unset: 'organizationId' }], { updatePipeline: true })
+    ).rejects.toThrow('immutable');
     await projectRepository.shareable.updateUserShares(project.id, {
       add: [{ userId: 'member', permissions: ['read'] }],
     });
@@ -249,5 +253,34 @@ describe('persisted organization sharing boundary', () => {
     expect((await Session.findById(bound.id))?.isGlobalRead).toBe(false);
     await Session.updateMany({ _id: personal.id }, { $set: { isGlobalRead: true } });
     expect((await Session.findById(personal.id))?.isGlobalRead).toBe(true);
+  });
+});
+
+describe('checked sharing write issued through a second copy of the module', () => {
+  const grantStage = (userId: string) => [{ $set: { users: [{ userId, permissions: ['read'] }] } }];
+
+  it('is recognized by the hooks the first copy installed', async () => {
+    const session = await Session.create({
+      name: 'shared',
+      userId: new mongoose.Types.ObjectId().toString(),
+      firstCreated: new Date(),
+      lastUpdated: new Date(),
+    });
+    const guest = new mongoose.Types.ObjectId().toString();
+
+    await expect(
+      Session.findOneAndUpdate({ _id: session.id }, grantStage(guest), { updatePipeline: true })
+    ).rejects.toThrow('Sharing fields require a checked update');
+
+    vi.resetModules();
+    const secondCopy = await import('./organizationSharingPolicy');
+    const updated = await secondCopy.checkedOrganizationSharingQuery(
+      Session.findOneAndUpdate({ _id: session.id }, grantStage(guest), {
+        returnDocument: 'after',
+        updatePipeline: true,
+      })
+    );
+
+    expect(updated?.users?.map(row => row.userId)).toEqual([guest]);
   });
 });

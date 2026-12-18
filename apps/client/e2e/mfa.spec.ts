@@ -4,6 +4,7 @@ import { TIMEOUTS } from './constants';
 import { apiCreateTestUser, apiCreateThrowawayUser, apiGetOtcCode } from './helpers/api';
 import { enrollMfa, generateTotp, signInWithTotp, trustedDeviceCookieName } from './helpers/mfa';
 import { seedAuthOnPage } from './helpers/auth-seed';
+import { getE2ETestId } from './helpers/test-users';
 import type { LoginPage } from './pages/LoginPage';
 
 /**
@@ -16,6 +17,12 @@ async function sendOtcAndReadCode(loginPage: LoginPage, request: APIRequestConte
 
   return apiGetOtcCode(request, email);
 }
+
+// Carries the tester id so the run-scoped teardown (global-teardown.ts) matches and deletes these users.
+const runScopedTimestamp = (): string => {
+  const testId = getE2ETestId();
+  return testId ? `${testId}-${Date.now()}` : `${Date.now()}`;
+};
 
 const MFA_SETUP_PATH = '/api/auth/mfa/setup';
 
@@ -30,7 +37,7 @@ async function cookieNames(page: Page): Promise<string[]> {
 
 test.describe('MFA', () => {
   test('signs in with a TOTP code after OTC verification', async ({ basePage, loginPage, page, request }) => {
-    const timestamp = Date.now();
+    const timestamp = runScopedTimestamp();
     const email = `mfa-signin-${timestamp}-e2e@test.com`;
     const created = await apiCreateTestUser(request, {
       username: `mfa-signin-${timestamp}`,
@@ -56,7 +63,7 @@ test.describe('MFA', () => {
   });
 
   test('signs in with a backup code after OTC verification', async ({ basePage, loginPage, page, request }) => {
-    const timestamp = Date.now();
+    const timestamp = runScopedTimestamp();
     const email = `mfa-backup-${timestamp}-e2e@test.com`;
     const created = await apiCreateTestUser(request, {
       username: `mfa-backup-${timestamp}`,
@@ -89,7 +96,7 @@ test.describe('MFA', () => {
   }) => {
     // Isolation: enroll MFA on a freshly-created admin, never the shared setup-admin user -
     // verify-setup bumps tokenVersion and would invalidate .auth/admin.json for every other test.
-    const timestamp = Date.now();
+    const timestamp = runScopedTimestamp();
     const adminEmail = `mfa-admin-${timestamp}-e2e@test.com`;
     const createdAdmin = await apiCreateTestUser(request, {
       username: `mfa-admin-${timestamp}`,

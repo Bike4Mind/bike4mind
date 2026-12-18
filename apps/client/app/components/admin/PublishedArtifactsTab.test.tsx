@@ -94,6 +94,43 @@ describe('PublishedArtifactsTab', () => {
     expect(within(detail).getByTestId('admin-published-takedown-legacy')).toBeEnabled();
   });
 
+  it('shows view and event counts per row and the top searched places in the detail', async () => {
+    mocks.get.mockImplementation((url: string) =>
+      url.endsWith('/reports')
+        ? Promise.resolve({ data: { reports: [] } })
+        : Promise.resolve(
+            listResponse([
+              artifact('m1', {
+                viewCount: 1200,
+                saveImageCount: 3,
+                searchCount: 9,
+                topSearchTerms: [
+                  { term: 'oakland, ca', count: 6 },
+                  { term: 'berkeley', count: 3 },
+                ],
+              }),
+            ])
+          )
+    );
+    renderTab();
+    const row = await screen.findByTestId('admin-published-row-m1');
+    expect(within(row).getByTestId('admin-published-views-m1')).toHaveTextContent('1,200');
+    expect(within(row).getByTestId('admin-published-saves-m1')).toHaveTextContent('3');
+    expect(within(row).getByTestId('admin-published-searches-m1')).toHaveTextContent('9');
+    fireEvent.click(row);
+    const detail = await screen.findByTestId('admin-published-detail');
+    expect(within(detail).getByTestId('admin-published-top-places')).toHaveTextContent('oakland, ca (6), berkeley (3)');
+  });
+
+  it('shows zero counts and a dash for a page with no events', async () => {
+    renderTab();
+    const row = await screen.findByTestId('admin-published-row-a1');
+    expect(within(row).getByTestId('admin-published-saves-a1')).toHaveTextContent('0');
+    fireEvent.click(row);
+    const detail = await screen.findByTestId('admin-published-detail');
+    expect(within(detail).getByTestId('admin-published-top-places')).toHaveTextContent('-');
+  });
+
   it('refetches from the first page when the status filter changes', async () => {
     renderTab();
     await screen.findByTestId('admin-published-row-a1');

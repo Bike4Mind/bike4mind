@@ -14,6 +14,11 @@ const releaseNotes = {
 };
 
 describe('WhatsNewQueueMessageSchema', () => {
+  it.each(['', 'x'.repeat(129)])('rejects an invalid highlights execution identity', correlationId => {
+    expect(WhatsNewQueueMessageSchema.safeParse({ ...highlights, correlationId, kind: 'highlights' }).success).toBe(
+      false
+    );
+  });
   it('accepts a release-notes body', () => {
     expect(WhatsNewQueueMessageSchema.parse(releaseNotes).kind).toBe('release-notes');
   });

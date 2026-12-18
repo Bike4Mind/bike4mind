@@ -10,6 +10,7 @@ const store = vi.hoisted(() => {
   const rows = new Map<string, { secretName: string; encryptedValue: string }>();
   return {
     rows,
+    listRoles: vi.fn(),
     findBySecretName: vi.fn(async (secretName: string) => rows.get(secretName) ?? null),
     upsertSecret: vi.fn(async (secretName: string, data: { encryptedValue: string }) => {
       if (!rows.has(secretName)) rows.set(secretName, { secretName, encryptedValue: data.encryptedValue });
@@ -17,9 +18,38 @@ const store = vi.hoisted(() => {
     }),
   };
 });
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRepository: root.oauthClientRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthClientRoleAssignmentModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRoleAssignmentRepository: root.oauthClientRoleAssignmentRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthAuthorizationCodeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthAuthorizationCodeRepository: root.oauthAuthorizationCodeRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/SystemSecretsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    systemSecretRepository: root.systemSecretRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   oauthClientRepository: {},
   oauthAuthorizationCodeRepository: {},
+  oauthClientRoleAssignmentRepository: { listRolesForUserAndClient: store.listRoles },
   systemSecretRepository: { findBySecretName: store.findBySecretName, upsertSecret: store.upsertSecret },
 }));
 vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({
@@ -103,6 +133,7 @@ describe('releasedIdentityClaims', () => {
     expect(releasedIdentityClaims({ scopes: ['openid'], scopeLimited: false })).toEqual({
       email: true,
       profile: true,
+      roles: false,
     });
   });
 
@@ -110,6 +141,7 @@ describe('releasedIdentityClaims', () => {
     expect(releasedIdentityClaims({ scopes: ['openid'], scopeLimited: true })).toEqual({
       email: false,
       profile: false,
+      roles: false,
     });
   });
 
@@ -117,11 +149,51 @@ describe('releasedIdentityClaims', () => {
     expect(releasedIdentityClaims({ scopes: ['openid', 'email'], scopeLimited: true })).toEqual({
       email: true,
       profile: false,
+      roles: false,
     });
     expect(releasedIdentityClaims({ scopes: ['openid', 'profile'], scopeLimited: true })).toEqual({
       email: false,
       profile: true,
+      roles: false,
     });
+  });
+
+  it('roles needs its scope, even for a token that is not scope-limited', () => {
+    expect(releasedIdentityClaims({ scopes: ['openid', 'roles'], scopeLimited: true }).roles).toBe(true);
+    expect(releasedIdentityClaims({ scopes: ['openid', 'roles'], scopeLimited: false }).roles).toBe(true);
+    expect(releasedIdentityClaims({ scopes: ['openid'], scopeLimited: false }).roles).toBe(false);
+  });
+});
+
+describe('generateIdToken roles claim', () => {
+  beforeEach(() => {
+    store.listRoles.mockReset();
+  });
+
+  it('carries the roles read for this user and client when the scope is held', async () => {
+    store.listRoles.mockResolvedValue(['editor', 'viewer']);
+    const claims = decode(await generateIdToken({ ...base, scopes: ['openid', 'roles'], scopeLimited: true }));
+    expect(claims.roles).toEqual(['editor', 'viewer']);
+    expect(store.listRoles).toHaveBeenCalledWith('u1', 'c1');
+  });
+
+  it('passes an empty list through rather than omitting the key', async () => {
+    store.listRoles.mockResolvedValue([]);
+    const claims = decode(await generateIdToken({ ...base, scopes: ['openid', 'roles'], scopeLimited: true }));
+    expect(claims.roles).toEqual([]);
+  });
+
+  it('omits the key and skips the lookup without the scope', async () => {
+    const claims = decode(await generateIdToken({ ...base, scopes: ['openid'], scopeLimited: false }));
+    expect('roles' in claims).toBe(false);
+    expect(store.listRoles).not.toHaveBeenCalled();
+  });
+
+  it('rejects when the lookup fails instead of issuing a token without roles', async () => {
+    store.listRoles.mockRejectedValue(new Error('db down'));
+    await expect(generateIdToken({ ...base, scopes: ['openid', 'roles'], scopeLimited: true })).rejects.toThrow(
+      'db down'
+    );
   });
 });
 

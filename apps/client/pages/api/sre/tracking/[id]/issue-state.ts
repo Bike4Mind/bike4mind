@@ -36,7 +36,7 @@ const handler = adminApi({ adminPermissions: { GET: 'support:read' } }).get(
     // Backfill stale doc so future requests work without re-parsing
     if (!doc.githubIssueNumber && issueNumber) {
       try {
-        await sreErrorTrackingRepository.updateStatus(doc.id, doc.status, { githubIssueNumber: issueNumber });
+        await sreErrorTrackingRepository.backfillGithubIssueNumber(id, issueNumber);
       } catch (err) {
         logger.warn('[SRE-ISSUE-STATE] Failed to backfill githubIssueNumber', { id: doc.id, err });
       }
@@ -75,7 +75,7 @@ const handler = adminApi({ adminPermissions: { GET: 'support:read' } }).get(
           // an absent field). We hold this doc's id, so reconcile it directly as a
           // backstop for that edge - otherwise the viewed doc never self-heals.
           if (!doc.repoSlug) {
-            await sreErrorTrackingRepository.setGithubIssueStateById(doc.id, issue.state);
+            await sreErrorTrackingRepository.setGithubIssueStateById(id, issue.state);
           }
         } catch (err) {
           logger.warn('[SRE-ISSUE-STATE] Failed to persist githubIssueState', { id: doc.id, err });

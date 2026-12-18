@@ -117,6 +117,16 @@ describe('executeResearchRun', () => {
     expect(calls.proposals[0].title).toBe('Result 1');
   });
 
+  it('records the configuration on the proposal provenance when it is given, and omits it otherwise', async () => {
+    const withConfig = makePorts();
+    await executeResearchRun(levers(), 'run-1', withConfig.ports, null, 'config-9');
+    expect(withConfig.calls.proposals[0].provenance).toMatchObject({ runId: 'run-1', configId: 'config-9' });
+
+    const without = makePorts();
+    await executeResearchRun(levers(), 'run-1', without.ports);
+    expect(without.calls.proposals[0].provenance).not.toHaveProperty('configId');
+  });
+
   it('keeps the search hit title when the fetched title is only the url last path segment', async () => {
     const { ports, calls } = makePorts({
       candidates: [
@@ -563,8 +573,76 @@ describe('executeResearchRun', () => {
 
     await executeResearchRun(levers(), 'run-1', ports);
 
-    expect(onProgress).toHaveBeenCalledTimes(2);
+    // One after the search, then one per settled candidate.
+    expect(onProgress).toHaveBeenCalledTimes(3);
+    expect(onProgress).toHaveBeenNthCalledWith(1, 0, expect.objectContaining({ searchHits: 2 }));
     expect(onProgress).toHaveBeenLastCalledWith(20, expect.objectContaining({ proposed: 1, belowRelevance: 1 }));
+  });
+
+  it('reports progress on each source-filter drop', async () => {
+    const onProgress = vi.fn(async () => {});
+    const { ports } = makePorts({ candidates: [hit(1, 'spam.net'), hit(2, 'spam.net')], onProgress });
+
+    await executeResearchRun(levers({ blockedDomains: ['spam.net'] }), 'run-1', ports);
+
+    expect(onProgress).toHaveBeenCalledTimes(3);
+    expect(onProgress).toHaveBeenLastCalledWith(0, expect.objectContaining({ filteredBySource: 2 }));
+  });
+
+  it('counts an unreadable fetch as fetchFailed, with no proposal and no auto-admit', async () => {
+    const autoAdmit = vi.fn(async () => 'admitted' as const);
+    const { ports, calls } = makePorts({ autoAdmit });
+    (ports.fetchSource as ReturnType<typeof vi.fn>).mockResolvedValue({ unreadable: true });
+
+    const result = await executeResearchRun(
+      levers({ trustedDomains: ['example.com'], autoAdmitTrusted: true, maxAutoAdmits: 5 }),
+      'run-1',
+      ports
+    );
+
+    expect(result.totals).toMatchObject({ fetchFailed: 1, proposed: 0, autoAdmitted: 0 });
+    expect(calls.proposals).toHaveLength(0);
+    expect(autoAdmit).not.toHaveBeenCalled();
+  });
+
+  describe('display host on an unresolved redirect', () => {
+    const redirect = (n: number, displayHost?: string): ResearchCandidate => ({
+      ...hit(n, 'www.google.com'),
+      unresolvedRedirect: true,
+      ...(displayHost ? { displayHost } : {}),
+    });
+
+    it('drops by display host into the verdict bucket, never as unresolvedRedirect', async () => {
+      const { ports, calls } = makePorts({ candidates: [redirect(1, 'spam.net'), redirect(2, 'other.com')] });
+
+      const result = await executeResearchRun(
+        levers({ blockedDomains: ['spam.net'], reviewDomains: ['example.com'], unlistedSources: 'drop' }),
+        'run-1',
+        ports
+      );
+
+      expect(result.totals).toMatchObject({ filteredBySource: 1, unlistedDropped: 1, unresolvedRedirect: 0 });
+      expect(calls.judged).toHaveLength(0);
+    });
+
+    it('never trusts, judges or fetches a link on its display host', async () => {
+      const { ports, calls } = makePorts({ candidates: [redirect(1, 'example.com')] });
+
+      const result = await executeResearchRun(levers({ trustedDomains: ['example.com'] }), 'run-1', ports);
+
+      expect(result.totals.unresolvedRedirect).toBe(1);
+      expect(calls.judged).toHaveLength(0);
+      expect(calls.fetched).toHaveLength(0);
+      expect(calls.proposals).toHaveLength(0);
+    });
+
+    it('keeps the unresolved count for a platform label that is not a hostname', async () => {
+      const { ports } = makePorts({ candidates: [redirect(1, 'Reddit')] });
+
+      const result = await executeResearchRun(levers({ unlistedSources: 'drop' }), 'run-1', ports);
+
+      expect(result.totals).toMatchObject({ unresolvedRedirect: 1, unlistedDropped: 0 });
+    });
   });
 
   it('settles as exhausted with zero totals when the search finds nothing', async () => {
@@ -1086,6 +1164,21 @@ describe('executeResearchRun - feed source', () => {
       // Floor stops strictly below the failed item: only items older than it can move it.
       const settledOlder = failing[0] === 1 ? null : daysAgo(5);
       expect(cursor.newestPublishedAt).toEqual(settledOlder);
+    });
+
+    it('settles a feed item whose page is unreadable, still counting fetchFailed', async () => {
+      const l = feedLevers();
+      const { ports } = feedPorts([dated(1, 5), dated(2, 3)]);
+      ports.fetchSource = vi.fn(async url =>
+        url === hit(2).url ? { unreadable: true as const } : { title: 't', finalUrl: url, text: 'x' }
+      );
+
+      const result = await executeResearchRun(l, 'run-1', ports);
+      const cursor = result.feedCursor!;
+      expect(result.totals.fetchFailed).toBe(1);
+      expect(cursor.seenKeys).toContain(keyOf(2));
+      expect(cursor.retries).toEqual([]);
+      expect(cursor.newestPublishedAt).toEqual(daysAgo(3));
     });
 
     it('gives an item up after the max retries and records it as seen', async () => {

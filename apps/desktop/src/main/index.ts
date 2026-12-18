@@ -1,39 +1,55 @@
 // First, before any module that could read userData or touch safeStorage; see appIdentity.ts.
 import './bootstrapIdentity';
+// Second, before any module that registers an IPC handler; see ipcGate.ts.
+import './installIpcGate';
+import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, screen, shell } from 'electron';
 import { IPC_CHANNELS, type AppInfo } from '@shared/ipc';
 import { describeBusy, isBusy, type UpdateBusyReport } from '@shared/update';
 import appIcon from '../../build/icon.png?asset';
 import macAppIcon from '../../build/icon-mac.png?asset';
 import { registerAccount } from './account';
 import { registerAppMenu } from './appMenu';
+import { registerBob } from './bob';
 import { currentVersion, currentVersionBasis } from './appVersion';
+import { BUILD_CHANNEL } from './buildChannel';
 import { onAuthStateChanged, registerAuth } from './auth';
-import { registerChat } from './chat';
-import { localHostControl } from './host/localHostControl';
+import { pickAttachmentFiles, registerChat, shrinkImage } from './chat';
+import { LOCAL_HOST_ID } from './host/ConnectionManager';
+import { createLocalDaemonHost, localRuntimeDirectory } from './host/local/localDaemon';
+import { localDaemonEnabled } from './host/local/localDaemonFlag';
+import { localHostRoot } from './host/local/localHostPaths';
 import { registerHostConnections } from './host/registerHostConnections';
-import { registerSshHosts } from './host/remote/registerSshHosts';
+import {
+  hostArtifactProvider,
+  scriptArtifactBuilder,
+  type HostArtifactSource,
+} from './host/remote/install/hostArtifact';
+import { broadcastInstallProgress, registerSshHosts } from './host/remote/registerSshHosts';
+import { createRemoteRuntimeProvider, defaultRemoteRuntimeCacheDir } from './host/remote/runtime';
 import { electronSystemSignals } from './host/systemSignals';
 import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './chat/sessionScope';
 import { closeBrowsersOnScopeChange } from './chat/browser/browserScope';
 import { resolveUserPath } from './chat/tools/userPath';
 import { attachDevLogShortcut, closeDevLogWindow, registerDevLog } from './devlog';
 import { registerFleet } from './fleet';
+import { registerLocalHost } from './localHost';
 import { registerModels } from './models';
-import { registerArtifactScheme } from './chat/artifacts/sandboxProtocol';
-import { registerModelScheme } from './chat/model3d/engineProtocol';
-import { registerMediaScheme } from './chat/media/protocol';
 import { isExternallyOpenable } from '@shared/externalLinks';
 import { persistConsoleWarnings } from './logFile';
 import { initialMainWindowPlacement, MainWindowStateStore, trackMainWindowState } from './mainWindowState';
-import { registerSkinScheme } from './mods/skinProtocol';
 import { registerSkins } from './mods';
+import { trustRendererWindow } from './ipcGate';
+import { registerInstalledApps } from './apps';
+import { registerPrivilegedSchemes } from './privilegedSchemes';
 import { registerRendererErrorLog } from './rendererErrors';
 import { claimSingleInstance } from './singleInstance';
 import { registerUpdates } from './update';
 import { registerTerminals } from './terminal';
 import { registerLocalUsage, registerUsage } from './usage';
+import { registerAmbientGlowAnalytics } from './appearance/ambientGlowAnalytics';
 import { registerAttention } from './attention';
 import { appWindows } from './windows';
 import { registerOrchestrateMini } from './orchestrateMini';
@@ -41,16 +57,14 @@ import { registerWatch } from './watch';
 import { registerWindowTheme } from './windowTheme';
 import { registerSessionHandoff } from './handoff';
 import { runLiveEvaluation } from './chat/liveEvaluation';
+import { liveEvaluationExit } from './chat/evaluationAdmission';
 
 // electron-vite sets this in dev only; a packaged build loads the renderer off disk.
 const rendererDevUrl = process.env.ELECTRON_RENDERER_URL;
 
 // Before `whenReady`, which is the only point a scheme's privileges can still be declared;
 // the handlers that serve them are installed later, in registerChat.
-registerMediaScheme();
-registerArtifactScheme();
-registerModelScheme();
-registerSkinScheme();
+registerPrivilegedSchemes();
 
 const mainWindowState = new MainWindowStateStore(join(app.getPath('userData'), 'main-window.json'));
 
@@ -62,6 +76,10 @@ function buildAppInfo(): AppInfo {
     nodeVersion: process.versions.node,
     chromeVersion: process.versions.chrome,
     homeDirectory: app.getPath('home'),
+    buildChannel: BUILD_CHANNEL,
+    platform: process.platform,
+    arch: process.arch,
+    osVersion: process.getSystemVersion(),
     ...(versionBasis ? { versionBasis } : {}),
   };
 }
@@ -89,6 +107,8 @@ function createWindow(): void {
       sandbox: true,
     },
   });
+
+  trustRendererWindow(window);
 
   // Showing only once the renderer has painted avoids a flash of empty chrome.
   // maximize() shows the window too, so it stands in for show() rather than following it.
@@ -196,13 +216,18 @@ void app.whenReady().then(async () => {
   // asks it whether encryption is available on its first access.
   const auth = registerAuth();
   registerSessionHandoff(auth, app.getPath('userData'));
+  // Not awaited: its IPC waits for start-up itself, and no app window opens until asked for.
+  void registerInstalledApps({ auth, userData: app.getPath('userData'), onAuthStateChanged }).catch((error: unknown) =>
+    console.error('Installed apps failed to start', error)
+  );
   const attention = registerAttention({
     openWindow: createWindow,
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),
   });
   registerAccount(auth);
+  registerBob(auth);
   registerUsage(auth);
-  const fleet = registerFleet();
+  registerAmbientGlowAnalytics(auth);
   const {
     service: chat,
     background,
@@ -220,45 +245,68 @@ void app.whenReady().then(async () => {
     localContext,
     modelSettings,
     capabilityLedger,
-    respondToApproval,
-    store: sessions,
     host,
-  } = registerChat(auth, {
-    sessionClosed: sessionId => terminals.killSession(sessionId),
-    releaseSessionTerminals: sessionId => terminals.acquireSessionCleanup(sessionId),
-    observeStream: event => {
-      fleet.observe(event);
-      watch.observeStream(event);
-    },
-    observeSessionStatus: event => {
-      needsYou.observe(event);
-      watch.observeStatus(event);
-    },
-    cancelModelPull: key => models.stop(key),
-    pinnedProjectors: () => models.pinnedProjectors(),
-    catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
-      models.catalogSampling(name, modelBlob, parameters, hasAdapter),
-  });
+  } = registerChat(
+    auth,
+    { version: currentVersion(), onAuthStateChanged },
+    {
+      sessionClosed: sessionId => terminals.killSession(sessionId),
+      releaseSessionTerminals: sessionId => terminals.acquireSessionCleanup(sessionId),
+      cancelModelPull: key => models.stop(key),
+      pinnedProjectors: () => models.pinnedProjectors(),
+      catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
+        models.catalogSampling(name, modelBlob, parameters, hasAdapter),
+    }
+  );
+  // Off by default (localDaemonFlag.ts): this computer's host runs in its own daemon when on.
+  const localDaemonOn = localDaemonEnabled();
+  const artifactSource: HostArtifactSource = app.isPackaged
+    ? { packaged: true, resourcesPath: process.resourcesPath }
+    : {
+        packaged: false,
+        appPath: app.getAppPath(),
+        // One builder for the SSH and local providers, which share a build in flight (hostArtifactProvider).
+        ...(localDaemonOn
+          ? { build: scriptArtifactBuilder(app.getAppPath(), process.execPath, { nodeRuntime: true }) }
+          : {}),
+      };
+  const localDaemon = localDaemonOn
+    ? createLocalDaemonHost({
+        root: localHostRoot(app.isPackaged),
+        runtimeDirectory: localRuntimeDirectory(artifactSource),
+        version: currentVersion(),
+        artifact: hostArtifactProvider(artifactSource, currentVersion()),
+        client: { clientId: randomUUID(), clientName: 'Bike4Mind Desktop installer', clientVersion: currentVersion() },
+        reconnect: () => hostConnections.connect(LOCAL_HOST_ID),
+        onProgress: broadcastInstallProgress,
+        log: message => host.logger.warn(message),
+      })
+    : null;
   const hostConnections = registerHostConnections(host, {
-    control: localHostControl({
-      auth,
-      onAuthStateChanged,
-      dataDirectory: app.getPath('userData'),
-      homeDirectory: app.getPath('home'),
-      version: currentVersion(),
-      log: message => host.logger.warn(message),
-    }),
     auth,
     onAuthStateChanged,
     version: currentVersion(),
     signals: electronSystemSignals(),
+    attachments: { shrink: shrinkImage, pickFiles: pickAttachmentFiles },
+    ...(localDaemon ? { localConnector: localDaemon.connector } : {}),
   });
+  if (localDaemon) hostConnections.onStateChanged(hosts => localDaemon.observe(hosts));
+  // Main's own consumers read this computer's sessions through the local host connection, the
+  // same way with the host in process or in the daemon.
+  const localHost = registerLocalHost(hostConnections, message => host.logger.warn(message));
+  const localSessions = localHost.sessions;
+  const fleet = registerFleet(localSessions);
   const sshHosts = registerSshHosts(hostConnections, {
     dataDirectory: app.getPath('userData'),
     version: currentVersion(),
-    artifactSource: app.isPackaged
-      ? { packaged: true, resourcesPath: process.resourcesPath }
-      : { packaged: false, appPath: app.getAppPath() },
+    artifactSource,
+    runtime: createRemoteRuntimeProvider({
+      cacheDir: defaultRemoteRuntimeCacheDir({ platform: process.platform, homeDir: homedir(), env: process.env }),
+      // Electron's fetch, so the system proxy settings apply to the download.
+      fetch: (url, init) => net.fetch(url, init),
+      warn: message => host.logger.warn(message),
+    }),
+    ...(localDaemon ? { localProvisioner: localDaemon.provisioner } : {}),
     log: message => host.logger.warn(message),
   });
   const models = registerModels(
@@ -266,10 +314,7 @@ void app.whenReady().then(async () => {
     { localContext: () => localContext.read(), modelSettings: modelId => modelSettings.get(modelId) },
     capabilityLedger
   );
-  const needsYou = attention.watchNeedsYou({
-    listSessions: () => chat.listSessions(),
-    sessionMessages: async sessionId => (await chat.getSession(sessionId))?.messages ?? [],
-  });
+  const needsYou = attention.watchNeedsYou(localSessions);
   // The Orchestrate mini window: fed by the stage, toggled from its view menu and the menu-bar item.
   const orchestrateMini = registerOrchestrateMini({
     openSession: open => attention.openSession(open),
@@ -278,12 +323,7 @@ void app.whenReady().then(async () => {
   });
   // The menu-bar item and the mini Tavern: the same status feed and approval gate as above.
   const watch = registerWatch({
-    sources: {
-      listSessions: () => chat.listSessions(),
-      sessionStatuses: () => chat.sessionStatuses(),
-      sessionMessages: async sessionId => (await chat.getSession(sessionId))?.messages ?? [],
-      resolveApproval: respondToApproval,
-    },
+    sessions: localSessions,
     openSession: open => attention.openSession(open),
     showApp: showMainWindow,
     appIcon,
@@ -310,12 +350,7 @@ void app.whenReady().then(async () => {
     needsYou.scopeChanged();
     watch.scopeChanged();
   });
-  registerLocalUsage(auth, sessions, modelServers);
-  fleet.setDirectoryResolver(async sessionId => {
-    const session = await chat.getSession(sessionId);
-    return session?.project?.workingDirectory ?? session?.grantedDirectories?.[0] ?? null;
-  });
-  fleet.setModelResolver(async sessionId => (await chat.getSession(sessionId))?.model ?? null);
+  registerLocalUsage(localHost.usage);
   closeAgentBrowsers = () => browser.closeAll();
   const terminals = registerTerminals(async sessionId => {
     const session = await chat.getSession(sessionId);
@@ -343,9 +378,10 @@ void app.whenReady().then(async () => {
       background.shutdown(),
       mcp.shutdown(),
       terminals.shutdown(),
-      browser.cookies.clearOnQuit(),
+      browser.clearCookiesOnQuit(),
       spareWorktrees.dispose(),
       stopLocalServers(),
+      chat.purgeTemporarySessions(),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') console.warn('QUIT: cleanup failed', result.reason);
@@ -421,6 +457,7 @@ void app.whenReady().then(async () => {
     composerDrafts.flushSync();
     auth.dispose();
     fleet.dispose();
+    localSessions.dispose();
     models.dispose();
     chat.dispose();
     sshHosts.dispose();
@@ -474,27 +511,34 @@ void app.whenReady().then(async () => {
   // Restoring runs alongside the window opening rather than gating it: the renderer starts in
   // the `initializing` state and is pushed the outcome, so a slow or unreachable backend
   // delays the auth card, not the whole app.
-  void auth.initialize().then(
-    () =>
-      runLiveEvaluation(
-        auth,
-        join(app.getPath('userData'), 'controlled-evaluation'),
-        process.argv.includes('--controlled-cost-evaluation-live'),
-        process.argv
-          .find(argument => argument.startsWith('--controlled-cost-evaluation-config='))
-          ?.split('=')
-          .slice(1)
-          .join('='),
-        {
-          finalPhase: process.argv.includes('--controlled-cost-evaluation-final'),
-          recoverRunId: process.argv
-            .find(argument => argument.startsWith('--controlled-cost-evaluation-recover-run='))
-            ?.split('=')[1],
-        }
-      ).catch((error: unknown) => console.warn('EVALUATION: stopped; inspect the local evaluation report.', error)),
-    (error: unknown) => console.error('Auth restore failed at startup', error)
+  const authReady = auth.initialize();
+  const liveEvaluation = process.argv.includes('--controlled-cost-evaluation-live');
+  const evaluated = authReady.then(() =>
+    runLiveEvaluation(
+      auth,
+      join(app.getPath('userData'), 'controlled-evaluation'),
+      liveEvaluation,
+      process.argv
+        .find(argument => argument.startsWith('--controlled-cost-evaluation-config='))
+        ?.split('=')
+        .slice(1)
+        .join('='),
+      {
+        finalPhase: process.argv.includes('--controlled-cost-evaluation-final'),
+        recoverRunId: process.argv
+          .find(argument => argument.startsWith('--controlled-cost-evaluation-recover-run='))
+          ?.split('=')[1],
+      }
+    )
   );
-
+  void authReady.catch((error: unknown) => console.error('Auth restore failed at startup', error));
+  // The evaluator script waits on this process, so an opted-in run must end it whatever the outcome.
+  void Promise.allSettled([evaluated]).then(([settled]) => {
+    if (!liveEvaluation) return;
+    const { code, message } = liveEvaluationExit(settled);
+    (code === 0 ? console.log : console.error)(message);
+    app.exit(code);
+  });
   app.on('activate', () => {
     if (appWindows().length === 0) createWindow();
   });

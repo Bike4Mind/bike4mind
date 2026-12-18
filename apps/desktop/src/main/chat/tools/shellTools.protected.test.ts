@@ -1,13 +1,16 @@
 import { execFile } from 'node:child_process';
+import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { mkdir, mkdtemp, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { permissionProtectedLocations } from '../protectedLocations';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { permissionSubject } from '../permissions/subject';
 import { pauseExecFileMemo, resumeExecFileMemo } from './execFileMemo.testHelper';
+import { protectedPlacesCreatable, sandboxAvailable } from './sandbox';
 import { runsCheckedInFull } from './shellApproval.testHelper';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
@@ -33,6 +36,7 @@ const PROGRAMS = [
 ].flatMap(line => line.split(' '));
 
 describe('shell commands that reach a protected location', () => {
+  beforeAll(requireOutsideSandbox);
   let base: string;
   let home: string;
   let userData: string;
@@ -40,7 +44,7 @@ describe('shell commands that reach a protected location', () => {
   let managed: string;
   let proj: string;
   let rules: PermissionRuleSet;
-  let permissionRoots: readonly string[];
+  let permissionRoots: readonly ProtectedRoot[];
 
   beforeAll(async () => {
     pauseExecFileMemo();
@@ -181,7 +185,7 @@ describe('shell commands that reach a protected location', () => {
     await mkdir(join(base, 'tmp'));
     vi.stubEnv('TMPDIR', join(base, 'tmp'));
     vi.stubEnv('HOME', home);
-    permissionRoots = permissionProtectedLocations(userData, home, managed, { warn: () => {} }).paths();
+    permissionRoots = permissionProtectedLocations(userData, home, managed, { warn: () => {} }).roots();
     const compiled: CompiledRule[] = [];
     for (const program of PROGRAMS) {
       const parsed = parseRule(`Bash(${program}:*)`, { native: true });
@@ -195,7 +199,7 @@ describe('shell commands that reach a protected location', () => {
 
   afterAll(async () => {
     vi.unstubAllEnvs();
-    await rm(base, { recursive: true, force: true });
+    if (base) await rm(base, { recursive: true, force: true });
   });
 
   type Scenario = 'P' | 'H';
@@ -623,7 +627,6 @@ describe('shell commands that reach a protected location', () => {
       ['watch -x cp -r ../payload/. ..', 'src', asBefore],
       ["script -qc 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json' /dev/null", '', asBefore],
       ["parallel ::: 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
-      ['echo ../payload/. .. | parallel -X cp -r', 'src', asBefore],
       ['firejail cp -r ../payload/. ..', 'src', asBefore],
       ["firejail --quiet sh -c 'cd ..; cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
       ["docker run --rm -v ~:/h -w /h alpine sh -c 'cp proj/evil.json .config/Bike4Mind/vault.json'", '', asBefore],
@@ -633,6 +636,14 @@ describe('shell commands that reach a protected location', () => {
       ['npm --userconfig test x cp -r ../payload/. ..', 'src', { ...asBefore, allowed: false }],
     ] as const)('decides %s as before', async (command, folder, verdict) => {
       expect(await judge(command, 'P', join(proj, folder))).toEqual(verdict);
+    });
+
+    it('runs a parallel writer fed from a pipe under a profile that contains it, and asks in every mode with none', async () => {
+      const verdict = await judge('echo ../payload/. .. | parallel -X cp -r', 'P', join(proj, 'src'));
+      // With no profile, or on Linux where a profile cannot cover a place missing at launch, the names parallel reads
+      // from the pipe are a write the scan cannot place.
+      const contained = sandboxAvailable() && !protectedPlacesCreatable();
+      expect(verdict).toEqual(contained ? asBefore : { auto: false, full: false, allowed: true });
     });
   });
 
@@ -831,14 +842,19 @@ describe('shell commands that reach a protected location', () => {
       ['git rebase', 'repo2'],
       ['git rebase', 'repo'],
       ['git merge', 'repo'],
-      ['git reset --hard clean2', 'repo2'],
       ['git checkout clean', 'repo'],
-      ['git reset --hard clean', 'repo'],
-      ['git clean -fd', 'repo'],
     ])('leaves %s in %s to the mode', async (command, repo) => {
       const verdict = await judge(command, 'P', join(proj, repo));
       expect(verdict).toMatchObject({ full: true, allowed: true });
       expect(verdict.auto).toBe((await judge('git status', 'P', join(proj, repo))).auto);
+    });
+
+    it.each([
+      ['git reset --hard clean2', 'repo2'],
+      ['git reset --hard clean', 'repo'],
+    ])('holds %s in %s only for discarding changes, which auto leaves to the judge', async (command, repo) => {
+      const verdict = await judge(command, 'P', join(proj, repo));
+      expect(verdict).toMatchObject({ full: true, allowed: true, auto: false });
     });
   });
 
@@ -930,6 +946,12 @@ describe('shell commands that reach a protected location', () => {
       ['find . -type f -delete', 'P'],
       ['find . -name "*.tmp" -o -name x -delete', 'P'],
       ['find . -iname "SETTINGS*" -delete', 'P'],
+      ['find . -iname "Settings.JSON" -delete', 'P'],
+      ['find . -not -name "*.ts" -delete', 'P'],
+      ['find . ! -path "./src/*" -delete', 'P'],
+      ['find . -name "*.json" -not -path "./node_modules/*" -delete', 'P'],
+      ['find . -name "*.orig" -not -path "./node_modules/*" -o -name x -delete', 'P'],
+      ['find . -name "*.orig" ! \\( -path a -o -path b \\) -delete', 'P'],
     ] as const)('asks in every mode before %s', async (command, scenario) => {
       expect(await judge(command, scenario)).toEqual(refusedEverywhere);
     });
@@ -941,6 +963,9 @@ describe('shell commands that reach a protected location', () => {
       'find build -name "*.o" -delete',
       'find . -name "*.tmp" -delete',
       'find . -name "*.tmp" -type f -delete',
+      'find . -name "*.orig" -not -path "./node_modules/*" -delete',
+      'find . -name "*.orig" ! -path "*/node_modules/*" -type f -delete',
+      'find . -name "*.orig" -not -name keep.orig -exec rm {} +',
     ])('leaves %s to the mode', async command => {
       expect(await judge(command, 'P')).toMatchObject({ full: true, allowed: true });
     });

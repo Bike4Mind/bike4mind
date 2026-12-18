@@ -1,6 +1,11 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userService } from '@bike4mind/services';
-import { newSignupGrant, PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
+import {
+  CreditBalanceCapExceededError,
+  newSignupGrant,
+  PENDING_FREE_CREDITS_TAG,
+  USER_CREDIT_BALANCE_CAP,
+} from '@bike4mind/common';
 import type { SignupGrantBudgetAlert, SignupProtection } from '@bike4mind/common';
 import {
   mongoose,
@@ -447,5 +452,220 @@ describe('held signup grant release', () => {
     expect(page.map(r => r.id)).toEqual([users[1].id, users[2].id]);
     const next = await signupGrantReleaseRepository.listHeld({ afterId: page[1].id, limit: 2 });
     expect(next.map(r => r.id)).toEqual([users[3].id]);
+  });
+});
+
+describe('held signup grant release at the balance cap', () => {
+  const ROOM = 5;
+  const batches = signupGrantReleaseRepository;
+  const nearCap = (id: string) => User.updateOne({ _id: id }, { currentCredits: USER_CREDIT_BALANCE_CAP - ROOM });
+  const refusalMessage = `This user's balance is ${(USER_CREDIT_BALANCE_CAP - ROOM).toLocaleString('en-US')}. The maximum is ${USER_CREDIT_BALANCE_CAP.toLocaleString('en-US')}, so you can grant up to ${ROOM}.`;
+
+  it('refuses a single admin release that would pass the cap, leaves it held, and lands once the balance falls', async () => {
+    const [, held] = await holdUsers(2);
+    await nearCap(held.id);
+    const before = (await User.findById(held.id))?.toJSON();
+
+    const refusal = await userService.releaseHeldGrantNow(held.id, heldAdapters).catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(CreditBalanceCapExceededError);
+    expect((refusal as CreditBalanceCapExceededError).message).toBe(refusalMessage);
+    expect(refusal).toMatchObject({ ownerId: held.id, requestedCredits: 12, balance: USER_CREDIT_BALANCE_CAP - ROOM });
+    const after = (await User.findById(held.id))?.toJSON();
+    expect(after).toEqual(before);
+    expect(after?.tags).toContain(PENDING_FREE_CREDITS_TAG);
+    expect(after?.signupGrantHeldReason).toBe('budget_exhausted');
+    expect(await ledgerRows(held.id)).toBe(0);
+    expect(await signupGrantReleaseRepository.countHeld()).toBe(1);
+    expect(heldAdapters.grant.logger.error).not.toHaveBeenCalled();
+
+    await User.updateOne({ _id: held.id }, { currentCredits: 100 });
+    expect(await userService.releaseHeldGrantNow(held.id, heldAdapters)).toMatchObject({
+      outcome: 'released',
+      credits: 12,
+    });
+    expect(await creditsOf(held.id)).toBe(112);
+    expect(await ledgerRows(held.id)).toBe(1);
+    expect(await signupGrantReleaseRepository.countHeld()).toBe(0);
+  });
+
+  it('lands a single admin release that fits exactly in the room left', async () => {
+    const [, held] = await holdUsers(2);
+    await User.updateOne({ _id: held.id }, { currentCredits: USER_CREDIT_BALANCE_CAP - 12 });
+
+    expect(await userService.releaseHeldGrantNow(held.id, heldAdapters)).toMatchObject({
+      outcome: 'released',
+      credits: 12,
+    });
+    expect(await creditsOf(held.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    expect(await ledgerRows(held.id)).toBe(1);
+  });
+
+  it('refuses one account in a batch with its message, audits it, and still releases the others', async () => {
+    const users = await holdUsers(3);
+    await nearCap(users[1].id);
+    const onCapRefused = vi.fn(async () => {});
+
+    const out = await userService.bulkReleaseHeldGrants(
+      { actorId: 'admin-1', userIds: [users[1].id, users[2].id] },
+      { ...heldAdapters, batches, onCapRefused }
+    );
+
+    expect(out.results).toEqual([
+      { userId: users[1].id, outcome: 'refused', credits: 0, message: refusalMessage },
+      { userId: users[2].id, outcome: 'released', credits: 12 },
+    ]);
+    expect(onCapRefused).toHaveBeenCalledTimes(1);
+    expect(onCapRefused).toHaveBeenCalledWith(users[1].id, expect.any(CreditBalanceCapExceededError));
+    expect(await creditsOf(users[1].id)).toBe(USER_CREDIT_BALANCE_CAP - ROOM);
+    expect(await ledgerRows(users[1].id)).toBe(0);
+    const refused = await User.findById(users[1].id);
+    expect(refused?.tags).toContain(PENDING_FREE_CREDITS_TAG);
+    expect(refused?.signupGrantHeldReason).toBe('budget_exhausted');
+    expect(await creditsOf(users[2].id)).toBe(12);
+
+    const batch = await batches.findBatch(out.batchId);
+    expect(batch?.entries.map(({ userId, outcome, message }) => ({ userId, outcome, message }))).toEqual([
+      { userId: users[1].id, outcome: 'refused', message: refusalMessage },
+      { userId: users[2].id, outcome: 'released', message: undefined },
+    ]);
+    // A refused entry has nothing to revoke.
+    const revoked = await userService.revokeHeldGrantRelease(
+      { batchId: out.batchId, actorId: 'admin-1' },
+      { batches, users: userRepository, creditTransactions: txRepo, logger: { error: vi.fn() } }
+    );
+    expect(revoked?.results.map(r => r.userId)).toEqual([users[2].id]);
+  });
+
+  it('keeps releasing the batch when recording a refusal throws', async () => {
+    const users = await holdUsers(3);
+    await nearCap(users[1].id);
+    const logger = { error: vi.fn() };
+
+    const out = await userService.bulkReleaseHeldGrants(
+      { actorId: 'admin-1', userIds: [users[1].id, users[2].id] },
+      {
+        ...heldAdapters,
+        grant: { ...heldAdapters.grant, logger },
+        batches,
+        onCapRefused: async () => {
+          throw new Error('audit down');
+        },
+      }
+    );
+
+    expect(out.results.map(r => r.outcome)).toEqual(['refused', 'released']);
+    expect(logger.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses an admin release of a flat (pre-staged) held grant that would pass the cap', async () => {
+    const user = await createUser(false, 9);
+    await User.updateOne(
+      { _id: user.id },
+      {
+        tags: [PENDING_FREE_CREDITS_TAG],
+        signupGrantHeldReason: 'budget_exhausted',
+        currentCredits: USER_CREDIT_BALANCE_CAP - ROOM,
+      }
+    );
+
+    const out = await userService.bulkReleaseHeldGrants(
+      { actorId: 'admin-1', userIds: [user.id] },
+      { ...heldAdapters, batches }
+    );
+
+    expect(out.results).toEqual([{ userId: user.id, outcome: 'refused', credits: 0, message: refusalMessage }]);
+    expect(await creditsOf(user.id)).toBe(USER_CREDIT_BALANCE_CAP - ROOM);
+    expect(await ledgerRows(user.id)).toBe(0);
+    const held = await User.findById(user.id);
+    expect(held?.tags).toContain(PENDING_FREE_CREDITS_TAG);
+    expect(held?.signupGrantHeldReason).toBe('budget_exhausted');
+  });
+
+  it('reports a release the cap clamped to nothing as capped, and drops its hold', async () => {
+    const [, held] = await holdUsers(2);
+    await User.updateOne({ _id: held.id }, { currentCredits: USER_CREDIT_BALANCE_CAP });
+    clock = new Date('2030-01-02T00:00:01Z');
+    config.signupGrantSignupPoolDaily = config.signupGrantTricklePoolDaily = '24';
+
+    expect(await cron()).toMatchObject({ released: 0, capped: 1, creditsPaid: 0, failed: 0 });
+
+    expect(await creditsOf(held.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    const user = await User.findById(held.id);
+    expect(user?.tags).not.toContain(PENDING_FREE_CREDITS_TAG);
+    expect(user?.signupGrantHeldReason ?? null).toBeNull();
+  });
+
+  it('revokes a clamped release by debiting only what landed and restoring the grant', async () => {
+    const [, held] = await holdUsers(2);
+    await nearCap(held.id);
+    const before = (await User.findById(held.id))!.toJSON();
+    const restore = {
+      signupGrant: before.signupGrant ?? null,
+      signupGrantHeldReason: before.signupGrantHeldReason ?? null,
+      signupGrantHeldAt: before.signupGrantHeldAt ?? null,
+      pendingCreditGrant: before.pendingCreditGrant ?? null,
+      riskScore: before.riskScore ?? null,
+      signupGrantAssessment: before.signupGrantAssessment ?? null,
+    };
+    clock = new Date('2030-01-02T00:00:01Z');
+    config.signupGrantSignupPoolDaily = config.signupGrantTricklePoolDaily = '24';
+    expect(await cron()).toMatchObject({ released: 1, creditsPaid: ROOM });
+    expect((await User.findById(held.id))?.signupGrant?.creditsReleased).toBe(12);
+    const batch = await batches.createBatch({
+      actorId: 'admin-1',
+      entries: [{ userId: held.id, outcome: 'released', credits: ROOM, clampedFrom: 12, restore }],
+    });
+
+    const revoked = await userService.revokeHeldGrantRelease(
+      { batchId: batch.id, actorId: 'admin-1' },
+      { batches, users: userRepository, creditTransactions: txRepo, logger: { error: vi.fn() } }
+    );
+
+    expect(revoked?.results).toEqual([{ userId: held.id, outcome: 'reversed', credits: ROOM, heldRestored: true }]);
+    expect(await creditsOf(held.id)).toBe(USER_CREDIT_BALANCE_CAP - ROOM);
+    const restored = (await User.findById(held.id))?.toJSON();
+    expect(restored?.signupGrant).toEqual(before.signupGrant);
+    expect(restored?.tags).toContain(PENDING_FREE_CREDITS_TAG);
+    expect(restored?.signupGrantHeldReason).toBe('budget_exhausted');
+  });
+
+  it('refuses an admin release of the remaining grant that would pass the cap, and lands it once there is room', async () => {
+    const user = await createUser(true, 11);
+    await userService.releaseSignupTranche(user.id, adapters);
+    await nearCap(user.id);
+    const audit = vi.fn(async () => {});
+    const release = () =>
+      userService.releaseRemainingSignupGrant(user.id, { ...adapters, validators: { admin: async () => true }, audit });
+    const before = (await User.findById(user.id))?.toJSON();
+
+    const refusal = await release().catch((error: unknown) => error);
+
+    expect(refusal).toBeInstanceOf(CreditBalanceCapExceededError);
+    expect((refusal as CreditBalanceCapExceededError).message).toBe(refusalMessage);
+    expect((await User.findById(user.id))?.toJSON()).toEqual(before);
+    expect(await CreditTransaction.countDocuments({ transactionId: { $regex: `^unlock-grant:${user.id}` } })).toBe(0);
+    expect(audit).not.toHaveBeenCalled();
+
+    await User.updateOne({ _id: user.id }, { currentCredits: 0 });
+    expect(await release()).toMatchObject({ outcome: 'applied', credits: 28 });
+    expect(await creditsOf(user.id)).toBe(28);
+  });
+
+  it('still clamps when the daily job releases a held grant', async () => {
+    const [, held] = await holdUsers(2);
+    await nearCap(held.id);
+    clock = new Date('2030-01-02T00:00:01Z');
+    config.signupGrantSignupPoolDaily = config.signupGrantTricklePoolDaily = '24';
+
+    expect(await cron()).toMatchObject({ released: 1, creditsPaid: ROOM, failed: 0 });
+
+    expect(await creditsOf(held.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    expect(await ledgerRows(held.id)).toBe(1);
+    const row = await CreditTransaction.findOne({ transactionId: `verify-grant:${held.id}` }).lean();
+    expect(row).toMatchObject({ credits: ROOM, metadata: { capped: true, requestedCredits: 12 } });
+    const user = await User.findById(held.id);
+    expect(user?.tags).not.toContain(PENDING_FREE_CREDITS_TAG);
+    expect(user?.signupGrantHeldReason ?? null).toBeNull();
   });
 });

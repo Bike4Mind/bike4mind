@@ -4,6 +4,12 @@ import {
   type StudioCompositionContent,
   type StudioCompositionTemplate,
 } from './composition';
+import {
+  DIRECTOR_OPTIONAL_STEPS,
+  directorStepOn,
+  type DirectorOptionalStep,
+  type DirectorSteps,
+} from './directorSteps';
 
 /**
  * The production tools a directed notebook runs with. The Direct launch narrows the agent to exactly these, and
@@ -31,24 +37,59 @@ export type StudioDirectorBriefing = {
   template: StudioCompositionTemplate;
   tone?: string;
   durationMs?: number;
+  steps?: DirectorSteps;
 };
 
 export const studioDirectorBriefing = (
-  composition: Pick<StudioCompositionContent, 'template' | 'brief' | 'timeline'>
+  composition: Pick<StudioCompositionContent, 'template' | 'brief' | 'timeline' | 'directorSteps'>
 ): StudioDirectorBriefing => ({
   template: composition.template,
   ...(composition.brief.tone && { tone: composition.brief.tone }),
   durationMs: composition.timeline.durationMs,
+  ...(composition.directorSteps && { steps: composition.directorSteps }),
 });
 
 const clampShots = (count: number): number => Math.min(DIRECTOR_MAX_SHOTS, Math.max(FILM_MIN_SHOTS, count));
 
+/** The fewest and most shots a film of this length gets. */
+export const filmShotCounts = (durationMs: number): { fewest: number; most: number } => {
+  const seconds = durationMs / 1000;
+  return {
+    fewest: clampShots(Math.ceil(seconds / FILM_SECONDS_PER_SHOT.max)),
+    most: clampShots(Math.floor(seconds / FILM_SECONDS_PER_SHOT.min)),
+  };
+};
+
 /** The shot count a film of this length gets, as "N" or "N to M". */
 export const filmShotRange = (durationMs: number): string => {
-  const seconds = durationMs / 1000;
-  const fewest = clampShots(Math.ceil(seconds / FILM_SECONDS_PER_SHOT.max));
-  const most = clampShots(Math.floor(seconds / FILM_SECONDS_PER_SHOT.min));
+  const { fewest, most } = filmShotCounts(durationMs);
   return fewest === most ? `${fewest}` : `${fewest} to ${most}`;
+};
+
+/** The shots the director context asks an ad for. */
+export const DIRECTOR_AD_SHOTS = 4;
+/** Most seconds of shots one storyboard call can hold. */
+export const DIRECTOR_MAX_SHOT_SECONDS = FILM_MAX_SHOTS_SECONDS;
+
+const STEP_SKIPS: Record<DirectorOptionalStep, string> = {
+  clips: 'animated clips (pass animate: false to production_generate_shot; the stills are the cut)',
+  voiceover: 'voiceover (pass voiceover: false to production_add_audio)',
+  music: 'music (leave music out of production_add_audio)',
+  soundEffects: 'sound effects (leave soundEffects out of production_add_audio)',
+  captions: 'captions (pass captions: false to production_assemble)',
+};
+const AUDIO_STEPS: readonly DirectorOptionalStep[] = ['voiceover', 'music', 'soundEffects'];
+
+// Empty when every step is on, so a production with no choices keeps its context unchanged.
+const skippedStepsRule = (steps: DirectorSteps | undefined): string => {
+  const off = DIRECTOR_OPTIONAL_STEPS.filter(step => !directorStepOn(steps, step));
+  if (off.length === 0) return '';
+  const noAudio = AUDIO_STEPS.every(step => off.includes(step));
+  return (
+    ` The user turned these steps off for this production, so skip them: ${off.map(step => STEP_SKIPS[step]).join('; ')}.` +
+    (noAudio ? ' With no sound left, do not call production_add_audio.' : '') +
+    ' The tools refuse them anyway; do not offer them back unless the user asks.'
+  );
 };
 
 const followUpRules = (piece: string): string =>
@@ -71,7 +112,7 @@ export const directorContextLead = (compositionId: string): string =>
 
 const adContext = (compositionId: string): string =>
   `${directorContextLead(compositionId)}. Use the production tools in order: ` +
-  'production_storyboard (about 4 shots for a 15-30 second ad, each with an image prompt, a length and a voiceover line; ' +
+  `production_storyboard (about ${DIRECTOR_AD_SHOTS} shots for a 15-30 second ad, each with an image prompt, a length and a voiceover line; ` +
   'pass a new product photo as productFileId; one already in the brand kit is used without it), ' +
   'production_generate_shot (call it again with the same arguments while it reports jobs still running), ' +
   'production_add_audio (an instrumental music prompt, voiceover on, optionally one sound effect per shot), ' +
@@ -104,4 +145,5 @@ const filmContext = (compositionId: string, { tone, durationMs }: StudioDirector
  * gets narrative instructions; every other template is directed as an ad.
  */
 export const buildDirectorSystemContext = (compositionId: string, briefing?: StudioDirectorBriefing): string =>
-  briefing?.template === 'short_film' ? filmContext(compositionId, briefing) : adContext(compositionId);
+  (briefing?.template === 'short_film' ? filmContext(compositionId, briefing) : adContext(compositionId)) +
+  skippedStepsRule(briefing?.steps);

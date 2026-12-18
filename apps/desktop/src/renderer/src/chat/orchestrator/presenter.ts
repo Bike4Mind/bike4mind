@@ -50,9 +50,12 @@ export const AGENT_FIELD_REDACTION = {
   credits: 'drop',
   plan: 'drop',
   pr: 'drop',
+  review: 'drop',
   branch: 'drop',
   background: 'drop',
   redacted: 'replace',
+  // Working folder and host: paths that name the machine and the project.
+  debug: 'drop',
 } as const satisfies Record<keyof AgentView, FieldRedaction>;
 
 export const PARENT_FIELD_REDACTION = {

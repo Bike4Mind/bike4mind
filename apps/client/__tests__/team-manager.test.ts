@@ -38,7 +38,7 @@ describe('organizationService.update - Manager Permissions', () => {
       shareable: {
         findUpdateAccessById: vi.fn().mockResolvedValue(mockOrganization),
       },
-      // Mirror findOneAndUpdate({ new: true }): the real repo returns the full merged
+      // Mirror findOneAndUpdate({ returnDocument: 'after' }): the real repo returns the full merged
       // document, not just the $set partial the service now passes.
       update: vi.fn().mockImplementation(org => Promise.resolve({ ...mockOrganization, ...org })),
       findById: vi.fn().mockResolvedValue(mockOrganization),
@@ -186,6 +186,7 @@ describe('organizationService.revokeAccess - Manager Permissions', () => {
     // lakes here, so that step is a no-op and the assertions below stay about membership.
     mockLakeRepositories = {
       userApiKeys: { revokeLiveOrgBilledByUserId: vi.fn().mockResolvedValue([]) },
+      publishedArtifacts: { transferOrgTierOwnership: vi.fn().mockResolvedValue(0) },
       dataLakes: {
         findByOrganizationId: vi.fn().mockResolvedValue([]),
         update: vi.fn().mockImplementation(async (input: { id: string }) => ({ id: input.id })),

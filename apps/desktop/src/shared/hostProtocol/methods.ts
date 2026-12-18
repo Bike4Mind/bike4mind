@@ -2,6 +2,17 @@ import { z, type ZodType } from 'zod';
 import { CONTEXT_NOTICE_KINDS } from '../chat';
 import { sessionPageRequestSchema } from '../sessionPage';
 import { eventCursorSchema } from './cursor';
+import { attachmentMethods } from './attachments';
+import { backgroundMethods, backgroundNotifications } from './background';
+import { clientCapabilitiesSchema, clientFocusMethods } from './clientRequests';
+import { folderMethods } from './folders';
+import { historyMethods, historyNotifications } from './history';
+import { loopMethods, loopNotifications } from './loops';
+import { sessionActionsMethods } from './sessionActions';
+import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
+import { skillsMethods } from './skills';
+import { turnCursorMethods } from './turnCursor';
+import { usageMethods } from './usage';
 import { hostProtocolVersionSchema, hostCapabilitiesSchema } from './version';
 import {
   backgroundProcessPayloadSchema,
@@ -27,7 +38,17 @@ import {
 const noParams = z.object({}).optional();
 const emptyResult = z.object({});
 
-const hostAccountSchema = z.object({ userId: z.string(), environmentUrl: z.string() });
+export const HOST_ACCOUNT_DISPLAY_NAME_MAX = 200;
+export const HOST_ACCOUNT_EMAIL_MAX = 320;
+
+// `displayName` and `email` are for showing who a host is signed in as, never for matching an
+// account (userId and environmentUrl do that); a host before them leaves them out.
+const hostAccountSchema = z.object({
+  userId: z.string(),
+  environmentUrl: z.string(),
+  displayName: z.string().max(HOST_ACCOUNT_DISPLAY_NAME_MAX).optional(),
+  email: z.string().max(HOST_ACCOUNT_EMAIL_MAX).optional(),
+});
 
 const hostInfoSchema = z.object({
   hostId: z.string(),
@@ -44,11 +65,25 @@ const sessionIdParams = z.object({ sessionId: z.string() });
 
 const recentFoldersResult = z.object({ folders: z.array(z.object({ path: z.string(), name: z.string() })) });
 
-/** The facts a client shows before archiving a parent; `status` stays a string so a newer host may add one. */
+/** A review sub-session whose review never reached GitHub; `state` is 'unposted' or 'failed', a string for newer hosts. */
+const archiveReviewSchema = z.object({
+  number: z.number().int().positive(),
+  repo: z.string(),
+  state: z.string(),
+  reason: z.string().optional(),
+});
+
+/**
+ * The facts a client shows before archiving a parent, or a review sub-session with an unposted
+ * review (`review` with no children); `status` stays a string so a newer host may add one.
+ */
 export const archiveConfirmationSchema = z.object({
   parentTitle: z.string(),
-  finished: z.array(z.object({ id: z.string(), title: z.string() })),
-  kept: z.array(z.object({ id: z.string(), title: z.string(), status: z.string() })),
+  review: archiveReviewSchema.optional(),
+  finished: z.array(z.object({ id: z.string(), title: z.string(), review: archiveReviewSchema.optional() })),
+  kept: z.array(
+    z.object({ id: z.string(), title: z.string(), status: z.string(), review: archiveReviewSchema.optional() })
+  ),
 });
 
 /**
@@ -58,6 +93,12 @@ export const archiveConfirmationSchema = z.object({
 export const hostErrorData = {
   pathUnavailable: z.object({ path: z.string(), reason: z.string() }),
   processNotFound: z.object({ sessionId: z.string(), processId: z.string() }),
+  // `reason` is one of ATTACHMENT_REFUSAL_REASONS; `limit` is the byte limit a size refusal applied.
+  attachmentRefused: z.object({
+    reason: z.string(),
+    uploadId: z.string().optional(),
+    limit: z.number().int().nonnegative().optional(),
+  }),
 } as const satisfies Record<string, ZodType>;
 export type HostErrorData<K extends keyof typeof hostErrorData> = z.infer<(typeof hostErrorData)[K]>;
 
@@ -81,6 +122,13 @@ export const hostMethods = {
       clientName: z.string(),
       clientVersion: z.string(),
       protocol: hostProtocolVersionSchema,
+      // Since 1.6: the client capabilities this connection serves (see clientRequests). Optional
+      // and additive: this schema strips keys it does not know, as every host before 1.6 does,
+      // so an older host ignores the field and sends nothing back.
+      clientCapabilities: clientCapabilitiesSchema.optional(),
+      // The server the client is signed in to. A host that signs in by itself switches to it before
+      // answering, so its account can match the client's. Optional and additive, like the above.
+      environmentUrl: z.string().optional(),
     }),
     result: hostInfoSchema,
   },
@@ -211,8 +259,13 @@ export const hostMethods = {
     params: z.object({ directory: z.string() }),
     result: z.object({ inspection: projectInspectionPayloadSchema }),
   },
+  // `scope: 'webChat'` lists what a chat synced with the web can send on. Optional, so no version
+  // bump: a host that predates it strips the unknown key and answers with its usual list.
   'model/list': {
-    params: z.object({ force: z.union([z.boolean(), z.literal('local')]).optional() }),
+    params: z.object({
+      force: z.union([z.boolean(), z.literal('local')]).optional(),
+      scope: z.literal('webChat').optional(),
+    }),
     result: z.object({ models: chatModelCatalogPayloadSchema }),
   },
   'draft/defaults': { params: noParams, result: z.object({ defaults: newSessionDefaultsPayloadSchema }) },
@@ -222,6 +275,18 @@ export const hostMethods = {
     params: noParams,
     result: z.object({ decisions: z.array(pendingTaskDecisionPayloadSchema) }),
   },
+  ...attachmentMethods,
+  ...sessionSettingsMethods,
+  ...clientFocusMethods,
+  ...turnRevisionMethods,
+  ...turnCursorMethods,
+  ...usageMethods,
+  ...sessionActionsMethods,
+  ...historyMethods,
+  ...backgroundMethods,
+  ...loopMethods,
+  ...skillsMethods,
+  ...folderMethods,
 } as const satisfies Record<string, { params: ZodType; result: ZodType }>;
 
 /** The context-notice and context-notice-cleared stream events (ChatStreamEvent). */
@@ -266,6 +331,9 @@ export const hostNotifications = {
   'session/queueChanged': { params: z.object({ event: chatQueueEventPayloadSchema }) },
   'session/taskDecisionsChanged': { params: z.object({ decisions: z.array(pendingTaskDecisionPayloadSchema) }) },
   'host/stateChanged': { params: z.object({ account: hostAccountSchema.nullable() }) },
+  ...historyNotifications,
+  ...backgroundNotifications,
+  ...loopNotifications,
   // Never sent by a host: a client's connection layer raises it when it could not resume a
   // subscription after a reconnect, so the subscriber reads the session with session/get and
   // subscribes again from the cursor that returns.

@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Types } from 'mongoose';
+import { ApiKeyStatus } from '@bike4mind/common';
 import { setupMongoTest } from '../../../__test__/utils';
 import { User } from '../../auth/UserModel';
+import { UserApiKey } from '../../auth/UserApiKeyModel';
 import {
   ShadowDetectionModel,
   shadowDetectionRepository,
@@ -299,6 +301,20 @@ describe('shadowDetectionRepository', () => {
     expect(filtered.map(item => item.id)).toEqual([older]);
   });
 
+  it('bounds the unreviewed window above, excluding a detection at or after until', async () => {
+    const since = new Date('2026-10-01T00:00:00Z');
+    const until = new Date('2026-10-02T00:00:00Z');
+    const inside = await shadowDetectionRepository.record(detection({ detectedAt: new Date('2026-10-01T12:00:00Z') }));
+    await shadowDetectionRepository.record(detection({ detectedAt: until }));
+    await shadowDetectionRepository.record(detection({ detectedAt: new Date('2026-10-03T00:00:00Z') }));
+
+    const bounded = await shadowDetectionRepository.listUnreviewedSince(since, 10, { until });
+    const open = await shadowDetectionRepository.listUnreviewedSince(since, 10);
+
+    expect(bounded.map(item => item.id)).toEqual([inside]);
+    expect(open).toHaveLength(3);
+  });
+
   it('finds detections naming any of the users, newest first, up to the limit', async () => {
     const older = await shadowDetectionRepository.record(
       detection({ userIds: ['u1', 'u2'], detectedAt: new Date('2026-10-01T00:00:00Z') })
@@ -525,9 +541,10 @@ describe('shadowDetectionRepository', () => {
 
     beforeEach(async () => {
       await User.collection.deleteMany({});
+      await UserApiKey.collection.deleteMany({});
     });
 
-    it('reports each named account status, signup method and balance', async () => {
+    it('reports each named account status, signup method, balance and active API keys', async () => {
       const active = await insertUser({ currentCredits: 120, acquisition: { signupMethod: 'google' } });
       const suspended = await insertUser({
         isBanned: true,
@@ -536,6 +553,15 @@ describe('shadowDetectionRepository', () => {
       });
       const deleted = await insertUser({ deletedAt: new Date() });
       const missing = new Types.ObjectId().toString();
+      const past = new Date(Date.now() - 60_000);
+      await UserApiKey.collection.insertMany([
+        { userId: active, status: ApiKeyStatus.ACTIVE, expiresAt: null, deletedAt: null },
+        { userId: active, status: ApiKeyStatus.REVOKED, expiresAt: null, deletedAt: null },
+        { userId: active, status: ApiKeyStatus.ACTIVE, expiresAt: past, deletedAt: null },
+        { userId: active, status: ApiKeyStatus.ACTIVE, expiresAt: null, deletedAt: past },
+        { userId: deleted, status: ApiKeyStatus.ACTIVE, expiresAt: null, deletedAt: null },
+        { userId: missing, status: ApiKeyStatus.ACTIVE, expiresAt: null, deletedAt: null },
+      ]);
       const id = await shadowDetectionRepository.record(
         detection({ detector: 'youngAccountSpend', network: null, userIds: [active, suspended, deleted, missing] })
       );
@@ -545,11 +571,55 @@ describe('shadowDetectionRepository', () => {
       ]);
 
       expect(accounts).toEqual([
-        { userId: active, status: 'active', signupMethod: 'google', currentCredits: 120 },
-        { userId: suspended, status: 'suspended', signupMethod: 'github', currentCredits: 0 },
-        { userId: deleted, status: 'deleted', signupMethod: 'email', currentCredits: null },
-        { userId: missing, status: 'missing', signupMethod: null, currentCredits: null },
+        {
+          userId: active,
+          status: 'active',
+          signupMethod: 'google',
+          currentCredits: 120,
+          activeApiKeys: 1,
+          sameMailboxAccounts: 0,
+        },
+        {
+          userId: suspended,
+          status: 'suspended',
+          signupMethod: 'github',
+          currentCredits: 0,
+          activeApiKeys: 0,
+          sameMailboxAccounts: 0,
+        },
+        {
+          userId: deleted,
+          status: 'deleted',
+          signupMethod: 'email',
+          currentCredits: null,
+          activeApiKeys: 1,
+          sameMailboxAccounts: 0,
+        },
+        {
+          userId: missing,
+          status: 'missing',
+          signupMethod: null,
+          currentCredits: null,
+          activeApiKeys: 1,
+          sameMailboxAccounts: 0,
+        },
       ]);
+    });
+
+    it('counts the other accounts on a named account mailbox, and returns no address', async () => {
+      const create = async (email: string) =>
+        String((await User.create({ username: `u-${new Types.ObjectId()}`, name: 'Alias', email }))._id);
+      const actor = await create('sam.lee+one@gmail.com');
+      await create('samlee+two@googlemail.com');
+      await create('sam.lee@example.com');
+      const id = await shadowDetectionRepository.record(
+        detection({ detector: 'youngAccountSpend', network: null, userIds: [actor] })
+      );
+
+      const context = await shadowDetectionRepository.listContext([(await shadowDetectionRepository.findById(id))!]);
+
+      expect(context.accounts).toEqual([expect.objectContaining({ userId: actor, sameMailboxAccounts: 1 })]);
+      expect(JSON.stringify(context)).not.toMatch(/@|samlee/);
     });
 
     it('lists the other signups from a burst IP inside its window, with their accounts', async () => {
@@ -649,6 +719,122 @@ describe('shadowDetectionRepository', () => {
       expect(result.graded.map(item => item.id)).toEqual([a, c]);
       expect(result.failed).toEqual([b]);
       expect(onError).toHaveBeenCalledExactlyOnceWith(b, expect.objectContaining({ message: 'write failed' }));
+    });
+  });
+
+  describe('bulk batch grades', () => {
+    const BATCH = 'batch-1';
+    const gradeBatch = (items: { id: string; expectedRevision: number }[], batchId = BATCH, userIds = ['u1']) =>
+      shadowDetectionRepository.gradeForBulkBatch({
+        items,
+        userIds,
+        reason: 'Suspended the cohort',
+        reviewerId: 'admin1',
+        batchId,
+        onError: vi.fn(),
+      });
+
+    it('grades confirmed_abuse stamped with the batch, reporting conflicts and skipping confirmed records', async () => {
+      const [fresh, stale, confirmed] = await Promise.all([
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+      ]);
+      await grade(stale, 0, 'legitimate_human');
+      await grade(confirmed, 0, 'confirmed_abuse');
+      const gone = new Types.ObjectId().toString();
+
+      const result = await gradeBatch([
+        { id: fresh, expectedRevision: 0 },
+        { id: stale, expectedRevision: 0 },
+        { id: confirmed, expectedRevision: 1 },
+        { id: gone, expectedRevision: 0 },
+      ]);
+
+      expect(result.graded.map(item => item.id)).toEqual([fresh]);
+      expect(result.graded[0]).toMatchObject({ verdict: 'confirmed_abuse', revision: 1 });
+      expect(result.graded[0]?.verdicts).toEqual([
+        expect.objectContaining({ verdict: 'confirmed_abuse', source: 'review', batchId: BATCH, reviewerId: 'admin1' }),
+      ]);
+      expect(result.conflicts.map(item => [item.id, item.verdict])).toEqual([[stale, 'legitimate_human']]);
+      expect(result.alreadyConfirmed).toEqual([confirmed]);
+      expect(result.missing).toEqual([gone]);
+      const untouched = await ShadowDetectionModel.findById(confirmed).lean();
+      expect(untouched?.revision).toBe(1);
+    });
+
+    it('leaves a record naming none of the batch accounts ungraded and lists it as unrelated', async () => {
+      const [named, other] = await Promise.all([
+        shadowDetectionRepository.record(detection({ userIds: ['u1', 'u2'] })),
+        shadowDetectionRepository.record(detection({ userIds: ['u3'] })),
+      ]);
+
+      const result = await gradeBatch(
+        [
+          { id: named, expectedRevision: 0 },
+          { id: other, expectedRevision: 0 },
+        ],
+        BATCH,
+        ['u2']
+      );
+
+      expect(result.graded.map(item => item.id)).toEqual([named]);
+      expect(result.unrelated).toEqual([other]);
+      const untouched = await ShadowDetectionModel.findById(other).lean();
+      expect(untouched).toMatchObject({ verdict: null, revision: 0 });
+    });
+
+    it('reverts only records whose latest entry is the batch grade, restoring the verdict before it', async () => {
+      const [ungraded, previouslyLegit, regraded, otherBatch] = await Promise.all([
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+        shadowDetectionRepository.record(detection()),
+      ]);
+      await grade(previouslyLegit, 0, 'legitimate_human');
+      await gradeBatch([
+        { id: ungraded, expectedRevision: 0 },
+        { id: previouslyLegit, expectedRevision: 1 },
+        { id: regraded, expectedRevision: 0 },
+      ]);
+      await gradeBatch([{ id: otherBatch, expectedRevision: 0 }], 'batch-2');
+      // A reviewer graded this record again after the batch; that later verdict stays.
+      await shadowDetectionRepository.addVerdict({
+        id: regraded,
+        expectedRevision: 1,
+        verdict: 'confirmed_abuse',
+        reason: 'Reviewed again',
+        reviewerId: 'admin2',
+      });
+
+      const { reverted, raced } = await shadowDetectionRepository.revertBatchGrades(BATCH);
+
+      expect(raced).toEqual([]);
+      expect(Object.fromEntries(reverted.map(item => [item.id, [item.verdict, item.verdicts.length]]))).toEqual({
+        [ungraded]: [null, 0],
+        [previouslyLegit]: ['legitimate_human', 1],
+      });
+      const [regradedDoc, otherDoc] = await Promise.all([
+        ShadowDetectionModel.findById(regraded).lean(),
+        ShadowDetectionModel.findById(otherBatch).lean(),
+      ]);
+      expect(regradedDoc?.verdicts.map(entry => entry.reviewerId)).toEqual(['admin1', 'admin2']);
+      expect(regradedDoc?.verdict).toBe('confirmed_abuse');
+      expect(otherDoc?.verdicts.map(entry => entry.batchId)).toEqual(['batch-2']);
+    });
+
+    it('retries a revert that lost a race to a concurrent revision bump', async () => {
+      const id = await shadowDetectionRepository.record(detection());
+      await gradeBatch([{ id, expectedRevision: 0 }]);
+      // The candidate is read at revision 1, then another writer bumps the revision before the conditional write.
+      const stale = await ShadowDetectionModel.find({ _id: id }).lean();
+      await ShadowDetectionModel.updateOne({ _id: id }, { $inc: { revision: 1 } });
+      vi.spyOn(ShadowDetectionModel, 'find').mockReturnValueOnce({ lean: async () => stale } as never);
+
+      const { reverted, raced } = await shadowDetectionRepository.revertBatchGrades(BATCH);
+
+      expect(raced).toEqual([]);
+      expect(reverted.map(item => [item.id, item.verdict, item.revision])).toEqual([[id, null, 3]]);
     });
   });
 

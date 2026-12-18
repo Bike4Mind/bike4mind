@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import { withTransaction } from '@bike4mind/db-core';
 import { lockRetentionCreator } from '../../utils/organizationRetention';

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import type {
@@ -69,7 +70,7 @@ class LakeMembershipRemovalRepository
     const doc = await this.removalModel.findOneAndUpdate(
       { dataLakeId, fabFileId },
       { $set: { actorUserId, contentTags, removedAt, expiresAt } },
-      { new: true, upsert: true }
+      { returnDocument: 'after', upsert: true }
     );
     return doc.toJSON() as ILakeMembershipRemovalDocument;
   }

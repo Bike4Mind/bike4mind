@@ -1,5 +1,10 @@
-import { secureParameters } from '@bike4mind/utils';
-import { IUserDocument, IFavorite, IFavoriteRepository, FavoriteDocumentType } from '@bike4mind/common';
+import {
+  secureParameters,
+  IUserDocument,
+  IFavorite,
+  IFavoriteRepository,
+  FavoriteDocumentType,
+} from '@bike4mind/common';
 import { z } from 'zod';
 
 const createFavoriteParametersSchema = z.object({

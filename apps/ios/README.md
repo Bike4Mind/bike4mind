@@ -58,6 +58,21 @@ transport reports it on `ClientUpgradeSignal`, calls throw `APIError.upgradeRequ
 update-required screen (`ClientUpgradeStatus`) without signing out. "Try again" and every foreground re-check through
 `ClientVersionProbe`. The App Store link (`AppLinks.appStore`) is a placeholder until the app has an App Store id.
 
+## Host protocol types
+
+`Packages/B4MKit/Sources/B4MKit/HostProtocol` speaks the desktop host protocol (the protocol a phone uses to drive a
+machine's sessions). The wire types, the method table (`HostMethods`) and the notification decoder
+(`HostNotificationEvent`) in `Generated/` come from the desktop app's checked-in schema
+(`apps/desktop/protocol/host-protocol.schema.json`) through `scripts/host-protocol/generate.py`; the JSON-RPC envelope
+(`HostMessage`) and the request table (`HostRequestTable`) are hand-written next to them.
+
+- **Regenerate** with `make generate-host-protocol`. CI regenerates and fails on any diff, and a change to the schema
+  or the generator runs this job, so a protocol change shows up here in the same PR.
+- **Open payloads.** Where the schema lists only some fields (session summaries, turn params, events), the listed
+  fields are typed and the rest are kept in `additionalFields` and sent back unchanged (numbers travel as `JSONValue`, a Double, so an integer above 2^53 loses precision; the protocol's integers stay below it).
+- **Test fixtures.** `scripts/host-protocol/fixtures.json` holds synthetic host messages; the same file generates
+  `HostProtocolFixtures` for the tests. The generator also has a Kotlin target, prepared for the Android client so both platforms can decode the same bytes once it is wired there.
+
 ## Generated API client
 
 `Packages/B4MClient` is generated from the backend's OpenAPI spec with

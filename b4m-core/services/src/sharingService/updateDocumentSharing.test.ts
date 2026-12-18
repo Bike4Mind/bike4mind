@@ -285,4 +285,22 @@ describe('sharingService - updateDocumentSharing', () => {
       expect(db.fabFiles.update).toHaveBeenCalledWith({ id: 'f1', isGlobalRead: true, isGlobalWrite: true });
     });
   });
+
+  it('refuses to make a temporary session globally readable and writes nothing', async () => {
+    db.sessions.shareable.findShareAccessById.mockResolvedValueOnce({
+      id: 's1',
+      isGlobalRead: false,
+      isGlobalWrite: false,
+      retentionMode: 'temporary',
+    });
+
+    await expect(
+      updateDocumentSharing(user, { id: 's1', type: 'sessions', isGlobalRead: true, isGlobalWrite: false }, {
+        db,
+        storage,
+      } as Adapters)
+    ).rejects.toMatchObject({ additionalInfo: { reason: 'temporary_session', action: 'share' } });
+
+    expect(db.sessions.update).not.toHaveBeenCalled();
+  });
 });

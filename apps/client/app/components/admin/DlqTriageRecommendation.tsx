@@ -41,6 +41,19 @@ const EXPIRY_LABEL: Record<DlqTriageEvidence['expiry']['status'], string> = {
   unavailable: 'Unavailable',
 };
 
+const COMMIT_RELATION_LABEL: Record<NonNullable<DlqTriageEvidence['commitRelation']>, string> = {
+  'same-commit': 'Still on the core commit that failed when triaged; a different build of it would look the same.',
+  'different-commit':
+    'Redeployed from a different core commit since the failure when triaged; a redeploy alone does not show a fix.',
+  unknown: 'Whether it still ran the failing core commit was unknown when triaged.',
+};
+const FIX_VERIFICATION_LABEL: Record<DlqTriageEvidence['fixVerification'], string> = {
+  unavailable: 'unavailable, no fix PR attached',
+  unverified: 'unverified, the fix PR is not merged into the running commit or could not be checked',
+  verified: 'verified, the fix PR is merged into the running commit',
+};
+const shortCommit = (commit: string | undefined) => (commit && commit !== 'unknown' ? commit.slice(0, 12) : 'unknown');
+
 export function DlqTriageRecommendation({ queueLabel, messageId }: { queueLabel: string; messageId: string }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const client = useQueryClient();
@@ -134,8 +147,15 @@ export function DlqTriageRecommendation({ queueLabel, messageId }: { queueLabel:
           <AccordionDetails>
             <Typography level="body-xs">
               Partial SQS sample; not an inventory. Failure: {FAILURE_SOURCE_LABEL[evidence.failureSource]}. Consumer
-              version: {evidence.consumerVersion}. Fix verification: unavailable.
+              version: {evidence.consumerVersion}. Fix verification: {FIX_VERIFICATION_LABEL[evidence.fixVerification]}
+              {evidence.fixPr ? ` (${evidence.fixPr.repository}#${evidence.fixPr.pullNumber})` : ''}.
             </Typography>
+            {evidence.failureSource === 'recorded' && evidence.commitRelation && (
+              <Typography level="body-xs" data-testid={`dlq-triage-commit-${messageId}`}>
+                Failed on core commit {shortCommit(evidence.failedCommit)}; consumer ran{' '}
+                {shortCommit(evidence.runningCommit)}. {COMMIT_RELATION_LABEL[evidence.commitRelation]}
+              </Typography>
+            )}
             <Typography level="body-xs">
               Entity context: {ENTITY_CONTEXT_LABEL[evidence.entityContext]}. Consumer logs:{' '}
               {LOG_FALLBACK_LABEL[evidence.logFallback.status]} ({evidence.logFallback.sampledEvents} sampled events;
@@ -151,7 +171,9 @@ export function DlqTriageRecommendation({ queueLabel, messageId }: { queueLabel:
             <Typography level="body-xs">
               Registered owner: {evidence.owner ?? 'unavailable'}.
               {evidence.expiry.status === 'within-24-hours'
-                ? ' Request owner review before estimated expiry; no fix has been verified.'
+                ? evidence.fixVerification === 'verified'
+                  ? ' Verified fix is running; the owner decides on replay before estimated expiry.'
+                  : ' Request owner review before estimated expiry; no fix has been verified.'
                 : ''}
             </Typography>
             {evidence.issueDraft && (

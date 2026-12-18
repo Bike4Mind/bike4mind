@@ -133,6 +133,21 @@ describe('textModelPriceCells', () => {
     expect(textModelPriceCells(nano).inputCost).not.toBe(textModelPriceCells(nano).outputCost);
   });
 
+  it('shows the rate in effect for a model priced by time of day', () => {
+    const scheduled = textModel('deepseek-v4-flash', ModelBackend.DeepSeek, {
+      offPeak: { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] },
+    });
+
+    expect(textModelPriceCells(scheduled, new Date('2026-11-30T02:00:00Z'))).toEqual({
+      inputCost: formatCreditsPer1M(2 * CREDITS_PER_USD_COST),
+      outputCost: formatCreditsPer1M(8 * CREDITS_PER_USD_COST),
+    });
+    expect(textModelPriceCells(scheduled, new Date('2026-11-30T12:00:00Z'))).toEqual({
+      inputCost: formatCreditsPer1M(1 * CREDITS_PER_USD_COST),
+      outputCost: formatCreditsPer1M(4 * CREDITS_PER_USD_COST),
+    });
+  });
+
   it('is N/A for an unpriced model', () => {
     expect(textModelPriceCells(textModel('x', ModelBackend.OpenAI, { pricing: {} }))).toEqual({
       inputCost: 'N/A',

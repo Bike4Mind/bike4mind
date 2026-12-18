@@ -172,6 +172,7 @@ public final class StudioCreateViewModel {
 
   /// The summary chip: the changed values, or nil when everything is the model default.
   public var paramsSummary: String? { params.summary(controls: controls) }
+  public var spokenParamsSummary: String? { params.summary(controls: controls, spoken: true) }
 
   /// Credits the selected settings should cost, when the model list prices them.
   public var estimatedCredits: Int? { CreditEstimate.credits(for: selectedModel?.capabilities, params: params) }
@@ -195,10 +196,10 @@ public final class StudioCreateViewModel {
   }
 
   /// What a generation was made with, for its tile: the changed values against its model's controls.
-  public func summary(of handle: GenerationHandle) -> String? {
+  public func summary(of handle: GenerationHandle, spoken: Bool = false) -> String? {
     guard let params = handle.params, !params.isEmpty else { return nil }
     let capabilities = models[handle.kind]?.first { $0.id == handle.modelID }?.capabilities
-    return params.summary(controls: ParamControls.controls(for: capabilities, params: params))
+    return params.summary(controls: ParamControls.controls(for: capabilities, params: params), spoken: spoken)
   }
 
   static func list(_ names: [String]) -> String {

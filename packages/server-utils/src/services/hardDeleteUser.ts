@@ -8,9 +8,12 @@ import {
   withTransaction,
   type mongoose,
 } from '@bike4mind/database';
-import type { IUserDocument, IUserRepository } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID, type IUserDocument, type IUserRepository } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { pseudonymizeUserId } from '../analytics/pseudonymize';
+import { accountDataSubject } from '../dataSubject/dataSubject';
+import { infraHolders } from '../dataSubject/registry/infra';
+import { SubjectErasureExecutor } from '../dataSubject/subjectErasureExecutor';
 import { erasureIdHash, erasureKeyId, erasurePseudonym } from '../privacy/erasureHash';
 import { emitBillingEvent } from '../analytics/signupEvents';
 import { wholeDaysBetween } from '../analytics/billingEventDetails';
@@ -90,6 +93,7 @@ export async function hardDeleteUser<T>(
   context: HardDeleteContext,
   commitDelete: (users: IUserRepository) => Promise<T>
 ): Promise<{ result: T; subscriptionCancellation: AccountSubscriptionCancellation | null }> {
+  if (userId === PLATFORM_LAKES_SYSTEM_USER_ID) throw new Error('The platform lakes system user cannot be deleted');
   let deleteCommitted = false;
   let integrationGrants: UserIntegrationGrants | null = null;
   let deletedAccount: IUserDocument | null = null;
@@ -119,6 +123,15 @@ export async function hardDeleteUser<T>(
           await deleteFeedbackAiForUser(id, { session });
           await deleteOrgAlertsForUser(id, { session });
           await eraseOrganizationRetentionForUser(id, { session });
+          // Persona deletion reaches this shared path without the account erasure registry. Retain
+          // aggregate counters under that registry's existing identity-redaction policy, atomically
+          // with User removal, so reports never need to admit a legitimately deleted persona.
+          await new SubjectErasureExecutor(
+            accountDataSubject((await userRepository.findById(id)) ?? { id }),
+            async () => {},
+            { CounterLog: infraHolders.CounterLog },
+            session
+          ).run();
           const deleted = await userRepository.delete(id);
           await FeedbackNoteModel.deleteMany({ userId: id.toLowerCase() });
           // A throw aborts the delete: an erasure with no record could not be repeated after a restore.

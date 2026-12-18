@@ -10,12 +10,15 @@ const h = vi.hoisted(() => ({
   getSettingsByNames: vi.fn(),
   emitModalGenerationMetrics: vi.fn(),
   upsertGenerated: vi.fn(),
+  findExisting: vi.fn(async () => null),
   findWorkspace: vi.fn(),
   writeReleaseNotes: vi.fn(),
   triageReleaseNotes: vi.fn(),
   createCompleter: vi.fn(),
   fetch: vi.fn(),
-  config: { SECRET_ENCRYPTION_KEY: 'a'.repeat(64) } as Record<string, string | undefined>,
+  acquireFailure: undefined as unknown,
+  retryable: vi.fn(),
+  config: { STAGE: 'test', SECRET_ENCRYPTION_KEY: 'a'.repeat(64) } as Record<string, string | undefined>,
 }));
 // Real encryptToken/decryptToken run against this key.
 vi.mock('@bike4mind/server-utils/utils/config', () => ({
@@ -24,7 +27,7 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: h.getSettingsByNames }));
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
-  releaseNoteRepository: { upsertGenerated: h.upsertGenerated },
+  releaseNoteRepository: { upsertGenerated: h.upsertGenerated, findOne: h.findExisting },
   slackDevWorkspaceRepository: { findBySlackTeamIdWithToken: h.findWorkspace },
 }));
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({
@@ -35,17 +38,39 @@ vi.mock('./releaseNotes/generate', () => ({
   writeReleaseNotes: h.writeReleaseNotes,
   createReleaseNotesCompleter: h.createCompleter,
 }));
+vi.mock('./releaseNotes/accounting', () => ({
+  RELEASE_NOTES_BUDGET_MS: 240_000,
+  ReleaseNotesRun: {
+    acquire: async (_payload: unknown, config: { enabled?: boolean }) => {
+      if (h.acquireFailure) throw h.acquireFailure;
+      return config?.enabled
+        ? {
+            config,
+            completed: false,
+            result: undefined,
+            saveFinal: vi.fn(),
+            shouldAnnounce: async () => true,
+            announced: async () => {},
+            complete: async () => {},
+            retryable: h.retryable,
+          }
+        : null;
+    },
+  },
+}));
 vi.mock('./whatsNewHighlights', () => ({ runHighlightsJob: vi.fn() }));
 vi.stubGlobal('fetch', h.fetch);
 
 import { dispatch } from './whatsNewJob';
-import { GENERATION_BUDGET_MS } from './releaseNotes';
 import { encryptToken } from '@bike4mind/server-utils/security/tokenEncryption';
 import { configureSecretsAtRest } from '@bike4mind/utils/security';
 
 const logger = h.logger;
 const run = (...bodies: string[]) =>
-  dispatch({ Records: bodies.map((body, i) => ({ body, messageId: `m${i}` })) } as never, {} as never);
+  dispatch(
+    { Records: bodies.map((body, i) => ({ body, messageId: `m${i}` })) } as never,
+    { getRemainingTimeInMillis: () => 300_000 } as never
+  );
 
 const validPayload = {
   kind: 'release-notes',
@@ -78,6 +103,7 @@ const setConfig = (value: unknown) =>
 describe('releaseNotes queue handler', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.acquireFailure = undefined;
     setConfig({ enabled: false });
     h.createCompleter.mockResolvedValue({ complete: vi.fn(), modelId: 'gpt-4o-mini' });
     h.triageReleaseNotes.mockResolvedValue({ notes: new Map([[1, 'Search is faster']]), omitted: [], usage });
@@ -351,14 +377,29 @@ describe('releaseNotes queue handler', () => {
     expect(text).not.toContain('Search is quicker.');
   });
 
-  it('gives the completer a deadline inside the Lambda timeout', async () => {
+  it('passes the owned execution boundary into the completer', async () => {
     setConfig(enabledConfig);
-    const before = Date.now();
-    await expect(run(JSON.stringify(validPayload))).resolves.toBeUndefined();
-    const deadline = h.createCompleter.mock.calls[0][2];
-    expect(deadline - before).toBeGreaterThan(GENERATION_BUDGET_MS - 1000);
-    expect(deadline - before).toBeLessThanOrEqual(GENERATION_BUDGET_MS + 5000);
+    await run(JSON.stringify(validPayload));
+    expect(h.createCompleter.mock.calls[0][2]).toMatchObject({
+      config: expect.objectContaining({ enabled: true }),
+      saveFinal: expect.any(Function),
+      complete: expect.any(Function),
+    });
   });
+
+  it.each(['execution_in_progress', 'execution_identity_conflict', 'manual_recovery_required'])(
+    'emits Failure when acquisition fails with %s without compensating an unowned run',
+    async reason => {
+      const { PlatformCompletionAccountingError } = await import('@bike4mind/services');
+      setConfig(enabledConfig);
+      h.acquireFailure = new PlatformCompletionAccountingError(reason);
+      await expect(run(JSON.stringify(validPayload))).rejects.toBe(h.acquireFailure);
+      expect(h.retryable).not.toHaveBeenCalled();
+      expect(h.emitModalGenerationMetrics).toHaveBeenCalledWith([
+        expect.objectContaining({ name: 'Failure', dimensions: expect.objectContaining({ errorType: reason }) }),
+      ]);
+    }
+  );
 
   it('emits a failure metric and rethrows when generation fails', async () => {
     setConfig(enabledConfig);

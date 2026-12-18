@@ -1,4 +1,5 @@
-import { cacheRepository, newAccountSpendCapAdapters } from '@bike4mind/database';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { newAccountSpendCapAdapters } from '@bike4mind/database/models/billing/newAccountSpendCapAdapters';
 import type { creditService } from '@bike4mind/services';
 import { recordUserLimitEvent } from './userLimitEvents';
 

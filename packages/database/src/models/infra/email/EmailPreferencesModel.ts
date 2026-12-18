@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { IEmailPreferencesDocument, IEmailPreferencesRepository, EmailCategory } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
@@ -70,10 +71,19 @@ export class EmailPreferencesRepository
       const updates: Record<string, string> = {};
       if (userId && !prefs.userId) updates.userId = userId;
       if (subscriberId && !prefs.subscriberId) updates.subscriberId = subscriberId;
-      prefs = await this.model.findByIdAndUpdate(prefs._id, updates, { new: true });
+      prefs = await this.model.findByIdAndUpdate(prefs._id, updates, { returnDocument: 'after' });
     }
 
     return prefs!.toJSON();
+  }
+
+  async findGloballyUnsubscribedEmails(emails: string[]): Promise<string[]> {
+    if (emails.length === 0) return [];
+    const rows = await this.model
+      .find({ email: { $in: [...new Set(emails.map(email => email.toLowerCase()))] }, globalUnsubscribe: true })
+      .select('email')
+      .lean();
+    return rows.map(row => String(row.email));
   }
 
   async unsubscribeFromCategory(email: string, category: EmailCategory): Promise<void> {

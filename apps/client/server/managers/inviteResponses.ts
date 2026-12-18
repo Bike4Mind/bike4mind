@@ -11,6 +11,7 @@ import {
   fabFileRepository,
   userRepository,
   spaceRepository,
+  spaceAuditRepository,
   adminSettingsRepository,
   Project,
   Group,
@@ -105,6 +106,7 @@ export async function acceptInviteForUser(req: InviteResponder, id: string) {
           organization: organizationRepository,
           users: userRepository,
           spaces: spaceRepository,
+          spaceAudit: spaceAuditRepository,
         },
         limits: { spaceMaxMembers: spaceMaxMembers ?? 1000, spacesEnabled },
       }

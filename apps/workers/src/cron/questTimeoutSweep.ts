@@ -20,9 +20,11 @@
  * Self-host: the worker runs `runQuestTimeoutSweep` on the same cadence (apps/workers/src/selfhost/questTimeoutSweep.ts).
  */
 
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import { connectDB, questRepository } from '@bike4mind/database';
 import { QUESTS_NAMESPACE, QUEST_METRICS, type QuestMetricName } from '@bike4mind/infra';
 import { Logger } from '@bike4mind/observability';
+import { withCronHeartbeat } from '@bike4mind/server-utils/status/cronHeartbeat';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
 import { StandardUnit } from '@aws-sdk/client-cloudwatch';
@@ -83,7 +85,7 @@ export async function handler() {
  * `emitMetrics: false`: it has no CloudWatch, so a PutMetricData there only waits
  * on a credential lookup before logging a failure.
  */
-export async function runQuestTimeoutSweep({ emitMetrics = true } = {}) {
+async function sweepQuestTimeouts({ emitMetrics = true } = {}) {
   const stage = Resource.App.stage;
   const metric = async (name: QuestMetricName, value: number) => {
     if (emitMetrics) await emitMetric(QUESTS_NAMESPACE, name, value, { Stage: stage }, StandardUnit.Count);
@@ -127,6 +129,7 @@ export async function runQuestTimeoutSweep({ emitMetrics = true } = {}) {
         // every settle site (infra/logMonitor.ts); `via` names this one.
         logger.error(STUCK_QUEST_RECOVERED_LOG, { questId: quest.id, via: 'sweep' });
         await dispatchQuestCallback(quest.id, logger);
+        await settleFeatureOperationFromQuest(quest.id, logger);
       }
     } catch (err) {
       logger.error('[QuestTimeoutSweep] Failed to recover quest', { questId: quest.id, err });
@@ -235,3 +238,5 @@ async function failExhaustedCallbacks(
     return { redispatchLimitReached: 0, horizonPassed: 0 };
   }
 }
+
+export const runQuestTimeoutSweep = withCronHeartbeat('questTimeoutSweep', sweepQuestTimeouts);

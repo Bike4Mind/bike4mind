@@ -444,13 +444,18 @@ export interface PendingTaskDecision {
 }
 
 export type TaskDecisionAnswer = { status: 'answered'; answers: ChatQuestionAnswer[] } | { status: 'skipped' };
-export const taskActionSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('report'), report: taskReportSchema }),
+/** What the user decides about a worker's task; the `report` action is the worker's own and is not in it. */
+export const userTaskActionSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('accept'), assessment: text }),
   z.strictObject({ kind: z.literal('revise'), contract: taskContractSchema, instruction: text }),
   z.strictObject({ kind: z.literal('upgrade'), modelId, decisionId: z.string().min(1).max(100) }),
   z.strictObject({ kind: z.literal('deny'), reason: text, decisionId: z.string().min(1).max(100) }),
   z.strictObject({ kind: z.literal('cancel'), reason: text }),
+]);
+export type UserTaskAction = z.infer<typeof userTaskActionSchema>;
+export const taskActionSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('report'), report: taskReportSchema }),
+  ...userTaskActionSchema.options,
 ]);
 export type TaskAction = z.infer<typeof taskActionSchema>;
 

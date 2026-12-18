@@ -19,6 +19,8 @@ export type HostControl = {
   account(): HostAccount;
   /** Resolves once the device code is ready; the outcome arrives as `host/stateChanged`. */
   startSignIn?(): Promise<HostSignInStart>;
+  /** Signs in against `apiUrl` from now on; a no-op when already there. Left out by a host that signs in through its own app. */
+  useEnvironment?(apiUrl: string): Promise<void>;
   /** Called on every auth state change; the server sends only those that change the account. */
   onAccountChanged(listener: (account: HostAccount) => void): () => void;
 };
@@ -33,6 +35,7 @@ export type HostControlOptions = {
   /** Subscribes to the host's auth state; returns the unsubscribe. */
   onAuthStateChanged(listener: (state: AuthState) => void): () => void;
   startSignIn?(): Promise<HostSignInStart>;
+  useEnvironment?(apiUrl: string): Promise<void>;
 };
 
 /** The one place the facts and account wiring live, so every host shell reports `host/info` alike. */
@@ -48,6 +51,7 @@ export function createHostControl(options: HostControlOptions): HostControl {
     }),
     account: options.account,
     ...(options.startSignIn ? { startSignIn: options.startSignIn } : {}),
+    ...(options.useEnvironment ? { useEnvironment: options.useEnvironment } : {}),
     onAccountChanged: listener => options.onAuthStateChanged(state => listener(accountOf(state))),
   };
 }

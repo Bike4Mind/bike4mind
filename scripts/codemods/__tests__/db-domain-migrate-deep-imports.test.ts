@@ -74,12 +74,6 @@ describe('db-domain-migrate-deep-imports', () => {
     expect(runMigration(input)).toBe(expected);
   });
 
-  it('documentdb-compat-to-root: rewrites documentdb-compat deep import to root', () => {
-    const input = loadFixture('documentdb-compat-to-root', 'input');
-    const expected = loadFixture('documentdb-compat-to-root', 'expected');
-    expect(runMigration(input)).toBe(expected);
-  });
-
   it('base-model-to-root: rewrites BaseModel import to root barrel (preserves default identifier)', () => {
     const input = loadFixture('base-model-to-root', 'input');
     const expected = loadFixture('base-model-to-root', 'expected');

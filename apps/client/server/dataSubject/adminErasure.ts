@@ -1,5 +1,7 @@
 import {
+  ForbiddenError,
   NotFoundError,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
   assertCanActOnAdminTarget,
   type AdminErasurePreview,
   type AdminErasureState,
@@ -8,6 +10,7 @@ import {
 import { User, mongoose, userRepository } from '@bike4mind/database';
 import { findOwnedOrganizations } from '@server/users/accountDeletion';
 import { SubjectErasurePlan } from '@bike4mind/server-utils/dataSubject/subjectErasurePlan';
+import { resolveAccountDataSubject } from '@bike4mind/server-utils/dataSubject/accountSubject';
 import { assertEveryModelClassified } from '@bike4mind/server-utils/dataSubject/subjectMatcher';
 
 type AdminActor = Parameters<typeof assertCanActOnAdminTarget>[0];
@@ -19,6 +22,9 @@ type AdminActor = Parameters<typeof assertCanActOnAdminTarget>[0];
 export async function findErasureTarget(actor: AdminActor, userId: unknown) {
   const user = typeof userId === 'string' && userId ? await userRepository.findById(userId) : null;
   if (!user) throw new NotFoundError('User not found');
+  if (String(user.id) === PLATFORM_LAKES_SYSTEM_USER_ID) {
+    throw new ForbiddenError('The platform lakes system user cannot be erased.');
+  }
   assertCanActOnAdminTarget(actor, user, 'erase the data of');
   return {
     user,
@@ -41,8 +47,12 @@ export async function readAdminErasureState(userId: string): Promise<AdminErasur
 }
 
 /** The dry run: what an erasure would do to each collection naming the user, per the data holder registry. */
-export async function previewAdminErasure(user: { id: string; email?: string | null }): Promise<AdminErasurePreview> {
+export async function previewAdminErasure(user: {
+  id: string;
+  email?: string | null;
+  previousEmails?: readonly string[];
+}): Promise<AdminErasurePreview> {
   assertEveryModelClassified(mongoose.modelNames());
-  const collections = await new SubjectErasurePlan({ userId: user.id, email: user.email ?? null }).collections();
+  const collections = await new SubjectErasurePlan(await resolveAccountDataSubject(user)).collections();
   return { generatedAt: new Date().toISOString(), collections };
 }

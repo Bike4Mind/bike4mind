@@ -1,4 +1,4 @@
-import { systemPromptRepository } from '@bike4mind/database';
+import { systemPromptRepository } from '@bike4mind/database/models/content/SystemPromptModel';
 import { getDefaultSystemPrompts } from './defaults';
 
 /**

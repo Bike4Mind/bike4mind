@@ -1,11 +1,5 @@
 import { ApiKeyScope, Permission } from '@bike4mind/common';
-import {
-  CounterLog,
-  cacheRepository,
-  convertPipelineForDocumentDB,
-  executeFacetCompatible,
-  User,
-} from '@bike4mind/database';
+import { CounterLog, cacheRepository, User } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { z } from 'zod';
@@ -221,7 +215,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ADMIN] })
       // actually sends (orgs/excludeOrgs are always present), because it blocks the
       // { datetime, counterName, userOrganization } compound index the planner would pick.
       // A hint would also hard-fail the whole request if the index were ever absent.
-      const [facet] = await executeFacetCompatible(CounterLog, convertPipelineForDocumentDB(pipeline), facetStages, {
+      const [facet] = await CounterLog.aggregate([...pipeline, { $facet: facetStages }], {
         allowDiskUse: true,
         maxTimeMS: AGGREGATION_MAX_TIME_MS,
       });

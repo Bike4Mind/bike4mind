@@ -6,6 +6,12 @@ import SwiftUI
 struct ObligationConfirmSheet: View {
   @Bindable var model: ObligationHandoffModel
   let onClose: () -> Void
+  @FocusState private var payeeFocused: Bool
+
+  /// "US Dollar" rather than "USD", which VoiceOver spells out letter by letter.
+  private var currencyName: String {
+    Locale.current.localizedString(forCurrencyCode: model.currency) ?? model.currency
+  }
 
   var body: some View {
     NavigationStack {
@@ -60,8 +66,10 @@ struct ObligationConfirmSheet: View {
         HStack {
           TextField("Amount", text: $model.amountText)
             .keyboardType(.decimalPad)
+            .accessibilityLabel("Amount in \(currencyName)")
             .accessibilityIdentifier("obligation-amount-field")
           Text(model.currency).foregroundStyle(.secondary)
+            .accessibilityHidden(true)
         }
         if case .failure(let problem) = model.parsedAmount {
           Text(problem == .negative ? "The amount can't be negative." : "Enter a number, or leave it empty.")
@@ -70,7 +78,16 @@ struct ObligationConfirmSheet: View {
         }
       }
       Section("Payee") {
-        TextField("Who it's owed to", text: $model.payee)
+        TextField("Who it's owed to", text: $model.payee, axis: .vertical)
+          .lineLimit(1...4)
+          .submitLabel(.done)
+          .focused($payeeFocused)
+          // A wrapping field types a newline on Return; keep the name on one line and let Return close the keyboard.
+          .onChange(of: model.payee) { old, new in
+            let (text, submitted) = ObligationHandoffModel.singleLinePayee(old: old, new: new)
+            if text != new { model.payee = text }
+            if submitted { payeeFocused = false }
+          }
           .accessibilityIdentifier("obligation-payee-field")
       }
       Section("Due date") {

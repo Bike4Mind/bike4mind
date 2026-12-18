@@ -4,7 +4,7 @@ import {
   getSupersededModels,
   resolveSuccessorChain,
 } from '@bike4mind/llm-adapters';
-import { apiKeyService } from '@bike4mind/services';
+import * as apiKeyService from '@bike4mind/auth/apiKeyService';
 import {
   createModelAdmission,
   type FreeTierAllowedModels,
@@ -14,13 +14,11 @@ import {
   loadFreeTierAllowedModels,
   loadModelConfigurations,
 } from '@bike4mind/services/llm/modelAdmission';
-import {
-  apiKeyRepository,
-  adminSettingsRepository,
-  cacheRepository,
-  organizationRepository,
-} from '@bike4mind/database';
-import { getSettingsByNames, getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { getSettingsByNames, getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import {
   getImageModelCapabilities,
   isImageModel,

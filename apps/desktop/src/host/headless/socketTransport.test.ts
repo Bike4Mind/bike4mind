@@ -15,7 +15,11 @@ import { serveHostSocket, type ServeSocketOptions } from './socketTransport';
 
 const describePosix = process.platform === 'win32' ? describe.skip : describe;
 
-type FakeConnection = { handle(request: HostRequest): Promise<HostResponse>; close(): void };
+type FakeConnection = {
+  handle(request: HostRequest): Promise<HostResponse>;
+  receive?(response: HostResponse): boolean;
+  close(): void;
+};
 
 const logger = () => ({ debug: vi.fn(), warn: vi.fn(), error: vi.fn() });
 
@@ -47,7 +51,7 @@ async function serve(connection: FakeConnection, options: ServeSocketOptions = {
       {
         connect: notify => {
           notifiers.push(notify);
-          return connection;
+          return { receive: () => false, ...connection };
         },
       },
       log,

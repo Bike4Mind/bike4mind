@@ -29,22 +29,26 @@ const addMember = vi.hoisted(() =>
     user: { id: 'new-u', email: 'new@example.com', level: 'member' },
   }))
 );
-vi.mock('@bike4mind/services', () => ({
-  organizationService: { addMember, getUsers: vi.fn() },
-}));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/services/organizationService/addMember', () => ({ addMember }));
+vi.mock('@bike4mind/services/organizationService/getUsers', () => ({ getRoster: vi.fn() }));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction: (fn: any) => fn(),
-  organizationRepository: {},
-  userRepository: {},
-  // A factory must name every export the module graph reaches, or the missing binding throws.
-  // The lake repos the route passes to the service throw when the handler runs; the audit pair
-  // behind `lakeConfigAuditDb` throws at IMPORT time, taking the suite to zero tests.
-  dataLakeRepository: {},
-  dataLakeAccessGrantRepository: {},
-  lakeConfigChangeEventRepository: {},
-  adminSettingsRepository: {},
 }));
-vi.mock('@bike4mind/database/social', () => ({ groupRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: {},
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
+  userRepository: {},
+}));
+// The lake repos the route passes to the service throw when the handler runs.
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({ dataLakeAccessGrantRepository: {} }));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', () => ({ lakeConfigChangeEventRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ groupRepository: {} }));
 vi.mock('@bike4mind/common', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/common')>();
   return {

@@ -1,6 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ update: vi.fn(), transaction: vi.fn() }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+  };
+});
+vi.mock('@bike4mind/db-core', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    withTransaction: root.withTransaction,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   User: { updateOne: h.update },
   withTransaction: h.transaction,

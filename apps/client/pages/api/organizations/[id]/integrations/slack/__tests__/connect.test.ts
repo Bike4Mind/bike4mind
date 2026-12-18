@@ -40,9 +40,10 @@ vi.mock('@bike4mind/database/infra', () => ({
   },
 }));
 
-// orgAccess pulls in resolveActiveOrg, which imports the NON-/infra barrel; left real it would
-// reach the actual mongoose models. Nothing in this route calls through it.
-vi.mock('@bike4mind/database', () => ({ organizationRepository: {} }));
+// orgAccess and resolveActiveOrg import the organization repository from its model file, not /infra.
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: (...a: unknown[]) => mockOrgFindById(...a) },
+}));
 
 const mockGetCredentials = vi.fn();
 const mockGenerateStateToken = vi.fn();

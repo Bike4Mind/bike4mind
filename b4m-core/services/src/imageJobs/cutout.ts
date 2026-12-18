@@ -17,8 +17,10 @@ import type { CreateImageJobsDeps, CreateImageJobsInput, CreateImageJobsResult }
 /**
  * The matte model. gpt-image renders a transparent background (gpt-image-2 refuses it), on a key Studio already
  * holds; only its alpha is kept (see @bike4mind/utils/imageCutout), so its rendering of the product never ships.
+ * It must be a model OpenAI still serves: a retired id fails every cutout with a 400 on `model`. Flare at medium
+ * keeps the product where the source has it, which the matte depends on; Sunburst at medium was seen to move it.
  */
-export const CUTOUT_MODEL: ImageModels.GPT_IMAGE_1_5 = ImageModels.GPT_IMAGE_1_5;
+export const CUTOUT_MODEL: ImageModels.GPT_IMAGE_2_5_FLARE = ImageModels.GPT_IMAGE_2_5_FLARE;
 // Medium: the matte edge is what is paid for, and low quality frays fine edges (a can's rim) for little saving.
 export const CUTOUT_QUALITY = 'medium';
 export const CUTOUT_PROMPT =

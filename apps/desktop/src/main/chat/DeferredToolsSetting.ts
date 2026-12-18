@@ -17,7 +17,7 @@ interface ServerValue {
 const SETTINGS_PATH = '/api/settings/fetch';
 const ENABLED_KEY = 'EnableDeferredToolLoading';
 const START_KEY = 'DeferredToolStartSetMaxTokens';
-const DEFAULT_START_SET_MAX_TOKENS = settingsMap[START_KEY].defaultValue ?? 100_000;
+export const DEFAULT_START_SET_MAX_TOKENS = settingsMap[START_KEY].defaultValue ?? 100_000;
 
 /** How long a server answer is trusted before the next turn asks again (ms). */
 const FRESH_MS = 10 * 60_000;

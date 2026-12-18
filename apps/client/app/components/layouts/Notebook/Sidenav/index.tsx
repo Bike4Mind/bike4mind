@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import dynamic from 'next/dynamic';
 import { Box, Stack, CircularProgress, Typography } from '@mui/joy';
 import { useLocation } from '@tanstack/react-router';
@@ -13,6 +14,7 @@ import { getWorkspaceSurface } from '@bike4mind/common';
 import { hostedWorkspaceAt } from '@client/app/utils/premiumHostedWorkspace';
 import { coachCover } from '@client/app/components/tutorial/coachCover';
 import { VIEWPORT_ABOVE_COOKIE_BANNER } from '@client/app/utils/cookieBannerSpace';
+import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 
 // Lazy load CombinedNotebooks to reduce initial bundle size
 const CombinedNotebooks = dynamic(() => import('./CombinedNotebooks'), {
@@ -66,7 +68,9 @@ const NotebookSideNav = () => {
   // path.
   const pathname = useLocation({ select: l => l.pathname });
   const hostedWorkspace = hostedWorkspaceAt(pathname, premiumRoutes);
-  const hostedPrefix = hostedWorkspace ? getWorkspaceSurface(hostedWorkspace)?.routePrefix : undefined;
+  const hostedPrefix = hostedWorkspace
+    ? getWorkspaceSurface(hostedWorkspace, premiumWorkspaceSurfaces)?.routePrefix
+    : undefined;
   const PremiumSidenav =
     premiumNotebookSidenavs.find(nav => nav.path === pathname)?.component ??
     premiumNotebookSidenavs.find(nav => nav.path === hostedPrefix)?.component;
@@ -92,7 +96,7 @@ const NotebookSideNav = () => {
             : 'translateX(calc(-1 * var(--notebook-sidenav-width)))'
           : 'translateX(0)',
         transition: 'transform 0.3s ease-in-out',
-        zIndex: 'var(--joy-zIndex-drawer, 1200)',
+        zIndex: NAV_DRAWER_Z_INDEX,
       })}
     >
       {isTablet && (
@@ -101,7 +105,7 @@ const NotebookSideNav = () => {
           onClick={() => setOpenSideNav(false)}
           sx={{
             position: 'fixed',
-            zIndex: 'var(--joy-zIndex-drawer, 1200)',
+            zIndex: NAV_DRAWER_Z_INDEX,
             top: 0,
             left: 'var(--notebook-sidenav-width)',
             width: 'calc(100vw - var(--notebook-sidenav-width))',

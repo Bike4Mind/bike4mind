@@ -44,8 +44,8 @@ const orgWebhookConfigRepository = vi.hoisted(() => ({
   create: vi.fn(),
 }));
 const webhookSubscriptionRepository = vi.hoisted(() => ({ countByOrganization: vi.fn() }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository }));
 vi.mock('@bike4mind/database/infra', () => ({
-  organizationRepository,
   orgWebhookConfigRepository,
   webhookSubscriptionRepository,
 }));

@@ -72,9 +72,12 @@ const TOOL_PATTERNS: ToolPattern[] = [
       /\b(integral|derivative|differentiate|integrate)\b/i,
       /\b(physics|chemistry|biology)\b/i,
       /\b(convert|conversion)\s+.{0,20}(to|from|into)\b/i,
-      /\b(population|capital|distance|mass|speed\s+of\s+light)\b/i,
+      // Lookup words ("capital", "population", "distance") and ambiguous ones ("limit", "series")
+      // are left to web_search, which every Smart send already offers: matching them added this
+      // tool and its guidance to everyday questions like "what is the capital of France?".
+      /\bspeed\s+of\s+light\b/i,
       /\b(solve|factor|expand)\s+.{0,10}(equation|polynomial|expression)\b/i,
-      /\b(limit|series|summation|sum\s+of)\b/i,
+      /\b(summation|sum\s+of)\b/i,
       /\bwolfram\b/i,
       /\b(chemical|element|atomic|molecular)\b/i,
       /\b(calories|nutrition|nutritional)\b/i,

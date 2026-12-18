@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -11,22 +11,25 @@ import {
   FormLabel,
   Input,
   Link,
+  Modal,
+  ModalClose,
+  ModalDialog,
   Option,
   Select,
   Stack,
-  Switch,
   Textarea,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from '@mui/joy';
 import type {
   IDataLakeResearchConfigResponse,
   IDataLakeResearchRunDocument,
+  ModelInfo,
+  ModelName,
   ResearchPreset,
   ResearchItemRuleAction,
-  ResearchDropBucket,
   ResearchPresetId,
-  ResearchRunLevers,
   ResearchRunTotals,
   ResearchSource,
   ResearchScheduleCadence,
@@ -37,10 +40,10 @@ import type {
 import {
   feedLabel,
   cleanResearchItemRuleCondition,
+  isCadenceAllowedForSource,
   isResearchRunInFlight,
   RESEARCH_CONFIG_NAME_MAX_CHARS,
   RESEARCH_CONFIG_QUERY_MAX_CHARS,
-  RESEARCH_DROP_REASONS,
   RESEARCH_FEED_URL_MAX_CHARS,
   RESEARCH_ITEM_RULE_ACTIONS,
   RESEARCH_ITEM_RULE_CONDITION_MAX_CHARS,
@@ -66,7 +69,15 @@ import {
   upgradeLegacyResearchLevers,
 } from '@bike4mind/common';
 import type { ResearchConfigInput } from '@client/app/hooks/data/dataLakes';
+import { SEARCH_CADENCE_FLOOR_NOTE } from '@client/app/components/datalake/lakeTopicTemplates';
+import ModelSelection from '@client/app/components/Session/ModelSelection';
 import type { ResearchModelOption } from '@client/app/utils/researchJudgeModels';
+import { isHttpUrl } from '@client/app/components/datalake/lakeTopicTemplates';
+
+import { runDropHintParts, runStatusColor, runStatusWord } from './research/runVerdict';
+import { ImproveQueryButton } from './research/ImproveQueryButton';
+import { SiteListsEditor } from './research/SiteListsEditor';
+import { SITE_LIST_KEYS, SITE_LIST_LABELS } from './research/siteListLabels';
 
 export interface DataLakeResearchPanelProps {
   configs: IDataLakeResearchConfigResponse[] | undefined;
@@ -82,6 +93,8 @@ export interface DataLakeResearchPanelProps {
   modelsLoading?: boolean;
   /** The "no model chosen" option's label, naming what the run falls back to. */
   defaultModelLabel?: string;
+  /** The judge a blank model resolves to: the ResearchJudgeDefaultModel admin setting. */
+  defaultModelId?: string;
   isCreating?: boolean;
   /** The config a save, delete or start is in flight for, so only its own row shows busy. */
   savingConfigId?: string | null;
@@ -96,6 +109,10 @@ export interface DataLakeResearchPanelProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** Absent, the held line shows no link: the host has no Proposals tab to open. */
   onReviewProposals?: () => void;
+  /** The scheduler skips a lake that is not live, so a draft lake's schedule says when it will start. */
+  lakeIsDraft?: boolean;
+  lakeName?: string;
+  lakeDescription?: string;
 }
 
 interface ItemRuleDraft {
@@ -123,12 +140,12 @@ interface ConfigDraft {
   /** The stored value and how it displayed, so an unedited field saves the stored value untouched. */
   minRelevanceBase: { text: string; value: number };
   costCeilingUsd: string;
-  trustedDomains: string;
+  trustedDomains: string[];
   autoAdmitTrusted: boolean;
   maxAutoAdmits: string;
-  reviewDomains: string;
+  reviewDomains: string[];
   unlistedSources: ResearchUnlistedSources;
-  blockedDomains: string;
+  blockedDomains: string[];
   itemRules: ItemRuleDraft[];
   proposedTags: string;
   cadence: ResearchScheduleCadence;
@@ -139,9 +156,6 @@ const microUsdToUsdInput = (micro: number): string => (micro / 1_000_000).toFixe
 
 /** Fixed one-decimal percent for the form field, so the same stored value always renders the same text. */
 const relevanceToPercentText = (value: number): string => (value * 100).toFixed(1);
-
-/** The percent in running text: no trailing ".0". */
-const relevanceToPercentLabel = (value: number): string => `${Number((value * 100).toFixed(1))}%`;
 
 const relevanceBase = (value: number): ConfigDraft['minRelevanceBase'] => ({
   text: relevanceToPercentText(value),
@@ -190,10 +204,25 @@ const formatCeiling = (micro: number): string =>
 
 /** Approximate ceiling on runs per month; an hourly retry can carry one extra run across a month boundary. */
 const MAX_RUNS_PER_MONTH: Record<Exclude<ResearchScheduleCadence, 'off'>, number> = {
+  hourly: 744,
+  every_4_hours: 186,
+  every_6_hours: 124,
+  every_8_hours: 93,
   daily: 31,
   weekly: 5,
   monthly: 1,
 };
+
+/** Most runs one schedule starts in a day. No entry for a cadence that runs less than daily. */
+const MAX_RUNS_PER_DAY: Partial<Record<ResearchScheduleCadence, number>> = {
+  hourly: 24,
+  every_4_hours: 6,
+  every_6_hours: 4,
+  every_8_hours: 3,
+  daily: 1,
+};
+
+const SEARCH_FLOOR_FALLBACK_CADENCE: ResearchScheduleCadence = 'every_6_hours';
 
 const pluralize = (count: number, singular: string, plural = `${singular}s`): string =>
   `${count} ${count === 1 ? singular : plural}`;
@@ -212,12 +241,12 @@ const emptyDraft = (): ConfigDraft => ({
   minRelevance: relevanceToPercentText(RESEARCH_MIN_RELEVANCE_DEFAULT),
   minRelevanceBase: relevanceBase(RESEARCH_MIN_RELEVANCE_DEFAULT),
   costCeilingUsd: microUsdToUsdInput(RESEARCH_COST_CEILING_MICRO_USD_DEFAULT),
-  trustedDomains: '',
+  trustedDomains: [],
   autoAdmitTrusted: false,
   maxAutoAdmits: String(RESEARCH_MAX_AUTO_ADMITS_DEFAULT),
-  reviewDomains: '',
+  reviewDomains: [],
   unlistedSources: 'review',
-  blockedDomains: '',
+  blockedDomains: [],
   itemRules: [],
   proposedTags: '',
   cadence: 'off',
@@ -241,12 +270,12 @@ const draftFromConfig = (config: IDataLakeResearchConfigResponse): ConfigDraft =
     minRelevance: relevanceToPercentText(config.minRelevance),
     minRelevanceBase: relevanceBase(config.minRelevance),
     costCeilingUsd: microUsdToUsdDraftInput(config.costCeilingMicroUsd),
-    trustedDomains: trustedDomains.join('\n'),
+    trustedDomains: [...trustedDomains],
     autoAdmitTrusted,
     maxAutoAdmits: String(maxAutoAdmits),
-    reviewDomains: reviewDomains.join('\n'),
+    reviewDomains: [...reviewDomains],
     unlistedSources,
-    blockedDomains: config.blockedDomains.join('\n'),
+    blockedDomains: [...config.blockedDomains],
     itemRules: (config.itemRules ?? []).map(rule => ({ condition: rule.condition, action: rule.action })),
     proposedTags: config.proposedTags.join(', '),
     // A config saved before this feature carries neither field on the wire - read that as off/default
@@ -305,15 +334,6 @@ const rangeError = (
 
 const costCeilingLimitUsd = RESEARCH_COST_CEILING_MICRO_USD_LIMIT / 1_000_000;
 
-const isHttpUrl = (value: string): boolean => {
-  try {
-    const { protocol } = new URL(value);
-    return protocol === 'http:' || protocol === 'https:';
-  } catch {
-    return false;
-  }
-};
-
 /** Row index -> index of the earlier row with the same rule (the server merges them, so a row would vanish). */
 const duplicateRuleRows = (rules: readonly ItemRuleDraft[]): Map<number, number> => {
   const firstByKey = new Map<string, number>();
@@ -366,14 +386,15 @@ const validateDraft = (draft: ConfigDraft): DraftErrors => {
       integer: false,
       message: `Enter an amount above $0 and up to $${microUsdToUsdInput(RESEARCH_COST_CEILING_MICRO_USD_LIMIT)}.`,
     }),
-    maxAutoAdmits: draft.autoAdmitTrusted
-      ? rangeError(draft.maxAutoAdmits, {
-          min: 1,
-          max: RESEARCH_MAX_AUTO_ADMITS_LIMIT,
-          integer: true,
-          message: `Enter a whole number from 1 to ${RESEARCH_MAX_AUTO_ADMITS_LIMIT}.`,
-        })
-      : undefined,
+    maxAutoAdmits:
+      draft.autoAdmitTrusted && draft.trustedDomains.length > 0
+        ? rangeError(draft.maxAutoAdmits, {
+            min: 1,
+            max: RESEARCH_MAX_AUTO_ADMITS_LIMIT,
+            integer: true,
+            message: `Enter a whole number from 1 to ${RESEARCH_MAX_AUTO_ADMITS_LIMIT}.`,
+          })
+        : undefined,
     reviewBacklogLimit: rangeError(draft.reviewBacklogLimit, {
       min: 1,
       max: RESEARCH_REVIEW_BACKLOG_LIMIT_MAX,
@@ -393,8 +414,8 @@ const validateDraft = (draft: ConfigDraft): DraftErrors => {
     errors.itemRules = `Keep to ${RESEARCH_ITEM_RULES_MAX} rules or fewer.`;
   }
   // Ignoring other sites with nothing listed would ignore every result.
-  if (draft.unlistedSources === 'drop' && parseList(draft.reviewDomains).length === 0) {
-    errors.unlistedSources = 'List at least one site to review, or send other sites to review.';
+  if (draft.unlistedSources === 'drop' && draft.trustedDomains.length === 0 && draft.reviewDomains.length === 0) {
+    errors.unlistedSources = 'To skip sites not on any list, add at least one site to Always use or Ask me first.';
   }
   return Object.fromEntries(Object.entries(errors).filter(([, message]) => message)) as DraftErrors;
 };
@@ -406,9 +427,9 @@ const NEXT_RUN_NOTICE = 'Saved. This applies from the next run.';
 const autoAdmitTimingNotice = (before: ConfigDraft, after: ResearchConfigInput): string | null => {
   const sites = (list: string[]) => new Set(list.map(normalizeDomainEntry));
   const added = (previous: Set<string>, next: Set<string>) => [...next].some(site => !previous.has(site));
-  const wasOn = before.autoAdmitTrusted && parseList(before.trustedDomains).length > 0;
+  const wasOn = before.autoAdmitTrusted && before.trustedDomains.length > 0;
   const nowOn = after.autoAdmitTrusted;
-  const oldTrusted = sites(parseList(before.trustedDomains));
+  const oldTrusted = sites(before.trustedDomains);
   const newTrusted = sites(after.trustedDomains ?? []);
   // Only narrowing changes reach a running run: off, a removed trusted site, or a site newly
   // blocked or sent to review.
@@ -416,8 +437,8 @@ const autoAdmitTimingNotice = (before: ConfigDraft, after: ResearchConfigInput):
     wasOn &&
     (!nowOn ||
       added(newTrusted, oldTrusted) ||
-      added(sites(parseList(before.blockedDomains)), sites(after.blockedDomains ?? [])) ||
-      added(sites(parseList(before.reviewDomains)), sites(after.reviewDomains ?? [])));
+      added(sites(before.blockedDomains), sites(after.blockedDomains ?? [])) ||
+      added(sites(before.reviewDomains), sites(after.reviewDomains ?? [])));
   const startsLater =
     nowOn && (!wasOn || added(oldTrusted, newTrusted) || parseNumber(before.maxAutoAdmits, 0) !== after.maxAutoAdmits);
   if (stopsNow && startsLater) return `${STOPS_NOW_NOTICE} ${NEXT_RUN_NOTICE.replace('Saved. ', '')}`;
@@ -438,13 +459,13 @@ const draftToInput = (draft: ConfigDraft): ResearchConfigInput => ({
   costCeilingMicroUsd: Math.round(
     parseNumber(draft.costCeilingUsd, RESEARCH_COST_CEILING_MICRO_USD_DEFAULT / 1_000_000) * 1_000_000
   ),
-  trustedDomains: parseList(draft.trustedDomains),
+  trustedDomains: draft.trustedDomains,
   // An empty trusted list leaves nothing to trust, so the switch cannot be on with it.
-  autoAdmitTrusted: draft.autoAdmitTrusted && parseList(draft.trustedDomains).length > 0,
+  autoAdmitTrusted: draft.autoAdmitTrusted && draft.trustedDomains.length > 0,
   maxAutoAdmits: parseNumber(draft.maxAutoAdmits, RESEARCH_MAX_AUTO_ADMITS_DEFAULT),
-  reviewDomains: parseList(draft.reviewDomains),
+  reviewDomains: draft.reviewDomains,
   unlistedSources: draft.unlistedSources,
-  blockedDomains: parseList(draft.blockedDomains),
+  blockedDomains: draft.blockedDomains,
   itemRules: draft.itemRules
     .map(rule => ({ condition: cleanResearchItemRuleCondition(rule.condition), action: rule.action }))
     .filter(rule => rule.condition),
@@ -452,6 +473,25 @@ const draftToInput = (draft: ConfigDraft): ResearchConfigInput => ({
   cadence: draft.cadence,
   reviewBacklogLimit: parseNumber(draft.reviewBacklogLimit, RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT),
 });
+
+const SITE_LIST_FIELDS = ['trustedDomains', 'reviewDomains', 'blockedDomains'] as const;
+type SiteListField = (typeof SITE_LIST_FIELDS)[number];
+
+const sameSiteList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && [...a].sort().join('\n') === [...b].sort().join('\n');
+
+/** The site lists the form changed from what it opened with; the others may have moved since (card moves). */
+const editedSiteLists = (draft: ConfigDraft, baseline: ConfigDraft): SiteListField[] =>
+  SITE_LIST_FIELDS.filter(field => !sameSiteList(draft[field], baseline[field]));
+
+/** The draft as the server would see it: lists the form did not touch come from the saved config. */
+const withSavedSiteLists = (draft: ConfigDraft, baseline: ConfigDraft, saved: ConfigDraft | undefined): ConfigDraft => {
+  if (!saved) return draft;
+  const edited = new Set(editedSiteLists(draft, baseline));
+  const next = { ...draft };
+  for (const field of SITE_LIST_FIELDS) if (!edited.has(field)) next[field] = saved[field];
+  return next;
+};
 
 /** The proposal limit also bounds auto-admits (they are proposals first), so the lower number wins. */
 const autoAdmitCapHint = (cap: string, proposalLimit: string): string => {
@@ -483,10 +523,11 @@ const applyPreset = (
   draft: ConfigDraft,
   id: ResearchPresetId,
   offered: ReadonlyMap<string, string>,
-  modelsLoading: boolean
+  modelsLoading: boolean,
+  defaultModelId: string
 ): ConfigDraft => {
   // Re-picking the preset already in effect must not rewrite "1" as "1.00" and read as an unsaved edit.
-  if (matchingPreset(draft, offered, modelsLoading) === id) return draft;
+  if (matchingPreset(draft, offered, modelsLoading, defaultModelId) === id) return draft;
   const preset = RESEARCH_PRESETS[id];
   return {
     ...draft,
@@ -504,15 +545,16 @@ const applyPreset = (
 const matchingPreset = (
   draft: ConfigDraft,
   offered: ReadonlyMap<string, string>,
-  modelsLoading: boolean
+  modelsLoading: boolean,
+  defaultModelId: string
 ): ResearchPresetId | null => {
   const input = draftToInput(draft);
-  const judge = input.model || RESEARCH_RELEVANCE_MODEL_DEFAULT;
+  const judge = input.model || defaultModelId;
   return (
     RESEARCH_PRESET_IDS.find(id => {
       const preset = RESEARCH_PRESETS[id];
       return (
-        judge === (presetDraftModel(preset, offered, modelsLoading) || RESEARCH_RELEVANCE_MODEL_DEFAULT) &&
+        judge === (presetDraftModel(preset, offered, modelsLoading) || defaultModelId) &&
         input.maxResults === preset.maxResults &&
         input.maxProposals === preset.maxProposals &&
         input.costCeilingMicroUsd === preset.costCeilingMicroUsd
@@ -521,17 +563,11 @@ const matchingPreset = (
   );
 };
 
-/** Whether a lever no preset sets differs from a new config's, so opening it folded would hide a saved choice. */
+/** Whether a lever rendered inside Advanced that no preset sets differs from a new config's, so folding it would hide a saved choice. */
 const hasNonPresetLeverSet = (draft: ConfigDraft): boolean => {
   const pick = ({
     recencyDays,
     minRelevance,
-    trustedDomains,
-    autoAdmitTrusted,
-    maxAutoAdmits,
-    reviewDomains,
-    unlistedSources,
-    blockedDomains,
     itemRules,
     proposedTags,
     reviewBacklogLimit,
@@ -540,12 +576,6 @@ const hasNonPresetLeverSet = (draft: ConfigDraft): boolean => {
     JSON.stringify([
       recencyDays,
       minRelevance,
-      trustedDomains,
-      autoAdmitTrusted,
-      autoAdmitTrusted ? maxAutoAdmits : null,
-      reviewDomains,
-      unlistedSources,
-      blockedDomains,
       itemRules,
       proposedTags,
       // Only rendered with a schedule, so it cannot be the reason to unfold an unscheduled config.
@@ -570,15 +600,6 @@ const presetSummary = (
   );
 };
 
-const RUN_STATUS_COLOR = {
-  queued: 'neutral',
-  running: 'primary',
-  completed: 'success',
-  failed: 'danger',
-  /** Not a stored status - see `runStateLabel`. Warning, not danger: nothing was lost, it stopped. */
-  abandoned: 'warning',
-} as const;
-
 /**
  * Why a run stopped early, in the reviewer's terms. A stop reason is usually not a failure - it is
  * the lever that fired, and naming the lever is what makes it obvious which one to raise. The
@@ -592,75 +613,23 @@ const STOP_REASON_LABEL = {
   judge_unavailable: 'Stopped because the relevance judge was unavailable. No setting applies. Try again later.',
 } as const;
 
-/** The status chip in words. A completed run that hit a limit says so; `abandoned` is a run that stopped without settling. */
-const runStatusWord = (run: IDataLakeResearchRunDocument): string => {
-  const state = runStateLabel(run);
-  if (state === 'abandoned') return 'Did not finish';
-  if (state === 'completed') return run.stopReason && run.stopReason !== 'exhausted' ? 'Stopped early' : 'Finished';
-  return { queued: 'Queued', running: 'Running', failed: 'Failed' }[state];
-};
-
 const isFeedRun = (run: IDataLakeResearchRunDocument): boolean => run.levers.source === 'feed';
 
 const stopReasonLabel = (run: IDataLakeResearchRunDocument, reason: keyof typeof STOP_REASON_LABEL): string =>
   reason === 'exhausted' && isFeedRun(run) ? 'Went through every new feed item' : STOP_REASON_LABEL[reason];
 
-/** The panel's name for each lever a drop bucket can point at, and how to show the value the run used. */
-const DROP_LEVER_NOUN: Partial<
-  Record<keyof ResearchRunLevers, { label: string; value?: (levers: IDataLakeResearchRunDocument['levers']) => string }>
-> = {
-  minRelevance: { label: 'Minimum relevance', value: levers => relevanceToPercentLabel(levers.minRelevance) },
-  blockedDomains: { label: 'Never these sites' },
-  unlistedSources: {
-    label: 'Other sites',
-    value: levers => (levers.unlistedSources === 'drop' ? 'Ignore' : 'Send to review'),
-  },
-  itemRules: { label: 'Item rules' },
-};
-
 const FOCUS_LEVER_TEST_ID = {
   minRelevance: 'datalake-research-min-relevance-input',
-  blockedDomains: 'datalake-research-blocked-input',
-  unlistedSources: 'datalake-research-unlisted-select',
+  blockedDomains: 'research-sites-blocked-input',
+  unlistedSources: 'research-sites-unlisted-select',
   itemRules: 'datalake-research-rule-add',
   costCeilingMicroUsd: 'datalake-research-cost-ceiling-input',
   maxProposals: 'datalake-research-max-proposals-input',
 } as const;
 type FocusLever = keyof typeof FOCUS_LEVER_TEST_ID;
 
-const DROP_HINT_VERB = { raise: 'Raise', lower: 'Lower', edit_list: 'Check' } as const;
-
-/**
- * One line for the run's largest drop bucket, naming the setting that explains it and the value the
- * run actually used. Null when nothing was dropped or the largest bucket has no setting to point at.
- */
-const runDropHintParts = (
-  run: IDataLakeResearchRunDocument
-): { text: string; lever: keyof ResearchRunLevers } | null => {
-  // The breaker sweep counts source drops that no setting explains, and the stop line already says so.
-  if (run.stopReason === 'judge_unavailable') return null;
-  const { totals } = run;
-  let top: ResearchDropBucket | null = null;
-  let topCount = 0;
-  for (const key of Object.keys(RESEARCH_DROP_REASONS) as ResearchDropBucket[]) {
-    const count = totals[key] ?? 0;
-    if (count > topCount) {
-      top = key;
-      topCount = count;
-    }
-  }
-  if (!top) return null;
-  // A run stored before the split counts both source drops in filteredBySource, so it cannot name one list.
-  if (top === 'filteredBySource' && totals.unlistedDropped === undefined) return null;
-  // filteredBySource also counts URLs with no usable host, which the Never list cannot explain when empty.
-  if (top === 'filteredBySource' && !run.levers.blockedDomains?.length) return null;
-  const { lever, direction, reason } = RESEARCH_DROP_REASONS[top];
-  const noun = lever ? DROP_LEVER_NOUN[lever] : undefined;
-  if (!lever || !direction || !noun) return null;
-  const value = noun.value ? ` (${noun.value(run.levers)})` : '';
-  const tail = direction === 'lower' ? ' to keep more' : '';
-  return { text: `${reason} ${DROP_HINT_VERB[direction]} ${noun.label}${value} in Advanced settings${tail}.`, lever };
-};
+// These render under Which sites to use, outside Advanced, so focusing them needs no unfold.
+const SITE_LIST_FOCUS_LEVERS: ReadonlySet<FocusLever> = new Set(['blockedDomains', 'unlistedSources']);
 
 const runDropHint = (run: IDataLakeResearchRunDocument): string | null => runDropHintParts(run)?.text ?? null;
 
@@ -693,6 +662,10 @@ export const formatWhen = (value: Date | string | null | undefined): string => {
 /** The Schedule select's own copy - what a manager picks, not what the card later reports. */
 const CADENCE_OPTION_LABEL: Record<ResearchScheduleCadence, string> = {
   off: 'Off (Run now only)',
+  hourly: 'Hourly',
+  every_4_hours: 'Every 4 hours',
+  every_6_hours: 'Every 6 hours',
+  every_8_hours: 'Every 8 hours',
   daily: 'Daily',
   weekly: 'Weekly',
   monthly: 'Monthly',
@@ -701,23 +674,36 @@ const CADENCE_OPTION_LABEL: Record<ResearchScheduleCadence, string> = {
 /** How the schedule line on a config card names its own cadence. No entry for `off` - that line
  *  never renders for an off config. */
 const SCHEDULE_CADENCE_LABEL: Record<Exclude<ResearchScheduleCadence, 'off'>, string> = {
+  hourly: 'hourly',
+  every_4_hours: 'every 4 hours',
+  every_6_hours: 'every 6 hours',
+  every_8_hours: 'every 8 hours',
   daily: 'daily',
   weekly: 'weekly',
   monthly: 'monthly',
 };
 
-/** "Tue 3 Dec": a schedule slot is a day, and the clock time is noise on a card. */
-const formatNextRun = (value: Date | string | null | undefined): string => {
+/** "Tue 3 Dec": a daily or slower slot is a day. A sub-daily one adds the clock time ("Tue 3 Dec, 2:00 PM"). */
+const formatNextRun = (value: Date | string | null | undefined, cadence: ResearchScheduleCadence = 'daily'): string => {
   if (!value) return 'when you save a schedule';
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return 'unknown';
-  return date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const day = date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  if ((MAX_RUNS_PER_DAY[cadence] ?? 0) <= 1) return day;
+  return `${day}, ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
 };
 
 /** A config saved before this feature carries neither field on the wire. */
 const configCadence = (config: IDataLakeResearchConfigResponse): ResearchScheduleCadence => config.cadence ?? 'off';
 const configReviewBacklogLimit = (config: IDataLakeResearchConfigResponse): number =>
   config.reviewBacklogLimit ?? RESEARCH_REVIEW_BACKLOG_LIMIT_DEFAULT;
+
+/** Mirrors the retry timing in `nextRunAtFor`; reasons not listed retry in about an hour. */
+const SCHEDULE_SKIP_RETRY: Partial<Record<ResearchScheduleSkipReason, string>> = {
+  run_in_progress: 'It will be retried in about 15 minutes.',
+  lake_inactive: 'It will run again at its next scheduled time.',
+};
+const SCHEDULE_SKIP_RETRY_DEFAULT = 'It will be retried in about an hour.';
 
 /** Why the scheduler skipped a tick, in the manager's terms. No entry for `review_backlog` - the
  *  held line above already covers that reason, and repeating it here would say the same thing twice. */
@@ -742,7 +728,7 @@ const scheduleOutcomeMessage = (
   if (outcome.outcome === 'failed') return { text: outcome.error, color: 'danger' };
   if (outcome.outcome === 'skipped' && outcome.reason !== 'review_backlog' && outcome.reason !== 'schedule_paused') {
     return {
-      text: `Last scheduled run was skipped: ${SCHEDULE_SKIP_LABEL[outcome.reason]}. It will be retried in about an hour.`,
+      text: `Last scheduled run was skipped: ${SCHEDULE_SKIP_LABEL[outcome.reason]}. ${SCHEDULE_SKIP_RETRY[outcome.reason] ?? SCHEDULE_SKIP_RETRY_DEFAULT}`,
       color: 'neutral',
     };
   }
@@ -777,14 +763,6 @@ const scheduledFailureText = (count: number, lastError: string | null): string =
 };
 
 /**
- * How a run's state reads on its card. `abandoned` is not a stored status: it is a non-terminal row
- * past the stale bound, which nothing will ever settle, so reporting it as `running` would promise
- * work that is not happening. The server already ignores these rows when it counts active runs.
- */
-const runStateLabel = (run: IDataLakeResearchRunDocument): keyof typeof RUN_STATUS_COLOR =>
-  run.status !== 'completed' && run.status !== 'failed' && !isResearchRunInFlight(run) ? 'abandoned' : run.status;
-
-/**
  * Why every hit that was NOT proposed was dropped, in the order a reader asks about them: cheapest
  * rejection first. Keyed by `ResearchRunTotals` minus the two counts that are not drops, so adding a
  * new drop bucket to the shared type fails THIS file to compile rather than silently vanishing from
@@ -794,8 +772,8 @@ const DROP_REASON_LABEL: Record<
   Exclude<keyof ResearchRunTotals, 'searchHits' | 'proposed' | 'autoAdmitted' | 'autoAdmitSkipped' | 'reviewedByRule'>,
   string
 > = {
-  filteredBySource: 'on your Never these sites list',
-  unlistedDropped: 'from sites not on your lists (Other sites: Ignore)',
+  filteredBySource: 'on your Never use list',
+  unlistedDropped: 'from sites not on any list (set to Skip)',
   unresolvedRedirect: 'search link never revealed its site (skipped; usually clears on the next run)',
   blockedByRule: 'blocked by an item rule',
   belowRelevance: 'below the relevance floor',
@@ -879,12 +857,13 @@ const JUDGED_BUCKETS: Record<
 };
 
 /** Names the judge model on a run's meta line, or null when the judge never ran. */
-const judgeLabel = (run: IDataLakeResearchRunDocument): string | null => {
+const judgeLabel = (run: IDataLakeResearchRunDocument, labels: ReadonlyMap<string, string>): string | null => {
   if (!run.judgeModel) return null;
+  const name = labels.get(run.judgeModel) ?? run.judgeModel;
   const { totals } = run;
   const judged = Object.keys(JUDGED_BUCKETS).some(key => (totals[key as keyof ResearchRunTotals] ?? 0) > 0);
-  if (judged) return `judged by ${run.judgeModel}`;
-  if (totals.judgeFailed > 0) return `judge ${run.judgeModel} unavailable`;
+  if (judged) return `judged by ${name}`;
+  if (totals.judgeFailed > 0) return `judge ${name} unavailable`;
   return null;
 };
 
@@ -907,6 +886,7 @@ export function DataLakeResearchPanel({
   modelOptions,
   modelsLoading = false,
   defaultModelLabel = 'Default',
+  defaultModelId = RESEARCH_RELEVANCE_MODEL_DEFAULT,
   isCreating,
   savingConfigId,
   deletingConfigId,
@@ -917,12 +897,16 @@ export function DataLakeResearchPanel({
   onStartRun,
   onDirtyChange,
   onReviewProposals,
+  lakeIsDraft = false,
+  lakeName,
+  lakeDescription,
 }: DataLakeResearchPanelProps) {
   // null = the form is closed; '' = creating; an id = editing that config.
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ConfigDraft>(emptyDraft);
   const [draftBaseline, setDraftBaseline] = useState<ConfigDraft>(emptyDraft);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   // Bumped each time the form opens, so a save settling late can tell whether its own session is still
   // the one on screen. `editingId` cannot: every create is '', and re-editing a row reuses its id.
@@ -967,6 +951,7 @@ export function DataLakeResearchPanel({
   const runInFlight = !!activeRun;
   const configById = useMemo(() => new Map((configs ?? []).map(config => [config.id, config])), [configs]);
   const modelLabelById = useMemo(() => new Map(modelOptions.map(option => [option.id, option.label])), [modelOptions]);
+  const isResearchModel = useCallback((model: ModelInfo) => modelLabelById.has(model.id), [modelLabelById]);
   // The config's own `lastRunAt` is stamped when the run is queued; the newest run row, when this
   // page has it, carries the time the run began, which is what the history below shows.
   const lastRunAtByConfig = useMemo(() => {
@@ -980,8 +965,17 @@ export function DataLakeResearchPanel({
   }, [runs]);
   const setField = (field: keyof ConfigDraft) => (value: string) => {
     setDraft(prev => ({ ...prev, [field]: value }));
-    // Only advanced fields are validated; pinning the section open stops it folding the moment an error is fixed.
-    if (field !== 'name' && field !== 'query' && field !== 'source' && field !== 'feedUrl') setAdvancedOpen(true);
+    // Pinning Advanced open stops it folding the moment an error is fixed; fields outside it must not open it.
+    if (field !== 'name' && field !== 'query' && field !== 'source' && field !== 'feedUrl' && field !== 'maxAutoAdmits')
+      setAdvancedOpen(true);
+  };
+
+  const changeSource = (source: ResearchSource) => {
+    setDraft(prev => ({
+      ...prev,
+      source,
+      cadence: isCadenceAllowedForSource(source, prev.cadence) ? prev.cadence : SEARCH_FLOOR_FALLBACK_CADENCE,
+    }));
   };
 
   const setItemRule = (index: number, patch: Partial<ItemRuleDraft>) => {
@@ -1021,7 +1015,7 @@ export function DataLakeResearchPanel({
     setDraftBaseline(loaded);
     setAdvancedOpen(
       options.forceAdvanced === true ||
-        matchingPreset(loaded, modelLabelById, modelsLoading) === null ||
+        matchingPreset(loaded, modelLabelById, modelsLoading, defaultModelId) === null ||
         hasNonPresetLeverSet(loaded)
     );
     setEditingId(config.id);
@@ -1035,8 +1029,19 @@ export function DataLakeResearchPanel({
     if (submittedId === null) return;
     const session = formSession.current;
     const input = draftToInput(draft);
+    // An edit sends only the site lists it changed, so a move made elsewhere while the form was open survives.
+    const sent: ResearchConfigInput = { ...input };
+    if (submittedId) {
+      const edited = new Set(editedSiteLists(draft, draftBaseline));
+      for (const field of SITE_LIST_FIELDS) if (!edited.has(field)) delete sent[field];
+      const saved = configById.get(submittedId);
+      if (saved) {
+        const effective = withSavedSiteLists(draft, draftBaseline, draftFromConfig(saved));
+        sent.autoAdmitTrusted = draft.autoAdmitTrusted && effective.trustedDomains.length > 0;
+      }
+    }
     try {
-      if (submittedId) await onUpdate(submittedId, input);
+      if (submittedId) await onUpdate(submittedId, sent);
       else await onCreate(input);
     } catch {
       // The mutation toasts its own refusal; staying open keeps the draft for a retry.
@@ -1067,20 +1072,32 @@ export function DataLakeResearchPanel({
 
   const formOpen = editingId !== null;
   const saveBusy = editingId ? savingConfigId === editingId : !!isCreating;
-  const errors = validateDraft(draft);
+  const editedConfig = editingId ? configById.get(editingId) : undefined;
+  const errors = validateDraft(
+    withSavedSiteLists(draft, draftBaseline, editedConfig ? draftFromConfig(editedConfig) : undefined)
+  );
   const duplicateRows = duplicateRuleRows(draft.itemRules);
   const missingRequired =
     !draft.name.trim() || !draft.query.trim() || (draft.source === 'feed' && !draft.feedUrl.trim());
   const canSave = !missingRequired && Object.keys(errors).length === 0;
-  const editedConfig = editingId ? configById.get(editingId) : undefined;
   // A run reads the SAVED config, so running mid-edit would run something other than what is on screen.
   const hasUnsavedEdits = !!editedConfig && JSON.stringify(draft) !== JSON.stringify(draftFromConfig(editedConfig));
   // A saved model this picker no longer lists (retired, disabled, filtered) must still render as
   // selected, or the Select shows blank and a save silently keeps a model nobody can see.
   const orphanModelId = draft.model && !modelLabelById.has(draft.model) ? draft.model : null;
-  const activePreset = matchingPreset(draft, modelLabelById, modelsLoading);
-  // Every validated field lives in the advanced section, so an error must never be folded out of sight.
-  const hasErrors = Object.keys(errors).some(key => key !== 'feedUrl');
+  const activePreset = matchingPreset(draft, modelLabelById, modelsLoading, defaultModelId);
+  // An error in the advanced section must never be folded out of sight.
+  const hasAdvancedErrors = Object.keys(errors).some(
+    key => key !== 'feedUrl' && key !== 'unlistedSources' && key !== 'maxAutoAdmits'
+  );
+  const ceilingMicroUsd = Math.round(
+    parseNumber(draft.costCeilingUsd, RESEARCH_COST_CEILING_MICRO_USD_DEFAULT / 1_000_000) * 1_000_000
+  );
+  const runsPerDay = MAX_RUNS_PER_DAY[draft.cadence];
+  const dailyCostText =
+    runsPerDay && runsPerDay > 1 && !errors.costCeilingUsd
+      ? `Up to ${formatCeiling(ceilingMicroUsd)} a run, up to ${formatCeiling(ceilingMicroUsd * runsPerDay)} a day for this schedule.`
+      : null;
   const monthlyCostText =
     draft.cadence !== 'off' && !errors.costCeilingUsd
       ? `Roughly up to ${formatCeiling(
@@ -1092,7 +1109,7 @@ export function DataLakeResearchPanel({
         )} a month at this schedule.`
       : null;
   // An orphan is only a verdict once the catalog has loaded; before that it would unfold and then refold.
-  const showAdvanced = advancedOpen || hasErrors || (!!orphanModelId && !modelsLoading);
+  const showAdvanced = advancedOpen || hasAdvancedErrors || (!!orphanModelId && !modelsLoading);
   const presetSummaryText = activePreset
     ? presetSummary(activePreset, modelLabelById, modelsLoading, defaultModelLabel, draft.source)
     : 'Custom settings. Adjust them under Advanced settings.';
@@ -1129,6 +1146,7 @@ export function DataLakeResearchPanel({
         const schedulePaused = cadence !== 'off' && config.schedulePaused === true;
         const scheduleOutcome = schedulePaused ? null : scheduleOutcomeMessage(config.lastScheduledOutcome);
         const trailingFailures = trailingScheduledFailures(config.id, runs);
+        const cardLists = upgradeLegacyResearchLevers(config);
         return (
           <Box
             key={config.id}
@@ -1157,6 +1175,38 @@ export function DataLakeResearchPanel({
                   {`Adds trusted results automatically, up to ${config.maxAutoAdmits ?? RESEARCH_MAX_AUTO_ADMITS_DEFAULT} per run`}
                 </Typography>
               )}
+              {SITE_LIST_KEYS.map(key => {
+                const sites = {
+                  trusted: cardLists.trustedDomains,
+                  review: cardLists.reviewDomains,
+                  blocked: config.blockedDomains,
+                }[key];
+                if (sites.length === 0) return null;
+                const { title, color } = SITE_LIST_LABELS[key];
+                return (
+                  <Stack
+                    key={key}
+                    direction="row"
+                    spacing={0.5}
+                    sx={{ flexWrap: 'wrap', rowGap: 0.5, alignItems: 'center' }}
+                    data-testid={`research-config-sites-${key}`}
+                  >
+                    <Typography level="body-xs" textColor="text.tertiary">
+                      {`${title}:`}
+                    </Typography>
+                    {sites.slice(0, 4).map(site => (
+                      <Chip key={site} size="sm" variant="soft" color={color}>
+                        {site}
+                      </Chip>
+                    ))}
+                    {sites.length > 4 && (
+                      <Chip size="sm" variant="outlined" color={color}>
+                        {`+${sites.length - 4}`}
+                      </Chip>
+                    )}
+                  </Stack>
+                );
+              })}
               {(config.itemRules ?? []).length > 0 && (
                 <Typography level="body-xs" textColor="text.tertiary" data-testid="datalake-research-config-rules">
                   {pluralize((config.itemRules ?? []).length, 'item rule')}
@@ -1196,8 +1246,13 @@ export function DataLakeResearchPanel({
                   <Typography level="body-xs" textColor="text.tertiary" data-testid="datalake-research-schedule">
                     {schedulePaused
                       ? `Paused. Runs ${SCHEDULE_CADENCE_LABEL[cadence]} when resumed.`
-                      : `Runs ${SCHEDULE_CADENCE_LABEL[cadence]}. Next run: ${formatNextRun(config.nextRunAt)}. Held while ${reviewBacklogLimit} or more proposals are waiting.`}
+                      : `Runs ${SCHEDULE_CADENCE_LABEL[cadence]}. Next run: ${formatNextRun(config.nextRunAt, cadence)}. Held while ${reviewBacklogLimit} or more proposals are waiting.`}
                   </Typography>
+                  {lakeIsDraft && !schedulePaused && (
+                    <Typography level="body-xs" color="warning" data-testid="datalake-research-schedule-draft">
+                      Scheduled runs start when the lake goes live.
+                    </Typography>
+                  )}
                   {atOrOverBacklogLimit && !schedulePaused && (
                     <Typography level="body-xs" color="warning" data-testid="datalake-research-schedule-held">
                       {`Held: ${pendingProposals} proposals are waiting. Scheduled runs resume when fewer than ${reviewBacklogLimit} are waiting.`}
@@ -1333,7 +1388,7 @@ export function DataLakeResearchPanel({
               <FormLabel>Source</FormLabel>
               <Select
                 value={draft.source}
-                onChange={(_, value) => value && setField('source')(value)}
+                onChange={(_, value) => value && changeSource(value)}
                 slotProps={{ button: { 'data-testid': 'datalake-research-source-select' } }}
               >
                 <Option value="search">Web search</Option>
@@ -1378,6 +1433,66 @@ export function DataLakeResearchPanel({
                 {`${draft.source === 'feed' ? 'Each new feed item is judged against this.' : 'Used both as the web search and as the question each result is judged against.'} ${draft.query.length}/${RESEARCH_CONFIG_QUERY_MAX_CHARS}`}
               </FormHelperText>
             </FormControl>
+            {draft.source !== 'feed' && (
+              <ImproveQueryButton
+                testIdPrefix="datalake-research-query"
+                lakeName={lakeName ?? draft.name}
+                lakeDescription={lakeDescription}
+                query={draft.query}
+                onUse={value => setField('query')(value.slice(0, RESEARCH_CONFIG_QUERY_MAX_CHARS))}
+              />
+            )}
+
+            <SiteListsEditor
+              lists={{ trusted: draft.trustedDomains, review: draft.reviewDomains, blocked: draft.blockedDomains }}
+              assist={
+                draft.source === 'feed'
+                  ? undefined
+                  : { lakeName: lakeName ?? draft.name, lakeDescription, query: draft.query }
+              }
+              onListChange={(key, values) => {
+                const field = { trusted: 'trustedDomains', review: 'reviewDomains', blocked: 'blockedDomains' }[key];
+                setDraft(prev => ({ ...prev, [field]: values }));
+              }}
+              unlistedSources={draft.unlistedSources}
+              onUnlistedSourcesChange={value => setDraft(prev => ({ ...prev, unlistedSources: value }))}
+              unlistedError={errors.unlistedSources}
+              autoAdmitTrusted={draft.autoAdmitTrusted}
+              onAutoAdmitTrustedChange={checked => setDraft(prev => ({ ...prev, autoAdmitTrusted: checked }))}
+              autoAdmitDetails={
+                <>
+                  <FormHelperText>
+                    A first-time result from a trusted site joins the lake without your approval. Anything you declined
+                    before, and every other site, still waits for review. Pages are checked again after the fetch, and
+                    the lake owner is recorded as the owner of the file.
+                  </FormHelperText>
+                  <FormHelperText data-testid="datalake-research-auto-admit-timing-help">
+                    Turning this off, or removing a trusted site, stops a run already in progress from adding more.
+                    Turning it on, adding sites or changing the limit applies from the next run.
+                  </FormHelperText>
+                  {draft.autoAdmitTrusted && draft.trustedDomains.length > 0 && (
+                    <FormControl size="sm" error={!!errors.maxAutoAdmits} sx={{ mt: 1 }}>
+                      <FormLabel>Added automatically per run</FormLabel>
+                      <Input
+                        type="number"
+                        value={draft.maxAutoAdmits}
+                        onChange={e => setField('maxAutoAdmits')(e.target.value)}
+                        slotProps={{
+                          input: {
+                            'data-testid': 'datalake-research-auto-admit-cap',
+                            min: 1,
+                            max: RESEARCH_MAX_AUTO_ADMITS_LIMIT,
+                          },
+                        }}
+                      />
+                      <FormHelperText>
+                        {errors.maxAutoAdmits ?? autoAdmitCapHint(draft.maxAutoAdmits, draft.maxProposals)}
+                      </FormHelperText>
+                    </FormControl>
+                  )}
+                </>
+              }
+            />
 
             <FormControl size="sm">
               <FormLabel>Schedule</FormLabel>
@@ -1386,11 +1501,27 @@ export function DataLakeResearchPanel({
                 onChange={(_e, value) => setDraft(prev => ({ ...prev, cadence: value ?? 'off' }))}
                 slotProps={{ button: { 'data-testid': 'datalake-research-cadence-select' } }}
               >
-                {RESEARCH_SCHEDULE_CADENCES.map(cadence => (
-                  <Option key={cadence} value={cadence}>
-                    {CADENCE_OPTION_LABEL[cadence]}
-                  </Option>
-                ))}
+                {RESEARCH_SCHEDULE_CADENCES.map(cadence => {
+                  const blocked = !isCadenceAllowedForSource(draft.source, cadence);
+                  return (
+                    <Option
+                      key={cadence}
+                      value={cadence}
+                      disabled={blocked}
+                      data-testid={`datalake-research-cadence-option-${cadence}`}
+                    >
+                      {blocked ? (
+                        <Tooltip title={SEARCH_CADENCE_FLOOR_NOTE} placement="right">
+                          <Box component="span" sx={{ display: 'block', width: '100%', pointerEvents: 'auto' }}>
+                            {CADENCE_OPTION_LABEL[cadence]}
+                          </Box>
+                        </Tooltip>
+                      ) : (
+                        CADENCE_OPTION_LABEL[cadence]
+                      )}
+                    </Option>
+                  );
+                })}
               </Select>
               <FormHelperText>
                 {draft.cadence === 'off'
@@ -1407,7 +1538,7 @@ export function DataLakeResearchPanel({
                   value={activePreset}
                   onChange={(_e, value) => {
                     if (!value) return;
-                    setDraft(prev => applyPreset(prev, value, modelLabelById, modelsLoading));
+                    setDraft(prev => applyPreset(prev, value, modelLabelById, modelsLoading, defaultModelId));
                   }}
                   data-testid="datalake-research-preset-picker"
                 >
@@ -1436,9 +1567,9 @@ export function DataLakeResearchPanel({
               color="neutral"
               aria-expanded={showAdvanced}
               aria-controls="datalake-research-advanced"
-              aria-disabled={hasErrors}
+              aria-disabled={hasAdvancedErrors}
               onClick={() => {
-                if (!hasErrors) setAdvancedOpen(!showAdvanced);
+                if (!hasAdvancedErrors) setAdvancedOpen(!showAdvanced);
               }}
               sx={{ alignSelf: 'flex-start' }}
               data-testid="datalake-research-advanced-toggle"
@@ -1456,30 +1587,77 @@ export function DataLakeResearchPanel({
             >
               <FormControl size="sm">
                 <FormLabel>Relevance model</FormLabel>
-                <Select
-                  value={draft.model}
-                  onChange={(_e, value) => setField('model')(value ?? '')}
-                  slotProps={{ button: { 'data-testid': 'datalake-research-model-select' } }}
+                <Button
+                  variant="outlined"
+                  color="neutral"
+                  size="sm"
+                  onClick={() => setModelPickerOpen(true)}
+                  data-testid="datalake-research-model-select"
+                  sx={{ justifyContent: 'flex-start', fontWeight: 'normal' }}
                 >
-                  <Option value="">{defaultModelLabel}</Option>
-                  {orphanModelId && (
-                    <Option value={orphanModelId} disabled>
-                      {`${orphanModelId} (not offered for research)`}
-                    </Option>
-                  )}
-                  {modelOptions.map(option => (
-                    <Option key={option.id} value={option.id}>
-                      {option.label}
-                    </Option>
-                  ))}
-                </Select>
+                  {draft.model ? (modelLabelById.get(draft.model) ?? draft.model) : defaultModelLabel}
+                </Button>
+                {orphanModelId && (
+                  <FormHelperText data-testid="datalake-research-model-orphan">
+                    {`"${orphanModelId}" is no longer offered for research. Pick another model or use the default.`}
+                  </FormHelperText>
+                )}
                 <FormHelperText>
                   {draft.source === 'feed'
                     ? 'Judges each new feed item.'
                     : 'Judges each search result before it is fetched.'}{' '}
-                  Models are listed in recommended order, not by price. A cheaper model costs less per run and reads
-                  less carefully.
+                  A cheaper model costs less per run and reads less carefully.
                 </FormHelperText>
+                {modelPickerOpen && (
+                  <Modal
+                    open
+                    onClose={() => setModelPickerOpen(false)}
+                    sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <ModalDialog
+                      data-testid="datalake-research-model-modal"
+                      sx={{
+                        width: 'min(820px, 92vw)',
+                        height: '85vh',
+                        maxWidth: '92vw',
+                        maxHeight: 'none',
+                        p: 0,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <ModalClose data-testid="datalake-research-model-close" />
+                      <Box sx={{ overflowY: 'auto', height: '100%', p: 3 }}>
+                        <ModelSelection
+                          model={(draft.model || defaultModelId) as ModelName}
+                          setModel={id => setField('model')(!draft.model && id === defaultModelId ? '' : id)}
+                          hideManageModels
+                          onSelectionComplete={() => setModelPickerOpen(false)}
+                          imageModel={false}
+                          modelFilter="text"
+                          isModelSelectable={isResearchModel}
+                          stickyHeader={
+                            <Stack direction="row" alignItems="center" spacing={1} sx={{ pr: 5, pb: 1 }}>
+                              <Typography level="title-md" sx={{ flex: 1 }}>
+                                Relevance model
+                              </Typography>
+                              <Button
+                                size="sm"
+                                variant="plain"
+                                onClick={() => {
+                                  setField('model')('');
+                                  setModelPickerOpen(false);
+                                }}
+                                data-testid="datalake-research-model-use-default"
+                              >
+                                Use default
+                              </Button>
+                            </Stack>
+                          }
+                        />
+                      </Box>
+                    </ModalDialog>
+                  </Modal>
+                )}
               </FormControl>
 
               {draft.cadence !== 'off' && (
@@ -1597,117 +1775,17 @@ export function DataLakeResearchPanel({
                 />
                 <FormHelperText>
                   {errors.costCeilingUsd ??
-                    `Judgement spend for one run, paid from the lake owner's credits (their organization's pool if they belong to one). The run stops when it would exceed this. Approving a proposal also costs indexing. Maximum $${microUsdToUsdInput(
+                    `Judgement spend for one run, paid from the lake owner's credits (their organization's pool if they belong to one). The run stops when it would exceed this. Indexing an approved page is not counted against this ceiling. Maximum $${microUsdToUsdInput(
                       RESEARCH_COST_CEILING_MICRO_USD_LIMIT
                     )}.`}
                 </FormHelperText>
+                {dailyCostText && (
+                  <FormHelperText data-testid="datalake-research-daily-cost">{dailyCostText}</FormHelperText>
+                )}
                 {monthlyCostText && (
                   <FormHelperText data-testid="datalake-research-monthly-cost">{monthlyCostText}</FormHelperText>
                 )}
               </FormControl>
-
-              <Stack spacing={1.5} data-testid="datalake-research-sites-group">
-                <Typography level="title-sm">Which sites to use</Typography>
-                <FormControl size="sm">
-                  <FormLabel>Trusted sites</FormLabel>
-                  <Textarea
-                    minRows={2}
-                    placeholder="example.com"
-                    value={draft.trustedDomains}
-                    onChange={e => setField('trustedDomains')(e.target.value)}
-                    slotProps={{ textarea: { 'data-testid': 'datalake-research-trusted-input' } }}
-                  />
-                  <FormHelperText>
-                    One per line, subdomains included. List only sites whose content you control or vouch for, never
-                    hosts where anyone can publish.
-                  </FormHelperText>
-                </FormControl>
-
-                <FormControl size="sm" error={!!errors.maxAutoAdmits}>
-                  <Switch
-                    checked={draft.autoAdmitTrusted && parseList(draft.trustedDomains).length > 0}
-                    disabled={parseList(draft.trustedDomains).length === 0}
-                    onChange={e => setDraft(prev => ({ ...prev, autoAdmitTrusted: e.target.checked }))}
-                    endDecorator="Add trusted results automatically"
-                    slotProps={{ input: { 'data-testid': 'datalake-research-auto-admit-toggle' } }}
-                  />
-                  {parseList(draft.trustedDomains).length === 0 && (
-                    <FormHelperText data-testid="datalake-research-auto-admit-disabled-reason">
-                      Add a trusted site above to turn this on.
-                    </FormHelperText>
-                  )}
-                  <FormHelperText>
-                    A first-time result from a trusted site joins the lake without your approval. Anything you declined
-                    before, and every other site, still waits for review. Pages are checked again after the fetch, and
-                    the lake owner is recorded as the owner of the file.
-                  </FormHelperText>
-                  <FormHelperText data-testid="datalake-research-auto-admit-timing-help">
-                    Turning this off, or removing a trusted site, stops a run already in progress from adding more.
-                    Turning it on, adding sites or changing the limit applies from the next run.
-                  </FormHelperText>
-                </FormControl>
-
-                {draft.autoAdmitTrusted && parseList(draft.trustedDomains).length > 0 && (
-                  <FormControl size="sm" error={!!errors.maxAutoAdmits}>
-                    <FormLabel>Added automatically per run</FormLabel>
-                    <Input
-                      type="number"
-                      value={draft.maxAutoAdmits}
-                      onChange={e => setField('maxAutoAdmits')(e.target.value)}
-                      slotProps={{
-                        input: {
-                          'data-testid': 'datalake-research-auto-admit-cap',
-                          min: 1,
-                          max: RESEARCH_MAX_AUTO_ADMITS_LIMIT,
-                        },
-                      }}
-                    />
-                    <FormHelperText>
-                      {errors.maxAutoAdmits ?? autoAdmitCapHint(draft.maxAutoAdmits, draft.maxProposals)}
-                    </FormHelperText>
-                  </FormControl>
-                )}
-
-                <FormControl size="sm">
-                  <FormLabel>Sites to review</FormLabel>
-                  <Textarea
-                    minRows={2}
-                    placeholder="example.com"
-                    value={draft.reviewDomains}
-                    onChange={e => setField('reviewDomains')(e.target.value)}
-                    slotProps={{ textarea: { 'data-testid': 'datalake-research-review-input' } }}
-                  />
-                  <FormHelperText>
-                    One per line, subdomains included. This only narrows results when other sites are ignored.
-                  </FormHelperText>
-                </FormControl>
-
-                <FormControl size="sm">
-                  <FormLabel>Never these sites</FormLabel>
-                  <Textarea
-                    minRows={2}
-                    placeholder="example.net"
-                    value={draft.blockedDomains}
-                    onChange={e => setField('blockedDomains')(e.target.value)}
-                    slotProps={{ textarea: { 'data-testid': 'datalake-research-blocked-input' } }}
-                  />
-                  <FormHelperText>One per line, subdomains included. Wins over every other setting.</FormHelperText>
-                </FormControl>
-                <FormControl size="sm" error={!!errors.unlistedSources}>
-                  <FormLabel>Other sites</FormLabel>
-                  <Select
-                    value={draft.unlistedSources}
-                    onChange={(_e, value) => setDraft(prev => ({ ...prev, unlistedSources: value ?? 'review' }))}
-                    slotProps={{ button: { 'data-testid': 'datalake-research-unlisted-select' } }}
-                  >
-                    <Option value="review">Send to review</Option>
-                    <Option value="drop">Ignore</Option>
-                  </Select>
-                  <FormHelperText data-testid={errors.unlistedSources ? 'datalake-research-unlisted-error' : undefined}>
-                    {errors.unlistedSources ?? 'What happens to a result from a site that is not in the lists above.'}
-                  </FormHelperText>
-                </FormControl>
-              </Stack>
 
               <FormControl size="sm" error={!!errors.itemRules}>
                 <FormLabel>Item rules</FormLabel>
@@ -1843,11 +1921,7 @@ export function DataLakeResearchPanel({
             <Box key={run.id} data-testid="datalake-research-run-row">
               <Stack spacing={0.5}>
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Chip
-                    size="sm"
-                    color={RUN_STATUS_COLOR[runStateLabel(run)]}
-                    data-testid="datalake-research-run-status"
-                  >
+                  <Chip size="sm" color={runStatusColor(run)} data-testid="datalake-research-run-status">
                     {runStatusWord(run)}
                   </Chip>
                   {run.trigger === 'periodic' && (
@@ -1859,7 +1933,7 @@ export function DataLakeResearchPanel({
                     {runConfigLabel(run, configById)}
                   </Typography>
                   <Typography level="body-xs" textColor="text.tertiary" data-testid="datalake-research-run-when">
-                    {[formatWhen(runStartedAt(run)), formatSpend(run.spentMicroUsd), judgeLabel(run)]
+                    {[formatWhen(runStartedAt(run)), formatSpend(run.spentMicroUsd), judgeLabel(run, modelLabelById)]
                       .filter(Boolean)
                       .join(' \u00b7 ')}
                   </Typography>
@@ -1899,9 +1973,13 @@ export function DataLakeResearchPanel({
                       size="sm"
                       variant="plain"
                       disabled={savingConfigId === run.configId || deletingConfigId === run.configId}
-                      onClick={() =>
-                        openEdit(configById.get(run.configId)!, { forceAdvanced: true, focusLever: runFocusLever(run) })
-                      }
+                      onClick={() => {
+                        const lever = runFocusLever(run);
+                        openEdit(configById.get(run.configId)!, {
+                          forceAdvanced: !lever || !SITE_LIST_FOCUS_LEVERS.has(lever),
+                          focusLever: lever,
+                        });
+                      }}
                       data-testid={`datalake-research-run-adjust-${run.id}`}
                     >
                       Adjust settings

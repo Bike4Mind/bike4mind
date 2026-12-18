@@ -40,28 +40,30 @@ describe('shellApproval command shape', () => {
   const covered = (gate: ApprovalGate, prompt: ApprovalPrompt) =>
     !!prompt.always?.shape && gate.coversShape('s', prompt.always.namespace, prompt.always.shape);
 
-  const unfollowed = 'tmp=$(mktemp) && git diff > "$tmp" && wc -l "$tmp"';
+  const unfollowed = 'tmp=$(mktemp -u) && git diff > "$tmp" && wc -l "$tmp"';
 
   it('offers a shape for a command the scan cannot follow, keyed to its folder', async () => {
     const prompt = await approve(unfollowed);
     expect(prompt.unchecked).toBe(true);
-    expect(prompt.always?.shape).toBe(`${project}\x00tmp=$(mktemp) && git diff > "\x00tmp\x00" && wc -l "\x00tmp\x00"`);
+    expect(prompt.always?.shape).toBe(
+      `${project}\x00tmp=$(mktemp -u) && git diff > "\x00tmp\x00" && wc -l "\x00tmp\x00"`
+    );
   });
 
   it('covers the same command however its variables are spelled once allowed in this chat', async () => {
     const gate = new ApprovalGate();
     await allowInChat(gate, await approve(unfollowed));
-    expect(covered(gate, await approve('tmp=$(mktemp) && git diff > "${tmp}" && wc -l "${tmp}"'))).toBe(true);
-    expect(covered(gate, await approve('tmp=$(mktemp) && git diff > "$tmp" && wc -l "$TMPDIR"'))).toBe(false);
+    expect(covered(gate, await approve('tmp=$(mktemp -u) && git diff > "${tmp}" && wc -l "${tmp}"'))).toBe(true);
+    expect(covered(gate, await approve('tmp=$(mktemp -u) && git diff > "$tmp" && wc -l "$TMPDIR"'))).toBe(false);
   });
 
   it('does not cover the same command with another structure or program', async () => {
     const gate = new ApprovalGate();
     await allowInChat(gate, await approve(unfollowed));
     for (const other of [
-      'tmp=$(mktemp) && git diff > "$tmp" ; wc -l "$tmp"',
-      'tmp=$(mktemp) && git diff > "$tmp" && cat "$tmp"',
-      'tmp=$(mktemp) && git diff > "$tmp" 2> err && wc -l "$tmp"',
+      'tmp=$(mktemp -u) && git diff > "$tmp" ; wc -l "$tmp"',
+      'tmp=$(mktemp -u) && git diff > "$tmp" && cat "$tmp"',
+      'tmp=$(mktemp -u) && git diff > "$tmp" 2> err && wc -l "$tmp"',
     ]) {
       expect(covered(gate, await approve(other))).toBe(false);
     }

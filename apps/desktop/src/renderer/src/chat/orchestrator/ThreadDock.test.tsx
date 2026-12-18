@@ -244,6 +244,21 @@ describe('ThreadDock', () => {
       expect(query('orchestrator-dock-header')).not.toBeNull();
     });
 
+    it('drops the header over a scene but still closes on Escape and keeps its name', async () => {
+      const onClose = vi.fn();
+      await themed.render(
+        <ThreadDock mode="docked" hostRef={() => {}} onClose={onClose} scene={{}}>
+          <div data-testid="thread-content" />
+        </ThreadDock>
+      );
+      expect(query('orchestrator-dock-header')).toBeNull();
+      expect(query('orchestrator-dock-close-btn')).toBeNull();
+      expect(el('orchestrator-dock').getAttribute('role')).toBe('region');
+      expect(el('orchestrator-dock').getAttribute('aria-label')).toBe('Conversation');
+      expect(escape().defaultPrevented).toBe(true);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
     it('has no header in the chat layout', async () => {
       await renderClosable('chat', vi.fn());
       expect(query('orchestrator-dock-header')).toBeNull();

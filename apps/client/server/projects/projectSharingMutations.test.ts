@@ -15,6 +15,7 @@ const { findShareAccessById, reserveBudget, createInvite, leaveProject, createAc
 
 vi.mock('@bike4mind/database', () => ({
   spaceRepository: {},
+  spaceAuditRepository: {},
   adminSettingsRepository: {},
   projectRepository: { shareable: { findShareAccessById } },
   activityRepository: { createActivity },

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import {
   IJiraWebhookSubscriptionDocument,
   IJiraWebhookSubscriptionRepository,
@@ -128,7 +129,7 @@ class JiraWebhookSubscriptionRepository
         autoDisabledAt: null, // Not already auto-disabled
       },
       { $inc: { consecutiveFailures: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (incrementResult) {
@@ -149,7 +150,7 @@ class JiraWebhookSubscriptionRepository
             autoDisabledReason: reason,
             circuitBreakerOpenedAt: new Date(),
           },
-          { new: true }
+          { returnDocument: 'after' }
         );
 
         return {

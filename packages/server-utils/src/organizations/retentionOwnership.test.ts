@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IUserDocument } from '@bike4mind/common';
 const findById = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/database', () => ({ organizationRepository: { findById } }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: { findById } }));
 import { resolveRetentionOrganization } from './retentionOwnership';
 
 const user = { id: 'member', organizationId: 'selected' } as IUserDocument;

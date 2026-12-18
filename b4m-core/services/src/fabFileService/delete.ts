@@ -9,8 +9,9 @@ import {
   ISessionRepository,
   IUserRepository,
   LakeMembershipChangeOrigin,
+  secureParameters,
+  UnauthorizedError,
 } from '@bike4mind/common';
-import { secureParameters, UnauthorizedError } from '@bike4mind/utils';
 import { z } from 'zod';
 import { findMemberLakesForFile } from '../dataLakeService/chunkPolicyConflict';
 import { satisfiesMembershipScope, type MembershipLake } from '../dataLakeService/lakeMembership';

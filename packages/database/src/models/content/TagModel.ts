@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import {
@@ -80,7 +81,7 @@ class FileTagRepository extends BaseRepository<IFileTag> implements IFileTagRepo
   }
 
   // Strips the `type` discriminator key. Last-writer-wins like BaseRepository.update. Returns the
-  // post-update doc (`_plainUpdate` uses `new: true`); the sole caller (tagService/update) discards it.
+  // post-update doc (`_plainUpdate` returns the post-update doc); the sole caller (tagService/update) discards it.
   update(data: Partial<IFileTag>, options?: RepositoryUpdateOptions<IFileTag>): Promise<IFileTag | null>;
   update(data: RepositoryPatch<IFileTag>, options?: RepositoryUpdateOptions<IFileTag>): Promise<IFileTag | null>;
   async update({ type: _, ...data }: Partial<IFileTag>, options?: RepositoryUpdateOptions<IFileTag>) {
@@ -202,7 +203,7 @@ class FileTagRepository extends BaseRepository<IFileTag> implements IFileTagRepo
         },
         {
           upsert: true,
-          new: true,
+          returnDocument: 'after',
           setDefaultsOnInsert: true,
         }
       );
@@ -217,7 +218,7 @@ class FileTagRepository extends BaseRepository<IFileTag> implements IFileTagRepo
           {
             $set: { lastActivityAt: new Date() },
           },
-          { new: true }
+          { returnDocument: 'after' }
         );
         return result?.toJSON() || null;
       }

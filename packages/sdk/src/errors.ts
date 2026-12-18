@@ -4,9 +4,8 @@ type QuestState = components['schemas']['getQuestResponse200'];
 
 /**
  * A non-2xx response. `message` is the envelope's `error` (`ErrorResponse` in the spec); branch on `status` and
- * `errorCode`, never on the prose. The deprecated `name` field is deliberately not surfaced. An OAuth body
- * (a snake_case `error` code + `error_description`, no `errorCode`) maps `error` to `errorCode` and
- * `error_description` to `message`.
+ * `errorCode`, never on the prose. An OAuth body (a snake_case `error` code + `error_description`, no
+ * `errorCode`) maps `error` to `errorCode` and `error_description` to `message`.
  */
 export class B4mApiError extends Error {
   readonly status: number;

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Context, SQSEvent } from 'aws-lambda';
 import type { Logger } from '@bike4mind/observability';
+import type { CompletionMeter } from '@bike4mind/services/billing/completionMeter';
 import mongoose from 'mongoose';
 import {
   DataLakeModel,
@@ -26,10 +27,15 @@ vi.mock('@bike4mind/services', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services')>()),
   apiKeyService: { getEffectiveLLMApiKeys: async () => ({}) },
 }));
-vi.mock('@bike4mind/services/llm', () => ({
+vi.mock('@bike4mind/services/llm', async () => ({
+  lakeMemoryExtractionInput: (await import('../../../../b4m-core/services/src/llm/LakeMemoryExtractionService'))
+    .lakeMemoryExtractionInput,
   LakeMemoryExtractionService: class {
     evaluate = evaluate;
   },
+}));
+vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
+  createCompletionMeter: () => async () => ({ settle: async () => 0, refund: async () => {} }),
 }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({
   sendToQueue: send,
@@ -95,6 +101,12 @@ async function beliefs() {
   );
 }
 
+async function settledFacts({ docText, meter }: { docText: string; meter: CompletionMeter }) {
+  const reservation = await meter({ id: 'fixture-model' } as never, [], 1);
+  await reservation.settle({});
+  return [{ fact: docText }];
+}
+
 beforeAll(async () => {
   server = await createMongoServer();
   await mongoose.connect(server.getUri());
@@ -135,7 +147,7 @@ beforeEach(async () => {
     });
     await FabFileChunk.collection.insertOne({ fabFileId: String(id), text });
   }
-  evaluate.mockImplementation(async ({ docText }: { docText: string }) => [{ fact: docText }]);
+  evaluate.mockImplementation(settledFacts);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -217,9 +229,10 @@ describe('local lake-memory registered consumer', () => {
     const realNow = Date.now.bind(Date);
     let elapsed = 0;
     vi.spyOn(Date, 'now').mockImplementation(() => realNow() + elapsed);
-    evaluate.mockImplementation(async ({ docText }: { docText: string }) => {
+    evaluate.mockImplementation(async (input: Parameters<typeof settledFacts>[0]) => {
+      const facts = await settledFacts(input);
       elapsed = 540_000;
-      return [{ fact: docText }];
+      return facts;
     });
     send.mockRejectedValueOnce(new Error('broker unavailable'));
     await deliver();
@@ -228,7 +241,7 @@ describe('local lake-memory registered consumer', () => {
     expect((await dataLakeRepository.findById(lakeId))?.lakeMemoryCursor).toBe(ids[0]);
     expect(send).toHaveBeenCalledWith('http://sqs/lake-memory', { ...payload(), slice: 1 });
     elapsed = 0;
-    evaluate.mockImplementation(async ({ docText }: { docText: string }) => [{ fact: docText }]);
+    evaluate.mockImplementation(settledFacts);
     await deliver(payload(), 2);
     expect(await beliefs()).toHaveLength(2);
     expect((await dataLakeRepository.findById(lakeId))?.lakeMemoryCursor).toBeNull();
@@ -239,16 +252,17 @@ describe('local lake-memory registered consumer', () => {
     const realNow = Date.now.bind(Date);
     let elapsed = 0;
     vi.spyOn(Date, 'now').mockImplementation(() => realNow() + elapsed);
-    evaluate.mockImplementation(async ({ docText }: { docText: string }) => {
+    evaluate.mockImplementation(async (input: Parameters<typeof settledFacts>[0]) => {
+      const facts = await settledFacts(input);
       elapsed = 540_000;
-      return [{ fact: docText }];
+      return facts;
     });
     await deliver();
     expect(await beliefs()).toHaveLength(1);
     const continuation = send.mock.calls[0][1];
     expect(continuation).toEqual({ ...payload(), slice: 1 });
     elapsed = 0;
-    evaluate.mockImplementation(async ({ docText }: { docText: string }) => [{ fact: docText }]);
+    evaluate.mockImplementation(settledFacts);
     await deliver(continuation);
     expect(await beliefs()).toEqual([
       { fact: 'The amber engine produces 12 watts.', sources: [ids[0]] },

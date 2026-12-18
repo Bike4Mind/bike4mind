@@ -80,4 +80,15 @@ describe('POST /api/v1/agent-executions - attached files need files:read', () =>
     await captured.handler!(request(['ai:chat'], { file_ids: [] }), response());
     expect(mockStartAgentExecution).toHaveBeenCalledTimes(3);
   });
+
+  it('forwards public_lakes to the start as publicLakes', async () => {
+    await captured.handler!(
+      { ...request(['ai:chat'], {}), validated: { ...request(['ai:chat'], {}).validated, public_lakes: 'followed' } },
+      response()
+    );
+    expect(mockStartAgentExecution).toHaveBeenCalledWith(
+      expect.objectContaining({ publicLakes: 'followed' }),
+      expect.anything()
+    );
+  });
 });

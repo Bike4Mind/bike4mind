@@ -76,7 +76,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       throw err;
     }
     // Only the request that wrote the ledger row reports the payout, so two quick clicks do not each announce it.
-    if (result.outcome === 'paid') return res.status(200).json({ key, creditsAwarded: gear.credits });
+    if (result.outcome === 'paid') return res.status(200).json({ key, creditsAwarded: result.creditsAdded });
     if (result.outcome === 'queued') return res.status(202).json({ key, queued: true });
     if (result.outcome === 'blocked') return res.status(403).json({ error: 'account_blocked' });
     return res.status(200).json({ key, alreadyClaimed: true });

@@ -487,7 +487,7 @@ export const LLMProvider: React.FC = () => {
   // so the fallback works even where no Anthropic API key is configured. Mirrors the server-side
   // `DefaultAPIModel` default. Opus/Fable are an explicit opt-in via the model picker.
   // An admin-configured 'DefaultAPIModel' setting still overrides this in-code fallback.
-  const adminDefaultTextModel = getSetting('DefaultAPIModel', ChatModels.CLAUDE_5_SONNET_BEDROCK);
+  const adminDefaultTextModel = getSetting('DefaultAPIModel', ChatModels.CLAUDE_5_5_SONNET_BEDROCK);
 
   // Extract primitive booleans so the effect dep array contains stable values
   // rather than the experimentalFeatures object reference (recreated on every settings update)

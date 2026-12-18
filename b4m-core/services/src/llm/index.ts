@@ -7,6 +7,14 @@ export * from './artifactGating';
 export * from './forcedRetrievalAbstention';
 export * from './ImageGeneration';
 export * from './ChatCompletionFeatures';
+export type {
+  AdminAssistantBudget,
+  AdminAssistantBudgetHold,
+  AdminAssistantBudgetLimit,
+  AdminAssistantBudgetPlan,
+  AdminAssistantBudgetRefusal,
+  AdminAssistantTurnUsage,
+} from './chatPayer';
 export * from './ImageEdit';
 export * from './imageModerationGate';
 export * from './refineText';
@@ -34,6 +42,7 @@ export {
 } from '../completionCreditBudget';
 export { buildToolUsageEvent, recordToolUsageEvent } from './tools/ToolBuilder';
 export { buildSubagentUsageMeta, type SubagentUsageMeta } from './tools/implementation/delegateToAgent';
+export { runBlogPendingAction } from './tools/implementation/blogPendingAction';
 export * from './systemPromptDisclosure';
 export * from './toolAvailability';
 export * from './recentGeneratedImagesNote';
@@ -67,6 +76,7 @@ export {
   resolveWebSearchProvider,
   resolveWebSearchProviders,
   searchWithHedge,
+  searchResearchPages,
   safeHostname,
 } from './tools/implementation/websearch';
 export type { WebSearchOptions, WebSearchProvider, WebSearchProviderResult } from './tools/implementation/websearch';

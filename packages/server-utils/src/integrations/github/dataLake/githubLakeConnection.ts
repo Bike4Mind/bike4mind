@@ -65,6 +65,7 @@ import {
   getGitHubLakeAppConfig,
   getInstallation,
   gitHubErrorStatus,
+  getTokenUser,
   listInstallerVisibleRepositories,
   listUserInstallations,
   type GitHubLakeAppConfig,
@@ -441,6 +442,7 @@ export async function completeGitHubLakeConnection(params: {
   if (!repository) {
     throw new ForbiddenError('Your GitHub account cannot access that repository through the data-lake GitHub App.');
   }
+  const gitHubUser = await withGitHubLakeUserToken(config, nonceHash, () => getTokenUser(userToken));
 
   const installation = await getInstallation(config, installationId);
   const violation = findInstallationPolicyViolation(installation);
@@ -461,6 +463,7 @@ export async function completeGitHubLakeConnection(params: {
           repositoryId: repository.id,
           repositoryFullName: repository.fullName,
           connectedBy: user.id,
+          connectedByGitHubId: gitHubUser.id,
           connectedAt: new Date(),
         })
       )

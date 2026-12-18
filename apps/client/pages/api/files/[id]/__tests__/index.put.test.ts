@@ -56,7 +56,7 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
 // stubbed. `fabFileRepository` here is a bare object (not the real repository) since the route
 // only reaches `.shareable.findUpdateAccessById` and `.update` on the PUT path under test.
 // Spread the real module first so a transitively-loaded model (Subscription, via the route's
-// dataLakes -> entitlements chain) still finds `mongoose`/`executeFacetCompatible`/BaseRepository
+// dataLakes -> entitlements chain) still finds `mongoose`/BaseRepository
 // at import time - a full-replace mock omits those and fails the suite to load depending on which
 // test in the shard loads the chain first.
 vi.mock('@bike4mind/database', async importOriginal => ({
@@ -103,6 +103,15 @@ vi.mock('@bike4mind/database', async importOriginal => ({
   userRepository: {},
   withTransaction: (fn: () => Promise<unknown>) => fn(),
   User: {},
+}));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  adminSettingsRepository: { findBySettingNames: h.findBySettingNames, findAll: h.findAll },
+}));
+vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  lakeConfigChangeEventRepository: { record: h.recordConfigChange },
 }));
 
 // Stubbed so the real one's entitlement + org-admin Mongo reads stay out of this spec; the actor

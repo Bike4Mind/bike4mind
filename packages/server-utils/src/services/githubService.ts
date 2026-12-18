@@ -269,6 +269,10 @@ export type GitHubOrganizationServiceResult =
   | { ok: true; service: GitHubService; connectionType: 'github_app' | 'service_account' }
   | { ok: false; reason: 'missing' | 'disabled' | 'suspended' | 'misconfigured' | 'error' };
 
+export type GitHubPlatformServiceResult =
+  | { ok: true; service: GitHubService; connectionType: 'github_app' | 'service_account' }
+  | { ok: false; reason: 'missing' | 'not_platform' | 'disabled' | 'suspended' | 'misconfigured' | 'error' };
+
 export interface GitHubContributor {
   login: string;
   contributions: number;
@@ -461,6 +465,51 @@ export class GitHubService {
       return { ok: true, service, connectionType: connection.connectionType };
     } catch (error) {
       logger.error('[GitHubService] Error creating service for organization', { orgId, error });
+      return { ok: false, reason: error instanceof GitHubConfigurationError ? 'misconfigured' : 'error' };
+    }
+  }
+
+  /**
+   * Factory for a named platform connection (no organization, not the system default).
+   * Refuses with 'not_platform' for the system default and for organization rows.
+   */
+  static async forPlatformConnection(connectionId: string, logger: Logger): Promise<GitHubPlatformServiceResult> {
+    try {
+      const row = await orgGitHubConnectionRepository.findById(connectionId);
+      if (!row) {
+        logger.warn('[GitHubService] No GitHub connection found for id', { connectionId });
+        return { ok: false, reason: 'missing' };
+      }
+
+      if (row.isSystemDefault || row.organizationId || row.connectionType !== 'github_app') {
+        logger.warn('[GitHubService] GitHub connection is not a platform connection', { connectionId });
+        return { ok: false, reason: 'not_platform' };
+      }
+
+      const connection = await orgGitHubConnectionRepository.findPlatformConnectionByIdWithCredentials(connectionId);
+      if (!connection) {
+        logger.warn('[GitHubService] GitHub connection is not a platform connection', { connectionId });
+        return { ok: false, reason: 'not_platform' };
+      }
+
+      if (!connection.enabled) {
+        logger.warn('[GitHubService] GitHub connection is disabled', { connectionId });
+        return { ok: false, reason: 'disabled' };
+      }
+
+      if (connection.suspendedAt) {
+        logger.warn('[GitHubService] GitHub connection is suspended', {
+          connectionId,
+          suspendedAt: connection.suspendedAt,
+          suspendedBy: connection.suspendedBy,
+        });
+        return { ok: false, reason: 'suspended' };
+      }
+
+      const service = await GitHubService.createFromConnection(connection, logger);
+      return { ok: true, service, connectionType: connection.connectionType };
+    } catch (error) {
+      logger.error('[GitHubService] Error creating service for platform connection', { connectionId, error });
       return { ok: false, reason: error instanceof GitHubConfigurationError ? 'misconfigured' : 'error' };
     }
   }

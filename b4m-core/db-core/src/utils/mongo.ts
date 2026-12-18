@@ -1,16 +1,5 @@
 import { Logger } from '@bike4mind/observability';
 import mongoose, { ConnectOptions } from 'mongoose';
-import {
-  getDocumentDBCertificate,
-  isDocumentDBConnection,
-  addCertificateToUri,
-} from '../certs/documentdb-cert-manager';
-import { USE_DOCUMENTDB } from './documentdb-compat';
-
-export const DOCUMENTDB_DEPRECATION_WARNING =
-  'AWS DocumentDB support is deprecated and will be removed in a future release. ' +
-  'Migrate to MongoDB Atlas or MongoDB Community 7 or later.';
-let documentDBDeprecationWarned = false;
 
 /**
  * Sleep utility for retry delays
@@ -161,37 +150,21 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
     return true;
   }
 
-  if (!documentDBDeprecationWarned && (isDocumentDBConnection(url) || USE_DOCUMENTDB())) {
-    documentDBDeprecationWarned = true;
-    logger.warn(DOCUMENTDB_DEPRECATION_WARNING);
-  }
-
-  // Check if this is a DocumentDB connection and handle certificate
-  let connectionUrl = url;
-  if (isDocumentDBConnection(url)) {
-    logger.info('Detected DocumentDB connection, setting up TLS certificate');
-    const { certPath, certExists } = getDocumentDBCertificate();
-    if (!certExists) {
-      logger.info(`Created DocumentDB certificate at ${certPath}`);
-    }
-    connectionUrl = addCertificateToUri(url, certPath);
-  }
-
   // Allow pool size to be configured via environment variable for better local dev performance
   const maxPoolSize = process.env.MONGODB_MAX_POOL_SIZE ? parseInt(process.env.MONGODB_MAX_POOL_SIZE, 10) : 2;
 
   const options: ConnectOptions = {
-    // Causes indexes to be built automatically. This is the default, but
-    // here we make it explicit:
-    autoIndex: true,
+    // sst.config.ts sets the flag on stages whose deploy runs the DatabaseMigrator, which builds every
+    // collection and index (apps/workers/src/database/manageDatabase.ts), so connecting skips them.
+    ...(process.env.MONGODB_MIGRATOR_BUILDS_INDEXES === 'true'
+      ? { autoIndex: false, autoCreate: false }
+      : { autoIndex: true }),
     minPoolSize: isServerlessRuntime() ? 0 : 1,
     // One connection per request is likely enough; 2 may be more than needed.
     maxPoolSize,
     // Expire stale sockets for every serverless deployment, including Atlas.
     // Long-running processes retain the driver default; an explicit 0 disables expiry.
-    ...((isServerlessRuntime() ||
-      isDocumentDBConnection(url) ||
-      process.env.MONGODB_MAX_IDLE_TIME_MS !== undefined) && {
+    ...((isServerlessRuntime() || process.env.MONGODB_MAX_IDLE_TIME_MS !== undefined) && {
       maxIdleTimeMS: parseInt(process.env.MONGODB_MAX_IDLE_TIME_MS || String(SERVERLESS_IDLE_TIME_MS), 10),
     }),
     // Connection timeout settings to handle Lambda cold starts and network issues
@@ -199,8 +172,7 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
     connectTimeoutMS: 30000, // 30s to establish initial connection
     socketTimeoutMS: 45000, // 45s for socket operations
     // Retry settings for transient failures
-    // DocumentDB doesn't support retryable writes, so disable for DocumentDB connections
-    retryWrites: !isDocumentDBConnection(url),
+    retryWrites: true,
     retryReads: true,
     ...overrides,
   };
@@ -217,7 +189,7 @@ const ensureConnection = async (url: string, logger?: Logger, overrides?: Connec
         await sleep(delay);
       }
 
-      await mongoose.connect(connectionUrl, options);
+      await mongoose.connect(url, options);
       if (attempt > 0) {
         logger.info(`MongoDB connection succeeded on retry ${attempt}`);
       }
@@ -293,6 +265,18 @@ export function runAfterCommit(
   if (!queue) return false;
   queue.set(key, work);
   return true;
+}
+
+/**
+ * Runs `fn` outside the caller's transaction: its Mongoose queries take no ambient session from
+ * `transactionAsyncLocalStorage`, so its writes commit on their own, are visible to concurrent requests at
+ * once, and survive the caller's rollback or retry. Raw driver calls behave as they do anywhere else.
+ */
+export function outsideTransaction<T>(fn: () => Promise<T>): Promise<T> {
+  // A real Mongoose internal, not in its public types (see withAlsSession below).
+  const als = (mongoose as unknown as { transactionAsyncLocalStorage?: { exit<R>(callback: () => R): R } })
+    .transactionAsyncLocalStorage;
+  return als ? als.exit(fn) : fn();
 }
 
 /**
@@ -536,7 +520,7 @@ function castIdFilter(filter: Record<string, unknown>): Record<string, unknown> 
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- plugin statics are typed against the `any` schema generic
 function withAlsSession(model: mongoose.Model<any>, options: Record<string, unknown> | undefined) {
-  // `transactionAsyncLocalStorage` is a real Mongoose 8 internal but not in its public types;
+  // `transactionAsyncLocalStorage` is a real Mongoose internal but not in its public types;
   // narrow via `unknown` rather than `any` to keep the access typed. Shape mirrors the store
   // Mongoose sets in connection.transaction() (`{ session }`).
   const als = (
@@ -642,18 +626,16 @@ export const softDeletePlugin = (
   };
 
   // Filter out soft-deleted documents by default; callers opt in via includeDeleted.
-  schema.pre('find', function (next) {
+  schema.pre('find', function () {
     if (!this.getOptions().includeDeleted) {
       this.where({ deletedAt: null });
     }
-    next();
   });
 
-  schema.pre('findOne', function (next) {
+  schema.pre('findOne', function () {
     if (!this.getOptions().includeDeleted) {
       this.where({ deletedAt: null });
     }
-    next();
   });
 
   // Same default for update and replace queries, so a whole-doc BaseRepository.update(snapshot) - which
@@ -671,7 +653,7 @@ export const softDeletePlugin = (
   schema.pre(
     ['findOneAndUpdate', 'updateOne', 'updateMany', 'findOneAndReplace', 'replaceOne'],
     { document: false, query: true },
-    function (next) {
+    function () {
       const opts = this.getOptions();
       // Query#op is set at runtime for every verb but missing from Mongoose's typings.
       const { op } = this as unknown as { op: string };
@@ -691,22 +673,21 @@ export const softDeletePlugin = (
       ) {
         this.where({ deletedAt: null });
       }
-      next();
     }
   );
 
   // Document-level middleware for deleteOne/deleteMany
-  schema.pre(['deleteOne', 'deleteMany'], { document: true, query: false }, async function (next) {
+  schema.pre(['deleteOne', 'deleteMany'], { document: true, query: false }, async function () {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Mongoose middleware 'this' type is dynamic
     if ((this as any).getOptions?.().hardDelete) {
-      return next();
+      return;
     }
     await this.softDelete();
   });
 
-  schema.pre(['findOneAndDelete'], { document: false, query: true }, async function (next) {
+  schema.pre(['findOneAndDelete'], { document: false, query: true }, async function () {
     if (this.getOptions().hardDelete) {
-      return next();
+      return;
     }
     // Auto-convert findOneAndDelete to soft delete instead of throwing
     // This is safer than throwing as it prevents accidental data loss
@@ -723,7 +704,6 @@ export const softDeletePlugin = (
     // This means the operation won't return the deleted document
     // If you need the document, use findOneAndUpdate with { $set: { deletedAt: new Date() } } directly
     this.setQuery({ _id: null }); // Set impossible filter to prevent actual deletion
-    return next();
   });
 
   schema.index({ deletedAt: 1 }, { sparse: true, background: false });

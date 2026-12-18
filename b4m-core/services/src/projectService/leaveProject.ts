@@ -6,8 +6,10 @@ import {
   ISessionRepository,
   IUserDocument,
   IUserRepository,
+  NotFoundError,
+  UnauthorizedError,
+  secureParameters,
 } from '@bike4mind/common';
-import { NotFoundError, UnauthorizedError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 
 export const leaveProjectParamsSchema = z.object({

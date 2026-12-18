@@ -120,7 +120,6 @@ const UNREACHABLE_ON_SELF_HOST: Record<string, string> = {
   // queues and declaring them in the open-core manifest would be wrong, not merely unnecessary.
   // They are listed here (not registered) precisely so that stays a stated decision.
   tavernHeartbeatQueue: 'premium overlay (b4m-tavern) handler; open core cannot consume it',
-  optihashiRunCompletionQueue: 'premium overlay handler; open core cannot consume it',
   bobRunQueue: 'premium overlay handler; open core cannot consume it',
   libreoncologyAudioRenderQueue: 'premium overlay handler; open core cannot consume it',
 };
@@ -156,7 +155,6 @@ const PENDING_SCOPE_DECISION: Record<string, string> = {
   // ever evaluated.
   whatsNewGenerationQueue:
     'release-notes pipeline and admin highlights route; self-host needs a content-generation consumer',
-  secopsTriageQueue: 'admin security-dashboard ingest; needs Prowler and AWS findings',
   sreJobQueue: 'admin SRE rerun/retry routes; handler needs Bedrock and CloudWatch',
 
   // Publish enqueues on every bundle publish, but the enqueue skips quietly when no URL resolves,

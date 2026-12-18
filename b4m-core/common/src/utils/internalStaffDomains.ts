@@ -49,6 +49,16 @@ export function internalStaffEmailRegex(domains: string[]): RegExp | null {
 }
 
 /**
+ * Whether an email address is on one of the staff domains, matched whole and case-insensitively. The one
+ * definition of "internal" for email campaign audiences: the internal_staff segment query, its admin
+ * count and isInternalOnlyAudience all go through it. An empty domain list matches nothing.
+ */
+export function isInternalStaffEmail(email: string | null | undefined, staffDomains: readonly string[]): boolean {
+  const staffRegex = internalStaffEmailRegex([...staffDomains]);
+  return !!staffRegex && typeof email === 'string' && staffRegex.test(email);
+}
+
+/**
  * Whether an account is the team's own by what it is, for setting `User.isInternal`: an admin, or
  * an email on one of `staffDomains`. The domain is matched whole and case-insensitively, as
  * internalStaffEmailRegex matches it, so `x@notstaff.example` is not staff of `staff.example`.
@@ -59,8 +69,7 @@ export function isInternalIdentity(
   staffDomains: readonly string[]
 ): boolean {
   if (identity.isAdmin === true) return true;
-  const staffRegex = internalStaffEmailRegex([...staffDomains]);
-  return !!staffRegex && typeof identity.email === 'string' && staffRegex.test(identity.email);
+  return isInternalStaffEmail(identity.email, staffDomains);
 }
 
 /**
@@ -85,4 +94,27 @@ export function internalAccountCondition(userPath: string, staffRegex: RegExp | 
       ...(staffRegex ? [{ [`${userPath}.email`]: { $regex: staffRegex } }] : []),
     ],
   };
+}
+
+/** The user fields isInternalActor reads. */
+export type InternalActorFields = {
+  email?: string | null;
+  isAdmin?: boolean | null;
+  isSystem?: boolean | null;
+  isSynthetic?: boolean | null;
+  isInternal?: boolean | null;
+  emailVerified?: boolean | null;
+  serviceAccountOrganizationId?: string | null;
+};
+
+/**
+ * True when the account is the team's own rather than a customer: staff (admin or a verified staff-domain email),
+ * an account flagged Internal for analytics, a test account, or any system or org service account.
+ * Abuse detectors use this to leave out patterns made up only of such accounts; keep it the one place
+ * that decides, so a new detector does not repeat the miss.
+ */
+export function isInternalActor(account: InternalActorFields, staffDomains: readonly string[]): boolean {
+  if (INTERNAL_ACCOUNT_FLAGS.some(flag => account[flag] === true)) return true;
+  if (account.isInternal === true || !!account.serviceAccountOrganizationId) return true;
+  return account.emailVerified === true && isInternalIdentity({ email: account.email }, staffDomains);
 }

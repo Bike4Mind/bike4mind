@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddressInfo } from 'net';
+import { createRequire } from 'node:module';
 import { request as httpRequest, type Server } from 'http';
 import express from 'express';
 import { OutputBudgetExhaustedError } from '@bike4mind/llm-adapters';
@@ -8,6 +9,18 @@ import { checkApiKeyRateLimitOrThrow, checkRateLimit } from '@bike4mind/server-u
 import { logCompletionAnalytics } from '@server/utils/logCompletionAnalytics';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
+
+import { ServerLlmBackend } from '../../../../../packages/cli/src/llm/ServerLlmBackend';
+import { FallbackLlmBackend } from '../../../../../packages/cli/src/llm/FallbackLlmBackend';
+import type { ApiClient } from '../../../../../packages/cli/src/auth/ApiClient';
+const cliLogs = vi.hoisted(() => ({
+  debug: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  formatBytes: () => 'bytes',
+}));
+vi.mock('../../../../../packages/cli/src/utils/Logger', () => ({ logger: cliLogs }));
 
 // Real @bike4mind/common (pure SSE helpers + the published stream-event schema, which
 // these tests parse frames against). Only the seams below are mocked.
@@ -104,6 +117,25 @@ vi.mock('@bike4mind/database', () => ({
   userApiKeyRepository: { findById: vi.fn().mockResolvedValue({ id: 'key-1', name: 'cli' }) },
   platformEndUserRepository: { recordSeen: mockRecordPlatformEndUser },
 }));
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/auth/UserModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CompletionRunModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    completionRunRepository: root.completionRunRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async () => {
+  const root = await import('@bike4mind/database');
+  return {
+    cacheRepository: root.cacheRepository,
+  };
+});
 
 const mockResolveActiveOrg = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/utils/resolveActiveOrg', () => ({ resolveActiveOrg: mockResolveActiveOrg }));
@@ -168,6 +200,7 @@ import {
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   ForbiddenError,
   HTTPError,
+  CompletionUsageRecordingError,
   InsufficientCreditsErrorSchema,
   RUN_BUDGET_EXHAUSTED_ERROR_CODE,
   ScopeForbiddenErrorSchema,
@@ -358,6 +391,24 @@ describe('JWT rate limiting', () => {
     expect(String(body.error)).toMatch(/^Rate limit exceeded/);
   });
 
+  // The hosted service can load both builds of @bike4mind/common, so the limiter's error may come
+  // from the CJS copy while this route imports the ESM one.
+  it.each([
+    ['this build', () => TooManyRequestsError],
+    [
+      'the CJS build',
+      () =>
+        (createRequire(import.meta.url)('@bike4mind/common') as { TooManyRequestsError: typeof TooManyRequestsError })
+          .TooManyRequestsError,
+    ],
+  ])('skips the failure analytics row for a rate-limit 429 from %s', async (_label, errorClass) => {
+    const RateLimitError = errorClass();
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(new RateLimitError('Rate limit exceeded.', { retryAfter: 900 }));
+    vi.mocked(logCompletionAnalytics).mockClear();
+    await expectJsonError(await post(), 429);
+    expect(vi.mocked(logCompletionAnalytics)).not.toHaveBeenCalled();
+  });
+
   it('answers a free-tier daily cap refusal with 429, Retry-After and its errorCode, not a 422', async () => {
     mockCheckFreeTierDailySpendCap.mockRejectedValueOnce(
       new TooManyRequestsError('Daily free usage limit reached.', {
@@ -370,6 +421,41 @@ describe('JWT rate limiting', () => {
     expect(res.headers.get('retry-after')).toBe('3600');
     expect(body.errorCode).toBe(DAILY_FREE_LIMIT_REACHED_ERROR_CODE);
     expect(mockExecuteCompletion).not.toHaveBeenCalled();
+  });
+});
+
+describe('free-tier daily credit headers', () => {
+  it('sends the allowance headers with the stream', async () => {
+    mockCheckFreeTierDailySpendCap.mockResolvedValueOnce({
+      limitCredits: 2500,
+      remainingCredits: 640,
+      resetAt: new Date('2026-11-25T00:00:00.000Z'),
+    });
+    const res = await post();
+    await res.text();
+    expect(res.headers.get('x-daily-credits-limit')).toBe('2500');
+    expect(res.headers.get('x-daily-credits-remaining')).toBe('640');
+    expect(res.headers.get('x-daily-credits-reset')).toBe(String(Date.parse('2026-11-25T00:00:00.000Z') / 1000));
+  });
+
+  it('sends the refusal headers on a daily cap 429', async () => {
+    mockCheckFreeTierDailySpendCap.mockRejectedValueOnce(
+      new TooManyRequestsError('Daily free usage limit reached.', {
+        errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+        retryAfter: 3600,
+        rateLimitHeaders: { 'X-Daily-Credits-Limit': 2500, 'X-Daily-Credits-Remaining': 0 },
+      })
+    );
+    const res = await post();
+    const body = await expectJsonError(res, 429);
+    expect(res.headers.get('x-daily-credits-remaining')).toBe('0');
+    expect(body).not.toHaveProperty('rateLimitHeaders');
+  });
+
+  it('sends no allowance headers when the cap does not apply', async () => {
+    const res = await post();
+    await res.text();
+    expect(res.headers.get('x-daily-credits-remaining')).toBeNull();
   });
 });
 
@@ -1804,4 +1890,111 @@ describe('end_user_id', () => {
     expect(body.errorCode).toBe('invalid_end_user_id');
     expect(mockExecuteCompletion).not.toHaveBeenCalled();
   });
+});
+
+describe('actual route to SDK and CLI accounting failure retry boundary', () => {
+  const providerFailures = [
+    new Error('private generic provider body'),
+    Object.assign(new Error('private provider invalid input'), { status: 400 }),
+    Object.assign(new Error('private provider temporarily unavailable'), { status: 503 }),
+    Object.assign(new Error('private provider cancellation'), { name: 'AbortError' }),
+    Object.assign(new Error('private safety classifier refusal'), { name: 'SafetyRefusalError' }),
+  ];
+  const bufferedFailure = (failure: Error) => async (params: ExecuteParams) => {
+    await params.onReady?.();
+    await params.onChunk(['buffered provider text'], { inputTokens: 0, outputTokens: 0 });
+    await params.onChunk([], { toolStarted: { name: 'lookup', id: 'call-1' } });
+    await params.onChunk([], { toolsUsed: [{ name: 'lookup', id: 'call-1', success: false }] });
+    throw failure;
+  };
+  const cli = () => {
+    const frames: Promise<string>[] = [];
+    const transportFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      headers.set('x-api-key', 'b4m_live_test');
+      const response = await fetch(input, { ...init, headers });
+      frames.push(response.clone().text());
+      return response;
+    });
+    const backend = new ServerLlmBackend({
+      apiClient: { baseURL: baseUrl, fetch: transportFetch } as unknown as ApiClient,
+      model: 'test-model',
+      sseCompletionsUrl: COMPLETIONS_URL(),
+    });
+    return { backend, transportFetch, frames };
+  };
+  it.each(providerFailures)(
+    'makes one request and no retry delay when accounting is unconfirmed: $name $message',
+    async provider => {
+      const failure = new CompletionUsageRecordingError(provider, new Error('private usage persistence detail'));
+      mockExecuteCompletion.mockImplementation(bufferedFailure(failure));
+      const { backend, transportFetch, frames } = cli();
+      const callback = vi.fn(async () => {});
+      const failed = await backend.complete('test-model', COMPLETION.messages, {}, callback).catch(error => error);
+      expect(failed).toMatchObject({
+        kind: 'refused',
+        code: 'usage_recording_unconfirmed',
+        requestId: expect.any(String),
+      });
+      expect(transportFetch).toHaveBeenCalledOnce();
+      expect(mockExecuteCompletion).toHaveBeenCalledOnce();
+      expect(callback).not.toHaveBeenCalled();
+      expect(cliLogs.warn.mock.calls.filter(([message]) => String(message).includes('retrying in'))).toHaveLength(0);
+      const text = (await Promise.all(frames))[0];
+      expect(text).toContain('buffered provider text');
+      expect(text).toContain('lookup');
+      expect(text).toContain('usage_recording_unconfirmed');
+      expect(text.match(/"type":"error"/g)).toHaveLength(1);
+      expect(text).not.toContain('private');
+      expect(text).not.toContain('[DONE]');
+    }
+  );
+  it.each(providerFailures)('is terminal before readiness too: $name $message', async provider => {
+    mockExecuteCompletion.mockRejectedValue(
+      new CompletionUsageRecordingError(provider, new Error('private write detail'))
+    );
+    const { backend, transportFetch, frames } = cli();
+    const failed = await backend.complete('test-model', COMPLETION.messages, {}, async () => {}).catch(error => error);
+    expect(failed).toMatchObject({ kind: 'refused', status: 409, code: 'usage_recording_unconfirmed' });
+    expect(transportFetch).toHaveBeenCalledOnce();
+    expect(mockExecuteCompletion).toHaveBeenCalledOnce();
+    expect(cliLogs.warn.mock.calls.filter(([message]) => String(message).includes('retrying in'))).toHaveLength(0);
+    const text = (await Promise.all(frames))[0];
+    expect(text).toContain('usage_recording_unconfirmed');
+    expect(text).not.toContain('private');
+    expect(text).not.toContain('[DONE]');
+    expectMatchesContract(409, JSON.parse(text));
+  });
+
+  it.each([false, true])('stops configured fallback models on accounting failure: ready=%s', async ready => {
+    const failure = new CompletionUsageRecordingError(new Error('provider failed'), new Error('write unconfirmed'));
+    if (ready) mockExecuteCompletion.mockImplementation(bufferedFailure(failure));
+    else mockExecuteCompletion.mockRejectedValue(failure);
+    const { backend, transportFetch } = cli();
+    const onFallback = vi.fn();
+    const fallback = new FallbackLlmBackend(backend, ['fallback-model'], onFallback);
+    const callback = vi.fn(async () => {});
+    await expect(fallback.complete('test-model', COMPLETION.messages, {}, callback)).rejects.toMatchObject({
+      kind: 'refused',
+      code: 'usage_recording_unconfirmed',
+    });
+    expect(transportFetch).toHaveBeenCalledOnce();
+    expect(mockExecuteCompletion).toHaveBeenCalledOnce();
+    expect(onFallback).not.toHaveBeenCalled();
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  it('keeps a genuine provider error retryable through the unchanged SDK and CLI policy', async () => {
+    mockExecuteCompletion.mockImplementation(
+      bufferedFailure(Object.assign(new Error('private upstream overload'), { status: 503 }))
+    );
+    const { backend, transportFetch } = cli();
+    const callback = vi.fn(async () => {});
+    const failed = await backend.complete('test-model', COMPLETION.messages, {}, callback).catch(error => error);
+    expect(failed).toMatchObject({ kind: 'overloaded', code: 'provider_error' });
+    expect(transportFetch).toHaveBeenCalledTimes(4);
+    expect(mockExecuteCompletion).toHaveBeenCalledTimes(4);
+    expect(callback).not.toHaveBeenCalled();
+    expect(cliLogs.warn.mock.calls.filter(([message]) => String(message).includes('retrying in'))).toHaveLength(3);
+  }, 25000);
 });

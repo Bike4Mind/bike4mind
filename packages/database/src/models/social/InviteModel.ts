@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, model, PipelineStage, Schema } from 'mongoose';
 import {
   IInviteDocument,
@@ -9,9 +10,8 @@ import {
 import { Permission } from '@bike4mind/common';
 import User from '../auth/UserModel';
 import BaseRepository from '@bike4mind/db-core';
-import { NotFoundError } from '@bike4mind/utils';
+import { NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { convertPipelineForDocumentDB } from '../../utils/documentdb-compat';
 
 export interface IInviteModel extends Model<IInviteDocument, {}>, IInviteModelAdapter {}
 
@@ -299,9 +299,11 @@ export class InviteRepository extends BaseRepository<IInviteDocument> implements
   }
 
   async revokeAllForDocument(documentId: string, type: InviteType): Promise<number> {
-    const query = this.inviteModel.updateMany({ documentId, type, revokedAt: null }, [
-      { $set: { remaining: 0, revokedAt: '$$NOW', updatedAt: '$$NOW' } },
-    ]);
+    const query = this.inviteModel.updateMany(
+      { documentId, type, revokedAt: null },
+      [{ $set: { remaining: 0, revokedAt: '$$NOW', updatedAt: '$$NOW' } }],
+      { updatePipeline: true }
+    );
     if (this._txn) query.session(this._txn);
     const result = await query;
     return result.modifiedCount;
@@ -317,7 +319,8 @@ export class InviteRepository extends BaseRepository<IInviteDocument> implements
 
   private async pipelineUpdate(filter: Record<string, unknown>, stages: Record<string, unknown>[]) {
     const query = this.inviteModel.findOneAndUpdate(filter, stages as mongoose.UpdateWithAggregationPipeline, {
-      new: true,
+      returnDocument: 'after',
+      updatePipeline: true,
     });
     if (this._txn) query.session(this._txn);
     const result = await query;
@@ -491,8 +494,7 @@ export class InviteRepository extends BaseRepository<IInviteDocument> implements
     }
 
     try {
-      const convertedPipeline = convertPipelineForDocumentDB(pipeline);
-      const result = await this.model.aggregate<IInviteDocument>(convertedPipeline as unknown as PipelineStage[]);
+      const result = await this.model.aggregate<IInviteDocument>(pipeline as unknown as PipelineStage[]);
       const hydrated = result.map(r => this.inviteModel.hydrate(r).toObject());
       return hydrated;
     } catch (e) {

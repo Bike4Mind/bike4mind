@@ -2,7 +2,7 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { organizationRepository } from '@bike4mind/database';
 import { organizationService } from '@bike4mind/services';
-import { toSafeOrganizations } from '@bike4mind/common';
+import { orgViewerOf, toSafeOrganizations } from '@bike4mind/common';
 
 /**
  * List the organizations the caller owns or belongs to.
@@ -17,7 +17,7 @@ const handler = baseApi().get(
 
     // listOwn returns orgs the caller is merely a member of too, so strip billing
     // identifiers from any org the caller does not own (per-item owner check).
-    return res.json(toSafeOrganizations(organizations, { userId: req.user.id, isAdmin: req.user.isAdmin }));
+    return res.json(toSafeOrganizations(organizations, orgViewerOf(req.user)));
   })
 );
 

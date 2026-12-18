@@ -1,12 +1,12 @@
 import { CreditHolderType } from '@bike4mind/common';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import {
-  adminSettingsRepository,
   CREDIT_BALANCE_EVENT_TYPES,
   CreditTransaction,
-  referralSubscriptionRewardRepository,
-  User,
-} from '@bike4mind/database';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+} from '@bike4mind/database/models/billing/CreditTransactionModel';
+import { referralSubscriptionRewardRepository } from '@bike4mind/database/models/billing/ReferralSubscriptionRewardModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { REFERRAL_REWARD_REASON } from '@bike4mind/server-utils/referrals/firstAnswerReward';
 import { activeReferredFriendsFilter, readReferralMilestones } from '@bike4mind/server-utils/referrals/activeFriends';
 import type { ReferralMilestone } from '@bike4mind/common';

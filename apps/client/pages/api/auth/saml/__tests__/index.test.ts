@@ -26,7 +26,9 @@ vi.mock('passport', () => ({ default: { authenticate: (...a: unknown[]) => h.aut
 vi.mock('@bike4mind/database', () => ({
   identityProviderRepository: { findByIdWithSecrets: (...a: unknown[]) => h.findByIdWithSecrets(...a) },
 }));
-vi.mock('@server/auth/auth', () => ({ setupSamlStrategy: (...a: unknown[]) => h.setupSamlStrategy(...a) }));
+vi.mock('@server/auth/passportProviders', () => ({
+  setupSamlStrategy: (...a: unknown[]) => h.setupSamlStrategy(...a),
+}));
 
 import '../index';
 

@@ -127,6 +127,9 @@ export function TaskDecisionCard({
       data-testid="task-decision-card"
       data-session-id={sessionId}
       data-decision-id={decision.id}
+      // An agent driving this app with app_click / app_press asks its own user before answering
+      // this (main/chat/app/appPageScripts.ts INSPECT_REF); this is the request it quotes.
+      data-agent-approval={`${title}: ${decision.question.question}`.slice(0, 600)}
     >
       <Stack spacing={0.75}>
         <Typography level="title-sm">

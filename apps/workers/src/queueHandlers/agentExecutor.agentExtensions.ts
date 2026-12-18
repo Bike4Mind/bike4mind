@@ -1,10 +1,8 @@
 /**
- * The agent executor's extension registry: the executor's own tool-map guards, registered as
- * built-ins, plus whatever a mounted package contributes (surface profiles included).
+ * The agent executor's extension registry: whatever a mounted package contributes (tool-map
+ * guards and surface profiles).
  *
- * Built once at module load and frozen, so a run can neither add nor drop an entry. Built-in
- * guard order is fixed by priority (100, 200, 300 = innermost to outermost); contributions take
- * 1-99 and therefore always wrap inside the built-ins.
+ * Built once at module load and frozen, so a run can neither add nor drop an entry.
  */
 
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
@@ -19,9 +17,6 @@ import { Logger } from '@bike4mind/observability';
 import type { IOptiPlanState } from '@bike4mind/database';
 import type { ToolDefinition } from '@bike4mind/services/llm';
 import { premiumAgentExtensions } from '@bike4mind/server-utils/premium-generated/premiumAgentExtensions.generated';
-import { guardDecomposeOnce } from './agentExecutorUtils/decomposeGuard';
-import { guardPlanCompletion } from './agentExecutorUtils/planCompletionGuard';
-import { injectBriefContext } from './agentExecutorUtils/briefContextInjector';
 
 export type ExecutorToolMap = Record<string, ToolDefinition>;
 export type ExecutorAgentExtensions = AgentExtensionRegistry<ExecutorToolMap, IOptiPlanState>;
@@ -36,37 +31,6 @@ const executorToolMapSchema = z.record(
   })
 );
 
-function registerBuiltIns(registry: ExecutorAgentExtensions): void {
-  // The three guards share the run's plan ledger through `runState`: the inner two record and
-  // read plan progress on it, the outermost only augments real tool observations.
-  registry.registerToolMapGuard(
-    {
-      id: 'decompose-once',
-      priority: 100,
-      apply: (tools, { runState, logger, executionId }) =>
-        guardDecomposeOnce(tools, runState, () =>
-          logger.info('[opti] blocked a repeat optihashi_decompose call (advancing existing plan)', { executionId })
-        ),
-    },
-    'builtin'
-  );
-  registry.registerToolMapGuard(
-    {
-      id: 'plan-completion',
-      priority: 200,
-      apply: (tools, { runState, logger, executionId }) =>
-        guardPlanCompletion(tools, runState, () =>
-          logger.info('[opti] plan complete -- all planned steps solved; steering to final summary', { executionId })
-        ),
-    },
-    'builtin'
-  );
-  registry.registerToolMapGuard(
-    { id: 'brief-context', priority: 300, apply: tools => injectBriefContext(tools) },
-    'builtin'
-  );
-}
-
 export function createExecutorAgentExtensions(
   contributions: readonly ExecutorAgentExtensionContribution[],
   logger?: Pick<AgentExtensionLogger, 'warn'>
@@ -75,7 +39,6 @@ export function createExecutorAgentExtensions(
     logger,
     validateToolMap: tools => executorToolMapSchema.safeParse(tools).success,
   });
-  registerBuiltIns(registry);
   for (const contribution of contributions) registry.registerContribution(contribution);
   registry.freeze();
   return registry;

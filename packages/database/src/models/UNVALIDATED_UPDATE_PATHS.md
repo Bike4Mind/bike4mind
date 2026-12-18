@@ -2,8 +2,8 @@
 
 Mongoose runs schema validators (`enum`, `maxlength`, `minlength`, `min`, `max`, `match`) on `create` and
 `save` only. An update (`findOneAndUpdate`, `updateOne`, `updateMany`, `findByIdAndUpdate`) reaches them only
-when the call passes `runValidators`, or when the model gates the path in a pre-update hook. Any other
-update that writes a constrained path is protected by whatever sits in front of it, or by nothing.
+when the call passes `runValidators`, or when the model gates the path in a pre-update hook. This file records the gate for each
+literal update listed below.
 
 This file lists every constrained schema path that a literal update call under `src/models` writes, and the
 gate that actually protects it. `src/__test__/unvalidatedUpdatePaths/unvalidatedUpdatePaths.test.ts`
@@ -32,11 +32,7 @@ can silently turn it into `none`.
 
 ## Scope
 
-- Literal update calls only. A call whose update document is a variable or a spread is not read, so
-  `BaseRepository.update` / `updateGuarded` / `updateMany` (db-core), which `$set` a caller-built patch
-  with no validators, is not enumerated per path: it reaches every path of every model with a repository.
-- Mongoose model calls only. Raw-driver writes (`this.model.collection.updateOne(...)`) and `bulkWrite` skip
-  validators and pre-update hooks alike, and are not scanned.
+- Literal update calls made through Mongoose models under `packages/database/src/models`.
 - Writers under `packages/database/src/models` only. Direct model writes in `apps/*` and `b4m-core/*` are
   not scanned.
 - `$unset`, `$rename`, `$currentDate`, `$pull`, `$pullAll` and `$pop` store no caller-chosen value, so they
@@ -70,11 +66,6 @@ is accepted, and a legacy overlong source can be repaired. Existing service test
 caller gate. Existing `FabFileModel.statusEnumGate.test.ts` and the inventory hook-gate test cover the
 previously added status-family protections; this pass does not replace those gates.
 
-Remaining work is explicitly outside this focused repair: enumerate caller-built patch/spread writes
-through BaseRepository per constrained path; inspect direct writes outside this package, raw-driver
-and bulk writes; trace pipeline expressions and removal/move operators against their destination
-constraints; behaviorally verify route-schema and non-literal repository-check rows rather than only
-checking their references. Other tag creation/replacement/push paths are not newly audited here.
 The table below remains the literal-update inventory, not proof that all database updates are gated.
 
 | Model | Path | Constraint | Writer | Gate | Ref | Note |
@@ -110,6 +101,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.markComplete` | repository-check | `literal` | writes "completed" |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.markFailed` | repository-check | `literal` | writes "failed" |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.markFailedIfActive` | schema | `runValidators` | update call passes runValidators |
+| AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.markAbortedIfStatus` | schema | `runValidators` | writes "aborted" |
+| DlqFixLink | `check.status` | enum | `infra/webhooks/DlqFixLinkModel.ts#recordCheck` | schema | `runValidators` | update call passes runValidators |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.setPendingGate` | repository-check | `literal` | writes "paused" |
 | AgentExecution | `status` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.setWaitingOnChild` | repository-check | `literal` | writes "awaiting_subagent" |
 | AgentExecution | `subagentConfig.thoroughness` | enum | `billing/AgentExecutionModel.ts#AgentExecutionRepository.setSubagentConfig` | route-schema | `b4m-core/services/src/llm/tools/implementation/delegateToAgent.ts#createDelegateToAgentTool` | Tool rejects out-of-enum thoroughness before foreground or background delegation; omitted values use the agent default |
@@ -203,6 +196,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | DataLakeBatch | `taxonomyStatus` | enum | `ai/DataLakeModel.ts#DataLakeBatchRepository.setTaxonomyStatusIfActive` | route-schema | `b4m-core/services/src/dataLakeService/applyTaxonomySuggestions.ts#applyTaxonomySuggestions` | Every caller passes a literal 'to' value |
 | DataLakeFinding | `status` | enum | `ai/DataLakeFindingModel.ts#DataLakeFindingRepository.resolveFinding` | route-schema | `apps/client/pages/api/data-lakes/[id]/findings/[findingId].ts#handler` | Route sets status by ternary: resolved or dismissed from parsed action |
 | DataLakeFinding | `status` | enum | `ai/DataLakeFindingModel.ts#DataLakeFindingRepository.upsert` | repository-check | `literal` | writes "open" |
+| DataLakeGrantOffer | `status` | enum | `ai/DataLakeGrantOfferModel.ts#DataLakeGrantOfferRepository.expirePendingFor` | schema | `runValidators` | writes "expired" |
+| DataLakeGrantOffer | `status` | enum | `ai/DataLakeGrantOfferModel.ts#DataLakeGrantOfferRepository.resolve` | schema | `runValidators` | Callers pass literals accepted, declined, cancelled only |
 | DataLakeOwnershipOffer | `status` | enum | `ai/DataLakeOwnershipOfferModel.ts#DataLakeOwnershipOfferRepository.expirePendingForLake` | repository-check | `literal` | writes "expired" |
 | DataLakeOwnershipOffer | `status` | enum | `ai/DataLakeOwnershipOfferModel.ts#DataLakeOwnershipOfferRepository.resolve` | route-schema | `b4m-core/services/src/dataLakeService/lakeOwnershipOffer.ts#resolve` | Callers pass literals accepted, declined, cancelled only |
 | DataLakeProposal | `priorDisposition` | enum | `ai/DataLakeProposalModel.ts#DataLakeProposalRepository.restoreDeclined` | repository-check | `packages/database/src/models/ai/DataLakeProposalModel.ts#DataLakeProposalRepository.restoreDeclined` | Uses $ifNull of the stored value, else the literal 'declined' |
@@ -226,9 +221,12 @@ The table below remains the literal-update inventory, not proof that all databas
 | DlqTriageDelivery | `state` | enum | `infra/webhooks/DlqTriageDeliveryModel.ts#delivered` | repository-check | `literal` | writes "delivered" |
 | DungeonInstance | `status` | enum | `content/DungeonInstanceModel.ts#markExpired` | repository-check | `literal` | writes "expired" |
 | DungeonInstance | `status` | enum | `content/DungeonInstanceModel.ts#markExpiring` | repository-check | `literal` | writes "expiring" |
+| EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.claimForSchedule` | schema | `runValidators` | Writer sets SCHEDULED constant; updates are scheduledAt and confirmedRecipientCount |
 | EmailJob | `overallStatus` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.claimForSending` | route-schema | `apps/client/pages/api/admin/email/jobs/[id]/send.ts#claimForSending` | Writer sets SENDING constant; sole caller's updates spread has no status |
 | EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.claimForStart` | route-schema | `apps/client/pages/api/admin/email/jobs/[id]/start.ts#claimForStart` | Writer sets QUEUED constant; sole caller spreads only startedBy |
+| EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.claimScheduledForQueue` | schema | `runValidators` | Writer sets QUEUED constant and startedBy scheduler |
 | EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.completeRun` | schema | `runValidators` | Writer sets constant EmailJobStatus.COMPLETED |
+| EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.transitionStatus` | schema | `runValidators` | Caller passes EmailJobStatus constants for from and to |
 | EmailPreferences | `unsubscribedCategories` | enum | `infra/email/EmailPreferencesModel.ts#EmailPreferencesRepository.unsubscribeFromCategory` | route-schema | `apps/client/pages/api/email/unsubscribe.ts#unsubscribeBodySchema` | Body category parsed with z.nativeEnum(EmailCategory) |
 | EmailSendAttempt | `status` | enum | `infra/email/EmailSendAttemptModel.ts#EmailSendAttemptRepository.cancelPendingAttempts` | repository-check | `packages/database/src/models/infra/email/EmailSendAttemptModel.ts#EmailSendAttemptRepository.cancelPendingAttempts` | Writer sets constant EmailSendStatus.CANCELLED |
 | EmailSendAttempt | `status` | enum | `infra/email/EmailSendAttemptModel.ts#EmailSendAttemptRepository.claimForSend` | schema | `runValidators` | Writer sets constant EmailSendStatus.PROCESSING |
@@ -256,11 +254,19 @@ The table below remains the literal-update inventory, not proof that all databas
 | ImportHistoryJob | `status` | enum | `content/ImportHistoryJobModel.ts#ImportHistoryJobRepository.markFailed` | repository-check | `literal` | writes "failed" |
 | ImportHistoryJob | `status` | enum | `content/ImportHistoryJobModel.ts#ImportHistoryJobRepository.updateProgress` | repository-check | `literal` | writes "processing" |
 | IngestedEmail | `visibilityLevel` | enum | `infra/email/IngestedEmailModel.ts#IngestedEmailRepository.releaseEmbargo` | repository-check | `literal` | writes "team" |
+| InstalledAppBundle | `state` | enum | `content/InstalledAppBundleModel.ts#claim` | schema | `runValidators` | writes "releasing" |
 | IntegrationCircuitOverride | `mode` | enum | `infra/integrations/IntegrationHealthCheckModel.ts#IntegrationCircuitOverrideRepository.setOverride` | route-schema | `apps/client/pages/api/admin/system-health/integration-health.ts#validModes` | Sole PUT route checks mode against validModes list, throws BadRequest |
 | IntegrationRequest | `integrationId` | maxlength | `infra/integrations/IntegrationRequestModel.ts#IntegrationRequestRepository.request` | route-schema | `apps/client/pages/api/integrations/requests.ts#IntegrationIdSchema` | Sole caller route parses z.string().max(64) and requires a planned integration id |
 | LakeConnectorClaim | `kind` | enum | `infra/integrations/LakeConnectorClaimModel.ts#LakeConnectorClaimRepository.takeOver` | route-schema | `packages/server-utils/src/dataLakes/assertLakeConnectorFree.ts#withLakeConnectorClaim` | Callers of withLakeConnectorClaim pass the literals 'googleDrive' or 'github' |
+| LakeDigestSubscription | `cadence` | enum | `ai/LakeDigestSubscriptionModel.ts#LakeDigestSubscriptionRepository.subscribe` | schema | `runValidators` | writes "daily" |
+| LakeFollow | `source` | enum | `ai/LakeFollowModel.ts#LakeFollowRepository.follow` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `decision` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
 | LakeMembershipDecision | `source` | enum | `ai/LakeMembershipDecisionModel.ts#LakeMembershipDecisionRepository.upsertDecision` | schema | `runValidators` | update call passes runValidators |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#claim` | schema | `runValidators` | writes "executing" |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#decline` | schema | `runValidators` | writes "declined" |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#expireIfDue` | schema | `runValidators` | writes "expired" |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#failIfStuck` | schema | `runValidators` | writes "failed" |
+| McpConfirmation | `status` | enum | `content/McpConfirmationModel.ts#withdraw` | schema | `runValidators` | writes "withdrawn" |
 | McpConnection | `auth.apiKey.scheme` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setApiKey` | schema | `runValidators` | update call passes runValidators |
 | McpConnection | `authChallenge.resourceMetadataUrl` | maxlength | `ai/McpConnectionModel.ts#McpConnectionRepository.setPendingAuth` | schema | `runValidators` | update call passes runValidators |
 | McpConnection | `authChallenge.scope` | maxlength | `ai/McpConnectionModel.ts#McpConnectionRepository.setPendingAuth` | schema | `runValidators` | update call passes runValidators |
@@ -274,6 +280,9 @@ The table below remains the literal-update inventory, not proof that all databas
 | McpConnection | `status` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setNeedsReconnectIfHolder` | repository-check | `literal` | writes "needs_reconnect" |
 | McpConnection | `status` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setOAuthConfig` | repository-check | `literal` | writes "pending_auth" |
 | McpConnection | `status` | enum | `ai/McpConnectionModel.ts#McpConnectionRepository.setPendingAuth` | schema | `runValidators` | update call passes runValidators |
+| LakeMemorySourceCoverage | `status` | enum | `ai/LakeMemorySourceCoverageModel.ts#claim` | schema | `runValidators` | writes "pending" |
+| LakeMemorySourceCoverage | `status` | enum | `ai/LakeMemorySourceCoverageModel.ts#complete` | schema | `runValidators` | writes "covered" |
+| LakeMemorySourceCoverage | `status` | enum | `ai/LakeMemorySourceCoverageModel.ts#fail` | schema | `runValidators` | writes "failed" |
 | MemoryPrincipalKey | `principalKind` | enum | `ai/MemoryPrincipalKeyModel.ts#MemoryPrincipalKeyRepository.getOrCreate` | schema | `runValidators` | update call passes runValidators |
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.recordSuggestion` | route-schema | `b4m-core/services/src/modelDiscoveryService/runModelDiscovery.ts#recordSuggestions` | Sole caller builds the suggestion object with no resolution field |
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.resolveSuggestion` | route-schema | `apps/client/pages/api/admin/model-deprecation-status.ts#resolveSuggestion` | Both callers pass literal 'dismissed' or 'accepted' |
@@ -309,6 +318,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | PlatformAttempt | `state` | enum | `billing/PlatformAttemptModel.ts#PlatformAttemptRepository.stageUsage` | schema | `runValidators` | writes "usage_known" |
 | PlatformAttempt | `unresolvedReason` | enum | `billing/PlatformAttemptModel.ts#PlatformAttemptRepository.markUnresolved` | schema | `runValidators` | validates the runtime unresolved reason |
 | Project | `groups.permissions` | enum | `content/ProjectModel.ts#ProjectRepository.setOwnedGroupReadAccess` | repository-check | `packages/database/src/models/content/ProjectModel.ts#ProjectRepository.setOwnedGroupReadAccess` | Snapshot-checked ordinary updates preserve or remove stored grants; new grants contain only the literal permission 'read' |
+| PublishedArtifact | `dailyViews.count` | min | `content/recordPublishedArtifactView.ts#bumpToday` | schema | `runValidators` | increments today's count by 1 |
+| PublishedArtifact | `dailyViews.count` | min | `content/recordPublishedArtifactView.ts#recordPublishedArtifactView` | schema | `runValidators` | appends today's bucket with count 1 |
 | PublishedArtifactReport | `status` | enum | `content/purgeOwnerPublishedArtifacts.ts#purgeMatchingPublishedArtifacts` | repository-check | `literal` | writes "actioned" |
 | Quest | `callback.state` | enum | `content/QuestModel.ts#QuestRepository.armCallback` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.armCallback` | Writer hardcodes state 'pending' |
 | Quest | `callback.state` | enum | `content/QuestModel.ts#QuestRepository.claimCallbackDispatch` | repository-check | `literal` | writes "dispatched" |
@@ -320,6 +331,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | Quest | `promptMeta.citables.type` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
 | Quest | `promptMeta.tokenUsage.promptCacheTtl` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
 | Quest | `promptMeta.tokenUsage.settledBasis` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
+| Quest | `promptMeta.session.inputMode` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
+| Quest | `promptMeta.session.inputMode` | enum | `content/QuestModel.ts#QuestRepository.upsertRealtimeVoiceTurn` | schema | `runValidators` | writes "voice" |
 | Quest | `promptMeta.toolMode` | enum | `content/QuestModel.ts#QuestRepository.settleIfUnfinished` | repository-check | `packages/database/src/models/content/QuestModel.ts#QuestRepository.settleIfUnfinished` | mergeObjects keeps stored promptMeta; only finishReason is written |
 | QuestMasterPlan | `blockers.description` | maxlength | `content/QuestMasterPlanModel.ts#QuestMasterPlanRepository.addBlocker` | schema | `runValidators` | Validates pushed elements; $slice retains the array cap |
 | QuestMasterPlan | `blockers.resolution` | maxlength | `content/QuestMasterPlanModel.ts#QuestMasterPlanRepository.addBlocker` | schema | `runValidators` | Validates pushed elements; $slice retains the array cap |
@@ -348,13 +361,17 @@ The table below remains the literal-update inventory, not proof that all databas
 | ShadowDetection | `verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.addAutomationVerdict` | route-schema | `apps/workers/src/security/shadowDetectionAutoGrade.ts#AUTO_GRADE_VERDICT` | Only caller passes the constant 'insufficient_evidence' |
 | ShadowDetection | `verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.addVerdict` | route-schema | `b4m-core/common/src/schemas/shadowDetection.ts#shadowDetectionVerdictRequestSchema` | verdict and bulk-verdict routes parse z.enum(SHADOW_DETECTION_VERDICTS) |
 | ShadowDetection | `verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.appendStatusVerdicts` | repository-check | `packages/database/src/models/infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.gradeForSuspension` | Private; callers pass the literals confirmed_abuse or legitimate_human |
+| ShadowDetection | `verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.gradeForBulkBatch` | schema | `runValidators` | update call passes runValidators |
+| ShadowDetection | `verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.revertBatchGrades` | schema | `runValidators` | update call passes runValidators |
 | ShadowDetection | `verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.revertSuspensionGrades` | repository-check | `packages/database/src/models/infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.revertSuspensionGrades` | Restores the previous stored verdict, or null |
 | ShadowDetection | `verdicts.source` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.addAutomationVerdict` | repository-check | `packages/database/src/models/infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.addAutomationVerdict` | source is hardcoded as 'automation' |
 | ShadowDetection | `verdicts.source` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.addVerdict` | repository-check | `packages/database/src/models/infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.addVerdict` | source is hardcoded as 'review' |
 | ShadowDetection | `verdicts.source` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.appendStatusVerdicts` | repository-check | `packages/database/src/models/infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.gradeForReinstatement` | Private; callers pass the literals suspension or reinstatement |
+| ShadowDetection | `verdicts.source` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.gradeForBulkBatch` | schema | `runValidators` | update call passes runValidators |
 | ShadowDetection | `verdicts.verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.addAutomationVerdict` | route-schema | `apps/workers/src/security/shadowDetectionAutoGrade.ts#AUTO_GRADE_VERDICT` | Only caller passes the constant 'insufficient_evidence' |
 | ShadowDetection | `verdicts.verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.addVerdict` | route-schema | `b4m-core/common/src/schemas/shadowDetection.ts#shadowDetectionVerdictRequestSchema` | verdict and bulk-verdict routes parse z.enum(SHADOW_DETECTION_VERDICTS) |
 | ShadowDetection | `verdicts.verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.appendStatusVerdicts` | repository-check | `packages/database/src/models/infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.gradeForSuspension` | Private; callers pass the literals confirmed_abuse or legitimate_human |
+| ShadowDetection | `verdicts.verdict` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.gradeForBulkBatch` | schema | `runValidators` | update call passes runValidators |
 | ShadowDetection | `wouldAction` | enum | `infra/security/ShadowDetectionModel.ts#ShadowDetectionRepository.recordCampaignGroup` | route-schema | `b4m-core/services/src/userService/accountCampaigns.ts#accountCampaignDetection` | wouldAction is the literal 'contain' from the accountCampaigns builder |
 | SignupDomainReview | `assessment.failure` | enum | `auth/SignupProtectionModel.ts#recordAssessment` | route-schema | `apps/client/server/decisions/platformDecision.ts#decisionFailureCode` | Failures are literals from readAnswer, decisionFailureCode, summary_timeout |
 | SignupDomainReview | `assessment.judgment` | enum | `auth/SignupProtectionModel.ts#recordAssessment` | route-schema | `apps/workers/src/security/signupDomainHoldAssessment/signupDomainHoldAssessment.ts#readAnswer` | LLM choice accepted only if isJudgment guard passes, else failed |
@@ -429,14 +446,17 @@ The table below remains the literal-update inventory, not proof that all databas
 | User | `preferences.fileBrowserViewMode` | enum | `auth/UserModel.ts#UserRepository.ensurePreferencesObject` | schema | `runValidators` | Update call passes runValidators; initializes null preferences |
 | User | `preferences.promptCacheTtl` | enum | `auth/UserModel.ts#UserRepository.ensurePreferencesObject` | schema | `runValidators` | Update call passes runValidators; initializes null preferences |
 | User | `preferences.rechartsDisplayMode` | enum | `auth/UserModel.ts#UserRepository.ensurePreferencesObject` | schema | `runValidators` | Update call passes runValidators; initializes null preferences |
+| User | `preferences.textSize` | enum | `auth/UserModel.ts#UserRepository.ensurePreferencesObject` | schema | `runValidators` | Update call passes runValidators; initializes null preferences |
 | UserApiKey | `status` | enum | `auth/CcBridgeDeviceModel.ts#revoke` | repository-check | `packages/database/src/models/auth/CcBridgeDeviceModel.ts#revoke` | Writer sets the constant ApiKeyStatus.DISABLED |
 | UserApiKey | `status` | enum | `auth/UserApiKeyModel.ts#UserApiKeyRepository.deactivateAllByUserId` | repository-check | `packages/database/src/models/auth/UserApiKeyModel.ts#UserApiKeyRepository.deactivateAllByUserId` | Writer sets the constant ApiKeyStatus.DISABLED |
 | UserApiKey | `status` | enum | `auth/UserApiKeyModel.ts#UserApiKeyRepository.reactivateByIds` | route-schema | `apps/client/server/admin/usersBulk/ports.ts#RevokedApiKeySchema` | Undo snapshot parsed by UndoRecordSchema; status is z.enum(ApiKeyStatus) |
 | UserApiKey | `status` | enum | `auth/UserApiKeyModel.ts#UserApiKeyRepository.restoreRevoked` | repository-check | `packages/database/src/models/auth/UserApiKeyModel.ts#UserApiKeyRepository.restoreRevoked` | Writer sets the constant ApiKeyStatus.ACTIVE |
 | UserApiKey | `status` | enum | `auth/UserApiKeyModel.ts#UserApiKeyRepository.revokeIfNotDisabled` | repository-check | `packages/database/src/models/auth/UserApiKeyModel.ts#UserApiKeyRepository.revokeIfNotDisabled` | Writer sets the constant ApiKeyStatus.DISABLED |
 | UserApiKey | `status` | enum | `auth/UserApiKeyModel.ts#UserApiKeyRepository.revokeLiveByUserId` | repository-check | `packages/database/src/models/auth/UserApiKeyModel.ts#UserApiKeyRepository.revokeLiveByUserId` | Writer sets the constant ApiKeyStatus.DISABLED |
+| UserApiKey | `status` | enum | `auth/UserApiKeyModel.ts#UserApiKeyRepository.revokeLiveExchangeKeysByOAuthClientId` | schema | `runValidators` | update call passes runValidators |
 | UserApiKey | `status` | enum | `auth/UserApiKeyModel.ts#UserApiKeyRepository.revokeLiveOrgBilledByUserId` | repository-check | `packages/database/src/models/auth/UserApiKeyModel.ts#UserApiKeyRepository.revokeLiveOrgBilledByUserId` | Writer sets the constant ApiKeyStatus.DISABLED |
 | UserLimitEvent | `count` | min | `billing/UserLimitEventModel.ts#write` | repository-check | `packages/database/src/models/billing/UserLimitEventModel.ts#write` | $inc by the literal 1 only |
 | UserUsagePatternSignals | `signals.id` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.markSkipped` | repository-check | `packages/database/src/models/auth/UserUsagePatternSignalsModel.ts#markSkipped` | Writer always sets signals to empty array literal |
 | UserUsagePatternSignals | `signals.id` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.upsertLatest` | route-schema | `b4m-core/services/src/userService/usagePatternSignals.ts#computeUsagePatternSignals` | Signals built by fixed signal functions with literal ids |
 | UserUsagePatternSignals | `skipped` | enum | `auth/UserUsagePatternSignalsModel.ts#UserUsagePatternSignalsRepository.markSkipped` | route-schema | `apps/workers/src/cron/usagePatternSignals.ts#markSkipped` | Sole caller passes literal paid |
+| WebhookDelivery | `status` | enum | `infra/webhooks/WebhookDeliveryModel.ts#WebhookDeliveryRepository.writeAttempt` | schema | `runValidators` | update call passes runValidators |

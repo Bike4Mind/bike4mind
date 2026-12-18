@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 
@@ -158,6 +158,37 @@ export function createSurfaceResolver(entries: Map<string, PackageEntry>) {
   };
 }
 
+/**
+ * One entry per built file a pattern subpath (`"./models/*": "./dist/models/*.mjs"`) matches, keyed by
+ * the concrete specifier a consumer writes. Node's `*` spans `/`, so every file under the prefix counts.
+ */
+function expandPatternSubpath(
+  packageDir: string,
+  packageName: string,
+  subpath: string,
+  runtime: string,
+  types: string | undefined
+): Map<string, PackageEntry> {
+  const [fromPrefix, fromSuffix] = subpath.slice(2).split('*');
+  const [toPrefix, toSuffix] = runtime.split('*');
+  const root = path.join(packageDir, toPrefix);
+  const entries = new Map<string, PackageEntry>();
+  if (!existsSync(root)) return entries;
+  for (const rel of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+    if (!rel.endsWith(toSuffix)) continue;
+    const match = rel
+      .slice(0, rel.length - toSuffix.length)
+      .split(path.sep)
+      .join('/');
+    entries.set(`${packageName}/${fromPrefix}${match}${fromSuffix}`, {
+      packageName,
+      runtime: path.join(root, rel),
+      types: types?.endsWith('.d.mts') ? path.join(packageDir, types.replace('*', match)) : null,
+    });
+  }
+  return entries;
+}
+
 /** Reads a workspace package's `exports` map into one entry per declared specifier. */
 export function readPackageEntries(packageDir: string): Map<string, PackageEntry> {
   const manifestPath = path.join(packageDir, 'package.json');
@@ -181,6 +212,12 @@ export function readPackageEntries(packageDir: string): Map<string, PackageEntry
     const types = typeof target === 'string' ? undefined : (condition.import?.types ?? condition.types);
     const specifier = subpath === '.' ? manifest.name : `${manifest.name}/${subpath.slice(2)}`;
     const resolve = (rel: string | undefined) => (rel ? path.join(packageDir, rel) : null);
+    if (subpath.includes('*') && runtime?.endsWith('.mjs')) {
+      const expanded = expandPatternSubpath(packageDir, manifest.name, subpath, runtime, types);
+      for (const [concrete, entry] of expanded) entries.set(concrete, entry);
+      // Nothing built behind the pattern: keep the literal entry so the built-artifact check reports it.
+      if (expanded.size > 0) continue;
+    }
     entries.set(specifier, {
       packageName: manifest.name,
       // Only a built ESM artifact carries an enumerable export list; a package that exports raw

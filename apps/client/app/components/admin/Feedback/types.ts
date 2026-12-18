@@ -4,6 +4,7 @@ import {
   FeedbackSubject,
   FeedbackType,
   type FeedbackAiLabels,
+  type FeedbackBugReason,
 } from '@bike4mind/common';
 import type { FeedbackCommentFilter, FeedbackView } from './feedbackTabSearch';
 import type { FeedbackReceivedWindow } from './feedbackTrends';
@@ -43,6 +44,7 @@ export interface FeedbackFilters {
   /** Undefined is every subject: the server reads an absent `subject` as no filter at all. */
   subject?: FeedbackSubject;
   resolution?: FeedbackResolution;
+  bugReason?: FeedbackBugReason;
   /** Empty is every type. */
   types: FeedbackType[];
   /** Undefined is any age. */
@@ -51,6 +53,8 @@ export interface FeedbackFilters {
   createdFrom?: string;
   createdTo?: string;
   comment?: FeedbackCommentFilter;
+  /** Only reports the viewer owns. */
+  mine: boolean;
   sortAscending: boolean;
 }
 
@@ -73,6 +77,7 @@ export interface FeedbackListFilterParams {
   organizationId?: string;
   subject?: FeedbackSubject;
   resolution?: FeedbackResolution;
+  bugReason?: FeedbackBugReason;
   status?: FeedbackStatus[];
   /** `Feedback` also matches reports with no type (help modal, older reports). */
   type?: FeedbackType[];
@@ -82,6 +87,8 @@ export interface FeedbackListFilterParams {
   createdFrom?: string;
   createdTo?: string;
   hasComment?: boolean;
+  /** Only reports the requesting admin owns; the server resolves who that is. */
+  mine?: boolean;
   search?: string;
   sort: 'asc' | 'desc';
 }
@@ -124,6 +131,7 @@ export interface UseFeedbackFiltersReturn {
   /** Undefined clears the filter back to every subject. */
   setSubject: (subject: FeedbackSubject | undefined) => void;
   setResolution: (resolution: FeedbackResolution | undefined) => void;
+  setBugReason: (reason: FeedbackBugReason | undefined) => void;
   /** Empty clears the filter back to every type. */
   setTypes: (types: FeedbackType[]) => void;
   /** Undefined clears the filter back to any age. */
@@ -132,6 +140,7 @@ export interface UseFeedbackFiltersReturn {
   setCreatedRange: (range: { createdFrom: string | undefined; createdTo: string | undefined }) => void;
   /** Undefined clears the filter back to reports with or without a comment. */
   setComment: (comment: FeedbackCommentFilter | undefined) => void;
+  setMine: (mine: boolean) => void;
   /** Replaces every filter with the defaults plus `view`, and clears the search box. */
   showOnly: (view: Partial<Pick<FeedbackView, 'statusFilters' | 'types' | 'received' | 'userId'>>) => void;
   toggleSortDirection: () => void;

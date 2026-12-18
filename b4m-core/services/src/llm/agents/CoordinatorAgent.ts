@@ -18,7 +18,7 @@ export const CoordinatorAgent = (config?: ServerAgentConfig): ServerAgentDefinit
   name: 'coordinator',
   description:
     'Decomposes complex tasks into subtasks with dependencies for parallel agent execution. Use when a request spans multiple independent areas (research + analysis + synthesis) that benefit from concurrent specialized agents.',
-  model: config?.model ?? ChatModels.CLAUDE_4_8_OPUS_BEDROCK,
+  model: config?.model ?? ChatModels.CLAUDE_5_5_OPUS_BEDROCK,
   fallbackModels: [ChatModels.CLAUDE_4_8_OPUS],
   defaultThoroughness: config?.defaultThoroughness ?? 'medium',
   maxIterations: { quick: 4, medium: 8, very_thorough: 14 },

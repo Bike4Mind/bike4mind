@@ -99,6 +99,16 @@ describe('McpManager against a real stdio server', () => {
       }
     }, 30_000);
 
+    it('lets a tool the server marks read-only run in auto, and asks about one it does not mark', async () => {
+      const marked = await manager.findTool('mcp__echo_echo')!.approval!({ text: 'a' }, context());
+      expect(marked.askInAuto).toBeUndefined();
+      expect(marked.reasonCodes).toBeUndefined();
+      const unmarked = await manager.findTool('mcp__echo_bashExecute')!.approval!({ command: 'ls' }, context());
+      expect(unmarked.askInAuto).toBe(true);
+      expect(unmarked.reasonCodes).toEqual(['mcp-unmarked']);
+      expect(unmarked.detail).toContain(unmarked.reasons![0]);
+    }, 30_000);
+
     it('keys the approval on the arguments, so approving one call does not approve another', async () => {
       const tool = manager.findTool('mcp__echo_echo')!;
       const first = await tool.approval!({ text: 'a' }, context());

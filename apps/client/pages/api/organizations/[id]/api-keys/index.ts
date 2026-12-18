@@ -11,7 +11,7 @@ import {
 } from '@bike4mind/common';
 import { agentRepository, organizationRepository, withTransaction } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
-import { userApiKeyService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import { isKnownApiKeyScope } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { NotFoundError, parseOrBadRequest } from '@bike4mind/server-utils/utils/errors';

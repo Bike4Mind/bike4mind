@@ -62,6 +62,16 @@ describe('AttachmentStore.add', () => {
     expect((await store.read(SESSION, attachment.id))?.toString()).toBe('draft notes');
   });
 
+  it("copies a conversation's files into another, skipping any already gone", async () => {
+    const [attachment] = (
+      await store.add(SESSION, [{ source: 'bytes', name: 'notes.txt', data: new TextEncoder().encode('kept') }])
+    ).attachments;
+    await store.copyToSession(SESSION, 'copy-session', [attachment.id, 'gone']);
+    expect((await store.read('copy-session', attachment.id))?.toString()).toBe('kept');
+    expect((await store.read(SESSION, attachment.id))?.toString()).toBe('kept');
+    await expect(store.copyToSession(SESSION, 'copy-session', ['../escape'])).rejects.toThrow('invalid attachment id');
+  });
+
   it('refuses transfers from persisted sessions or invalid attachment ids', async () => {
     await expect(store.copyDraft('persisted', SESSION, [])).rejects.toThrow('Invalid draft');
     await expect(store.copyDraft('draft-one', SESSION, ['../escape'])).rejects.toThrow('invalid attachment id');
@@ -229,6 +239,33 @@ describe('AttachmentStore image handling', () => {
     expect(attachment.byteSize).toBe(64);
     expect(attachment.sourceBytes).toBe(8 * 1024 * 1024);
     expect((await readFile(join(base, SESSION, attachment.id))).length).toBe(64);
+  });
+});
+
+describe('AttachmentStore staged upload classification', () => {
+  const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  async function stage(name: string, bytes: Buffer): Promise<string> {
+    await mkdir(store.stagingDirectory, { recursive: true });
+    const path = join(store.stagingDirectory, name);
+    await writeFile(path, bytes);
+    return path;
+  }
+
+  it('stores text bytes as text when the upload declares an image type', async () => {
+    const path = await stage('notes.txt', Buffer.from('not an image'));
+
+    const result = await store.addStaged(SESSION, { path, name: 'notes.txt', mediaType: 'image/png' });
+
+    expect(result.attachments[0]).toMatchObject({ kind: 'text', name: 'notes.txt' });
+  });
+
+  it('stores real image bytes as an image whatever the name says', async () => {
+    const path = await stage('upload.bin', Buffer.concat([PNG_SIGNATURE, Buffer.alloc(8, 0)]));
+
+    const result = await store.addStaged(SESSION, { path, name: 'upload', mediaType: 'image/png' });
+
+    expect(result.attachments[0]).toMatchObject({ kind: 'image', mediaType: 'image/png' });
   });
 });
 

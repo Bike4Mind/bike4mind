@@ -1,11 +1,21 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model } from 'mongoose';
-import { BaseArtifact, ArtifactTypeSchema, RepositoryPatch, RepositoryUpdateOptions } from '@bike4mind/common';
+import {
+  BaseArtifact,
+  ArtifactTypeSchema,
+  RepositoryPatch,
+  RepositoryUpdateOptions,
+  SESSION_RETENTION_MODES,
+  type SessionRetentionMode,
+} from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { organizationContentPolicyPlugin } from '../../utils/organizationSharingPolicy';
+import { excludeTemporaryReads, isOneId } from '../../utils/temporarySessionPlugin';
 
 // Mongoose document interface - omit 'id' from BaseArtifact to avoid conflict with Document._id
 export interface IArtifactDocument extends Omit<BaseArtifact, 'id'>, Document<string> {
   id: string; // Custom id field
+  retentionMode?: SessionRetentionMode;
   softDelete(): Promise<IArtifactDocument>;
   restore(): Promise<IArtifactDocument>;
 }
@@ -125,6 +135,14 @@ const ArtifactSchema = new Schema(
     sessionId: {
       type: String,
     },
+    // 'temporary' when made in a temporary session (stamped on create below). Immutable so no
+    // update can turn it back into an ordinary artifact (a whole-doc replace still drops it; there
+    // are no Artifact replace callers); see b4m-core/common sessionRetention.ts.
+    retentionMode: {
+      type: String,
+      enum: [...SESSION_RETENTION_MODES],
+      immutable: true,
+    },
     parentArtifactId: {
       type: String,
       index: true,
@@ -208,6 +226,11 @@ ArtifactSchema.index({ sourceQuestId: 1 });
 // Pre-built by 20260921235993_ensure-artifact-owned-keyset-index rather than left to autoIndex: the
 // build is fire-and-forget and would start on a cold Lambda boot, on a user request.
 ArtifactSchema.index({ userId: 1, deletedAt: 1, _id: 1 });
+// The owner's library (artifactService.list) sorts by updatedAt or createdAt with an _id tiebreak and
+// pages with skip/limit; ascending sorts walk the same index backwards. Pre-built by
+// 20261214131837_ensure-artifact-owner-sort-indexes for the same reason as the keyset index above.
+ArtifactSchema.index({ userId: 1, deletedAt: 1, updatedAt: -1, _id: -1 });
+ArtifactSchema.index({ userId: 1, deletedAt: 1, createdAt: -1, _id: -1 });
 
 // Text search index for title and description
 ArtifactSchema.index(
@@ -225,17 +248,15 @@ ArtifactSchema.index(
 );
 
 // Pre-save middleware to update timestamps
-ArtifactSchema.pre('save', function (next) {
+ArtifactSchema.pre('save', function () {
   if (this.isModified() && !this.isNew) {
     this.updatedAt = new Date();
   }
-  next();
 });
 
 // Pre-update middleware
-ArtifactSchema.pre(['updateOne', 'findOneAndUpdate'], function (next) {
+ArtifactSchema.pre(['updateOne', 'findOneAndUpdate'], function () {
   this.set({ updatedAt: new Date() });
-  next();
 });
 
 // Virtual for checking if artifact is deleted
@@ -268,6 +289,23 @@ ArtifactSchema.methods.restore = function () {
   }
   return this.save();
 };
+
+// Temporary-session artifacts stay out of every listing and search. A read still sees them when it
+// opens one artifact (`id`/`_id`), reads inside one chat (`sessionId`), or one agent run
+// (`sourceQuestId`: persistAgentArtifacts counts a run's artifacts to avoid writing them twice).
+excludeTemporaryReads(ArtifactSchema, filter =>
+  [filter.id, filter._id, filter.sessionId, filter.sourceQuestId].some(isOneId)
+);
+
+ArtifactSchema.pre('save', async function () {
+  if (!this.isNew || !mongoose.isValidObjectId(this.sessionId) || this.get('retentionMode') === 'temporary') return;
+  // Lazy import, as in organizationContentPolicyPlugin, to keep the model graph free of cycles.
+  const { Session } = await import('../auth/SessionModel');
+  const temporary = await Session.exists({ _id: this.sessionId, retentionMode: 'temporary' })
+    .setOptions({ includeDeleted: true })
+    .session(this.$session() ?? null);
+  if (temporary) this.set('retentionMode', 'temporary');
+});
 
 ArtifactSchema.plugin(organizationContentPolicyPlugin);
 
@@ -351,7 +389,7 @@ export class ArtifactRepository extends BaseRepository<IArtifactDocument> {
       .findOneAndUpdate(
         { ...this.writeAccessFilter(userId, id), lastVersionNumber: { $exists: true } },
         { $inc: { lastVersionNumber: 1 }, $set: { updatedAt: new Date() } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .select('+lastVersionNumber');
     if (this._txn) query.session(this._txn);

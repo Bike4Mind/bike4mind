@@ -1,10 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalPrompt } from '../tools/types';
-import { everySessionRules, permissionSubject } from './subject';
+import { everySessionRules, permissionSubject, projectRules } from './subject';
 import { scanShell } from '../tools/shellScan';
 import { compileRule, parseRule, PermissionRuleSet } from './rules';
 
 const place = { roots: ['/work/project'], workingDirectory: '/work/project' };
+
+function compileFor(list: 'allow' | 'ask' | 'deny', text: string) {
+  const parsed = parseRule(text, { native: true });
+  if (!parsed.ok) throw new Error(parsed.reason);
+  const compiled = compileRule(
+    parsed.rule,
+    list,
+    { id: 'test', label: 'Test' },
+    { home: '/home/test', root: place.workingDirectory, cwd: place.workingDirectory }
+  );
+  if (!compiled) throw new Error(`Expected ${text} to compile`);
+  return compiled;
+}
 
 function shellPrompt(
   commands: { text: string; pattern: string; coverable: boolean; opaque?: string }[],
@@ -14,6 +27,65 @@ function shellPrompt(
 }
 
 describe('permissionSubject', () => {
+  it('honors restrictions on reading files selected for browser upload', () => {
+    const subject = permissionSubject({ name: 'browser_upload', input: { paths: ['report.txt'] } }, undefined, place);
+    expect(subject.paths).toEqual(['/work/project/report.txt']);
+    const verdict = (list: 'allow' | 'ask' | 'deny') =>
+      new PermissionRuleSet([compileFor(list, 'Read(//work/project/report.txt)')]).evaluate(subject).decision;
+    expect(verdict('deny')).toBe('deny');
+    expect(verdict('ask')).toBe('ask');
+    expect(verdict('allow')).toBeNull();
+  });
+
+  it('lets an ask rule match a part of a script the scan could not read, and no allow rule cover it', () => {
+    const script = 'cd x && git push origin main';
+    const subject = permissionSubject({ name: 'bash_execute', input: { command: script } }, undefined, place);
+    expect(new PermissionRuleSet([compileFor('ask', 'Bash(git push:*)')]).evaluate(subject).decision).toBe('ask');
+    expect(
+      new PermissionRuleSet([compileFor('allow', 'Bash(cd:*)'), compileFor('allow', 'Bash(git push:*)')]).evaluate(
+        subject
+      ).decision
+    ).not.toBe('allow');
+  });
+
+  it.each([
+    'FOO=1 git push origin main',
+    'git -C . push origin main',
+    'command git push origin main',
+    'env X=1 git push origin main',
+    'nice git push origin main',
+    'if :; then git push origin main; fi',
+    'git -C "my repo" push origin main',
+    "git -c 'user.name=Jane Doe' push origin main",
+    'git --git-dir "a b/.git" push origin main',
+    'FOO="a b" git push origin main',
+  ])('lets an ask rule match the part %s of an unreadable script the way the readable path names it', part => {
+    const subject = permissionSubject(
+      { name: 'bash_execute', input: { command: `cd x && ${part}` } },
+      undefined,
+      place
+    );
+    expect(new PermissionRuleSet([compileFor('ask', 'Bash(git push:*)')]).evaluate(subject).decision).toBe('ask');
+  });
+
+  it.each(['git -c "user.name=Jane Doe" push origin main', "git -C 'my repo' push origin main"])(
+    'lets an ask rule match the readable command %s past a quoted global option',
+    async command => {
+      const scan = await scanShell(command, place.workingDirectory, place.roots);
+      if (!scan) throw new Error('Expected the command to parse');
+      const prompt = shellPrompt(scan.commands.map(entry => ({ ...entry, pattern: entry.always })));
+      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, prompt, place);
+      expect(new PermissionRuleSet([compileFor('ask', 'Bash(git push:*)')]).evaluate(subject).decision).toBe('ask');
+    }
+  );
+
+  it('asks rather than refuses when a deny rule names only a text part, which may be a slice of a quoted string', () => {
+    const script = 'git commit -m "cleanup; rm stale fixtures"';
+    const subject = permissionSubject({ name: 'bash_execute', input: { command: script } }, undefined, place);
+    expect(new PermissionRuleSet([compileFor('deny', 'Bash(rm:*)')]).evaluate(subject).decision).toBe('ask');
+    expect(new PermissionRuleSet([compileFor('deny', 'Bash(git commit:*)')]).evaluate(subject).decision).toBe('deny');
+  });
+
   it('resolves a file tool path against the working directory', () => {
     expect(permissionSubject({ name: 'file_read', input: { path: 'src/a.ts' } }, undefined, place).paths).toEqual([
       '/work/project/src/a.ts',
@@ -40,7 +112,7 @@ describe('permissionSubject', () => {
     expect(new PermissionRuleSet([compiled]).evaluate(subject).decision).toBe('deny');
   });
 
-  it('treats an unparsed script as one command only an exact rule can cover', () => {
+  it('treats an unparsed script as one command only an exact rule can cover, with no part for a bare keyword', () => {
     const subject = permissionSubject(
       { name: 'bash_execute', input: { command: 'if (' } },
       { detail: '', key: 'k' },
@@ -75,6 +147,24 @@ describe('everySessionRules', () => {
       'Bash(git add:*)',
       'Bash(git commit:*)',
     ]);
+  });
+
+  it('derives a rule for the one signed-in site a browser card names, and none for another browser card', () => {
+    const signedIn: ApprovalPrompt = {
+      detail: 'Open https://mail.example.com/ as your signed-in mail.example.com session',
+      key: 'browser-open-as-you:https://mail.example.com',
+      askInAuto: true,
+    };
+    expect(rulesFor('browser_navigate', { url: 'https://mail.example.com/' }, signedIn)).toEqual([
+      'BrowserSite(domain:mail.example.com)',
+    ]);
+    expect(
+      rulesFor(
+        'browser_navigate',
+        { url: 'https://docs.example.com' },
+        { detail: 'Open', key: 'browser-open:https://docs.example.com' }
+      )
+    ).toEqual([]);
   });
 
   it('derives no rule for a command that reaches a distro no folder is in', () => {
@@ -237,5 +327,99 @@ describe('everySessionRules', () => {
     ]);
     expect(rulesFor('web_fetch', { url: 'https://x.test/a' }, { detail: '', key: 'k' })).toEqual(['WebFetch']);
     expect(rulesFor('web_fetch', { url: 'not a url' }, { detail: '', key: 'k' })).toEqual(['WebFetch']);
+  });
+});
+
+describe('projectRules, as offered and as matched once saved', () => {
+  async function scannedSubject(command: string) {
+    const scan = await scanShell(command, place.workingDirectory, place.roots);
+    if (!scan) throw new Error(`Expected ${command} to parse`);
+    const prompt = shellPrompt(
+      scan.commands.map(entry => ({ ...entry, pattern: entry.always })),
+      scan.directories
+    );
+    return { prompt, subject: permissionSubject({ name: 'bash_execute', input: { command } }, prompt, place) };
+  }
+
+  async function offered(command: string): Promise<string[]> {
+    const { prompt, subject } = await scannedSubject(command);
+    return projectRules(everySessionRules(subject, prompt), subject);
+  }
+
+  function ruleSet(rules: readonly string[]): PermissionRuleSet {
+    return new PermissionRuleSet(
+      rules.map(text => {
+        const parsed = parseRule(text, { native: true });
+        if (!parsed.ok) throw new Error(parsed.reason);
+        const compiled = compileRule(
+          parsed.rule,
+          'allow',
+          { id: 'project', label: 'Project' },
+          { home: '/home/test', root: place.workingDirectory, cwd: place.workingDirectory }
+        );
+        if (!compiled) throw new Error(`Expected ${text} to compile`);
+        return compiled;
+      })
+    );
+  }
+
+  async function allows(rules: readonly string[], command: string): Promise<boolean> {
+    const { subject } = await scannedSubject(command);
+    return ruleSet(rules).evaluate(subject).decision === 'allow';
+  }
+
+  it.each([
+    ['npm run build', 'Bash(npm run build:*)', 'npm run build -- --watch', 'npm run deploy'],
+    ['cargo test --lib', 'Bash(cargo test:*)', 'cargo test -p core', 'cargo build'],
+    ['ls -la src', 'Bash(ls:*)', 'ls docs', 'rm -rf src'],
+  ])('offers %s as %s, which matches the same sub-command and not a sibling', async (asked, rule, same, sibling) => {
+    expect(await offered(asked)).toEqual([rule]);
+    expect(await allows([rule], asked)).toBe(true);
+    expect(await allows([rule], same)).toBe(true);
+    expect(await allows([rule], sibling)).toBe(false);
+  });
+
+  it('offers one rule per sub-command, and the saved set covers a chain only when it covers every part', async () => {
+    const rules = await offered('mkdir -p out && touch out/a');
+    expect(rules).toEqual(['Bash(mkdir:*)', 'Bash(touch:*)']);
+    expect(await allows(rules, 'mkdir -p dist && touch dist/b')).toBe(true);
+    expect(await allows(rules, 'mkdir -p dist && rm dist/b')).toBe(false);
+  });
+
+  it('offers nothing when any part only an exact rule could name', async () => {
+    expect(await offered('docker compose up -d')).toEqual([]);
+    expect(await offered('ls && curl -s http://localhost:3000')).toEqual([]);
+  });
+
+  it.each([
+    'echo $(cat .env)',
+    'cat <(ls)',
+    'ls `pwd`',
+    'echo `date`',
+    'tee >(cat) < a.txt',
+    'echo $((1 + 2))',
+    'bash -c "ls"',
+    'sh -c "git status"',
+    'eval ls',
+    'xargs rm < list.txt',
+  ])('offers nothing for a substitution or a wrapped command: %s', async command => {
+    expect(await offered(command)).toEqual([]);
+  });
+
+  it('offers nothing on a hard-floor ask, even for a command a prefix could name', async () => {
+    const { prompt, subject } = await scannedSubject('ls -la src');
+    const floored: ApprovalPrompt = {
+      ...prompt,
+      reasons: ['Reaches a protected location.'],
+      reasonCodes: ['protected-location'],
+      stopCodes: { auto: ['protected-location'], full: ['protected-location'] },
+    };
+    expect(projectRules(everySessionRules(subject, prompt), subject)).toEqual(['Bash(ls:*)']);
+    expect(projectRules(everySessionRules(subject, floored), subject)).toEqual([]);
+  });
+
+  it('offers nothing for an irreversible call', async () => {
+    const { prompt, subject } = await scannedSubject('ls -la src');
+    expect(projectRules(everySessionRules(subject, { ...prompt, irreversible: true }), subject)).toEqual([]);
   });
 });

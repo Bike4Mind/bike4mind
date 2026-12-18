@@ -121,7 +121,12 @@ export type StudioRenderJob = z.infer<typeof StudioRenderJobSchema>;
 export const StudioRenderJobListSchema = z.object({ data: z.array(StudioRenderJobSchema) });
 export const StudioRenderCreateResponseSchema = z.object({ groupId: z.string(), jobs: z.array(StudioRenderJobSchema) });
 
-/** The export request: the timeline output ids to render, one job each. */
+/**
+ * The export request: the timeline output ids to render, one job each, and who pays. `organization_id` follows the
+ * media routes: omitted bills the caller's active organization, null bills personal credits, an id bills that org
+ * if the caller may bill it (resolveRequestBillingOrgId).
+ */
 export const StudioRenderCreateInputSchema = z.strictObject({
   outputIds: z.array(z.string().min(1).max(64)).min(1).max(STUDIO_RENDER_MAX_OUTPUTS_PER_EXPORT),
+  organization_id: z.string().trim().min(1).nullable().optional(),
 });

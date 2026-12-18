@@ -45,6 +45,11 @@ vi.mock('@bike4mind/server-utils/integrations/github/github-repo-helper', () => 
   getSelectedRepositoriesForMcp: vi.fn(),
 }));
 
+vi.mock('@bike4mind/services/llm', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/services/llm')>()),
+  runBlogPendingAction: vi.fn(),
+}));
+
 vi.mock('@bike4mind/slack', () => {
   class StubResource {
     getMcpEnvVariables = vi.fn().mockResolvedValue([]);
@@ -74,6 +79,7 @@ import {
   createFunctionToolHost,
   isFunctionToolStillOffered,
 } from '@bike4mind/server-utils/callableFunctions/functionToolHost';
+import { runBlogPendingAction } from '@bike4mind/services/llm';
 import handler from '../confirm';
 
 const SESSION_ID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -81,9 +87,9 @@ const QUEST_ID = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 
 const routeHandler = handler as unknown as (req: NextApiRequest, res: NextApiResponse) => Promise<void>;
 
-async function post(body: Record<string, unknown>) {
+async function post(body: Record<string, unknown>, user: Record<string, unknown> = { id: 'user-1' }) {
   const { req, res } = createMocks({ method: 'POST', body });
-  Object.assign(req, { user: { id: 'user-1' } });
+  Object.assign(req, { user });
   await routeHandler(req as unknown as NextApiRequest, res as unknown as NextApiResponse);
   return res;
 }
@@ -847,5 +853,93 @@ describe('POST /api/mcp/confirm - function actions', () => {
     expect(res._getStatusCode()).toBe(409);
     expect(claimPendingAction).not.toHaveBeenCalled();
     expect(functionHost.callTool).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/mcp/confirm - blog actions', () => {
+  const blogUser = { id: 'user-1', blogIntegration: { baseUrl: 'https://blog.example.com', apiKey: 'k' } };
+  let pendingActionTs: number;
+  const pendingAction = () => ({ tool: 'blog_publish', params: { postId: 'p1', title: 'Hello' }, ts: pendingActionTs });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    pendingActionTs = Date.now();
+    vi.mocked(Session.findById).mockResolvedValue({ userId: 'user-1' } as never);
+    vi.mocked(Quest.findById).mockResolvedValue({ sessionId: SESSION_ID, pendingAction: pendingAction() } as never);
+    vi.mocked(claimPendingAction).mockResolvedValue(true);
+    vi.mocked(runBlogPendingAction).mockResolvedValue({
+      message: 'Published "Hello"',
+      url: 'https://blog.example.com/blog/post/p1',
+    });
+  });
+
+  it('claims, then runs the blog action as the confirming user, without the MCP flag', async () => {
+    const res = await post({ questId: QUEST_ID, sessionId: SESSION_ID, confirmed: true, pendingActionTs }, blogUser);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toEqual({
+      success: true,
+      message: 'Published "Hello"',
+      url: 'https://blog.example.com/blog/post/p1',
+    });
+    expect(claimPendingAction).toHaveBeenCalledWith(QUEST_ID, pendingActionTs, 'approved');
+    expect(vi.mocked(claimPendingAction).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(runBlogPendingAction).mock.invocationCallOrder[0]
+    );
+    expect(vi.mocked(runBlogPendingAction).mock.calls[0][0]).toMatchObject(blogUser);
+    expect(vi.mocked(runBlogPendingAction).mock.calls[0][1]).toMatchObject(pendingAction());
+    expect(assertMcpServerEnabled).not.toHaveBeenCalled();
+    expect(invokeMcpHandler).not.toHaveBeenCalled();
+  });
+
+  it('refuses a stale card and runs nothing', async () => {
+    const res = await post(
+      { questId: QUEST_ID, sessionId: SESSION_ID, confirmed: true, pendingActionTs: pendingActionTs - 1 },
+      blogUser
+    );
+    expect(res._getStatusCode()).toBe(409);
+    expect(runBlogPendingAction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a user who did not ask for the action', async () => {
+    vi.mocked(Quest.findById).mockResolvedValue({
+      sessionId: SESSION_ID,
+      pendingAction: pendingAction(),
+      promptMeta: { session: { userId: 'user-2' } },
+    } as never);
+    const res = await post({ questId: QUEST_ID, sessionId: SESSION_ID, confirmed: true, pendingActionTs }, blogUser);
+    expect(res._getStatusCode()).toBe(403);
+    expect(runBlogPendingAction).not.toHaveBeenCalled();
+  });
+
+  it('leaves the action in place when the blog is not connected', async () => {
+    const res = await post({ questId: QUEST_ID, sessionId: SESSION_ID, confirmed: true, pendingActionTs });
+    expect(res._getStatusCode()).toBe(400);
+    expect(claimPendingAction).not.toHaveBeenCalled();
+    expect(runBlogPendingAction).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the action was already claimed', async () => {
+    vi.mocked(claimPendingAction).mockResolvedValue(false);
+    const res = await post({ questId: QUEST_ID, sessionId: SESSION_ID, confirmed: true, pendingActionTs }, blogUser);
+    expect(res._getStatusCode()).toBe(409);
+    expect(runBlogPendingAction).not.toHaveBeenCalled();
+  });
+
+  it('reports a fixed message, not the upstream error, when the blog call fails', async () => {
+    vi.mocked(runBlogPendingAction).mockRejectedValue(new Error('Failed to update blog post: 500 secret detail'));
+    const res = await post({ questId: QUEST_ID, sessionId: SESSION_ID, confirmed: true, pendingActionTs }, blogUser);
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toEqual({
+      success: false,
+      message: 'Could not update the blog post. Please try again from your blog.',
+    });
+  });
+
+  it('cancels without running the blog action', async () => {
+    const res = await post({ questId: QUEST_ID, sessionId: SESSION_ID, confirmed: false, pendingActionTs }, blogUser);
+    expect(res._getStatusCode()).toBe(200);
+    expect(claimPendingAction).toHaveBeenCalledWith(QUEST_ID, pendingActionTs, 'denied');
+    expect(runBlogPendingAction).not.toHaveBeenCalled();
   });
 });

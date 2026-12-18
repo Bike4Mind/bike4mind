@@ -34,6 +34,20 @@ const m = vi.hoisted(() => ({
   getLlm: vi.fn(),
 }));
 
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
     type Mw = (req: unknown, res: unknown, next: () => void) => unknown;
@@ -71,6 +85,12 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   getSettingsMap: async () => ({}),
   getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
 }));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: async () => ({}),
+  getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('@bike4mind/services/billing/completionMeter')),
   creditService: {

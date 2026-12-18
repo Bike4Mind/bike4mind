@@ -1,4 +1,3 @@
-import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
 import {
   appFilesBucket,
   fabFileBucket,
@@ -13,10 +12,11 @@ import {
   DEFAULT_LAMBDA_ENVIRONMENT,
   isPreviewStage,
   PRODUCTION_STAGES,
+  runsScheduledJobs,
   TEST_DECISION_PROVIDER_ENVIRONMENT,
   TEST_GENERATION_PROVIDER_ENVIRONMENT,
 } from './constants';
-import { attackSimulationFunction, modelDiscoveryFunction, cloudSecurityScanFunction } from './cron';
+import { attackSimulationFunction, modelDiscoveryFunction } from './cron';
 // web -> agentExecutor -> websocket is acyclic: websocket.ts deliberately does
 // not import agentExecutor (the agent_execute route is declared the other way
 // round to break exactly that cycle).
@@ -51,21 +51,30 @@ import {
 } from './eventBus';
 import { youngAccountSpendAlertDeadLetter } from './youngAccountSpendAlertDeadLetter';
 import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
+import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
+import { feedbackEscalationSweepDeadLetter } from './feedbackEscalationSweepDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
+import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
+import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { businessMetricAlertsDLQ } from './businessMetricAlerts';
 import { sideAppHealthAlertsDLQ } from './sideAppHealthAlerts';
+import { statusTickDLQ } from './statusPage';
+import { statusSiteWebEnvironment } from './statusSnapshotAccess';
+import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqAlarmHandlerDlq } from './dlqAlarmHandlerDeadLetter';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
+import { reactArtifactTranspiler } from './reactArtifactTranspiler';
 import { providerFederation } from './providerFederation';
 import { mailStatusEnvironment } from './mailTransport';
+import { statusProbeAccess } from './statusProbeAccess';
 import {
   fabFileChunkQueue,
   fabFileVectorizeQueue,
@@ -137,14 +146,11 @@ import {
   sreJobQueue,
   sreFixQueueDLQ,
   sreJobQueueDLQ,
-  secopsTriageQueue,
-  secopsTriageQueueDLQ,
   overwatchAnalyticsQueue,
   overwatchAnalyticsQueueDLQ,
+  overwatchAnalyticsEmitDLQ,
   agentContinuationQueue,
   agentContinuationQueueDLQ,
-  optihashiRunCompletionQueue,
-  optihashiRunCompletionQueueDLQ,
   bobRunQueue,
   bobRunQueueDLQ,
   libreoncologyAudioRenderQueue,
@@ -181,9 +187,7 @@ import {
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
-  optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,
   libreoncologyAudioRenderQueueSubscription,
   generatedMediaPurgeQueueSubscription,
@@ -199,9 +203,13 @@ import { lambdaVpc } from './vpc';
 import { wafLabelForwarding, wafQueryWebAclArn, wafReadPermissions, wafWebAclArn } from './waf';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 import { callableFunctionDataForWeb } from './callableFunctionData';
-import { previewSleepForWeb } from './previewSleep';
+import { previewSleepForWeb, previewSleepTargetsLink } from './previewSleep';
+import { statusEcsServicesLink, statusOpsSignalsForWeb } from './statusOpsSignals';
+import { checkLambdaEnvironmentSize, withoutEmptyValues } from './lambdaEnvironmentSize';
 import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
+import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
+import { LOAD_SERVER_BUNDLE_IN_INIT } from './nextServerInit';
 
 // Every queue this stage creates, by SST's physical-name prefix. SST keeps `${app}-${stage}-`
 // in front of a queue name only while app + stage + logical name + 2 fit in 71 characters (SQS's
@@ -235,7 +243,6 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
     ...stageScopedQueueUrls({
       // Contributed entries go first so a core key always wins.
       ...Object.fromEntries(Object.values(contributedQueues).map(({ spec, dlq }) => [spec.label, dlq.url])),
-      'cloud-security-scan': cloudSecurityScanDeadLetter.queue.url,
       'fab-file-vectorize': fabFileVectorizeQueueDLQ.url,
       'fab-file-chunk': fabFileChunkQueueDLQ.url,
       'generation-callback': generationCallbackQueueDLQ.url,
@@ -262,10 +269,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       'deep-agent-wake': deepAgentWakeQueueDLQ.url,
       'sre-fix': sreFixQueueDLQ.url,
       'sre-job': sreJobQueueDLQ.url,
-      'secops-triage': secopsTriageQueueDLQ.url,
       'overwatch-analytics': overwatchAnalyticsQueueDLQ.url,
+      'overwatch-analytics-emit': overwatchAnalyticsEmitDLQ.url,
       'agent-continuation': agentContinuationQueueDLQ.url,
-      'optihashi-run-completion': optihashiRunCompletionQueueDLQ.url,
       'bob-run': bobRunQueueDLQ.url,
       'libreoncology-audio-render': libreoncologyAudioRenderQueueDLQ.url,
       'data-lake-cleanup': dataLakeCleanupQueueDLQ.url,
@@ -293,8 +299,14 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
         'young-account-spend-alert': youngAccountSpendAlertDeadLetter.queue.url,
       }),
       ...(apiProbeDetectorDeadLetter && { 'api-probe-detector': apiProbeDetectorDeadLetter.queue.url }),
+      ...(detectionClearCaseDigestDeadLetter && {
+        'detection-clear-case-digest': detectionClearCaseDigestDeadLetter.queue.url,
+      }),
       ...(imageModerationReviewSweepDeadLetter && {
         'image-moderation-review-sweep': imageModerationReviewSweepDeadLetter.queue.url,
+      }),
+      ...(feedbackEscalationSweepDeadLetter && {
+        'feedback-escalation-sweep': feedbackEscalationSweepDeadLetter.queue.url,
       }),
       ...(spendMonitorDeadLetter && { 'spend-monitor': spendMonitorDeadLetter.queue.url }),
       ...(signupGrantHeldReleaseDeadLetter && {
@@ -305,10 +317,18 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
         'subscription-reconciliation': subscriptionReconciliationDeadLetter.queue.url,
       }),
       ...(accountDeletionSweepDeadLetter && { 'account-deletion-sweep': accountDeletionSweepDeadLetter.queue.url }),
+      ...(lakeDigestDeadLetter && { 'lake-digest': lakeDigestDeadLetter.queue.url }),
       ...(dlqTriageSweepDeadLetter && { 'dlq-triage-sweep': dlqTriageSweepDeadLetter.queue.url }),
       ...(organizationRetentionDeadLetter && { 'organization-retention': organizationRetentionDeadLetter.queue.url }),
+      ...(dataRetentionEnforcementDeadLetter && {
+        'data-retention-enforcement': dataRetentionEnforcementDeadLetter.queue.url,
+      }),
       ...(businessMetricAlertsDLQ && { 'business-metric-alerts': businessMetricAlertsDLQ.url }),
       ...(sideAppHealthAlertsDLQ && { 'side-app-health-alerts': sideAppHealthAlertsDLQ.url }),
+      ...(statusTickDLQ && { 'status-tick': statusTickDLQ.url }),
+      ...(integrationHealthCheckDeadLetter && {
+        'integration-health-check': integrationHealthCheckDeadLetter.queue.url,
+      }),
     }),
     // This raw AWS queue retains its existing provider-assigned physical name.
     ...(dlqAlarmHandlerDlq && { 'alarm-handler': dlqAlarmHandlerDlq.url }),
@@ -317,12 +337,11 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
 
 // Lambda function names exposed via sst.Linkable to avoid generating per-resource IAM
 // statements when the frontend only needs the function *name* for invocation. The
-// `lambda:InvokeFunction` statement below names exactly these functions; add a target here
-// and there together.
+// `lambda:InvokeFunction` statement in webRuntimePermissions names exactly these functions; add a
+// target here and there together.
 const lambdaFunctionNames = new sst.Linkable('lambdaFunctionNames', {
   properties: {
     attackSimulation: attackSimulationFunction.name,
-    cloudSecurityScan: cloudSecurityScanFunction.name,
     // Admin "Run now" (pages/api/admin/model-discovery) invokes the same
     // function the discovery cron targets, with { trigger: 'manual' }.
     modelDiscovery: modelDiscoveryFunction.name,
@@ -332,6 +351,8 @@ const lambdaFunctionNames = new sst.Linkable('lambdaFunctionNames', {
     // Admin "Send test email" asks the worker that delivers mail to run the test
     // (packages/server-utils/src/utils/mailer/testEmail.ts).
     emailSend: emailSendSubscription.nodes.function.apply(fn => fn.name),
+    // Publish-time React transpilation (server-utils services/publish/reactBundleRunner.ts).
+    reactArtifactTranspiler: reactArtifactTranspiler.name,
   },
 });
 
@@ -364,10 +385,8 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
     deepAgentWakeQueue: deepAgentWakeQueue.url,
     sreFixQueue: sreFixQueue.url,
     sreJobQueue: sreJobQueue.url,
-    secopsTriageQueue: secopsTriageQueue.url,
     overwatchAnalyticsQueue: overwatchAnalyticsQueue.url,
     agentContinuationQueue: agentContinuationQueue.url,
-    optihashiRunCompletionQueue: optihashiRunCompletionQueue.url,
     bobRunQueue: bobRunQueue.url,
     libreoncologyAudioRenderQueue: libreoncologyAudioRenderQueue.url,
     dataLakeCleanupQueue: dataLakeCleanupQueue.url,
@@ -385,14 +404,148 @@ const sourceQueueUrls = new sst.Linkable('sourceQueueUrls', {
   }),
 });
 
+// Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
+// cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
+// every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
+// next >=16.5 needs OpenNext >=4.2.2: older builds cannot bundle @next/safe-image-optimization
+// and call the pre-16.5 image optimizer signatures.
+// Keep this a string literal: scripts/check-opennext-build.mjs reads it out of this file.
+const openNextVersion = '4.2.2';
+
+// The server role's static grants live in two managed policies (attached after `web` below), not in
+// `permissions:`. SST builds one inline policy per role from `link:` plus `permissions:` and AWS caps a
+// role's inline policies at 10,240 bytes, which a long preview stage name overflows: every ARN repeats
+// the stage. Each managed policy has its own 6,144 byte budget, split by theme to stay clear of it.
+
+// Runtime grants: AI services, mail, queues, cross-function invokes and the callable-function paths.
+const webRuntimePermissions = [
+  mailBodyPutPermission(appFilesBucket),
+  {
+    actions: ['bedrock:*'],
+    resources: ['*'],
+  },
+  {
+    // Image content moderation: /api/chat?wait=true and /api/opti run the tool loop
+    // inline in this Lambda, so the image_generation/edit_image tools' moderation gate calls
+    // DetectModerationLabels here. Without this the gate fails closed and breaks image gen.
+    actions: ['rekognition:DetectModerationLabels'],
+    resources: ['*'],
+  },
+  {
+    actions: [
+      'transcribe:StartTranscriptionJob',
+      'transcribe:GetTranscriptionJob',
+      'transcribe:ListTranscriptionJobs',
+      'transcribe:DeleteTranscriptionJob',
+    ],
+    resources: ['*'],
+  },
+  {
+    // Invoked by name through the lambdaFunctionNames Linkable: admin "Run now" for the attack
+    // simulation and model discovery, QuestMaster node dispatch, the admin test email, and
+    // React artifact transpilation. The other functions this Lambda invokes (mcpHandler,
+    // remoteMcpHandler, the two import-complete functions) are linked above and carry their
+    // own invoke grant.
+    actions: ['lambda:InvokeFunction'],
+    resources: [
+      attackSimulationFunction.arn,
+      modelDiscoveryFunction.arn,
+      agentExecutor.arn,
+      emailSendSubscription.nodes.function.apply(fn => fn.arn),
+      reactArtifactTranspiler.arn,
+    ],
+  },
+  {
+    actions: ['events:PutEvents'],
+    resources: ['*'],
+  },
+  {
+    // CloudWatch metrics for What's New modal sync and generation
+    actions: ['cloudwatch:PutMetricData'],
+    resources: ['*'],
+  },
+  {
+    // Admin DLQ replay (receive and delete from DLQs, hand back the messages a replay-by-ID
+    // search received but was not asked for, send to source queues, read depth) and the
+    // API routes that enqueue work through sourceQueueUrls, limited to this stage's queues. One
+    // prefix pattern instead of one ARN per queue keeps the inline policy well under Lambda's
+    // size cap, which is why the queue URLs travel as Linkables in the first place.
+    // Pinned in infra/__tests__/webDlqReplayPermissions.test.ts.
+    actions: [
+      'sqs:ReceiveMessage',
+      'sqs:DeleteMessage',
+      'sqs:ChangeMessageVisibility',
+      'sqs:GetQueueAttributes',
+      'sqs:SendMessage',
+    ],
+    resources: [stageQueueArns, ...(dlqAlarmHandlerDlq ? [dlqAlarmHandlerDlq.arn] : [])],
+  },
+  {
+    // Admin DLQ "View logs": finds the Lambda consumers of a source queue. ListEventSourceMappings
+    // has no resource-level permissions, so it cannot be scoped. GetFunctionConfiguration is
+    // granted per consumer by dlqConsumerLogsPolicy below and per dead-letter rule target in
+    // infra/webDlqFunctionLogs.ts.
+    actions: ['lambda:ListEventSourceMappings'],
+    resources: ['*'],
+  },
+  {
+    // CloudFront cache invalidation for What's New modal edit/delete
+    actions: ['cloudfront:CreateInvalidation'],
+    resources: [
+      $interpolate`arn:${aws.getPartitionOutput().partition}:cloudfront::${aws.getCallerIdentityOutput().accountId}:distribution/${router.distributionID}`,
+    ],
+  },
+  ...providerFederation.permissions,
+  // The dispatcher for callable functions: it stores data files and signs the runtime's read links. The bucket
+  // policy refuses these to every other principal (infra/callableFunctionDataPolicy.ts).
+  ...callableFunctionDataForWeb.permissions,
+  ...previewSleepForWeb.permissions,
+  ...callableFunctionSourceFetchForWeb.permissions,
+  ...callableFunctionRuntimeForCallers.permissions,
+];
+
+// Admin and monitoring grants: the WAF and CloudWatch views, the incident view and the status page
+// signals.
+const webAdminInsightPermissions = [
+  {
+    // Read-only CloudFront GetDistribution access used by WAF Traffic/Logs Insights
+    // to retrieve the WebACL ARN attached to the Router distribution.
+    // Scoped to the Router distribution specifically - the only distribution queried for WebACL ARN discovery.
+    actions: ['cloudfront:GetDistribution'],
+    resources: [
+      $interpolate`arn:${aws.getPartitionOutput().partition}:cloudfront::${aws.getCallerIdentityOutput().accountId}:distribution/${router.distributionID}`,
+    ],
+  },
+  {
+    // Read-only CloudWatch metrics for the WAF Traffic panel and the incident view; neither action is resource-scopable.
+    actions: ['cloudwatch:GetMetricData', 'cloudwatch:ListMetrics'],
+    resources: ['*'],
+  },
+  ...wafReadPermissions,
+  // Incident view: lists this stage's alarms by name prefix.
+  { actions: ['cloudwatch:DescribeAlarms'], resources: ['*'] },
+  // Incident view: reads the router WebACL's rules and the size of each IP set they reference.
+  { actions: ['wafv2:GetWebACL'], resources: [wafQueryWebAclArn] },
+  {
+    actions: ['wafv2:GetIPSet'],
+    resources: [
+      $interpolate`arn:${aws.getPartitionOutput().partition}:wafv2:us-east-1:${aws.getCallerIdentityOutput().accountId}:global/ipset/*/*`,
+    ],
+  },
+  // Status page ops signals view: reads this stage's ECS service task counts.
+  ...statusOpsSignalsForWeb.permissions,
+  // Manual-tick stages run the status probes in this Lambda (admin run-checks), so they need the cron's reads.
+  // The product token reads are attached as a managed policy below.
+  ...(runsScheduledJobs ? [] : statusProbeAccess.probeReads),
+];
+
 export const web = new sst.aws.Nextjs(
   'frontend',
   {
     path: 'apps/client',
-    // Coupled to the `next` version in apps/client/package.json. next >=16.3.8 keys the response
-    // cache by a scoped route-cache key; OpenNext <4.1.7 seeds and looks up the bare pathname, so
-    // every prerendered route misses and runs its handler in the Lambda (e.g. /serwist/sw.js 500s).
-    openNextVersion: '4.1.8',
+    openNextVersion,
+    // With this set sst no longer builds the command from openNextVersion itself.
+    buildCommand: openNextBuildCommand(openNextVersion),
 
     vpc: lambdaVpc,
     router: router ? { instance: router } : undefined,
@@ -412,6 +565,9 @@ export const web = new sst.aws.Nextjs(
       ...allSecrets,
       websocketApi,
       historyImportBucket,
+      // JSON lists kept out of the 4 KB-capped environment (infra/lambdaEnvironmentSize.ts).
+      previewSleepTargetsLink,
+      statusEcsServicesLink,
       // Linked so the frontend can resolve Resource.ChatCompletion.url to POST quests.
       chatCompletion,
       imageProcessor,
@@ -460,160 +616,9 @@ export const web = new sst.aws.Nextjs(
       // apps/client/server/auth/riskEvidence.ts reads Resource.riskEvidenceQueue.url directly to enqueue
       // refreshes; via sourceQueueUrls alone the key would not resolve on the Resource proxy.
       riskEvidenceQueue,
-    ],
-    permissions: [
-      mailBodyPutPermission(appFilesBucket),
-      {
-        actions: ['bedrock:*'],
-        resources: ['*'],
-      },
-      {
-        // Image content moderation: /api/chat?wait=true and /api/opti run the tool loop
-        // inline in this Lambda, so the image_generation/edit_image tools' moderation gate calls
-        // DetectModerationLabels here. Without this the gate fails closed and breaks image gen.
-        actions: ['rekognition:DetectModerationLabels'],
-        resources: ['*'],
-      },
-      {
-        actions: [
-          'transcribe:StartTranscriptionJob',
-          'transcribe:GetTranscriptionJob',
-          'transcribe:ListTranscriptionJobs',
-          'transcribe:DeleteTranscriptionJob',
-        ],
-        resources: ['*'],
-      },
-      {
-        actions: [
-          'cloudtrail:LookupEvents',
-          'cloudtrail:GetTrail',
-          'cloudtrail:DescribeTrails',
-          'cloudtrail:GetTrailStatus',
-          'cloudtrail:GetEventSelectors',
-          'config:DescribeConfigRules',
-          'config:GetComplianceSummaryByConfigRule',
-          'config:GetComplianceDetailsByConfigRule',
-          'config:DescribeConfigurationRecorders',
-          'config:DescribeDeliveryChannels',
-        ],
-        resources: ['*'],
-      },
-      {
-        // Invoked by name through the lambdaFunctionNames Linkable: admin "Run now" for the attack
-        // simulation and model discovery, QuestMaster node dispatch, and the admin test email. The other functions this
-        // Lambda invokes (mcpHandler, remoteMcpHandler, the two import-complete functions) are
-        // linked above and carry their own invoke grant.
-        actions: ['lambda:InvokeFunction'],
-        resources: [
-          attackSimulationFunction.arn,
-          modelDiscoveryFunction.arn,
-          cloudSecurityScanFunction.arn,
-          agentExecutor.arn,
-          emailSendSubscription.nodes.function.apply(fn => fn.arn),
-        ],
-      },
-      {
-        actions: ['events:PutEvents'],
-        resources: ['*'],
-      },
-      {
-        // Read-only account-level summary used by CloudSecurityScan to verify root MFA status.
-        actions: ['iam:GetAccountSummary'],
-        resources: ['*'],
-      },
-      {
-        // Cloud Security Scan — S3 baseline controls (public access block + encryption check).
-        actions: ['s3:ListAllMyBuckets', 's3:GetBucketPublicAccessBlock', 's3:GetEncryptionConfiguration'],
-        resources: ['*'],
-      },
-      {
-        // Cloud Security Scan — open security group detection.
-        actions: ['ec2:DescribeSecurityGroups'],
-        resources: ['*'],
-      },
-      {
-        // Cloud Security Scan — IAM users without MFA (credential report) + wildcard policy detection.
-        actions: [
-          'iam:GenerateCredentialReport',
-          'iam:GetCredentialReport',
-          'iam:ListPolicies',
-          'iam:GetPolicyVersion',
-        ],
-        resources: ['*'],
-      },
-      {
-        // Cloud Security Scan — Secrets Manager rotation check.
-        actions: ['secretsmanager:ListSecrets'],
-        resources: ['*'],
-      },
-      {
-        // CloudWatch metrics for What's New modal sync and generation
-        actions: ['cloudwatch:PutMetricData'],
-        resources: ['*'],
-      },
-      {
-        // Admin DLQ replay (receive and delete from DLQs, hand back the messages a replay-by-ID
-        // search received but was not asked for, send to source queues, read depth) and the
-        // API routes that enqueue work through sourceQueueUrls, limited to this stage's queues. One
-        // prefix pattern instead of one ARN per queue keeps the inline policy well under Lambda's
-        // size cap, which is why the queue URLs travel as Linkables in the first place.
-        // Pinned in infra/__tests__/webDlqReplayPermissions.test.ts.
-        actions: [
-          'sqs:ReceiveMessage',
-          'sqs:DeleteMessage',
-          'sqs:ChangeMessageVisibility',
-          'sqs:GetQueueAttributes',
-          'sqs:SendMessage',
-        ],
-        resources: [stageQueueArns, ...(dlqAlarmHandlerDlq ? [dlqAlarmHandlerDlq.arn] : [])],
-      },
-      {
-        // Admin DLQ "View logs": finds the Lambda consumers of a source queue. ListEventSourceMappings
-        // has no resource-level permissions, so it cannot be scoped. GetFunctionConfiguration is
-        // granted per consumer by dlqConsumerLogsPolicy below and per dead-letter rule target in
-        // infra/webDlqFunctionLogs.ts.
-        actions: ['lambda:ListEventSourceMappings'],
-        resources: ['*'],
-      },
-      {
-        // CloudFront cache invalidation for What's New modal edit/delete
-        actions: ['cloudfront:CreateInvalidation'],
-        resources: [
-          $interpolate`arn:aws:cloudfront::${aws.getCallerIdentityOutput().accountId}:distribution/${router.distributionID}`,
-        ],
-      },
-      {
-        // Read-only CloudFront GetDistribution access used by WAF Traffic/Logs Insights
-        // to retrieve the WebACL ARN attached to the Router distribution.
-        // Scoped to the Router distribution specifically — the only distribution queried for WebACL ARN discovery.
-        actions: ['cloudfront:GetDistribution'],
-        resources: [
-          $interpolate`arn:aws:cloudfront::${aws.getCallerIdentityOutput().accountId}:distribution/${router.distributionID}`,
-        ],
-      },
-      {
-        // Read-only CloudWatch metrics for the WAF Traffic panel and the incident view; neither action is resource-scopable.
-        actions: ['cloudwatch:GetMetricData', 'cloudwatch:ListMetrics'],
-        resources: ['*'],
-      },
-      ...wafReadPermissions,
-      // Incident view: lists this stage's alarms by name prefix.
-      { actions: ['cloudwatch:DescribeAlarms'], resources: ['*'] },
-      // Incident view: reads the router WebACL's rules and the size of each IP set they reference.
-      { actions: ['wafv2:GetWebACL'], resources: [wafQueryWebAclArn] },
-      {
-        actions: ['wafv2:GetIPSet'],
-        resources: [
-          $interpolate`arn:${aws.getPartitionOutput().partition}:wafv2:us-east-1:${aws.getCallerIdentityOutput().accountId}:global/ipset/*/*`,
-        ],
-      },
-      ...providerFederation.permissions,
-      // The dispatcher for callable functions: it stores data files and signs the runtime's read links. The bucket
-      // policy refuses these to every other principal (infra/callableFunctionDataPolicy.ts).
-      ...callableFunctionDataForWeb.permissions,
-      ...previewSleepForWeb.permissions,
-      ...callableFunctionSourceFetchForWeb.permissions,
-      ...callableFunctionRuntimeForCallers.permissions,
+      // researchTaskJobs reads Resource.researchEngineQueue.url directly, the same lookup the research worker
+      // uses; sourceQueueUrls is not linked there.
+      researchEngineQueue,
     ],
     environment: {
       ...mailBodyEnvironment(appFilesBucket),
@@ -626,6 +631,9 @@ export const web = new sst.aws.Nextjs(
       B4M_BUILD_FINGERPRINT: process.env.B4M_BUILD_FINGERPRINT || '',
       IMPERSONATION_TTL_MINUTES: process.env.IMPERSONATION_TTL_MINUTES || '60',
       ...mailStatusEnvironment,
+      // Admin preview and publish derive the same probed rows as the status tick; the read grant is
+      // added only where the tick is manual (see permissions).
+      ...statusProbeAccess.environment,
       ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
       ...TEST_DECISION_PROVIDER_ENVIRONMENT,
       BEDROCK_COHERE_EMBED_MODEL_ID: process.env.BEDROCK_COHERE_EMBED_MODEL_ID?.trim() || '',
@@ -681,6 +689,7 @@ export const web = new sst.aws.Nextjs(
       // fallback (issue #9310). Empty == client renders without a product name / external links.
       NEXT_PUBLIC_APP_NAME: process.env.APP_NAME || '',
       NEXT_PUBLIC_WEBSITE_URL: process.env.WEBSITE_URL || '',
+      ...statusSiteWebEnvironment,
       // The origin THIS app is served at, read at build time by app/robots.ts and
       // app/sitemap.ts. Distinct from WEBSITE_URL (the marketing site) and from APP_URL
       // above, which resolves at deploy time and so cannot reach a force-static build.
@@ -751,10 +760,9 @@ export const web = new sst.aws.Nextjs(
       ...(process.env.GA_COOKIE_DOMAIN ? { NEXT_PUBLIC_GA_COOKIE_DOMAIN: process.env.GA_COOKIE_DOMAIN } : {}),
       ...providerFederation.environment,
     },
-    // warm pings invoke the handler, keeping the lazy OpenNext bundle resident — the lever for
-    // the #8985 cold-open tail (provisioned concurrency only pre-runs the ~165ms init, not the
-    // in-handler bundle load). 10 ≈ one page-load fan-out (~12 concurrent calls), ~$0.30/mo. (#9148)
-    warm: process.env.ENABLE_WARMING === 'true' || PRODUCTION_STAGES.includes($app.stage) ? 10 : 0,
+    // Warm pings keep up to this many environments alive, each with the server bundle loaded during init
+    // (transform.server below). 20 covers a page-load fan-out (~12 concurrent calls) with headroom, ~$0.60/mo.
+    warm: process.env.ENABLE_WARMING === 'true' || PRODUCTION_STAGES.includes($app.stage) ? 20 : 0,
     transform: {
       // Reserved concurrency on `dev` only. Reserved is also a hard ceiling; prod peaks ~319
       // concurrent with 0 throttles today, so capping at 150 would throttle into 429s. A sized
@@ -767,6 +775,31 @@ export const web = new sst.aws.Nextjs(
         }
         // SST defaults the server log group to 1 month; bound it explicitly to limit retained request logs.
         args.logging = { retention: '1 week' };
+        // The `environment` above also feeds `next build`, which inlines NEXT_PUBLIC_* values, so only the
+        // Lambda drops the empty ones: every runtime reader treats an empty variable and an unset one alike,
+        // and each dropped key is bytes back under the 4 KB environment limit.
+        args.environment = $output(args.environment ?? {}).apply(withoutEmptyValues);
+        // Sizes the Lambda's input environment, SST's own variables included, so an oversized one fails here
+        // with the largest variables named, before AWS rejects the update with a bare byte count.
+        args.transform = {
+          ...args.transform,
+          function: fnArgs => {
+            fnArgs.environment = $output(fnArgs.environment ?? {}).apply(environment => {
+              const verdict = checkLambdaEnvironmentSize('frontend server', environment.variables ?? {});
+              if (verdict.status === 'over-limit') throw new Error(verdict.message);
+              if (verdict.status === 'near-limit') console.warn(`::warning::${verdict.message}`);
+              return environment;
+            });
+          },
+        };
+        // Loads the OpenNext bundle during Lambda init, ahead of the warmer's early return. Skipped in
+        // `sst dev`, where this transform also shapes SST's placeholder dev server, which has no index.mjs.
+        if (!$dev) {
+          args.injections = $output(args.injections ?? []).apply(injections => [
+            ...injections,
+            LOAD_SERVER_BUNDLE_IN_INIT,
+          ]);
+        }
       },
     },
     // Order the frontend deploy strictly AFTER the database migration Invocation (CI only). The
@@ -781,7 +814,7 @@ export const web = new sst.aws.Nextjs(
 // SST truncates or drops the app/stage prefix on long subscriber names, so no name pattern covers
 // them, and '*' would expose every function's env vars. A managed policy keeps the ARN list out
 // of the server role's inline policy size budget. Consumers subscribed outside core (premium
-// overlays) are not listed; their queues show no logs link.
+// overlays) are granted separately by infra/dlqConsumerLogs.ts after their infra has run.
 export const dlqConsumerFunctionArns = [
   fabFileChunkQueueSubscription,
   fabFileVectorizeQueueSubscription,
@@ -814,9 +847,7 @@ export const dlqConsumerFunctionArns = [
   deepAgentWakeQueueSubscription,
   sreFixQueueSubscription,
   sreJobQueueSubscription,
-  secopsTriageQueueSubscription,
   overwatchAnalyticsQueueSubscription,
-  optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,
   libreoncologyAudioRenderQueueSubscription,
   generatedMediaPurgeQueueSubscription,
@@ -828,6 +859,20 @@ export const dlqConsumerFunctionArns = [
 ].flatMap(subscription => (subscription ? [subscription.nodes.function.arn] : []));
 
 if (web.nodes.server) {
+  const webRuntimePolicy = new aws.iam.Policy('WebServerStaticPolicy', {
+    policy: aws.iam.getPolicyDocumentOutput({ statements: webRuntimePermissions }).json,
+  });
+  new aws.iam.RolePolicyAttachment('WebServerStaticPolicyAttachment', {
+    role: web.nodes.server.nodes.role.name,
+    policyArn: webRuntimePolicy.arn,
+  });
+  const webAdminInsightPolicy = new aws.iam.Policy('WebServerAdminInsightPolicy', {
+    policy: aws.iam.getPolicyDocumentOutput({ statements: webAdminInsightPermissions }).json,
+  });
+  new aws.iam.RolePolicyAttachment('WebServerAdminInsightPolicyAttachment', {
+    role: web.nodes.server.nodes.role.name,
+    policyArn: webAdminInsightPolicy.arn,
+  });
   const dlqConsumerLogsPolicy = new aws.iam.Policy('WebDlqConsumerLogsPolicy', {
     policy: aws.iam.getPolicyDocumentOutput({
       statements: [{ actions: ['lambda:GetFunctionConfiguration'], resources: dlqConsumerFunctionArns }],
@@ -856,5 +901,15 @@ if (web.nodes.server) {
   new aws.iam.RolePolicyAttachment('WebDlqScheduleRulePolicyAttachment', {
     role: web.nodes.server.nodes.role.name,
     policyArn: dlqScheduleRulePolicy.arn,
+  });
+}
+
+if (web.nodes.server && !runsScheduledJobs) {
+  const statusProductTokenPolicy = new aws.iam.Policy('WebStatusProductTokenPolicy', {
+    policy: aws.iam.getPolicyDocumentOutput({ statements: statusProbeAccess.productTokenReads }).json,
+  });
+  new aws.iam.RolePolicyAttachment('WebStatusProductTokenPolicyAttachment', {
+    role: web.nodes.server.nodes.role.name,
+    policyArn: statusProductTokenPolicy.arn,
   });
 }

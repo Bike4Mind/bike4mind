@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import '../index';
 
@@ -16,6 +16,8 @@ const mockRefs = vi.hoisted(() => ({
   baseApiOptions: undefined as Record<string, unknown> | undefined,
   listArgs: undefined as unknown[] | undefined,
   createArgs: undefined as unknown[] | undefined,
+  createError: undefined as unknown,
+  existingArtifact: null as null | Record<string, unknown>,
   settings: {} as Record<string, boolean | undefined>,
 }));
 
@@ -39,7 +41,7 @@ vi.mock('@server/middlewares/baseApi', () => {
 });
 
 vi.mock('@bike4mind/database', () => ({
-  artifactRepository: { __repo: 'artifacts' },
+  artifactRepository: { __repo: 'artifacts', findOne: () => Promise.resolve(mockRefs.existingArtifact) },
   artifactContentRepository: { __repo: 'artifactContents' },
   artifactVersionRepository: { __repo: 'artifactVersions' },
   adminSettingsRepository: {
@@ -75,6 +77,7 @@ vi.mock('@bike4mind/services', () => ({
     },
     create: (...args: unknown[]) => {
       mockRefs.createArgs = args;
+      if (mockRefs.createError) return Promise.reject(mockRefs.createError);
       return Promise.resolve({ artifact: { id: 'a1' } });
     },
   },
@@ -145,6 +148,30 @@ describe('GET /api/artifacts identifier filter', () => {
 
     await expect(Promise.resolve(mockRefs.getHandler!(req, res))).rejects.toThrow(/identifier/);
     expect(mockRefs.listArgs).toBeUndefined();
+  });
+});
+
+describe('GET /api/artifacts includePages', () => {
+  const includePagesArg = () => (mockRefs.listArgs?.[1] as { includePages?: unknown } | undefined)?.includePages;
+
+  it.each([
+    [{ includePages: 'true' }, true],
+    [{ includePages: 'false' }, false],
+    [{}, false],
+  ])('hands the service includePages for %j', async (query, expected) => {
+    const { req, res } = invokeGet(query);
+
+    await mockRefs.getHandler!(req, res);
+
+    expect(includePagesArg()).toBe(expected);
+  });
+
+  it('wires the merged library query into the service', async () => {
+    const { req, res } = invokeGet({ includePages: 'true' });
+
+    await mockRefs.getHandler!(req, res);
+
+    expect(mockRefs.listArgs?.[2]).toHaveProperty('library.listLibrary');
   });
 });
 
@@ -342,5 +369,116 @@ describe('POST /api/artifacts API key scope posture', () => {
     const { req, res } = postWithKey(apiKeyInfo);
     await expect(Promise.resolve(mockRefs.postHandler!(req, res))).rejects.toMatchObject({ statusCode: 403 });
     expect(mockRefs.createArgs).toBeUndefined();
+  });
+});
+
+describe('POST /api/artifacts exposure ceiling', () => {
+  const postAs = (body: Record<string, unknown>, exposureCeiling?: 'private' | 'organization' | 'public') => {
+    const { req, res } = invokePost({ type: 'html', title: 'Page', content: '<html></html>', ...body });
+    Object.assign(req, { apiKeyInfo: { scopes: ['notebooks:write'], ...(exposureCeiling && { exposureCeiling }) } });
+    return Promise.resolve(mockRefs.postHandler!(req, res));
+  };
+
+  beforeEach(() => {
+    mockRefs.createArgs = undefined;
+    mockRefs.settings = { EnableArtifacts: true, EnableArtifactsDefault: true };
+  });
+
+  it.each([
+    [{ visibility: 'public' }, 'public'],
+    [{ permissions: { isPublic: true } }, 'public'],
+    [{ visibility: 'organization' }, 'organization'],
+    [{ permissions: { canRead: ['someone-else'] } }, 'organization'],
+  ])('refuses %j from a private-ceiling key and creates nothing', async (body, audience) => {
+    await expect(postAs(body, 'private')).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'exposure_ceiling_exceeded', exposure_ceiling: 'private', audience },
+    });
+    expect(mockRefs.createArgs).toBeUndefined();
+  });
+
+  it('creates a private artifact for a private-ceiling key', async () => {
+    await postAs({ permissions: { canRead: ['user-1'] } }, 'private');
+    expect(mockRefs.createArgs).toBeDefined();
+  });
+
+  it.each([[undefined], ['public' as const]])('creates a public artifact for a key with ceiling %s', async ceiling => {
+    await postAs({ visibility: 'public' }, ceiling);
+    expect(mockRefs.createArgs).toBeDefined();
+  });
+});
+
+describe('POST /api/artifacts duplicate id', () => {
+  const duplicateKeyError = Object.assign(new Error('E11000 duplicate key'), { code: 11000 });
+  const body = { id: 'artifact_html_page_1_0', type: 'html', title: 'Page', content: '<html></html>' };
+
+  beforeEach(() => {
+    mockRefs.settings = { EnableArtifacts: true, EnableArtifactsDefault: true };
+    mockRefs.createError = duplicateKeyError;
+    mockRefs.existingArtifact = null;
+  });
+
+  afterEach(() => {
+    mockRefs.createError = undefined;
+  });
+
+  it("returns the caller's existing row with 200, without its private fields", async () => {
+    mockRefs.existingArtifact = {
+      id: body.id,
+      userId: 'user-1',
+      type: 'html',
+      title: 'Page',
+      version: 1,
+      permissions: { canRead: ['user-1'] },
+      metadata: { questId: 'q1' },
+    };
+    const { req, res } = invokePost(body);
+
+    await mockRefs.postHandler!(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toEqual({ artifact: { id: body.id, type: 'html', title: 'Page', version: 1 } });
+  });
+
+  it('returns 409 and none of the row when another user owns the id', async () => {
+    mockRefs.existingArtifact = { id: body.id, userId: 'user-2', title: 'Secret' };
+    const { req, res } = invokePost(body);
+
+    await mockRefs.postHandler!(req, res);
+
+    expect(res._getStatusCode()).toBe(409);
+    expect(res._getJSONData()).toEqual({ error: 'An artifact with this id already exists' });
+  });
+
+  it('returns 409 for a deleted row of the caller', async () => {
+    mockRefs.existingArtifact = { id: body.id, userId: 'user-1', deletedAt: new Date() };
+    const { req, res } = invokePost(body);
+
+    await mockRefs.postHandler!(req, res);
+
+    expect(res._getStatusCode()).toBe(409);
+  });
+
+  it('returns 409 when the artifact row is not written yet', async () => {
+    const { req, res } = invokePost(body);
+
+    await mockRefs.postHandler!(req, res);
+
+    expect(res._getStatusCode()).toBe(409);
+  });
+
+  it('still throws a duplicate error when the caller gave no id', async () => {
+    const { id: _id, ...noId } = body;
+    const { req, res } = invokePost(noId);
+
+    await expect(Promise.resolve(mockRefs.postHandler!(req, res))).rejects.toBe(duplicateKeyError);
+  });
+
+  it('still throws any other error', async () => {
+    const other = new Error('boom');
+    mockRefs.createError = other;
+    const { req, res } = invokePost(body);
+
+    await expect(Promise.resolve(mockRefs.postHandler!(req, res))).rejects.toBe(other);
   });
 });

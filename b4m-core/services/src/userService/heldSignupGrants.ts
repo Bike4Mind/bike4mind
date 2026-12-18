@@ -1,6 +1,7 @@
 import {
   CreditHolderType,
   PENDING_FREE_CREDITS_TAG,
+  type CreditBalanceCapExceededError,
   type ICreditTransactionRepository,
   type IUserDocument,
   type ISignupRiskScore,
@@ -32,8 +33,17 @@ type LegacyHeldReleaseRestore = Omit<HeldReleaseRestore, 'riskScore' | 'signupGr
 
 export type HeldReleaseEntry = {
   userId: string;
-  outcome: 'released' | 'not_held' | 'withheld' | 'failed';
+  /**
+   * `refused`: an admin release that would pass the balance cap; the grant stays held.
+   * `capped`: an automatic release the balance cap clamped to nothing; the tranche counts as released.
+   */
+  outcome: 'released' | 'not_held' | 'withheld' | 'failed' | 'refused' | 'capped';
+  /** What reached the balance, which a revoke takes back. */
   credits: number;
+  /** Set when the cap clamped the release: the tranche it counted as released, which a revoke checks the account against. */
+  clampedFrom?: number;
+  /** The refusal's room-left message; set only on `refused`. */
+  message?: string;
   reversed?: boolean;
   /** Absent on batches released before revoke restored the hold; those revokes only take the credits back. */
   restore?: HeldReleaseRestore | LegacyHeldReleaseRestore;
@@ -52,12 +62,19 @@ export type HeldGrantAdapters = {
   clearPending: (userId: string) => Promise<unknown>;
 };
 
-type ReleaseOutcome = { entry: HeldReleaseEntry; budgetExhausted: boolean };
+type ReleaseOutcome = { entry: HeldReleaseEntry; budgetExhausted: boolean; capRefusal?: CreditBalanceCapExceededError };
+
+type ReleasePolicy = Required<Pick<FreeCreditAdapters, 'bypassBudget' | 'onBalanceCapExceeded'>>;
+
+/** An admin pays outside the daily budget and refuses a release past the balance cap, so the grant stays held. */
+const ADMIN_RELEASE: ReleasePolicy = { bypassBudget: true, onBalanceCapExceeded: 'refuse' };
+/** The daily job is automatic: it pays against the budget and clamps at the balance cap. */
+const BUDGET_RELEASE: ReleasePolicy = { bypassBudget: false, onBalanceCapExceeded: 'clamp' };
 
 async function releaseHeldGrant(
   userId: string,
   adapters: HeldGrantAdapters,
-  bypassBudget: boolean
+  { bypassBudget, onBalanceCapExceeded }: ReleasePolicy
 ): Promise<ReleaseOutcome> {
   const { users } = adapters.grant.db;
   const none = (outcome: HeldReleaseEntry['outcome'], budgetExhausted = false): ReleaseOutcome => ({
@@ -78,8 +95,15 @@ async function releaseHeldGrant(
     };
     const result = await releasePendingFreeCredits(
       { id: userId, tags: [...user.tags], pendingCreditGrant: user.pendingCreditGrant ?? null },
-      { ...adapters.grant, bypassBudget }
+      { ...adapters.grant, bypassBudget, onBalanceCapExceeded }
     );
+    if (result.capRefusal) {
+      return {
+        entry: { userId, outcome: 'refused', credits: 0, message: result.capRefusal.message },
+        budgetExhausted: false,
+        capRefusal: result.capRefusal,
+      };
+    }
     if (result.failed) return none('failed');
     if (!result.released) return none('withheld', !!result.budgetExhausted);
     // The payout has committed, so the entry must stay 'released' with its credits for revoke to see it.
@@ -92,26 +116,61 @@ async function releaseHeldGrant(
     } catch (error) {
       adapters.grant.logger.error(`Held signup grant for user ${userId} paid but its hold was not cleared`, error);
     }
-    return { entry: { userId, outcome: 'released', credits: result.creditsGranted, restore }, budgetExhausted: false };
+    const { creditsGranted, clampedFrom } = result;
+    if (clampedFrom !== undefined && creditsGranted <= 0)
+      return { entry: { userId, outcome: 'capped', credits: 0, clampedFrom }, budgetExhausted: false };
+    return {
+      entry: {
+        userId,
+        outcome: 'released',
+        credits: creditsGranted,
+        ...(clampedFrom !== undefined ? { clampedFrom } : {}),
+        restore,
+      },
+      budgetExhausted: false,
+    };
   } catch (error) {
     adapters.grant.logger.error(`Held signup grant release failed for user ${userId}`, error);
     return none('failed');
   }
 }
 
-/** Pays one held grant now under its original transaction id, outside the daily budget. */
+/**
+ * Pays one held grant now under its original transaction id, outside the daily budget. A release that would
+ * pass the balance cap pays nothing, leaves the grant held and throws CreditBalanceCapExceededError, so the
+ * caller can surface its room-left message and audit it.
+ */
 export async function releaseHeldGrantNow(userId: string, adapters: HeldGrantAdapters): Promise<HeldReleaseEntry> {
-  return (await releaseHeldGrant(userId, adapters, true)).entry;
+  const { entry, capRefusal } = await releaseHeldGrant(userId, adapters, ADMIN_RELEASE);
+  if (capRefusal) throw capRefusal;
+  return entry;
 }
 
-/** Admin release: pays each held grant under its original transaction id, outside the daily budget. */
+/**
+ * Admin release: pays each held grant under its original transaction id, outside the daily budget. A grant that
+ * would pass the balance cap is a `refused` entry carrying the room-left message and stays held; the rest of
+ * the batch is still paid.
+ */
 export async function bulkReleaseHeldGrants(
   input: { actorId: string; userIds: string[] },
-  adapters: HeldGrantAdapters & { batches: HeldReleaseBatchRepository }
+  adapters: HeldGrantAdapters & {
+    batches: HeldReleaseBatchRepository;
+    /** Called per refused account, e.g. to audit it; a throw is logged and does not stop the batch. */
+    onCapRefused?: (userId: string, error: CreditBalanceCapExceededError) => Promise<void>;
+  }
 ) {
   const userIds = [...new Set(input.userIds)].slice(0, MAX_BULK_RELEASE);
   const entries: HeldReleaseEntry[] = [];
-  for (const userId of userIds) entries.push((await releaseHeldGrant(userId, adapters, true)).entry);
+  for (const userId of userIds) {
+    const { entry, capRefusal } = await releaseHeldGrant(userId, adapters, ADMIN_RELEASE);
+    entries.push(entry);
+    if (!capRefusal) continue;
+    try {
+      await adapters.onCapRefused?.(userId, capRefusal);
+    } catch (error) {
+      adapters.grant.logger.error(`Balance cap refusal for held grant of user ${userId} was not recorded`, error);
+    }
+  }
   const batch = await adapters.batches.createBatch({ actorId: input.actorId, entries });
   return { batchId: batch.id, results: entries.map(({ restore: _restore, ...result }) => result) };
 }
@@ -126,10 +185,10 @@ const reversedGrantTransactionId = (userId: string, batchId: string) => `reverse
 function releaseStillCurrent(
   current: { signupGrant?: SignupGrant },
   restore: HeldReleaseEntry['restore'] & object,
-  credits: number
+  releasedCredits: number
 ) {
   if (!restore.signupGrant) return !current.signupGrant;
-  return current.signupGrant?.creditsReleased === restore.signupGrant.creditsReleased + credits;
+  return current.signupGrant?.creditsReleased === restore.signupGrant.creditsReleased + releasedCredits;
 }
 
 type RevokeUsers = Pick<
@@ -144,7 +203,7 @@ type RevokeUsers = Pick<
 async function restoreHeldState(
   userId: string,
   restore: NonNullable<HeldReleaseEntry['restore']>,
-  credits: number,
+  releasedCredits: number,
   current: Pick<IUserDocument, 'riskScore'>,
   users: RevokeUsers
 ) {
@@ -168,7 +227,7 @@ async function restoreHeldState(
     set.riskScore = { ...current.riskScore, reviewState: restore.riskReviewState };
   }
   const restored = await users.restoreReleasedGrantState(userId, {
-    creditsReleased: restore.signupGrant ? restore.signupGrant.creditsReleased + credits : null,
+    creditsReleased: restore.signupGrant ? restore.signupGrant.creditsReleased + releasedCredits : null,
     set,
     unset,
   });
@@ -206,13 +265,15 @@ export async function revokeHeldGrantRelease(
       row('already_reversed');
       continue;
     }
+    // The release advanced the grant by the whole tranche, though the cap may have let only part of it land.
+    const releasedCredits = entry.clampedFrom ?? entry.credits;
     // Credits taken from the balance and not yet restored or covered by a ledger row.
     let outstanding = 0;
     // The debit and its ledger row are both written; only the account restore can still fail.
     let ledgerWritten = false;
     try {
       const current = entry.restore ? await adapters.users.findById(entry.userId) : null;
-      if (entry.restore && (!current || !releaseStillCurrent(current, entry.restore, entry.credits))) {
+      if (entry.restore && (!current || !releaseStillCurrent(current, entry.restore, releasedCredits))) {
         await adapters.batches.unclaimReversal(batch.id, entry.userId);
         row('state_changed');
         continue;
@@ -244,7 +305,7 @@ export async function revokeHeldGrantRelease(
           `verify-grant:${entry.userId}`,
           reversedGrantTransactionId(entry.userId, batch.id)
         );
-        await restoreHeldState(entry.userId, entry.restore, entry.credits, current, adapters.users);
+        await restoreHeldState(entry.userId, entry.restore, releasedCredits, current, adapters.users);
       }
       row('reversed', !!entry.restore);
     } catch (error) {
@@ -275,6 +336,8 @@ export type HeldReleaseCronResult = {
   creditsPaid: number;
   /** Still held for a reason other than the budget, e.g. a blocked or revoked account. */
   withheld: number;
+  /** Released, but the balance cap clamped the whole tranche away. */
+  capped: number;
   /** No longer held when reached. */
   skipped: number;
   failed: number;
@@ -297,6 +360,7 @@ export async function releaseHeldGrantsAgainstBudget(
     released: 0,
     creditsPaid: 0,
     withheld: 0,
+    capped: 0,
     skipped: 0,
     failed: 0,
     stoppedOnBudget: false,
@@ -307,7 +371,7 @@ export async function releaseHeldGrantsAgainstBudget(
     if (!ids.length) break;
     for (const id of ids) {
       result.scanned++;
-      const { entry, budgetExhausted } = await releaseHeldGrant(id, adapters, false);
+      const { entry, budgetExhausted } = await releaseHeldGrant(id, adapters, BUDGET_RELEASE);
       if (budgetExhausted) {
         result.stoppedOnBudget = true;
         return result;
@@ -315,7 +379,8 @@ export async function releaseHeldGrantsAgainstBudget(
       if (entry.outcome === 'released') {
         result.released++;
         result.creditsPaid += entry.credits;
-      } else if (entry.outcome === 'withheld') result.withheld++;
+      } else if (entry.outcome === 'capped') result.capped++;
+      else if (entry.outcome === 'withheld') result.withheld++;
       else if (entry.outcome === 'not_held') result.skipped++;
       else result.failed++;
     }

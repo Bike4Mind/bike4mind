@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Schema, type Model, type Types } from 'mongoose';
 import { CAMPAIGN_WATCH_MAX_MEMBERS, type CampaignWatch } from '@bike4mind/common';
 

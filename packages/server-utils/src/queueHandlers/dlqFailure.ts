@@ -3,6 +3,7 @@ import { dlqFailureRepository, type DlqFailureCategory } from '@bike4mind/databa
 import { getQuestErrorCode, isTerminalCreditRefusal } from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import type { SQSEvent } from 'aws-lambda';
+import { currentDeployCommit } from '../utils/deployCommit';
 import { getDeliveryAttempt } from '../utils/sqsDelivery';
 import { queueUrlFromArn } from '../utils/sqsRedelivery';
 
@@ -49,6 +50,7 @@ export async function recordFinalDlqFailures(event: SQSEvent, error: unknown): P
   if (!queueLabel) return;
   const failedAt = new Date();
   const consumerVersion = process.env.AWS_LAMBDA_FUNCTION_VERSION || 'unknown';
+  const consumerCommit = currentDeployCommit();
   await Promise.all(
     event.Records.filter(
       item =>
@@ -75,6 +77,7 @@ export async function recordFinalDlqFailures(event: SQSEvent, error: unknown): P
           ['TimeoutError', 'RequestTimeout', 'ThrottlingException', 'ServiceUnavailableException'].includes(error.name),
         failedAt,
         consumerVersion,
+        consumerCommit,
       })
     )
   );

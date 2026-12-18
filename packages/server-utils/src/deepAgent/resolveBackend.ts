@@ -9,7 +9,7 @@ import type { Logger } from '@bike4mind/observability';
  * structured calls, so the light (Haiku) tier is the right default; callers can
  * override per wake. (The act step, once wired, may use a heavier tier.)
  */
-export const DEFAULT_WAKE_MODEL_ID = 'us.anthropic.claude-haiku-4-5-20251001-v1:0';
+export const DEFAULT_WAKE_MODEL_ID = 'global.anthropic.claude-haiku-5-5';
 
 export interface ResolvedBackend {
   llm: ICompletionBackend;

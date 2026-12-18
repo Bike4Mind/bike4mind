@@ -1,90 +1,104 @@
-import type { ChatArtifactSummary } from '@shared/chat';
+import type { ChatArtifactOrigin, ChatArtifactSortBy, ChatArtifactSource, ChatArtifactView } from '@shared/chat';
 import { TYPE_LABEL } from './ArtifactCard';
 
-export type ArtifactSort = 'newest' | 'oldest' | 'title';
+export type ArtifactOriginFilter = 'all' | ChatArtifactOrigin;
 
-export const ARTIFACT_SORTS: { value: ArtifactSort; label: string }[] = [
-  { value: 'newest', label: 'Newest' },
-  { value: 'oldest', label: 'Oldest' },
-  { value: 'title', label: 'Title A-Z' },
+export const ARTIFACT_ORIGINS: readonly { value: ArtifactOriginFilter; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'desktop', label: 'Desktop' },
+  { value: 'web', label: 'Web' },
 ];
 
-/**
- * A summary with everything search and sort compare precomputed once per load, so a keystroke
- * costs one substring test per row rather than a lowercase and a date parse per comparison.
- */
-export interface IndexedArtifact {
-  summary: ChatArtifactSummary;
-  /** Epoch ms; NaN for a missing or unparseable timestamp, which sorts last either way. */
-  time: number;
-  haystack: string;
-}
+export { ARTIFACT_FILTER_TYPES } from '@shared/chat';
 
-export interface ArtifactTypeCount {
-  type: string;
-  label: string;
-  count: number;
-}
+export const ARTIFACT_SORTS: readonly { value: ChatArtifactSortBy; label: string }[] = [
+  { value: 'updatedAt', label: 'Last updated' },
+  { value: 'createdAt', label: 'Newest' },
+  { value: 'title', label: 'Title A-Z' },
+  { value: 'type', label: 'Type' },
+];
 
 export function typeLabel(type: string): string {
   return TYPE_LABEL[type] ?? type;
 }
 
-export function indexArtifacts(summaries: readonly ChatArtifactSummary[]): IndexedArtifact[] {
-  return summaries.map(summary => ({
-    summary,
-    time: Date.parse(summary.createdAt),
-    haystack: `${summary.title}\n${summary.description ?? ''}`.toLowerCase(),
-  }));
+/** "Dec 11" in the current year, "Dec 5, 2025" otherwise: the web library's date format. */
+export function formatArtifactDate(iso: string, now: Date = new Date()): string {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return '';
+  const date = new Date(time);
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  });
 }
 
-/** Counts over the whole loaded list, so a chip still says how many there are once selected. */
-export function countTypes(rows: readonly IndexedArtifact[]): ArtifactTypeCount[] {
-  const counts = new Map<string, number>();
-  for (const { summary } of rows) counts.set(summary.type, (counts.get(summary.type) ?? 0) + 1);
-  return [...counts]
-    .map(([type, count]) => ({ type, label: typeLabel(type), count }))
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+/** Where the artifact was made, in the web library's words. A deleted or withheld source is not named. */
+export function sourceLine(source: ChatArtifactSource | null | undefined): string {
+  if (!source) return 'From API';
+  if (!source.exists) return `From a deleted ${source.kind}`;
+  if (source.name === null) return `From a ${source.kind}`;
+  return `From ${source.name || `Untitled ${source.kind}`} ${source.kind}`;
 }
 
-const titleCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-
-function byTime(direction: 1 | -1) {
-  return (a: IndexedArtifact, b: IndexedArtifact): number => {
-    const aMissing = Number.isNaN(a.time);
-    const bMissing = Number.isNaN(b.time);
-    if (aMissing || bMissing) return Number(aMissing) - Number(bMissing);
-    return (a.time - b.time) * direction;
-  };
+export function originLabel(origin: ChatArtifactOrigin): string {
+  return origin === 'desktop' ? 'Desktop' : 'Web';
 }
 
-export function selectArtifacts(
-  rows: readonly IndexedArtifact[],
-  { query, type, sort }: { query: string; type: string | null; sort: ArtifactSort }
-): ChatArtifactSummary[] {
-  const needle = query.trim().toLowerCase();
-  const matched = rows.filter(
-    row => (type === null || row.summary.type === type) && (!needle || row.haystack.includes(needle))
-  );
-  matched.sort(
-    sort === 'title'
-      ? (a, b) => titleCollator.compare(a.summary.title, b.summary.title)
-      : byTime(sort === 'newest' ? -1 : 1)
-  );
-  return matched.map(row => row.summary);
-}
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
-/** Compact date for the row: same-year dates drop the year, as the web app's artifact list does. */
-export function shortDate(iso: string, now: Date = new Date()): string {
+/** Compact age for a card or a version row: "now", "5m", "2h", "3d", "2w", then a short date. */
+export function relativeDate(iso: string, now: Date = new Date()): string {
   if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const sameYear = date.getFullYear() === now.getFullYear();
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return '';
+  const elapsed = Math.max(0, now.getTime() - time);
+  if (elapsed < MINUTE) return 'now';
+  if (elapsed < HOUR) return `${Math.floor(elapsed / MINUTE)}m`;
+  if (elapsed < DAY) return `${Math.floor(elapsed / HOUR)}h`;
+  if (elapsed < 7 * DAY) return `${Math.floor(elapsed / DAY)}d`;
+  if (elapsed < 5 * 7 * DAY) return `${Math.floor(elapsed / (7 * DAY))}w`;
+  const date = new Date(time);
   return date.toLocaleDateString(undefined, {
     day: 'numeric',
     month: 'short',
-    ...(sameYear ? {} : { year: 'numeric' }),
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
   });
+}
+
+const FILE_EXTENSION: Record<string, string> = {
+  html: 'html',
+  svg: 'svg',
+  mermaid: 'mmd',
+  react: 'jsx',
+  recharts: 'jsx',
+  python: 'py',
+  code: 'txt',
+};
+
+/**
+ * An artifact body as a file the composer can attach. Sent as text so a model reads the source,
+ * whatever the type; the extension keeps what it is legible.
+ */
+export function artifactAttachment(artifact: Pick<ChatArtifactView, 'title' | 'type' | 'content'>): {
+  name: string;
+  mediaType: string;
+  data: Uint8Array;
+} {
+  const stem =
+    artifact.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'artifact';
+  return {
+    name: `${stem}.${FILE_EXTENSION[artifact.type] ?? 'txt'}`,
+    mediaType: 'text/plain',
+    data: new TextEncoder().encode(artifact.content),
+  };
 }
 
 /** FNV-1a: spreads short, similar ids far apart where a character sum would cluster them. */

@@ -16,6 +16,7 @@ import {
   verifyCurated,
   type CuratedKey,
 } from '@bike4mind/local-models/curated-signing';
+import { isPreviewStageName } from '@bike4mind/infra';
 import { curatedDevKeys } from './curatedDevKeys';
 
 export const CURATED_CHANNEL = 'curated-v2';
@@ -25,8 +26,6 @@ export const CURATED_MAX_SEQUENCE_STEP = 1000;
 export const CURATED_LATEST_CACHE_CONTROL = 'public, max-age=300';
 export const CURATED_IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 export const CURATED_SCHEMA_CACHE_CONTROL = 'public, max-age=3600';
-
-const PREVIEW_STAGE = /^pr\d+$/;
 
 /**
  * The public test keys are trusted only with MODEL_HUB_CURATED_DEV_KEYS=1, never on production or staging, and on a
@@ -40,7 +39,7 @@ export function curatedDevKeysEnabled(
   deployed: boolean
 ): boolean {
   if (env.MODEL_HUB_CURATED_DEV_KEYS !== '1' || stage === 'production' || stage === 'staging') return false;
-  return !deployed || PREVIEW_STAGE.test(stage ?? '');
+  return !deployed || isPreviewStageName(stage);
 }
 
 /** catalog/model-hub/keys.json as compiled into this build, plus the test keys when enabled. */

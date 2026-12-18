@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The bundled Node runtime (Resources/node-runtime/node), signed by scripts/mac-sign.cjs.
+       Under the hardened runtime V8 cannot reserve its code range without this and aborts at
+       startup. That is the only one it needs: the host it runs is plain JavaScript and loads no
+       native modules (so no disable-library-validation), V8 maps its code with MAP_JIT (so no
+       allow-unsigned-executable-memory), and it is not sandboxed (so no network entitlement).
+       Node's own release build also carries debugging and dyld entitlements; they are left out. -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+</dict>
+</plist>

@@ -44,7 +44,7 @@ export interface PollInput {
   onScreen: boolean;
   /** Opened in some window since launch. */
   opened: boolean;
-  /** Any of auto-fix, auto-merge or auto-archive is on. */
+  /** Any of auto-fix, auto-merge, auto-archive or auto review is on. */
   armed: boolean;
   /** Checks running, or mergeability still being computed. */
   active: boolean;
@@ -66,4 +66,28 @@ export function pollDelay(input: PollInput): number | null {
   if (input.failures <= 0) return base;
   const backoff = Math.max(base, POLL_MS.backoffFloor) * 2 ** Math.min(input.failures, 10);
   return Math.min(backoff, POLL_MS.maxBackoff);
+}
+
+export interface ReviewPollInput {
+  /** The PR is merged or closed: a review on it can no longer change. */
+  finished: boolean;
+  /** The review child is archived. */
+  archived: boolean;
+  /** GitHub already has a review from it. */
+  posted: boolean;
+  failures: number;
+}
+
+/**
+ * Milliseconds until a review child's PR is read again, or null for never. Not read once its PR
+ * is finished or the child archived. Until a review lands it is read at the opened-and-active
+ * cadence, since that is the answer the user is waiting on; once one has, only rarely, to notice
+ * new commits making it stale. A review-post command finishing reads it at once instead (see
+ * ReviewTracker.observeToolEnd), so the timer is only the fallback.
+ */
+export function reviewPollDelay(input: ReviewPollInput): number | null {
+  if (input.finished || input.archived) return null;
+  const base = input.posted ? POLL_MS.openedSettled : POLL_MS.openedActive;
+  if (input.failures <= 0) return base;
+  return Math.min(Math.max(base, POLL_MS.backoffFloor) * 2 ** Math.min(input.failures, 10), POLL_MS.maxBackoff);
 }

@@ -25,6 +25,11 @@ export type WindowConnectionOptions = {
   deliver(delivery: HostNotificationDelivery): void;
   /** Opening failed, or the host cut this connection: the link treats it as its own loss. */
   reportBroken(detail: string): void;
+  /**
+   * Tells the host over `transport` that the user focused this window (client/focus), where the
+   * host serves it. Without it the window reports no focus.
+   */
+  reportFocus?(transport: HostTransport): void;
 };
 
 const subscribeParams = hostMethods['session/subscribe'].params;
@@ -46,6 +51,8 @@ export class WindowConnection {
   private detach: Array<() => void> = [];
   private readonly sessions = new Map<string, SessionTrack>();
   private closed = false;
+  /** Whether this is the window the user focused last; a reopened connection reports it again. */
+  private focused = false;
   /** Bumped by every suspend, cut and close, so an open that finishes after one is discarded. */
   private generation = 0;
 
@@ -61,6 +68,17 @@ export class WindowConnection {
     if (method === 'session/subscribe') return this.subscribe(transport, subscribeParams.parse(params));
     if (method === 'session/unsubscribe') return this.unsubscribe(transport, unsubscribeParams.parse(params));
     return transport.request(method, params);
+  }
+
+  /** The user focused this window. */
+  focus(): void {
+    this.focused = true;
+    if (this.transport) this.options.reportFocus?.(this.transport);
+  }
+
+  /** The user focused another window. */
+  blur(): void {
+    this.focused = false;
   }
 
   /** Closes the connection under this window and keeps its subscriptions to resume. */
@@ -121,6 +139,7 @@ export class WindowConnection {
         this.options.reportBroken(`a window connection closed: ${reason.failure.detail}`);
       }),
     ];
+    if (this.focused) this.options.reportFocus?.(transport);
     await Promise.all(
       [...this.sessions]
         .filter(([, track]) => track.active)
@@ -214,8 +233,14 @@ export class WindowConnection {
       const parsed = sessionEventParams.safeParse(notification.params);
       const track = parsed.success ? this.sessions.get(parsed.data.sessionId) : undefined;
       if (parsed.success && track) {
-        if (track.seq !== null && parsed.data.seq <= track.seq) return;
-        track.seq = parsed.data.seq;
+        const { epoch, seq } = parsed.data;
+        // Another epoch is another numbering (an edit or regenerate rotated it, or the host
+        // restarted and counts from 1 again), so its seq says nothing against the old cursor.
+        // The renderer reads the session again on seeing it; dropping it here would hide that.
+        const newEpoch = epoch !== undefined && epoch !== track.epoch;
+        if (!newEpoch && track.seq !== null && seq <= track.seq) return;
+        track.seq = seq;
+        if (epoch !== undefined) track.epoch = epoch;
       }
     }
     this.options.deliver({ hostId: this.options.hostId, notification });

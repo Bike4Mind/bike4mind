@@ -7,11 +7,13 @@ const { findByIdMock, findMock, distinctMock } = vi.hoisted(() => ({
   distinctMock: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: {
     findById: (id: string) => ({ select: () => ({ lean: () => Promise.resolve(findByIdMock(id)) }) }),
     find: (query: unknown) => ({ select: () => ({ lean: () => Promise.resolve(findMock(query)) }) }),
   },
+}));
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: { distinct: (field: string, query: unknown) => Promise.resolve(distinctMock(field, query)) },
 }));
 

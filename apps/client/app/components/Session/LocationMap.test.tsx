@@ -10,7 +10,6 @@ import { getThemeConfig } from '../../utils/themes';
 import LocationMap from './LocationMap';
 import { LOCATION_MAP_LANGUAGE } from './parseLocationMap';
 import { createCodeComponent, ReplyCompleteContext, ReplyPlacesContext } from './PromptReplies';
-import { getMarkdownSyntaxTheme } from './markdown/syntaxTheme';
 
 // See SearchResultCards.test.tsx: importing PromptReplies registers interceptors on this mock.
 vi.mock('@client/app/contexts/apiClient', () => ({
@@ -181,10 +180,7 @@ describe('LocationMap', () => {
       <CssVarsProvider theme={appTheme}>
         <ReplyCompleteContext.Provider value>
           <ReplyPlacesContext.Provider value={placesById}>
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={{ code: createCodeComponent(getMarkdownSyntaxTheme('dark')) }}
-            >
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: createCodeComponent() }}>
               {markdown}
             </ReactMarkdown>
           </ReplyPlacesContext.Provider>

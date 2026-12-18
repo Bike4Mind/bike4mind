@@ -14,7 +14,7 @@ import { resolveStage } from '@bike4mind/server-utils/security/resolveStage';
 import { Logger } from '@bike4mind/observability';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { resolveCheckedAt } from '@bike4mind/server-utils/security/resolveCheckedAt';
-import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
+import { scanFindingsQueueUrl } from '@bike4mind/server-utils/security/scanFindingsQueue';
 import type {
   AttackSimulationFinding,
   AttackSimulationIngestPayload,
@@ -23,10 +23,8 @@ import type {
 const logger = new Logger({ metadata: { service: 'attack-simulation-ingest' } });
 const sqsClient = new SQSClient({});
 
-// Map Active Defense P0-P3 severities to SecOps Triage's critical/high/medium/low scale.
-// SecOps Triage's worker, GitHub-issue creator, LLM enricher, and auto-close logic are all
-// keyed on the lowercase ZAP-style severity vocabulary - preserve that contract by mapping
-// at the boundary rather than fanning out a new severity space.
+// Published findings use the critical/high/medium/low scale every other scan source publishes.
+// Must stay in sync with ACTIVE_DEFENSE_SEVERITY in app/components/admin/SecurityDashboard/issueFiling.ts.
 const SEVERITY_TO_TRIAGE: Record<SecurityFindingSeverity, 'critical' | 'high' | 'medium' | 'low'> = {
   P0: 'critical',
   P1: 'high',
@@ -91,6 +89,56 @@ function isValidTargetUrl(value: unknown): value is string {
   }
 }
 
+async function publishFindings({
+  stage,
+  runId,
+  targetUrl,
+  findings,
+}: {
+  stage: string;
+  runId: string;
+  targetUrl: string;
+  findings: ISecurityFindingDocument[];
+}): Promise<void> {
+  const queueUrl = scanFindingsQueueUrl();
+  if (!queueUrl) {
+    logger.debug('No scan findings queue; Active Defense findings not published', { stage, runId });
+    return;
+  }
+  // Runs after markMissingAsResolved, so what is still active is what Mongo considers unresolved.
+  // Findings of probes that did not run this time are reported as unverified.
+  const reportedFingerprints = new Set(findings.map(f => f.fingerprint));
+  const unverifiedFindingIds = (await securityFindingRepository.findActiveByStage(stage))
+    .map(f => f.fingerprint)
+    .filter(fingerprint => !reportedFingerprints.has(fingerprint));
+
+  await sqsClient.send(
+    new SendMessageCommand({
+      QueueUrl: queueUrl,
+      MessageBody: JSON.stringify({
+        stage,
+        scanSource: 'active-defense' as const,
+        snapshotId: runId,
+        targetUrl,
+        unverifiedFindingIds,
+        findings: findings.map(f => ({
+          id: f.fingerprint,
+          title: f.title,
+          severity: SEVERITY_TO_TRIAGE[f.severity],
+          description: truncateForSqs(f.details),
+          recommendation: truncateForSqs(f.reproduction),
+          instances: [{ uri: f.endpoint }],
+        })),
+      }),
+    })
+  );
+  logger.info('Published Active Defense findings to the scan findings queue', {
+    stage,
+    runId,
+    findingCount: findings.length,
+  });
+}
+
 const handler = baseApi<Request, Response>({ auth: false }).post(async (req: Request, res: Response) => {
   const ingestToken =
     Resource.SECOPS_ATTACK_SIMULATION_INGEST_TOKEN?.value || process.env.SECOPS_ATTACK_SIMULATION_INGEST_TOKEN;
@@ -152,8 +200,7 @@ const handler = baseApi<Request, Response>({ auth: false }).post(async (req: Req
   const runStartedAt = resolveCheckedAt(startedAt, undefined, now);
 
   // Bulk upsert collapses N sequential round-trips into a single bulkWrite + a follow-up
-  // fetch. The fetched documents are what we publish to secopsTriageQueue below - the
-  // SecOps Triage worker handles GitHub-issue creation, dedup, and auto-close downstream.
+  // fetch. The fetched documents are what we publish to the scan findings queue below.
   // Default sourceProbe to a synthetic 'direct-ingest' value when missing so the
   // resolution sweep can still scope correctly.
   const upsertInputs = findings.map(finding => ({
@@ -221,49 +268,13 @@ const handler = baseApi<Request, Response>({ auth: false }).post(async (req: Req
     probeErrorCount: safeProbeErrors.length,
   });
 
-  // Fan out to the SecOps Triage SQS queue - the worker (long-running Lambda) handles
-  // GitHub issue creation, fingerprint dedup, auto-close on resolution, and optional LLM
-  // enrichment. Active Defense joins the same triage pipeline as ZAP / Packages / Semgrep /
-  // Secrets / Cloud findings so there is one operational surface, not a parallel one.
-  //
-  // Non-fatal: a failed publish must not break the ingest 201 response. Findings are already
-  // persisted to MongoDB; a missed SQS publish only loses the GitHub-issue side effect.
+  // Publishes to the scan findings queue when a package contributes one; skipped otherwise.
+  // Non-fatal: findings are already persisted, so a failed publish must not break the 201.
   if (persistedFindings.length > 0) {
     try {
-      // Runs after markMissingAsResolved, so what is still active is what Mongo considers unresolved.
-      // Findings of probes that did not run this time are reported so their issues stay open.
-      const reportedFingerprints = new Set(persistedFindings.map(f => f.fingerprint));
-      const unverifiedFindingIds = (await securityFindingRepository.findActiveByStage(stage))
-        .map(f => f.fingerprint)
-        .filter(fingerprint => !reportedFingerprints.has(fingerprint));
-
-      await sqsClient.send(
-        new SendMessageCommand({
-          QueueUrl: getSourceQueueUrl('secopsTriageQueue'),
-          MessageBody: JSON.stringify({
-            stage,
-            scanSource: 'active-defense' as const,
-            snapshotId: runId,
-            targetUrl,
-            unverifiedFindingIds,
-            findings: persistedFindings.map(f => ({
-              id: f.fingerprint,
-              title: f.title,
-              severity: SEVERITY_TO_TRIAGE[f.severity],
-              description: truncateForSqs(f.details),
-              recommendation: truncateForSqs(f.reproduction),
-              instances: [{ uri: f.endpoint }],
-            })),
-          }),
-        })
-      );
-      logger.info('SecOps Triage: published Active Defense findings to SQS', {
-        stage,
-        runId,
-        findingCount: persistedFindings.length,
-      });
+      await publishFindings({ stage, runId, targetUrl, findings: persistedFindings });
     } catch (err) {
-      logger.error('SecOps Triage: failed to publish Active Defense findings to SQS (non-fatal)', {
+      logger.error('Failed to publish Active Defense findings to the scan findings queue (non-fatal)', {
         error: err instanceof Error ? err.message : String(err),
       });
     }

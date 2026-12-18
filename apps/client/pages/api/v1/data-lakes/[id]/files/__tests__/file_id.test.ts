@@ -92,7 +92,9 @@ vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
 vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConfigAuditDb: {} }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb', () => ({ lakeMembershipAuditDb: {} }));
 vi.mock('@server/dataLakes/lakeConfigAuditPrincipal', () => ({ lakeConfigAuditPrincipal: () => ({ kind: 'user' }) }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database', async () => ({
+  isExcludedSessionSummary: (await vi.importActual<typeof import('@bike4mind/database')>('@bike4mind/database'))
+    .isExcludedSessionSummary,
   memoryLedgerRepository: { markSourceShredded: vi.fn().mockResolvedValue(0) },
   adminSettingsRepository: {},
   dataLakeAccessGrantRepository: {},
@@ -210,6 +212,19 @@ describe('GET /api/v1/data-lakes/{id}/files/{file_id}', () => {
     expect((await run('GET'))._getJSONData().ingestion_status).toBe(status);
   });
 
+  it('serves a session summary curated into a notebook', async () => {
+    mockFindFile.mockResolvedValue(
+      memberFile({
+        sessionId: 's1',
+        tags: [
+          { name: 'datalake:handbook', strength: 1 },
+          { name: 'curated-notebook', strength: 1 },
+        ],
+      })
+    );
+    expect((await run('GET'))._getStatusCode()).toBe(200);
+  });
+
   it('matches the membership prefix arm, not just the meta-tag', async () => {
     mockFindFile.mockResolvedValue(memberFile({ tags: [{ name: 'hb:policies', strength: 1 }] }));
     expect((await run('GET'))._getStatusCode()).toBe(200);
@@ -220,6 +235,7 @@ describe('GET /api/v1/data-lakes/{id}/files/{file_id}', () => {
     ['a missing file', () => mockFindFile.mockResolvedValue(null), FILE_ID],
     ['a deleted file', () => mockFindFile.mockResolvedValue(memberFile({ deletedAt: new Date() })), FILE_ID],
     ['an archived file', () => mockFindFile.mockResolvedValue(memberFile({ archivedAt: new Date() })), FILE_ID],
+    ['an uncurated session summary', () => mockFindFile.mockResolvedValue(memberFile({ sessionId: 's1' })), FILE_ID],
     [
       'a non-member file',
       () => mockFindFile.mockResolvedValue(memberFile({ tags: [{ name: 'other', strength: 1 }] })),

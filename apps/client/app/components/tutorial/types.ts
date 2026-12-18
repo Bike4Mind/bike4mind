@@ -26,7 +26,9 @@ export interface TutorialTransport {
   /** Opens a fresh session for the module, empty until the user sends its opening message. */
   start(input: { moduleId: string }): Promise<{ sessionId: string } & Partial<TutorialModuleIdentity>>;
   /** Runs the module again in the session it already has. Rejects with a 404 or 409 when that session cannot take it. */
-  resume(input: { moduleId: string }): Promise<{ sessionId: string } & Partial<TutorialModuleIdentity>>;
+  resume(input: {
+    moduleId: string;
+  }): Promise<{ sessionId: string; settledQuestIds?: string[] } & Partial<TutorialModuleIdentity>>;
   /** The id of the module's sheet in the user's files, created if it is missing. */
   sheet(input: { moduleId: string }): Promise<{ fileId: string }>;
   advance(input: { moduleId: string; sessionId: string; turn: number }): Promise<{ quest: TutorialQuest }>;
@@ -45,6 +47,8 @@ export interface TutorialAnchorOptions {
 
 export interface TutorialStepProps {
   step: TutorialStep;
+  /** The step after this one; absent on the last. */
+  next?: TutorialStep;
   sessionId: string;
   /** The session's quests, newest first, for steps that act on what a seeded turn carried. */
   quests: readonly TutorialQuest[];

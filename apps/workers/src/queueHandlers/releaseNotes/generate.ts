@@ -1,14 +1,36 @@
 import { z } from 'zod';
 import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
-import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
-import { apiKeyService } from '@bike4mind/services';
+import {
+  buildApiKeyTable,
+  federatedSharedKeyProviders,
+  getAvailableModels,
+  getLlmByModel,
+  parseProviderCredentialMode,
+  resolveDeprecatedModelId,
+  withProviderCredentialPlan,
+} from '@bike4mind/llm-adapters';
+import {
+  apiKeyService,
+  isPlatformCompletionAccountingError,
+  PlatformCompletionAccountingError,
+} from '@bike4mind/services';
+import type { ReleaseNotesRun } from './accounting';
 import { getSettingsByNames } from '@bike4mind/utils';
-import { ChatModels, ReleaseNoteItemSchema, type ReleaseNotesConfig, type ReleaseNotesJobPr } from '@bike4mind/common';
+import {
+  ChatModels,
+  ReleaseNoteItemSchema,
+  type ModelInfo,
+  type ReleaseNotesConfig,
+  type ReleaseNotesJobPr,
+} from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { MAX_HEADLINE_CHARS, MAX_ITEM_CHARS, MAX_SUMMARY_CHARS, trimToBoundary } from './limits';
 
 /** Sends one user prompt and resolves with the full reply text. */
-export type CompleteFn = (prompt: string) => Promise<string>;
+export type CompleteFn = ((prompt: string, callKey?: string) => Promise<string>) & {
+  authorizeOptionalFallback?: (prompt: string, phase: string, fallback: unknown) => Promise<void>;
+  acceptOptionalFallback?: (error: unknown, phase: string, fallback: unknown) => Promise<boolean>;
+};
 
 export interface TokenUsage {
   inputTokens: number;
@@ -27,12 +49,10 @@ export interface GenerateResult {
   usage: TokenUsage;
 }
 
-export const DEFAULT_RELEASE_NOTES_MODEL = ChatModels.GPT4o_MINI;
+export const DEFAULT_RELEASE_NOTES_MODEL = ChatModels.GPT6_LUNA;
 
 // Estimate only; same ratio the retired What's New generator used for its cost metric.
 const CHARS_PER_TOKEN = 4;
-const MAX_RESPONSE_CHARS = 50_000;
-const LLM_TIMEOUT_MS = 60_000;
 const REPAIR_ECHO_CHARS = 4_000;
 
 const TriageSchema = z.object({
@@ -65,22 +85,36 @@ async function completeValidated<T>(
   validate: (raw: unknown, attempt: number) => Validation<T>,
   usage: TokenUsage,
   label: string,
-  logger?: Pick<Logger, 'warn'>
+  logger?: Pick<Logger, 'warn'>,
+  phase = label,
+  optionalFallback?: T
 ): Promise<T> {
   let currentPrompt = prompt;
   let lastErrors: string[] = [];
   let fallback: T | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     let reply: string;
+    const callKey = `${phase}.${attempt}`;
+    const availableFallback = fallback ?? optionalFallback;
+    if (availableFallback !== undefined)
+      await complete.authorizeOptionalFallback?.(currentPrompt, callKey, availableFallback);
     try {
-      reply = await complete(currentPrompt);
+      reply = await complete(currentPrompt, callKey);
     } catch (error) {
+      if (isPlatformCompletionAccountingError(error)) {
+        if (
+          availableFallback === undefined ||
+          !(await complete.acceptOptionalFallback?.(error, callKey, availableFallback))
+        )
+          throw error;
+        fallback = availableFallback;
+      }
       if (fallback === undefined) throw error;
       const reason = error instanceof Error ? error.message : String(error);
       logger?.warn(`[releaseNotes] ${label} repair call failed (${reason}); keeping the best draft so far`);
       return fallback;
     }
-    // Only completed calls are counted; one that throws may have reached the provider uncounted.
+    // Legacy metrics stay estimates; the completion boundary records actual provider usage.
     usage.inputTokens += Math.ceil(currentPrompt.length / CHARS_PER_TOKEN);
     usage.outputTokens += Math.ceil(reply.length / CHARS_PER_TOKEN);
 
@@ -231,7 +265,8 @@ async function triageBatch(
   prs: ReleaseNotesJobPr[],
   complete: CompleteFn,
   usage: TokenUsage,
-  logger?: Pick<Logger, 'warn'>
+  logger?: Pick<Logger, 'warn'>,
+  phase = 'triage.primary'
 ): Promise<TriageEntry[]> {
   const expected = new Set(prs.map(pr => pr.number));
   const kept = new Map<number, TriageEntry>();
@@ -255,7 +290,9 @@ async function triageBatch(
     },
     usage,
     'triage',
-    logger
+    logger,
+    phase,
+    phase === 'triage.omitted' ? [] : undefined
   );
 }
 
@@ -282,8 +319,9 @@ export async function triageReleaseNotes(
   const missing = notTriaged(prs, entries);
   if (missing.length > 0) {
     try {
-      entries.push(...(await triageBatch(missing, complete, usage, logger)));
+      entries.push(...(await triageBatch(missing, complete, usage, logger, 'triage.omitted')));
     } catch (error) {
+      if (isPlatformCompletionAccountingError(error)) throw error;
       const reason = error instanceof Error ? error.message : String(error);
       logger?.warn(`[releaseNotes] triage retry for omitted pull requests failed (${reason})`);
     }
@@ -307,7 +345,11 @@ export async function writeReleaseNotes(
   prs: ReleaseNotesJobPr[],
   notes: Map<number, string>,
   complete: CompleteFn,
-  { editorialFeedback = [], logger }: { editorialFeedback?: string[]; logger?: Pick<Logger, 'warn'> } = {}
+  {
+    editorialFeedback = [],
+    logger,
+    editorialAttempt = 0,
+  }: { editorialFeedback?: string[]; logger?: Pick<Logger, 'warn'>; editorialAttempt?: number } = {}
 ): Promise<GenerateResult> {
   const usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
   if (notes.size === 0) return { draft: { headline: '', summary: '', items: [] }, usage };
@@ -338,7 +380,8 @@ export async function writeReleaseNotes(
     },
     usage,
     'editorial',
-    logger
+    logger,
+    `editorial.${editorialAttempt}`
   );
   const overLong = written.items.filter(item => item.text.length > MAX_ITEM_CHARS).length;
   if (overLong) logger?.warn(`[releaseNotes] kept ${overLong} item(s) over ${MAX_ITEM_CHARS} chars`);
@@ -383,70 +426,67 @@ export async function generateReleaseNotes(
   };
 }
 
-/**
- * Resolves the configured model (falling back to the default when it is unknown or has no key) and
- * returns a `CompleteFn` bound to it, with a response-size cap and a per-call timeout. `deadline` (epoch
- * ms) shortens each call's timeout so all calls together finish before it, and fails calls past it.
- */
 export async function createReleaseNotesCompleter(
   config: Pick<ReleaseNotesConfig, 'modelId'>,
   logger: Logger,
-  deadline = Number.POSITIVE_INFINITY
+  run: ReleaseNotesRun
 ): Promise<{ complete: CompleteFn; modelId: string }> {
-  const apiKeyTable = await apiKeyService.getEffectiveLLMApiKeys(
+  const coreKeys = await apiKeyService.getEffectiveLLMApiKeys(
     'system',
     { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames },
     { logger }
   );
+  const settings = await getSettingsByNames(
+    ['openaiCredentialMode', 'anthropicCredentialMode'],
+    { adminSettings: adminSettingsRepository },
+    { logger }
+  );
+  const apiKeyTable = withProviderCredentialPlan(buildApiKeyTable(coreKeys), {
+    platformKeys: apiKeyService.sharedAdminKeyProviders(coreKeys),
+    userKeys: apiKeyService.userKeyProviders(coreKeys),
+    modes: {
+      openai: parseProviderCredentialMode(settings.openaiCredentialMode),
+      anthropic: parseProviderCredentialMode(settings.anthropicCredentialMode),
+    },
+    logger,
+  });
   const models = await getAvailableModels(apiKeyTable);
-
-  const known = (Object.values(ChatModels) as string[]).includes(config.modelId);
-  let modelInfo = known ? models.find(m => m.id === config.modelId) : undefined;
-  if (!modelInfo) {
-    logger.warn('[releaseNotes] configured model unavailable; using default', {
-      configuredModel: config.modelId,
+  const federatedProviders = federatedSharedKeyProviders(apiKeyTable);
+  const supportsAccounting = (candidate: ModelInfo | undefined): candidate is ModelInfo => {
+    if (!candidate || (candidate.backend !== 'openai' && candidate.backend !== 'anthropic')) return false;
+    if (federatedProviders?.[candidate.backend]) return false;
+    if (!candidate.adapterFamily) return true;
+    return candidate.backend === 'openai'
+      ? ['openai-chat', 'openai-responses'].includes(candidate.adapterFamily)
+      : candidate.adapterFamily === 'anthropic-messages';
+  };
+  const configuredModel = resolveDeprecatedModelId(config.modelId);
+  const known = (Object.values(ChatModels) as string[]).includes(configuredModel);
+  let modelInfo = known ? models.find(m => m.id === configuredModel) : undefined;
+  if (!supportsAccounting(modelInfo)) {
+    logger.warn('[releaseNotes] configured model unavailable or unsupported; using default', {
+      configuredModel,
       defaultModel: DEFAULT_RELEASE_NOTES_MODEL,
     });
     modelInfo = models.find(m => m.id === DEFAULT_RELEASE_NOTES_MODEL);
   }
-  if (!modelInfo) {
+  if (!modelInfo)
     throw new Error(
-      `[releaseNotes] neither ${config.modelId} nor ${DEFAULT_RELEASE_NOTES_MODEL} is available for generation`
+      `[releaseNotes] neither ${configuredModel} nor ${DEFAULT_RELEASE_NOTES_MODEL} is available for generation`
     );
+  if (!supportsAccounting(modelInfo)) {
+    throw new PlatformCompletionAccountingError('unsupported_provider');
   }
-
   const llm = getLlmByModel(apiKeyTable, { modelInfo, logger });
   if (!llm) throw new Error(`[releaseNotes] failed to initialize LLM ${modelInfo.id}`);
-  const modelId = modelInfo.id;
-
-  const complete: CompleteFn = async prompt => {
-    const timeoutMs = Math.min(LLM_TIMEOUT_MS, deadline - Date.now());
-    if (timeoutMs <= 0) throw new Error('[releaseNotes] generation time budget exhausted');
-    let text = '';
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        llm.complete(
-          modelId,
-          [{ role: 'user' as const, content: prompt }],
-          { temperature: 0.2, stream: false },
-          async (texts: (string | null | undefined)[]) => {
-            const chunk = (texts ?? []).join('');
-            if (text.length + chunk.length > MAX_RESPONSE_CHARS) {
-              throw new Error(`[releaseNotes] LLM reply exceeded ${MAX_RESPONSE_CHARS} characters`);
-            }
-            text += chunk;
-          }
-        ),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error(`[releaseNotes] LLM timeout after ${timeoutMs}ms`)), timeoutMs);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-    return text;
+  await run.pinModel(modelInfo.id);
+  const model = modelInfo;
+  const complete: CompleteFn = (prompt, callKey) => {
+    if (!callKey) throw new PlatformCompletionAccountingError('invalid_call_key');
+    return run.completeCall(llm, model, prompt, callKey);
   };
-
-  return { complete, modelId };
+  complete.authorizeOptionalFallback = (prompt, phase, fallback) =>
+    run.authorizeOptionalFallback(model, prompt, phase, fallback);
+  complete.acceptOptionalFallback = (error, phase, fallback) => run.acceptOptionalFallback(error, phase, fallback);
+  return { complete, modelId: model.id };
 }

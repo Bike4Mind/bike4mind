@@ -6,7 +6,7 @@ import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { resetRefreshCoordinator } from '@client/app/utils/refreshCoordinator';
 import { resetSessionBootstrap } from '@client/app/utils/sessionBootstrap';
 import { parseAuthParams } from '@client/app/utils/authParams';
-import { applyRedirect } from '@client/app/utils/authRedirect';
+import { applyRedirect, resolveSignInRedirect } from '@client/app/utils/authRedirect';
 import { trackSignupConversion } from '@client/app/utils/signupConversion';
 import { markFirstSignupSession } from '@client/app/utils/firstSignupSession';
 import { usePublicConfig } from '@client/app/hooks/data/settings';
@@ -32,7 +32,7 @@ const AuthSuccessPage = () => {
       if (pendingFirstSignupSession.current) markFirstSignupSession(user.id);
       setCurrentUser(user);
       if (pendingSignupMethod.current) trackSignupConversion(pendingSignupMethod.current);
-      applyRedirect(router.history, redirectTo);
+      applyRedirect(router.history, resolveSignInRedirect(redirectTo, user.firstLandingPath));
     },
     onCancel: mode => {
       // A handoff that lands while this browser still believes it holds a session (the challenge

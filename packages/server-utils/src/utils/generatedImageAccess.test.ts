@@ -17,13 +17,16 @@ beforeEach(() => {
 });
 
 describe('userCanAccessGeneratedImage', () => {
-  it('resolves the key to sessions and asks the shareable reader, including soft-deleted ones', async () => {
+  it('resolves the key to sessions and asks the shareable reader, including soft-deleted and temporary ones', async () => {
     h.findAllAccessibleByIds.mockResolvedValue([{ id: 's2' }]);
 
     await expect(userCanAccessGeneratedImage('a.png', USER)).resolves.toBe(true);
 
     expect(h.findSessionIdsByImage).toHaveBeenCalledWith('a.png');
-    expect(h.findAllAccessibleByIds).toHaveBeenCalledWith(USER, ['s1', 's2'], { includeDeleted: true });
+    expect(h.findAllAccessibleByIds).toHaveBeenCalledWith(USER, ['s1', 's2'], {
+      includeDeleted: true,
+      includeTemporary: true,
+    });
   });
 
   it('is false when none of the sessions is readable by the user', async () => {

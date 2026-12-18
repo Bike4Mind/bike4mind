@@ -33,22 +33,18 @@ vi.mock('@server/middlewares/baseApi', () => {
 const resolveRedeemableInvite = vi.hoisted(() => vi.fn());
 
 const authorizeByInviteType = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/services', () => ({
-  sharingService: { authorizeByInviteType, resolveRedeemableInvite },
-}));
-vi.mock('@bike4mind/database', () => ({
-  spaceRepository: {},
-  inviteRepository: {},
-  fabFileRepository: {},
-  sessionRepository: {},
-  projectRepository: {},
-  organizationRepository: {},
-  Group: {},
-  FabFile: {},
+vi.mock('@bike4mind/services/sharingService', () => ({ authorizeByInviteType, resolveRedeemableInvite }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {}, fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {}, sessionRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   Organization: {},
-  Session: {},
-  User: {},
+  organizationRepository: {},
 }));
+vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {} }));
 
 const getInviteDetails = vi.hoisted(() => vi.fn());
 // Keep the real canViewInvite; stub only the DB-touching getInviteDetails.

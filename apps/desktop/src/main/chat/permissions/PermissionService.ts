@@ -1,17 +1,20 @@
 import { resolve } from 'node:path';
 import {
   PERMISSION_LISTS,
+  isDesktopWideShellRule,
   type ClaudeCodeSourceView,
   type PermissionMutationResult,
   type PermissionRuleLists,
   type PermissionRuleView,
   type PermissionScope,
   type PermissionsState,
+  type RememberedLaunch,
 } from '@shared/permissions';
 import type { ClaudeCodeFile, ClaudeCodeSettings } from './ClaudeCodeSettings';
 import type { PermissionRuleStore } from './PermissionRuleStore';
 import {
   type CompiledRule,
+  DESKTOP_USER_SOURCE_ID,
   PermissionRuleSet,
   type ProtectedRoots,
   type RuleSource,
@@ -44,7 +47,7 @@ export interface PermissionServiceOptions {
 export const DESKTOP_USER_RULES_LABEL = 'Desktop rules';
 export const DESKTOP_PROJECT_RULES_LABEL = 'Desktop project rules';
 
-const DESKTOP_USER: RuleSource = { id: 'desktop-user', label: DESKTOP_USER_RULES_LABEL };
+const DESKTOP_USER: RuleSource = { id: DESKTOP_USER_SOURCE_ID, label: DESKTOP_USER_RULES_LABEL };
 
 function desktopProject(directory: string): RuleSource {
   return { id: `desktop-project:${directory}`, label: DESKTOP_PROJECT_RULES_LABEL, path: directory };
@@ -53,7 +56,7 @@ function desktopProject(directory: string): RuleSource {
 function views(lists: PermissionRuleLists, native: boolean): PermissionRuleView[] {
   return PERMISSION_LISTS.flatMap(list =>
     lists[list].map(rule => {
-      const parsed = parseRule(rule, { native });
+      const parsed = parseRule(rule, { native, list });
       return parsed.ok ? { rule, list } : { rule, list, problem: parsed.reason };
     })
   );
@@ -108,20 +111,25 @@ export class PermissionService {
       const project = file.scope === 'project' ? file.root : null;
       if (project && !trusted.has(project)) trusted.set(project, await this.options.isTrusted(project));
       const untrusted = project !== null && trusted.get(project) === false;
+      const note =
+        file.mainCheckout && file.status === 'unreadable'
+          ? "This worktree's main checkout file cannot be read, so it is skipped."
+          : untrusted && file.lists.allow.length > 0
+            ? 'This project is not trusted, so its allow rules are ignored; its ask and deny rules apply.'
+            : null;
       claudeCode.push({
         id: file.id,
         label: project ? `${file.label}: ${project}` : file.label,
         path: file.path,
         status: file.status,
-        ...(untrusted && file.lists.allow.length > 0
-          ? { note: 'This project is not trusted, so its allow rules are ignored; its ask and deny rules apply.' }
-          : {}),
+        ...(note ? { note } : {}),
         rules: views(file.lists, false),
         additionalDirectories: file.additionalDirectories,
       });
     }
     return {
       shareClaudeCode: stored.shareClaudeCode,
+      launches: stored.launches.map(({ directory, command }) => ({ directory, command })),
       user: views(stored.user, true),
       projects: Object.entries(stored.projects).map(([directory, lists]) => ({ directory, rules: views(lists, true) })),
       claudeCode,
@@ -131,7 +139,10 @@ export class PermissionService {
   async setRules(scope: PermissionScope, lists: PermissionRuleLists): Promise<PermissionMutationResult> {
     for (const list of PERMISSION_LISTS) {
       for (const rule of lists[list] ?? []) {
-        const parsed = parseRule(rule, { native: true });
+        if (isDesktopWideShellRule(rule.trim()) && scope.kind !== 'user') {
+          return { ok: false, error: `${rule.trim()} belongs in Desktop rules for every project` };
+        }
+        const parsed = parseRule(rule, { native: true, list });
         if (!parsed.ok) return { ok: false, error: `${rule}: ${parsed.reason}` };
       }
     }
@@ -151,7 +162,7 @@ export class PermissionService {
 
   /** Only the approval card calls this, with rules main derived from the call - never text from the renderer. */
   async rememberAllows(rules: readonly string[]): Promise<void> {
-    const valid = rules.filter(rule => parseRule(rule, { native: true }).ok);
+    const valid = rules.filter(rule => parseRule(rule, { native: true, list: 'allow' }).ok);
     if (valid.length === 0) return;
     await this.options.store.addUserAllows(valid);
     this.invalidate();
@@ -162,10 +173,32 @@ export class PermissionService {
    * project's main checkout, so every worktree of the repository and every session in it shares them.
    */
   async rememberProjectAllows(project: string, rules: readonly string[]): Promise<void> {
-    const valid = rules.filter(rule => parseRule(rule, { native: true }).ok);
+    const valid = rules.filter(rule => parseRule(rule, { native: true, list: 'allow' }).ok);
     if (valid.length === 0) return;
     await this.options.store.addProjectAllows(await this.projectRoot(project), valid);
     this.invalidate();
+  }
+
+  /** The card's "Allow in this project" on an app launch; the folder, command and script come from main, never the renderer. */
+  async rememberLaunch(launch: RememberedLaunch & { script?: string }): Promise<void> {
+    await this.options.store.addLaunch(launch);
+  }
+
+  /** Whether this exact launch was approved for its project, with the script it ran then. */
+  async isLaunchRemembered(launch: RememberedLaunch & { script?: string }): Promise<boolean> {
+    const directory = resolve(launch.directory);
+    const stored = await this.options.store.read();
+    return stored.launches.some(
+      entry =>
+        entry.directory === directory &&
+        entry.command === launch.command &&
+        entry.script === (launch.script ?? undefined)
+    );
+  }
+
+  async forgetLaunch(launch: RememberedLaunch): Promise<PermissionsState> {
+    await this.options.store.removeLaunch(launch);
+    return this.state();
   }
 
   /** Where a project's allowances are kept: its main checkout when the folder is a git worktree. */
@@ -205,7 +238,7 @@ export class PermissionService {
       for (const list of PERMISSION_LISTS) {
         if (list === 'allow' && !allows) continue;
         for (const text of lists[list]) {
-          const parsed = parseRule(text, { native });
+          const parsed = parseRule(text, { native, list });
           if (!parsed.ok) {
             this.warnOnce(source, text, parsed.reason);
             continue;
@@ -221,14 +254,17 @@ export class PermissionService {
       if (working) await claudeCode.loadProject(working);
       const trusted = working ? await this.options.isTrusted(working) : false;
       for (const file of claudeCode.filesFor(working)) {
-        if (file.status === 'unreadable') throw new Error(`Cannot read permission rules in ${file.path}`);
+        if (file.status === 'unreadable' && !file.mainCheckout) {
+          throw new Error(`Cannot read permission rules in ${file.path}`);
+        }
         if (file.status !== 'loaded') continue;
         add(file.lists, sourceOf(file), false, file.root, file.scope !== 'project' || trusted);
       }
     }
     if (project && stored.projects[project]) add(stored.projects[project], desktopProject(project), true, project);
     const root = project ? await this.projectRoot(project) : null;
-    if (root && root !== project && stored.projects[root]) add(stored.projects[root], desktopProject(root), true, project);
+    if (root && root !== project && stored.projects[root])
+      add(stored.projects[root], desktopProject(root), true, project);
     add(stored.user, DESKTOP_USER, true, home);
     return new PermissionRuleSet(rules, protectedRoots, unresolvedProtected);
   }

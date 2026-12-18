@@ -3,6 +3,7 @@ import { IMongoDocument } from './common';
 import type { IDataLake } from './DataLakeTypes';
 import type { ResearchRunLevers } from './DataLakeResearchTypes';
 import { LAKE_ACCESS_PRINCIPAL_KINDS, type LakeAccessPrincipalKind } from './LakeAccessEventTypes';
+import type { LakeEventPageBefore } from './LakeMembershipChangeEventTypes';
 
 // -- Lake Config Change Event ---------------------------------------------------------------
 //
@@ -58,6 +59,8 @@ export const LAKE_CONFIG_CHANGE_ACTIONS = [
   'update',
   'visibility',
   'transfer-ownership',
+  /** A personal lake moved to platform ownership: owner grant, demotions, `ownerKind` and budget. */
+  'transfer-to-platform',
   'archive',
   'unarchive',
   'delete',
@@ -174,6 +177,14 @@ export const LAKE_CONFIG_CHANGE_ACTIONS = [
    * delete cascade (the archive/delete row covers those).
    */
   'upload-files',
+  /** A platform admin changed who may read a platform lake (isPublic, required tag, required entitlement). */
+  'platform-access',
+  /** A platform admin released a platform lake, making its access settings take effect. */
+  'release',
+  /** A platform admin pulled a released platform lake back to Private. */
+  'pull-back',
+  /** A platform admin set or cleared a platform lake's monthly research budget. */
+  'platform-budget',
 ] as const;
 export type LakeConfigChangeAction = (typeof LAKE_CONFIG_CHANGE_ACTIONS)[number];
 
@@ -227,6 +238,9 @@ export const LAKE_CONFIG_FIELD_AUDIT = {
   purgeClaimId: 'excluded',
   purgeStartedAt: 'excluded',
   lakeMemoryExtractionAt: 'excluded',
+  lakeMemoryCoverageGeneration: 'excluded',
+  lakeMemoryCoverageScopeKey: 'excluded',
+  lakeMemoryPassStartedAt: 'excluded',
   lakeMemoryCursor: 'excluded',
   // The purge itself is audited as its own event (LAKE_MEMORY_PURGED); a config row for the fence
   // stamp would duplicate it.
@@ -237,8 +251,13 @@ export const LAKE_CONFIG_FIELD_AUDIT = {
   inconsistencyComputedAt: 'excluded',
   // Run bookkeeping, not an operator choice - the same class as lakeMemoryExtractionAt above.
   modelInconsistencyRunAt: 'excluded',
+  lakeMemoryRehomeAt: 'excluded',
   // Connect-flow bookkeeping the server sets and clears, never an operator edit.
   pendingConnector: 'excluded',
+  // Platform-owner bookkeeping and admin levers; ownerKind, the release switch and the budget are operator choices.
+  ownerKind: 'audited',
+  releasedAt: 'audited',
+  researchBudgetMonthlyUsd: 'audited',
 } as const satisfies Record<keyof IDataLake, 'audited' | 'excluded'>;
 
 /** The audited keys as a precise literal union, derived from the map so the two cannot drift. */
@@ -544,6 +563,11 @@ export interface ILakeConfigChangeEventRepository extends Pick<
 > {
   record(input: RecordLakeConfigChangeInput): Promise<ILakeConfigChangeEventDocument>;
   listByLake(lakeId: string, opts?: { limit?: number }): Promise<ILakeConfigChangeEventDocument[]>;
+  /**
+   * The lake's `approve-proposal` and `auto-approve-proposal` rows strictly older than `before`,
+   * newest first. Not `restore-proposal`, which carries `admittedFabFileId` but undoes an approval.
+   */
+  listAdmissionsBefore(lakeId: string, page: LakeEventPageBefore): Promise<ILakeConfigChangeEventDocument[]>;
 }
 
 type AssertTrue<T extends true> = T;
@@ -561,7 +585,7 @@ type AssertTrue<T extends true> = T;
 export type LakeConfigChangeEventRepositoryIsAppendOnly = AssertTrue<
   Exclude<
     keyof ILakeConfigChangeEventRepository,
-    'record' | 'listByLake' | 'find' | 'findOne' | 'findById' | 'count'
+    'record' | 'listByLake' | 'listAdmissionsBefore' | 'find' | 'findOne' | 'findById' | 'count'
   > extends never
     ? true
     : false

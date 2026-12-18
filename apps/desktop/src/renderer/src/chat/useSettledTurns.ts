@@ -37,10 +37,17 @@ export function useSettledTurns(): number {
       .catch(() => undefined);
   }, []);
 
+  // A host back from away counts as one, for the same reason a resync does below.
+  const joined = useRef(new Set<string>());
   useEffect(() => {
     const wanted = new Set(servingHosts);
     for (const hostId of [...reads.current.keys()]) if (!wanted.has(hostId)) reads.current.delete(hostId);
-    for (const hostId of servingHosts) if (!reads.current.has(hostId)) readHost(hostId);
+    for (const hostId of servingHosts) {
+      if (reads.current.has(hostId)) continue;
+      if (joined.current.has(hostId)) setSettled(count => count + 1);
+      joined.current.add(hostId);
+      readHost(hostId);
+    }
   }, [servingHosts, readHost]);
 
   // A turn may have settled unheard, and an idle session is not in session/statuses, so a resync

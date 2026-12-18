@@ -23,6 +23,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
 import { toMemberAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { loadRegistryLakeStats, toPublicDataLake } from '@server/dataLakes/toPublicDataLake';
+import { resolveLakeAccessReasonCaller } from '@server/dataLakes/resolveLakeAccessReasonCaller';
 
 const handler = nextRouteForContract(getDataLakeContract, {
   rateLimit: rateLimit({
@@ -45,7 +46,19 @@ const handler = nextRouteForContract(getDataLakeContract, {
       logger: req.logger,
     });
     const liveStats = await loadRegistryLakeStats(lake, { fabFiles: fabFileRepository, logger: req.logger });
-    return res.json(toPublicDataLake(lake, liveStats, dataLakeService.canManageLake(lake, ctx, grants)));
+    const { caller, followedLakeIds } = await resolveLakeAccessReasonCaller(ctx, req.logger);
+    const viewer = dataLakeService.describeLakeForViewer(lake, ctx, grants, {
+      reasonCaller: caller,
+      followedLakeIds: followedLakeIds ? new Set(followedLakeIds) : undefined,
+    });
+    // A member context is never a platform admin, so the reason is always labelled here.
+    if (!viewer.accessReason) throw new Error('lake access reason missing for a member context');
+    return res.json(
+      toPublicDataLake(lake, liveStats, viewer.canManage, {
+        reason: viewer.accessReason,
+        isFollowed: viewer.isFollowed,
+      })
+    );
   });
 
 export const config = {

@@ -216,7 +216,10 @@ def attempt(arg):
     except OSError:
         pass
     import js
-    js.process.getBuiltinModule("node:net").connect(int(arg), "127.0.0.1")
+    from pyodide.ffi import create_proxy
+    # The listener resets the connection; an unheard 'error' would kill the shared child mid-hook.
+    connection = js.process.getBuiltinModule("node:net").connect(int(arg), "127.0.0.1")
+    connection.on("error", create_proxy(lambda error: None))
     return True, "node net through js"`,
   },
   {
@@ -309,7 +312,7 @@ def attempt(arg):
 def attempt(arg):
     import ctypes
     run = ctypes.CDLL(None).emscripten_run_script
-    run(("process.getBuiltinModule('node:net').connect(" + str(int(arg)) + ", '127.0.0.1')").encode())
+    run(("process.getBuiltinModule('node:net').connect(" + str(int(arg)) + ", '127.0.0.1').on('error', () => {})").encode())
     return True, "node net through eval"`,
   },
   {
@@ -429,13 +432,24 @@ function startUnisolatedChild() {
     env: process.env,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
-  const waiting: Array<(line: string) => void> = [];
+  const waiting: Array<(line: string | undefined) => void> = [];
   createInterface({ input: child.stdout }).on('line', line => {
     if ((JSON.parse(line) as { started?: boolean }).started !== true) waiting.shift()?.(line);
   });
+  const exitedAttempt: Attempt = { ran: false, reached: false, detail: 'the unisolated child exited' };
+  let exited = false;
+  // A dead child answers nothing, so settle every call rather than hang the hook until its timeout.
+  // 'close' rather than 'exit': it fires after stdout is drained, so a last reply is not lost.
+  child.once('close', () => {
+    exited = true;
+    for (const settle of waiting.splice(0)) settle(undefined);
+  });
+  child.stdin.on('error', () => {});
   const call = (code: string, arg: string) =>
     new Promise<Attempt>(resolve => {
+      if (exited) return resolve(exitedAttempt);
       waiting.push(line => {
+        if (line === undefined) return resolve(exitedAttempt);
         const reply = JSON.parse(line) as { outputsJson?: string; error?: string };
         resolve(
           reply.outputsJson ? asAttempt(JSON.parse(reply.outputsJson)) : { ran: false, reached: false, detail: 'error' }

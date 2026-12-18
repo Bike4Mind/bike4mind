@@ -1,4 +1,5 @@
-import { adminSettingsRepository, lakeConfigChangeEventRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { lakeConfigChangeEventRepository } from '@bike4mind/database/models/ai/LakeConfigChangeEventModel';
 
 /**
  * The audit half of every lake CONFIG-write service's `db` adapters, in one place so no route that

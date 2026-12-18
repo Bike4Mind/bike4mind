@@ -16,16 +16,10 @@ const { mockResolve, perUserBuckets, limiter, session, validateApiKey } = vi.hoi
   validateApiKey: vi.fn(),
 }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...args: unknown[]) => validateApiKey(...args),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...args: unknown[]) => validateApiKey(...args),
+}));
 
 vi.mock('@bike4mind/server-utils/callableFunctions/access', () => ({
   resolveCallableFunctionsEnabled: (...args: unknown[]) => mockResolve(...args),
@@ -46,6 +40,7 @@ vi.mock('@bike4mind/database', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   connectDB: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 const JWT_USER = { id: 'jwt-user', _id: 'jwt-user', isBanned: false, disputePending: false };
 vi.mock('@server/auth/auth', async orig => {

@@ -145,6 +145,10 @@ export const fetchWebPageContract = defineEndpoint({
     },
     429: RATE_LIMITED,
     500: { description: 'The fetch failed, or an unexpected server error.', schema: ApiErrorSchema },
+    502: {
+      description: 'The page-reading service could not be reached. Nothing is charged; retry later.',
+      schema: ApiErrorSchema,
+    },
   },
   emitsRateLimitHeaders: true,
   codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: FETCH_EXAMPLE },

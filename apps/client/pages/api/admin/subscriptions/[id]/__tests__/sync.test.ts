@@ -34,6 +34,14 @@ const mocks = vi.hoisted(() => ({
   state: { inTransaction: false, auditInTransaction: undefined as boolean | undefined },
 }));
 
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: mocks.userFindById },
   organizationRepository: {

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import { IPartnerSignupRuleDocument, IPartnerSignupRuleRepository } from '@bike4mind/common';
 import { normalizeSignupRuleDomain } from '@bike4mind/common';

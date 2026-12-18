@@ -5,6 +5,7 @@ import {
   ADMIN_SAVED_VIEWS_PER_ADMIN_MAX,
   ADMIN_SAVED_VIEWS_SHARED_LIST_LIMIT,
   parseSavedView,
+  readStoredSavedView,
   type AdminSavedViewResponse,
   type AdminSavedViewSurface,
   type CreateAdminSavedViewRequestSchema,
@@ -31,7 +32,7 @@ const toResponse = (
   adminId: string,
   logger: SavedViewsLogger | undefined
 ): AdminSavedViewResponse | null => {
-  const parsed = parseSavedView(record.surface, record.view);
+  const parsed = readStoredSavedView(record.surface, record.view);
   if (!parsed.ok) {
     logger?.warn('[admin-saved-views] skipping an unreadable saved view', {
       viewId: record.id,

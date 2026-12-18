@@ -12,7 +12,7 @@ import {
   type ImageProviderId,
   type PublicImageModel,
 } from '@bike4mind/common';
-import { isUsableApiKey } from '@bike4mind/services/generationJobs';
+import { isUsableApiKey } from '@bike4mind/services/generationJobs/apiKey';
 import { UnsupportedImageModelError, estimateImageUsd, resolveBilledImageQuality } from '@bike4mind/services/imageCost';
 import type { ImageJobDeps } from '@bike4mind/services/imageJobs';
 

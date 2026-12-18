@@ -14,7 +14,7 @@ export const listSessionQuestsContract = defineEndpoint({
   operationId: 'listSessionQuests',
   summary: "List a session's quests",
   description:
-    "Lists the turns (quests) of a session's conversation, oldest first: what was sent, the visible " +
+    "Lists the turns (quests) of a session's conversation, oldest first by default (`order=desc` for newest first): what was sent, the visible " +
     'reply, its status and the credits it cost. Works for a session you own or one shared with you. ' +
     'Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it ' +
     'is `null`. Re-read a non-terminal turn with `GET /api/v1/quests/{id}`. While a tool awaits ' +
@@ -28,7 +28,10 @@ export const listSessionQuestsContract = defineEndpoint({
   queryParams: ListSessionQuestsQuerySchema,
   emitsRateLimitHeaders: true,
   responses: {
-    200: { description: 'One page of quests, oldest first.', schema: ListSessionQuestsResponseSchema },
+    200: {
+      description: 'One page of quests, in the requested `order` (oldest first by default).',
+      schema: ListSessionQuestsResponseSchema,
+    },
     403: {
       description: 'The API key holds neither `notebooks:read` nor `notebooks:write`.',
       schema: ScopeForbiddenErrorSchema,
@@ -36,8 +39,9 @@ export const listSessionQuestsContract = defineEndpoint({
     404: { description: 'No session with that id is visible to the caller.', schema: ApiErrorSchema },
     422: {
       description:
-        '`limit` is out of range, or `cursor` is malformed or was issued by a different endpoint. A ' +
-        'cursor is opaque: pass back exactly the `next_cursor` you were given.',
+        '`limit` or `order` is out of range, or `cursor` is malformed, was issued by a different endpoint, or ' +
+        'was issued for the other `order`. A cursor is opaque: pass back exactly the `next_cursor` you were ' +
+        'given, with the same `order`.',
       schema: ApiErrorSchema,
     },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },

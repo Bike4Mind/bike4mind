@@ -1,6 +1,8 @@
 import { Ability } from '../auth/ability';
 import { accessibleBy } from '@casl/mongoose';
-import { mongoose, Quest, Session } from '@bike4mind/database';
+import { Quest } from '@bike4mind/database/models/content/QuestModel';
+import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import type mongoose from 'mongoose';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { NotFoundError } from '../utils/errors';
 import {
@@ -11,7 +13,6 @@ import {
   PersistedSessionSummaryTrigger,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { Session as SessionModel, sessionRepository } from '@bike4mind/database/auth';
 import { publishSummarizeSession, publishContextSummarizeSession } from './sessionSideEffects';
 
 /**
@@ -42,8 +43,8 @@ export const getMessagesFromSession = async (
   if (!session) throw new NotFoundError('Session not found');
 
   const { pagination = { page: 1, limit: 10 }, all = false, sort } = options || {};
-  const q: mongoose.FilterQuery<IChatHistoryItem> = {
-    sessionId,
+  const q: mongoose.QueryFilter<IChatHistoryItem> = {
+    sessionId: sessionId.toString(),
   };
   if (search) {
     const escapedSearch = escapeRegex(search);
@@ -62,7 +63,7 @@ export const getMessagesFromSession = async (
 
   const result = await query;
 
-  const hasMore = result.length === pagination.limit + 1;
+  const hasMore = !all && result.length === pagination.limit + 1;
   if (hasMore) result.pop();
 
   // A share grant authorizes reading the conversation, not re-reading whatever the owner's
@@ -92,11 +93,11 @@ export const addMessageToSession = async (
 ) => {
   const session = await Session.findOne({
     _id: sessionId,
-    ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+    ...accessibleBy(ability, Permission.update).ofType(Session),
   });
   if (!session) throw new NotFoundError('Session not found');
 
-  const createdQuest = await Quest.create({ ...message, sessionId });
+  const createdQuest = await Quest.create({ ...message, sessionId: sessionId.toString() });
 
   const messageTimestamp = message.timestamp ?? new Date();
   const latestKnownTimestamp =
@@ -126,7 +127,7 @@ export const deleteMessageFromSession = async (
   // This has the effect of validating permissions for the update, even as it hits Quest.deleteOne
   const session = await Session.findOne({
     _id: sessionId,
-    ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+    ...accessibleBy(ability, Permission.update).ofType(Session),
   });
   if (!session) throw new NotFoundError('Session not found');
   return await Quest.findOneAndUpdate({ _id: messageId, sessionId }, { $set: { deletedAt: new Date() } });
@@ -140,7 +141,7 @@ export const stopReply = async (sessionId: string, ability: Ability, questId?: s
     : await Quest.findOne({ sessionId }).sort({ timestamp: -1 });
   const session = await Session.findOne({
     _id: sessionId,
-    ...accessibleBy(ability, Permission.update).ofType(SessionModel),
+    ...accessibleBy(ability, Permission.update).ofType(Session),
   });
   if (!session) throw new NotFoundError('Session not found');
   if (!quest) throw new NotFoundError('No active quest found');
@@ -166,7 +167,7 @@ export const stopReply = async (sessionId: string, ability: Ability, questId?: s
         status: 'stopped',
         statusMessage: 'Generation cancelled by user',
       },
-      { new: true } // Return the updated document
+      { returnDocument: 'after' } // Return the updated document
     );
     return stopped ?? quest;
   }

@@ -47,11 +47,20 @@ describe('b4m-host main', () => {
   });
 });
 
+describe('b4m-host sign-out', () => {
+  it.each([[['sign-out', '--bogus']], [['sign-out', 'now']]])('refuses %j as usage', async argv => {
+    const run = io();
+    expect(await main(argv, run.io)).toBe(HOST_EXIT_CODES.usage);
+    expect(run.stderr()).toContain('sign-out');
+  });
+});
+
 describe('parseCommand', () => {
   it.each([
     [['daemon'], 'daemon'],
     [['--data-dir', '/x', 'daemon'], 'daemon'],
     [['--verbose', 'status', '--json'], 'status'],
+    [['sign-out'], 'sign-out'],
   ])('finds the command in %j', (argv, command) => {
     expect(parseCommand(argv)).toBe(command);
   });

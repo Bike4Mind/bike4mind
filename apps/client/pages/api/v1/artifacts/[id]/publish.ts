@@ -14,6 +14,7 @@ import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import { publishStoredArtifact, unpublishStoredArtifact } from '@server/services/publish/publishStoredArtifact';
 import { loadArtifactForPublish, toPublishedArtifactResource } from '@server/artifacts/publishStoredArtifactHelpers';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 const publishRoute = nextRouteForContract(publishArtifactContract, {
   rateLimit: perUserRateLimit('POST /api/v1/artifacts/[id]/publish'),
@@ -27,6 +28,7 @@ const publishRoute = nextRouteForContract(publishArtifactContract, {
     artifact,
     content,
     logger: req.logger,
+    credential: publicationCredential(req),
     slug,
     visibility,
     accessGate: access_gate,
@@ -40,7 +42,12 @@ const unpublishRoute = nextRouteForContract(unpublishArtifactContract, {
   rateLimit: perUserRateLimit('DELETE /api/v1/artifacts/[id]/publish'),
 }).delete(async (req, res) => {
   // No artifact read: the page is found by owner and source id, so one whose artifact was deleted can still be taken down.
-  await unpublishStoredArtifact({ user: req.user, artifactId: req.validatedParams.id, logger: req.logger });
+  await unpublishStoredArtifact({
+    user: req.user,
+    artifactId: req.validatedParams.id,
+    logger: req.logger,
+    credential: publicationCredential(req),
+  });
   return res.status(204).end();
 });
 

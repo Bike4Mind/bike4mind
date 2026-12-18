@@ -49,7 +49,7 @@ const updateApiKeyRateLimit = vi.hoisted(() =>
     rateLimit: { requestsPerMinute: 600, requestsPerDay: 1000 },
   }))
 );
-vi.mock('@bike4mind/services', () => ({ userApiKeyService: { updateApiKeyRateLimit } }));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ updateApiKeyRateLimit }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 const logEventSafe = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEventSafe }));

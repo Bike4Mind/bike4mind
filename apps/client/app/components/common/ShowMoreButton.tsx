@@ -19,6 +19,11 @@ export interface ShowMoreButtonProps {
   testId?: string;
 }
 
+/** "Show N more lines", singular when exactly one line is hidden. */
+export function showMoreLinesLabel(hiddenLineCount: number): string {
+  return `Show ${hiddenLineCount} more ${hiddenLineCount === 1 ? 'line' : 'lines'}`;
+}
+
 export function ShowMoreButton({ expanded, onToggle, collapsedLabel = 'Show more', testId }: ShowMoreButtonProps) {
   return (
     <Typography

@@ -4,6 +4,7 @@ import { MfaEnrollmentEvents } from '@bike4mind/common';
 import { userService } from '@bike4mind/services';
 import { userRepository, authSessionRepository, realtimeConnectionRepository } from '@bike4mind/database';
 import { issueBrowserSession } from '@server/auth/issueSession';
+import { consumeFirstLandingPath } from '@server/auth/firstLandingPath';
 import { logAuthAudit } from '@server/utils/authAudit';
 import { logSecondFactorSignIn, readSignInOrigin } from '@server/auth/signInSecondFactor';
 import { recordForcedEnrollmentStep } from '@server/auth/mfaEnrollmentFunnel';
@@ -12,14 +13,15 @@ import { recordForcedEnrollmentStep } from '@server/auth/mfaEnrollmentFunnel';
  * What every first-factor enrollment does once the factor is saved, whichever factor it was
  * (authenticator app in verify-setup, passkey in passkey/register). `userBeforeEnrollment` must be
  * read before the factor was saved, so a forced enrollment still counts as forced in the funnel.
- * Returns the access token of the fresh session minted for this device.
+ * Returns the access token of the fresh session minted for this device, plus the one-time landing
+ * (consumed here because this session is the user's first full one).
  */
 export async function completeMfaEnrollment(
   // Borrowed from logAuthAudit: route handlers narrow the Request generics differently.
   req: Parameters<typeof logAuthAudit>[0],
   res: Response,
   userBeforeEnrollment: IUserDocument
-): Promise<{ accessToken: string }> {
+): Promise<{ accessToken: string; firstLandingPath: string | null }> {
   const userId = userBeforeEnrollment.id;
   // Enabling MFA is a security-relevant change: revoke every existing session (bumps
   // tokenVersion AND clears session rows, so other devices can't silently refresh back in),
@@ -44,5 +46,6 @@ export async function completeMfaEnrollment(
   await logAuthAudit(req, { userId, event: 'mfa_enrolled' });
   await recordForcedEnrollmentStep(req, userBeforeEnrollment, MfaEnrollmentEvents.COMPLETED);
   if (signInOrigin) await logSecondFactorSignIn(req, userId, signInOrigin);
-  return { accessToken };
+  const firstLandingPath = signInOrigin ? await consumeFirstLandingPath(userId) : null;
+  return { accessToken, firstLandingPath };
 }

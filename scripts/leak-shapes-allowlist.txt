@@ -30,15 +30,10 @@
 ^packages/scripts/src/routeScopePostureBaseline\.ts:
 
 # Planning documents tracked before this guard existed. Edit or delete; do not add siblings.
-^docs/superpowers/plans/2026-08-11-datalake-remove-auto-attach\.md$
-^docs/superpowers/plans/2026-08-12-chunk-char-length\.md$
-^docs/superpowers/plans/2026-08-13-accesscontext-org-set\.md$
-^docs/superpowers/plans/2026-08-14-lake-systemprompt-copy\.md$
-^docs/superpowers/plans/2026-08-14-membership-followups\.md$
-^docs/superpowers/plans/2026-10-26-gears-discovery-modal\.md$
 ^docs/superpowers/specs/2026-08-11-datalake-remove-auto-attach-design\.md$
 ^docs/superpowers/specs/2026-08-12-chunk-char-length-design\.md$
 ^docs/superpowers/specs/2026-08-13-accesscontext-org-set-design\.md$
-^docs/superpowers/specs/2026-08-14-lake-systemprompt-copy-design\.md$
-^docs/superpowers/specs/2026-08-14-membership-followups-design\.md$
 ^docs/superpowers/specs/2026-10-26-gears-discovery-modal-design\.md$
+
+# The consumer relay egress list: public provider prefixes matched against signup IPs by design.
+^b4m-core/services/src/userService/anonymizingRelays\.ts:

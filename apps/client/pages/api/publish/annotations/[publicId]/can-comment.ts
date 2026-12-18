@@ -1,7 +1,7 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { optionalAuth } from '@server/middlewares/optionalAuth';
 import { Annotation, PublishedArtifact } from '@bike4mind/database';
-import type { CanCommentResponse, CommentPolicy, PublishVisibility } from '@bike4mind/common';
+import type { CanCommentResponse, CommentPolicy, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import {
   checkVisibility,
   canAnnotate,
@@ -23,6 +23,7 @@ interface ArtifactGateLean {
   publicId: string;
   visibility: PublishVisibility;
   ownerId: string;
+  tier: PublishScopeTier;
   scopeId: string;
   commentPolicy: CommentPolicy;
   // Required (explicit null) to match VisibilityCheckArtifact; a lean read of a
@@ -41,7 +42,7 @@ const handler = baseApi({ auth: false })
     if (!publicId) return res.status(400).json({ error: 'Missing publicId' });
 
     const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-      .select('publicId visibility ownerId scopeId commentPolicy accessGate')
+      .select('publicId visibility ownerId tier scopeId commentPolicy accessGate')
       .lean<Omit<ArtifactGateLean, 'accessGate'> & { accessGate?: ArtifactGateLean['accessGate'] }>();
     // Same owner check as the serve route and the list: a page that 404s answers nothing here either.
     if (!doc || !(await loadLiveOwner(doc.ownerId))) return res.status(404).json({ error: 'Not found' });
@@ -60,7 +61,7 @@ const handler = baseApi({ auth: false })
       : [];
     const response: CanCommentResponse = {
       commentPolicy: artifact.commentPolicy,
-      canComment: canAnnotate(artifact, publishUser, true),
+      canComment: await canAnnotate(artifact, publishUser, true),
       mineIds: mine.map(row => String(row._id)),
     };
     return res.status(200).json(response);

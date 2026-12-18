@@ -15,7 +15,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
  * the same length, distinct payers, credit buyers and the gross series. Same gate as Revenue.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: 'analytics:read' },
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
 })

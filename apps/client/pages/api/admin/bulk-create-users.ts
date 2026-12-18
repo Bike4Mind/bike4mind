@@ -5,7 +5,9 @@ import {
   AuthEvents,
   GRANT_PACKAGE_INBOX_CLAIMED_MESSAGE,
   grantPackageRefusalMessage,
+  grantPackageUserTags,
   redactUserSecretsForSelf,
+  sanitizeLandingPath,
   sanitizeUsername,
   selfUserResponseSchema,
 } from '@bike4mind/common';
@@ -32,6 +34,13 @@ const userImportSchema = z.object({
   startingCredits: z.number().int().min(0, 'Credits must be a positive number').optional(),
   startingStorage: z.number().int().min(0, 'Storage must be a positive number').max(MAX_STORAGE_LIMIT_MB).optional(),
   tags: z.array(z.string()).optional(),
+  landingPath: z
+    .string()
+    .trim()
+    .optional()
+    .refine(value => !value || sanitizeLandingPath(value) !== null, {
+      message: 'must be a same-origin path starting with a single /',
+    }),
 });
 
 interface UserImportRow {
@@ -41,6 +50,7 @@ interface UserImportRow {
   startingCredits?: number;
   startingStorage?: number;
   tags?: string[];
+  landingPath?: string;
 }
 
 const bulkCreateResponseSchema = z.object({
@@ -67,6 +77,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
     const grantPackage = grantPackageId
       ? await referService.requireActiveGrantPackage(grantPackageId, grantPackageRepository)
       : null;
+    const packageTags = grantPackage ? grantPackageUserTags(grantPackage) : [];
 
     // Checked over the whole request before any row is created, so a refused grant creates nobody.
     // Rows are unvalidated here; non-numeric credits and non-string tags fail per-row validation later.
@@ -78,7 +89,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
             (max, row) => (typeof row?.startingCredits === 'number' ? Math.max(max, row.startingCredits) : max),
             0
           ),
-      tags: [...(grantPackage?.tags ?? []), ...rowTags],
+      tags: [...packageTags, ...rowTags],
     });
 
     // Package rows create one at a time: each reserves against the same package caps, and parallel
@@ -160,18 +171,27 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
           });
 
           // Same merge as invite registration (userService/register.ts): package tags join the row's tags.
-          const mergedTags = [
-            ...new Set([...(newUser.tags ?? []), ...(grantPackage?.tags ?? []), ...(validatedData.tags ?? [])]),
-          ];
+          const mergedTags = [...new Set([...(newUser.tags ?? []), ...packageTags, ...(validatedData.tags ?? [])])];
           if (mergedTags.length > 0) {
             newUser.tags = mergedTags;
           }
 
-          await userRepository.update({ id: newUser.id, tags: newUser.tags });
+          // The row's own landing wins over the package's.
+          const firstLandingPath =
+            sanitizeLandingPath(validatedData.landingPath) ?? sanitizeLandingPath(grantPackage?.landingPath);
+          if (firstLandingPath) newUser.firstLandingPath = firstLandingPath;
+
+          await userRepository.update({
+            id: newUser.id,
+            tags: newUser.tags,
+            ...(firstLandingPath ? { firstLandingPath } : {}),
+          });
 
           const brand = process.env.APP_NAME || '';
           const logoUrl = getLogoUrl();
-          const loginLink = `${process.env.APP_URL}/login`;
+          const loginLink = `${process.env.APP_URL}/login${
+            firstLandingPath ? `?redirectTo=${encodeURIComponent(firstLandingPath)}` : ''
+          }`;
           const emailBody = `
             <!DOCTYPE html>
             <html>

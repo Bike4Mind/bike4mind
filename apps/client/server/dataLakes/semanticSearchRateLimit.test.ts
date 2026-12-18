@@ -10,7 +10,7 @@ const { resolveTierLimit, incrementBucket } = vi.hoisted(() => ({
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({
   resolveUserRateLimitPerMin: resolveTierLimit,
 }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: { tryIncrementWithinLimitFixedWindow: incrementBucket },
 }));
 

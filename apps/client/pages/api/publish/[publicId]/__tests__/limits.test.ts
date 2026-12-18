@@ -58,6 +58,9 @@ vi.mock('@bike4mind/database', () => ({
     updateMany: m.updateMany,
   },
 }));
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
+  PublishedArtifact: { aggregate: m.aggregate },
+}));
 vi.mock('@server/services/publish', async () => {
   const quota = await vi.importActual<typeof import('@server/services/publish/checkPublishQuota')>(
     '@server/services/publish/checkPublishQuota'

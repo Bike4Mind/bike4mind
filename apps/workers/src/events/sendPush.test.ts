@@ -1,3 +1,4 @@
+import { TOKEN_EXPIRATION_MS } from '@bike4mind/slack';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateKeyPairSync } from 'node:crypto';
 import type { EventBridgeEvent } from 'aws-lambda';
@@ -68,6 +69,7 @@ vi.mock('./sendPush.apns', async importOriginal => ({
 }));
 
 import {
+  APPROVAL_RESOLVED_COPY,
   deliverLiveActivityPush,
   deliverPush,
   handler,
@@ -1056,6 +1058,120 @@ describe('deliverPush over FCM', () => {
 
     expect(sentFcm[0].message.notification).toEqual(REDACTED_PUSH_COPY.agent_completed);
     expect(JSON.stringify(sentFcm[0].message)).not.toContain('Q3 plan');
+  });
+
+  it('sends an actionable approval data-only, so the app draws its buttons, and expires it at the deadline', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    const pendingActionTs = 1_000_000;
+    const approval = { ...EVENT, category: 'approval_needed' as const, pendingActionTs };
+
+    await deliverPush(approval, deps, logger, pendingActionTs + 60_000);
+
+    expect(sentFcm[0].message).toEqual({
+      data: {
+        category: 'approval_needed',
+        deepLink: 'https://app.example.test/notebooks/session-1',
+        questId: 'quest-1',
+        sessionId: 'session-1',
+        title: EVENT.title,
+        body: EVENT.body,
+        tag: 'agent-run:exec-1',
+        actions: 'approval',
+        pendingActionTs: String(pendingActionTs),
+      },
+      android: {
+        priority: 'HIGH',
+        collapse_key: 'agent-run:exec-1',
+        ttl: `${TOKEN_EXPIRATION_MS / 1000 - 60}s`,
+      },
+    });
+  });
+
+  it('redacts the copy of a data-only approval like any other', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    deps.loadRecipient = vi.fn(async () => ({ preferences: undefined, redactContent: true }));
+
+    await deliverPush({ ...EVENT, category: 'approval_needed', pendingActionTs: 5 }, deps, logger, 5);
+
+    expect(sentFcm[0].message.notification).toBeUndefined();
+    expect(sentFcm[0].message.data.title).toBe(REDACTED_PUSH_COPY.approval_needed.title);
+    expect(JSON.stringify(sentFcm[0].message)).not.toContain('Q3 plan');
+  });
+
+  it.each([
+    ['an approval with no pending action', { category: 'approval_needed' as const }],
+    [
+      'a brief whose decision is a question',
+      { category: 'brief_ready' as const, briefId: 'brief-1', briefAction: 'question' as const },
+    ],
+    ['a brief with no single decision', { category: 'brief_ready' as const, briefId: 'brief-1' }],
+  ])('keeps %s a notification message', async (_name, overrides) => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+
+    await deliverPush({ ...EVENT, ...overrides }, deps, logger);
+
+    expect(sentFcm[0].message.notification).toBeDefined();
+    expect(sentFcm[0].message.data.actions).toBeUndefined();
+  });
+
+  it('sends a resolved approval data-only with no buttons, so the app can keep an answer it shows', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+
+    await deliverPush(
+      { ...EVENT, category: 'approval_needed', pendingActionTs: 5, approvalResolved: 'denied' },
+      deps,
+      logger
+    );
+
+    const message = sentFcm[0].message;
+    expect(message.notification).toBeUndefined();
+    expect(message.data.actions).toBeUndefined();
+    expect(message.data.pendingActionTs).toBeUndefined();
+    expect(message.data.approvalResolved).toBe('denied');
+    expect(message.data.title).toBe(APPROVAL_RESOLVED_COPY.denied.title);
+    expect(message.data.tag).toBeDefined();
+    expect(message.android.ttl).toBeUndefined();
+  });
+
+  it('sends an approval past its deadline as a notification message with no buttons', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    const pendingActionTs = 1_000_000;
+
+    await deliverPush(
+      { ...EVENT, category: 'approval_needed', pendingActionTs },
+      deps,
+      logger,
+      pendingActionTs + TOKEN_EXPIRATION_MS
+    );
+
+    expect(sentFcm[0].message.notification).toBeDefined();
+    expect(sentFcm[0].message.data.actions).toBeUndefined();
+    expect(sentFcm[0].message.android.ttl).toBeUndefined();
+  });
+
+  it('redacts the copy of a data-only brief approval', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+    deps.loadRecipient = vi.fn(async () => ({ preferences: undefined, redactContent: true }));
+
+    await deliverPush({ ...EVENT, category: 'brief_ready', briefId: 'brief-1', briefAction: 'approval' }, deps, logger);
+
+    expect(sentFcm[0].message.data.actions).toBe('brief_approval');
+    expect(sentFcm[0].message.data.title).toBe(REDACTED_PUSH_COPY.brief_ready.title);
+    expect(JSON.stringify(sentFcm[0].message)).not.toContain('Q3 plan');
+  });
+
+  it('sends a brief with one approval data-only with the brief approval buttons', async () => {
+    const { deps, sentFcm } = makeFcmDeps([androidToken('fcm-a')]);
+
+    await deliverPush({ ...EVENT, category: 'brief_ready', briefId: 'brief-1', briefAction: 'approval' }, deps, logger);
+
+    expect(sentFcm[0].message.notification).toBeUndefined();
+    expect(sentFcm[0].message.data).toMatchObject({
+      actions: 'brief_approval',
+      briefId: 'brief-1',
+      title: EVENT.title,
+    });
+    expect(sentFcm[0].message.android.ttl).toBeUndefined();
   });
 
   it('routes each platform to its own provider', async () => {

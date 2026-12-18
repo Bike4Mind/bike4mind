@@ -5,9 +5,9 @@ import {
   SessionListFilters,
   SessionListPage,
   SessionListPageOptions,
+  secureParameters,
   sessionSearchSchema,
 } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 
 type SearchOwnSessionParameters = z.input<typeof sessionSearchSchema>;

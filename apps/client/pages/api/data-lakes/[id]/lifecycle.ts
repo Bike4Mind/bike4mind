@@ -13,13 +13,12 @@ import {
   userRepository,
   organizationRepository,
 } from '@bike4mind/database';
-import { FabFileChunkSearchIndex } from '@bike4mind/fab-pipeline';
-import { selfHostOpenSearchEnabled } from '@bike4mind/db-core';
 import { Request } from 'express';
 import { z } from 'zod';
 import { dataLakeResponseSchema } from '@bike4mind/common';
 import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessContext';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
+import { buildArchiveLakeAdapters, lakeRetrievalIndex } from '@bike4mind/server-utils/dataLakes/archiveLakeAdapters';
 import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { respond } from '@server/utils/respond';
 import { isLakePlanAllowed } from '@server/entitlements/lakePlanGate';
@@ -49,19 +48,6 @@ const restoreResultResponseSchema = z.object({
   restoredCount: z.number(),
   skippedDuplicates: z.number(),
 } satisfies Record<keyof RestoreResult, z.ZodTypeAny>);
-
-/**
- * Undefined everywhere except self-host OpenSearch (see ports.ts) - Atlas's vector index lives
- * on the FabFileChunk collection itself, so removing chunks there already removes it; only a
- * genuinely separate store needs this port wired.
- */
-const retrievalIndex = () =>
-  selfHostOpenSearchEnabled()
-    ? dataLakeService.openSearchRetrievalIndex({
-        db: { fabFileChunks: fabFileChunkRepository },
-        searchIndex: FabFileChunkSearchIndex,
-      })
-    : undefined;
 
 /**
  * POST /api/data-lakes/:id/lifecycle  { action }  (`:id` must be the lake id, not its slug)
@@ -126,24 +112,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
 
     switch (action) {
       case 'archive': {
-        const result = await dataLakeService.archiveDataLake(actor, lake.id, {
-          db: {
-            dataLakes: dataLakeRepository,
-            dataLakeAccessGrants: dataLakeAccessGrantRepository,
-            batches: dataLakeBatchRepository,
-            fabFiles: fabFileRepository,
-            fabFileChunks: fabFileChunkRepository,
-            ...lakeConfigAuditDb,
-          },
-          retrievalIndex: retrievalIndex(),
-          disableDriveConnection: async ({ dataLakeId }) => {
-            await disableDriveConnectionForLake(dataLakeId);
-          },
-          disableGitHubConnection: async ({ dataLakeId }) => {
-            await disableGitHubConnectionForLake(dataLakeId);
-          },
-          logger: req.logger,
-        });
+        const result = await dataLakeService.archiveDataLake(actor, lake.id, buildArchiveLakeAdapters(req.logger));
         return respond(res, dataLakeResponseSchema, result);
       }
       case 'unarchive': {
@@ -223,7 +192,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
             // a membership departure - the restore door records the matching rejoins.
             ...lakeMembershipAuditDb,
           },
-          retrievalIndex: retrievalIndex(),
+          retrievalIndex: lakeRetrievalIndex(),
           disableDriveConnection: async ({ dataLakeId }) => {
             await disableDriveConnectionForLake(dataLakeId);
           },

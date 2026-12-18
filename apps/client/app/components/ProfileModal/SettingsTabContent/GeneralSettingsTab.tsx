@@ -29,6 +29,7 @@ import { DeleteAllKnowledgeFilesConfirm, DeleteAllNotebooksConfirm } from './Del
 import { DeleteAccountConfirm } from './DeleteAccountConfirmModal';
 import DownloadAccountDataRow from './DownloadAccountDataRow';
 import WorkspaceVisibilitySection from './WorkspaceVisibilitySection';
+import LakeDigestSection from './LakeDigestSection';
 import ExperimentalFeatureToggle from '../ExperimentalFeatureToggle';
 import SettingsActionButton from './SettingsActionButton';
 import { useExperimentalFeatureSettings, useSettingsFromServer } from '@client/app/hooks/data/settings';
@@ -172,6 +173,7 @@ const GeneralSettingsTab = () => {
                   opacity: 0.5,
                 },
               }}
+              data-testid="settings-import-history-btn"
               onClick={() => toggleImportHistoryModal()}
             >
               {t('importLLMHistory', { name: t('tools.title') })}
@@ -449,6 +451,8 @@ const GeneralSettingsTab = () => {
       </SectionContainer>
 
       <WorkspaceVisibilitySection />
+
+      <LakeDigestSection />
 
       <SectionContainer title="Danger zone">
         {!impersonating && <DownloadAccountDataRow />}

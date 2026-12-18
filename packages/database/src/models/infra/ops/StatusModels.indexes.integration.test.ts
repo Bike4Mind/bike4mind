@@ -12,6 +12,7 @@ import {
   StatusOverride,
   StatusProbeResult,
   StatusProbeState,
+  StatusProduct,
   StatusRunState,
   StatusSnapshot,
 } from './index';
@@ -21,7 +22,18 @@ type AnyModel = Model<any>;
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 
-// Same set the status-page-indexes migration builds.
+const product = (key: string) => ({
+  key,
+  publicSlug: 'example-app',
+  name: 'Example App',
+  order: 1,
+  lifecycle: 'pending',
+  hosting: 'external',
+  monitoring: 'contract',
+  createdBy: 'admin-1',
+});
+
+// Same set the status-page-indexes and status-product-indexes migrations build.
 const unique: [string, AnyModel, Record<string, 1 | -1>, () => Record<string, unknown>][] = [
   [
     'statusComponents key',
@@ -118,6 +130,13 @@ const unique: [string, AnyModel, Record<string, 1 | -1>, () => Record<string, un
       probesAsOf: new Date(),
     }),
   ],
+  ['statusProducts key', StatusProduct, { key: 1 }, () => product('example-app')],
+  [
+    'statusProducts publicSlug',
+    StatusProduct,
+    { publicSlug: 1 },
+    () => product(`other-${new mongoose.Types.ObjectId()}`),
+  ],
 ];
 
 const ttl: [string, AnyModel][] = [
@@ -140,6 +159,7 @@ const allModels: AnyModel[] = [
   StatusDailyRollup,
   StatusSnapshot,
   StatusRunState,
+  StatusProduct,
 ];
 
 beforeAll(async () => {

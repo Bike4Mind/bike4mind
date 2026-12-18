@@ -93,8 +93,12 @@ export interface ToolBuilderDeps {
   sessionLakeScopeExplicit?: ToolContext['sessionLakeScopeExplicit'];
   /** libraryFlagForScope(session), forwarded to the tool context (see ToolContext.sessionIncludeLibraryFiles). */
   sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
+  sessionKbMaxSearches?: ToolContext['sessionKbMaxSearches'];
+  sessionKbMaxRetrieves?: ToolContext['sessionKbMaxRetrieves'];
   /** Pre-authorized lake ids, forwarded to the tool context (see ToolContext.sessionPreauthorizedLakeIds). */
   sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
+  /** Followed lake ids, forwarded to the tool context (see ToolContext.followedLakeIds). */
+  followedLakeIds?: ToolContext['followedLakeIds'];
   /**
    * Sink for tool-internal LLM spend, forwarded to the tool context. The agent
    * executor wires this to fold nested tool generation into iteration billing (#630);
@@ -423,7 +427,10 @@ export function buildSharedTools(
     sessionReaderConsentDatalakeTags,
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
+    sessionKbMaxSearches,
+    sessionKbMaxRetrieves,
     sessionPreauthorizedLakeIds,
+    followedLakeIds,
     organizationId,
     authOrigin,
     apiKeyId,
@@ -449,7 +456,10 @@ export function buildSharedTools(
       sessionReaderConsentDatalakeTags,
       sessionLakeScopeExplicit,
       sessionIncludeLibraryFiles,
+      sessionKbMaxSearches,
+      sessionKbMaxRetrieves,
       sessionPreauthorizedLakeIds,
+      followedLakeIds,
       organizationId,
       governingOrgModelPolicy: options.orgToolPolicy,
       authOrigin,

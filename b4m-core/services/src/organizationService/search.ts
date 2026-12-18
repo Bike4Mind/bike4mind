@@ -1,5 +1,4 @@
-import { IOrganizationRepository, IUserDocument } from '@bike4mind/common';
-import { secureParameters } from '@bike4mind/utils';
+import { IOrganizationRepository, IUserDocument, secureParameters } from '@bike4mind/common';
 import { z } from 'zod';
 
 /**

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { ApiKeyScope, CREDITS_PAGE_READ } from '@bike4mind/common';
+import { ApiKeyScope, CREDITS_ANALYTICS_READ } from '@bike4mind/common';
 
 vi.mock('@server/middlewares/adminApi', () => ({
   adminApi: (config?: unknown) => {
@@ -43,7 +43,7 @@ describe('GET /api/admin/subscriptions', () => {
     expect((handler as unknown as { _config: unknown })._config).toEqual({
       auth: 'jwtOnly',
       requiredScopes: [ApiKeyScope.ADMIN],
-      adminPermissions: { GET: CREDITS_PAGE_READ },
+      adminPermissions: { GET: CREDITS_ANALYTICS_READ },
     });
   });
 

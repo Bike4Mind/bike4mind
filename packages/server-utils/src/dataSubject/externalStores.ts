@@ -91,6 +91,14 @@ export const EXTERNAL_DATA_STORES: readonly ExternalDataStore[] = [
   {
     kind: 's3',
     bucket: 'appFilesBucket',
+    holds: 'Per-user files a premium overlay stores under its own folder',
+    locatedBy:
+      'The `<folder>/<userId>/` prefixes overlays declare with `dataSubjectStoragePrefixesExport` (`dataSubject/storagePrefixes.ts`)',
+    erasure: { action: 'erased', erasedBy: 'purgeAccountFiles' },
+  },
+  {
+    kind: 's3',
+    bucket: 'appFilesBucket',
     holds: 'Voice uploads and their transcripts',
     locatedBy: 'The `transcribe-uploads/` and `transcripts/` prefixes',
     erasure: { action: 'expires', after: '1 day (bucket lifecycle rule)' },

@@ -15,12 +15,14 @@ const harness = vi.hoisted(() => {
     sessionStatuses: vi.fn<() => ChatSessionStatusEvent[]>(() => []),
     registerUpdates: vi.fn<(deps: UpdateDeps) => void>(),
     showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })),
-    cookies: { clearOnQuit: shutdown() },
+    clearCookiesOnQuit: shutdown(),
+    purgeTemporarySessions: shutdown(),
     spareWorktrees: { dispose: shutdown() },
     stopLocalServers: shutdown(),
     initialize: shutdown(),
     runLiveEvaluation: vi.fn(async () => undefined),
     quit: vi.fn(),
+    exit: vi.fn(),
     windows: [] as EventEmitter[],
   };
 });
@@ -37,16 +39,27 @@ vi.mock('electron', async () => {
       isPackaged: true,
       getVersion: () => '0.0.0',
       quit: harness.quit,
+      exit: harness.exit,
     }),
     BrowserWindow: class extends EventEmitter {
       constructor() {
         super();
         harness.windows.push(this);
       }
-      webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn() };
+      webContents = { id: harness.windows.length, setWindowOpenHandler: vi.fn(), on: vi.fn(), once: vi.fn() };
       loadFile = vi.fn();
     },
-    ipcMain: { handle: vi.fn() },
+    ipcMain: {
+      handle: vi.fn(),
+      handleOnce: vi.fn(),
+      on: vi.fn(),
+      once: vi.fn(),
+      addListener: vi.fn(),
+      prependListener: vi.fn(),
+      prependOnceListener: vi.fn(),
+      removeListener: vi.fn(),
+      off: vi.fn(),
+    },
     screen: { getAllDisplays: () => [] },
     shell: {},
     dialog: { showMessageBox: harness.showMessageBox },
@@ -63,7 +76,7 @@ vi.mock('./attention', () => ({
 }));
 vi.mock('./usage', () => ({ registerUsage: vi.fn(), registerLocalUsage: vi.fn() }));
 vi.mock('./fleet', () => ({
-  registerFleet: () => ({ setDirectoryResolver: vi.fn(), setModelResolver: vi.fn() }),
+  registerFleet: () => ({ dispose: vi.fn() }),
 }));
 vi.mock('./models', () => ({ registerModels: () => harness.models }));
 vi.mock('./terminal', () => ({ registerTerminals: () => harness.terminals }));
@@ -89,8 +102,6 @@ vi.mock('./windows', () => ({ appWindows: () => harness.windows }));
 // resetModules re-evaluates the real watch's import graph before every test, about 100ms each.
 vi.mock('./watch', () => ({
   registerWatch: () => ({
-    observeStream: vi.fn(),
-    observeStatus: vi.fn(),
     closeMini: vi.fn(),
     start: async () => undefined,
     scopeChanged: vi.fn(),
@@ -99,10 +110,8 @@ vi.mock('./watch', () => ({
 vi.mock('./chat/sessionScope', () => ({ sessionScopeFor: () => null, sessionScopeForChat: () => null }));
 vi.mock('./chat/browser/browserScope', () => ({ closeBrowsersOnScopeChange: vi.fn() }));
 vi.mock('./chat/tools/userPath', () => ({ resolveUserPath: vi.fn() }));
-vi.mock('./chat/artifacts/sandboxProtocol', () => ({ registerArtifactScheme: vi.fn() }));
-vi.mock('./chat/model3d/engineProtocol', () => ({ registerModelScheme: vi.fn() }));
-vi.mock('./chat/media/protocol', () => ({ registerMediaScheme: vi.fn() }));
-vi.mock('./mods/skinProtocol', () => ({ registerSkinScheme: vi.fn() }));
+vi.mock('./privilegedSchemes', () => ({ registerPrivilegedSchemes: vi.fn() }));
+vi.mock('./apps', () => ({ registerInstalledApps: vi.fn(async () => ({})) }));
 vi.mock('./mods', () => ({ registerSkins: vi.fn() }));
 vi.mock('./orchestrateMini', () => ({
   registerOrchestrateMini: () => ({
@@ -114,18 +123,21 @@ vi.mock('./orchestrateMini', () => ({
   }),
 }));
 vi.mock('./host/registerHostConnections', () => ({ registerHostConnections: vi.fn() }));
+vi.mock('./localHost', () => ({ registerLocalHost: () => ({ sessions: { dispose: vi.fn() }, usage: {} }) }));
 vi.mock('./host/remote/registerSshHosts', () => ({ registerSshHosts: () => ({ dispose: vi.fn() }) }));
 vi.mock('./chat', () => ({
   registerChat: () => ({
-    service: { sessionStatuses: harness.sessionStatuses },
+    service: { sessionStatuses: harness.sessionStatuses, purgeTemporarySessions: harness.purgeTemporarySessions },
     background: harness.background,
     mcp: harness.mcp,
     modelServers: harness.modelServers,
-    browser: { cookies: harness.cookies },
+    browser: { clearCookiesOnQuit: harness.clearCookiesOnQuit },
     spareWorktrees: harness.spareWorktrees,
     stopLocalServers: harness.stopLocalServers,
     claudeImport: { start: vi.fn() },
   }),
+  shrinkImage: () => null,
+  pickAttachmentFiles: async () => [],
 }));
 
 import { app } from 'electron';
@@ -134,9 +146,10 @@ const cleanupTasks = [
   harness.background.shutdown,
   harness.mcp.shutdown,
   harness.terminals.shutdown,
-  harness.cookies.clearOnQuit,
+  harness.clearCookiesOnQuit,
   harness.spareWorktrees.dispose,
   harness.stopLocalServers,
+  harness.purgeTemporarySessions,
 ];
 const originalPlatform = process.platform;
 
@@ -144,6 +157,7 @@ describe('application quit', () => {
   beforeEach(async () => {
     vi.resetModules();
     harness.quit.mockReset();
+    harness.exit.mockReset();
     harness.initialize.mockReset().mockResolvedValue(undefined);
     harness.runLiveEvaluation.mockReset().mockResolvedValue(undefined);
     harness.windows.length = 0;
@@ -191,6 +205,25 @@ describe('application quit', () => {
       harness.runLiveEvaluation.mock.invocationCallOrder[0]
     );
     expect(harness.quit).not.toHaveBeenCalled();
+  });
+
+  it('exits non-zero once an opted-in live evaluation is refused, and never when not opted in', async () => {
+    expect(harness.exit).not.toHaveBeenCalled();
+    vi.resetModules();
+    harness.runLiveEvaluation.mockResolvedValue({
+      status: 'server-administrative-authorization-required',
+      reason: 'Add the account to the allowlist.',
+    } as never);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const argv = process.argv;
+    process.argv = [...argv, '--controlled-cost-evaluation-live'];
+    try {
+      await import('./index');
+      await vi.waitFor(() => expect(harness.exit).toHaveBeenCalledWith(1));
+    } finally {
+      process.argv = argv;
+    }
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Add the account to the allowlist.'));
   });
 
   it('resumes a single quit on a new event-loop turn after cleanup', async () => {

@@ -10,11 +10,13 @@ import {
   type McpConnectionAuthKind,
   type SettingScope,
 } from '@bike4mind/common';
-import { adminSettingsRepository, organizationRepository, scopedSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { scopedSettingsRepository } from '@bike4mind/database/models/infra/ops/ScopedSettingModel';
 import { buildPrivateAddressAdmission } from '@bike4mind/fab-pipeline/ssrf';
 import type { RemoteMcpNetworkOptions } from './remoteMcpRunner';
 import { isIP } from 'net';
-import { scopedSettingsService } from '@bike4mind/services';
+import * as scopedSettingsService from '@bike4mind/services/settings';
 import { isFeatureEnabled } from '../middlewares/featureFlag';
 
 /**

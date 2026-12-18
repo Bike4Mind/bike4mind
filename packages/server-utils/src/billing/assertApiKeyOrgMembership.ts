@@ -1,5 +1,5 @@
 import { isOrgServiceAccountOf, type IOrganizationDocument, type IUserDocument } from '@bike4mind/common';
-import { organizationService } from '@bike4mind/services';
+import { isCurrentOrgMember } from '@bike4mind/services/organizationService/orgAuthority';
 import { BadRequestError } from '../utils/errors';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
 
@@ -27,7 +27,7 @@ export function isApiKeyOrgMembershipStale({
     isApiKeyCaller &&
     !persistedIsAdmin(billingUser) &&
     !isOrgServiceAccountOf(billingUser, billingOrg.id) &&
-    !organizationService.isCurrentOrgMember(billingOrg, billingUser.id)
+    !isCurrentOrgMember(billingOrg, billingUser.id)
   );
 }
 

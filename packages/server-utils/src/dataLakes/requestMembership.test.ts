@@ -3,7 +3,7 @@ import { getRequestMembershipOrgIds, type MembershipRequest } from './requestMem
 import { attachOrgApiKeyReach } from '@bike4mind/common';
 
 const { mockFindMembershipOrgIds } = vi.hoisted(() => ({ mockFindMembershipOrgIds: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findMembershipOrgIds: mockFindMembershipOrgIds },
 }));
 

@@ -4,6 +4,7 @@ import {
   ImageModels,
   ModelBackend,
   REFUSAL_FALLBACK_MODELS,
+  isModelDeprecated,
   resolveApiSurface,
   seedDescribes,
   toModelRecord,
@@ -126,6 +127,21 @@ describe('mergeCatalog: per-field-group precedence', () => {
       NO_KEYS
     );
     expect(merged[0].pricing).toEqual(seed.pricing);
+  });
+
+  it('keeps the adapter off-peak schedule under discovery and operator rows', () => {
+    const offPeak = { multiplier: 0.5, peakWindows: [{ days: [1, 2, 3, 4, 5], start: '01:00', end: '04:00' }] };
+    const seed = seedModel({ offPeak });
+    const merged = mergeCatalog(
+      [seed],
+      [
+        row({ modelId: seed.id, ownedGroups: ['limits'], patch: { contextWindow: 200_000 } }),
+        row({ modelId: seed.id, source: 'operator', ownedGroups: ['presentation'], patch: { rank: 1 } }),
+      ],
+      NO_KEYS
+    );
+    expect(merged[0]).toMatchObject({ contextWindow: 200_000, rank: 1 });
+    expect(merged[0].offPeak).toEqual(offPeak);
   });
 
   it('lets an operator patch owning {presentation} survive a discovery change to {limits}', () => {
@@ -883,6 +899,22 @@ describe('mergeCatalog: a non-operator lifecycle only moves toward sunset', () =
     expect(mergeCatalog([seed], rows, NO_KEYS)[0].deprecationDate).toBeUndefined();
   });
 
+  it('drops a model from the picker on the date an operator lifecycle row adds', () => {
+    const seed = seedModel();
+    const rows = [
+      lifecycleRow(
+        seed.id,
+        'operator',
+        { status: 'deprecated', deprecationDate: '2026-12-16' },
+        new Date('2026-12-15T00:00:00Z')
+      ),
+    ];
+    const [merged] = mergeCatalog([seed], rows, NO_KEYS);
+    expect(merged.deprecationDate).toBe('2026-12-16');
+    expect(isModelDeprecated(merged, new Date('2026-12-15T23:59:59Z'))).toBe(false);
+    expect(isModelDeprecated(merged, new Date('2026-12-16T00:00:00Z'))).toBe(true);
+  });
+
   it('still promotes a catalog-only record: seed discovered, discovery active', () => {
     const invocable = {
       id: 'grok-9',
@@ -1372,7 +1404,14 @@ describe('mergeCatalog: the apiSurface group', () => {
   });
 
   it('falls back to the conservative default when no row states the flags', () => {
-    const { models } = mergeCatalogWithDrops([], [discoveryRow(null)], ANTHROPIC_KEY);
+    // The seed tables name Fable 5.2, so this needs an id they do not.
+    const fable53 = { ...fable52, id: 'claude-fable-5-3', name: 'Claude Fable 5.3' };
+    const unseeded = row({
+      modelId: fable53.id,
+      ownedGroups: ['identity', 'limits', 'dispatch', 'lifecycle', 'reasoning'],
+      patch: fable53,
+    }) as IModelCatalogRow;
+    const { models } = mergeCatalogWithDrops([], [unseeded], ANTHROPIC_KEY);
 
     expect(models[0]).not.toHaveProperty('forcedToolChoice');
     expect(resolveApiSurface(models[0])).toMatchObject({

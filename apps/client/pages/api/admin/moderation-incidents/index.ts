@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Request } from 'express';
-import { ApiKeyScope, MODERATION_PAGE_READ } from '@bike4mind/common';
+import { ApiKeyScope, MODERATION_INCIDENTS_READ } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { imageModerationIncidentRepository, userRepository } from '@bike4mind/database';
 
@@ -42,7 +42,7 @@ const withUserEmails = async <T extends QueueIncident>(lists: T[][]) => {
 
 const handler = adminApi({
   requiredScopes: [ApiKeyScope.ADMIN],
-  adminPermissions: { GET: MODERATION_PAGE_READ },
+  adminPermissions: { GET: MODERATION_INCIDENTS_READ },
 }).get(async (req: Request, res) => {
   const parsed = querySchema.safeParse(req.query);
   if (!parsed.success) {

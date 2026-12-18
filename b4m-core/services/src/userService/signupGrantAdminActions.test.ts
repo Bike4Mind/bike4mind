@@ -269,6 +269,13 @@ describe('releaseHeldSignupGrant', () => {
     });
   });
 
+  it('lets a balance cap refusal through, so it is never reported as an unpaid no-op', async () => {
+    const refusal = new Error('refused at the cap');
+    vi.mocked(releaseHeldGrantNow).mockRejectedValue(refusal);
+
+    await expect(releaseHeldSignupGrant('u1', heldAdapters(heldUser()))).rejects.toBe(refusal);
+  });
+
   it('throws when the payout failed so no audit entry is written', async () => {
     vi.mocked(releaseHeldGrantNow).mockResolvedValue({ userId: 'u1', outcome: 'failed', credits: 0 });
 
@@ -293,7 +300,11 @@ describe('releaseRemainingSignupGrant', () => {
     const adapters = remainingAdapters({ id: 'u1', signupGrant: grant() });
 
     expect(await releaseRemainingSignupGrant('u1', adapters)).toEqual({ outcome: 'applied', credits: 40 });
-    expect(unlockSignupGrant).toHaveBeenCalledExactlyOnceWith('u1', 'admin', adapters);
+    // An admin release is refused whole at the balance cap, never clamped.
+    expect(unlockSignupGrant).toHaveBeenCalledExactlyOnceWith('u1', 'admin', {
+      ...adapters,
+      onBalanceCapExceeded: 'refuse',
+    });
   });
 
   it.each([

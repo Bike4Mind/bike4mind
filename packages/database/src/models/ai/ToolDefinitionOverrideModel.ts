@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { softDeletePlugin } from '../../utils/mongo';
@@ -158,13 +159,13 @@ class ToolDefinitionOverrideRepository
         },
         $inc: { version: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() as unknown as IToolDefinitionOverrideDocument | null;
   }
 
   async toggleEnabled(toolId: string, enabled: boolean): Promise<IToolDefinitionOverrideDocument | null> {
-    const result = await this.model.findOneAndUpdate({ toolId }, { $set: { enabled } }, { new: true });
+    const result = await this.model.findOneAndUpdate({ toolId }, { $set: { enabled } }, { returnDocument: 'after' });
     return result?.toJSON() as unknown as IToolDefinitionOverrideDocument | null;
   }
 
@@ -180,7 +181,7 @@ class ToolDefinitionOverrideRepository
       (update.$inc as Record<string, number>).errorCount = 1;
     }
 
-    const result = await this.model.findOneAndUpdate({ toolId }, update, { new: true });
+    const result = await this.model.findOneAndUpdate({ toolId }, update, { returnDocument: 'after' });
     return result?.toJSON() as unknown as IToolDefinitionOverrideDocument | null;
   }
 

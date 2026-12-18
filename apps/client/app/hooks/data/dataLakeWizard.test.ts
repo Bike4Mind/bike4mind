@@ -228,10 +228,28 @@ describe('useBatchUpload onError', () => {
     expect(progress.status).toBe('error');
     expect(progress.errorKind).toBe('validation');
     expect(progress.errorMessage).toBe(
-      'The data lake name is too short. Use a name with at least 2 letters or numbers.'
+      'The data lake name needs at least 2 Latin letters (a-z) or digits for its URL slug. Letters from other scripts are left out of the slug.'
     );
     expect(progress.errorMessage).not.toContain('zod');
     expect(progress.errorMessage).not.toBe(rawZod);
+  });
+
+  it('gives the Latin-letter message on a 422 for a name written only in another script', async () => {
+    apiPost.mockRejectedValue({ isAxiosError: true, response: { status: 422, data: { error: 'Validation error' } } });
+    seedWizardFile();
+    // Japanese phrase: no a-z or 0-9, so the slug is empty.
+    useDataLakeWizardStore.getState().setConfig({ name: '\u81ea\u8ee2\u8eca\u306e\u5951\u7d04\u66f8' });
+
+    const { result } = mountBatchUpload();
+    act(() => {
+      result.current.mutate();
+    });
+
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(1));
+
+    const progress = useDataLakeWizardStore.getState().uploadProgress;
+    expect(progress.errorKind).toBe('validation');
+    expect(progress.errorMessage).toContain('Latin letters (a-z) or digits');
   });
 
   it('translates a 422 for a blank-segment prefix into the specific field message', async () => {
@@ -1048,6 +1066,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
 
     // Retry: nothing about the config changed, only the upload itself now succeeds.
@@ -1105,6 +1124,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
 
     // The user picked a different tag prefix on Configure before retrying - nothing claims
@@ -1140,6 +1160,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
   });
 
@@ -1202,6 +1223,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
       restored: true,
     });
 
@@ -1229,6 +1251,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
 
     // The remembered lake was permanently deleted from the Archived section and fully purged
@@ -1281,6 +1304,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
 
     apiPost.mockReset();
@@ -1307,6 +1331,7 @@ describe('useBatchUpload retry reuse after a total upload failure', () => {
       tagPrefix: 'test:',
       slug: 'my-lake',
       organizationId: undefined,
+      platformLake: false,
     });
   });
 });

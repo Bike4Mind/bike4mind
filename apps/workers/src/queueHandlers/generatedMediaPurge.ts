@@ -58,7 +58,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   let deletedSessionIds = new Set<string>();
   if (payload.kind === 'sessions') {
     const deleted = await Session.find({ _id: { $in: payload.sessionIds }, deletedAt: { $ne: null } }, { _id: 1 })
-      .setOptions({ includeDeleted: true })
+      .setOptions({ includeDeleted: true, includeTemporary: true })
       .lean();
     deletedSessionIds = new Set(deleted.map(s => String(s._id)));
     const skipped = payload.sessionIds.length - deletedSessionIds.size;

@@ -18,7 +18,7 @@
  * with server-side paging, a client-side filter would only ever filter the current page.
  */
 // any: aggregation stages are arbitrary BSON documents handed straight to model.aggregate();
-// the repo's pipeline builders keep this boundary loose (see db-core/documentdb-compat).
+// the repo's pipeline builders keep this boundary loose.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { z } from 'zod';

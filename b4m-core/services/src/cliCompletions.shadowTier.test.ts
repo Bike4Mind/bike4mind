@@ -38,6 +38,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   }),
   getSettingsByNames: vi.fn(),
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
 import { executeCompletion, estimateInputTokens } from './cliCompletions';
 import { CREDITS_PER_USD_COST, getTextModelCost, type ModelInfo } from '@bike4mind/common';

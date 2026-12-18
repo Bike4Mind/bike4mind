@@ -45,6 +45,9 @@ const FIELD_LABEL: Record<LakeConfigChangeField, string> = {
   status: 'Status',
   origin: 'Origin',
   createdByUserId: 'Created by',
+  ownerKind: 'Owner kind',
+  releasedAt: 'Released at',
+  researchBudgetMonthlyUsd: 'Monthly research budget (USD)',
   effectiveOwnerUserId: 'Owner',
   accessGrant: 'Access grant',
   proposalReview: 'Proposal review',
@@ -58,6 +61,7 @@ const ACTION_LABEL: Record<LakeConfigChangeAction, string> = {
   update: 'Settings updated',
   visibility: 'Visibility changed',
   'transfer-ownership': 'Ownership transferred',
+  'transfer-to-platform': 'Transferred to the platform',
   archive: 'Archived',
   unarchive: 'Unarchived',
   delete: 'Deleted',
@@ -65,7 +69,7 @@ const ACTION_LABEL: Record<LakeConfigChangeAction, string> = {
   // Accept-time wording on purpose: the event is recorded when the purge is ACCEPTED, not when the
   // sweep finishes, so 'Purged' would claim a completion this row cannot vouch for.
   purge: 'Permanent deletion accepted',
-  promote: 'Published',
+  promote: 'Went live',
   demote: 'Moved back to draft',
   // Historical only - no code path emits this anymore (see the action's own doc comment).
   'auto-activate': 'Activated automatically',
@@ -86,16 +90,20 @@ const ACTION_LABEL: Record<LakeConfigChangeAction, string> = {
   'complete-research-run': 'Research run finished',
   create: 'Data lake created',
   'upload-files': 'Files uploaded',
+  'platform-access': 'Platform access changed',
+  release: 'Released',
+  'pull-back': 'Pulled back',
+  'platform-budget': 'Research budget changed',
 };
 
 /**
  * Total over DataLakeStatus. Matches the wording the rest of the lake UI uses - an `active` lake is
- * "Published" there (the promote action, the draft notices), so the raw enum would read as a
+ * "Live" there (the Go live action, the draft notices), so the raw enum would read as a
  * different state.
  */
-const STATUS_LABEL: Record<DataLakeStatus, string> = {
+export const STATUS_LABEL: Record<DataLakeStatus, string> = {
   draft: 'Draft',
-  active: 'Published',
+  active: 'Live',
   archiving: 'Archiving',
   archived: 'Archived',
   unarchiving: 'Unarchiving',

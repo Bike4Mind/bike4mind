@@ -131,7 +131,7 @@ describe('SubjectErasurePlan', () => {
     const ledger = await Ledger.create({ ownerId: me._id, amount: 5 });
     await LedgerLine.create({ ledgerId: ledger._id });
 
-    const counts = await byModel(new SubjectErasurePlan({ userId: me.id, email: 'me@example.com' }, registry));
+    const counts = await byModel(new SubjectErasurePlan({ userId: me.id, emails: ['me@example.com'] }, registry));
 
     const none = { deleted: 0, anonymized: 0, retained: 0, retainReasons: [] };
     expect(counts).toEqual({
@@ -157,7 +157,7 @@ describe('SubjectErasurePlan', () => {
     await (tombstone as unknown as { softDelete(): Promise<unknown> }).softDelete();
     expect(await Soft.find({ ownerId: me })).toHaveLength(1);
 
-    const counts = await byModel(new SubjectErasurePlan({ userId: me.toString(), email: null }, registry));
+    const counts = await byModel(new SubjectErasurePlan({ userId: me.toString(), emails: [] }, registry));
 
     expect(counts.DsEraseSoft).toEqual({ deleted: 2, anonymized: 0, retained: 0, retainReasons: [] });
   });
@@ -167,7 +167,7 @@ describe('SubjectErasurePlan', () => {
     const team = await Team.create({ users: [{ userId: me }] });
     await TeamTask.create({ teamId: team._id });
 
-    const counts = await byModel(new SubjectErasurePlan({ userId: me.toString(), email: null }, registry));
+    const counts = await byModel(new SubjectErasurePlan({ userId: me.toString(), emails: [] }, registry));
 
     expect(counts.DsEraseTeam).toEqual({ deleted: 0, anonymized: 1, retained: 0, retainReasons: [] });
     expect(counts.DsEraseTeamTask).toBeUndefined();
@@ -179,7 +179,7 @@ describe('SubjectErasurePlan', () => {
     await ReceiptLine.create({ receiptId: receipt._id });
     await ReceiptNote.create({ receiptId: receipt._id });
 
-    const counts = await byModel(new SubjectErasurePlan({ userId: me.toString(), email: null }, registry));
+    const counts = await byModel(new SubjectErasurePlan({ userId: me.toString(), emails: [] }, registry));
 
     expect(counts.DsEraseReceipt).toEqual({
       deleted: 0,
@@ -197,19 +197,19 @@ describe('SubjectErasurePlan', () => {
     const ledger = await Ledger.create({ ownerId: me });
     await LedgerLine.create({ ledgerId: ledger._id });
 
-    const counts = await byModel(new SubjectErasurePlan({ userId: me.toString(), email: null }, registry));
+    const counts = await byModel(new SubjectErasurePlan({ userId: me.toString(), emails: [] }, registry));
 
     expect(counts.DsEraseLedgerLine?.retained).toBe(1);
   });
 
   it('reports nothing for a person no record names', async () => {
     await Note.create({ ownerId: new mongoose.Types.ObjectId(), slug: 'x' });
-    const plan = new SubjectErasurePlan({ userId: new mongoose.Types.ObjectId().toString(), email: null }, registry);
+    const plan = new SubjectErasurePlan({ userId: new mongoose.Types.ObjectId().toString(), emails: [] }, registry);
     expect(await plan.collections()).toEqual([]);
   });
 
   it('stops when the checkpoint throws', async () => {
-    const plan = new SubjectErasurePlan({ userId: new mongoose.Types.ObjectId().toString(), email: null }, registry);
+    const plan = new SubjectErasurePlan({ userId: new mongoose.Types.ObjectId().toString(), emails: [] }, registry);
     await expect(
       plan.collections(async () => {
         throw new Error('lease lost');

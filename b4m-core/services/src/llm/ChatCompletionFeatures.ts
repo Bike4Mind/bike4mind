@@ -1,5 +1,6 @@
 import type { AudioToolJobs } from './tools/implementation/audioGeneration';
 import type { ClientFrameSender } from './StatusManager';
+import type { AdminAssistantBudget } from './chatPayer';
 import {
   type EmbeddingRuntime,
   bindEmbeddingModel,
@@ -9,6 +10,7 @@ import {
 import type { NewAccountSpendCapAdapters } from '../creditService/newAccountSpendCap';
 import type { ISpendFreezeRepository, IUserApiKeyRepository, UserLimitEventKind } from '@bike4mind/common';
 import type { ModerationEscalationAlert } from '../userService/moderationPolicy';
+import type { LakeSpaceMembership } from '../dataLakeService/resolveLakeReadAccess';
 
 export type LimitEventRecord = {
   userId: string;
@@ -58,6 +60,7 @@ import {
   OpenAIEmbeddingModel,
   ImageModerationIncident,
   ILakeAccessEventRepository,
+  ILakeFollowRepository,
   IScopedSettingsRepository,
   ILakeMembershipRemovalRepository,
   ILakeConfigChangeEventRepository,
@@ -103,7 +106,8 @@ import {
   warnIfManyLakeMemberships,
 } from '../dataLakeService/getDynamicDataLakeTags';
 import {
-  narrowLakeAccessToSession,
+  dropUnfollowedPublic,
+  scopeLakeAccessToSession,
   sessionExcludesLibraryFiles,
   hasLakeArms as accessHasLakeArms,
   sessionGroundsOnNoLake,
@@ -197,6 +201,7 @@ import uniq from 'lodash/uniq.js';
 import type { CustomMcpToolHost } from './tools/customMcpTools';
 import { mergeRetrievalSummary, type RetrievalSummary } from './tools/retrievalSummaryMerge';
 import { scrubStaleProjectFiles } from '../sessionService/scrubStaleFileReferences';
+import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 
 interface DatabaseAdapters {
   // The `pull*` methods back the stale-attachment detach (scrubMissingKnowledgeIds and
@@ -255,6 +260,11 @@ interface DatabaseAdapters {
    * turn, and without it no exception ever applies.
    */
   userApiKeys?: Pick<IUserApiKeyRepository, 'findModerationException'>;
+  /**
+   * The per-key spend meter and monthly cap (billing/keyMonthlySpendCap.ts). Optional: wired only where an
+   * API key can start a turn; without it a key's turn is neither metered nor capped.
+   */
+  keySpend?: KeySpendMeterDb;
   /**
    * Records a refusal or a settlement that left the balance negative, for the admin user timeline
    * (packages/server-utils/src/billing/userLimitEvents.ts). Required, so a completion path that forgets it fails
@@ -342,6 +352,8 @@ interface DatabaseAdapters {
    */
   dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByPrincipal' | 'listActiveByLakes'> &
     Partial<Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'upsertGrant'>>;
+  /** Live Space membership for Space reader grants (getDynamicDataLakeAccess). Absent -> none. */
+  spaceMembership?: LakeSpaceMembership;
   /** Forwarded to ToolContext.db for the data-lake write tools - see its doc comment there. */
   lakeMembershipRemovals?: Pick<ILakeMembershipRemovalRepository, 'findLive'>;
   lakeConfigChangeEvents?: Pick<ILakeConfigChangeEventRepository, 'record'>;
@@ -365,6 +377,8 @@ interface DatabaseAdapters {
    * a host hasn't wired it in rather than blocking forced retrieval.
    */
   lakeAccessEvents?: Pick<ILakeAccessEventRepository, 'record'>;
+  /** The caller's lake follows (resolveFollowedLakeIds). Absent, unscoped retrieval filters no public lake. */
+  lakeFollows?: Pick<ILakeFollowRepository, 'listLakeIdsForUser'>;
   /**
    * Scoped-settings overlay for org/owner setting rungs (epic #1658 seam). Optional -
    * `resolveSearchBudgets` falls back to the byte-identical platform path when this is absent.
@@ -511,6 +525,11 @@ export interface IChatCompletionServiceOptions {
     // reason called out above: a host that does not supply it renders undated rather than failing.
   }) => Promise<{ fact: string; relevance: number; sources: string[]; sourceDate?: string }[]>;
   /**
+   * The admin AI budget that pays for an admin's own admin assistant turns (chatPayer.ts). Optional: a
+   * host without it bills those turns to the admin like any other chat.
+   */
+  adminAssistantBudget?: AdminAssistantBudget;
+  /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').
    * Injected so the core takes no dependency on the app-layer prompt registry; the injector also
    * enforces the session-activatable allowlist. Returns null for an unknown/disabled/not-allowed id.
@@ -653,6 +672,7 @@ export type ChatCompletionContext = Pick<
   | 'logger'
   | 'entitlementKeys'
   | 'resolveEntitlementKeys'
+  | 'resolveFollowedLakeIds'
   | 'personalCorpusOnly'
   | 'embeddingBinding'
   | 'priorUserPrompts'
@@ -972,12 +992,13 @@ export class LakeMemoryFeature implements ChatCompletionFeature {
       // spans exactly the lakes this user may read - the offer and the read can't disagree.
       const { keys: entitlementKeys, resolved: entitlementKeysResolved } =
         await this.chatCompletion.resolveEntitlementKeys();
-      const { dataLakeTags: entitledTags } = await getDynamicDataLakeAccess({
+      const entitledAccess = await getDynamicDataLakeAccess({
         db: this.chatCompletion.db,
         user: this.user,
         entitlementKeys,
         entitlementKeysResolved,
       });
+      const entitledTags = entitledAccess.dataLakeTags;
       // SCOPE to the session's selected lakes. Without this the card would inject EVERY entitled
       // lake's beliefs into every turn regardless of which lake the session is about - the always-on
       // injection #1108 removed for lake prompts. An empty selection still widens to the full
@@ -987,6 +1008,9 @@ export class LakeMemoryFeature implements ChatCompletionFeature {
         entitledTags,
         retrievalTags: this.retrievalTags,
         lakeScopeExplicit: this.lakeScopeExplicit,
+        // The no-scope branch widens to every entitled lake except unfollowed public ones.
+        unscopedTags: dropUnfollowedPublic(entitledAccess, await this.chatCompletion.resolveFollowedLakeIds())
+          .dataLakeTags,
       });
       attemptedDataLakeTags = dataLakeTags;
       if (dataLakeTags.length === 0) {
@@ -2819,7 +2843,11 @@ export class KnowledgeRetrievalFeature implements ChatCompletionFeature {
       // not depend on that superset relation continuing to hold.
       const resolvedAccess = await this.resolveDataLakeAccess();
       const lakeScoped = sessionNamesALake(resolvedAccess, this.retrievalTags);
-      const access = narrowLakeAccessToSession(resolvedAccess, this.retrievalTags);
+      const access = scopeLakeAccessToSession(
+        resolvedAccess,
+        this.retrievalTags,
+        await this.chatCompletion.resolveFollowedLakeIds()
+      );
       const { dataLakeTags, dataLakeTagPrefixes, lakes } = access;
       const lakeMemberships = lakeMembershipsFrom(lakes);
       warnIfManyLakeMemberships(lakeMemberships, this.logger, 'forced-retrieval');

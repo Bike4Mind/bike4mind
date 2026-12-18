@@ -9,6 +9,8 @@ import {
   organizationRepository,
   Group,
   spaceRepository,
+  spaceAuditRepository,
+  withTransaction,
 } from '@bike4mind/database';
 import {
   canViewInvite,
@@ -16,11 +18,13 @@ import {
   filterInviteRecipientsToSelf,
   toSharerInviteViews,
   isDisabledSpaceInviteKey,
+  getSpaceInvitePreview,
+  inviterNameOf,
 } from '@server/managers/inviteManager';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { sharingService } from '@bike4mind/services';
-import { InviteType, NotFoundError } from '@bike4mind/common';
+import { InviteType, NotFoundError, isLinkOnlyInvite } from '@bike4mind/common';
 import { recordOrganizationAuditEventSafe } from '@bike4mind/server-utils/utils/organizationAudit';
 
 const handler = baseApi()
@@ -55,13 +59,27 @@ const handler = baseApi()
       if (access === 'revoked') {
         return res.status(410).json({ message: 'Invite has been revoked', revoked: true });
       }
+      if (access === 'exhausted') {
+        return res.status(410).json({ message: 'Invite has no remaining uses', exhausted: true });
+      }
       if (access !== 'allowed') {
         return res.status(404).json({ message: 'Invite Not Found' });
       }
 
       // Invitee-facing view: strip other recipients' emails, keep the caller's own.
       const details = await getInviteDetails(invite, true);
-      return res.json(filterInviteRecipientsToSelf(details, req.user.email));
+      const view = filterInviteRecipientsToSelf(details, req.user.email);
+      view.inviterName = await inviterNameOf(invite);
+      if (invite.type === InviteType.Space) {
+        // A redeemable link, a still-pending named invite, or a current member may see the Space;
+        // someone who accepted and was later removed may not.
+        const email = req.user.email?.toLowerCase();
+        const stillPending = !!email && (invite.recipients?.pending ?? []).some(r => r.toLowerCase() === email);
+        const preview = await getSpaceInvitePreview(invite.documentId, req.user.id);
+        view.spacePreview =
+          preview && (isLinkOnlyInvite(invite) || stillPending || preview.viewerIsMember) ? preview : null;
+      }
+      return res.json(view);
     })
   )
   /**
@@ -79,21 +97,42 @@ const handler = baseApi()
 
       if (await isDisabledSpaceInviteKey(id)) throw new NotFoundError('Invite not found');
 
-      const updatedInvite = await sharingService.cancelInviteById(
-        req.user,
-        { id },
-        {
-          db: {
-            invites: inviteRepository,
-            fabFiles: fabFileRepository,
-            sessions: sessionRepository,
-            projects: projectRepository,
-            organizations: organizationRepository,
-            groups: Group,
-            spaces: spaceRepository,
-          },
+      const updatedInvite = await withTransaction(async () => {
+        // Judged before the cancel: closeInvite empties `pending`, which would make a pre-flag named
+        // invite read as link-only.
+        const before = await inviteRepository.findById(id);
+        const wasLinkOnly = !!before && isLinkOnlyInvite(before);
+        let cancelled = await sharingService.cancelInviteById(
+          req.user,
+          { id },
+          {
+            db: {
+              invites: inviteRepository,
+              fabFiles: fabFileRepository,
+              sessions: sessionRepository,
+              projects: projectRepository,
+              organizations: organizationRepository,
+              groups: Group,
+              spaces: spaceRepository,
+            },
+          }
+        );
+        // closeInvite alone leaves revokedAt unset; canViewInvite needs it to tell a share link's
+        // holder it was revoked. Same rule as cancelInvite, refuseWholeInvite and the v1 sessions revoke,
+        // and as the Space/Organization invite-links revokes, which stamp every link they close.
+        if (cancelled && wasLinkOnly) {
+          cancelled = (await inviteRepository.markRevoked(cancelled.id)) ?? cancelled;
         }
-      );
+        if (cancelled?.type === InviteType.Space) {
+          await spaceAuditRepository.record({
+            spaceId: cancelled.documentId,
+            actorUserId: req.user.id,
+            action: isLinkOnlyInvite(cancelled) ? 'invite_link.revoked' : 'member.invite_cancelled',
+            targetLinkId: cancelled.id,
+          });
+        }
+        return cancelled;
+      });
 
       const [view] = await toSharerInviteViews([updatedInvite], req.user);
       if (updatedInvite?.type === InviteType.Organization) {

@@ -1,7 +1,8 @@
 // GET /api/spaces/domain-suggestions - Spaces the caller may join through their verified email domain
 // Returns ids and names only; an unverified email gets an empty list.
-import { spaceRepository, userRepository } from '@bike4mind/database';
-import { spaceService } from '@bike4mind/services';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import * as spaceService from '@bike4mind/services/spaceService';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';

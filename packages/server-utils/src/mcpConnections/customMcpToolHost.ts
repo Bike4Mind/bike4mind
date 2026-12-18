@@ -1,41 +1,25 @@
-import { mcpConnectionRepository } from '@bike4mind/database';
 import { isCustomToolOffered, type CustomMcpToolHost } from '@bike4mind/services/llm';
-import { evaluateConnectionPolicy, resolveCustomMcpContext } from './customMcpAccess';
 import { invokeRemoteMcp } from './invokeRemoteMcp';
-import { policyPresetHost } from './policyPresetHost';
+import { listReachableMcpConnections } from './reachableConnections';
 
 /**
  * Supplies custom-connector tools to tool building. Listing reports nothing unless custom
  * connectors are enabled for the user, lists a platform connector only when the caller names it as
- * switched on, and drops any connection a policy now blocks; `callTool` goes through
- * `invokeRemoteMcp`, which re-checks policy, approval, rate limit and breaker.
+ * switched on, and drops any connection a policy now blocks (`listReachableMcpConnections`);
+ * `callTool` goes through `invokeRemoteMcp`, which re-checks policy, approval, rate limit and breaker.
  */
 export const customMcpToolHost: CustomMcpToolHost = {
   async listConnections(userId, options = {}) {
-    const context = await resolveCustomMcpContext(userId);
-    if (!context.enabled) return [];
-    const connections = await mcpConnectionRepository.listForUser(userId, {
-      platformIds: options.platformConnectionIds ?? [],
-    });
-    return connections
-      .filter(
-        connection =>
-          evaluateConnectionPolicy(context, {
-            urlHost: connection.urlHost,
-            authKind: connection.auth.kind,
-            url: connection.displayUrl,
-            presetRemoteHost: policyPresetHost(connection),
-          }).allowed
-      )
-      .map(connection => ({
-        connectionId: connection.id,
-        slug: connection.slug,
-        displayName: connection.displayName,
-        urlHost: connection.urlHost,
-        allowWriteTools: context.policies.every(policy => policy.allowWriteTools),
-        requireApprovalForAll: context.policies.some(policy => policy.requireApprovalForAll),
-        tools: connection.tools,
-      }));
+    const { context, connections } = await listReachableMcpConnections(userId, options.platformConnectionIds ?? []);
+    return connections.map(connection => ({
+      connectionId: connection.id,
+      slug: connection.slug,
+      displayName: connection.displayName,
+      urlHost: connection.urlHost,
+      allowWriteTools: context.policies.every(policy => policy.allowWriteTools),
+      requireApprovalForAll: context.policies.some(policy => policy.requireApprovalForAll),
+      tools: connection.tools,
+    }));
   },
 
   callTool: ({ connectionId, userId, toolName, args, approved, platformConnectionIds }) =>

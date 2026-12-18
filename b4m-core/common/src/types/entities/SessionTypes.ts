@@ -3,6 +3,7 @@ import { IBaseRepository, IMongoDocument } from '.';
 import { IFabFileDocument } from './FabFileTypes';
 import { IToolDocument } from './ToolTypes';
 import { PromptMeta } from './PromptMetaTypes';
+import type { SessionRetentionMode } from '../../sessionRetention';
 import { SearchOptions } from '../../search';
 import { ChatModelName } from '../../models';
 import { MessageContentObject } from './MessageTypes';
@@ -12,6 +13,7 @@ import type { PersistedSessionSummaryTrigger } from '../../constants/sessionSumm
 import type { ApiErrorCode } from '../../apiErrorCodes';
 import type { GenerationJobRef } from './GenerationJobTypes';
 import type { IQuestCallback } from '../../schemas/generationCallback';
+import type { ResearchModeParameters } from '../../schemas/llm';
 import type { SuggestedChoices } from '../../utils/replyChoices';
 
 /**
@@ -39,6 +41,12 @@ export interface IPendingAction {
   /** Set when `tool` is a custom connector tool: names the connection the confirm call runs against. */
   customConnector?: CustomConnectorPendingRef;
 }
+
+/**
+ * Built-in blog tools whose pending action the confirm route runs (runBlogPendingAction in
+ * @bike4mind/services/llm). Shared by the route and the chat card.
+ */
+export const BLOG_CONFIRMABLE_TOOLS: ReadonlySet<string> = new Set(['blog_publish', 'blog_edit']);
 
 export interface CustomConnectorPendingRef {
   connectionId: string;
@@ -122,7 +130,8 @@ export type SessionProps = {
  * provider-configuration reasons the HTTP surface reports. The `satisfies` is what keeps it a narrowing rather
  * than a second vocabulary - a code added here that is not in `API_ERROR_CODES`
  * fails the build. `run_budget_exhausted` lands on an image generation quest whose `run` budget
- * could not cover the render's credit hold (ImageGeneration.process).
+ * could not cover the render's credit hold (ImageGeneration.process). `admin_ai_budget_exhausted` lands on a
+ * platform-paid admin assistant turn refused by the admin AI budget (chatPayer.ts).
  */
 export const QUEST_ERROR_CODES = [
   'insufficient_credits',
@@ -130,6 +139,7 @@ export const QUEST_ERROR_CODES = [
   'spend_frozen',
   'free_quest_limit_reached',
   'run_budget_exhausted',
+  'admin_ai_budget_exhausted',
 ] as const satisfies readonly ApiErrorCode[];
 export type QuestErrorCode = (typeof QUEST_ERROR_CODES)[number];
 
@@ -408,6 +418,11 @@ export interface IChatHistoryItem {
    */
   researchModeResults?: Array<{
     configurationId: string;
+    /** The configuration's requested model; absent on results saved before it was stored. */
+    model?: string;
+    label?: string;
+    /** The configuration's settings for the run; absent when it set none or on older results. */
+    parameters?: ResearchModeParameters;
     success: boolean;
     response?: string;
     error?: string;
@@ -434,6 +449,7 @@ export interface IChatHistoryItem {
     }>;
     sources: Array<{
       url: string;
+      type: string;
       title: string;
       description: string;
       status: 'found' | 'analyzing' | 'complete' | 'error';
@@ -546,6 +562,7 @@ export interface IChatHistoryItem {
     navigationType: 'route' | 'tab' | 'action';
     target: string;
     reason: string;
+    surface?: string;
   }>;
 
   /**
@@ -836,6 +853,12 @@ export interface ISession {
    */
   surface?: string;
   /**
+   * Absent or 'standard' for an ordinary notebook; 'temporary' keeps the session out of every list,
+   * search, share, publish, export and memory path and has it deleted after 30 days. Set by the
+   * server at creation (resolveSessionRetentionMode) and immutable. See sessionRetention.ts.
+   */
+  retentionMode?: SessionRetentionMode;
+  /**
    * Optional session-level tool allowlist that is always offered to the model,
    * unioned with the per-request tool selection. Generic capability - lets a
    * product surface guarantee certain tools (e.g. knowledge retrieval) are
@@ -975,6 +998,9 @@ export interface ISession {
    * Neutral default (unset) = the engine's normal unbounded tool loop.
    */
   maxToolCalls?: number;
+  /** Per-session overrides of the knowledge-base tools' per-completion caps, integers 1-10; unset keeps the defaults (3 and 2). */
+  kbMaxSearches?: number;
+  kbMaxRetrieves?: number;
   /**
    * Fields the user set explicitly that a contributed workspace may own. On that workspace its resolver
    * still decides them; moving or copying off it keeps them (see `WorkspaceSessionSettingsTable` in
@@ -1075,6 +1101,12 @@ export interface ISession {
    * ledger row billed against the hold, for per-key spend rollups; absent for a JWT caller.
    */
   voiceHoldApiKeyId?: string | null;
+
+  /**
+   * The least the open voice hold settles for once connected, set and cleared with voiceHoldUserId.
+   * Absent for a hold billed by connected time alone.
+   */
+  voiceMinimumCredits?: number;
 }
 
 ///////////
@@ -1278,6 +1310,26 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * @returns The session
    */
   findRecentlyUpdatedByUserId: (userId: string) => Promise<ISessionDocument | null>;
+  /**
+   * The user's most recently created, live temporary session on `surface` created after
+   * `createdAfter`; null when there is none. One of the few reads that opts in to temporary
+   * sessions (see sessionRetention.ts).
+   */
+  findLatestTemporaryByUserAndSurface: (
+    userId: string,
+    surface: string,
+    createdAfter: Date
+  ) => Promise<ISessionDocument | null>;
+  /**
+   * Ids of temporary sessions due for erasure, oldest first, at most `limit`: the admin assistant's
+   * and those created through the public API once created before `createdBefore`, and any other once
+   * it is deleted (closed by its user) or was last updated before `idleBefore`. Never a held one.
+   * Feeds the temporary-session cleanup job.
+   */
+  findExpiredTemporarySessionIds: (
+    cutoffs: { createdBefore: Date; idleBefore: Date; closedBefore: Date; excludeIds?: string[] },
+    limit: number
+  ) => Promise<string[]>;
 
   /**
    * Find all sessions by IDs
@@ -1286,7 +1338,10 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * @param options - `includeDeleted` opts into soft-deleted sessions (default: exclude)
    * @returns The sessions
    */
-  findAllByIds: (ids: string[], options?: { includeDeleted?: boolean }) => Promise<ISessionDocument[]>;
+  findAllByIds: (
+    ids: string[],
+    options?: { includeDeleted?: boolean; includeTemporary?: boolean }
+  ) => Promise<ISessionDocument[]>;
 
   /**
    * One ascending-by-`_id` page of these ids (live rows only), resuming strictly after `afterId`.

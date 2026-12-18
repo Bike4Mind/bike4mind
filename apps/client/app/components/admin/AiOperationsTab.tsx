@@ -5,6 +5,7 @@ import { ADMIN_AI_FEATURES, ADMIN_AI_LADDER_COPY, type AdminAiConfig, type Admin
 import type { AdminAiOperations } from '@client/server/admin/ai/operations';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
+import { ADMIN_SETTINGS_ARRAY_QUERY_KEY, ADMIN_SETTINGS_QUERY_KEY } from '@client/app/hooks/data/queryKeys';
 import { AdminPageHeader } from './shared/AdminPageHeader';
 import { StatStrip, StatTile } from './shared/StatStrip';
 import { DataTable } from './shared/DataTable';
@@ -47,6 +48,10 @@ export default function AiOperationsTab() {
     mutationFn: (config: AdminAiConfig) => request<AdminAiOperations>('PUT', config),
     onSuccess: data => {
       cache.setQueryData(KEY, data);
+      // The floating chat's platform-pays waiver reads adminAiConfig from the settings-array cache
+      // (useAdminAssistantPlatformPays in Session/AISettings/modelLock.ts); AdminSettingsContext holds the other copy.
+      cache.invalidateQueries({ queryKey: ADMIN_SETTINGS_QUERY_KEY });
+      cache.invalidateQueries({ queryKey: ADMIN_SETTINGS_ARRAY_QUERY_KEY });
       setDraft(null);
     },
   });
@@ -73,6 +78,10 @@ export default function AiOperationsTab() {
   };
   const edit = (change: Partial<AdminAiConfig>) => {
     if (config) setDraft({ ...config, ...change });
+  };
+  const editAssistant = (change: Partial<AdminAiConfig['features']['adminAssistant']>) => {
+    if (config)
+      edit({ features: { ...config.features, adminAssistant: { ...config.features.adminAssistant, ...change } } });
   };
   const editFeature = (feature: AdminAiFeature, change: Partial<AdminAiConfig['features'][AdminAiFeature]>) => {
     if (config) edit({ features: { ...config.features, [feature]: { ...config.features[feature], ...change } } });
@@ -172,6 +181,86 @@ export default function AiOperationsTab() {
                 label: 'Agreement (30 days)',
                 numeric: true,
                 render: row => agreement(row.accepted30, row.overridden30),
+              },
+            ]}
+          />
+          <SettingsSection>
+            <Stack gap={2} data-testid="ai-operations-assistant">
+              <Typography level="title-md">Admin assistant</Typography>
+              <Typography level="body-sm">
+                When the platform pays, admin assistant turns spend this budget instead of the admin&apos;s credits, on
+                the model set in the admin AI settings. A turn past any limit is refused, never billed to the admin.
+              </Typography>
+              <FormControl orientation="horizontal">
+                <FormLabel>Platform pays</FormLabel>
+                <Switch
+                  disabled={saving}
+                  checked={config.features.adminAssistant.enabled}
+                  onChange={event => editAssistant({ enabled: event.target.checked })}
+                  slotProps={{ input: { 'data-testid': 'ai-operations-assistant-switch' } }}
+                />
+              </FormControl>
+              <Stack direction={{ xs: 'column', sm: 'row' }} gap={2}>
+                <FormControl>
+                  <FormLabel>Daily budget (USD)</FormLabel>
+                  <Input
+                    disabled={saving}
+                    type="number"
+                    value={config.features.adminAssistant.dailyBudgetUsd}
+                    onChange={event => editAssistant({ dailyBudgetUsd: Number(event.target.value) })}
+                    slotProps={{ input: { min: 0, step: 0.1, 'data-testid': 'ai-operations-assistant-budget' } }}
+                  />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>Turns per day</FormLabel>
+                  <Input
+                    disabled={saving}
+                    type="number"
+                    value={config.features.adminAssistant.maxCallsPerDay}
+                    onChange={event => editAssistant({ maxCallsPerDay: Number(event.target.value) })}
+                    slotProps={{ input: { min: 0, step: 1, 'data-testid': 'ai-operations-assistant-calls' } }}
+                  />
+                </FormControl>
+                <FormControl>
+                  <FormLabel>Daily budget per admin (USD)</FormLabel>
+                  <Input
+                    disabled={saving}
+                    type="number"
+                    value={config.features.adminAssistant.perAdminDailyBudgetUsd}
+                    onChange={event => editAssistant({ perAdminDailyBudgetUsd: Number(event.target.value) })}
+                    slotProps={{ input: { min: 0, step: 0.1, 'data-testid': 'ai-operations-assistant-admin-budget' } }}
+                  />
+                </FormControl>
+              </Stack>
+              <Typography level="body-sm" data-testid="ai-operations-assistant-totals">
+                Today {usd(data.assistant.todayUsd)} of {usd(config.features.adminAssistant.dailyBudgetUsd)},{' '}
+                {data.assistant.turnsToday} of {config.features.adminAssistant.maxCallsPerDay} turns. This month{' '}
+                {usd(data.assistant.monthUsd)}. Model {config.features.adminAssistant.model}.
+              </Typography>
+            </Stack>
+          </SettingsSection>
+          <DataTable
+            rows={data.assistant.byAdmin}
+            getRowId={row => row.adminId}
+            label="Admin assistant spend by admin"
+            onRetry={() => query.refetch()}
+            columns={[
+              { id: 'admin', label: 'Admin', render: row => row.adminLabel },
+              {
+                id: 'today',
+                label: 'Today / per-admin cap',
+                numeric: true,
+                render: row => `${usd(row.todayUsd)} / ${usd(config.features.adminAssistant.perAdminDailyBudgetUsd)}`,
+              },
+              { id: 'month', label: 'This month', numeric: true, render: row => usd(row.monthUsd) },
+              { id: 'turns', label: 'Turns today', numeric: true, render: row => row.turnsToday },
+              { id: 'refusals', label: 'Refused today', numeric: true, render: row => row.refusalsToday },
+              { id: 'unknown', label: 'Unknown-cost attempts', numeric: true, render: row => row.unknownCostAttempts },
+              {
+                id: 'tokens',
+                label: 'Tokens this month (in / out)',
+                numeric: true,
+                render: row => `${row.inputTokens.toLocaleString()} / ${row.outputTokens.toLocaleString()}`,
               },
             ]}
           />

@@ -11,6 +11,9 @@ import DockedChatPanel from './DockedChatPanel';
 const { controlsProps } = vi.hoisted(() => ({
   controlsProps: { last: undefined as Record<string, unknown> | undefined },
 }));
+// Reads the open session, which these panel tests do not provide; covered in TemporaryChatMarker.test.tsx.
+vi.mock('./TemporaryChatMarker', () => ({ default: () => null }));
+
 vi.mock('./ChatPanelControls', () => ({
   default: (props: Record<string, unknown>) => {
     controlsProps.last = props;

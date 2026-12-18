@@ -1,5 +1,11 @@
-import { API_KEY_TRUST_REQUIRED_ERROR_CODE, IAdminSettingsRepository, IUser, settingsMap } from '@bike4mind/common';
-import { ForbiddenError, getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import {
+  API_KEY_TRUST_REQUIRED_ERROR_CODE,
+  ForbiddenError,
+  IAdminSettingsRepository,
+  IUser,
+  settingsMap,
+} from '@bike4mind/common';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 

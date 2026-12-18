@@ -64,6 +64,20 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
   checkApiKeyRateLimit: (...a: unknown[]) => mocks.rateLimit(...a),
 }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@server/voice/voiceSessionToken', () => ({
   signVoiceSessionToken: (...a: unknown[]) => mocks.signVoiceSessionToken(...a),
 }));
@@ -97,10 +111,6 @@ vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mocks.validate(...a),
-    },
     sessionService: {
       ...(actual.sessionService as object),
       getSession: (...a: unknown[]) => mocks.getSession(...a),
@@ -108,6 +118,10 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mocks.validate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -147,6 +161,62 @@ vi.mock('@bike4mind/database', async orig => {
     },
   };
 });
+// Modules that import these from the subpath have to see the same mocks as the root importers.
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    newAccountSpendCapAdapters: {
+      adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
+      personalSpendSince: async () => [],
+    },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mocks.userFindById(...a) }),
+    userRepository: {
+      ...(actual.userRepository as object),
+      incrementCredits: (...a: unknown[]) => mocks.incrementCredits(...a),
+      // reserveVoiceHold's new-account spend cap reads the user; this one has no createdAt, so it is never capped.
+      findById: async (id: string) => ({ id }),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    sessionRepository: {
+      ...(actual.sessionRepository as object),
+      countActiveVoiceSessionsByUserId: (...a: unknown[]) => mocks.countActiveVoiceSessions(...a),
+      update: (...a: unknown[]) => mocks.sessionUpdate(...a),
+      openVoiceHold: (...a: unknown[]) => mocks.openVoiceHold(...a),
+      findByIdAndUserId: (...a: unknown[]) => mocks.findByIdAndUserId(...a),
+      claimVoiceHold: (...a: unknown[]) => mocks.claimVoiceHold(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    creditTransactionRepository: {
+      ...(actual.creditTransactionRepository as object),
+      createTransaction: (...a: unknown[]) => mocks.createTransaction(...a),
+    },
+  };
+});
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+}));
 
 const JWT_USER = { id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false, currentCredits: 1000 };
 vi.mock('@server/auth/auth', async orig => {

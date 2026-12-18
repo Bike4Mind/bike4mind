@@ -7,6 +7,8 @@ import { getThemeConfig } from '@client/app/utils/themes';
 const { get, navigate } = vi.hoisted(() => ({ get: vi.fn(), navigate: vi.fn() }));
 vi.mock('@client/app/contexts/apiClient', () => ({ api: { get } }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
+vi.mock('../settingHomes', () => ({ HOME_BY_KEY: new Map() }));
+vi.mock('@client/app/hooks/data/settings', () => ({ useConfig: () => ({ data: undefined }) }));
 import { AdminCommandPalette } from './AdminCommandPalette';
 const theme = extendTheme({ ...getThemeConfig() });
 const userId = 'a'.repeat(24);
@@ -137,5 +139,27 @@ describe('entity search palette', () => {
     fireEvent.change(input, { target: { value: 'b4m_live_abc' } });
     await screen.findByRole('option', { name: /API keys: Owned key/ });
     expect(screen.queryByRole('option', { name: /Orphan key/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('settings search', () => {
+  it('finds a setting by name and opens its deep link', async () => {
+    get.mockResolvedValue({ data: { results: [] } });
+    const input = setup();
+    fireEvent.change(input, { target: { value: 'turnstile email sign-in' } });
+    const result = await screen.findByRole('option', { name: 'Setting: Require Turnstile on Email Sign-in' });
+    fireEvent.click(result);
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        href: '/admin?tab=admin-settings&section=userManagement&setting=turnstileEnabled',
+      })
+    );
+  });
+
+  it('finds a setting by its description', async () => {
+    get.mockResolvedValue({ data: { results: [] } });
+    const input = setup();
+    fireEvent.change(input, { target: { value: 'challenge before a sign-in code is emailed' } });
+    expect(await screen.findByRole('option', { name: 'Setting: Require Turnstile on Email Sign-in' })).toBeVisible();
   });
 });

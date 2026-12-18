@@ -1,3 +1,6 @@
+import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_BROWSER_TABS } from '@shared/browserTabs';
 import type { ChatMedia } from '@shared/chat';
@@ -12,6 +15,7 @@ import {
   browserSnapshot,
   browserTabs,
   browserType,
+  browserUpload,
   isLocalUrl,
 } from './browserTools';
 import type { BrowserPage, BrowserTabInfo, ToolContext } from './types';
@@ -45,6 +49,7 @@ function fakePage(start = ''): BrowserPage & { url: string; events: string[] } {
     click: vi.fn(async () => 'Add'),
     scroll: vi.fn(async () => 'Pricing plans'),
     fill: vi.fn(async () => 'filled "x"'),
+    setFiles: vi.fn(async () => undefined),
     press: vi.fn(async () => undefined),
     screenshot: vi.fn(async () => Buffer.from('png')),
     evaluate: vi.fn(async () => ({ level: 2 })),
@@ -147,6 +152,73 @@ describe('isLocalUrl', () => {
   });
 });
 
+describe('browser_upload', () => {
+  async function fixture(test: (root: string, file: string) => Promise<void>) {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'browser-upload-')));
+    const file = join(root, 'report.txt');
+    try {
+      await writeFile(file, 'report');
+      await test(root, file);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  it('selects a shared file for the approved site and returns its snapshot', async () => {
+    await fixture(async (root, file) => {
+      const page = fakePage('https://example.com/submit');
+      const { context } = contextFor(page, ['example.com']);
+      context.roots = [root];
+      const input = { ref: '[3]', paths: ['report.txt'] };
+
+      const approval = await browserUpload.approval!(input, context);
+      expect(approval).toMatchObject({ effects: ['remote-write', 'identity'], allowOnce: true });
+      expect(approval.detail).toContain(file);
+      expect(approval.detail).toContain('https://example.com');
+      context.approvedKey = approval.key;
+
+      await expect(browserUpload.run(input, context)).resolves.toContain('Selected "report.txt" for [3]');
+      expect(page.setFiles).toHaveBeenCalledWith('3', [file], 'https://example.com/submit', context.signal);
+    });
+  });
+
+  it('refuses to share files outside the granted folders or in protected locations', async () => {
+    await fixture(async (root, file) => {
+      const page = fakePage('https://example.com/submit');
+      const { context } = contextFor(page);
+      context.roots = [root];
+      const outside = await mkdtemp(join(tmpdir(), 'browser-upload-outside-'));
+      try {
+        const secret = join(outside, 'secret.txt');
+        await writeFile(secret, 'secret');
+        await symlink(secret, join(root, 'link.txt'), 'file');
+        const input = { ref: '3', paths: ['link.txt'] };
+        await expect(browserUpload.approval!(input, context)).rejects.toHaveProperty('name', 'PathAccessDenied');
+        context.protectedPaths = [file];
+        await expect(browserUpload.approval!({ ref: '3', paths: [file] }, context)).rejects.toThrow(
+          'protected location'
+        );
+        expect(page.setFiles).not.toHaveBeenCalled();
+      } finally {
+        await rm(outside, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('refuses to select the file after the destination changes during approval', async () => {
+    await fixture(async (root, file) => {
+      const page = fakePage('https://example.com/submit');
+      const { context } = contextFor(page);
+      context.roots = [root];
+      const input = { ref: '3', paths: [file] };
+      context.approvedKey = (await browserUpload.approval!(input, context)).key;
+      page.url = 'https://other.example/submit';
+      await expect(browserUpload.run(input, context)).rejects.toThrow('destination or file paths changed');
+      expect(page.setFiles).not.toHaveBeenCalled();
+    });
+  });
+});
+
 describe('browser tools', () => {
   it('opens a local page unasked and returns its snapshot with what happened on the way', async () => {
     const page = fakePage();
@@ -202,15 +274,32 @@ describe('browser tools', () => {
 
   /** Opening a site the USER imported their own Chrome cookies for is the one browser card every mode keeps. */
   describe('a site carrying the user imported cookies', () => {
-    it('asks before opening it, in every mode', async () => {
+    it('asks before opening it in Approve for me and Ask mode, and not in Full access', async () => {
       const { context } = contextFor(fakePage(), ['shop.example.com']);
       expect(await browserNavigate.needsApproval!({ url: 'shop.example.com/cart' }, context)).toBe(true);
       expect(await browserNavigate.approval!({ url: 'shop.example.com/cart' }, context)).toMatchObject({
         detail: 'Open https://shop.example.com/cart as your signed-in shop.example.com session',
         key: 'browser-open-as-you:https://shop.example.com',
         askInAuto: true,
-        askInFull: true,
+        reasonCodes: ['signed-in-site'],
+        stopCodes: { auto: ['signed-in-site'], full: [] },
       });
+      expect((await browserNavigate.approval!({ url: 'shop.example.com/cart' }, context)).askInFull).toBeUndefined();
+    });
+
+    it('reports the ask for every site, and the host only when the user named it', async () => {
+      const unnamed = contextFor(fakePage(), ['shop.example.com']).context;
+      unnamed.userText = async () => ['please look at the cart'];
+      expect(await browserNavigate.approval!({ url: 'shop.example.com/cart' }, unnamed)).toMatchObject({
+        askInAuto: true,
+      });
+
+      const named = contextFor(fakePage(), ['shop.example.com']).context;
+      named.userText = async () => ['please look at the cart on shop.example.com'];
+      const prompt = await browserNavigate.approval!({ url: 'shop.example.com/cart' }, named);
+      expect(prompt).toMatchObject({ askInAuto: true, namedSite: 'shop.example.com' });
+      expect(prompt.key).toBe('browser-open-as-you:https://shop.example.com');
+      expect((await browserNavigate.approval!({ url: 'shop.example.com/cart' }, unnamed)).namedSite).toBeUndefined();
     });
 
     it('does not ask again to act on, read or script an origin with standing consent', async () => {
@@ -560,7 +649,7 @@ describe('consent before disclosing an arrived imported-cookie origin', () => {
       expect(page.snapshot).not.toHaveBeenCalled();
       expect(page.events).toEqual([]);
       const prompt = await browserSnapshot.approval!({}, context);
-      expect(prompt).toMatchObject({ key: consentKey, askInAuto: true, askInFull: true });
+      expect(prompt).toMatchObject({ key: consentKey, askInAuto: true, reasonCodes: ['signed-in-site'] });
     }
   );
 
@@ -571,14 +660,14 @@ describe('consent before disclosing an arrived imported-cookie origin', () => {
     expect(await browserTabs.needsApproval!({ action: 'select', id: 1 }, context)).toBe(true);
     expect(await browserTabs.approval!({ action: 'select', id: 1 }, context)).toMatchObject({
       key: consentKey,
-      askInFull: true,
+      reasonCodes: ['signed-in-site'],
     });
     expect(await browserTabs.run({ action: 'select', id: 1 }, context)).not.toContain('private-token');
     expect(labels.join(' ')).not.toContain('Home');
     expect(await browserEvaluate.approval!({ expression: 'document.cookie' }, context)).toMatchObject({
       key: consentKey,
       askInAuto: true,
-      askInFull: true,
+      reasonCodes: ['signed-in-site'],
     });
     expect(await browserEvaluate.run({ expression: 'document.cookie' }, context)).not.toContain('private-token');
     expect(page.evaluate).not.toHaveBeenCalled();

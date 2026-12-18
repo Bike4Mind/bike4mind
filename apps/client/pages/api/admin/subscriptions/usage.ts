@@ -1,4 +1,4 @@
-import { ApiKeyScope, CREDITS_PAGE_READ } from '@bike4mind/common';
+import { ApiKeyScope, CREDITS_ANALYTICS_READ } from '@bike4mind/common';
 import { SubscriptionUsageQuerySchema } from '@bike4mind/server-utils/app/utils/subscriptionUsage';
 import { adminApi } from '@server/middlewares/adminApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
@@ -7,7 +7,7 @@ import { subscriptionUsageDetail } from '@server/admin/subscriptionsList/subscri
 export default adminApi({
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
-  adminPermissions: { GET: CREDITS_PAGE_READ },
+  adminPermissions: { GET: CREDITS_ANALYTICS_READ },
 })
   .use(rateLimit({ limit: 60, windowMs: 60_000, bucket: 'admin-subscription-usage' }))
   .get(async (req, res) => {

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import {
   IEmailSendAttemptDocument,
@@ -10,6 +11,16 @@ import { PaginatedResponse } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 
 export interface IEmailSendAttemptModel extends Model<IEmailSendAttemptDocument> {}
+
+const EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT = [
+  EmailSendStatus.QUEUED,
+  EmailSendStatus.SENT,
+  EmailSendStatus.DELIVERED,
+  EmailSendStatus.OPENED,
+  EmailSendStatus.CLICKED,
+  EmailSendStatus.BOUNCED,
+  EmailSendStatus.COMPLAINED,
+];
 
 const EmailSendAttemptSchema = new Schema<IEmailSendAttemptDocument, IEmailSendAttemptModel>(
   {
@@ -73,6 +84,19 @@ export class EmailSendAttemptRepository
 {
   constructor(model: IEmailSendAttemptModel) {
     super(model);
+  }
+
+  /**
+   * Whether any non-test email of the job reached the transport (queued or later, bounces included).
+   * Pending, failed and cancelled attempts never left, so a run that delivered nothing does not count.
+   */
+  async hasDeliveredToRealRecipients(jobId: string): Promise<boolean> {
+    const delivered = await this.model.exists({
+      jobId,
+      isTestEmail: { $ne: true },
+      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
+    });
+    return delivered !== null;
   }
 
   async findByTrackingToken(token: string): Promise<IEmailSendAttemptDocument | null> {
@@ -197,7 +221,7 @@ export class EmailSendAttemptRepository
         },
       },
       update,
-      { new: true, projection: { jobId: 1 }, runValidators: true }
+      { returnDocument: 'after', projection: { jobId: 1 }, runValidators: true }
     );
     return result?.jobId ?? null;
   }
@@ -267,7 +291,7 @@ export class EmailSendAttemptRepository
           status: EmailSendStatus.OPENED,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }
@@ -282,7 +306,7 @@ export class EmailSendAttemptRepository
         },
         $addToSet: { clickedLinks: link },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.toJSON() ?? null;
   }

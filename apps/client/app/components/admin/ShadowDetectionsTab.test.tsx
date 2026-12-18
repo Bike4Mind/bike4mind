@@ -22,6 +22,9 @@ const m = vi.hoisted(() => ({
   realWatch: false,
   advisory: { data: undefined } as { data?: { advisories: Record<string, unknown>[] } },
   assessments: [] as Record<string, unknown>[],
+  bulkPending: false,
+  bulkDetectionGrade: undefined as { graded: number; notGraded: number; failed?: boolean } | undefined,
+  bulkDialogProps: vi.fn(),
 }));
 vi.mock('@client/app/hooks/data/aiAdvisory', () => ({ useAiAdvisory: () => m.advisory }));
 vi.mock('@client/app/hooks/data/shadowDetections', () => ({
@@ -54,7 +57,15 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
-import ShadowDetectionsTab, { formatPaymentAmount, relatedUnreviewed } from './ShadowDetectionsTab';
+import ShadowDetectionsTab, {
+  formatAccountFacts,
+  formatPaymentAmount,
+  campaignCascade,
+  nestUnderCampaigns,
+  relatedCountLabel,
+  relatedUnreviewed,
+} from './ShadowDetectionsTab';
+import { caseBriefReason } from './DetectionCaseBrief';
 vi.mock('./CampaignWatches/CampaignWatchesPanel', () => ({ CampaignWatchesPanel: () => null }));
 vi.mock('./CampaignWatches/WatchAccountsButton', async importOriginal => {
   const actual = await importOriginal<typeof import('./CampaignWatches/WatchAccountsButton')>();
@@ -132,6 +143,9 @@ const list = (over: Partial<ShadowDetectionListResponse> = {}): ShadowDetectionL
   accounts: [],
   burstPeers: [],
   reviewers: [],
+  caseAccounts: [],
+  accountActivity: [],
+  briefs: [],
   ...over,
 });
 
@@ -144,10 +158,46 @@ const queryResult = (data: ShadowDetectionListResponse) => ({
 
 // Covered by InterventionHolds.test.tsx; its own queries would shift this file's api mocks.
 vi.mock('./InterventionHolds', () => ({ InterventionDecisionsPanel: () => null, InterventionHoldsCard: () => null }));
+// The bulk dialog has its own tests; this stand-in confirms with the seeded reason and the server's
+// detection-grade report, and records the detections it was handed.
+vi.mock('./Users/List/UsersBulkActionDialog', () => ({
+  UsersBulkActionDialog: ({
+    type,
+    onDone,
+    onClose,
+    initialReason,
+    initialSetCreditsToZero,
+    detectionGrade,
+    target,
+  }: {
+    type: string;
+    onDone: (outcome: { reason: string; pending: boolean; detectionGrade?: unknown }) => void;
+    onClose: () => void;
+    initialReason?: { note: string };
+    initialSetCreditsToZero?: boolean;
+    detectionGrade?: unknown;
+    target?: unknown;
+  }) => (
+    <button
+      data-testid={`bulk-dialog-stub-${type}`}
+      onClick={() => {
+        m.bulkDialogProps({ type, detectionGrade, initialReason, initialSetCreditsToZero, target });
+        onDone(
+          m.bulkPending
+            ? { reason: initialReason?.note ?? '', pending: true }
+            : { reason: initialReason?.note ?? '', pending: false, detectionGrade: m.bulkDetectionGrade }
+        );
+        onClose();
+      }}
+    />
+  ),
+}));
 
 describe('ShadowDetectionsTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    m.bulkPending = false;
+    m.bulkDetectionGrade = undefined;
     window.localStorage.clear();
     m.search = {};
     m.verdictError = null;
@@ -555,6 +605,64 @@ describe('ShadowDetectionsTab', () => {
     renderTab();
     expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('-');
     expect(screen.getByText('No conclusive verdicts yet')).toBeTruthy();
+  });
+
+  it('renders a policy v3 signup burst strip beside v1', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          data: [
+            detection({
+              policyVersion: 3,
+              signals: [
+                { key: 'ipSignups', label: 'Self-serve signups from this IP', observed: 2, threshold: 1 },
+                { key: 'sharedEgress', label: 'Shared-egress network (carrier)', observed: 1, threshold: null },
+              ],
+            }),
+          ],
+          summary: [summaryRow(), summaryRow({ policyVersion: 3, recorded: 1 })],
+        })
+      )
+    );
+    renderTab();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v3')).toBeTruthy();
+  });
+
+  it('names the corroborating signal on v3 signup burst rows and leaves v2 rows unchanged', () => {
+    const BLOCKED_ID = 'dddddddddddddddddddddddd';
+    const LOCKSTEP_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
+    const V2_ID = 'ffffffffffffffffffffffff';
+    const ipSignups = { key: 'ipSignups', label: 'Self-serve signups from this IP', observed: 2, threshold: 1 };
+    const carrier = { key: 'sharedEgress', label: 'Shared-egress network (carrier)', observed: 1, threshold: null };
+    const corroboration = (key: string) => ({ key, label: `${key} (1 yes)`, observed: 1, threshold: null });
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          data: [
+            detection({
+              id: BLOCKED_ID,
+              policyVersion: 3,
+              signals: [ipSignups, corroboration('siblingBlocked'), carrier],
+            }),
+            detection({
+              id: LOCKSTEP_ID,
+              policyVersion: 3,
+              signals: [ipSignups, corroboration('siblingLockstep'), carrier],
+            }),
+            detection({ id: V2_ID, policyVersion: 2, signals: [ipSignups, corroboration('sharedJa4')] }),
+          ],
+        })
+      )
+    );
+    renderTab();
+    expect(screen.getByTestId(`shadow-detection-corroboration-${BLOCKED_ID}`).textContent).toBe(
+      'Corroborated by: an earlier signup on this IP is banned, suspended or dispute-locked'
+    );
+    expect(screen.getByTestId(`shadow-detection-corroboration-${LOCKSTEP_ID}`).textContent).toBe(
+      'Corroborated by: signed up within minutes of an earlier signup on this IP'
+    );
+    expect(screen.queryByTestId(`shadow-detection-corroboration-${V2_ID}`)).toBeNull();
   });
 
   it('shows the empty state for the unreviewed filter', () => {
@@ -979,8 +1087,8 @@ describe('ShadowDetectionsTab', () => {
       list({
         data: [burst, spend, other],
         accounts: [
-          { userId: ACTOR, status: 'suspended', signupMethod: 'google', currentCredits: 0 },
-          { userId: PEER, status: 'active', signupMethod: 'email', currentCredits: 1500 },
+          { userId: ACTOR, status: 'suspended', signupMethod: 'google', currentCredits: 0, activeApiKeys: 1 },
+          { userId: PEER, status: 'active', signupMethod: 'email', currentCredits: 1500, activeApiKeys: 0 },
         ],
         burstPeers: [{ detectionId: DETECTION_ID, userIds: [PEER], truncated: false }],
       });
@@ -994,16 +1102,51 @@ describe('ShadowDetectionsTab', () => {
       return screen.findByTestId('shadow-detection-verdict-dialog');
     };
 
-    it("shows each account's status, signup method and balance in the row and the dialog", async () => {
+    it("shows each account's status, signup method, balance and API keys in the row and the dialog", async () => {
       renderTab();
       const account = `shadow-detection-account-${DETECTION_ID}-${ACTOR}`;
       expect(screen.getByTestId(`${account}-status`).textContent).toBe('Suspended');
-      expect(screen.getByTestId(`${account}-facts`).textContent).toBe('google / 0 credits');
+      expect(screen.getByTestId(`${account}-facts`).textContent).toBe('google / 1 API key');
+      expect(screen.getByTestId(`${account}-spend-text`).textContent).toBe('balance 0 credits');
 
       const dialog = await openDialog();
       expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-status`).textContent).toBe(
         'Suspended'
       );
+    });
+
+    it('says by count only when a named account shares its mailbox, in the row and the dialog', async () => {
+      m.useShadowDetections.mockReturnValue(
+        queryResult(
+          list({
+            data: [burst],
+            accounts: [
+              {
+                userId: ACTOR,
+                status: 'active',
+                signupMethod: 'otc',
+                currentCredits: 0,
+                activeApiKeys: 0,
+                sameMailboxAccounts: 1,
+              },
+            ],
+          })
+        )
+      );
+      renderTab();
+      const chip = screen.getByTestId(`shadow-detection-same-mailbox-${DETECTION_ID}`);
+      expect(chip.textContent).toBe('Same mailbox as 1 account');
+      expect(chip.closest('[tabindex="0"]')?.getAttribute('aria-label')).toBe('Same mailbox as 1 account');
+
+      const dialog = await openDialog();
+      expect(within(dialog).getByTestId('shadow-detection-dialog-same-mailbox').textContent).toBe(
+        'Same mailbox as 1 account'
+      );
+    });
+
+    it('shows no mailbox chip when no named account shares its mailbox', () => {
+      renderTab();
+      expect(screen.queryByTestId(`shadow-detection-same-mailbox-${DETECTION_ID}`)).toBeNull();
     });
 
     it("lists a burst's other signups in the row and the dialog", async () => {
@@ -1017,8 +1160,174 @@ describe('ShadowDetectionsTab', () => {
       const dialog = await openDialog();
       const dialogPeers = within(dialog).getByTestId('shadow-detection-dialog-burst-peers');
       expect(within(dialogPeers).getByTestId(`shadow-detection-dialog-account-${PEER}-facts`).textContent).toBe(
-        'email / 1,500 credits'
+        'email'
       );
+      expect(within(dialogPeers).getByTestId(`shadow-detection-dialog-account-${PEER}-spend-text`).textContent).toBe(
+        'balance 1,500 credits'
+      );
+    });
+
+    describe('account spend line', () => {
+      const caseAccountOf = (userId: string, spent30d: number) => ({
+        userId,
+        status: 'active' as const,
+        maskedEmail: null,
+        username: null,
+        signedUpAt: null,
+        spent30d,
+        grantCredits: 2000,
+        balance: 0,
+        activeApiKeys: 1,
+        shape: {
+          randomPlusTag: false,
+          dottedGmail: false,
+          disposableDomain: false,
+          aliasDomain: false,
+          generatedLocalPart: false,
+          keyboardMashUsername: false,
+        },
+      });
+      const spendLine = `shadow-detection-account-${DETECTION_ID}-${ACTOR}-spend`;
+
+      it('shows the balance, 30-day spend and latest key use in the row and the dialog', async () => {
+        const keyUse = new Date(Date.now() - 4 * 60_000).toISOString();
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            caseAccounts: [caseAccountOf(ACTOR, 1623)],
+            accountActivity: [{ userId: ACTOR, lastApiKeyUseAt: keyUse, receivedSignupGrant: true }],
+          })
+        );
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-text`).textContent).toBe(
+          'balance 0 credits | spent 1,623 in 30d | key used 4 minutes ago'
+        );
+        expect(screen.getByTestId(`${spendLine}-key`).getAttribute('dateTime')).toBe(keyUse);
+        expect(screen.queryByTestId(`${spendLine}-no-grant`)).toBeNull();
+
+        const dialog = await openDialog();
+        expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-text`).textContent).toContain(
+          'spent 1,623 in 30d'
+        );
+      });
+
+      it('shows zero spend, a never-used key and the no-grant marker for an idle account', () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            caseAccounts: [caseAccountOf(ACTOR, 0)],
+            accountActivity: [{ userId: ACTOR, lastApiKeyUseAt: null, receivedSignupGrant: false }],
+          })
+        );
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-text`).textContent).toBe(
+          'balance 0 credits | spent 0 in 30d | key never used'
+        );
+        expect(screen.getByTestId(`${spendLine}-no-grant`).textContent).toBe('No signup grant');
+      });
+
+      it('shows no marker for an account that predates staged grants', () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            accountActivity: [{ userId: ACTOR, lastApiKeyUseAt: null, receivedSignupGrant: null }],
+          })
+        );
+        renderTab();
+
+        expect(screen.queryByTestId(`${spendLine}-no-grant`)).toBeNull();
+      });
+
+      it('falls back to the balance alone when the spend and activity reads came back empty', () => {
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-text`).textContent).toBe('balance 0 credits');
+        expect(screen.queryByTestId(`${spendLine}-key`)).toBeNull();
+      });
+    });
+
+    describe('bulk confirm and suspend', () => {
+      const select = (id: string) =>
+        fireEvent.click(within(screen.getByTestId(`admin-table-select-${id}`)).getByRole('checkbox'));
+      const lastDialogProps = () => m.bulkDialogProps.mock.calls.at(-1)?.[0];
+
+      it('suspends the distinct accounts of the selection with the multi-account reason and zeroed credits', () => {
+        renderTab();
+        select(DETECTION_ID);
+        select(OTHER_ID);
+
+        const button = screen.getByTestId('shadow-detection-bulk-suspend-btn');
+        expect(button).toHaveTextContent('Confirm abuse and suspend 2 accounts');
+        expect(button).toHaveAttribute('aria-label', 'Confirm abuse and suspend 2 accounts');
+        fireEvent.click(button);
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+
+        expect(lastDialogProps()).toEqual({
+          type: 'suspend',
+          target: { kind: 'ids', userIds: [ACTOR, 'dddddddddddddddddddddddd'] },
+          initialReason: { preset: null, note: 'Multiple accounts to obtain free credits' },
+          initialSetCreditsToZero: true,
+          detectionGrade: {
+            items: [
+              { id: DETECTION_ID, expectedRevision: 4 },
+              { id: OTHER_ID, expectedRevision: 2 },
+            ],
+          },
+        });
+        expect(screen.queryByTestId('admin-bulk-action-bar')).toBeNull();
+      });
+
+      it('counts an account two selected detections share once, and pre-fills nothing for a mixed selection', () => {
+        renderTab();
+        select(DETECTION_ID);
+        select(SPEND_ID);
+
+        fireEvent.click(screen.getByTestId('shadow-detection-bulk-suspend-btn'));
+        expect(screen.getByTestId('shadow-detection-bulk-suspend-btn')).toHaveTextContent(
+          'Confirm abuse and suspend 1 account'
+        );
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+
+        expect(lastDialogProps()).toMatchObject({
+          target: { kind: 'ids', userIds: [ACTOR] },
+          initialReason: undefined,
+          initialSetCreditsToZero: false,
+        });
+      });
+
+      it('names the detections the batch did not grade', () => {
+        m.bulkDetectionGrade = { graded: 1, notGraded: 1 };
+        renderTab();
+        select(DETECTION_ID);
+        select(OTHER_ID);
+
+        fireEvent.click(screen.getByTestId('shadow-detection-bulk-suspend-btn'));
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+
+        expect(screen.getByText(/1 detection was not graded confirmed abuse/)).toBeTruthy();
+      });
+
+      it('is disabled without the suspend permission', () => {
+        m.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
+        renderTab();
+        select(DETECTION_ID);
+
+        expect(screen.getByTestId('shadow-detection-bulk-suspend-btn')).toBeDisabled();
+      });
+    });
+
+    it('counts API keys in the plural and leaves out an unknown balance', () => {
+      expect(
+        formatAccountFacts({
+          userId: ACTOR,
+          status: 'deleted',
+          signupMethod: 'email',
+          currentCredits: null,
+          activeApiKeys: 2,
+        })
+      ).toBe('email / 2 API keys');
     });
 
     it("badges an account's open detections and grades them together by default", async () => {
@@ -1624,6 +1933,512 @@ describe('ShadowDetectionsTab explanations', () => {
   });
 });
 
+describe('ShadowDetectionsTab case brief', () => {
+  const FIRST = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+  const SECOND = 'cccccccccccccccccccccccc';
+  const shape = {
+    randomPlusTag: true,
+    dottedGmail: false,
+    disposableDomain: false,
+    aliasDomain: false,
+    generatedLocalPart: false,
+    keyboardMashUsername: false,
+  };
+  const caseAccount = (userId: string, email: string, spent30d: number) => ({
+    userId,
+    status: 'active' as const,
+    maskedEmail: `${email.slice(0, 2)}***@example.test`,
+    username: email.split('@')[0],
+    signedUpAt: '2026-10-30T09:00:00.000Z',
+    spent30d,
+    grantCredits: 2000,
+    balance: 0,
+    activeApiKeys: 1,
+    shape,
+  });
+  const abuseBrief = {
+    conclusion: 'likely_abuse' as const,
+    headline: '2 accounts on one device; random plus-tag on 2 accounts',
+    reasons: [
+      { key: 'shared_device' as const, text: '2 accounts signed in from the same device' },
+      { key: 'random_plus_tags' as const, text: 'Random plus-tag on 2 accounts' },
+    ],
+    members: [
+      { userId: FIRST, role: 'named' as const, gapMinutes: 2, sharesDevice: true },
+      { userId: SECOND, role: 'named' as const, gapMinutes: 2, sharesDevice: true },
+    ],
+    recommendedVerdict: 'confirmed_abuse' as const,
+    recommendedAction: { kind: 'suspend' as const, userIds: [FIRST, SECOND] },
+    excludedFromAction: [],
+  };
+  const withBrief = (brief: ShadowDetectionListResponse['briefs'][number]['brief']) =>
+    list({
+      caseAccounts: [
+        caseAccount(FIRST, 'first+k3x9qz7w2m@example.test', 0),
+        caseAccount(SECOND, 'second@example.test', 1831),
+      ],
+      briefs: [{ detectionId: DETECTION_ID, brief }],
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.bulkPending = false;
+    m.bulkDetectionGrade = undefined;
+    m.search = {};
+    m.currentUser = { isAdmin: true };
+    m.advisory = { data: undefined };
+    m.assessments = [];
+  });
+
+  it('shows the conclusion and one-line brief in the row Summary', () => {
+    m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
+    renderTab();
+    expect(screen.getByTestId(`detection-case-brief-chip-${DETECTION_ID}`).textContent).toBe('Likely abuse');
+    expect(screen.getByTestId(`detection-case-brief-row-${DETECTION_ID}`).textContent).toContain(
+      '2 accounts on one device; random plus-tag on 2 accounts'
+    );
+  });
+
+  it('opens the dialog with the brief on top, no verdict picked and an empty reason', async () => {
+    m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
+    renderTab();
+    fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+    const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+    const brief = within(dialog).getByTestId('detection-case-brief');
+    expect(
+      brief.compareDocumentPosition(within(dialog).getByTestId('shadow-detection-dialog-current-verdict')) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(within(brief).getByTestId('detection-case-brief-recommendation').textContent).toBe(
+      'Recommended: Confirmed abuse -> suspend 2 accounts'
+    );
+    for (const option of ['confirmed_abuse', 'legitimate_human', 'legitimate_automation', 'insufficient_evidence']) {
+      expect(within(dialog).getByTestId(`shadow-detection-verdict-option-${option}`)).not.toBeChecked();
+    }
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-hint').textContent).toContain('Pick a verdict');
+    expect(within(dialog).queryByTestId('shadow-detection-next-step')).toBeNull();
+    const chip = within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-preset-0');
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-helper').textContent).toMatch(
+      /^Recorded in the audit log as "[^"]+"\.$/
+    );
+  });
+
+  it('tells the admin how to proceed when the brief suggests no verdict', async () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        withBrief({
+          conclusion: 'needs_review',
+          headline: 'Network match only, no shared device',
+          reasons: [{ key: 'ip_only_match', text: 'Linked by network only, with no shared device' }],
+          members: abuseBrief.members.map(member => ({ ...member, sharesDevice: false })),
+          recommendedVerdict: null,
+          recommendedAction: { kind: 'none' },
+        })
+      )
+    );
+    renderTab();
+    fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+    const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+    expect(within(dialog).getByTestId('detection-case-brief-recommendation').textContent).toBe(
+      'Recommended: review the accounts below before grading'
+    );
+  });
+
+  const openWithoutBriefs = async () => {
+    m.useShadowDetections.mockReturnValue(queryResult(list()));
+    const { rerender } = renderTab();
+    fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+    const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+    const briefsArrive = () => {
+      m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
+      rerender(
+        <CssVarsProvider theme={appTheme}>
+          <ShadowDetectionsTab />
+        </CssVarsProvider>
+      );
+    };
+    return { dialog, briefsArrive };
+  };
+
+  it('seeds nothing from a brief that arrives after the dialog opened', async () => {
+    const { briefsArrive } = await openWithoutBriefs();
+    briefsArrive();
+    const dialog = screen.getByTestId('shadow-detection-verdict-dialog');
+    expect(within(dialog).getByTestId('detection-case-brief')).toBeTruthy();
+    expect(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
+    expect(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue('');
+  });
+
+  describe('acting on the recommendation', () => {
+    const openDialog = async (data: ShadowDetectionListResponse) => {
+      m.useShadowDetections.mockReturnValue(queryResult(data));
+      renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      return screen.findByTestId('shadow-detection-verdict-dialog');
+    };
+
+    const gradedBy = () => m.bulkDialogProps.mock.calls.at(-1)?.[0]?.detectionGrade;
+
+    it('hands the detection to the bulk suspend to grade, and records no verdict itself', async () => {
+      m.bulkDetectionGrade = { graded: 1, notGraded: 0 };
+      const dialog = await openDialog(withBrief(abuseBrief));
+      const action = within(dialog).getByTestId('detection-case-brief-action-btn');
+      expect(action.textContent).toBe('Confirm abuse and suspend 2 accounts');
+      fireEvent.click(action);
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('hands the detection over even when the admin picked another verdict in the dialog', async () => {
+      m.bulkDetectionGrade = { graded: 1, notGraded: 0 };
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-insufficient_evidence'));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+    });
+
+    it('hands the related unreviewed detections over too when that box is ticked', async () => {
+      const RELATED_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
+      m.bulkDetectionGrade = { graded: 2, notGraded: 0 };
+      const dialog = await openDialog({
+        ...withBrief(abuseBrief),
+        data: [
+          detection({ userIds: [FIRST] }),
+          detection({ id: RELATED_ID, revision: 2, userIds: [FIRST], summary: 'Same account, later window' }),
+        ],
+      });
+      expect(within(dialog).getByTestId('shadow-detection-apply-related-checkbox')).toBeChecked();
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(gradedBy()).toEqual({
+        items: [
+          { id: DETECTION_ID, expectedRevision: 4 },
+          { id: RELATED_ID, expectedRevision: 2 },
+        ],
+      });
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    describe("a campaign's direct members", () => {
+      const MEMBER_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
+      const SIBLING_ID = '111111111111111111111111';
+      // A direct member the brief does not recommend acting on.
+      const THIRD = '222222222222222222222222';
+      const campaignBrief = () => ({
+        ...withBrief(abuseBrief),
+        data: [
+          detection({
+            detector: 'accountCampaign',
+            userIds: [FIRST, SECOND, THIRD],
+            group: campaignGroupOf([FIRST, SECOND, THIRD]),
+          }),
+          detection({ id: MEMBER_ID, revision: 2, userIds: [FIRST] }),
+          detection({ id: SIBLING_ID, revision: 3, userIds: [THIRD] }),
+        ],
+      });
+
+      it('hands over only the members the brief acts on, offering no cascade box before a verdict is picked', async () => {
+        m.bulkDetectionGrade = { graded: 2, notGraded: 0 };
+        const dialog = await openDialog(campaignBrief());
+        expect(within(dialog).queryByTestId('shadow-detection-apply-campaign-checkbox')).toBeNull();
+        expect(within(dialog).getByTestId('shadow-detection-brief-cascade-note').textContent).toContain(
+          'also grades the 1 detection of the members it acts on'
+        );
+        fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+        expect(gradedBy()).toEqual({
+          items: [
+            { id: DETECTION_ID, expectedRevision: 4 },
+            { id: MEMBER_ID, expectedRevision: 2 },
+          ],
+        });
+      });
+
+      it('ticks the box once a verdict is picked', async () => {
+        const dialog = await openDialog(campaignBrief());
+        fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-legitimate_automation'));
+        fireEvent.click(
+          within(screen.getByTestId('shadow-detection-verdict-dialog')).getByTestId(
+            'shadow-detection-verdict-option-confirmed_abuse'
+          )
+        );
+        const open = screen.getByTestId('shadow-detection-verdict-dialog');
+        expect(within(open).getByTestId('shadow-detection-apply-campaign-checkbox')).toBeChecked();
+        expect(within(open).queryByTestId('shadow-detection-brief-cascade-note')).toBeNull();
+      });
+
+      it('leaves the members out of the brief action once the box is unticked, and drops the note', async () => {
+        m.bulkDetectionGrade = { graded: 1, notGraded: 0 };
+        const dialog = await openDialog(campaignBrief());
+        fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+        const open = screen.getByTestId('shadow-detection-verdict-dialog');
+        fireEvent.click(within(open).getByTestId('shadow-detection-apply-campaign-checkbox'));
+        expect(within(open).queryByTestId('shadow-detection-brief-cascade-note')).toBeNull();
+        fireEvent.click(within(open).getByTestId('detection-case-brief-action-btn'));
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+        expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
+      });
+
+      it('shows the note again when the box was re-ticked and the verdict then moved off confirmed abuse', async () => {
+        const dialog = await openDialog(campaignBrief());
+        fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+        const open = screen.getByTestId('shadow-detection-verdict-dialog');
+        fireEvent.click(within(open).getByTestId('shadow-detection-apply-campaign-checkbox'));
+        fireEvent.click(within(open).getByTestId('shadow-detection-apply-campaign-checkbox'));
+        fireEvent.click(within(open).getByTestId('shadow-detection-verdict-option-legitimate_human'));
+        expect(within(open).queryByTestId('shadow-detection-apply-campaign-checkbox')).toBeNull();
+        expect(within(open).getByTestId('shadow-detection-brief-cascade-note')).toBeTruthy();
+      });
+
+      it('does not offer a member the brief left alone in the follow-up Record', async () => {
+        m.bulkDetectionGrade = { graded: 1, notGraded: 1 };
+        m.bulkMutateAsync.mockResolvedValue({ graded: [], conflicts: [], missing: [], failed: [] });
+        const dialog = await openDialog(campaignBrief());
+        fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+        const open = screen.getByTestId('shadow-detection-verdict-dialog');
+        await within(open).findByText(/1 detection was not graded confirmed abuse/);
+        expect(within(open).getByTestId('shadow-detection-apply-campaign-checkbox')).toBeChecked();
+        expect(within(open).getByText(/the 1 open detection of this campaign's direct members$/)).toBeTruthy();
+        fireEvent.click(within(open).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
+        await waitFor(() =>
+          expect(m.bulkMutateAsync).toHaveBeenCalledWith(
+            expect.objectContaining({
+              items: [
+                { id: DETECTION_ID, expectedRevision: 4 },
+                { id: MEMBER_ID, expectedRevision: 2 },
+              ],
+              verdict: 'confirmed_abuse',
+            })
+          )
+        );
+      });
+
+      it('grades the members it acts on even when another verdict is picked', async () => {
+        m.bulkDetectionGrade = { graded: 2, notGraded: 0 };
+        const dialog = await openDialog(campaignBrief());
+        fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-legitimate_human'));
+        // Grading against the brief clears its reason, which remounts the dialog form.
+        const current = await screen.findByTestId('shadow-detection-verdict-dialog');
+        fireEvent.click(within(current).getByTestId('detection-case-brief-action-btn'));
+        fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+        expect(gradedBy()).toEqual({
+          items: [
+            { id: DETECTION_ID, expectedRevision: 4 },
+            { id: MEMBER_ID, expectedRevision: 2 },
+          ],
+        });
+      });
+    });
+
+    it('hands over only the related detections when this one is already confirmed as abuse', async () => {
+      const RELATED_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
+      const dialog = await openDialog({
+        ...withBrief(abuseBrief),
+        data: [
+          detection({ userIds: [FIRST], verdict: 'confirmed_abuse' }),
+          detection({ id: RELATED_ID, revision: 2, userIds: [FIRST], summary: 'Same account, later window' }),
+        ],
+      });
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(gradedBy()).toEqual({ items: [{ id: RELATED_ID, expectedRevision: 2 }] });
+    });
+
+    it('grades nothing for a detection already confirmed as abuse', async () => {
+      const dialog = await openDialog({
+        ...withBrief(abuseBrief),
+        data: [detection({ verdict: 'confirmed_abuse' })],
+      });
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(gradedBy()).toBeUndefined();
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('keeps the dialog open to grade by hand when the accounts changed but a detection was not graded', async () => {
+      m.bulkDetectionGrade = { graded: 0, notGraded: 1 };
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      const open = screen.getByTestId('shadow-detection-verdict-dialog');
+      expect(
+        await within(open).findByText(
+          'The accounts were updated, but 1 detection was not graded confirmed abuse. Record the verdict here.'
+        )
+      ).toBeTruthy();
+      expect(within(open).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).toBeChecked();
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("seeds the action's reason so the preselected verdict can be recorded straight away", async () => {
+      m.bulkDetectionGrade = { graded: 0, notGraded: 1 };
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      const open = screen.getByTestId('shadow-detection-verdict-dialog');
+      await within(open).findByText(/not graded confirmed abuse/);
+      const reason = caseBriefReason(abuseBrief).note;
+      expect(within(open).getByTestId('shadow-detection-verdict-dialog-reason-input')).toHaveValue(reason);
+      const confirm = within(open).getByTestId('shadow-detection-verdict-dialog-confirm-btn');
+      expect(confirm).toBeEnabled();
+      fireEvent.click(confirm);
+      await waitFor(() =>
+        expect(m.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'confirmed_abuse', reason }))
+      );
+    });
+
+    it('counts every detection as not graded when the grading step failed on the server', async () => {
+      const RELATED_ID = 'eeeeeeeeeeeeeeeeeeeeeeee';
+      m.bulkDetectionGrade = { graded: 0, notGraded: 2, failed: true };
+      const dialog = await openDialog({
+        ...withBrief(abuseBrief),
+        data: [
+          detection({ userIds: [FIRST] }),
+          detection({ id: RELATED_ID, revision: 2, userIds: [FIRST], summary: 'Same account, later window' }),
+        ],
+      });
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(
+        await within(screen.getByTestId('shadow-detection-verdict-dialog')).findByText(
+          /The accounts were updated, but 2 detections were not graded confirmed abuse/
+        )
+      ).toBeTruthy();
+    });
+
+    it('says no detection was graded when no account was changed', async () => {
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(
+        await within(screen.getByTestId('shadow-detection-verdict-dialog')).findByText(
+          'No account was changed, so no detection was graded.'
+        )
+      ).toBeTruthy();
+    });
+
+    it('records no verdict and closes when the bulk write goes to approval', async () => {
+      m.bulkPending = true;
+      const dialog = await openDialog(withBrief(abuseBrief));
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      expect(gradedBy()).toEqual({ items: [{ id: DETECTION_ID, expectedRevision: 4 }] });
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull());
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('offers Contain with the domain for a block-domain recommendation', async () => {
+      const dialog = await openDialog(
+        withBrief({
+          ...abuseBrief,
+          recommendedAction: { kind: 'block_domain', domain: 'throwaway.example.test', userIds: [FIRST, SECOND] },
+        })
+      );
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      expect(within(dialog).getByTestId('detection-case-brief-action-btn').textContent).toBe(
+        'Confirm abuse, block throwaway.example.test and contain 2 accounts'
+      );
+      expect(screen.getByTestId('bulk-dialog-stub-contain')).toBeTruthy();
+    });
+
+    it('offers no action when the brief recommends none', async () => {
+      const dialog = await openDialog(withBrief({ ...abuseBrief, recommendedAction: { kind: 'none' } }));
+      expect(within(dialog).queryByTestId('detection-case-brief-action-btn')).toBeNull();
+    });
+  });
+
+  describe('typed reasons across rows and verdicts', () => {
+    const NEXT_ID = 'dddddddddddddddddddddddd';
+    const NEXT_SUMMARY = '4 signups from one IP in 60 minutes';
+    const nextAbuseBrief = {
+      ...abuseBrief,
+      reasons: [{ key: 'shared_device' as const, text: '3 accounts signed in from the same device' }],
+    };
+    const openFirstOfTwo = async (nextBrief: ShadowDetectionListResponse['briefs'][number]['brief']) => {
+      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: detection({ verdict: 'confirmed_abuse' }) });
+      m.useShadowDetections.mockReturnValue(
+        queryResult({
+          ...withBrief(abuseBrief),
+          data: [detection(), detection({ id: NEXT_ID, summary: NEXT_SUMMARY })],
+          briefs: [
+            { detectionId: DETECTION_ID, brief: abuseBrief },
+            { detectionId: NEXT_ID, brief: nextBrief },
+          ],
+        })
+      );
+      renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      return screen.findByTestId('shadow-detection-verdict-dialog');
+    };
+    const saveAndNext = async (dialog: HTMLElement) => {
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-secondary-btn'));
+      await waitFor(() => expect(m.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: DETECTION_ID })));
+      const next = await screen.findByTestId('shadow-detection-verdict-dialog');
+      await waitFor(() => expect(within(next).getByText(NEXT_SUMMARY)).toBeTruthy());
+      return next;
+    };
+    const reasonInput = (dialog: HTMLElement) =>
+      within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input');
+
+    it('keeps a typed reason on Save and next, even when the next row has a brief', async () => {
+      const dialog = await openFirstOfTwo(nextAbuseBrief);
+      fireEvent.change(reasonInput(dialog), { target: { value: 'Looked at the accounts myself' } });
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+      const next = await saveAndNext(dialog);
+      expect(reasonInput(next)).toHaveValue('Looked at the accounts myself');
+      expect(within(next).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
+    });
+
+    it("does not carry a brief action's reason to the next row", async () => {
+      m.bulkDetectionGrade = { graded: 0, notGraded: 1 };
+      const dialog = await openFirstOfTwo(nextAbuseBrief);
+      fireEvent.click(within(dialog).getByTestId('detection-case-brief-action-btn'));
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+      const seeded = screen.getByTestId('shadow-detection-verdict-dialog');
+      await within(seeded).findByText(/not graded confirmed abuse/);
+      expect(reasonInput(seeded)).toHaveValue(caseBriefReason(abuseBrief).note);
+      const next = await saveAndNext(seeded);
+      expect(m.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: DETECTION_ID, reason: caseBriefReason(abuseBrief).note })
+      );
+      expect(reasonInput(next)).toHaveValue('');
+      expect(within(next).getByTestId('shadow-detection-verdict-option-confirmed_abuse')).not.toBeChecked();
+    });
+
+    it('leaves a typed reason alone when the admin grades against the brief', async () => {
+      m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
+      renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+      fireEvent.change(reasonInput(dialog), { target: { value: 'Known research team' } });
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-legitimate_human'));
+      expect(reasonInput(dialog)).toHaveValue('Known research team');
+      expect(within(dialog).getByTestId('shadow-detection-verdict-option-legitimate_human')).toBeChecked();
+    });
+  });
+
+  it('falls back to the detector summary alone when the list has no briefs', () => {
+    m.useShadowDetections.mockReturnValue(queryResult(list()));
+    renderTab();
+    expect(screen.queryByTestId(`detection-case-brief-row-${DETECTION_ID}`)).toBeNull();
+    expect(screen.getByText('3 signups from one IP in 180 minutes')).toBeTruthy();
+  });
+});
+
 describe('ShadowDetectionsTab why explanations', () => {
   const REVIEWER_ID = 'dddddddddddddddddddddddd';
   const graded = (source: 'review' | 'suspension') =>
@@ -1830,5 +2645,365 @@ describe('ShadowDetectionsTab bulk selection and automation verdicts', () => {
     m.search = { detectionVerdict: 'automated' };
     renderTab();
     expect(m.useShadowDetections).toHaveBeenCalledWith({ detector: undefined, verdict: 'automated' });
+  });
+});
+
+const campaignGroupOf = (direct: string[], transitive: string[] = [], truncated = false): CampaignGroupRow => ({
+  policyVersion: 1,
+  window: { from: '2026-10-27T10:00:00.000Z', to: '2026-10-30T10:00:00.000Z' },
+  firstObservedAt: '2026-10-29T10:00:00.000Z',
+  lastObservedAt: '2026-10-30T10:00:00.000Z',
+  members: [
+    ...direct.map(userId => ({
+      userId,
+      membership: 'direct' as const,
+      linkCount: 2,
+      signedUpAt: '2026-10-29T09:00:00.000Z',
+    })),
+    ...transitive.map(userId => ({
+      userId,
+      membership: 'transitive' as const,
+      linkCount: 1,
+      signedUpAt: '2026-10-29T09:00:00.000Z',
+    })),
+  ],
+  links: [],
+  evidence: [
+    {
+      relationship: 'fingerprint',
+      axis: 'client',
+      value: 'fp',
+      label: 'Client fingerprint fp',
+      population: 3,
+      userIds: direct,
+    },
+  ],
+  ignored: [],
+  unknown: { fingerprint: 0, network: 0 },
+  truncated,
+  totals: { direct: direct.length, transitive: transitive.length, links: direct.length },
+});
+
+describe('campaign nesting', () => {
+  const [memberA, memberB, memberC, outsider, transitiveMember] = ['1', '2', '3', '4', '5'].map(char =>
+    char.repeat(24)
+  );
+  const [campaignId, otherCampaignId] = ['c1', 'c2'].map(prefix => prefix.padEnd(24, '0'));
+  const campaign = (id = campaignId, members = campaignGroupOf([memberA, memberB, memberC])): ShadowDetectionRow =>
+    detection({
+      id,
+      detector: 'accountCampaign',
+      summary: '3 accounts linked by client fingerprint',
+      userIds: members.members.map(member => member.userId),
+      group: members,
+    });
+  const single = (id: string, userId: string, over: Partial<ShadowDetectionRow> = {}): ShadowDetectionRow =>
+    detection({ id: id.padEnd(24, '0'), userIds: [userId], ...over });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    m.search = {};
+    m.verdictError = null;
+    m.currentUser = { isAdmin: true };
+    m.advisory = { data: undefined };
+  });
+
+  it('nests covered single-account rows, graded or not, and leaves uncovered rows out', () => {
+    const graded = single('a2', memberA, { verdict: 'legitimate_human' });
+    const rows = [campaign(), single('a1', memberA), graded, single('b1', memberB), single('d1', outsider)];
+    expect(nestUnderCampaigns(rows)).toEqual([{ campaign: rows[0], members: [rows[1], graded, rows[3]] }]);
+  });
+
+  it('nests transitive members, puts a shared member under the first campaign only, and skips empty or groupless campaigns', () => {
+    const first = campaign(campaignId, campaignGroupOf([memberA, memberB], [transitiveMember]));
+    const second = campaign(otherCampaignId, campaignGroupOf([memberA, memberC]));
+    const groupless = detection({
+      id: 'c3'.padEnd(24, '0'),
+      detector: 'accountCampaign',
+      userIds: [memberC],
+      group: null,
+    });
+    const shared = single('a1', memberA);
+    const viaTransitive = single('e1', transitiveMember);
+    expect(nestUnderCampaigns([first, second, groupless, shared, viaTransitive])).toEqual([
+      { campaign: first, members: [shared, viaTransitive] },
+    ]);
+    expect(nestUnderCampaigns([])).toEqual([]);
+    expect(nestUnderCampaigns([second])).toEqual([]);
+  });
+
+  it("qualifies the related count when the list or the campaign's stored lists were cut", () => {
+    expect(relatedCountLabel(1, false, false)).toBe('+1 related detection');
+    expect(relatedCountLabel(3, true, false)).toBe('+3 related detections among the loaded detections');
+    expect(relatedCountLabel(2, false, true)).toBe(
+      "+2 related detections; the campaign's stored member or link list was cut to its cap"
+    );
+  });
+
+  it('nests member rows under the campaign by default, keeps others headerless, and toggles to account groups', () => {
+    const rows = [
+      single('d1', outsider),
+      single('a1', memberA),
+      campaign(),
+      single('b1', memberB),
+      single('a2', memberA),
+    ];
+    m.useShadowDetections.mockReturnValue(queryResult(list({ data: rows })));
+    renderTab();
+
+    const header = screen.getByTestId(`admin-table-group-campaign-${campaignId}`);
+    expect(within(header).getByText('3 accounts linked by client fingerprint')).toBeTruthy();
+    expect(within(header).getByTestId(`shadow-detection-campaign-related-count-${campaignId}`).textContent).toBe(
+      '+3 related detections'
+    );
+    const order = () => screen.getAllByTestId(/^shadow-detection-row-/).map(row => row.dataset.testid);
+    expect(order()).toEqual(
+      [campaignId, rows[1].id, rows[3].id, rows[4].id, rows[0].id].map(id => `shadow-detection-row-${id}`)
+    );
+    expect(screen.queryByTestId(`admin-table-group-${memberA}`)).toBeNull();
+
+    fireEvent.click(screen.getByTestId('shadow-detection-group-toggle'));
+    expect(screen.queryByTestId(`admin-table-group-campaign-${campaignId}`)).toBeNull();
+    expect(screen.getByTestId(`admin-table-group-${memberA}`)).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('shadow-detection-group-toggle'));
+    expect(screen.getByTestId(`admin-table-group-campaign-${campaignId}`)).toBeTruthy();
+  });
+
+  it('says the count covers only the loaded detections when the list was truncated', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(list({ data: [campaign(), single('a1', memberA)], truncated: true }))
+    );
+    renderTab();
+    expect(screen.getByTestId(`shadow-detection-campaign-related-count-${campaignId}`).textContent).toBe(
+      '+1 related detection among the loaded detections'
+    );
+  });
+
+  it('cascades only to open detections of direct members', () => {
+    const owner = campaign(campaignId, campaignGroupOf([memberA, memberB], [transitiveMember]));
+    const open = single('a1', memberA);
+    const graded = single('b1', memberB, { verdict: 'legitimate_human' });
+    const viaTransitive = single('e1', transitiveMember);
+    expect(campaignCascade(owner, [open, graded, viaTransitive])).toEqual([open]);
+  });
+
+  describe('grading a campaign', () => {
+    const owner = campaign(campaignId, campaignGroupOf([memberA, memberB, memberC], [transitiveMember]));
+    const openA = single('a1', memberA, { revision: 2 });
+    const gradedA = single('a2', memberA, { verdict: 'legitimate_human' });
+    const openB = single('b1', memberB, { revision: 7 });
+    const viaTransitive = single('e1', transitiveMember);
+    const unrelated = single('d1', outsider);
+    const openCampaignDialog = async () => {
+      m.useShadowDetections.mockReturnValue(
+        queryResult(list({ data: [owner, openA, gradedA, openB, viaTransitive, unrelated] }))
+      );
+      renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${campaignId}`));
+      return screen.findByTestId('shadow-detection-verdict-dialog');
+    };
+    const confirm = (dialog: HTMLElement) => {
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-preset-0'));
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
+    };
+
+    it('records confirmed abuse on the campaign and its open direct-member detections', async () => {
+      m.bulkMutateAsync.mockResolvedValue({ graded: [owner, openA, openB], conflicts: [], missing: [], failed: [] });
+      const dialog = await openCampaignDialog();
+      expect(within(dialog).queryByTestId('shadow-detection-apply-campaign-checkbox')).toBeNull();
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+      const box = within(dialog).getByTestId('shadow-detection-apply-campaign-checkbox');
+      expect(box).toBeChecked();
+      expect(within(dialog).getByText(/the 2 open detections of this campaign's direct members$/)).toBeTruthy();
+      confirm(dialog);
+
+      await waitFor(() =>
+        expect(m.bulkMutateAsync).toHaveBeenCalledWith({
+          items: [
+            { id: campaignId, expectedRevision: 4 },
+            { id: openA.id, expectedRevision: 2 },
+            { id: openB.id, expectedRevision: 7 },
+          ],
+          verdict: 'confirmed_abuse',
+          reason: 'Reviewed account activity',
+        })
+      );
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('records the assessment decision on the campaign and cascades the members in bulk', async () => {
+      m.advisory = {
+        data: {
+          advisories: [
+            {
+              userId: memberA,
+              detectionId: campaignId,
+              assessmentId: 'assessment-1',
+              detector: 'accountCampaign',
+              abuseProbability: 0.9,
+              assessedAt: '2026-10-30T11:00:00.000Z',
+            },
+          ],
+        },
+      };
+      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: { ...owner, verdict: 'confirmed_abuse' } });
+      m.bulkMutateAsync.mockResolvedValue({ graded: [openA, openB], conflicts: [], missing: [], failed: [] });
+      m.useShadowDetections.mockReturnValue(
+        queryResult(list({ data: [owner, openA, gradedA, openB, viaTransitive, unrelated] }))
+      );
+      renderTab();
+      fireEvent.keyDown(screen.getByTestId(`shadow-detection-row-${campaignId}`), { key: 'a' });
+      const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+      expect(within(dialog).getByTestId('shadow-detection-apply-campaign-checkbox')).toBeChecked();
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
+
+      await waitFor(() =>
+        expect(m.bulkMutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({
+            items: [
+              { id: openA.id, expectedRevision: 2 },
+              { id: openB.id, expectedRevision: 7 },
+            ],
+            verdict: 'confirmed_abuse',
+          })
+        )
+      );
+      expect(m.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ id: campaignId, aiDecision: { assessmentId: 'assessment-1' } })
+      );
+    });
+
+    it('grades no member when the assessed campaign verdict conflicts', async () => {
+      m.advisory = {
+        data: {
+          advisories: [
+            {
+              userId: memberA,
+              detectionId: campaignId,
+              assessmentId: 'assessment-1',
+              detector: 'accountCampaign',
+              abuseProbability: 0.9,
+              assessedAt: '2026-10-30T11:00:00.000Z',
+            },
+          ],
+        },
+      };
+      m.mutateAsync.mockResolvedValue({ status: 'conflict', item: { ...owner, revision: 5 }, message: null });
+      m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA, openB] })));
+      renderTab();
+      fireEvent.keyDown(screen.getByTestId(`shadow-detection-row-${campaignId}`), { key: 'a' });
+      const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
+
+      await waitFor(() => expect(m.mutateAsync).toHaveBeenCalledTimes(1));
+      await screen.findByText(/Another admin graded this detection first/);
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('does not record the assessed campaign verdict twice when the member batch is retried', async () => {
+      m.advisory = {
+        data: {
+          advisories: [
+            {
+              userId: memberA,
+              detectionId: campaignId,
+              assessmentId: 'assessment-1',
+              detector: 'accountCampaign',
+              abuseProbability: 0.9,
+              assessedAt: '2026-10-30T11:00:00.000Z',
+            },
+          ],
+        },
+      };
+      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: { ...owner, verdict: 'confirmed_abuse' } });
+      m.bulkMutateAsync
+        .mockRejectedValueOnce(new Error('Network down'))
+        .mockResolvedValue({ graded: [openA, openB], conflicts: [], missing: [], failed: [] });
+      m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA, openB] })));
+      renderTab();
+      fireEvent.keyDown(screen.getByTestId(`shadow-detection-row-${campaignId}`), { key: 'a' });
+      const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
+      await waitFor(() => expect(m.bulkMutateAsync).toHaveBeenCalledTimes(1));
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
+
+      await waitFor(() => expect(m.bulkMutateAsync).toHaveBeenCalledTimes(2));
+      expect(m.mutateAsync).toHaveBeenCalledTimes(1);
+    });
+
+    it('says the cascade covers only the loaded rows when the list was truncated', async () => {
+      m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA], truncated: true })));
+      renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${campaignId}`));
+      const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+      expect(
+        within(dialog).getByText(/the 1 open detection of this campaign's direct members \(loaded rows only\)$/)
+      ).toBeTruthy();
+    });
+
+    it('says a selected campaign is graded alone in the selection dialog', () => {
+      m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA] })));
+      renderTab();
+      fireEvent.click(within(screen.getByTestId(`admin-table-select-${campaignId}`)).getByRole('checkbox'));
+      fireEvent.click(screen.getByTestId('shadow-detection-bulk-grade-btn'));
+      expect(screen.getByTestId('shadow-detection-bulk-verdict-dialog').textContent).toContain(
+        "A selected campaign is graded alone: its members' detections are graded only if selected too."
+      );
+    });
+
+    it('records any other verdict on the campaign alone', async () => {
+      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: { ...owner, verdict: 'legitimate_human' } });
+      const dialog = await openCampaignDialog();
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-legitimate_human'));
+      expect(within(dialog).queryByTestId('shadow-detection-apply-campaign-checkbox')).toBeNull();
+      confirm(dialog);
+
+      await waitFor(() =>
+        expect(m.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({ id: campaignId, verdict: 'legitimate_human' })
+        )
+      );
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('records confirmed abuse on the campaign alone when the box is unticked', async () => {
+      m.mutateAsync.mockResolvedValue({ status: 'recorded', item: { ...owner, verdict: 'confirmed_abuse' } });
+      const dialog = await openCampaignDialog();
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-apply-campaign-checkbox'));
+      confirm(dialog);
+
+      await waitFor(() =>
+        expect(m.mutateAsync).toHaveBeenCalledWith(
+          expect.objectContaining({ id: campaignId, verdict: 'confirmed_abuse' })
+        )
+      );
+      expect(m.bulkMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('surfaces a member detection that changed since the page loaded', async () => {
+      m.bulkMutateAsync.mockResolvedValue({
+        graded: [owner, openA],
+        conflicts: [{ ...openB, revision: 8 }],
+        missing: [],
+        failed: [],
+      });
+      const dialog = await openCampaignDialog();
+      fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+      confirm(dialog);
+
+      expect((await screen.findByTestId('shadow-detection-bulk-notice')).textContent).toContain(
+        '1 detection changed since this page loaded and kept their verdict'
+      );
+    });
+  });
+
+  it('shows no campaign header when no member detection is listed', () => {
+    m.useShadowDetections.mockReturnValue(queryResult(list({ data: [campaign(), single('d1', outsider)] })));
+    renderTab();
+    expect(screen.queryByTestId(`admin-table-group-campaign-${campaignId}`)).toBeNull();
   });
 });

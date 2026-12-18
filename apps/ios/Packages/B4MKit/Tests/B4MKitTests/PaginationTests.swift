@@ -60,6 +60,151 @@ final class SessionsViewModelTests: XCTestCase {
     XCTAssertEqual(cursors, [nil, "c2"])
   }
 
+  func testLoadAllPagesSurfacesAnOlderMatchUnderAQuery() async {
+    let api = FakeAPI()
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("a"), Samples.session("b")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.session("c"), Samples.session("d")], nextCursor: "c3"),
+      "c3": Page(items: [Samples.session("e")], nextCursor: nil),
+    ])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache(), pageSize: 2)
+    await model.refresh()
+    XCTAssertTrue(SessionSearch.filter(model.sessions, query: Samples.session("e").title).isEmpty)
+
+    await model.loadAllPages()
+
+    XCTAssertFalse(model.hasMore)
+    XCTAssertEqual(model.sessions.map(\.id), ["a", "b", "c", "d", "e"])
+    XCTAssertEqual(SessionSearch.filter(model.sessions, query: Samples.session("e").title).map(\.id), ["e"])
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil, "c2", "c3"])
+  }
+
+  func testLoadAllPagesWaitsOutAPageAlreadyInFlight() async {
+    let api = FakeAPI()
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("a"), Samples.session("b")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.session("c"), Samples.session("d")], nextCursor: "c3"),
+      "c3": Page(items: [Samples.session("e")], nextCursor: nil),
+    ])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache(), pageSize: 2)
+    await model.refresh()
+
+    await api.holdSessionLists()
+    let rowTriggered = Task { await model.loadMore() }
+    while !model.isLoadingMore { await Task.yield() }
+    let search = Task { await model.loadAllPages() }
+    try? await Task.sleep(for: .milliseconds(120))
+    await api.releaseSessionLists()
+    await rowTriggered.value
+    await search.value
+
+    XCTAssertFalse(model.hasMore)
+    XCTAssertEqual(model.sessions.map(\.id), ["a", "b", "c", "d", "e"])
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil, "c2", "c3"])
+  }
+
+  func testLoadAllPagesWithNothingMoreIsANoOp() async {
+    let api = FakeAPI()
+    await api.setSessionPages([nil: Page(items: [Samples.session("a")], nextCursor: nil)])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache())
+    await model.refresh()
+
+    await model.loadAllPages()
+
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil])
+  }
+
+  func testALoadMoreDroppedByARefreshIsNotAppendedAndTheNextPageLoadsOnItsOwn() async {
+    let api = FakeAPI()
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("a")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.session("b")], nextCursor: nil),
+    ])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache())
+    await model.refresh()
+    await api.holdSessionList(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.sessionCursors.count < 2 { await Task.yield() }
+
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("x")], nextCursor: "r2"),
+      "c2": Page(items: [Samples.session("b")], nextCursor: nil),
+      "r2": Page(items: [Samples.session("y")], nextCursor: nil),
+    ])
+    await model.refresh()
+    XCTAssertEqual(model.sessions.map(\.id), ["x"])
+    await api.releaseSessionList(cursor: "c2")
+    await loadMore.value
+
+    XCTAssertEqual(model.sessions.map(\.id), ["x", "y"])
+    XCTAssertNil(model.loadMoreError)
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "r2"])
+  }
+
+  func testACancelledLoadMoreDroppedByARefreshRetriesOutsideItsTaskWithoutAnOfflineError() async {
+    let api = FakeAPI()
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("a")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.session("b")], nextCursor: nil),
+    ])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache())
+    await model.refresh()
+    await api.holdSessionList(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.sessionCursors.count < 2 { await Task.yield() }
+
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("x")], nextCursor: "r2"),
+      "r2": Page(items: [Samples.session("y")], nextCursor: nil),
+    ])
+    await model.refresh()
+    loadMore.cancel()
+    await api.releaseSessionList(cursor: "c2")
+    await loadMore.value
+
+    await waitUntil("retried page") { await model.sessions.map(\.id) == ["x", "y"] }
+    XCTAssertNil(model.loadMoreError)
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, "r2"])
+  }
+
+  func testARetryArmedBeforeAnAccountResetNeverFiresForTheNextAccount() async {
+    let api = FakeAPI()
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("a")], nextCursor: "c2"),
+      "c2": Page(items: [Samples.session("b")], nextCursor: nil),
+    ])
+    let model = SessionsViewModel(api: api, cache: InMemorySessionListCache())
+    await model.refresh()
+    await api.holdSessionList(cursor: "c2")
+    let loadMore = Task { await model.loadMore() }
+    while await api.sessionCursors.count < 2 { await Task.yield() }
+    await model.refresh()
+    await api.holdSessionList(cursor: nil)
+    let staleRefresh = Task { await model.refresh() }
+    while await api.sessionCursors.count < 4 { await Task.yield() }
+    // The load-more lands while the second refresh is still running, so its retry stays armed.
+    await api.releaseSessionList(cursor: "c2")
+    await loadMore.value
+
+    model.reset()
+    await api.setSessionPages([
+      nil: Page(items: [Samples.session("x")], nextCursor: "n2"),
+      "n2": Page(items: [Samples.session("y")], nextCursor: nil),
+    ])
+    await model.refresh()
+    await api.releaseSessionList(cursor: nil)
+    await staleRefresh.value
+
+    XCTAssertEqual(model.sessions.map(\.id), ["x"])
+    let cursors = await api.sessionCursors
+    XCTAssertEqual(cursors, [nil, "c2", nil, nil, nil])
+  }
+
   func testPullToRefreshResetsToTheFirstPage() async {
     let api = FakeAPI()
     await api.setSessionPages([

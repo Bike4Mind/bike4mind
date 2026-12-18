@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   type AttachmentLakeAccess,
   CHUNK_STALL_REASONS,
@@ -41,15 +42,19 @@ import {
   BadRequestError,
 } from '@bike4mind/common';
 import mongoose, { Model, PipelineStage, Schema } from 'mongoose';
-import { getAtlasIndexForModel, getAtlasIndexStatus as getAtlasIndexStatusForModel } from '@bike4mind/fab-pipeline';
+import {
+  getAtlasIndexForModel,
+  getAtlasIndexStatus as getAtlasIndexStatusForModel,
+} from '@bike4mind/fab-pipeline/atlasSearchIndex';
 import { convertId, convertIds, softDeletePlugin, usableObjectIds } from '../../utils/mongo';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
-import { addLowercaseField, USE_DOCUMENTDB } from '../../utils/documentdb-compat';
+import { addLowercaseField } from '../../utils/lowercaseField';
 import { ShareableDocumentRepository, ShareableDocumentSchema } from './SharableDocumentModel';
 import {
   buildFabFileSearchQuery,
   buildLakeArms,
   buildOwnershipConditions,
+  buildSessionSummaryExclusionFilter,
   escapeRegex,
   type FabFileSearchParams,
 } from '../../queries/fabFileSearchQuery';
@@ -628,8 +633,7 @@ export class FabFileChunkRepository extends BaseRepository<IFabFileChunkDocument
     ];
 
     // any: $vectorSearch and the $meta vectorSearchScore projection are Atlas-only aggregation
-    // syntax outside Mongoose's typed PipelineStage union; see documentdb-compat.ts's module
-    // header for the same any-at-the-aggregation-boundary rationale.
+    // syntax outside Mongoose's typed PipelineStage union.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const docs = await this.fabFileChunkModel.aggregate(pipeline as any);
     return docs.map((d: { _id: unknown; fabFileId: unknown; text?: string; score: number }) => ({
@@ -697,9 +701,11 @@ export class FabFileChunkRepository extends BaseRepository<IFabFileChunkDocument
    */
   async backfillCharLengthByIds(chunkIds: string[]): Promise<number> {
     if (chunkIds.length === 0) return 0;
-    const result = await this.fabFileChunkModel.updateMany({ _id: { $in: chunkIds } }, [
-      { $set: { charLength: { $strLenCP: '$text' } } },
-    ]);
+    const result = await this.fabFileChunkModel.updateMany(
+      { _id: { $in: chunkIds } },
+      [{ $set: { charLength: { $strLenCP: '$text' } } }],
+      { updatePipeline: true }
+    );
     return result.modifiedCount;
   }
 
@@ -851,6 +857,14 @@ const METADATA_ONLY_PROJECTION = { content: 0, chunks: 0, vector: 0, presignedUr
  */
 const CITABLE_PROJECTION =
   '_id deletedAt archivedAt chunkCount vectorizedChunkCount embeddingModel fileName vectorized createdAt';
+
+/**
+ * Public summary fields plus every `IndexStateFile` key (services dataLakeService/retrievalUnavailable.ts),
+ * so `classifyIngestionStatus` sees the same input it would from a full document. Must stay in sync
+ * with that type.
+ */
+export const LAKE_MEMBER_PAGE_PROJECTION =
+  'fileName mimeType fileSize moderationStatus createdAt chunkCount vectorizedChunkCount error chunkStallReason notes chunkRebuildRequestedAt';
 
 /** Row cap for unbounded metadata listings. */
 const CHARGE_STATE_PROJECTION = {
@@ -1268,6 +1282,28 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   }
 
   /**
+   * See IFabFileRepository.findLakeMemberPage. The membership filter and the browse's session-summary
+   * exclusion are each a top-level `$or`, so they are `$and`-ed; spreading both would drop one.
+   */
+  async findLakeMemberPage(scope: DataLakeMembershipScope, { afterId, limit }: { afterId?: string; limit: number }) {
+    if (afterId !== undefined && !mongoose.isObjectIdOrHexString(afterId)) return { data: [], hasMore: false };
+
+    const result = await this.fabFileModel
+      .find({
+        $and: [buildDataLakeMembershipFilter(scope), buildSessionSummaryExclusionFilter()],
+        deletedAt: null,
+        archivedAt: null,
+        ...(afterId !== undefined && { _id: { $gt: convertId(afterId) } }),
+      })
+      .select(LAKE_MEMBER_PAGE_PROJECTION)
+      .sort({ _id: 1 })
+      .limit(limit + 1)
+      .exec();
+
+    return { data: result.slice(0, limit).map(doc => doc.toJSON()), hasMore: result.length > limit };
+  }
+
+  /**
    * Existence only, nothing hydrated. See IFabFileRepository.findExistingIdsByIds for why this is not
    * `findAllByIds`: that one builds a full mongoose document per id to answer the same question.
    */
@@ -1474,12 +1510,12 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     set: Record<string, unknown>,
     filter: Record<string, unknown> = {}
   ): Promise<FabFileChargeState | null> {
-    // new: false is load-bearing - the caller's storage delta is computed from the pre-image.
+    // returnDocument: 'before' is load-bearing - the caller's storage delta is computed from the pre-image.
     const pre = await this.fabFileModel
       .findOneAndUpdate(
         { ...filter, _id: id, deletedAt: null },
         { $set: { ...set, storageChargedAt: new Date() } },
-        { new: false, projection: CHARGE_STATE_PROJECTION }
+        { returnDocument: 'before', projection: CHARGE_STATE_PROJECTION }
       )
       .lean();
     return pre ? toChargeState(pre) : null;
@@ -1629,38 +1665,31 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const prefixPattern = usablePrefixes.map(p => escapeRegex(p)).join('|');
     const prefixRegex = new RegExp(`^(${prefixPattern})`);
 
-    // Each file's matched tag names as a deduped set. The default path filters in place; DocumentDB
-    // compatibility mode unwinds instead, with the $unwind/$match pair the old per-tag counter ran there.
-    const ownTagSet: PipelineStage[] = USE_DOCUMENTDB()
-      ? [
-          { $unwind: '$tags' },
-          { $match: { $and: [{ 'tags.name': { $regex: prefixRegex } }, { 'tags.name': NOT_META_TAG }] } },
-          { $group: { _id: '$_id', own: { $addToSet: '$tags.name' } } },
-        ]
-      : [
-          {
-            $project: {
-              own: {
-                $setUnion: [
-                  {
-                    $filter: {
-                      input: '$tags.name',
-                      cond: {
-                        // $regexMatch throws on a non-string input (the old $match skipped it); tags
-                        // are [Object] in the schema, so test the type first. $and short-circuits.
-                        $and: [
-                          { $eq: [{ $type: '$$this' }, 'string'] },
-                          { $regexMatch: { input: '$$this', regex: prefixRegex } },
-                          { $not: [{ $regexMatch: { input: '$$this', regex: META_TAG_REGEX } }] },
-                        ],
-                      },
-                    },
+    // Each file's matched tag names as a deduped set.
+    const ownTagSet: PipelineStage[] = [
+      {
+        $project: {
+          own: {
+            $setUnion: [
+              {
+                $filter: {
+                  input: '$tags.name',
+                  cond: {
+                    // $regexMatch throws on a non-string input (the old $match skipped it); tags
+                    // are [Object] in the schema, so test the type first. $and short-circuits.
+                    $and: [
+                      { $eq: [{ $type: '$$this' }, 'string'] },
+                      { $regexMatch: { input: '$$this', regex: prefixRegex } },
+                      { $not: [{ $regexMatch: { input: '$$this', regex: META_TAG_REGEX } }] },
+                    ],
                   },
-                ],
+                },
               },
-            },
+            ],
           },
-        ];
+        },
+      },
+    ];
 
     // The aggregate stops at one row per distinct tag set, weighted by how many files share it, and
     // the path expansion runs in JS through the same countTagPathsByTagSet the client trees use, so
@@ -1916,12 +1945,12 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       ? await this.fabFileModel.findOneAndUpdate(
           filter,
           { $set: { 'tags.$[elem].name': newTag } },
-          { new: false, projection: 'userId tags', arrayFilters: [{ 'elem.name': nameRegex }] }
+          { returnDocument: 'before', projection: 'userId tags', arrayFilters: [{ 'elem.name': nameRegex }] }
         )
       : await this.fabFileModel.findOneAndUpdate(
           filter,
           { $pull: { tags: { name: nameRegex } } },
-          { new: false, projection: 'userId tags' }
+          { returnDocument: 'before', projection: 'userId tags' }
         );
     return prior ? prior.toJSON() : null;
   }
@@ -2015,7 +2044,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const result = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId, $or: [{ error: null }, { error: { $exists: false } }, { error: '' }] },
       { $set: failedFileFields(errorMessage) },
-      { new: false }
+      { returnDocument: 'before' }
     );
     return result !== null;
   }
@@ -2030,7 +2059,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const previous = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId },
       { $set: failedFileFields(errorMessage) },
-      { new: false }
+      { returnDocument: 'before' }
     );
     return previous?.error ?? null;
   }
@@ -2095,7 +2124,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
           },
         },
       ],
-      { new: false }
+      { returnDocument: 'before', updatePipeline: true }
     );
     return result !== null;
   }
@@ -2114,7 +2143,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const result = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId, chunkClaimedAt },
       { $set: { chunkClaimedAt, chunkClaimConfirmedAt: new Date() } },
-      { new: false }
+      { returnDocument: 'before' }
     );
     return result !== null;
   }
@@ -2218,7 +2247,10 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   }
 
   /** Shared by a connector's finder and count so the disconnect dialog and the purge agree. */
-  private connectorInDataLakeFilter(connectorFilter: Record<string, string>, datalakeTag: string) {
+  private connectorInDataLakeFilter(
+    connectorFilter: Record<string, string>,
+    datalakeTag: string
+  ): mongoose.QueryFilter<IFabFileDocument> {
     return {
       ...connectorFilter,
       tags: { $elemMatch: { name: datalakeTag } },
@@ -2830,7 +2862,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
    * redelivery was killed the same way until the message reached the DLQ.
    *
    * So the liveness filter, the ordering and the bound all run in the DATABASE, and the projection is
-   * an inclusion list of exactly the three fields the producer reads: the id to fetch chunks by and to
+   * an inclusion list of lightweight identity and readiness fields: the id to fetch chunks by and to
    * persist as its continuation cursor, the file name as the extractor's doc title, and the tag names
    * that decide the evidence tier. The document text comes separately from `fabFileChunkRepository`, so
    * none of the heavy fields are wanted here at all.
@@ -2848,7 +2880,9 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   async findLakeMemoryExtractionMembers(
     scope: DataLakeMembershipScope,
     options: { after?: string | null; limit: number }
-  ): Promise<Array<{ fabFileId: string; fileName?: string; tags: { name: string }[] }>> {
+  ): Promise<
+    Array<{ fabFileId: string; fileName?: string; tags: { name: string }[]; chunkCount?: number; isChunking?: boolean }>
+  > {
     const after = options.after && mongoose.Types.ObjectId.isValid(options.after) ? convertId(options.after) : null;
     return this.fabFileModel.aggregate([
       {
@@ -2868,6 +2902,8 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
           _id: 0,
           fabFileId: { $toString: '$_id' },
           fileName: 1,
+          chunkCount: 1,
+          isChunking: 1,
           // Only the tag NAME, as in findLakeConvergenceMembers: a lake member can carry many tags and
           // the tier decision reads nothing else off them.
           tags: { $map: { input: { $ifNull: ['$tags', []] }, as: 't', in: { name: '$$t.name' } } },
@@ -3117,20 +3153,24 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     // nulled and would otherwise downgrade the accurate "passages removed" reason to the
     // never-chunked one. fabFileChunkQueue's visibility timeout is 60 minutes with `dlq: {retry: 3}`,
     // so a second delivery is an ordinary occurrence. An existing chunk-arm reason is kept as-is.
-    await this.fabFileModel.updateOne({ _id: id }, [
-      {
-        $set: {
-          chunkStallReason: {
-            $cond: [
-              { $in: ['$chunkStallReason', [...CHUNKLESS_STALL_REASONS]] },
-              '$chunkStallReason',
-              { $cond: [{ $ifNull: ['$chunkRebuildRequestedAt', false] }, 'rechunkPaused', 'unchunkedPaused'] },
-            ],
+    await this.fabFileModel.updateOne(
+      { _id: id },
+      [
+        {
+          $set: {
+            chunkStallReason: {
+              $cond: [
+                { $in: ['$chunkStallReason', [...CHUNKLESS_STALL_REASONS]] },
+                '$chunkStallReason',
+                { $cond: [{ $ifNull: ['$chunkRebuildRequestedAt', false] }, 'rechunkPaused', 'unchunkedPaused'] },
+              ],
+            },
+            chunkRebuildRequestedAt: null,
           },
-          chunkRebuildRequestedAt: null,
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
   }
 
   async resetChunkStateByIds(ids: string[], options: { concurrency?: number } = {}): Promise<string[]> {
@@ -3515,16 +3555,20 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       // lake's own archive gets both cleared, any other value (a different lake's stamp, or none)
       // only un-deletes and keeps its archive marker - the equality bound that stops this freeing
       // a prefix-sharing sibling's independently-archived files.
-      const result = await this.fabFileModel.updateOne({ ...base, _id: candidate._id }, [
-        {
-          $set: {
-            deletedAt: null,
-            ...(archiveStampToClear
-              ? { archivedAt: { $cond: [{ $eq: ['$archivedAt', archiveStampToClear] }, null, '$archivedAt'] } }
-              : {}),
+      const result = await this.fabFileModel.updateOne(
+        { ...base, _id: candidate._id },
+        [
+          {
+            $set: {
+              deletedAt: null,
+              ...(archiveStampToClear
+                ? { archivedAt: { $cond: [{ $eq: ['$archivedAt', archiveStampToClear] }, null, '$archivedAt'] } }
+                : {}),
+            },
           },
-        },
-      ]);
+        ],
+        { updatePipeline: true }
+      );
       if (result.modifiedCount === 1) {
         restored.push(toSweptFile(candidate));
       }
@@ -3662,14 +3706,14 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const docs = await this.fabFileModel
       .find(buildDataLakeMembershipFilter(scope), { _id: 1 })
       .setOptions({ includeDeleted: true });
-    return this.hardDeleteByIds(docs.map(d => d._id.toString()));
+    return this.hardDeleteByIds(docs.map(d => d.id));
   }
 
   async findIdsByDataLakeTag(scope: DataLakeMembershipScope): Promise<string[]> {
     const docs = await this.fabFileModel
       .find(buildDataLakeMembershipFilter(scope), { _id: 1 })
       .setOptions({ includeDeleted: true });
-    return docs.map(d => d._id.toString());
+    return docs.map(d => d.id);
   }
 
   async findTeardownIdsByDataLakeTag(
@@ -3679,7 +3723,28 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const docs = await this.fabFileModel
       .find({ ...buildDataLakeTeardownFilter(scope, teardown), deletedAt: { $ne: null } }, { _id: 1 })
       .setOptions({ includeDeleted: true });
-    return docs.map(d => d._id.toString());
+    return docs.map(d => d.id);
+  }
+
+  async findLiveDataLakeMembersNotOwnedBy(scope: DataLakeMembershipScope, ownerUserId: string, limit: number) {
+    const filter = buildDataLakeMembershipQuery(scope, { deletedAt: null, userId: { $ne: ownerUserId } });
+    const [total, docs] = await Promise.all([
+      this.fabFileModel.countDocuments(filter),
+      this.fabFileModel.find(filter, { fileName: 1, userId: 1 }).sort({ _id: 1 }).limit(limit).lean(),
+    ]);
+    return {
+      total,
+      files: docs.map(d => ({ id: String(d._id), fileName: d.fileName ?? '', userId: String(d.userId) })),
+    };
+  }
+
+  async stampDataLakeTagOnPrefixOnlyMembers(scope: DataLakeMembershipScope, strength: number): Promise<number> {
+    const prefixOnly = buildDataLakePrefixOnlyMembershipFilter(scope);
+    if (!prefixOnly) return 0;
+    const result = await this.fabFileModel
+      .updateMany(prefixOnly, { $addToSet: { tags: { name: scope.datalakeTag, strength } } })
+      .setOptions({ includeDeleted: true, runValidators: true });
+    return result.modifiedCount;
   }
 
   async findLiveMembersByDataLakeTag(scope: DataLakeMembershipScope): Promise<DataLakeLiveMember[]> {
@@ -3808,7 +3873,8 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
               },
             },
           },
-        ]
+        ],
+        { updatePipeline: true }
       )
       // Must reach the same tombstones updateTagsByUserId renamed, or they keep both copies.
       .setOptions({ includeDeleted: true });
@@ -3854,7 +3920,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const prior = await this.fabFileModel.findOneAndUpdate(
       { _id: fabFileId, 'tags.name': { $ne: tagName } },
       { $push: { tags: { name: tagName, strength } } },
-      { new: false, projection: 'userId tags' }
+      { returnDocument: 'before', projection: 'userId tags' }
     );
     return prior ? prior.toJSON() : null;
   }
@@ -4304,6 +4370,11 @@ FabFileSchema.index({ userId: 1, deletedAt: 1, fileName: 'text', updatedAt: -1 }
 // separate single-field `{ 'tags.name': 1 }` index is needed (dropped in a migration).
 FabFileSchema.index({ 'tags.name': 1, archivedAt: 1, deletedAt: 1 });
 
+// Serves findLakeMemberPage for meta-tag-only scopes: the exact `tags.name` match is already in
+// `_id` order, so a page stops at its limit instead of sorting every live member. Scopes with a
+// tag-prefix arm still use an OR plus an in-memory sort over every live member.
+FabFileSchema.index({ 'tags.name': 1, _id: 1 });
+
 // Bounds the prefix arm of buildDataLakeMembershipFilter (see computeDataLakeStats above): that
 // query's userId conjunct is not covered by the index above, so without this one Mongo scans the
 // tag-prefix range across every user before filtering userId in memory.
@@ -4433,12 +4504,10 @@ FabFileSchema.index({ moderationStatus: 1, deletedAt: 1, moderationAttempts: 1, 
 FabFileSchema.index({ 'sourceMetadata.generatedCopyKey': 1 }, { sparse: true });
 
 // No index currently serves the `fileName` sort's `_id` tiebreaker (buildFabFileSearchQuery).
-// Two things to know before adding one: (a) any future `fileName` sort index would need
-// `collation: {locale: 'en'}` to be usable at all - buildFabFileSearchQuery sets that collation
-// on every non-DocumentDB query, and a simple-collation index cannot bound or sort a string key
-// under a different collation (same reason as email_ci/username_ci in UserModel.ts:911-926); and
-// (b) the plugin's `{fileNameLower: 1}` index below stops serving the DocumentDB-branch sort once
-// `_id` is appended to it, since that index has no `_id` key of its own.
+// Any future `fileName` sort index would need `collation: {locale: 'en'}` to be usable at all -
+// buildFabFileSearchQuery sets that collation on every query, and a simple-collation index cannot
+// bound or sort a string key under a different collation (same reason as email_ci/username_ci in
+// UserModel.ts).
 FabFileSchema.plugin(addLowercaseField, { fields: ['fileName'] });
 
 export const FabFile =

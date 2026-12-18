@@ -1,5 +1,3 @@
-import { useEffect, type RefObject } from 'react';
-
 export function isAdminShortcutEvent(event: KeyboardEvent): boolean {
   if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey) return false;
   return !(
@@ -22,24 +20,6 @@ export function isAdminOverlayOpen(): boolean {
   return Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')).some(
     overlay => !overlay.closest('[aria-hidden="true"]')
   );
-}
-
-export function useAdminSaveShortcut(ref: RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => {
-      if (!isAdminChordEvent(event) || event.key.toLowerCase() !== 's') return;
-      const root = ref.current;
-      if (!root || !(event.target instanceof Node) || !root.contains(event.target)) return;
-      if (event.target instanceof Element && event.target.closest('[data-admin-settings-editor]') !== root) return;
-      if (isAdminOverlayOpen()) return;
-      // Claim the key even with no Save button rendered (a clean sub-setting) so the browser's Save Page stays out.
-      event.preventDefault();
-      const save = root.querySelector<HTMLButtonElement>('button[data-admin-save]');
-      if (save && !save.disabled) save.click();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [ref]);
 }
 
 export function focusAdminSearch(root: HTMLElement): boolean {

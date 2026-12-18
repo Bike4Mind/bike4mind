@@ -7,6 +7,7 @@ import {
 import { hasReportedUsage } from '@bike4mind/services/billing/completionMeter';
 import type { IncomingHttpHeaders } from 'http';
 import {
+  CreditHolderType,
   getTextModelCost,
   getTurnsCost,
   insufficientCreditsError,
@@ -15,6 +16,7 @@ import {
   type IMessage,
   type IUserDocument,
   type ModelInfo,
+  type UsageEventOperation,
   type ApiKeyBillingOwnerType,
   type ApiKeyCompletionSource,
   type ReadOrgModelPolicy,
@@ -37,25 +39,17 @@ import {
 } from '@bike4mind/services';
 import type { Logger } from '@bike4mind/observability';
 import {
-  createModelAdmission as createSharedModelAdmission,
-  loadFreeTierAllowedModels,
-  loadModelConfigurations,
-  type ModelAdmission,
-  type ModelAdmissionInput,
-} from '@bike4mind/services/llm/modelAdmission';
-import {
   executedModelFields,
   loadShadowTierSettings,
   recordShadowTokenUsage,
   reserveShadowTokenBudget,
   resolveShadowModelInfo,
 } from '@bike4mind/services/llm/shadowTier';
-import { getSettingsMap, getSettingsValue, usdToCredits, usdToCreditsStochastic } from '@bike4mind/utils';
+import { usdToCredits, usdToCreditsStochastic } from '@bike4mind/utils';
 import { assertApiKeyOrgMembership } from './assertApiKeyOrgMembership';
 import { assertAiAccessAllowed } from '../auth/assertAiAccessAllowed';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
-import { recordPaidPlanRefusal } from './userLimitEvents';
-import { getUserEntitlements } from '../entitlements/index';
+import { createModelAdmission, isCreditsEnforced } from './modelAdmission';
 import { resolveRequestUsageSource } from '../utils/resolveRequestUsageSource';
 import { reserveRequestCredits, resolveRequestBillingOrgId, type CreditReservation } from './reserveRequestCredits';
 import { spendFreezeSubjectForRequest, type SpendFreezeApiKey } from './spendFreezeSubject';
@@ -66,66 +60,14 @@ import { spendFreezeSubjectForRequest, type SpendFreezeApiKey } from './spendFre
  * settleCompletion on success or reservation.refund() on a throw.
  */
 
+export { createModelAdmission, isCreditsEnforced };
+
 export type MeteredRequest = Parameters<typeof reserveRequestCredits>[0]['req'] & {
   apiKeyInfo?: { keyId?: string };
   headers: IncomingHttpHeaders;
   /** Captured source for asynchronous work whose original request is no longer available. */
   usageSource?: ApiKeyCompletionSource;
 };
-
-/**
- * Model admission for one user: delegates to the single implementation in
- * b4m-core/services/src/llm/modelAdmission.ts (shared with ChatCompletionInvoke, the fallback chain,
- * executeCompletion and the agent executor). Pass the resolved catalog so a disabled model, or an
- * unpriced text model while credits are enforced, is refused too. `systemModel` skips the per-user
- * picker access rules and the free-tier gate for a model the platform chose (the operations model, a fixed default).
- * `organizationId` applies that org's model policy; a system model skips it, since the org did not pick it.
- */
-export async function createModelAdmission(
-  user: IUserDocument,
-  models?: ModelInfo[],
-  systemModel = false,
-  opts: {
-    organizationId?: string | null;
-    getOrgModelBackend?: ModelAdmissionInput['getOrgModelBackend'];
-    /** Trusted parsed snapshot already loaded for this execution; explicit null is unrestricted. */
-    orgModelPolicy?: ReadOrgModelPolicy;
-  } = {}
-): Promise<ModelAdmission> {
-  const [configs, enforceCredits, freeTierAllowedModels, org] = await Promise.all([
-    systemModel ? [] : loadModelConfigurations(adminSettingsRepository),
-    isCreditsEnforced(),
-    systemModel ? undefined : loadFreeTierAllowedModels(adminSettingsRepository),
-    systemModel || opts.orgModelPolicy !== undefined || !opts.organizationId
-      ? null
-      : organizationRepository.findById(opts.organizationId),
-  ]);
-  const admission = createSharedModelAdmission({
-    user,
-    configs,
-    getEntitlements: () => getUserEntitlements(user),
-    models,
-    enforceCredits,
-    freeTierAllowedModels,
-    orgModelPolicy: systemModel
-      ? null
-      : opts.orgModelPolicy === undefined
-        ? readOrgModelPolicy(org?.modelPolicy)
-        : opts.orgModelPolicy,
-    getOrgModelBackend: opts.getOrgModelBackend,
-  });
-  return {
-    admits: (modelId, options) => admission.admits(modelId, options),
-    async assert(modelId, options) {
-      try {
-        await admission.assert(modelId, options);
-      } catch (error) {
-        await recordPaidPlanRefusal(user.id, modelId, error);
-        throw error;
-      }
-    },
-  };
-}
 
 /**
  * Worst-case cost of one call: the full maxTokens, since settlement clamps to the hold. With
@@ -155,14 +97,6 @@ export function completionRequestCeilingUsd(
     ? geminiThinkingOutputCap(modelInfo, maxTokens).maxOutputTokens
     : maxTokens;
   return completionCeilingUsd(modelInfo, messages, providerMaxTokens, false, tools);
-}
-
-export async function isCreditsEnforced(): Promise<boolean> {
-  const settings = await getSettingsMap(
-    { adminSettings: adminSettingsRepository },
-    { names: ['enforceCredits'], skipCache: true }
-  );
-  return Boolean(getSettingsValue('enforceCredits', settings));
 }
 
 function throttleUser(req: MeteredRequest) {
@@ -283,6 +217,8 @@ export async function settleCompletion(
     sessionId?: string;
     feature?: 'completion_api' | 'embedding';
     apiKeyId?: string;
+    /** Names the background job on the usage receipt; metadata only. */
+    operation?: UsageEventOperation;
   }
 ): Promise<number> {
   const apiKeyId = charge.apiKeyId ?? req.apiKeyInfo?.keyId;
@@ -323,6 +259,7 @@ export async function settleCompletion(
       status: 'ok',
       source,
       apiKeyId,
+      ...(charge.operation ? { requestMeta: { operation: charge.operation } } : {}),
     })
     .catch(err => req.logger.warn('[meterPlatformCompletion] usage event failed', err));
   await recordShadowTokenUsage(
@@ -345,6 +282,8 @@ type CompletionMeterOptions = {
    * never the billing owner.
    */
   apiKeyId?: string;
+  /** Labels the usage event of each settled call; metadata only, never read by billing. */
+  operation?: UsageEventOperation;
   /** Org policy snapshot the caller already loaded; skips the meter's own org lookup. Explicit null is unrestricted. */
   orgModelPolicy?: ReadOrgModelPolicy;
   /**
@@ -352,6 +291,11 @@ type CompletionMeterOptions = {
    * every key.
    */
   apiKeyBillingOwnerType?: ApiKeyBillingOwnerType;
+  /**
+   * Record a UsageEvent under `user` with this lake and place no credit hold, debit or spend-freeze
+   * check. For work the platform pays for on a platform lake.
+   */
+  recordOnly?: { dataLakeId: string };
 };
 
 /**
@@ -381,6 +325,8 @@ export function createRequestCompletionMeter(
   opts: CompletionMeterOptions = {}
 ): CompletionMeter {
   return async (modelInfo, messages, maxTokens, models, turns = 1, tools = []) => {
+    if (opts.recordOnly)
+      return recordOnlyMeterEntry(req, opts.recordOnly.dataLakeId, opts, modelInfo, messages, maxTokens, models, tools);
     const organizationId = opts.systemModel ? null : resolveRequestBillingOrgId(req, opts.organizationId);
     await (
       await createModelAdmission(req.user!, models ?? [modelInfo], opts.systemModel, {
@@ -408,8 +354,55 @@ export function createRequestCompletionMeter(
           cacheCreationInputTokens: usage.cacheCreationInputTokens,
           sessionId: opts.sessionId,
           apiKeyId: opts.apiKeyId,
+          operation: opts.operation,
         }),
     };
+  };
+}
+
+async function recordOnlyMeterEntry(
+  req: MeteredRequest,
+  dataLakeId: string,
+  opts: CompletionMeterOptions,
+  modelInfo: ModelInfo,
+  messages: Parameters<CompletionMeter>[1],
+  maxTokens: number,
+  models: ModelInfo[] | undefined,
+  tools: Parameters<CompletionMeter>[5]
+): Promise<Awaited<ReturnType<CompletionMeter>>> {
+  const user = req.user!;
+  await (
+    await createModelAdmission(user, models ?? [modelInfo], opts.systemModel, { organizationId: null })
+  ).assert(modelInfo.id);
+  const ceilingUsd = completionCeilingUsd(modelInfo, messages, maxTokens, false, tools);
+  return {
+    refund: async () => {},
+    settle: async usage => {
+      await usageEventRepository
+        .record({
+          requestId: randomUUID(),
+          userId: user.id,
+          ownerId: user.id,
+          ownerType: CreditHolderType.User,
+          sessionId: opts.sessionId,
+          dataLakeId,
+          feature: 'completion_api',
+          provider: modelInfo.backend,
+          model: modelInfo.id,
+          inputTokens: usage.inputTokens ?? 0,
+          outputTokens: usage.outputTokens ?? 0,
+          cachedInputTokens: usage.cacheReadInputTokens ?? 0,
+          cacheWriteTokens: usage.cacheCreationInputTokens ?? 0,
+          settledBasis: 'local',
+          costUsd: hasReportedUsage(usage) ? completionUsd(modelInfo, usage) : ceilingUsd,
+          creditsCharged: 0,
+          status: 'ok',
+          source: 'system',
+          ...(opts.operation ? { requestMeta: { operation: opts.operation } } : {}),
+        })
+        .catch(err => req.logger.warn('[meterPlatformCompletion] usage event failed', err));
+      return 0;
+    },
   };
 }
 

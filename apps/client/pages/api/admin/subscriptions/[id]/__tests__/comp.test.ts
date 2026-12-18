@@ -22,6 +22,14 @@ let inTransaction = false;
 let insideTransactionAtAudit: boolean | undefined;
 const mockUserFindById = vi.fn();
 const mockOrgFindById = vi.fn();
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: (...a: unknown[]) => mockUserFindById(...a) },
   organizationRepository: { findById: (...a: unknown[]) => mockOrgFindById(...a) },
@@ -211,7 +219,7 @@ describe('POST /api/admin/subscriptions/[id]/comp', () => {
       expect(mockUpdate).toHaveBeenCalledWith(
         guardFor('active', { periodEndsAt: CURRENT_END }),
         { $set: { periodEndsAt: new Date(periodEndsAt) } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       expect(insideTransactionAtAudit).toBe(true);
       expect(mockRecordAdminAction).toHaveBeenCalledWith(
@@ -306,7 +314,7 @@ describe('POST /api/admin/subscriptions/[id]/comp', () => {
       expect(mockUpdate).toHaveBeenCalledWith(
         guardFor('active'),
         { $set: { status: 'canceled', canceledAt: expect.any(Date) } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       expect(mockRecordAdminAction).toHaveBeenCalledWith(
         expect.anything(),
@@ -367,7 +375,7 @@ describe('POST /api/admin/subscriptions/[id]/comp', () => {
       expect(mockUpdate).toHaveBeenCalledWith(
         guardFor('canceled'),
         { $set: { status: 'active', canceledAt: null } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       expect(mockRecordAdminAction).toHaveBeenCalledWith(
         expect.anything(),

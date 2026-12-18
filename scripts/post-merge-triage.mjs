@@ -6,6 +6,10 @@ const WORKFLOWS = new Map([
   ['.github/workflows/ci.yml', { name: 'CI', event: 'push' }],
   ['.github/workflows/e2e-manual.yml', { name: 'E2E Tests (Manual)', event: 'schedule' }],
 ]);
+// Gate jobs that only fail because another job did; tracking them too would file duplicates of one incident.
+export const AGGREGATES = new Map([['.github/workflows/ci.yml', new Set(['Run Tests', 'CI Complete'])]]);
+// Exactly one priority label per filed issue, the repo's triage convention.
+const PRIORITY = { 'confirmed-regression': 'P1', intermittent: 'P2', setup: 'P2', uncertain: 'P2' };
 const SETUP = /^(Set up job|Checkout code|Checkout|Setup Node\.js|Setup pnpm|Install dependencies|Install root dependencies|Install Playwright Chromium|Configure AWS credentials|Wait for deployment to be healthy)$/;
 
 export function validateRun(run) {
@@ -18,6 +22,13 @@ export function validateRun(run) {
     throw new Error('Run is not an eligible completed full main run');
   }
   return run;
+}
+
+export function actionableFailures(run, jobs) {
+  const failed = jobs.filter(job => job.conclusion === 'failure');
+  const aggregates = AGGREGATES.get(run.path) || new Set();
+  const direct = failed.filter(job => !aggregates.has(job.name));
+  return direct.length ? direct : failed;
 }
 
 export function fingerprint(run, job) {
@@ -45,7 +56,8 @@ export function planFailure({ run, job, issues = [], recovered = false, confirme
       ? 'Identify the failed test in the linked report and the actual deployed SHA (not the workflow head). Reproduce on that revision and a known-good revision before proposing a fix.'
       : 'Identify the failed test in the linked job, rerun the unchanged full suite, and compare that test on head and its direct parent. A red job alone does not identify a culprit.',
   }[classification];
-  return { key, existing, classification, next, blocked: classification !== 'confirmed-regression' };
+  return { key, existing, classification, next, priority: PRIORITY[classification],
+    blocked: classification !== 'confirmed-regression' };
 }
 
 function runUrl(run) {
@@ -98,7 +110,7 @@ export async function triage({ github, remediation, context, core, inputs = {}, 
   const recovered = run.conclusion === 'success';
   if (recovered && run.run_attempt === 1) return [];
   const jobs = await jobsFor(run, recovered ? run.run_attempt - 1 : run.run_attempt);
-  const failures = jobs.filter(job => job.conclusion === 'failure');
+  const failures = actionableFailures(run, jobs);
   // A failed aggregate without job metadata is still an explicit diagnostic blocker.
   if (!recovered && failures.length === 0) failures.push({ id: 0, name: 'unknown', steps: [] });
   const issues = await github.paginate(github.rest.issues.listForRepo, { ...params, state: 'open', per_page: 100 });
@@ -121,7 +133,7 @@ export async function triage({ github, remediation, context, core, inputs = {}, 
         baseline.path !== run.path || baseline.head_sha !== parent || baseline.conclusion !== 'success') {
       throw new Error('Last-change reproduction and direct-parent baseline are not established');
     }
-    const repeated = (await jobsFor(reproduction)).filter(job => job.conclusion === 'failure');
+    const repeated = actionableFailures(reproduction, await jobsFor(reproduction));
     if (failures.length !== repeated.length || failures.some(job => !repeated.some(other => fingerprint(run, job) === fingerprint(run, other)))) {
       throw new Error('Reproduction failure signatures differ');
     }
@@ -147,7 +159,7 @@ export async function triage({ github, remediation, context, core, inputs = {}, 
       plan.next = 'Blocked: last-change evidence or safe-revert checks were not satisfied. Inspect test-level reproduction, the direct-parent full baseline, current main and changed files; prepare a manual fix if any condition cannot be established.';
     }
     plans.push(plan);
-    core.info(`Triage ${plan.key}: ${plan.classification}${dryRun ? ' (dry run)' : ''}`);
+    core.info(`Triage ${plan.key}: ${plan.classification} ${plan.priority} ${job.name}${plan.existing ? ` -> #${plan.existing.number}` : ' -> new issue'}${dryRun ? ' (dry run)' : ''}`);
     if (dryRun) continue;
     const body = evidenceBody(plan, run, job);
     if (plan.existing) {
@@ -156,7 +168,8 @@ export async function triage({ github, remediation, context, core, inputs = {}, 
         await github.rest.issues.createComment({ ...params, issue_number: plan.existing.number, body });
       }
     } else {
-      plan.existing = (await github.rest.issues.create({ ...params, title: `Full-suite triage: ${plan.classification} (${plan.key})`, body })).data;
+      plan.existing = (await github.rest.issues.create({ ...params, title: `Full-suite triage: ${plan.classification} in ${job.name} (${plan.key})`, body,
+        labels: [plan.priority] })).data;
       issues.push(plan.existing);
     }
   }

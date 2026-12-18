@@ -55,7 +55,16 @@ export {
   TOTAL_INLINE_MAX_BYTES,
 } from '@bike4mind/server-utils/services/publish/collectInlineAssets';
 export { renderBundleLoaderShell } from './renderBundleLoaderShell';
-export { prepareShareMeta, stripToText, type ShareMetaInput, type ShareMetaOutput } from './prepareShareMeta';
+export {
+  defaultShareImage,
+  prepareShareMeta,
+  prepareShareTokenMeta,
+  stripToText,
+  type ShareImage,
+  type ShareMetaInput,
+  type ShareMetaOutput,
+  type ShareTokenMetaInput,
+} from './prepareShareMeta';
 export { generateShareToken } from './shareToken';
 export { checkShareGrant, type ShareGrantArtifact, type ShareGrantContext } from './checkShareGrant';
 export { recordGatedView, type RecordGatedViewInput } from './recordGatedView';
@@ -101,15 +110,12 @@ export {
   type EmbedOriginsResult,
   type EmbedBrandingResult,
 } from './embedOrigins';
+export { buildReactArtifactBundle } from '@bike4mind/server-utils/services/publish/reactBundleRunner';
 export {
-  buildReactArtifactBundle,
-  assembleReactBundleHtml,
-  transpileReactSource,
-  assertPublishableDependencies,
   PUBLISH_SUPPORTED_DEPENDENCIES,
   UnsupportedReactDependencyError,
   ReactArtifactTranspileError,
-} from './transpileReactArtifact';
+} from '@bike4mind/server-utils/services/publish/reactArtifactErrors';
 export { renderArtifactIndexHtml } from './renderArtifactHtml';
 export { purgeUserPublishedArtifacts } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';
 export { excludeNonLiveOwners, loadLiveOwner } from './loadLiveOwner';

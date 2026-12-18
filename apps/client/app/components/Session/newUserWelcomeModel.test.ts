@@ -5,6 +5,7 @@ import {
   paymentHoldCopy,
   paymentHoldHours,
   advertisedDripCredits,
+  isNewUserWelcomeDeciding,
   shouldShowNewUserWelcome,
   unlockPathsCopy,
   welcomeCreditsLine,
@@ -25,6 +26,29 @@ describe('shouldShowNewUserWelcome', () => {
 
   it('stays hidden once dismissed', () => {
     expect(shouldShowNewUserWelcome({ sessionsLoaded: true, sessionCount: 0, dismissed: true })).toBe(false);
+  });
+});
+
+describe('isNewUserWelcomeDeciding', () => {
+  const gate = { sessionsLoaded: true, sessionCount: 0, dismissed: false, adminSettingsLanded: true };
+
+  it('decides while the notebook list loads, for a returning user too', () => {
+    expect(isNewUserWelcomeDeciding({ ...gate, sessionsLoaded: false })).toBe(true);
+    expect(isNewUserWelcomeDeciding({ ...gate, sessionsLoaded: false, sessionCount: 3 })).toBe(true);
+  });
+
+  it('decides while it would show but the admin settings have not landed', () => {
+    expect(isNewUserWelcomeDeciding({ ...gate, adminSettingsLanded: false })).toBe(true);
+  });
+
+  it('has decided once the notebooks and the settings are in, or the user has notebooks', () => {
+    expect(isNewUserWelcomeDeciding(gate)).toBe(false);
+    expect(isNewUserWelcomeDeciding({ ...gate, sessionCount: 3, adminSettingsLanded: false })).toBe(false);
+  });
+
+  it('never decides once dismissed', () => {
+    expect(isNewUserWelcomeDeciding({ ...gate, dismissed: true, sessionsLoaded: false })).toBe(false);
+    expect(isNewUserWelcomeDeciding({ ...gate, dismissed: true, adminSettingsLanded: false })).toBe(false);
   });
 });
 

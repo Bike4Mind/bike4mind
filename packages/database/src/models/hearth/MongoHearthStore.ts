@@ -70,7 +70,11 @@ export class MongoHearthStore implements HearthStore {
       if (existing) return toDomainEvent(existing);
     }
 
-    const channel = await HearthChannel.findOneAndUpdate({ _id: channelId }, { $inc: { nextSeq: 1 } }, { new: true });
+    const channel = await HearthChannel.findOneAndUpdate(
+      { _id: channelId },
+      { $inc: { nextSeq: 1 } },
+      { returnDocument: 'after' }
+    );
     if (!channel) {
       throw new Error(`Hearth channel not found: ${input.channelId}`);
     }
@@ -316,7 +320,7 @@ export const hearthRepository = {
         $setOnInsert: { capabilities: [], reachability: [] },
         ...(options.displayLabel ? { $set: { displayLabel: options.displayLabel } } : {}),
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   },
 
@@ -380,7 +384,7 @@ export const hearthRepository = {
     };
 
     try {
-      return await HearthPresence.findOneAndUpdate(filter, update, { upsert: true, new: true });
+      return await HearthPresence.findOneAndUpdate(filter, update, { upsert: true, returnDocument: 'after' });
     } catch (err) {
       if (!isDuplicateKeyError(err)) throw err;
       // With no row yet, two in-flight events both miss the $lt filter and both
@@ -390,7 +394,7 @@ export const hearthRepository = {
       // decision instead of the race deciding for it. Same treatment
       // ensureChannelByName already gets a few methods up.
       try {
-        return await HearthPresence.findOneAndUpdate(filter, update, { upsert: true, new: true });
+        return await HearthPresence.findOneAndUpdate(filter, update, { upsert: true, returnDocument: 'after' });
       } catch (retryErr) {
         // A second E11000 is the meaningful one: the row now exists AND its
         // lastSeen is at or past this event's, so the filter legitimately misses

@@ -35,6 +35,7 @@ vi.mock('@client/app/contexts/UserContext', () => ({
 }));
 
 vi.mock('@client/app/hooks/useDocumentTitle', () => ({ useDocumentTitle: () => undefined }));
+vi.mock('@client/app/hooks/useSpacesEnabled', () => ({ useSpacesEnabled: () => ({ enabled: false, ready: true }) }));
 vi.mock('@client/app/components/organizations/OrganizationAvatar', () => ({ default: () => null }));
 
 vi.mock('@tanstack/react-router', () => ({

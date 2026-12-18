@@ -8,7 +8,7 @@
  * address, and the email/username account lookup in verifyCallback.ts /
  * okta/callback.ts would resolve it to that victim's account across tenants.
  *
- * Shared by both federated entry points (the SAML strategy in server/auth/auth.ts and
+ * Shared by both federated entry points (the SAML strategy in server/auth/passportProviders.ts and
  * the Okta OIDC callback) so the two can never drift; patching one alone would leave
  * the sibling exploitable.
  */

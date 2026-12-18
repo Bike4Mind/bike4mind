@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { settingsMap } from '@bike4mind/common';
-import { AdminSettings } from '@bike4mind/database';
+import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 
 /**
  * The model access revision: an opaque stamp rewritten after every write to llmModelConfigurations

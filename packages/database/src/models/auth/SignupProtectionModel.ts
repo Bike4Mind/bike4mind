@@ -1,4 +1,5 @@
-import mongoose, { Schema, type FilterQuery } from 'mongoose';
+import '../../registerMongoosePlugins';
+import mongoose, { Schema, type QueryFilter } from 'mongoose';
 import type {
   SignupDomainHoldAssessment,
   SignupDomainHoldAutoPolicy,
@@ -157,7 +158,7 @@ const holdListQuery = ({
   status,
   reason,
   settledSince,
-}: SignupDomainHoldListFilter): FilterQuery<SignupDomainReview> => {
+}: SignupDomainHoldListFilter): QueryFilter<SignupDomainReview> => {
   const reasonQuery = reason ? { reason: prefixRegex(SIGNUP_DOMAIN_HOLD_REASON_FILTERS[reason]) } : {};
   const decidedRecently = settledSince
     ? {

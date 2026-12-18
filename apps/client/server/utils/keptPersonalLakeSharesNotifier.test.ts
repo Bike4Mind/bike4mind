@@ -10,17 +10,17 @@ const h = vi.hoisted(() => ({
   dataLakeAccessGrants: { kind: 'dataLakeAccessGrants' },
   users: { kind: 'users', findByIds: vi.fn(), findActiveEmailsByIds: vi.fn() },
 }));
-vi.mock('@bike4mind/services', () => ({
-  dataLakeService: {
-    reportKeptPersonalLakeShares: h.reportKeptPersonalLakeShares,
-    notifyKeptPersonalLakeShares: h.notifyKeptPersonalLakeShares,
-  },
+vi.mock('@bike4mind/services/dataLakeService/reportKeptPersonalLakeShares', () => ({
+  reportKeptPersonalLakeShares: h.reportKeptPersonalLakeShares,
 }));
-vi.mock('@bike4mind/database', () => ({
-  dataLakeRepository: h.dataLakes,
+vi.mock('@bike4mind/services/dataLakeService/notifyKeptPersonalLakeShares', () => ({
+  notifyKeptPersonalLakeShares: h.notifyKeptPersonalLakeShares,
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({ dataLakeRepository: h.dataLakes }));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
   dataLakeAccessGrantRepository: h.dataLakeAccessGrants,
 }));
-vi.mock('@bike4mind/database/auth', () => ({ userRepository: h.users }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: h.users }));
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({ EmailEvents: { Send: { publish: h.publish } } }));
 vi.mock('@bike4mind/server-utils/utils/mailer/index', () => ({ default: { sendEmail: h.smtpSendEmail } }));
 

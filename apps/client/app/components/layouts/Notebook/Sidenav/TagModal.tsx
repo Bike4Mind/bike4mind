@@ -20,6 +20,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { useJobStatus } from '@client/app/hooks/useJobStatus';
 import { getInsufficientCreditsMessage } from '@client/app/utils/error';
 import type { CombinedSessionDocument } from './types';
+import { CHIP_DECORATOR_BUTTON_SX } from '@client/app/components/common/chipDecoratorButtonSx';
 
 type BulkTagResponse = {
   okCount: number;
@@ -155,7 +156,7 @@ const TagModal = ({ open, onClose, selectedItems, combinedSessions, onTagged }: 
                         onClick={() => {
                           setTagChips(tagChips.filter((_, i) => i !== index));
                         }}
-                        sx={{ ml: 0.5 }}
+                        sx={{ ...CHIP_DECORATOR_BUTTON_SX, ml: 0.5 }}
                       >
                         <CloseIcon sx={{ fontSize: '14px' }} />
                       </IconButton>

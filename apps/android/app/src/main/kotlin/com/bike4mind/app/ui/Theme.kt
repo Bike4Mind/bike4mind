@@ -8,7 +8,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private fun BrandColorPair.pick(dark: Boolean): Color = if (dark) this.dark else light
+internal fun BrandColorPair.pick(dark: Boolean): Color = if (dark) this.dark else light
 
 /**
  * The brand Material 3 scheme from the generated tokens. Roles the tokens do not cover keep the Material
@@ -43,5 +43,9 @@ internal fun brandColorScheme(dark: Boolean): ColorScheme {
  */
 @Composable
 fun B4MTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = brandColorScheme(isSystemInDarkTheme()), content = content)
+    MaterialTheme(
+        colorScheme = brandColorScheme(isSystemInDarkTheme()),
+        typography = brandTypography(),
+        content = content,
+    )
 }

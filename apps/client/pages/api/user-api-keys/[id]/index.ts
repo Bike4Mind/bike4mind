@@ -1,4 +1,4 @@
-import { userApiKeyService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { agentRepository, organizationRepository } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -17,6 +17,8 @@ interface UpdateEmbedKeyRequest {
   branding?: IEmbedBranding;
   /** OAuth clients allowed to mint identified (user-pays) sessions; `[]` turns it off. */
   identifiedClientIds?: string[];
+  /** Signed-in only: refuse anonymous (owner-paid) sessions on this key. */
+  identifiedOnly?: boolean;
 }
 
 // Neither method is admin-gated at the route: the services resolve the key by
@@ -31,14 +33,15 @@ const handler = baseApi({
       const userId = req.user?.id;
       assertNotOrgServiceAccount(req.user);
       const keyId = req.query.id;
-      const { agentId, allowedOrigins, branding, identifiedClientIds } = req.body;
+      const { agentId, allowedOrigins, branding, identifiedClientIds, identifiedOnly } = req.body;
 
       if (!keyId) throw new BadRequestError('Invalid key ID');
       if (
         agentId === undefined &&
         allowedOrigins === undefined &&
         branding === undefined &&
-        identifiedClientIds === undefined
+        identifiedClientIds === undefined &&
+        identifiedOnly === undefined
       ) {
         throw new BadRequestError('Nothing to update');
       }
@@ -91,7 +94,14 @@ const handler = baseApi({
 
       const updated = await userApiKeyService.updateEmbedKey(
         userId,
-        { keyId, agentId, allowedOrigins: embedOrigins, branding: gatedBranding, identifiedClientIds },
+        {
+          keyId,
+          agentId,
+          allowedOrigins: embedOrigins,
+          branding: gatedBranding,
+          identifiedClientIds,
+          identifiedOnly,
+        },
         { db: { userApiKeys: userApiKeyRepository, organizations: organizationRepository, agents: agentRepository } }
       );
 
@@ -107,6 +117,7 @@ const handler = baseApi({
               ...(allowedOrigins !== undefined ? ['allowedOrigins'] : []),
               ...(branding !== undefined ? ['branding'] : []),
               ...(identifiedClientIds !== undefined ? ['identifiedClientIds'] : []),
+              ...(identifiedOnly !== undefined ? ['identifiedOnly'] : []),
             ],
           },
         },

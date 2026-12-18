@@ -13,6 +13,7 @@ describe('lake access audit repository writes', () => {
       // Index migration tests need raw collection access to assert and reset indexes.
       'packages/scripts/migrate/migrations/20260820000000_ensure-lakeaccessevent-questid-index.integration.test.ts',
       'packages/scripts/migrate/migrations/20260827000000_ensure-lake-audit-tiebreak-indexes.integration.test.ts',
+      'packages/scripts/migrate/migrations/20261201002559_follow-existing-public-lake-readers.integration.test.ts',
     ]);
     // Covers direct model writes and collection access, but cannot detect aliased model imports.
     const pattern =

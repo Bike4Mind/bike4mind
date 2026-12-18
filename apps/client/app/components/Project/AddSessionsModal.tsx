@@ -79,7 +79,7 @@ const ProjectAddSessionsModal: FC<ProjectAddSessionsModalProps> = ({ projectId, 
         })}
       >
         <Box display="flex" gap="10px" alignItems="center">
-          <Checkbox checked={isSelected} />
+          <Checkbox checked={isSelected} slotProps={{ input: { 'aria-label': formatSessionTitle(session.name) } }} />
           <Box component="span" fontSize="14px">
             {formatSessionTitle(session.name)}
           </Box>

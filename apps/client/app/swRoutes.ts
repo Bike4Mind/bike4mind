@@ -40,15 +40,25 @@ export function isPrecacheName(cacheName: string): boolean {
 }
 
 /**
- * Cloudflare Turnstile loads its script and widget frame from this origin. They must always come live
- * from Cloudflare, so the service worker never answers them: `defaultCache` would otherwise proxy every
- * cross-origin request through NetworkFirst (a cached `api.js` fallback after a 10s timeout), and a
- * worker fetch is checked against the worker script's own CSP rather than the document's. Letting the
- * browser fetch natively keeps the document's CSP authoritative. Prompted by sign-in failures from
- * workers installed before this origin was added to the CSP.
+ * Origins the service worker never answers, so the browser fetches them natively and the document's
+ * CSP stays authoritative. A worker re-fetch is checked against the worker script's own `connect-src`,
+ * not the document's `script-src`, so a script host on `script-src` alone fails with a bare
+ * `net::ERR_FAILED` (no CSP report) on every page the worker controls.
+ *
+ * - Cloudflare Turnstile: its script and widget frame must also come live, never from a cached
+ *   `api.js` fallback. Prompted by sign-in failures from workers installed before it joined the CSP.
+ * - GA4, Reddit and Meta script hosts (see redditPixel.ts / metaPixel.ts): through the worker the
+ *   scripts never load, so every queued conversion is silently dropped.
+ *
+ * proxy.test.ts fails when a `script-src` host is neither on `connect-src` nor listed here.
  */
-export const TURNSTILE_ORIGIN = 'https://challenges.cloudflare.com';
+const BYPASS_ORIGINS = new Set([
+  'https://challenges.cloudflare.com',
+  'https://www.googletagmanager.com',
+  'https://www.redditstatic.com',
+  'https://connect.facebook.net',
+]);
 
 export function bypassesServiceWorker(url: URL): boolean {
-  return url.origin === TURNSTILE_ORIGIN;
+  return BYPASS_ORIGINS.has(url.origin);
 }

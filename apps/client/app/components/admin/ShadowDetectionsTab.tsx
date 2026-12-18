@@ -29,6 +29,7 @@ import {
   shadowDetectionSignalTrip,
   type AccountCampaignIgnoredReason,
   type AccountCampaignRelationship,
+  type DetectionCaseBrief,
   type ShadowDetectionAccount,
   type ShadowDetectionAccountStatus,
   type ShadowDetectionAction,
@@ -53,6 +54,7 @@ import {
   AdminPageHeader,
   BulkActionBar,
   DataTable,
+  EMPTY_ADMIN_REASON,
   EmptyState,
   FilterBar,
   Kbd,
@@ -71,6 +73,7 @@ import {
   type DataTableRowShortcut,
   type DataTableSort,
 } from './shared';
+import { SameMailboxChip, sameMailboxCount } from './SameMailboxChip';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import {
   ALL_VERDICTS_FILTER,
@@ -85,9 +88,23 @@ import {
   useShadowDetections,
   type ShadowDetectionBulkVerdictResult,
   type CampaignGroupRow,
+  type DetectionAccountActivityRow,
+  type DetectionCaseAccountRow,
   type ShadowDetectionRow,
 } from '@client/app/hooks/data/shadowDetections';
+import { AccountSpendLine } from './AccountSpendLine';
+import {
+  DetectionBulkSuspendButton,
+  DetectionBulkSuspendDialog,
+  bulkSuspendNotice,
+  bulkSuspendPlan,
+  type BulkSuspendPlan,
+} from './DetectionBulkSuspend';
 import { ShadowDetectionAssessmentPanel } from './ShadowDetectionAssessmentPanel';
+import { signupCorroborationText } from './signupCorroborationText';
+import { CaseBriefSummary, DetectionCaseBriefSection, caseBriefReason } from './DetectionCaseBrief';
+import { CaseBriefActionButton, CaseBriefActionDialog, caseBriefAccountAction } from './DetectionCaseBriefAction';
+import type { UsersBulkActionOutcome } from './Users/List/UsersBulkActionDialog';
 import { InterventionDecisionsPanel } from './InterventionHolds';
 import { WatchAccountsButton } from './CampaignWatches/WatchAccountsButton';
 import { CampaignWatchesPanel } from './CampaignWatches/CampaignWatchesPanel';
@@ -187,13 +204,20 @@ const VISIBLE_USER_IDS = 2;
 /**
  * What the list response says beside the detections: each named account as it is now, the burst peers
  * of signupNetworkBurst rows, and for each row the other unreviewed listed detections naming one of its
- * accounts (so one verdict can settle them together), and the display name of each verdict's reviewer.
+ * accounts (so one verdict can settle them together), the display name of each verdict's reviewer,
+ * each row's case brief with the facts of the accounts it covers, the listed detections nested under
+ * each account campaign (see nestUnderCampaigns), and whether the list was cut to its limit.
  */
 export type DetectionContext = {
   accounts: ReadonlyMap<string, ShadowDetectionAccount>;
   burstPeers: ReadonlyMap<string, ShadowDetectionBurstPeers>;
   related: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   reviewers: ReviewerNames;
+  briefs: ReadonlyMap<string, DetectionCaseBrief>;
+  caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
+  activity: ReadonlyMap<string, DetectionAccountActivityRow>;
+  campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
+  listTruncated: boolean;
 };
 
 const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
@@ -206,8 +230,8 @@ const soleAccount = (row: ShadowDetectionRow): string | undefined => {
 
 /**
  * Other unreviewed rows about the same single account, in list order. Only rows naming exactly one
- * account relate: a campaign row names every member, so relating through it would let one verdict
- * grade other accounts' detections.
+ * account relate: a campaign row names every member, so relating through it would let any verdict
+ * grade other accounts' detections. campaignCascade is the explicit, confirmed-abuse-only exception.
  */
 export const relatedUnreviewed = (rows: readonly ShadowDetectionRow[]): Map<string, ShadowDetectionRow[]> => {
   const byUser = new Map<string, ShadowDetectionRow[]>();
@@ -224,6 +248,50 @@ export const relatedUnreviewed = (rows: readonly ShadowDetectionRow[]): Map<stri
     if (others.length > 0) related.set(row.id, others);
   }
   return related;
+};
+
+/**
+ * Account campaigns with the listed single-account detections about one of their members (direct or
+ * transitive), in list order. A detection nests under the first listed campaign naming its account, a
+ * campaign never nests under another, and a campaign with nothing nested is left out.
+ */
+export const nestUnderCampaigns = (
+  rows: readonly ShadowDetectionRow[]
+): { campaign: ShadowDetectionRow; members: ShadowDetectionRow[] }[] => {
+  const campaigns = rows.filter(row => row.detector === 'accountCampaign' && row.group);
+  const campaignOf = new Map<string, ShadowDetectionRow>();
+  for (const campaign of campaigns) {
+    for (const member of campaign.group?.members ?? []) {
+      if (!campaignOf.has(member.userId)) campaignOf.set(member.userId, campaign);
+    }
+  }
+  const members = new Map<string, ShadowDetectionRow[]>();
+  for (const row of rows) {
+    const userId = soleAccount(row);
+    const campaign = row.detector === 'accountCampaign' || !userId ? undefined : campaignOf.get(userId);
+    if (campaign) members.set(campaign.id, [...(members.get(campaign.id) ?? []), row]);
+  }
+  return campaigns.flatMap(campaign => {
+    const nested = members.get(campaign.id);
+    return nested ? [{ campaign, members: nested }] : [];
+  });
+};
+
+/**
+ * The open nested detections about a campaign's direct members: what recording confirmed abuse on the
+ * campaign also grades. Transitive members are left out, since that link is never a reason on its own to act.
+ */
+export const campaignCascade = (
+  campaign: ShadowDetectionRow,
+  nested: readonly ShadowDetectionRow[]
+): ShadowDetectionRow[] => {
+  const direct = new Set(
+    (campaign.group?.members ?? []).filter(member => member.membership === 'direct').map(member => member.userId)
+  );
+  return nested.filter(row => {
+    const userId = soleAccount(row);
+    return !row.verdict && !!userId && direct.has(userId);
+  });
 };
 
 /**
@@ -245,8 +313,14 @@ export const groupByAccount = (
     .map(([userId, members]) => ({ userId, rows: members }));
 };
 
+/** The account's own facts; its balance and activity are AccountSpendLine's. */
 export const formatAccountFacts = (account: ShadowDetectionAccount): string =>
-  [account.signupMethod, account.currentCredits === null ? null : `${account.currentCredits.toLocaleString()} credits`]
+  [
+    account.signupMethod,
+    account.activeApiKeys > 0
+      ? `${account.activeApiKeys.toLocaleString()} API ${account.activeApiKeys === 1 ? 'key' : 'keys'}`
+      : null,
+  ]
     .filter((part): part is string => !!part)
     .join(' / ');
 
@@ -334,29 +408,47 @@ const UserLink: React.FC<{ userId: string; testId: string }> = ({ userId, testId
   </Link>
 );
 
-/** An account link with its status, signup method and balance as they are now. */
+type AccountLineContext = Pick<DetectionContext, 'accounts' | 'caseAccounts' | 'activity'>;
+
+/**
+ * An account link with its status, signup method and active API key count as they are now, and under it
+ * its balance, spend, key use and signup grant (AccountSpendLine).
+ */
 const AccountLine: React.FC<{
   userId: string;
-  account: ShadowDetectionAccount | undefined;
+  context: AccountLineContext;
   linkTestId: string;
   testId: string;
-}> = ({ userId, account, linkTestId, testId }) => (
-  <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" sx={{ minWidth: 0 }} data-testid={testId}>
-    <UserLink userId={userId} testId={linkTestId} />
-    {account && (
-      <StatusChip
-        tone={ACCOUNT_STATUS_DISPLAY[account.status].tone}
-        label={ACCOUNT_STATUS_DISPLAY[account.status].label}
-        data-testid={`${testId}-status`}
-      />
-    )}
-    {account && formatAccountFacts(account) && (
-      <Typography level="body-xs" noWrap sx={muted} data-testid={`${testId}-facts`}>
-        {formatAccountFacts(account)}
-      </Typography>
-    )}
-  </Stack>
-);
+}> = ({ userId, context, linkTestId, testId }) => {
+  const account = context.accounts.get(userId);
+  return (
+    <Stack gap={0.125} sx={{ minWidth: 0 }} data-testid={testId}>
+      <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" sx={{ minWidth: 0 }}>
+        <UserLink userId={userId} testId={linkTestId} />
+        {account && (
+          <StatusChip
+            tone={ACCOUNT_STATUS_DISPLAY[account.status].tone}
+            label={ACCOUNT_STATUS_DISPLAY[account.status].label}
+            data-testid={`${testId}-status`}
+          />
+        )}
+        {account && formatAccountFacts(account) && (
+          <Typography level="body-xs" noWrap sx={muted} data-testid={`${testId}-facts`}>
+            {formatAccountFacts(account)}
+          </Typography>
+        )}
+      </Stack>
+      {account && (
+        <AccountSpendLine
+          balance={account.currentCredits}
+          spent30d={context.caseAccounts.get(userId)?.spent30d}
+          activity={context.activity.get(userId)}
+          testId={`${testId}-spend`}
+        />
+      )}
+    </Stack>
+  );
+};
 
 // A truncated scan can come back with no peer ids and still mean more signups exist, so it still shows.
 const hasBurstPeers = (peers: ShadowDetectionBurstPeers | undefined): peers is ShadowDetectionBurstPeers =>
@@ -392,13 +484,14 @@ const Actor: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = 
   const hidden = row.userIds.slice(VISIBLE_USER_IDS);
   const related = context.related.get(row.id) ?? EMPTY_RELATED;
   const peers = context.burstPeers.get(row.id);
+  const sameMailbox = sameMailboxCount(row.userIds, context.accounts);
   return (
     <Stack gap={0.25} sx={{ minWidth: 0 }}>
       {row.userIds.slice(0, VISIBLE_USER_IDS).map(userId => (
         <AccountLine
           key={userId}
           userId={userId}
-          account={context.accounts.get(userId)}
+          context={context}
           linkTestId={`shadow-detection-user-link-${row.id}-${userId}`}
           testId={`shadow-detection-account-${row.id}-${userId}`}
         />
@@ -417,6 +510,11 @@ const Actor: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = 
             label={countOf(related.length + (row.verdict ? 0 : 1), 'open detection')}
             data-testid={`shadow-detection-related-${row.id}`}
           />
+        </Box>
+      )}
+      {sameMailbox > 0 && (
+        <Box>
+          <SameMailboxChip count={sameMailbox} testId={`shadow-detection-same-mailbox-${row.id}`} />
         </Box>
       )}
       {hasBurstPeers(peers) && <BurstPeersSummary rowId={row.id} peers={peers} />}
@@ -461,6 +559,27 @@ const RULE_TEXT: Record<ShadowDetectionSignalRule, (threshold: string) => string
   atLeast: threshold => `${threshold} or more`,
   below: threshold => `under ${threshold}`,
   atMost: threshold => `${threshold} or less`,
+};
+
+const DetectionSummaryCell: React.FC<{ row: ShadowDetectionRow; brief: DetectionCaseBrief | undefined }> = ({
+  row,
+  brief,
+}) => {
+  const corroboration = signupCorroborationText(row);
+  return (
+    <Stack gap={0.5} sx={{ minWidth: 0 }}>
+      <CaseBriefSummary rowId={row.id} brief={brief} summary={row.summary} />
+      {corroboration && (
+        <Typography
+          level="body-xs"
+          sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}
+          data-testid={`shadow-detection-corroboration-${row.id}`}
+        >
+          {corroboration}
+        </Typography>
+      )}
+    </Stack>
+  );
 };
 
 /**
@@ -612,7 +731,8 @@ export const formatPrecision = (row: ShadowDetectionSummaryRow): { value: string
 
 /**
  * Graded and precision count only admin verdicts on records that would have acted, with every record
- * of a review-only detector counted as if it would have (see shadowDetectionRepository.summarize);
+ * of a review-only detector, or of one measured with no action (MEASURED_NO_ACTION_SHADOW_DETECTORS),
+ * counted as if it would have (see shadowDetectionRepository.summarize);
  * `noAction` rows are listed only, and automation verdicts are counted apart.
  */
 const SummaryStrip: React.FC<{ row: ShadowDetectionSummaryRow }> = ({ row }) => {
@@ -682,6 +802,12 @@ const CONFLICT_FALLBACK_MESSAGE = 'Another admin graded this detection first. Re
 
 const countOf = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
 
+/** A campaign group's nested count, qualified wherever the lists it was counted from were cut. */
+export const relatedCountLabel = (count: number, listTruncated: boolean, groupTruncated: boolean): string =>
+  `+${countOf(count, 'related detection')}${listTruncated ? ' among the loaded detections' : ''}${
+    groupTruncated ? "; the campaign's stored member or link list was cut to its cap" : ''
+  }`;
+
 /**
  * A campaign group's accounts with how each is linked, then the shared values that linked them and the
  * ones discounted as common. Transitive members are context, linked to the group through one member.
@@ -689,8 +815,8 @@ const countOf = (count: number, noun: string) => `${count.toLocaleString()} ${no
 const CampaignGroupEvidence: React.FC<{
   group: CampaignGroupRow;
   now: number;
-  accounts: DetectionContext['accounts'];
-}> = ({ group, now, accounts }) => (
+  context: AccountLineContext;
+}> = ({ group, now, context }) => (
   <Stack gap={1} data-testid="shadow-detection-campaign-group" sx={{ minWidth: 0 }}>
     <Typography level="body-xs" sx={muted}>
       Accounts ({group.totals.direct.toLocaleString()} direct, {group.totals.transitive.toLocaleString()} transitive,{' '}
@@ -704,7 +830,7 @@ const CampaignGroupEvidence: React.FC<{
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
             <AccountLine
               userId={member.userId}
-              account={accounts.get(member.userId)}
+              context={context}
               linkTestId={`shadow-detection-dialog-user-link-${member.userId}`}
               testId={`shadow-detection-dialog-account-${member.userId}`}
             />
@@ -783,8 +909,9 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
   now,
   context,
 }) => {
-  if (row.group) return <CampaignGroupEvidence group={row.group} now={now} accounts={context.accounts} />;
+  if (row.group) return <CampaignGroupEvidence group={row.group} now={now} context={context} />;
   const peers = context.burstPeers.get(row.id);
+  const sameMailbox = sameMailboxCount(row.userIds, context.accounts);
   return (
     <Stack gap={0.25} data-testid="shadow-detection-dialog-actors" sx={{ minWidth: 0 }}>
       <Typography level="body-xs" sx={muted}>
@@ -797,11 +924,16 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
           <AccountLine
             key={userId}
             userId={userId}
-            account={context.accounts.get(userId)}
+            context={context}
             linkTestId={`shadow-detection-dialog-user-link-${userId}`}
             testId={`shadow-detection-dialog-account-${userId}`}
           />
         ))
+      )}
+      {sameMailbox > 0 && (
+        <Box>
+          <SameMailboxChip count={sameMailbox} testId="shadow-detection-dialog-same-mailbox" />
+        </Box>
       )}
       {row.network && (
         <Typography level="body-xs" sx={{ ...muted, overflowWrap: 'anywhere' }}>
@@ -818,7 +950,7 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
             <AccountLine
               key={userId}
               userId={userId}
-              account={context.accounts.get(userId)}
+              context={context}
               linkTestId={`shadow-detection-dialog-user-link-${userId}`}
               testId={`shadow-detection-dialog-account-${userId}`}
             />
@@ -979,7 +1111,7 @@ const advisorySuggestion = (
 const CAPPED_GROUP_HINT = 'This group was cut to its stored cap, so it cannot be saved as a watch.';
 
 // Choices are keyed by the row they were made for, so "Save and next" starts the next row blank while
-// the reason draft (inside ActionDialog) carries over.
+// a reason the admin typed (inside ActionDialog) carries over.
 type RowChoice<T> = { rowId: string; value: T } | null;
 
 const VerdictDialog: React.FC<VerdictDialogProps> = ({
@@ -997,8 +1129,13 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
 }) => {
   const single = useShadowDetectionVerdict();
   const bulk = useShadowDetectionBulkVerdict();
-  const [verdictChoice, setVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict>>(
+  const brief = context.briefs.get(row.id);
+  const [verdictChoice, setVerdictChoice] = useState<RowChoice<ShadowDetectionVerdict | null>>(
     initialVerdict ? { rowId: row.id, value: initialVerdict } : null
+  );
+  const pickVerdict = useCallback(
+    (value: ShadowDetectionVerdict) => setVerdictChoice({ rowId: row.id, value }),
+    [row.id, setVerdictChoice]
   );
   const [reasonSeed, setReasonSeed] = useState(initialReason);
   // Set when the grade comes from the assessment (accept, override or a row shortcut for either), so the
@@ -1014,25 +1151,44 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   // Bumped to re-seed the reason after an in-dialog Accept.
   const [formKey, setFormKey] = useState(0);
   const [skipRelatedChoice, setSkipRelatedChoice] = useState<RowChoice<boolean>>(null);
+  const [applyCascadeChoice, setApplyCascadeChoice] = useState<RowChoice<boolean>>(null);
+  // Set once the brief's account action ran: what is left to grade here is only what it meant to grade.
+  const [briefFollowUpChoice, setBriefFollowUpChoice] = useState<RowChoice<boolean>>(null);
   // The server's explanation of a stale verdict, or null when there is no conflict to show.
   const [conflictChoice, setConflictChoice] = useState<RowChoice<string>>(null);
   const [failureChoice, setFailureChoice] = useState<RowChoice<string>>(null);
+  // Set when the reason is this row's brief, re-seeded after its action; never carried to the next row.
+  const [briefReasonChoice, setBriefReasonChoice] = useState<RowChoice<true>>(null);
+  // The verdict this row's single call already recorded, so a retried member batch does not record it twice.
+  const [recordedChoice, setRecordedChoice] = useState<RowChoice<ShadowDetectionVerdict>>(null);
   const forRow = <T,>(choice: RowChoice<T>): T | null => (choice?.rowId === row.id ? choice.value : null);
-  const verdict = forRow(verdictChoice);
+  const verdictTouched = verdictChoice?.rowId === row.id;
+  const seedReason = (draft: AdminReasonDraft) => {
+    setReasonSeed(draft);
+    setFormKey(key => key + 1);
+  };
+  const verdict = verdictTouched ? verdictChoice.value : null;
   const conflict = forRow(conflictChoice);
-  const [relatedSnapshot, setRelatedSnapshot] = useState(() => ({
-    rowId: row.id,
-    rows: context.related.get(row.id) ?? EMPTY_RELATED,
-  }));
+  const snapshotFor = (target: ShadowDetectionRow) => ({
+    rowId: target.id,
+    rows: context.related.get(target.id) ?? EMPTY_RELATED,
+    cascade: campaignCascade(target, context.campaignMembers.get(target.id) ?? EMPTY_RELATED),
+  });
+  const [relatedSnapshot, setRelatedSnapshot] = useState(() => snapshotFor(row));
   if (relatedSnapshot.rowId !== row.id) {
-    setRelatedSnapshot({ rowId: row.id, rows: context.related.get(row.id) ?? EMPTY_RELATED });
+    setRelatedSnapshot(snapshotFor(row));
   }
   const related = relatedSnapshot.rowId === row.id ? relatedSnapshot.rows : EMPTY_RELATED;
   const applyRelated = related.length > 0 && forRow(skipRelatedChoice) !== true;
-  const pickVerdict = useCallback(
-    (value: ShadowDetectionVerdict) => setVerdictChoice({ rowId: row.id, value }),
-    [row.id]
-  );
+  const briefAction = brief ? caseBriefAccountAction(brief) : null;
+  // Only confirmed abuse cascades: clearing a campaign says nothing about each member's own detections.
+  const cascade = relatedSnapshot.rowId === row.id ? relatedSnapshot.cascade : EMPTY_RELATED;
+  // The brief acts only on members with their own evidence; a linked member it left alone is not graded with it.
+  const briefActedOn = new Set(briefAction?.userIds ?? []);
+  const briefCascade = cascade.filter(target => briefActedOn.has(soleAccount(target) ?? ''));
+  const cascadeRows = forRow(briefFollowUpChoice) ? briefCascade : cascade;
+  const applyCascade = verdict === 'confirmed_abuse' && cascadeRows.length > 0 && (forRow(applyCascadeChoice) ?? true);
+  const alsoGraded = [...(applyRelated ? related : []), ...(applyCascade ? cascadeRows : [])];
   const title = row.verdict ? 'View review' : 'Review evidence';
   const pending = single.isPending || bulk.isPending;
   const error = forRow(failureChoice) ?? single.error ?? bulk.error;
@@ -1040,10 +1196,10 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const refreshRelatedSnapshot = (result: ShadowDetectionBulkVerdictResult) => {
     const done = new Set([...result.graded.map(item => item.id), ...result.missing]);
     const fresh = new Map(result.conflicts.map(item => [item.id, item]));
+    const refresh = (rows: readonly ShadowDetectionRow[]) =>
+      rows.filter(item => !done.has(item.id)).map(item => fresh.get(item.id) ?? item);
     setRelatedSnapshot(prev =>
-      prev.rowId !== row.id
-        ? prev
-        : { rowId: row.id, rows: prev.rows.filter(item => !done.has(item.id)).map(item => fresh.get(item.id) ?? item) }
+      prev.rowId !== row.id ? prev : { rowId: row.id, rows: refresh(prev.rows), cascade: refresh(prev.cascade) }
     );
   };
 
@@ -1052,31 +1208,30 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
     if (!verdict) return null;
     setConflictChoice(null);
     setFailureChoice(null);
-    if (!applyRelated) {
-      const aiOrigin = forRow(aiOriginChoice);
-      const assessmentId = forRow(latestAssessmentChoice) ?? advisoryAssessmentId;
+    const aiOrigin = forRow(aiOriginChoice);
+    const assessmentId = forRow(latestAssessmentChoice) ?? advisoryAssessmentId;
+    const aiDecision =
+      aiOrigin && assessmentId
+        ? { assessmentId, ...(aiOrigin.overrideReason ? { overrideReason: aiOrigin.overrideReason } : {}) }
+        : null;
+    // The bulk route records no assessment decision, so a row graded from the assessment goes alone first.
+    if (alsoGraded.length === 0 || (aiDecision && forRow(recordedChoice) !== verdict)) {
       const result = await single.mutateAsync({
         id: row.id,
         expectedRevision: row.revision,
         verdict,
         reason,
-        ...(aiOrigin && assessmentId
-          ? {
-              aiDecision: {
-                assessmentId,
-                ...(aiOrigin.overrideReason ? { overrideReason: aiOrigin.overrideReason } : {}),
-              },
-            }
-          : {}),
+        ...(aiDecision ? { aiDecision } : {}),
       });
       if (result.status === 'conflict') {
         onRowChange(result.item);
         setConflictChoice({ rowId: row.id, value: result.message ?? CONFLICT_FALLBACK_MESSAGE });
         return null;
       }
-      return [row.id];
+      if (alsoGraded.length === 0) return [row.id];
+      setRecordedChoice({ rowId: row.id, value: verdict });
     }
-    const targets = [row, ...related];
+    const targets = aiDecision ? alsoGraded : [row, ...alsoGraded];
     const result = await bulk.mutateAsync({
       items: targets.map(target => ({ id: target.id, expectedRevision: target.revision })),
       verdict,
@@ -1095,160 +1250,240 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
       refreshRelatedSnapshot(result);
       return null;
     }
-    return result.graded.map(item => item.id);
+    const gradedIds = result.graded.map(item => item.id);
+    return aiDecision ? [row.id, ...gradedIds] : gradedIds;
+  };
+
+  // Held here, outside the form, which remounts whenever the reason is re-seeded.
+  const [briefActionRowId, setBriefActionRowId] = useState<string | null>(null);
+  // Graded by the server as part of the bulk batch, so a rejected approval or an Undo leaves no grade.
+  const briefGradeItems = [
+    row,
+    ...(applyRelated ? related : []),
+    ...(forRow(applyCascadeChoice) === false ? [] : briefCascade),
+  ]
+    .filter(target => target.verdict !== 'confirmed_abuse')
+    .map(target => ({ id: target.id, expectedRevision: target.revision }));
+  const afterBriefAction = ({ pending: awaitingApproval, detectionGrade }: UsersBulkActionOutcome) => {
+    if (awaitingApproval || briefGradeItems.length === 0) {
+      onClose();
+      return;
+    }
+    const notGraded = !detectionGrade || detectionGrade.failed ? briefGradeItems.length : detectionGrade.notGraded;
+    if (notGraded === 0) {
+      onClose();
+      return;
+    }
+    setFailureChoice({
+      rowId: row.id,
+      value: !detectionGrade
+        ? 'No account was changed, so no detection was graded.'
+        : `The accounts were updated, but ${notGraded === 1 ? '1 detection was' : `${notGraded} detections were`} not graded confirmed abuse. Record the verdict here.`,
+    });
+    // Picked with the action's reason so Record grades what it meant to, against the refreshed revisions.
+    setBriefFollowUpChoice({ rowId: row.id, value: true });
+    pickVerdict('confirmed_abuse');
+    if (brief) {
+      seedReason(caseBriefReason(brief));
+      setBriefReasonChoice({ rowId: row.id, value: true });
+    }
   };
 
   return (
-    <ActionDialog
-      open
-      onClose={() => {
-        if (!pending) onClose();
-      }}
-      title={title}
-      description="Grading measures the detector; it changes nothing on the account. There is no undo: to correct a verdict, record another one. Every verdict stays in the history."
-      reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
-      initialReason={reasonSeed}
-      formKey={formKey}
-      confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
-      blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
-      pending={pending}
-      onConfirm={async reason => {
-        if (await record(reason)) onClose();
-      }}
-      secondaryAction={
-        onNext && {
-          label: 'Save and next',
-          onConfirm: async reason => {
-            const graded = await record(reason);
-            if (graded) onNext(graded);
-          },
+    <>
+      {brief && briefAction && briefActionRowId === row.id && (
+        <CaseBriefActionDialog
+          action={briefAction}
+          reason={caseBriefReason(brief)}
+          detectionGrade={briefGradeItems.length > 0 ? { items: briefGradeItems } : undefined}
+          onClose={() => setBriefActionRowId(null)}
+          onConfirmed={afterBriefAction}
+        />
+      )}
+      <ActionDialog
+        open
+        onClose={() => {
+          if (!pending) onClose();
+        }}
+        title={title}
+        description="Grading measures the detector; it changes nothing on the account. A verdict recorded here has no undo: to correct it, record another one. Every verdict stays in the history."
+        reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
+        initialReason={reasonSeed}
+        formKey={formKey}
+        reasonMaxRows={brief ? 6 : undefined}
+        confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
+        blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
+        pending={pending}
+        onConfirm={async reason => {
+          if (await record(reason)) onClose();
+        }}
+        secondaryAction={
+          onNext && {
+            label: 'Save and next',
+            onConfirm: async reason => {
+              const graded = await record(reason);
+              if (!graded) return;
+              if (forRow(briefReasonChoice)) seedReason(EMPTY_ADMIN_REASON);
+              onNext(graded);
+            },
+          }
         }
-      }
-      data-testid="shadow-detection-verdict-dialog"
-    >
-      <Stack gap={0.5}>
-        <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
-          {row.summary}
-        </Typography>
-        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-          <Typography level="body-xs" sx={muted}>
-            Current verdict
+        data-testid="shadow-detection-verdict-dialog"
+      >
+        {brief && (
+          <DetectionCaseBriefSection
+            brief={brief}
+            accounts={context.caseAccounts}
+            now={now}
+            action={
+              briefAction && (
+                <CaseBriefActionButton
+                  action={briefAction}
+                  disabled={pending}
+                  onOpen={() => setBriefActionRowId(row.id)}
+                />
+              )
+            }
+          />
+        )}
+        <Stack gap={0.5}>
+          <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
+            {row.summary}
           </Typography>
-          <VerdictChip verdict={row.verdict} testId="shadow-detection-dialog-current-verdict" />
-        </Stack>
-        <CurrentVerdictAttribution row={row} reviewers={context.reviewers} />
-      </Stack>
-      <DialogActors row={row} now={now} context={context} />
-      {row.completionSynchrony && (
-        <Alert color="neutral" data-testid="completion-synchrony-observation">
-          <Stack gap={0.5}>
-            <Typography level="title-sm">Repeated synchronized API calls - review only</Typography>
-            <Typography level="body-xs">
-              Evidence scan: {formatUtc(new Date(row.completionSynchrony.scannedAt))}
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+            <Typography level="body-xs" sx={muted}>
+              Current verdict
             </Typography>
-            <Typography level="body-sm">
-              {row.userIds.length} accounts appeared in {row.completionSynchrony.bursts} repeated request-start bursts,
-              within {row.completionSynchrony.maxStartSkewMilliseconds} ms, with{' '}
-              {row.completionSynchrony.synchronizedModelSwitches} shared requested-model switches.
-            </Typography>
-            <Typography level="body-sm">
-              Matched bursts: {row.completionSynchrony.completedRequests} completed requests;{' '}
-              {row.completionSynchrony.dailyCapRejectedRequests} stopped by daily free-tier caps;{' '}
-              {row.completionSynchrony.otherRejectedRequests} other rejected or failed requests;{' '}
-              {row.completionSynchrony.interruptedOrUnknownRequests} interrupted or unknown outcomes.
-            </Typography>
-            {row.completionSynchrony.creditExposure && (
-              <Typography level="body-sm">
-                Cohort API spend in the 24-hour scan window: {row.completionSynchrony.creditExposure.creditsCharged}{' '}
-                credits charged; {row.completionSynchrony.creditExposure.grantFundedCredits} grant-funded;{' '}
-                {row.completionSynchrony.creditExposure.unknownFundingCredits} with unknown funding. Grants include
-                rewards and do not establish signup-credit abuse.
-                {row.completionSynchrony.creditExposure.scanTruncated && ' Spend coverage was capped.'}
-              </Typography>
-            )}
-            {!row.completionSynchrony.creditExposure && (
-              <Typography level="body-sm">Cohort spending evidence is unavailable in this observation.</Typography>
-            )}
-            <Typography level="body-sm">
-              This supports coordination, not proof of one operator or credit misuse. Team schedulers can look the same.
-              No automatic containment is applied.
-            </Typography>
-            {(row.completionSynchrony.scanTruncated || row.completionSynchrony.legacyRows > 0) && (
-              <Typography level="body-sm">
-                Coverage is incomplete: the scan was capped or older rows lack request-start metadata.
-              </Typography>
-            )}
+            <VerdictChip verdict={row.verdict} testId="shadow-detection-dialog-current-verdict" />
           </Stack>
-        </Alert>
-      )}
-      {(row.detector === 'accountCampaign' ||
-        row.detector === 'completionSynchrony' ||
-        row.detector === 'completionSequence') && (
-        <ReviewGroupGrantsButton userIds={row.userIds} incomplete={row.group?.truncated} />
-      )}
-      {row.completionSequence && (
-        <Alert color="neutral" data-testid="completion-sequence-observation">
-          {row.userIds.length} accounts repeated the same recorded completion settlement order across{' '}
-          {row.completionSequence.rounds} rounds. This supports coordination, not an abuse verdict. Team automation and
-          schedulers can look the same. Settlement order is not request start order. This detector is review-only and
-          cannot trigger automatic containment.
-          {row.completionSequence.scanTruncated && ' The source scan was capped; coverage is incomplete.'}
-        </Alert>
-      )}
-      {(row.detector === 'accountCampaign' ||
-        row.detector === 'completionSequence' ||
-        row.detector === 'completionSynchrony') && (
-        <WatchAccountsButton
-          userIds={row.userIds}
-          sourceDetectionId={row.id}
-          label="Watch campaign"
-          incomplete={row.group?.truncated}
-          incompleteHint={CAPPED_GROUP_HINT}
-          onCreated={onClose}
-        />
-      )}
-      {conflict && (
-        <Alert color="warning" data-testid="shadow-detection-verdict-conflict">
-          {conflict} Its current verdict and history are shown below.
-        </Alert>
-      )}
-      {error && (
-        <Alert color="danger" data-testid="shadow-detection-verdict-error">
-          {typeof error === 'string' ? error : getErrorMessage(error)}
-        </Alert>
-      )}
-      <VerdictPicker value={verdict} onChange={pickVerdict} />
-      {related.length > 0 && (
-        <Checkbox
-          checked={applyRelated}
-          onChange={event => setSkipRelatedChoice({ rowId: row.id, value: !event.target.checked })}
-          label={`Also record it on the ${countOf(related.length, 'other unreviewed detection')} naming this account`}
-          slotProps={{ input: { 'data-testid': 'shadow-detection-apply-related-checkbox' } }}
-        />
-      )}
-      <AbuseNextStep userIds={row.userIds} />
-      <SignalList row={row} />
-      {!SELF_ASSESSED_SHADOW_DETECTORS.includes(row.detector) && (
-        <ShadowDetectionAssessmentPanel
-          detectionId={row.id}
-          enabled
-          onAccept={proposed => {
-            pickVerdict(proposed);
-            setAiOriginChoice({ rowId: row.id, value: {} });
-            setReasonSeed(ACCEPTED_AI_REASON);
-            setFormKey(key => key + 1);
-          }}
-          onOverride={overrideReason => {
-            setVerdictChoice(null);
-            setAiOriginChoice({ rowId: row.id, value: overrideReason ? { overrideReason } : {} });
-          }}
-          onLatestAssessment={onLatestAssessment}
-          initialOverriding={initialOverriding}
-        />
-      )}
-      <InterventionDecisionsPanel detectionId={row.id} />
-      <VerdictHistory row={row} now={now} reviewers={context.reviewers} />
-    </ActionDialog>
+          <CurrentVerdictAttribution row={row} reviewers={context.reviewers} />
+        </Stack>
+        <DialogActors row={row} now={now} context={context} />
+        {row.completionSynchrony && (
+          <Alert color="neutral" data-testid="completion-synchrony-observation">
+            <Stack gap={0.5}>
+              <Typography level="title-sm">Repeated synchronized API calls - review only</Typography>
+              <Typography level="body-xs">
+                Evidence scan: {formatUtc(new Date(row.completionSynchrony.scannedAt))}
+              </Typography>
+              <Typography level="body-sm">
+                {row.userIds.length} accounts appeared in {row.completionSynchrony.bursts} repeated request-start
+                bursts, within {row.completionSynchrony.maxStartSkewMilliseconds} ms, with{' '}
+                {row.completionSynchrony.synchronizedModelSwitches} shared requested-model switches.
+              </Typography>
+              <Typography level="body-sm">
+                Matched bursts: {row.completionSynchrony.completedRequests} completed requests;{' '}
+                {row.completionSynchrony.dailyCapRejectedRequests} stopped by daily free-tier caps;{' '}
+                {row.completionSynchrony.otherRejectedRequests} other rejected or failed requests;{' '}
+                {row.completionSynchrony.interruptedOrUnknownRequests} interrupted or unknown outcomes.
+              </Typography>
+              {row.completionSynchrony.creditExposure && (
+                <Typography level="body-sm">
+                  Cohort API spend in the 24-hour scan window: {row.completionSynchrony.creditExposure.creditsCharged}{' '}
+                  credits charged; {row.completionSynchrony.creditExposure.grantFundedCredits} grant-funded;{' '}
+                  {row.completionSynchrony.creditExposure.unknownFundingCredits} with unknown funding. Grants include
+                  rewards and do not establish signup-credit abuse.
+                  {row.completionSynchrony.creditExposure.scanTruncated && ' Spend coverage was capped.'}
+                </Typography>
+              )}
+              {!row.completionSynchrony.creditExposure && (
+                <Typography level="body-sm">Cohort spending evidence is unavailable in this observation.</Typography>
+              )}
+              <Typography level="body-sm">
+                This supports coordination, not proof of one operator or credit misuse. Team schedulers can look the
+                same. No automatic containment is applied.
+              </Typography>
+              {(row.completionSynchrony.scanTruncated || row.completionSynchrony.legacyRows > 0) && (
+                <Typography level="body-sm">
+                  Coverage is incomplete: the scan was capped or older rows lack request-start metadata.
+                </Typography>
+              )}
+            </Stack>
+          </Alert>
+        )}
+        {(row.detector === 'accountCampaign' ||
+          row.detector === 'completionSynchrony' ||
+          row.detector === 'completionSequence') && (
+          <ReviewGroupGrantsButton userIds={row.userIds} incomplete={row.group?.truncated} />
+        )}
+        {row.completionSequence && (
+          <Alert color="neutral" data-testid="completion-sequence-observation">
+            {row.userIds.length} accounts repeated the same recorded completion settlement order across{' '}
+            {row.completionSequence.rounds} rounds. This supports coordination, not an abuse verdict. Team automation
+            and schedulers can look the same. Settlement order is not request start order. This detector is review-only
+            and cannot trigger automatic containment.
+            {row.completionSequence.scanTruncated && ' The source scan was capped; coverage is incomplete.'}
+          </Alert>
+        )}
+        {(row.detector === 'accountCampaign' ||
+          row.detector === 'completionSequence' ||
+          row.detector === 'completionSynchrony') && (
+          <WatchAccountsButton
+            userIds={row.userIds}
+            sourceDetectionId={row.id}
+            label="Watch campaign"
+            incomplete={row.group?.truncated}
+            incompleteHint={CAPPED_GROUP_HINT}
+            onCreated={onClose}
+          />
+        )}
+        {conflict && (
+          <Alert color="warning" data-testid="shadow-detection-verdict-conflict">
+            {conflict} Its current verdict and history are shown below.
+          </Alert>
+        )}
+        {error && (
+          <Alert color="danger" data-testid="shadow-detection-verdict-error">
+            {typeof error === 'string' ? error : getErrorMessage(error)}
+          </Alert>
+        )}
+        <VerdictPicker value={verdict} onChange={pickVerdict} />
+        {related.length > 0 && (
+          <Checkbox
+            checked={applyRelated}
+            onChange={event => setSkipRelatedChoice({ rowId: row.id, value: !event.target.checked })}
+            label={`Also record it on the ${countOf(related.length, 'other unreviewed detection')} naming this account`}
+            slotProps={{ input: { 'data-testid': 'shadow-detection-apply-related-checkbox' } }}
+          />
+        )}
+        {verdict === 'confirmed_abuse' && cascadeRows.length > 0 && (
+          <Checkbox
+            checked={applyCascade}
+            onChange={event => setApplyCascadeChoice({ rowId: row.id, value: event.target.checked })}
+            label={`Also record confirmed abuse on the ${countOf(cascadeRows.length, 'open detection')} of this campaign's direct members${
+              context.listTruncated ? ' (loaded rows only)' : ''
+            }`}
+            slotProps={{ input: { 'data-testid': 'shadow-detection-apply-campaign-checkbox' } }}
+          />
+        )}
+        {briefAction && briefCascade.length > 0 && !applyCascade && forRow(applyCascadeChoice) !== false && (
+          <Typography level="body-xs" sx={muted} data-testid="shadow-detection-brief-cascade-note">
+            {`The case brief action also grades the ${countOf(briefCascade.length, 'detection')} of the members it acts on. To leave them out, pick Confirmed abuse and untick the campaign box.`}
+          </Typography>
+        )}
+        {!brief && <AbuseNextStep userIds={row.userIds} />}
+        <SignalList row={row} />
+        {!SELF_ASSESSED_SHADOW_DETECTORS.includes(row.detector) && (
+          <ShadowDetectionAssessmentPanel
+            detectionId={row.id}
+            enabled
+            onAccept={proposed => {
+              pickVerdict(proposed);
+              setAiOriginChoice({ rowId: row.id, value: {} });
+              seedReason(ACCEPTED_AI_REASON);
+            }}
+            onOverride={overrideReason => {
+              setVerdictChoice({ rowId: row.id, value: null });
+              setAiOriginChoice({ rowId: row.id, value: overrideReason ? { overrideReason } : {} });
+            }}
+            onLatestAssessment={onLatestAssessment}
+            initialOverriding={initialOverriding}
+          />
+        )}
+        <InterventionDecisionsPanel detectionId={row.id} />
+        <VerdictHistory row={row} now={now} reviewers={context.reviewers} />
+      </ActionDialog>
+    </>
   );
 };
 
@@ -1261,6 +1496,7 @@ const BulkVerdictDialog: React.FC<{
   const bulk = useShadowDetectionBulkVerdict();
   const [verdict, setVerdict] = useState<ShadowDetectionVerdict | null>(null);
   const graded = rows.filter(row => row.verdict).length;
+  const campaigns = rows.some(row => row.detector === 'accountCampaign');
   return (
     <ActionDialog
       open
@@ -1270,7 +1506,11 @@ const BulkVerdictDialog: React.FC<{
       title={`Record verdict on ${countOf(rows.length, 'detection')}`}
       description={`One verdict and one reason for every selected detection. It changes nothing on the accounts.${
         graded > 0 ? ` ${countOf(graded, 'selected detection')} already graded get this as a new verdict.` : ''
-      } Detections graded by someone else since this page loaded are left alone.`}
+      } Detections graded by someone else since this page loaded are left alone.${
+        campaigns
+          ? " A selected campaign is graded alone: its members' detections are graded only if selected too."
+          : ''
+      }`}
       reasonPresets={ADMIN_REASON_PRESETS.shadowDetectionVerdict}
       confirmLabel={verdict ? `Record ${VERDICT_DISPLAY[verdict].label.toLowerCase()}` : 'Record verdict'}
       blockedReason={verdict ? null : 'Pick a verdict (keys 1-4).'}
@@ -1309,6 +1549,7 @@ export const ShadowDetectionsTab: React.FC = () => {
   const [grading, setGrading] = useState<Grading | null>(null);
   const [selection, setSelection] = useState<AdminSelection>(EMPTY_SELECTION);
   const [bulkGrading, setBulkGrading] = useState<readonly ShadowDetectionRow[] | null>(null);
+  const [bulkSuspend, setBulkSuspend] = useState<BulkSuspendPlan | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [groupAccounts, setGroupAccounts] = useState(false);
   const [sort, setSort] = useState<DataTableSort>();
@@ -1335,6 +1576,7 @@ export const ShadowDetectionsTab: React.FC = () => {
     setSelectionFilterKey(filterKey);
     setSelection(EMPTY_SELECTION);
     setBulkGrading(null);
+    setBulkSuspend(null);
     setGrading(null);
     setNotice(null);
   }
@@ -1344,6 +1586,7 @@ export const ShadowDetectionsTab: React.FC = () => {
     setSettledFilterKey(filterKey);
     setSelection(EMPTY_SELECTION);
     setBulkGrading(null);
+    setBulkSuspend(null);
     setGrading(null);
   }
 
@@ -1351,16 +1594,37 @@ export const ShadowDetectionsTab: React.FC = () => {
   const accounts = detections.data?.accounts;
   const burstPeers = detections.data?.burstPeers;
   const reviewers = detections.data?.reviewers;
+  const briefs = detections.data?.briefs;
+  const caseAccounts = detections.data?.caseAccounts;
+  const accountActivity = detections.data?.accountActivity;
+  const campaignNests = useMemo(() => nestUnderCampaigns(listed ?? []), [listed]);
   const context = useMemo<DetectionContext>(
     () => ({
       accounts: new Map((accounts ?? []).map(account => [account.userId, account])),
       burstPeers: new Map((burstPeers ?? []).map(peers => [peers.detectionId, peers])),
       related: relatedUnreviewed(listed ?? []),
       reviewers: new Map((reviewers ?? []).map(reviewer => [reviewer.userId, reviewer.name])),
+      briefs: new Map((briefs ?? []).map(entry => [entry.detectionId, entry.brief])),
+      caseAccounts: new Map((caseAccounts ?? []).map(account => [account.userId, account])),
+      activity: new Map((accountActivity ?? []).map(entry => [entry.userId, entry])),
+      campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
+      listTruncated: !!detections.data?.truncated,
     }),
-    [listed, accounts, burstPeers, reviewers]
+    [
+      listed,
+      accounts,
+      burstPeers,
+      reviewers,
+      briefs,
+      caseAccounts,
+      accountActivity,
+      campaignNests,
+      detections.data?.truncated,
+    ]
   );
+  // Account grouping is the opt-in alternative to campaign nesting: a table row sits in one group only.
   const accountGroups = useMemo(() => (groupAccounts ? groupByAccount(listed ?? []) : []), [groupAccounts, listed]);
+  const nestedCampaigns = useMemo(() => (groupAccounts ? [] : campaignNests), [groupAccounts, campaignNests]);
   // Keep this order shared with Save and next; groups can span table pages.
   const rows = useMemo(() => {
     const sortValue = (row: ShadowDetectionRow): string => {
@@ -1380,14 +1644,21 @@ export const ShadowDetectionsTab: React.FC = () => {
           (left, right) => sortValue(left).localeCompare(sortValue(right)) * (sort.direction === 'desc' ? -1 : 1)
         )
       : (listed ?? []);
-    if (accountGroups.length === 0) return all;
-    const grouped = accountGroups.flatMap(group => {
-      const ids = new Set(group.rows.map(row => row.id));
-      return all.filter(row => ids.has(row.id));
-    });
+    if (accountGroups.length === 0 && nestedCampaigns.length === 0) return all;
+    const grouped = [
+      ...accountGroups.flatMap(group => {
+        const ids = new Set(group.rows.map(row => row.id));
+        return all.filter(row => ids.has(row.id));
+      }),
+      // The campaign leads its group; its nested detections keep the requested sort below it.
+      ...nestedCampaigns.flatMap(nest => {
+        const ids = new Set(nest.members.map(row => row.id));
+        return [nest.campaign, ...all.filter(row => ids.has(row.id))];
+      }),
+    ];
     const groupedIds = new Set(grouped.map(row => row.id));
     return [...grouped, ...all.filter(row => !groupedIds.has(row.id))];
-  }, [listed, accountGroups, sort]);
+  }, [listed, accountGroups, nestedCampaigns, sort]);
   const tableGroups: DataTableGroup[] | undefined = groupAccounts
     ? accountGroups.map(group => ({
         id: group.userId,
@@ -1396,7 +1667,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
             <AccountLine
               userId={group.userId}
-              account={context.accounts.get(group.userId)}
+              context={context}
               linkTestId={`shadow-detection-group-user-link-${group.userId}`}
               testId={`shadow-detection-group-account-${group.userId}`}
             />
@@ -1408,8 +1679,26 @@ export const ShadowDetectionsTab: React.FC = () => {
           </Stack>
         ),
       }))
-    : undefined;
+    : nestedCampaigns.map(({ campaign, members }) => ({
+        id: `campaign-${campaign.id}`,
+        rowIds: [campaign.id, ...members.map(row => row.id)],
+        header: (
+          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+            <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
+              {campaign.summary}
+            </Typography>
+            <Typography
+              level="body-xs"
+              sx={muted}
+              data-testid={`shadow-detection-campaign-related-count-${campaign.id}`}
+            >
+              {relatedCountLabel(members.length, !!detections.data?.truncated, !!campaign.group?.truncated)}
+            </Typography>
+          </Stack>
+        ),
+      }));
   const selectedRows = selection.mode === 'allMatching' ? rows : rows.filter(row => selection.ids.includes(row.id));
+  const suspendPlan = bulkSuspendPlan(selectedRows);
   // The bar counts only selected rows still listed: a row graded one by one or filtered out stays in
   // `selection.ids`, and counting it would arm a bulk dialog with nothing to grade.
   const listedSelection: AdminSelection =
@@ -1456,11 +1745,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       id: 'summary',
       label: 'Summary',
       wrap: true,
-      render: row => (
-        <Typography level="body-sm" sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}>
-          {row.summary}
-        </Typography>
-      ),
+      render: row => <DetectionSummaryCell row={row} brief={context.briefs.get(row.id)} />,
     },
     {
       id: 'wouldAction',
@@ -1710,6 +1995,7 @@ export const ShadowDetectionsTab: React.FC = () => {
             </Button>
           )}
         </AdminPermissionAction>
+        <DetectionBulkSuspendButton plan={suspendPlan} onOpen={() => setBulkSuspend(suspendPlan)} />
       </BulkActionBar>
       {grading && (
         <VerdictDialog
@@ -1734,6 +2020,16 @@ export const ShadowDetectionsTab: React.FC = () => {
           initialReason={grading.prefill === 'accept' ? ACCEPTED_AI_REASON : undefined}
           initialOverriding={grading.prefill === 'override'}
           advisoryAssessmentId={grading.advisoryAssessmentId}
+        />
+      )}
+      {bulkSuspend && (
+        <DetectionBulkSuspendDialog
+          plan={bulkSuspend}
+          onClose={() => setBulkSuspend(null)}
+          onDone={outcome => {
+            setSelection(EMPTY_SELECTION);
+            setNotice(bulkSuspendNotice(bulkSuspend, outcome));
+          }}
         />
       )}
       {bulkGrading && (

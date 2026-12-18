@@ -1,15 +1,23 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { randomUUID } from 'node:crypto';
-import type { AxiosInstance } from 'axios';
+import { AxiosError, AxiosHeaders, type AxiosInstance } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthService } from '../auth/AuthService';
 import type { ChatModelOption } from '@shared/chat';
 import { ChatModels } from '@bike4mind/common';
-import { EVALUATION_LIMITS, EvaluationBudget, assertEvaluationTool, evaluationContext } from './evaluationBudget';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  EVALUATION_LIMITS,
+  EvaluationBudget,
+  assertEvaluationTool,
+  evaluationContext,
+  releaseEvaluationWorker,
+} from './evaluationBudget';
 import { runLiveEvaluation } from './liveEvaluation';
+import { EvaluationBudgetExhaustedError } from './evaluationAdmission';
 import { bindEvaluationModel, streamCompletion } from './completions';
 
 const model: ChatModelOption = {
@@ -143,6 +151,13 @@ describe('durable evaluation admission', () => {
     ]);
   });
 
+  it('accepts a flat price keyed 0 and refuses a negative key', async () => {
+    const { budget } = await setup();
+    const flat = { ...model, pricing: { 0: { input: 0.000001, output: 0.000004 } } };
+    expect(() => budget.reserve('flat', request(), flat)()).not.toThrow();
+    expect(() => budget.reserve('neg', request(), { ...model, pricing: { '-1': flat.pricing[0] } })).toThrow('pricing');
+  });
+
   it('refuses unknown pricing, expensive reservations, excessive input and other models', async () => {
     const { budget } = await setup();
     expect(() => budget.reserve('a', { ...request(), maxTokens: NaN }, model)).toThrow('output bound');
@@ -192,6 +207,223 @@ describe('durable evaluation admission', () => {
       expect(() => assertEvaluationTool('generate_image')).toThrow('not permitted');
       expect(() => assertEvaluationTool('file_read')).not.toThrow();
     });
+  });
+
+  it('allows write tools only when the run enables them and never allows bash', async () => {
+    const { budget } = await setup();
+    evaluationContext.run(budget, () => {
+      expect(() => assertEvaluationTool('file_write')).toThrow('not permitted');
+      budget.allowWrites = true;
+      for (const name of ['file_write', 'file_edit', 'task_assess'])
+        expect(() => assertEvaluationTool(name)).not.toThrow();
+      expect(() => assertEvaluationTool('bash')).toThrow('not permitted');
+    });
+  });
+
+  it('caps workers per run and clamps the run limits to the fixed ceilings', async () => {
+    const { budget } = await setup();
+    budget.limitRun(10, 2);
+    budget.allowWorker = true;
+    evaluationContext.run(budget, () => {
+      assertEvaluationTool('session_spawn');
+      assertEvaluationTool('session_spawn');
+      expect(() => assertEvaluationTool('session_spawn')).toThrow('worker limit');
+      // A spawn that started no worker gives its slot back for a corrected retry.
+      releaseEvaluationWorker();
+      assertEvaluationTool('session_spawn');
+      expect(() => assertEvaluationTool('session_spawn')).toThrow('worker limit');
+    });
+    budget.limitRun(EVALUATION_LIMITS.usd * 2, 99);
+    expect(budget.capUsd).toBe(EVALUATION_LIMITS.usd);
+    expect(budget.maxWorkers).toBe(4);
+    expect(() => budget.limitRun(0, 1)).toThrow('invalid');
+  });
+
+  it('scopes caps and attempts to the current run and starts a fresh server run after a settled one', async () => {
+    const { budget } = await setup();
+    const server = remote();
+    // No attempts yet: the identity is reused, so no second run is minted.
+    await budget.startNewRun(server as unknown as AxiosInstance);
+    expect(server.get).not.toHaveBeenCalled();
+    await budget.connect(server as unknown as AxiosInstance, [model.id]);
+    const id = randomUUID();
+    budget.reserve(id, request(), model)();
+    budget.measure(id, { ...request(), sessionId: 'old-session' });
+    await expect(budget.startNewRun(server as unknown as AxiosInstance)).rejects.toThrow('not settled');
+    budget.record(id, [{ type: 'settled', requestId: id, usdCost: 4, creditsCharged: 7 }], false);
+    server.get.mockResolvedValue({ data: snapshot([receipt(id)]) });
+    await budget.reconcile();
+    expect(budget.committedUsd()).toBeGreaterThan(0);
+    await budget.startNewRun(server as unknown as AxiosInstance);
+    const nextRunId = randomUUID();
+    const next = {
+      post: vi
+        .fn()
+        .mockResolvedValue({ data: { runId: nextRunId, evaluation: snapshot(), createdAt: new Date().toISOString() } }),
+      get: vi.fn().mockResolvedValue({ data: snapshot() }),
+    };
+    await budget.connect(next as unknown as AxiosInstance, [model.id]);
+    const rootOf = (mock: typeof next.post) => (mock.mock.calls[0][1] as { rootSessionId: string }).rootSessionId;
+    expect(server.post).toHaveBeenCalledTimes(1);
+    expect(rootOf(next.post)).not.toBe(rootOf(server.post));
+    expect(budget.committedUsd()).toBe(0);
+    expect(budget.sessionAttempts()).toEqual([]);
+    expect(budget.totals().attemptCount).toBe(0);
+    expect(budget.report()).toEqual([]);
+  });
+
+  it('settles a finished run left with an open charge before starting the next, under a smaller cap', async () => {
+    const { budget, path } = await setup();
+    const server = remote();
+    await budget.connect(server as unknown as AxiosInstance, [model.id]);
+    const id = randomUUID();
+    budget.reserve(id, request(), model)();
+    budget.measure(id, { ...request(), sessionId: 'old-session' });
+    // A later process: the old checkpoint is moved aside, the new run asks for a smaller cap.
+    const later = new EvaluationBudget(path);
+    budgets.push(later);
+    later.limitRun(1, 1);
+    const settled = { get: vi.fn().mockResolvedValue({ data: snapshot([receipt(id)]) }) };
+    await later.startNewRun(settled as unknown as AxiosInstance);
+    expect(settled.get.mock.calls[0][0]).toContain(runId);
+    expect(later.committedUsd()).toBe(0);
+    const open = new EvaluationBudget(join(dirname(path), 'open.sqlite'));
+    budgets.push(open);
+    await open.connect(server as unknown as AxiosInstance, [model.id]);
+    open.reserve(randomUUID(), request(), model)();
+    server.get.mockResolvedValue({ data: snapshot() });
+    await expect(open.startNewRun(server as unknown as AxiosInstance)).rejects.toThrow('not settled');
+  });
+
+  it('tags a ledger written before runs were tagged with its own run', async () => {
+    const { root } = await setup();
+    const path = join(root, 'legacy.sqlite');
+    const legacy = new DatabaseSync(path);
+    legacy.exec(`
+      CREATE TABLE attempts (id TEXT PRIMARY KEY, model TEXT NOT NULL, reservation REAL NOT NULL CHECK(reservation>0),
+        status TEXT NOT NULL, usage TEXT, provider_usd REAL, platform_usd REAL, platform_credits REAL);
+      CREATE TABLE identity (id INTEGER PRIMARY KEY CHECK(id=1), root_id TEXT NOT NULL, run_id TEXT);
+    `);
+    legacy.prepare('INSERT INTO identity VALUES (1, ?, ?)').run(randomUUID(), runId);
+    legacy
+      .prepare("INSERT INTO attempts(id,model,reservation,status,provider_usd) VALUES (?,?,1,'complete',2)")
+      .run(randomUUID(), model.id);
+    legacy.close();
+    const reopened = new EvaluationBudget(path);
+    budgets.push(reopened);
+    expect(reopened.committedUsd()).toBe(2);
+    expect(reopened.sessionAttempts()).toHaveLength(1);
+  });
+
+  it('refuses a reservation past the run spend cap', async () => {
+    const { budget } = await setup();
+    await budget.connect(remote() as unknown as AxiosInstance, [model.id]);
+    budget.limitRun(0.000001, 1);
+    expect(() => budget.reserve(randomUUID(), request(), model)).toThrow('exhausted');
+    expect(budget.budgetRefusals).toBe(1);
+  });
+
+  it('counts a refused reservation as a budget refusal, and holds each cell to its request allowance', async () => {
+    const { budget } = await setup();
+    const server = remote();
+    await budget.connect(server as unknown as AxiosInstance, [model.id]);
+    budget.startCell(1);
+    const id = randomUUID();
+    budget.reserve(id, request(), model)();
+    budget.record(id, [{ type: 'settled', requestId: id, usdCost: 4, creditsCharged: 7 }], false);
+    // An unresolved charge is not a budget stop.
+    expect(() => budget.reserve(randomUUID(), request(), model)).toThrow('unresolved');
+    expect(budget.budgetRefusals).toBe(0);
+    server.get.mockResolvedValue({ data: snapshot([receipt(id)]) });
+    await budget.reconcile();
+    expect(() => budget.reserve(randomUUID(), request(), model)).toThrow('cell request allowance');
+    expect(budget.budgetRefusals).toBe(1);
+    budget.startCell(1);
+    budget.reserve(randomUUID(), request(), model)();
+  });
+
+  it('mints the server run with the narrowed spend cap', async () => {
+    const { budget } = await setup();
+    budget.limitRun(10, 1);
+    const narrowed = { ...snapshot(), limits: { ...limits, maxProviderUsd: 10 } };
+    const server = {
+      post: vi.fn().mockResolvedValue({ data: { runId, evaluation: narrowed, createdAt: new Date().toISOString() } }),
+      get: vi.fn().mockResolvedValue({ data: narrowed }),
+    };
+    await budget.connect(server as unknown as AxiosInstance, [model.id]);
+    expect(server.post).toHaveBeenCalledWith(
+      '/api/v1/completion-runs',
+      expect.objectContaining({ evaluation: expect.objectContaining({ maxProviderUsd: 10 }) }),
+      expect.anything()
+    );
+    server.get.mockResolvedValue({ data: snapshot() });
+    await expect(budget.reconcile()).rejects.toThrow('exceeds local authorization');
+  });
+
+  it('keeps the session id for the runner but out of the shared report', async () => {
+    const { budget } = await setup();
+    await budget.connect(remote() as unknown as AxiosInstance, [model.id]);
+    const id = randomUUID();
+    budget.reserve(id, request(), model)();
+    budget.measure(id, { ...request(), sessionId: 'session-fixture', reasoningEffort: 'high' });
+    expect(budget.sessionAttempts()).toEqual([
+      expect.objectContaining({ sessionId: 'session-fixture', reasoningEffort: 'high', model: model.id, usage: null }),
+    ]);
+    expect(JSON.stringify(budget.report())).not.toContain('session-fixture');
+    expect(budget.committedUsd()).toBeGreaterThan(0);
+  });
+
+  describe('session attempt usage from the receipt', () => {
+    async function settled(receiptOverride: Record<string, unknown>) {
+      const { budget } = await setup();
+      const server = remote();
+      await budget.connect(server as unknown as AxiosInstance, [model.id]);
+      const id = randomUUID();
+      budget.reserve(id, request(), model)();
+      budget.record(
+        id,
+        [
+          { type: 'content', usage: { inputTokens: 999, outputTokens: 999 } },
+          { type: 'settled', requestId: id, usdCost: 4, creditsCharged: 7 },
+        ],
+        false
+      );
+      server.get.mockResolvedValue({ data: snapshot([{ ...receipt(id), ...receiptOverride }]) });
+      await budget.reconcile();
+      return budget.sessionAttempts()[0];
+    }
+
+    it('prefers the receipt over the stream and subtracts cached input from inputTokens', async () => {
+      const row = await settled({
+        inputTokens: 100,
+        cacheReadTokens: 50,
+        cacheWrite5mTokens: 6,
+        cacheWrite1hTokens: 4,
+      });
+      expect(row.usage).toEqual({
+        inputTokens: 40,
+        outputTokens: 4,
+        cacheReadInputTokens: 50,
+        cacheCreationInputTokens: 10,
+        reasoningTokens: 1,
+      });
+    });
+
+    it('keeps the stream usage when the receipt is not a complete provider-reported one', async () => {
+      const row = await settled({ status: 'unknown', providerUsd: undefined });
+      expect(row.usage).toEqual({ inputTokens: 999, outputTokens: 999 });
+    });
+  });
+
+  it('stops the transport with the first budget refusal and keeps it', async () => {
+    const { budget } = await setup();
+    const exhausted = new EvaluationBudgetExhaustedError();
+    expect(() => budget.assertTransportOpen()).not.toThrow();
+    budget.refuseBudget(exhausted);
+    expect(budget.budgetRefusals).toBe(1);
+    expect(() => budget.assertTransportOpen()).toThrow(exhausted);
+    budget.refuseBudget(new EvaluationBudgetExhaustedError('second'));
+    expect(budget.budgetExhaustion).toBe(exhausted);
   });
 
   it('does nothing without opt-in and records missing signed-in authorization without paid dispatch', async () => {
@@ -417,7 +649,7 @@ describe('durable evaluation admission', () => {
           ...(!workers ? { finalModelId: opus.id } : {}),
         })
       );
-      await runLiveEvaluation(auth, root, true, config, { workerQuietMs: 50 });
+      await runLiveEvaluation(auth, root, true, config);
       const report = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
       expect(report.status).toBe('complete');
       expect(report.accepted, JSON.stringify({ outcomes: report.outcomes, attempts: report.attempts })).toBe(
@@ -455,4 +687,54 @@ describe('durable evaluation admission', () => {
       }
     }
   );
+
+  it('stops the controlled-cost run on the first completion a model allowlist refuses', async () => {
+    const { root } = await setup();
+    let completions = 0;
+    const axios = {
+      get: vi.fn(async () => ({ data: snapshot() })),
+      post: vi.fn(async (url: string) => {
+        if (url === '/api/v1/completion-runs')
+          return { data: { runId, createdAt: new Date().toISOString(), evaluation: snapshot() } };
+        completions++;
+        throw new AxiosError('Request failed with status code 400', 'ERR_BAD_REQUEST', undefined, undefined, {
+          status: 400,
+          statusText: '',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+          data: new PassThrough().end(
+            JSON.stringify({ error: 'Evaluation model is not enabled in the evaluationModelIds admin setting.' })
+          ),
+        });
+      }),
+    };
+    const api = {
+      getAxiosInstance: () => axios,
+      get: async (url: string) =>
+        url === '/api/models'
+          ? { models: [{ ...model, type: 'text', contextWindow: 131072, max_tokens: 2048, supportsTools: true }] }
+          : {},
+    };
+    const auth = {
+      getSessionBoundApiClient: () => api,
+      getState: () => ({ environment: { url: 'https://fixture.invalid' } }),
+    } as unknown as AuthService;
+    const config = join(root, 'config.json');
+    // Two paid stages, so a run that ignores the refusal would send a second completion.
+    await writeFile(
+      config,
+      JSON.stringify({ version: 1, arms: ['reference'], warm: true, longLoop: false, toolChange: false })
+    );
+    const outcome = await runLiveEvaluation(auth, root, true, config, { workerQuietMs: 50 });
+    expect(completions).toBe(1);
+    expect(outcome).toEqual({
+      status: 'server-administrative-authorization-required',
+      reason: expect.stringContaining('Controlled Evaluation: Allowed Model IDs'),
+    });
+    const report = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
+    expect(report.outcomes).toEqual([
+      { arm: 'reference', stage: 'fresh', accepted: null, status: 'admission-refused' },
+    ]);
+    expect(report.byArm[0].rejected).toBe(0);
+  });
 });

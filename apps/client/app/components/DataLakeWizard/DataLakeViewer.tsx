@@ -37,6 +37,7 @@ import {
 } from '@bike4mind/common';
 import DataLakeTreeView, { type DataLakeTreeChrome } from '@client/app/components/datalake/DataLakeTreeView';
 import { labelLakeRoot } from '@client/app/components/datalake/treeChrome';
+import { isMarkdownSource, lakeChipLabel } from '@client/app/components/datalake/lakeFileText';
 import MembershipArmBadge from '@client/app/components/datalake/MembershipArmBadge';
 
 // Utilities
@@ -68,6 +69,8 @@ interface DataLakeViewerProps {
   canManage?: boolean;
   onClose?: () => void;
   onAskAbout?: (prompt: string) => void;
+  /** False when the host already titles the lake, as the lake page does. */
+  showHeader?: boolean;
 }
 
 export default function DataLakeViewer({
@@ -78,6 +81,7 @@ export default function DataLakeViewer({
   canManage,
   onClose,
   onAskAbout,
+  showHeader = true,
 }: DataLakeViewerProps) {
   const [breadcrumb, setBreadcrumb] = useState<string[]>([]);
   const [selectedFile, setSelectedFile] = useState<DataLakeMemberFile | null>(null);
@@ -116,29 +120,34 @@ export default function DataLakeViewer({
   }, []);
 
   return (
-    <Box data-testid="datalake-viewer" sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      {/* Header */}
-      <Box
-        sx={{
-          px: 3,
-          py: 1.5,
-          borderBottom: '1px solid',
-          borderColor: 'divider',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 1,
-        }}
-      >
-        <DataLakeIcon sx={{ fontSize: 20, color: 'primary.400' }} />
-        <Typography level="title-md" sx={{ flex: 1 }}>
-          {dataLakeName}
-        </Typography>
-        {onClose && (
-          <Button size="sm" variant="plain" color="neutral" onClick={onClose}>
-            Close
-          </Button>
-        )}
-      </Box>
+    <Box
+      data-testid="datalake-viewer"
+      sx={{ display: 'flex', flexDirection: 'column', height: '100%', flex: 1, minWidth: 0 }}
+    >
+      {showHeader && (
+        <Box
+          data-testid="datalake-viewer-header"
+          sx={{
+            px: 3,
+            py: 1.5,
+            borderBottom: '1px solid',
+            borderColor: 'divider',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1,
+          }}
+        >
+          <DataLakeIcon sx={{ fontSize: 20, color: 'primary.400' }} />
+          <Typography level="title-md" sx={{ flex: 1 }}>
+            {dataLakeName}
+          </Typography>
+          {onClose && (
+            <Button size="sm" variant="plain" color="neutral" onClick={onClose}>
+              Close
+            </Button>
+          )}
+        </Box>
+      )}
 
       {/* Body: sidebar + article */}
       <Box sx={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -160,6 +169,7 @@ export default function DataLakeViewer({
           onAskAbout={onAskAbout}
           dataLakeId={dataLakeId}
           lakeName={dataLakeName}
+          tagPrefix={tagPrefix}
           canManage={canManage}
           onRemoved={() => setSelectedFile(null)}
         />
@@ -346,6 +356,7 @@ function ArticlePanel({
   onAskAbout,
   dataLakeId,
   lakeName,
+  tagPrefix,
   canManage,
   onRemoved,
 }: {
@@ -353,6 +364,7 @@ function ArticlePanel({
   onAskAbout?: (prompt: string) => void;
   dataLakeId: string;
   lakeName: string;
+  tagPrefix: string;
   canManage?: boolean;
   onRemoved?: () => void;
 }) {
@@ -455,7 +467,7 @@ function ArticlePanel({
             <MembershipArmBadge arm={file.membershipArm} />
             {tags.map(tag => (
               <Chip key={tag} size="sm" variant="soft" color="neutral" sx={{ fontSize: '11px' }}>
-                {tag}
+                {lakeChipLabel(tag, { name: lakeName, fileTagPrefix: tagPrefix })}
               </Chip>
             ))}
           </Box>
@@ -471,7 +483,7 @@ function ArticlePanel({
             <Skeleton variant="text" level="body-md" sx={{ width: '70%' }} />
           </Box>
         ) : content ? (
-          <MarkdownViewer content={content} stripFrontmatter />
+          <MarkdownViewer content={content} stripFrontmatter preserveLineBreaks={!isMarkdownSource(file)} />
         ) : (
           <Typography level="body-sm" sx={{ color: 'text.tertiary' }}>
             Unable to load file content.

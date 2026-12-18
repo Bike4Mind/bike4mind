@@ -1,9 +1,9 @@
 {
   "label": "AI Agents",
-  "position": 4,
+  "position": 5,
   "link": {
     "type": "generated-index",
     "title": "AI Agents Documentation",
-    "description": "Comprehensive documentation for Bike4Mind's AI agent system - architecture, development, tools, and integration guides."
+    "description": "Documentation for Bike4Mind's AI agents: quick start, tools, and development guides."
   }
 }

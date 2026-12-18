@@ -1,6 +1,6 @@
 import type { ChatProject, ChatSessionSummary } from '@shared/chat';
 import { describe, expect, it } from 'vitest';
-import { relayHoldReason, resolveSessionRef } from './sessionRef';
+import { relayHoldReason, resolveAgentName, resolveSessionRef } from './sessionRef';
 
 function session(id: string, title: string, directory?: string): ChatSessionSummary {
   return {
@@ -43,6 +43,31 @@ describe('resolveSessionRef', () => {
     expect(resolveSessionRef('Fix', all)).toMatchObject({ ok: false, reason: 'no-target' });
     expect(resolveSessionRef('bbbb', all)).toMatchObject({ ok: false, reason: 'no-target' });
     expect(resolveSessionRef('  ', all)).toMatchObject({ ok: false, reason: 'no-target' });
+  });
+});
+
+describe('resolveAgentName', () => {
+  const names = new Map([
+    [ALPHA.id, 'Halvard'],
+    [BETA.id, 'Elowen'],
+  ]);
+
+  it('resolves a scene name in any case, and leaves a miss to the other forms', () => {
+    expect(resolveAgentName('halvard', [ALPHA, BETA], names)).toMatchObject({ ok: true, session: ALPHA });
+    expect(resolveAgentName('@ELOWEN', [ALPHA, BETA], names)).toMatchObject({ ok: true, session: BETA });
+    expect(resolveAgentName('Wren', [ALPHA, BETA], names)).toBeNull();
+    expect(resolveAgentName('  ', [ALPHA, BETA], names)).toBeNull();
+  });
+
+  it('lists every agent sharing a repeated name rather than picking one', () => {
+    const repeated = new Map([
+      [ALPHA.id, 'Wren'],
+      [ALPHA_TWIN.id, 'Wren'],
+    ]);
+    const result = resolveAgentName('wren', [ALPHA, ALPHA_TWIN], repeated);
+    expect(result).toMatchObject({ ok: false, reason: 'ambiguous' });
+    expect(result?.ok ? '' : result?.message).toContain('names 2 of your agents');
+    expect(result?.ok ? '' : result?.message).toContain('aaaaaaab');
   });
 });
 

@@ -9,7 +9,7 @@ const { endConnections, deleteEndedConnections, closeConnection, dropUserSubscri
     sendToConnection: vi.fn().mockResolvedValue(undefined),
   })
 );
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/social/realtimeConnectionRepository', () => ({
   realtimeConnectionRepository: { endConnections, deleteEndedConnections, dropUserSubscriptions },
 }));
 vi.mock('@bike4mind/server-utils/websocket/closeConnection', () => ({ closeConnection }));

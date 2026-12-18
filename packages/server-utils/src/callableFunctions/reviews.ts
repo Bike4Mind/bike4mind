@@ -18,8 +18,8 @@ import type { CallableFunctionActor } from './registry';
 
 /**
  * A recipient's review of a function shared with them. A review names the live pin's `reviewHash`, which covers the
- * interface (name, description, and schemas) and not the code: a repin with the same interface keeps it, and a
- * changed interface reads as pending again for that person.
+ * interface (name, description, schemas, and declared MCP tools) and not the code: a repin with the same interface
+ * keeps it, and a changed interface reads as pending again for that person.
  */
 
 const notFound = () => new NotFoundError('Tool not found');

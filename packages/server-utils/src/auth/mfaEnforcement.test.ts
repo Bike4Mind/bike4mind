@@ -5,16 +5,14 @@ const mockGetSettingsMap = vi.fn();
 const mockSettingsValue = vi.fn();
 const mockOrgRequires = vi.fn();
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
-vi.mock('@bike4mind/services', () => ({
-  mfaService: {
-    isMfaEnforcementExempt: (user: IUserDocument) => user.isPersona === true,
-    userHasMFAConfigured: (user: IUserDocument) => !!user.mfa?.totpEnabled,
-  },
+vi.mock('@bike4mind/auth/mfaService/utils', () => ({
+  isMfaEnforcementExempt: (user: IUserDocument) => user.isPersona === true,
+  userHasMFAConfigured: (user: IUserDocument) => !!user.mfa?.totpEnabled,
 }));
 vi.mock('./organizationMfa', () => ({
   requiresOrganizationMfaEnrollment: (...args: unknown[]) => mockOrgRequires(...args),
 }));
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: (...args: unknown[]) => mockGetSettingsMap(...args),
   getSettingsValue: (...args: unknown[]) => mockSettingsValue(...args),
 }));

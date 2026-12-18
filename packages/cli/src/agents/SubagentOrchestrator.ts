@@ -266,15 +266,15 @@ export class SubagentOrchestrator {
 
     // Resolve the model through the explicit inherit path (see resolveEffectiveModel):
     // an unresolved agent inherits the parent's model - or the main session model -
-    // rather than silently defaulting to a possibly-stronger model.
-    const sessionDefaultModel =
-      !model && !agentDef.modelResolved ? (await this.deps.configStore.get())?.defaultModel : undefined;
+    // rather than silently defaulting to a possibly-stronger model. The session model is
+    // read from the shared backend, not config.defaultModel: the two diverge when the
+    // default is unavailable (e.g. signed out) or a command overrides the model.
     const effectiveModel = resolveEffectiveModel({
       requestedModel: model,
       agentModel: agentDef.model,
       agentModelResolved: agentDef.modelResolved,
       parentModel: options.parentModel,
-      sessionDefaultModel,
+      sessionModel: this.deps.llm.currentModel || undefined,
     });
 
     // Determine thoroughness (param > agent default > medium)

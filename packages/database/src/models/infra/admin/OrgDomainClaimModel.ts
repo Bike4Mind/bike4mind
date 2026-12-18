@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import {
   IOrgDomainClaimDocument,
@@ -10,6 +11,7 @@ import {
   orgDomainPathIdSchema,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
+import { assertUniqueIndexes } from '../../../utils/uniqueIndexes';
 
 export interface IOrgDomainClaimModel extends Model<IOrgDomainClaimDocument> {}
 
@@ -93,20 +95,20 @@ export class OrgDomainClaimRepository
 
   async markVerified(id: string, owner: OrgDomainClaimOwner): Promise<MarkOrgDomainClaimVerifiedResult> {
     if (!mongoose.isValidObjectId(id)) return null;
-    // autoIndex builds lazily; the partial unique index must exist before two verifies can race.
-    await this.model.init();
+    // The partial unique index is what makes the second of two racing verifies lose.
+    await assertUniqueIndexes(this.model, [{ domain: 1 }]);
     try {
       // Ordinary conditional updates work on DocumentDB 5 and preserve the first verification time.
       const first = await this.model.findOneAndUpdate(
         { _id: id, ...ownerFilter(owner), verifiedAt: null },
         { $set: { status: 'verified', verifiedAt: new Date() } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (first) return first.toJSON();
       const existing = await this.model.findOneAndUpdate(
         { _id: id, ...ownerFilter(owner), verifiedAt: { $ne: null } },
         { $set: { status: 'verified' } },
-        { new: true }
+        { returnDocument: 'after' }
       );
       return existing?.toJSON() ?? null;
     } catch (err) {
@@ -120,7 +122,7 @@ export class OrgDomainClaimRepository
     const doc = await this.model.findOneAndUpdate(
       { _id: id, organizationId: organizationIdFilter(organizationId) },
       { $set: { policy: update.policy } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return doc?.toJSON() ?? null;
   }
@@ -156,7 +158,7 @@ export class OrgDomainClaimRepository
     const doc = await this.model.findOneAndUpdate(
       { _id: id, spaceId },
       { $set: { policy: update.policy } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return doc?.toJSON() ?? null;
   }

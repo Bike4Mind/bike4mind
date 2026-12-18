@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import selfhost_backup as sb
 URI = 'mongodb://root:s3cret@mongo:27017/bike4mind?replicaSet=rs0&authSource=admin'
 MINIO_PASSWORD = 'minio-pass-xyz'
 COMPOSE_FILE = Path(__file__).resolve().parent.parent / 'compose.selfhost.yaml'
+SERVER_7 = {'version': '7.0.48', 'fcv': '7.0', 'fcvTarget': None, 'uptimeSeconds': 3600}
 
 
 def config(**overrides):
@@ -173,7 +175,7 @@ class Manifest(unittest.TestCase):
         for name in buckets.values():
             (dest / 'objects' / name).mkdir(parents=True)
         (dest / 'objects' / 'b-fab_file_bucket' / 'f.bin').write_bytes(b'x')
-        manifest = sb.build_manifest(dest, buckets, 't0', 't1', 'rev')
+        manifest = sb.build_manifest(dest, buckets, 't0', 't1', 'rev', SERVER_7)
         (dest / 'manifest.json').write_text(json.dumps(manifest))
         return dest, buckets, manifest
 
@@ -214,7 +216,8 @@ class Manifest(unittest.TestCase):
             sb.check_manifest(dest, other)
 
 
-def make_backup_dir(test):
+def make_backup_dir(test, server=SERVER_7, finished='t1'):
+    """server=None writes a manifest from before mongo_server was recorded."""
     tmp = tempfile.TemporaryDirectory()
     test.addCleanup(tmp.cleanup)
     dest = Path(tmp.name)
@@ -222,7 +225,10 @@ def make_backup_dir(test):
     _, buckets = sb.resolve_targets(config())
     for name in buckets.values():
         (dest / 'objects' / name).mkdir(parents=True)
-    (dest / 'manifest.json').write_text(json.dumps(sb.build_manifest(dest, buckets, 't0', 't1', 'r')))
+    manifest = sb.build_manifest(dest, buckets, 't0', finished, 'r', server or SERVER_7)
+    if server is None:
+        del manifest['mongo_server']
+    (dest / 'manifest.json').write_text(json.dumps(manifest))
     return dest, buckets
 
 
@@ -234,14 +240,14 @@ def assert_mongo_steps_wired(test, cmds, kwargs_list):
     """Every Mongo tool step streams redacted stderr and carries the URI in its environment."""
     seen = 0
     for cmd, kwargs in zip(cmds, kwargs_list):
-        if kind(cmd) in ('mongodump', 'mongorestore', 'mongosh'):
+        if kind(cmd) in ('mongodump', 'mongorestore', 'mongosh', 'server-info'):
             seen += 1
             test.assertIs(kwargs.get('redact_stderr'), True, cmd[-1])
             test.assertIn(sb.URI_ENV, kwargs.get('env') or {}, cmd[-1])
     test.assertGreater(seen, 0)
 
 
-def recorder(user_dbs='', counts=None):
+def recorder(user_dbs='', counts=None, server=SERVER_7):
     """counts: {bucket: n} per `mc ls` call, as a list (before, after); defaults to empty then the backup's."""
     calls = []
     calls_kwargs = []
@@ -252,7 +258,9 @@ def recorder(user_dbs='', counts=None):
         calls_kwargs.append(kwargs)
         text = ' '.join(cmd)
         out = ''
-        if 'mongosh' in text:
+        if 'buildInfo' in text:
+            out = json.dumps(server)
+        elif 'mongosh' in text:
             out = user_dbs
         elif 'mc ls' in text:
             out = ''.join(f'{name} {n}\n' for name, n in count_outputs.pop(0).items())
@@ -264,6 +272,8 @@ def recorder(user_dbs='', counts=None):
 
 def kind(cmd):
     text = ' '.join(cmd)
+    if 'buildInfo' in text:
+        return 'server-info'
     for name in ('mongorestore', 'mongodump', 'mongosh', 'mc mirror', 'mc ls', 'createbuckets', ' up '):
         if name in text and not (name == 'createbuckets' and ('mc mirror' in text)):
             return name.strip()
@@ -271,11 +281,11 @@ def kind(cmd):
 
 
 class Restore(unittest.TestCase):
-    def restore(self, user_dbs='', *flags, dest=None, stored=None, after=None):
-        backup_dir, buckets = make_backup_dir(self)
+    def restore(self, user_dbs='', *flags, dest=None, stored=None, after=None, target=SERVER_7, backup_server=SERVER_7):
+        backup_dir, buckets = make_backup_dir(self, backup_server)
         counts = [{name: output.get(name, 0) for name in buckets.values()}
                   for output in (stored or {}, after or {})]
-        calls, fake_run = recorder(user_dbs, counts)
+        calls, fake_run = recorder(user_dbs, counts, target)
         args = sb.parser().parse_args(['restore', '--from', str(dest or backup_dir), *flags])
         with mock.patch.object(sb, 'load', return_value=(['docker', 'compose'], buckets, ENV)), \
                 mock.patch.object(sb, 'run', side_effect=fake_run):
@@ -288,42 +298,43 @@ class Restore(unittest.TestCase):
 
     def test_fresh_target_call_order_and_no_drop(self):
         calls = self.restore()
-        self.assertEqual([kind(c) for c in calls], ['up', 'mongosh', 'mc ls', 'mongorestore', 'createbuckets', 'mc mirror', 'mc ls'])
-        self.assertNotIn('--drop', calls[3][-1])
-        self.assertIn('--stopOnError', calls[3][-1])
-        self.assertNotIn('--remove', calls[5][-1])
-        self.assertIn('print(names.join', calls[1][-1])
-        self.assertNotIn('dropDatabase', calls[1][-1])
+        self.assertEqual([kind(c) for c in calls],
+                         ['up', 'server-info', 'mongosh', 'mc ls', 'mongorestore', 'createbuckets', 'mc mirror', 'mc ls'])
+        self.assertNotIn('--drop', calls[4][-1])
+        self.assertIn('--stopOnError', calls[4][-1])
+        self.assertNotIn('--remove', calls[6][-1])
+        self.assertIn('print(names.join', calls[2][-1])
+        self.assertNotIn('dropDatabase', calls[2][-1])
         assert_mongo_steps_wired(self, calls, self.kwargs)
 
     def test_populated_target_aborts_before_any_write(self):
         with self.assertRaisesRegex(SystemExit, 'already has data'):
             self.restore('bike4mind\n')
-        self.assertEqual([kind(c) for c in self.calls], ['up', 'mongosh', 'mc ls'])
-        self.assertIn('print(names.join', self.calls[1][-1])
-        self.assertNotIn('dropDatabase', self.calls[1][-1])
+        self.assertEqual([kind(c) for c in self.calls], ['up', 'server-info', 'mongosh', 'mc ls'])
+        self.assertIn('print(names.join', self.calls[2][-1])
+        self.assertNotIn('dropDatabase', self.calls[2][-1])
         assert_mongo_steps_wired(self, self.calls, self.kwargs)
 
     def test_yes_drops_user_databases_then_restores_without_drop(self):
         calls = self.restore('bike4mind\n', '--yes')
         self.assertEqual([kind(c) for c in calls],
-                         ['up', 'mongosh', 'mc ls', 'mongosh', 'mongorestore', 'createbuckets', 'mc mirror', 'mc ls'])
-        self.assertIn('print(names.join', calls[1][-1])
-        self.assertNotIn('dropDatabase', calls[1][-1])
-        self.assertIn(DROP_ACTION, calls[3][-1])
-        self.assertIn('new Mongo(process.env.' + sb.URI_ENV, calls[3][-1])
+                         ['up', 'server-info', 'mongosh', 'mc ls', 'mongosh', 'mongorestore', 'createbuckets', 'mc mirror', 'mc ls'])
+        self.assertIn('print(names.join', calls[2][-1])
+        self.assertNotIn('dropDatabase', calls[2][-1])
+        self.assertIn(DROP_ACTION, calls[4][-1])
+        self.assertIn('new Mongo(process.env.' + sb.URI_ENV, calls[4][-1])
         assert_mongo_steps_wired(self, calls, self.kwargs)
-        self.assertNotIn('--drop', calls[4][-1])
-        self.assertIn('--remove', calls[6][-1])
+        self.assertNotIn('--drop', calls[5][-1])
+        self.assertIn('--remove', calls[7][-1])
 
     def test_populated_minio_alone_aborts_before_any_write(self):
         with self.assertRaisesRegex(SystemExit, 'objects in b-fab_file_bucket'):
             self.restore('', stored={'b-fab_file_bucket': 3})
-        self.assertEqual([kind(c) for c in self.calls], ['up', 'mongosh', 'mc ls'])
+        self.assertEqual([kind(c) for c in self.calls], ['up', 'server-info', 'mongosh', 'mc ls'])
 
     def test_yes_with_only_minio_populated_removes_extra_objects(self):
         calls = self.restore('', '--yes', stored={'b-fab_file_bucket': 3})
-        self.assertNotIn('mongosh', [kind(c) for c in calls][3:4])
+        self.assertNotIn('mongosh', [kind(c) for c in calls][4:5])
         self.assertIn('--remove', calls[-2][-1])
 
     def test_count_mismatch_after_restore_fails(self):
@@ -416,6 +427,26 @@ class Restore(unittest.TestCase):
         self.assertTrue(any(part.endswith('/objects:/backup:ro') for part in mc), mc)
         self.assertNotIn('--user', mc)
 
+    def test_older_backup_restores_into_newer_server(self):
+        calls = self.restore(target={**SERVER_7, 'version': '8.0.38', 'fcv': '7.0'})
+        self.assertIn('mongorestore', [kind(c) for c in calls])
+
+    def test_newer_backup_refused_before_any_write(self):
+        with self.assertRaisesRegex(SystemExit, 'newer than the target 7.0.48.*--allow-newer-backup'):
+            self.restore(backup_server={'version': '8.0.38', 'fcv': '8.0'})
+        self.assertEqual([kind(c) for c in self.calls], ['up', 'server-info'])
+
+    def test_newer_backup_allowed_with_flag(self):
+        with mock.patch('sys.stderr'):
+            calls = self.restore('', '--allow-newer-backup', backup_server={'version': '8.0.38', 'fcv': '8.0'})
+        self.assertIn('mongorestore', [kind(c) for c in calls])
+
+    def test_backup_without_recorded_version_warns_and_restores(self):
+        with mock.patch('sys.stderr') as stderr:
+            calls = self.restore(backup_server=None)
+        self.assertIn('mongorestore', [kind(c) for c in calls])
+        self.assertIn('assumed to be 7.0', ''.join(str(c) for c in stderr.write.call_args_list))
+
 
 class Backup(unittest.TestCase):
     def backup(self, dest, fail_on=None):
@@ -432,6 +463,8 @@ class Backup(unittest.TestCase):
                 raise subprocess.CalledProcessError(3, cmd)
             if kind(cmd) == 'mongodump':
                 kwargs['stdout'].write(b'dump')
+            if kind(cmd) == 'server-info':
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(SERVER_7))
             return subprocess.CompletedProcess(cmd, 0)
 
         args = sb.parser().parse_args(['backup', '--dest', str(dest)])
@@ -450,9 +483,10 @@ class Backup(unittest.TestCase):
     def test_dumps_mongo_before_mirroring_and_writes_manifest(self):
         dest = self.tempdir() / 'b'
         self.backup(dest)
-        self.assertEqual(self.calls, ['mongodump', 'mc mirror'])
+        self.assertEqual(self.calls, ['server-info', 'mongodump', 'mc mirror'])
         assert_mongo_steps_wired(self, self.cmds, self.kwargs)
-        self.assertTrue((dest / 'manifest.json').is_file())
+        manifest = json.loads((dest / 'manifest.json').read_text())
+        self.assertEqual(manifest['mongo_server'], {'version': '7.0.48', 'fcv': '7.0'})
 
     def test_missing_git_still_writes_manifest(self):
         dest = self.tempdir() / 'b'
@@ -549,6 +583,170 @@ class Redaction(unittest.TestCase):
             with mock.patch.object(subprocess, 'Popen', return_value=proc):
                 sb.run(['x'], redact_stderr=True)
         self.assertEqual(seen, ['one\n', 'two\n'])
+
+
+NOW = datetime.datetime(2026, 12, 7, 12, 0, tzinfo=datetime.timezone.utc)
+FRESH = {'finished': '2026-12-07T11:00:00+00:00', 'mongo_server': {'version': '7.0.48', 'fcv': '7.0'}}
+
+
+class Versions(unittest.TestCase):
+    def test_major(self):
+        self.assertEqual(sb.major('7.0.48'), '7.0')
+        self.assertEqual(sb.major('8.0'), '8.0')
+        for bad in ('', None, 'latest', '7', 'v8.0.1'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                sb.major(bad)
+
+    def test_major_orders_numerically(self):
+        self.assertGreater(sb.major_key('10.0.1'), sb.major_key('8.0.38'))
+
+    def test_parse_utc_accepts_both_manifest_formats(self):
+        self.assertEqual(sb.parse_utc('2026-12-07T11:00:00Z'), sb.parse_utc('2026-12-07T11:00:00+00:00'))
+        with self.assertRaises(ValueError):
+            sb.parse_utc('2026-12-07T11:00:00')
+
+
+class Preflight(unittest.TestCase):
+    def problems(self, server=None, manifest=None, target='8.0', max_age=24):
+        manifest = {**FRESH, **(manifest or {})}
+        return sb.preflight_problems({**SERVER_7, **(server or {})}, manifest.get('mongo_server'), manifest['finished'],
+                                     target, NOW, max_age)
+
+    def test_ready_7_0_server_with_fresh_backup_passes(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_unsupported_target(self):
+        self.assertRegex(self.problems(target='9.0')[0], 'No supported upgrade')
+
+    def test_skipping_a_major_refused(self):
+        self.assertRegex(' '.join(self.problems({'version': '6.0.20', 'fcv': '6.0'},
+                                                {'mongo_server': {'version': '6.0.20', 'fcv': '6.0'}})),
+                         'one major at a time')
+
+    def test_already_upgraded_points_at_set_fcv(self):
+        problems = self.problems({'version': '8.0.38'}, {'mongo_server': {'version': '8.0.38', 'fcv': '7.0'}})
+        self.assertRegex(' '.join(problems), 'already running 8.0.38.*set-fcv')
+
+    def test_old_feature_compatibility_version_refused(self):
+        self.assertRegex(' '.join(self.problems({'fcv': '6.0'})), 'must be 7.0 before the image swap')
+
+    def test_fcv_mid_transition_refused(self):
+        self.assertRegex(' '.join(self.problems({'fcv': '6.0', 'fcvTarget': '7.0'})), 'mid-transition')
+
+    def test_backup_without_server_version_refused(self):
+        problems = self.problems(manifest={'mongo_server': None})
+        self.assertRegex(' '.join(problems), 'does not record the MongoDB server version')
+
+    def test_backup_from_other_server_version_refused(self):
+        problems = self.problems(manifest={'mongo_server': {'version': '6.0.20', 'fcv': '6.0'}})
+        self.assertRegex(' '.join(problems), 'taken on MongoDB 6.0.20')
+
+    def test_stale_backup_refused_and_age_is_configurable(self):
+        stale = {'finished': '2026-12-05T12:00:00+00:00'}
+        self.assertRegex(' '.join(self.problems(manifest=stale)), '48.0h ago, older than 24h')
+        self.assertEqual(self.problems(manifest=stale, max_age=72), [])
+
+    def test_reports_every_problem_at_once(self):
+        problems = self.problems({'fcv': '6.0'}, {'finished': '2026-11-01T00:00:00Z'})
+        self.assertEqual(len(problems), 2)
+
+
+class SetFcv(unittest.TestCase):
+    SERVER_8 = {'version': '8.0.38', 'fcv': '7.0', 'fcvTarget': None, 'uptimeSeconds': 48 * 3600}
+
+    def problems(self, server=None, target='8.0', burn_in=24):
+        return sb.set_fcv_problems({**self.SERVER_8, **(server or {})}, target, burn_in)
+
+    def test_after_burn_in_allowed(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_before_burn_in_refused_unless_shortened(self):
+        self.assertRegex(self.problems({'uptimeSeconds': 3600})[0], 'under the 24h burn-in')
+        self.assertEqual(self.problems({'uptimeSeconds': 3600}, burn_in=0), [])
+
+    def test_target_must_be_running_major(self):
+        self.assertRegex(self.problems(SERVER_7)[0], 'running major 7.0, not 8.0')
+        self.assertRegex(self.problems(target='7.0')[0], 'running major 8.0, not 7.0')
+
+    def test_already_set(self):
+        self.assertRegex(self.problems({'fcv': '8.0'})[0], 'already 8.0')
+
+    def test_catching_up_an_older_fcv_skips_burn_in(self):
+        self.assertEqual(self.problems({'version': '7.0.48', 'fcv': '6.0', 'uptimeSeconds': 10}, target='7.0'), [])
+
+    def test_interrupted_transition_may_resume_without_burn_in(self):
+        self.assertEqual(self.problems({'fcvTarget': '8.0', 'uptimeSeconds': 10}), [])
+
+
+class UpgradeCommands(unittest.TestCase):
+    def run_command(self, argv, server, backup_kwargs=None):
+        dest, buckets = make_backup_dir(self, **(backup_kwargs or {}))
+        servers = list(server) if isinstance(server, list) else [server]
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if kind(cmd) == 'server-info':
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(servers.pop(0) if len(servers) > 1 else servers[0]))
+            return subprocess.CompletedProcess(cmd, 0, stdout='ok')
+
+        argv = [part.replace('{dest}', str(dest)) for part in argv]
+        with mock.patch.object(sb, 'load', return_value=(['docker', 'compose'], buckets, ENV)), \
+                mock.patch.object(sb, 'run', side_effect=fake_run), mock.patch('builtins.print'):
+            try:
+                sb.main(argv)
+            finally:
+                self.calls = calls
+        return calls
+
+    def test_preflight_passes_read_only(self):
+        finished = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        calls = self.run_command(['upgrade-preflight', '--from', '{dest}'], SERVER_7, {'finished': finished})
+        self.assertEqual([kind(c) for c in calls], ['server-info'])
+
+    def test_preflight_lists_problems_and_fails(self):
+        with self.assertRaisesRegex(SystemExit, 'Upgrade preflight failed:\n  - .*older than 24'):
+            self.run_command(['upgrade-preflight', '--from', '{dest}'], SERVER_7, {'finished': '2020-01-01T00:00:00Z'})
+
+    def test_preflight_rejects_tampered_backup_before_querying_mongo(self):
+        dest, buckets = make_backup_dir(self)
+        (dest / sb.MONGO_ARCHIVE).write_bytes(b'tampered')
+        with mock.patch.object(sb, 'load', return_value=(['docker', 'compose'], buckets, ENV)), \
+                mock.patch.object(sb, 'run') as run, self.assertRaisesRegex(SystemExit, 'checksum'):
+            sb.main(['upgrade-preflight', '--from', str(dest)])
+        run.assert_not_called()
+
+    def test_set_fcv_without_yes_explains_and_writes_nothing(self):
+        server = {**SetFcv.SERVER_8}
+        with self.assertRaisesRegex(SystemExit, 'point of no return.*--yes'):
+            self.run_command(['set-fcv', '--target', '8.0'], server)
+        self.assertEqual([kind(c) for c in self.calls], ['server-info'])
+
+    def test_set_fcv_refused_before_burn_in(self):
+        with self.assertRaisesRegex(SystemExit, 'burn-in'):
+            self.run_command(['set-fcv', '--target', '8.0', '--yes'], {**SetFcv.SERVER_8, 'uptimeSeconds': 60})
+        self.assertEqual([kind(c) for c in self.calls], ['server-info'])
+
+    def test_set_fcv_runs_confirmed_command_and_checks_result(self):
+        before, after = {**SetFcv.SERVER_8}, {**SetFcv.SERVER_8, 'fcv': '8.0'}
+        calls = self.run_command(['set-fcv', '--target', '8.0', '--yes'], [before, after])
+        self.assertEqual([kind(c) for c in calls], ['server-info', 'mongosh', 'server-info'])
+        self.assertIn('setFeatureCompatibilityVersion: "8.0", confirm: true', calls[1][-1])
+        self.assertNotIn('root:', ' '.join(calls[1]))
+
+    def test_set_fcv_fails_when_value_did_not_change(self):
+        with self.assertRaisesRegex(SystemExit, 'is 7.0 after the command'):
+            self.run_command(['set-fcv', '--target', '8.0', '--yes'], [SetFcv.SERVER_8, SetFcv.SERVER_8])
+
+    def test_server_info_script_runs_in_mongosh(self):
+        cmd = sb.mongo_server_info_cmd(['docker', 'compose'])
+        self.assertIn('featureCompatibilityVersion: 1', cmd[-1])
+        self.assertIn('new Mongo(process.env.' + sb.URI_ENV, cmd[-1])
+
+    def test_server_info_rejects_garbage(self):
+        for bad in ('', 'not json', json.dumps({'version': 'x', 'fcv': '7.0'})):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                sb.parse_server_info(bad)
 
 
 if __name__ == '__main__':

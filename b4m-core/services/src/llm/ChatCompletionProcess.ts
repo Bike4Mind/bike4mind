@@ -25,6 +25,7 @@ import {
   QueryComplexityType,
   getTextModelCost,
   getTurnsCost,
+  turnPricingInstants,
   PAID_PLAN_ENTITLEMENT_KEY,
   buildUsagePriceStamp,
   DEFAULT_PROMPT_CACHE_TTL,
@@ -50,7 +51,6 @@ import {
   generateAnonymousSessionId,
   CreditHolderType,
   ICreditHolder,
-  ICreditHolderMethods,
   isExperimentalFeatureEnabled,
   isImageAttachment,
   isImageServeable,
@@ -84,6 +84,7 @@ import {
   type ThinkingVisibility,
   readOrgModelPolicy,
   createMutex,
+  ModerationThrottleError,
 } from '@bike4mind/common';
 import { fallbackThinkingVisibility } from '../thinkingVisibility';
 import { resolveUsageProject } from './usageProject';
@@ -101,7 +102,6 @@ import {
   HTTPError,
   NotFoundError,
   ForbiddenError,
-  TooManyRequestsError,
   OpenaiModerationsService,
   BedrockGuardrailsService,
   FlaggedContentError,
@@ -229,7 +229,6 @@ import {
 } from './chatCreditCap';
 import { buildChatRequestMeta } from './chatRequestMeta';
 import { capRoundOutput, gateEveryRound } from '../completionCreditBudget';
-import { notifyOrgEvent } from '../organizationService/orgEventObserver';
 import {
   executedModelFields,
   recordShadowTokenUsage,
@@ -264,14 +263,17 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import type { ImageToolConfig } from './tools/implementation/imageGeneration';
 import {
   applyModerationHit,
+  isModerationStrike,
   MODERATION_POLICY,
   moderationEscalationAlert,
+  moderationStrikeWarning,
   moderationThrottleKey,
   type ModerationEscalationAlert,
 } from '../userService/moderationPolicy';
 import { ToolDefinition } from './tools/base/types';
 import { ServerAgentStore } from './agents/ServerAgentStore';
 import { createStreamingStatusSender } from './streamingStatusSender';
+import { LiveToolSteps } from './liveToolSteps';
 import {
   AutoNameSessionFeature,
   ChatCompletionFeature,
@@ -316,6 +318,7 @@ import {
 } from './systemPromptSources';
 import { buildSystemPromptText, type SystemPromptTextDisclosure } from './systemPromptDisclosure';
 import { buildViewRegistryAdminMessages } from './viewRegistryPrompt';
+import { formatDateContext } from './alwaysOnPromptFloor';
 import { vetPreauthorizedLakeIds } from '../dataLakeService/vetPreauthorizedLakeIds';
 import { vetReaderConsentDatalakeTags } from './vetReaderConsentDatalakeTags';
 import {
@@ -323,26 +326,19 @@ import {
   type ResolvedLakeAccessSetWithAdmissions,
 } from '../dataLakeService/unionPreauthorizedLakeAccess';
 import {
-  narrowLakeAccessToSession,
+  scopeLakeAccessToSession,
   sessionGroundsOnNoLake,
   sessionNamesALake,
 } from '../dataLakeService/narrowLakeAccessToSession';
+import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 import { renderCallerPromptMessages } from './renderCallerPromptBlock';
-import { buildInsufficientCreditsMessage, buildMemberCreditCapMessage } from './insufficientCreditsMessage';
+import { buildInsufficientCreditsMessage } from './insufficientCreditsMessage';
+import { openAdminAssistantBudget, resolveChatPayer, type ChatHoldRelease, type ChatPayer } from './chatPayer';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
-import {
-  deductCreditsWithOrgSupport,
-  type DeductCreditsParams,
-  subtractCredits,
-  getMemberUsedCredits,
-  getMemberCreditCap,
-  getMemberCreditPeriodEnd,
-  isMemberCreditCapExceeded,
-  checkNewAccountSpendCap,
-  assertInterventionSpendAllowed,
-} from '../creditService';
+import { assertInterventionSpendAllowed } from '../creditService';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
+import { assertKeyMonthlySpendWithinCap } from '../billing/keyMonthlySpendCap';
 import {
   TelemetryBuilder,
   mapBackendToProvider,
@@ -351,7 +347,12 @@ import {
   performanceFromPromptMeta,
   buildToolInvocationTelemetry,
 } from '../telemetry';
-import type { SystemPromptDetail, DataLakeGroundingMode, IAttachmentDelivery } from '@bike4mind/common';
+import type {
+  SystemPromptDetail,
+  DataLakeGroundingMode,
+  IAttachmentDelivery,
+  PublicLakeScope,
+} from '@bike4mind/common';
 import {
   buildAlwaysOnFloorDetails,
   buildInjectedBlockDetails,
@@ -370,7 +371,7 @@ import {
   shouldOfferDelegation,
   shouldOfferSkillTool,
 } from './autoAddedToolGating';
-import { resolveMementoGates } from './mementoGating';
+import { mementoRequestForSession, resolveMementoGates } from './mementoGating';
 import { resolveAdminAssistantTools } from './adminAssistantGate';
 import { withAdminAssistantPrompt } from './adminAssistantPrompt';
 import { diffFields, type FieldSnapshot } from './fieldSnapshot';
@@ -1114,6 +1115,8 @@ export interface ReservationUsage {
   cacheCreationInputTokens?: number;
   /** The share of cacheCreationInputTokens written at the 1-hour TTL, which is priced higher. */
   cacheWrite1hInputTokens?: number;
+  /** When the usage ran, for a model with off-peak pricing; absent, it bills the list rate. */
+  pricedAt?: readonly Date[];
 }
 
 /**
@@ -1153,6 +1156,7 @@ export class ChatCompletionProcess {
   public db: IChatCompletionServiceOptions['db'];
   public invokeCreateMemento: IChatCompletionServiceOptions['invokeCreateMemento'];
   public recallMementosV2: IChatCompletionServiceOptions['recallMementosV2'];
+  private adminAssistantBudget: IChatCompletionServiceOptions['adminAssistantBudget'];
   public recallLakeMemory: IChatCompletionServiceOptions['recallLakeMemory'];
   public loadSystemPromptById: IChatCompletionServiceOptions['loadSystemPromptById'];
   public logger: Logger;
@@ -1320,6 +1324,8 @@ export class ChatCompletionProcess {
    * disagree with the first about what this caller can reach.
    */
   private dataLakeAccessContextMemo: MeasurableDataLakeAccessContext | undefined;
+  /** Single-flight memo for `resolveFollowedLakeIds()`, so every surface in the turn sees one follow set. */
+  private followedLakeIdsPromise?: Promise<string[] | undefined>;
   /**
    * This turn's VETTED `session.preauthorizedLakeIds` (see vetPreauthorizedLakeIds), captured on a
    * field because `getAccessibleDataLakeAccess` is a session-less private method and its consumers
@@ -1377,21 +1383,23 @@ export class ChatCompletionProcess {
   private subagentTelemetryData: SubagentTelemetryData[] = [];
   // Credit reservation tracking (pre-reserve/reconcile pattern)
   private reservedCredits: number = 0;
-  private reservedCreditsOwnerId: string = '';
-  private reservedCreditsOwnerType: CreditHolderType = CreditHolderType.User;
+  // Who the reservation was held against; settlement, refund and ledger rows bill the same payer.
+  private reservedPayer: ChatPayer | null = null;
+  private providerCallStarted = false;
   private reservedCreditHolder: ICreditHolder | null = null;
   // Caps what the turn may spend at its hold plus the balance plus the overdraft allowance; null
   // while credits are not enforced and on Research mode turns (see chatCreditCap.ts).
   private turnCreditLimiter: TurnCreditLimiter | null = null;
   // The UserApiKey that authenticated the current turn (parsedBody.apiKeyId), stamped on its ledger rows.
   private turnApiKeyId: string | undefined;
+  /** The turn's QuestStartBodySchema.publicLakeScope, read by resolveFollowedLakeIds. */
+  private turnPublicLakeScope: PublicLakeScope | undefined;
   private turnProjectId: string | undefined;
   // What the reservation was priced on: a turn that ends on a thrown abort settles the tokens it
   // streamed against it (settleAbortedReservation) instead of refunding the whole hold.
   private reservationBasis: {
     modelInfo: ModelInfo;
     inputTokens: number;
-    organization: DeductCreditsParams['organization'];
     // The running attempt's provider-reported counts, when the adapter reported any before the abort.
     reported?: Pick<
       CompletionInfo,
@@ -1413,6 +1421,7 @@ export class ChatCompletionProcess {
     this.db = options.db;
     this.invokeCreateMemento = options.invokeCreateMemento;
     this.recallMementosV2 = options.recallMementosV2;
+    this.adminAssistantBudget = options.adminAssistantBudget;
     this.recallLakeMemory = options.recallLakeMemory;
     this.loadSystemPromptById = options.loadSystemPromptById;
     this.storage = options.storage;
@@ -1512,6 +1521,18 @@ export class ChatCompletionProcess {
       }
     })();
     return this.thinkingVisibilityPromise;
+  }
+
+  /**
+   * The caller's followed lake ids for this turn, or undefined while EnableLakeFollow is off (see
+   * resolveFollowedLakeIds). Read by every ambient lake surface: the knowledge tools, forced
+   * retrieval, the lake-memory card and the promptMeta lake-scope seed. Undefined too when the turn's
+   * `publicLakeScope` is `all` (an API-key caller that did not ask for `public_lakes: 'followed'`).
+   */
+  public resolveFollowedLakeIds(): Promise<string[] | undefined> {
+    if (this.turnPublicLakeScope === 'all') return Promise.resolve(undefined);
+    this.followedLakeIdsPromise ??= resolveFollowedLakeIds(this.db, this.user?.id, this.logger);
+    return this.followedLakeIdsPromise;
   }
 
   private entitlementResolution(): EntitlementResolution {
@@ -2167,15 +2188,37 @@ export class ChatCompletionProcess {
     return total;
   }
 
+  /** The holder the turn's reservation bills, for usage events and logs; the requester before any hold. */
+  private billedOwner(): { ownerId: string; ownerType: CreditHolderType } {
+    return this.reservedPayer
+      ? { ownerId: this.reservedPayer.ownerId, ownerType: this.reservedPayer.ownerType }
+      : { ownerId: this.user.id, ownerType: CreditHolderType.User };
+  }
+
+  /** 'unspent' only while no provider call has been dispatched, so nothing can have been spent. */
+  public holdReleaseReason(): ChatHoldRelease {
+    return this.providerCallStarted ? 'abandoned' : 'unspent';
+  }
+
   /**
    * Refunds the credit reservation this run still holds, if any. The amount is claimed
    * synchronously before the await, so a caller giving up on a stuck run and the run's own
    * error rollback cannot both refund it. A run that later reconciles bills the full actual.
+   * `release` says whether a provider call may have run, which decides what the platform payer keeps.
    */
-  public async releaseReservedCredits(questId: string, logger: Logger): Promise<void> {
+  public async releaseReservedCredits(questId: string, logger: Logger, release: ChatHoldRelease): Promise<void> {
+    const payer = this.reservedPayer;
+    if (!payer) return;
+    if (this.reservedCredits > 0) await this.refundReservedCredits(questId, logger, payer);
+    // Whatever the amount: a settlement that zeroed it and then threw leaves the platform's budget hold
+    // open. A no-op once a settlement claimed the hold.
+    await payer.releaseHold(release).catch((releaseError: unknown) => {
+      logger.error(`Failed to release the payer hold for quest ${questId}`, releaseError);
+    });
+  }
+
+  private async refundReservedCredits(questId: string, logger: Logger, payer: ChatPayer): Promise<void> {
     const amount = this.reservedCredits;
-    const ownerId = this.reservedCreditsOwnerId;
-    if (amount <= 0 || !ownerId) return;
     this.reservedCredits = 0;
     // Bump the holder in the same synchronous step as the claim, before the refund awaits: a run
     // that later reaches settlement reads this snapshot, and on an org holder a stale one (still
@@ -2183,15 +2226,13 @@ export class ChatCompletionProcess {
     // settlement can charge against the restored balance.
     if (this.reservedCreditHolder) this.reservedCreditHolder.currentCredits += amount;
     try {
-      const rollbackMethod =
-        this.reservedCreditsOwnerType === CreditHolderType.Organization ? this.db.organizations : this.db.users;
-      await rollbackMethod.incrementCredits(ownerId, amount);
+      await payer.incrementCredits(amount);
       logger.info(`Rolled back ${amount} reserved credits for quest ${questId}`);
     } catch (rollbackError) {
       // The refund never landed, so a later settlement must not charge against it.
       if (this.reservedCreditHolder) this.reservedCreditHolder.currentCredits -= amount;
       logger.error(
-        `CRITICAL: Failed to rollback ${amount} reserved credits for quest ${questId} (ownerType=${this.reservedCreditsOwnerType}). Manual reconciliation required.`,
+        `CRITICAL: Failed to rollback ${amount} reserved credits for quest ${questId} (ownerType=${payer.ownerType}). Manual reconciliation required.`,
         rollbackError
       );
     }
@@ -2220,6 +2261,7 @@ export class ChatCompletionProcess {
     prefetchedSession,
     prefetchedOrganization,
     externalTools,
+    desktopTools,
     contributedToolNames,
     videoToolConfigResolver,
     musicToolConfigResolver,
@@ -2238,6 +2280,7 @@ export class ChatCompletionProcess {
     prefetchedOrganization?: IOrganizationDocument | null;
     /** External tool definitions (e.g., Slack tools) that can't be serialized through EventBridge */
     externalTools?: Record<string, ToolDefinition>;
+    desktopTools?: readonly ((getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools)[];
     /** Premium tool map keys: the only externalTools names the org tool policy governs (externalTools also carries admin/slack/lattice tools). */
     contributedToolNames: ReadonlySet<string>;
     /** Resolves the video tool's capability; only invoked when video_generation is enabled. */
@@ -2266,7 +2309,7 @@ export class ChatCompletionProcess {
      * Caller-side cancellation (e.g. the wait=true request deadline). Aborts the turn the same
      * way the cancel watcher does: process() releases or reconciles its own credit reservation,
      * but writes no further quest state, so the caller must settle the quest (see the wait path
-     * in apps/client/pages/api/chat.ts).
+     * in apps/client/server/chatCompletion/turns/chatTurnRoute.ts).
      */
     abortSignal?: AbortSignal;
   }) {
@@ -2285,6 +2328,7 @@ export class ChatCompletionProcess {
     void this.resolveThinkingVisibility();
     const initContext = await this.initializeProcessContext(body, logger, processStartTime, prefetchedQuest);
     this.turnApiKeyId = initContext.parsedBody.apiKeyId;
+    this.turnPublicLakeScope = initContext.parsedBody.publicLakeScope;
     this.turnProjectId = undefined;
     const {
       parsedBody,
@@ -2594,6 +2638,7 @@ export class ChatCompletionProcess {
         quest.reply = workspaceReply.replies.join('');
         if (workspaceReply.structuredReplies) quest.structuredReplies = workspaceReply.structuredReplies;
         if (workspaceReply.toolResults) quest.toolResults = workspaceReply.toolResults;
+        if (workspaceReply.deepResearchState) quest.deepResearchState = workspaceReply.deepResearchState;
         if (workspaceReply.uiSideEffects) quest.uiSideEffects = workspaceReply.uiSideEffects;
         // Invoke stamped the session's model; no model wrote this reply.
         if (quest.promptMeta?.model) {
@@ -2621,7 +2666,18 @@ export class ChatCompletionProcess {
       // the rule; the one site that cannot is the navigate_view auto-add, which runs in
       // initializeProcessContext before this exists and so calls the same helper directly.
       const skipAutoOffers = resolveSkipAutoOffers(parsedBody);
-      const isResearchMode = !!researchMode?.enabled && researchMode.configurations?.length > 0;
+      // Decided here, before the model is resolved: the platform pays only for an admin's own admin
+      // assistant session (re-checked from the loaded session and user, never the request), and a
+      // platform-paid turn runs the configured model whatever the client sent. Research mode would run
+      // client-chosen models, so it is off for these turns.
+      const adminAssistantBudget = await openAdminAssistantBudget({
+        session,
+        user: this.user,
+        budget: this.adminAssistantBudget,
+      });
+      if (adminAssistantBudget) params.model = adminAssistantBudget.model;
+      const isResearchMode =
+        !adminAssistantBudget && !!researchMode?.enabled && researchMode.configurations?.length > 0;
       // Whether REPLY_CHOICES_GUIDANCE ships this turn. Decided here, ahead of the history fetch,
       // because history re-attaches stored choices only when the guidance is offered (see
       // fetchAndProcessPreviousMessages `includeReplyChoices`); voice reads the raw stream aloud.
@@ -2767,6 +2823,9 @@ export class ChatCompletionProcess {
       );
       cancelPendingStreamingSend = () => throttledSend.cancel();
 
+      const liveToolSteps = new LiveToolSteps();
+      this.statusManager?.setLiveToolSteps(() => liveToolSteps.toFrame());
+
       // Streaming heartbeat: persist quest state to MongoDB every 10s during streaming.
       // Without this, quest.replies and quest.updatedAt stay stale until completion, so a mid-stream
       // refresh shows an empty quest and the check-timeout endpoint falsely marks it as stuck.
@@ -2861,7 +2920,8 @@ export class ChatCompletionProcess {
         defaultAdminSettings,
         // Tri-state, deliberately NOT coerced: explicit false is the caller's memory
         // opt-out and must stay distinguishable from absence (#1319, resolveMementoGates).
-        enableMementos,
+        // A temporary session forces that opt-out: no memory is read into it or written from it.
+        mementoRequestForSession(session, enableMementos),
         enableAgents || false,
         fileInputsAllowed ? projectId : undefined,
         // Not built at all under a prompt mode, rather than built and filtered later: these
@@ -2988,6 +3048,11 @@ export class ChatCompletionProcess {
         if (quest.promptMeta.model) {
           Object.assign(quest.promptMeta.model, buildPromptMetaModel(requestedModelInfo));
         }
+      }
+      // A platform-paid turn answers on the configured model (set over params.model above), so the reply's
+      // model chip names it. Not a redirect: no redirectedFrom, so no "unavailable" status either.
+      if (adminAssistantBudget && quest.promptMeta?.model) {
+        Object.assign(quest.promptMeta.model, buildPromptMetaModel(requestedModelInfo));
       }
       if (quest.promptMeta?.redirectedFrom) {
         this.sendStatusUpdate(
@@ -3142,7 +3207,7 @@ export class ChatCompletionProcess {
             MODERATION_POLICY.throttleRateWindowMs
           );
           if (!success) {
-            throw new TooManyRequestsError(
+            throw new ModerationThrottleError(
               'Your account is temporarily rate-limited due to repeated content-policy violations. Please try again later.'
             );
           }
@@ -3153,16 +3218,28 @@ export class ChatCompletionProcess {
         }
       }
 
+      // The platform's budget is reserved and settled only where credits are: with enforcement off the
+      // assistant turn runs unmetered like every other turn (still on the configured model), rather than
+      // as a platform payer whose caps nothing checks.
+      const payer = resolveChatPayer({
+        user: this.user,
+        organization,
+        db: this.db,
+        logger,
+        adminAssistantBudget: adminSettingsEnforceCredits ? adminAssistantBudget : null,
+      });
+
       // Before any credit gate and whether or not credits are enforced: a frozen subject spends nothing new.
-      // The org is the loaded `organization` the reservation below holds against, so the two cannot diverge.
+      // The org is the payer's, the one the reservation below holds against, so the two cannot diverge.
       await assertSpendNotFrozen(
         spendFreezeSubjectForHold({
           userId: this.user.id,
-          organizationId: organization?.id ?? null,
+          organizationId: payer.organization?.id ?? null,
           apiKeyId: this.turnApiKeyId,
         }),
         { db: { spendFreezes: this.db.spendFreezes } }
       );
+      if (this.db.keySpend) await assertKeyMonthlySpendWithinCap(this.turnApiKeyId, this.db.keySpend);
 
       if (adminModerationEnabled) {
         const moderationStartTime = Date.now();
@@ -3180,8 +3257,7 @@ export class ChatCompletionProcess {
             // must never mask the block, so its own failure is swallowed with a warning.
             // A flag the turn's key is excepted from does neither: the turn continues.
             if (!(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))) {
-              await this.recordModerationHit('openai', moderationError.categories, questId, logger);
-              throw moderationError;
+              throw await this.recordPromptModerationHit('openai', moderationError, questId, logger);
             }
           }
           logger.info(
@@ -3198,8 +3274,7 @@ export class ChatCompletionProcess {
             } catch (moderationError) {
               if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
               if (!(await this.keyModerationExceptionApplies('bedrock', moderationError.categories, questId, logger))) {
-                await this.recordModerationHit('bedrock', moderationError.categories, questId, logger);
-                throw moderationError;
+                throw await this.recordPromptModerationHit('bedrock', moderationError, questId, logger);
               }
             }
             logger.info(
@@ -3426,6 +3501,7 @@ export class ChatCompletionProcess {
         // A raw completion must carry the caller's message exactly once. On a session's first turn
         // history otherwise retains the in-flight quest, which is then re-sent as the user prompt.
         excludeCurrentPrompt: promptMode === 'raw',
+        currentQuest: { id: questId, timestamp: quest.timestamp },
         // model here decides whether Priority 2 tool replay is safe for THIS backend (currently
         // excludes Gemini) - see fetchAndProcessPreviousMessages's own doc comment on the param.
         model: modelInfo.id,
@@ -3792,7 +3868,10 @@ export class ChatCompletionProcess {
         sessionReaderConsentDatalakeTags: vetReaderConsentDatalakeTags(session, this.user.id),
         sessionLakeScopeExplicit: session.lakeScopeExplicit,
         sessionIncludeLibraryFiles: libraryFlagForScope(session),
+        sessionKbMaxSearches: session.kbMaxSearches,
+        sessionKbMaxRetrieves: session.kbMaxRetrieves,
         sessionPreauthorizedLakeIds: vetPreauthorizedLakeIds(session, this.user.id),
+        followedLakeIds: await this.resolveFollowedLakeIds(),
         logger: this.logger,
         storage: this.storage,
         imageGenerateStorage: this.imageGenerateStorage,
@@ -4001,6 +4080,11 @@ export class ChatCompletionProcess {
         toolAvailability,
       };
       let allTools = toolBuilder.buildTools(buildToolsArgs);
+      const localTools =
+        !skipAutoOffers && !isResearchMode
+          ? desktopTools?.map(tool => tool(() => abortSignalHolder.signal))
+          : undefined;
+      if (localTools?.length) allTools = [...(allTools ?? []), ...localTools];
 
       // Final denylist pass on the built tool list. The enabledTools filter above
       // can't catch tools injected inside buildTools (e.g. the auto-added
@@ -4015,7 +4099,9 @@ export class ChatCompletionProcess {
         const orgFiltered = applyOrgToolPolicy(
           allTools,
           readOrgModelPolicy(organization?.modelPolicy),
-          contributedToolNames
+          localTools?.length
+            ? new Set([...contributedToolNames, ...localTools.map(tool => tool.toolSchema.name)])
+            : contributedToolNames
         );
         if (orgFiltered.stripped.length > 0) {
           logger.info('[OrgToolPolicy] stripped tools the organization does not allow', {
@@ -4130,7 +4216,9 @@ export class ChatCompletionProcess {
             ? undefined
             : await this.getAccessibleDataLakeAccess();
         const narrowedAccess =
-          accessForSeed === undefined ? undefined : narrowLakeAccessToSession(accessForSeed, session.retrievalTags);
+          accessForSeed === undefined
+            ? undefined
+            : scopeLakeAccessToSession(accessForSeed, session.retrievalTags, await this.resolveFollowedLakeIds());
         const lakeScope = narrowedAccess?.dataLakeTags ?? [];
         // Access-excluded count travels with the same resolution as lakeScope (#3055), but a REAL
         // narrowing (the session named a specific lake) cannot reuse the account-wide count
@@ -4380,17 +4468,9 @@ export class ChatCompletionProcess {
       // preview - reads were absent/erratic across minute boundaries). Day granularity
       // keeps the prefix byte-stable for a full day (busts only at local midnight), mirroring
       // the daily-salt pattern already used for telemetry (dateKey = new Date().toISOString().split('T')[0]).
-      const now = new Date();
-      const dateFormatOptions: Intl.DateTimeFormatOptions = {
-        weekday: 'long',
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        ...(userTimezone && { timeZone: userTimezone }),
-      };
       const dateTimeContext = {
         role: 'system' as const,
-        content: `Current date: ${now.toLocaleDateString('en-US', dateFormatOptions)}`,
+        content: formatDateContext(new Date(), userTimezone),
       };
       logger.debug(`🕐 Date context (tz=${userTimezone || 'server'}): ${dateTimeContext.content}`);
 
@@ -4439,6 +4519,7 @@ export class ChatCompletionProcess {
 
       // Extracted so the overflow-guard safety net below can rebuild with a trimmed
       // history without duplicating this (long, order-sensitive) system/context block.
+      // Keep alwaysOnPromptFloor.ts in sync when a source here starts shipping on every turn.
       const taggedContextMessages = buildTaggedContextMessages({
         dateContext: [dateTimeContext], // Always provide current date/time awareness
         extraContext: extraContextMessages, // Extra context messages from external sources, at the top
@@ -5137,65 +5218,29 @@ export class ChatCompletionProcess {
             );
         const requiredCredits = usdToCredits(usdCost);
 
-        // Determine credit holder (user or org)
-        let reservationOwnerId = this.user.id;
-        let reservationOwnerType = CreditHolderType.User;
-        let reservationMethods: ICreditHolderMethods = this.db.users;
-        const reservationUserCredits = organization ? organization.currentCredits : (this.user.currentCredits ?? 0);
+        const reservationUserCredits = payer.balance();
 
-        if (organization) {
-          reservationOwnerId = organization.id;
-          reservationOwnerType = CreditHolderType.Organization;
-          reservationMethods = this.db.organizations;
+        // The payer's own limits, before anything is held. The member cap is priced on the unshrunk
+        // ceiling rather than the hold: it has no settlement counterpart (see memberCreditCap.ts), so
+        // an under-estimate lets a member blow past the cap in one turn with nothing left to catch it.
+        // Still not an upper bound on the turn - it prices one round at the uncached input rate on the
+        // primary model, so a tool loop, a cache-write turn, or a fallback hop can each settle above it.
+        const refusal = await payer.checkCanAfford(
+          {
+            requiredCredits,
+            capCheckCredits: usdToCredits(
+              researchCosts
+                ? researchCosts.reduce((sum, cost) => sum + cost.ceiling, 0)
+                : getTextModelCost(chargedModelInfo, inputTokens, sentMaxTokens)
+            ),
+          },
+          details => this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, details)
+        );
+        if (refusal) throw new InsufficientCreditsError(refusal.message, refusal.code);
 
-          // Enforce the per-member cap here, at pre-flight, before debiting the org pool.
-          // Blocking must happen now: by settlement the reply has streamed and the balance
-          // has moved, so a cap throw there can only sabotage usage tracking (#1536).
-          // Priced on the unshrunk ceiling rather than the hold: this gate has no
-          // settlement counterpart (see memberCreditCap.ts), so an under-estimate lets a
-          // member blow past the cap in one turn with nothing left to catch it. Still not
-          // an upper bound on the turn - it prices one round at the uncached input rate on
-          // the primary model, so a tool loop, a cache-write turn, or a fallback hop onto
-          // pricier pricing can each settle above it.
-          const capCheckCredits = usdToCredits(
-            researchCosts
-              ? researchCosts.reduce((sum, cost) => sum + cost.ceiling, 0)
-              : getTextModelCost(chargedModelInfo, inputTokens, sentMaxTokens)
-          );
-          if (isMemberCreditCapExceeded(organization, this.user.id, capCheckCredits)) {
-            await this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, {
-              reason: 'member_cap',
-              requiredCredits: capCheckCredits,
-            });
-            await notifyOrgEvent({
-              type: 'member_cap_check',
-              organizationId: organization.id,
-              userId: this.user.id,
-              refused: true,
-            });
-            throw new InsufficientCreditsError(
-              buildMemberCreditCapMessage({
-                used: getMemberUsedCredits(organization, this.user.id),
-                // Non-null: isMemberCreditCapExceeded is false whenever no cap applies.
-                cap: getMemberCreditCap(organization, this.user.id)!,
-                resetsAt: getMemberCreditPeriodEnd(),
-                organizationName: organization.name,
-              }),
-              'insufficient_credits'
-            );
-          }
-        }
-
-        if (!organization) {
-          const spendCapMessage = await checkNewAccountSpendCap(
-            { user: this.user, requestedCredits: requiredCredits, billedToOrganization: false, logger },
-            this.db.newAccountSpendCap
-          );
-          if (spendCapMessage) throw new InsufficientCreditsError(spendCapMessage, 'insufficient_credits');
-        }
-
-        // Preserve low-credits notification (checks current balance before reservation)
-        if (reservationUserCredits < LOW_CREDIT_ALERT_THRESHOLD) {
+        // Preserve low-credits notification (checks current balance before reservation). A platform
+        // balance is the budget hold, not credits anyone can top up.
+        if (payer.kind !== 'platform' && reservationUserCredits < LOW_CREDIT_ALERT_THRESHOLD) {
           const { getNotificationDeduplicator } = await import('@bike4mind/utils');
           getNotificationDeduplicator()
             .handleLowCreditNotification(
@@ -5203,7 +5248,7 @@ export class ChatCompletionProcess {
               this.user.name || 'Unknown',
               this.user.email || 'No email',
               reservationUserCredits,
-              organization ? { id: organization.id, name: organization.name } : null,
+              payer.organization ? { id: payer.organization.id, name: payer.organization.name } : null,
               this.slackWebhookUrl
             )
             .catch((error: Error) => {
@@ -5215,24 +5260,25 @@ export class ChatCompletionProcess {
           projectId,
           user: this.user,
           projects: this.db.projects,
-          ownerId: reservationOwnerId,
-          ownerType: reservationOwnerType,
+          ownerId: payer.ownerId,
+          ownerType: payer.ownerType,
         }).catch(() => {
           logger.warn('Project usage attribution unavailable; recording as Unassigned');
           return undefined;
         });
-        const holderAfterReservation = await reservationMethods.incrementCredits(reservationOwnerId, -requiredCredits);
+        const holderAfterReservation = await payer.incrementCredits(-requiredCredits);
 
         if (!holderAfterReservation || holderAfterReservation.currentCredits < 0) {
           // Rollback immediately and reject
-          await reservationMethods.incrementCredits(reservationOwnerId, requiredCredits);
+          await payer.incrementCredits(requiredCredits);
+          await payer.releaseHold('unspent');
           const actualBalance = (holderAfterReservation?.currentCredits ?? 0) + requiredCredits;
           const errorMessage = buildInsufficientCreditsMessage({
             // Only a balance that was already negative before this hold is debt; otherwise a
             // sibling hold still in flight is what pushed it below zero.
             available: reservationUserCredits < 0 ? actualBalance : Math.max(0, actualBalance),
             required: requiredCredits,
-            organizationName: organization?.name,
+            organizationName: payer.organization?.name,
           });
           await this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, {
             reason: 'balance',
@@ -5246,20 +5292,17 @@ export class ChatCompletionProcess {
             { userId: this.user.id, credits: requiredCredits },
             { users: this.db.users, window: this.db.newAccountSpendCap.interventionSpendWindow }
           );
-        } catch (refusal) {
-          await reservationMethods.incrementCredits(reservationOwnerId, requiredCredits);
-          throw refusal;
+        } catch (interventionRefusal) {
+          await payer.incrementCredits(requiredCredits);
+          await payer.releaseHold('unspent');
+          throw interventionRefusal;
         }
 
         // Update in-memory balance so mid-stream tool validation sees the reduced balance
-        if (organization) {
-          organization.currentCredits = holderAfterReservation.currentCredits;
-        } else {
-          this.user.currentCredits = holderAfterReservation.currentCredits;
-        }
+        payer.syncBalance(holderAfterReservation.currentCredits);
 
         // Notify if balance will drop below the alert threshold after reservation
-        if (holderAfterReservation.currentCredits < LOW_CREDIT_ALERT_THRESHOLD) {
+        if (payer.kind !== 'platform' && holderAfterReservation.currentCredits < LOW_CREDIT_ALERT_THRESHOLD) {
           const { getNotificationDeduplicator } = await import('@bike4mind/utils');
           getNotificationDeduplicator()
             .handleLowCreditNotification(
@@ -5267,7 +5310,7 @@ export class ChatCompletionProcess {
               this.user.name || 'Unknown',
               this.user.email || 'No email',
               holderAfterReservation.currentCredits,
-              organization ? { id: organization.id, name: organization.name } : null,
+              payer.organization ? { id: payer.organization.id, name: payer.organization.name } : null,
               this.slackWebhookUrl
             )
             .catch((error: Error) => {
@@ -5277,10 +5320,9 @@ export class ChatCompletionProcess {
 
         // Store reservation details for post-completion reconciliation
         this.reservedCredits = requiredCredits;
-        this.reservedCreditsOwnerId = reservationOwnerId;
-        this.reservedCreditsOwnerType = reservationOwnerType;
+        this.reservedPayer = payer;
         this.reservedCreditHolder = holderAfterReservation;
-        this.reservationBasis = { modelInfo, inputTokens, organization };
+        this.reservationBasis = { modelInfo, inputTokens };
 
         // The hold is a realistic estimate, not a bound: cap the turn at what this payer can pay
         // (chatCreditCap.ts), and refuse it now if that cannot buy even a short answer. Research
@@ -5288,13 +5330,13 @@ export class ChatCompletionProcess {
         // The limit is priced off this hold-time snapshot, so it bounds one turn, not concurrent ones.
         if (!isResearchMode) {
           const hasPaidPlan =
-            !organization &&
+            payer.kind === 'user' &&
             (await this.resolveEntitlementKeys().then(
               ({ keys, resolved }) => resolved && keys.includes(PAID_PLAN_ENTITLEMENT_KEY),
               () => false
             ));
           const allowanceCredits = completionOverdraftAllowance({
-            billedToOrganization: !!organization,
+            billedToOrganization: payer.kind === 'organization',
             hasPaidPlan,
             allowanceCredits: Number(getSettingsValue('paidCompletionOverdraftCredits', defaultAdminSettings)),
           });
@@ -5308,7 +5350,7 @@ export class ChatCompletionProcess {
             maxOutputTokens: sentMaxTokens,
           });
           if (!firstRound.affordable) {
-            await this.releaseReservedCredits(questId, logger);
+            await this.releaseReservedCredits(questId, logger, 'unspent');
             await this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, {
               reason: 'balance',
               requiredCredits: firstRound.minimumCredits,
@@ -5318,7 +5360,7 @@ export class ChatCompletionProcess {
               buildInsufficientCreditsMessage({
                 available: balanceBeforeHold,
                 required: firstRound.minimumCredits,
-                organizationName: organization?.name,
+                organizationName: payer.organization?.name,
               }),
               'insufficient_credits'
             );
@@ -5474,6 +5516,7 @@ export class ChatCompletionProcess {
         quest.promptMeta!.performance!.firstTokenTime = undefined;
         webSearchBudget.reset();
         toolFailureGuard.reset();
+        liveToolSteps.reset();
       };
 
       logger.info(`⏱️ [${Date.now() - processStartTime}ms] === LLM STREAMING PHASE START ===`);
@@ -5616,6 +5659,7 @@ export class ChatCompletionProcess {
 
       // Check if Research Mode is enabled and handle parallel processing
       if (isResearchMode) {
+        this.providerCallStarted = true;
         logger.info(
           `🔬 [Research Mode] Starting parallel processing with ${researchMode.configurations.length} configurations`
         );
@@ -5650,8 +5694,10 @@ export class ChatCompletionProcess {
         // Update quest with Research Mode results. A Stop makes the cancellation watcher
         // abort the controller, so the terminal status has to reflect that rather than
         // unconditionally claiming the turn finished.
-        // runModel stays server-side: the client only ever sees the requested model.
-        quest.researchModeResults = researchResults.map(({ runModel: _runModel, ...result }) => result);
+        // runModel and streamedChars stay server-side: the client only ever sees the requested model.
+        quest.researchModeResults = researchResults.map(
+          ({ runModel: _runModel, streamedChars: _streamedChars, ...result }) => result
+        );
         setTerminalQuestStatus(quest, successStatus());
 
         if (shadowSettings) {
@@ -5664,7 +5710,7 @@ export class ChatCompletionProcess {
 
         // This branch returns before the normal settlement, so each configuration's usage settles
         // the hold here; one that streamed nothing (failed or cancelled up front) costs nothing.
-        if (adminSettingsEnforceCredits && this.reservedCreditsOwnerId) {
+        if (adminSettingsEnforceCredits && this.reservedPayer) {
           // The results already streamed, so a settlement failure is logged rather than failing the turn.
           await this.settleReservation(
             quest,
@@ -5675,7 +5721,7 @@ export class ChatCompletionProcess {
             logger.error(`Failed to settle research mode credits for quest ${questId}; refunding its hold`, settleError)
           );
           // A no-op once settled; a settlement that failed before moving the balance refunds the hold.
-          await this.releaseReservedCredits(questId, logger);
+          await this.releaseReservedCredits(questId, logger, 'abandoned');
         }
 
         if (!adminSettingsEnforceCredits) {
@@ -5774,8 +5820,7 @@ export class ChatCompletionProcess {
           ?.record({
             requestId: quest.id,
             userId: this.user.id,
-            ownerId: this.reservedCreditsOwnerId || this.user.id,
-            ownerType: this.reservedCreditsOwnerType,
+            ...this.billedOwner(),
             sessionId: quest.sessionId,
             projectId: this.turnProjectId,
             feature: 'chat',
@@ -5838,8 +5883,8 @@ export class ChatCompletionProcess {
       let transitionMode = 'replace';
       let rapidReplyContent = '';
 
+      const modelInferenceStartTime = Date.now();
       try {
-        const modelInferenceStartTime = Date.now();
         // The live array the backend mutates (recordToolResult stamps results in place), so it
         // still holds the final tool result at post_process when no callback followed it.
         let echoToolsUsed: ToolsUsedEntry[] = [];
@@ -6044,6 +6089,7 @@ export class ChatCompletionProcess {
               : currentLlm;
             const attemptReasoning = chatReasoningOptionsFor(currentModel, options.reasoningEffort, options.thinking);
             urlProvenance.recordMessages(hopRequest.messages);
+            this.providerCallStarted = true;
             await hopLlm.complete(
               currentModel.id,
               hopRequest.messages,
@@ -6126,6 +6172,9 @@ export class ChatCompletionProcess {
                   );
                   return;
                 }
+
+                // A step that starts or finishes sends a frame itself: no reply text may come with it.
+                if (liveToolSteps.observe(completionInfo)) throttledSend();
 
                 // Handle rapid reply transition when main quest starts
                 // Check if rapid reply content exists (regardless of active state since rapid reply finishes first)
@@ -6312,8 +6361,7 @@ export class ChatCompletionProcess {
                 ?.record({
                   requestId: quest.id,
                   userId: this.user.id,
-                  ownerId: this.reservedCreditsOwnerId || this.user.id,
-                  ownerType: this.reservedCreditsOwnerType,
+                  ...this.billedOwner(),
                   sessionId: quest.sessionId,
                   projectId: this.turnProjectId,
                   feature: 'chat',
@@ -6398,6 +6446,7 @@ export class ChatCompletionProcess {
                   `🔄 [Overload Retry] ${currentModel.id} overloaded, retrying in ${totalDelay}ms (attempt ${overloadRetryCount}/${MAX_OVERLOAD_RETRIES})`
                 );
 
+                liveToolSteps.reset();
                 this.sendStatusUpdate(
                   quest,
                   `AI service is busy, retrying... (attempt ${overloadRetryCount}/${MAX_OVERLOAD_RETRIES})`,
@@ -6428,6 +6477,7 @@ export class ChatCompletionProcess {
                 `🔄 [Timeout Retry] ${currentModel.id} request timeout, retrying once in ${TIMEOUT_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'AI service is slow, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(lastError, TIMEOUT_RETRY_DELAY_MS + jitter, this.ledgerModel(currentModel).id);
@@ -6458,6 +6508,7 @@ export class ChatCompletionProcess {
                 `🔄 [Stream Idle Retry] ${currentModel.id} stream stalled mid-response, retrying once in ${STREAM_IDLE_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'AI service is slow, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(lastError, STREAM_IDLE_RETRY_DELAY_MS + jitter, this.ledgerModel(currentModel).id);
@@ -6480,6 +6531,7 @@ export class ChatCompletionProcess {
                 `[Empty Stream Retry] ${currentModel.id} stream ended without a finish reason, retrying once in ${EMPTY_STREAM_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'AI service is slow, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(lastError, EMPTY_STREAM_RETRY_DELAY_MS + jitter, currentModel.id);
@@ -6502,6 +6554,7 @@ export class ChatCompletionProcess {
                 `[Hidden Reasoning Retry] ${currentModel.id} returned only hidden reasoning, retrying once in ${HIDDEN_REASONING_RETRY_DELAY_MS + jitter}ms`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, 'The model returned no answer, retrying...', { statusAt: new Date() });
 
               turnTiming.recordRetry(
@@ -6560,8 +6613,9 @@ export class ChatCompletionProcess {
 
             // Fallback: try to get a fallback model
             try {
-              // Extract fallback model ID from request
-              const fallbackModelId = body.fallbackModel;
+              // Extract fallback model ID from request. A platform-paid turn runs the configured model, and
+              // its hold is sized for it, so the client's pick never applies there.
+              const fallbackModelId = adminAssistantBudget ? undefined : body.fallbackModel;
 
               const failedModel = currentModel; // the model that just failed this hop
               // On the final allowed hop, guarantee the traversal crosses to a different provider:
@@ -6653,6 +6707,7 @@ export class ChatCompletionProcess {
                 `📤 [Fallback] Added fallback info to quest data for consistent streaming: ${fallbackInfo.primaryModel} → ${fallbackInfo.fallbackModel}`
               );
 
+              liveToolSteps.reset();
               this.sendStatusUpdate(quest, `Trying alternative model: ${currentModel.id}...`, { statusAt: new Date() });
 
               // Clear previous replies for retry
@@ -7162,6 +7217,8 @@ export class ChatCompletionProcess {
                 actualTokenUsage.cacheWrite1hInputTokens,
                 cacheTtlForSettlement
               );
+        // Aggregate usage carries no turn timestamps, so it prices at both ends of the inference.
+        const inferenceSpan = [new Date(modelInferenceStartTime), new Date()];
         const turnCostOn = (pricedModel: ModelInfo): number =>
           hasProviderUsage
             ? actualTokenUsage.turnUsage?.length
@@ -7173,7 +7230,8 @@ export class ChatCompletionProcess {
                   cacheReadInputTokens,
                   cacheCreationInputTokens,
                   settledInputTokens + cacheReadInputTokens + cacheCreationInputTokens,
-                  cacheWrite1hInputTokens
+                  cacheWrite1hInputTokens,
+                  inferenceSpan
                 )
             : getTextModelCost(
                 pricedModel,
@@ -7182,7 +7240,9 @@ export class ChatCompletionProcess {
                 cacheReadInputTokens,
                 0,
                 // The local estimate is one whole prompt; the cache discount above must not lower its tier.
-                localInputTokens
+                localInputTokens,
+                0,
+                inferenceSpan
               );
         const estimatedCost = turnCostOn(currentModel);
         const chargedCost = turnCostOn(this.ledgerModel(currentModel));
@@ -7358,7 +7418,8 @@ export class ChatCompletionProcess {
           // Adapter telemetry can omit delivered calls or be replaced by a text-only callback.
           const toolCreditsUsed = this.chargedToolCredits();
           const totalCreditsUsed = textCreditsUsed + toolCreditsUsed;
-          quest.creditsUsed = totalCreditsUsed;
+          // What the payer was debited, which the reply footer shows: nothing on a platform-paid turn.
+          quest.creditsUsed = payer.kind === 'platform' ? 0 : totalCreditsUsed;
 
           // Clamp computed BEFORE the usage event so the event can carry the
           // written-off portion; summing creditsCharged alone would over-count
@@ -7368,13 +7429,14 @@ export class ChatCompletionProcess {
           const reservedAtSettlement = this.reservedCredits;
           this.reservedCredits = 0;
           this.reservationBasis = null;
+          const billedOwner = this.billedOwner();
           const {
             delta: settlementDelta,
             writtenOffCredits,
             flooredCredits,
-          } = this.reservedCreditsOwnerId
+          } = this.reservedPayer
             ? this.holderSettlement(
-                this.reservedCreditsOwnerType,
+                this.reservedPayer.ownerType,
                 reservedAtSettlement,
                 textCreditsUsed,
                 toolCreditsUsed,
@@ -7385,14 +7447,13 @@ export class ChatCompletionProcess {
             const floorCredits = this.turnCreditLimiter?.settlementFloorCredits() ?? 0;
             logger.warn('[BILLING_SHORTFALL_CLAMP] Settlement exceeds balance; flooring at the settlement floor', {
               questId: quest.id,
-              ownerId: this.reservedCreditsOwnerId,
-              ownerType: this.reservedCreditsOwnerType,
+              ...billedOwner,
               shortfall: flooredCredits - reservedAtSettlement,
               floor: floorCredits,
               available: Math.max(0, (this.reservedCreditHolder?.currentCredits ?? 0) - floorCredits),
               writtenOff: writtenOffCredits,
             });
-            this.recordSettlementEvent(logger, this.reservedCreditsOwnerType, 'debt_written_off', currentModel.id, {
+            this.recordSettlementEvent(logger, billedOwner.ownerType, 'debt_written_off', currentModel.id, {
               writtenOffCredits,
             });
           }
@@ -7405,6 +7466,7 @@ export class ChatCompletionProcess {
               : localInputTokens,
             localEstimate: !hasProviderUsage,
             cacheWrite1hTokens: cacheWrite1hInputTokens,
+            at: inferenceSpan,
           });
 
           // Dual-write usage event: ties frozen COGS to credits debited
@@ -7415,8 +7477,7 @@ export class ChatCompletionProcess {
             ?.record({
               requestId: quest.id,
               userId: this.user.id,
-              ownerId: this.reservedCreditsOwnerId || this.user.id,
-              ownerType: this.reservedCreditsOwnerType,
+              ...billedOwner,
               sessionId: quest.sessionId,
               projectId: this.turnProjectId,
               feature: 'chat',
@@ -7438,7 +7499,8 @@ export class ChatCompletionProcess {
               providerInputTokens: actualTokenUsage?.inputTokens,
               providerOutputTokens: actualTokenUsage?.outputTokens,
               costUsd: estimatedCost,
-              creditsCharged: textCreditsUsed,
+              // A platform-paid turn debits no credits; its cost is the admin AI budget's (chatPayer.ts).
+              creditsCharged: payer.kind === 'platform' ? 0 : textCreditsUsed,
               ...priceStamp,
               // Quest-level write-off (uncollected part of the settlement; text only on a
               // credit-capped personal turn), recorded on the chat settlement event so
@@ -7474,30 +7536,21 @@ export class ChatCompletionProcess {
             const delta = settlementDelta;
             let reconciledHolder: ICreditHolder | null = this.reservedCreditHolder;
 
-            if (delta !== 0 && this.reservedCreditsOwnerId) {
+            if (delta !== 0 && this.reservedPayer) {
               // delta > 0: we over-reserved, refund the excess back
               // delta < 0: we under-reserved, charge the shortfall
-              const reconcileMethod =
-                this.reservedCreditsOwnerType === CreditHolderType.Organization ? this.db.organizations : this.db.users;
-              reconciledHolder = await reconcileMethod.incrementCredits(this.reservedCreditsOwnerId, delta);
+              reconciledHolder = await this.reservedPayer.incrementCredits(delta);
               logger.info(
                 `Credits reconciled for quest ${quest.id}: reserved=${reservedAtSettlement}, actual=${totalCreditsUsed}, delta=${delta}`
               );
               const debt = warnOnSettlementDebt(logger, reconciledHolder, {
                 questId: quest.id,
-                ownerId: this.reservedCreditsOwnerId,
-                ownerType: this.reservedCreditsOwnerType,
+                ...billedOwner,
                 reserved: reservedAtSettlement,
                 used: totalCreditsUsed,
               });
               if (debt) {
-                this.recordSettlementEvent(
-                  logger,
-                  this.reservedCreditsOwnerType,
-                  'balance_debt',
-                  currentModel.id,
-                  debt
-                );
+                this.recordSettlementEvent(logger, billedOwner.ownerType, 'balance_debt', currentModel.id, debt);
               }
             }
 
@@ -7511,38 +7564,21 @@ export class ChatCompletionProcess {
               // on. One aggregate row can only name it when a single model charged (see
               // resolveAggregateToolModel).
               const toolUsageModel = resolveAggregateToolModel(this.toolCreditModels);
-              await subtractCredits(
+              await payer.recordToolUsage(
                 {
-                  type: 'tool_usage',
                   model: toolUsageModel,
                   sessionId: quest.sessionId,
                   questId: quest.id,
-                  ownerId: this.reservedCreditsOwnerId || this.user.id,
-                  ownerType: this.reservedCreditsOwnerType,
                   credits: toolCreditsUsed,
                   description: `Tool usage: ${toolNames}`,
-                  source: 'web',
                   apiKeyId: this.turnApiKeyId,
                 },
-                {
-                  db: {
-                    creditTransactions: this.db.creditTransactions,
-                  },
-                  creditHolderMethods:
-                    this.reservedCreditsOwnerType === CreditHolderType.Organization
-                      ? this.db.organizations
-                      : this.db.users,
-                  skipBalanceUpdate: true,
-                  currentCreditHolder: reconciledHolder ?? undefined,
-                }
+                reconciledHolder
               );
             }
 
-            await deductCreditsWithOrgSupport(
+            await payer.recordTextUsage(
               {
-                type: 'text_generation_usage',
-                user: this.user,
-                organization,
                 credits: textCreditsUsed,
                 sessionId: quest.sessionId,
                 questId: quest.id,
@@ -7553,17 +7589,7 @@ export class ChatCompletionProcess {
                 cacheReadTokens: cacheReadInputTokens || undefined,
                 cacheWriteTokens: cacheCreationInputTokens || undefined,
               },
-              {
-                db: {
-                  creditTransactions: this.db.creditTransactions,
-                  users: this.db.users,
-                  organizations: this.db.organizations,
-                },
-              },
-              {
-                skipBalanceUpdate: true,
-                currentCreditHolder: reconciledHolder ?? undefined,
-              }
+              reconciledHolder
             );
 
             this.reservedCreditHolder = null;
@@ -7993,7 +8019,7 @@ export class ChatCompletionProcess {
       // hold the caller already released (a stuck turn) still bills the full actual.
       if (
         this.reservationBasis &&
-        this.reservedCreditsOwnerId &&
+        this.reservedPayer &&
         (isAbortError(err) ||
           resolveQuestErrorCode(err) === 'insufficient_credits' ||
           err instanceof AiAccessRefusedError)
@@ -8004,7 +8030,7 @@ export class ChatCompletionProcess {
       }
 
       // Rollback reserved credits if we never completed reconciliation
-      await this.releaseReservedCredits(questId, logger);
+      await this.releaseReservedCredits(questId, logger, this.holdReleaseReason());
       if (abortSignal?.aborted) {
         // Drain any in-flight save before handing the quest's terminal state to the caller: a
         // heartbeat that cleared the fence just before the abort would otherwise write `running`
@@ -8340,13 +8366,13 @@ export class ChatCompletionProcess {
     status: 'ok' | 'error' = 'ok',
     toolCredits = 0
   ): Promise<void> {
+    const payer = this.reservedPayer;
+    if (!payer) throw new Error(`No credit reservation to settle for quest ${quest.id}`);
+    const { ownerId, ownerType } = payer;
     const reserved = this.reservedCredits;
     const basis = this.reservationBasis;
     this.reservedCredits = 0;
     this.reservationBasis = null;
-    const ownerId = this.reservedCreditsOwnerId;
-    const ownerType = this.reservedCreditsOwnerType;
-    const organization = basis?.organization ?? null;
     const priced = usages.map(usage => {
       const costOn = (pricedModel: ModelInfo): number =>
         getTextModelCost(
@@ -8356,7 +8382,8 @@ export class ChatCompletionProcess {
           usage.cacheReadInputTokens ?? 0,
           usage.cacheCreationInputTokens ?? 0,
           undefined,
-          usage.cacheWrite1hInputTokens ?? 0
+          usage.cacheWrite1hInputTokens ?? 0,
+          usage.pricedAt
         );
       const costUsd = costOn(usage.modelInfo);
       const ledgerModelInfo = usage.ledgerModelInfo ?? this.ledgerModel(usage.modelInfo);
@@ -8372,11 +8399,10 @@ export class ChatCompletionProcess {
       toolCredits,
       this.reservedCreditHolder?.currentCredits ?? 0
     );
-    const holderMethods = ownerType === CreditHolderType.Organization ? this.db.organizations : this.db.users;
     let holder = this.reservedCreditHolder;
     if (delta !== 0) {
       try {
-        holder = await holderMethods.incrementCredits(ownerId, delta);
+        holder = await payer.incrementCredits(delta);
       } catch (error) {
         this.reservedCredits += reserved;
         this.reservationBasis ??= basis;
@@ -8393,7 +8419,24 @@ export class ChatCompletionProcess {
     });
     if (debt) this.recordSettlementEvent(logger, ownerType, 'balance_debt', priced[0]?.ledgerModelInfo?.id, debt);
     this.reservedCreditHolder = null;
-    quest.creditsUsed = totalCredits;
+    quest.creditsUsed = payer.kind === 'platform' ? 0 : totalCredits;
+
+    // The same aggregate tool_usage row the main settlement writes; each tool's own usage event was
+    // recorded when it ran (ToolBuilder). Before the text rows, as in the main settlement: the platform
+    // payer settles its budget hold on the text row, with the tool credits it has been handed so far.
+    if (toolCredits > 0 && this.db.creditTransactions) {
+      await payer.recordToolUsage(
+        {
+          model: resolveAggregateToolModel(this.toolCreditModels),
+          sessionId: quest.sessionId,
+          questId: quest.id,
+          credits: toolCredits,
+          description: `Tool usage: ${Array.from(this.toolCreditsMap.keys()).join(', ')}`,
+          apiKeyId: this.turnApiKeyId,
+        },
+        holder
+      );
+    }
 
     for (const usage of priced) {
       logLlmUsageSettled({
@@ -8427,23 +8470,22 @@ export class ChatCompletionProcess {
           cachedInputTokens: usage.cacheReadInputTokens ?? 0,
           cacheWriteTokens: usage.cacheCreationInputTokens ?? 0,
           costUsd: usage.costUsd,
-          creditsCharged: usage.credits,
+          creditsCharged: payer.kind === 'platform' ? 0 : usage.credits,
           // getTextModelCost above tiered on inputTokens (its default basis).
           ...buildUsagePriceStamp(usage.modelInfo, {
             tierBasisTokens: usage.inputTokens,
             cacheWrite1hTokens: usage.cacheWrite1hInputTokens,
+            at: usage.pricedAt,
           }),
           writtenOffCredits: writtenOffCredits > 0 && usage === priced[0] ? writtenOffCredits : undefined,
           status,
           latencyMs: Date.now() - processStartTime,
         })
         .catch((usageEventError: unknown) => logger.warn('Failed to record usage event', usageEventError));
-      if (usage.credits <= 0 || !this.db.creditTransactions) continue;
-      await deductCreditsWithOrgSupport(
+      // A zero-credit row still settles a platform hold, which would otherwise stay charged in full.
+      if ((usage.credits <= 0 && payer.kind !== 'platform') || !this.db.creditTransactions) continue;
+      await payer.recordTextUsage(
         {
-          type: 'text_generation_usage',
-          user: this.user,
-          organization,
           credits: usage.credits,
           sessionId: quest.sessionId,
           questId: quest.id,
@@ -8454,39 +8496,7 @@ export class ChatCompletionProcess {
           cacheReadTokens: usage.cacheReadInputTokens,
           cacheWriteTokens: usage.cacheCreationInputTokens,
         },
-        {
-          db: {
-            creditTransactions: this.db.creditTransactions,
-            users: this.db.users,
-            organizations: this.db.organizations,
-          },
-        },
-        { skipBalanceUpdate: true, currentCreditHolder: holder ?? undefined }
-      );
-    }
-
-    // The same aggregate tool_usage row the main settlement writes; each tool's own usage event was
-    // recorded when it ran (ToolBuilder).
-    if (toolCredits > 0 && this.db.creditTransactions) {
-      await subtractCredits(
-        {
-          type: 'tool_usage',
-          model: resolveAggregateToolModel(this.toolCreditModels),
-          sessionId: quest.sessionId,
-          questId: quest.id,
-          ownerId: ownerId || this.user.id,
-          ownerType,
-          credits: toolCredits,
-          description: `Tool usage: ${Array.from(this.toolCreditsMap.keys()).join(', ')}`,
-          source: 'web',
-          apiKeyId: this.turnApiKeyId,
-        },
-        {
-          db: { creditTransactions: this.db.creditTransactions },
-          creditHolderMethods: holderMethods,
-          skipBalanceUpdate: true,
-          currentCreditHolder: holder ?? undefined,
-        }
+        holder
       );
     }
   }
@@ -8537,6 +8547,13 @@ export class ChatCompletionProcess {
     );
     const toolCredits = this.chargedToolCredits();
     if (outputTokens === 0 && toolCredits === 0) return;
+    // Each reported turn ran at its own instants and output streamed past them ran until now; one
+    // untimed turn leaves the whole usage at the list rate.
+    const turnInstants = reported.turnUsage?.map(turn => turnPricingInstants(turn)) ?? [];
+    const pricedAt =
+      turnInstants.length > 0 && turnInstants.every(instants => instants.length > 0)
+        ? [...turnInstants.flat(), ...(outputTokens > (reported.outputTokens ?? 0) ? [new Date()] : [])]
+        : undefined;
     const usage: ReservationUsage =
       reportedInput > basis.inputTokens
         ? {
@@ -8552,8 +8569,14 @@ export class ChatCompletionProcess {
                   reported.cacheWrite1hInputTokens,
                   basis.cacheTtl ?? DEFAULT_PROMPT_CACHE_TTL
                 ),
+            ...(pricedAt ? { pricedAt } : {}),
           }
-        : { modelInfo: basis.modelInfo, inputTokens: basis.inputTokens, outputTokens };
+        : {
+            modelInfo: basis.modelInfo,
+            inputTokens: basis.inputTokens,
+            outputTokens,
+            ...(pricedAt ? { pricedAt } : {}),
+          };
     if (quest.promptMeta) {
       quest.promptMeta.functionCalls = settleToolCallCredits(
         this.withReservedToolCalls(quest.promptMeta.functionCalls ?? []),
@@ -9201,23 +9224,42 @@ When using tools that require file IDs (like edit_image), use the ID shown above
     };
   }
 
+  /**
+   * Records a blocked prompt's hit and returns the error to throw: the original, or a copy whose
+   * message warns how close the account is to being rate-limited.
+   */
+  private async recordPromptModerationHit(
+    source: 'openai' | 'bedrock',
+    flag: FlaggedContentError,
+    questId: string,
+    logger: Logger
+  ): Promise<FlaggedContentError> {
+    const warning = await this.recordModerationHit(source, flag.categories, questId, logger, flag.scores);
+    return warning ? new FlaggedContentError(`${flag.message}\n\n${warning}`, flag.categories, flag.scores) : flag;
+  }
+
+  /** Records the hit and escalates per the policy. Returns the strike warning for the user, if any. */
   private async recordModerationHit(
     source: ModerationHitSource,
     categories: string[],
     questId: string,
-    logger: Logger
-  ): Promise<void> {
+    logger: Logger,
+    scores?: Record<string, number>
+  ): Promise<string | null> {
     try {
-      const hit = { at: new Date(), categories, source, questId };
+      const hit = { at: new Date(), categories, source, questId, strike: isModerationStrike({ categories, scores }) };
       const decision = await applyModerationHit({ users: this.db.users, userId: this.user.id, hit });
       logger.warn(
         `[Moderation] User ${this.user.id} flagged by ${source}` +
           (categories.length ? ` (${categories.join(', ')})` : '') +
-          `; ${decision.hitsInWindow} hit(s) in window -> status ${decision.status}`
+          (hit.strike ? '' : ' [not a strike]') +
+          `; ${decision.hitsInWindow} strike(s) in window -> status ${decision.status}`
       );
       this.sendModerationEscalationAlert(moderationEscalationAlert(this.user.id, hit, decision), logger);
+      return moderationStrikeWarning(hit, decision);
     } catch (recordError) {
       logger.error(`[Moderation] Failed to record ${source} moderation hit for user ${this.user.id}:`, recordError);
+      return null;
     }
   }
 

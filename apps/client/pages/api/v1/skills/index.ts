@@ -5,6 +5,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { filesFromMap, skillFieldsFromSkillMd } from '@server/skills/skillMdInput';
 import { insertSkill, resolveCreateScope, validateNewSkill } from '@server/skills/skillWrite';
 import { toPublicSkill } from '@server/skills/publicView';
+import { requestExposureCeiling } from '@server/skills/exposureCeiling';
 import { publicAppUrl } from '@bike4mind/server-utils/utils/validators';
 
 const handler = nextRouteForContract(createSkillContract).post(async (req, res) => {
@@ -16,7 +17,8 @@ const handler = nextRouteForContract(createSkillContract).post(async (req, res) 
   if (scope && !isValidObjectId(scope.organization_id)) throw new NotFoundError('Organization not found');
   const target = await resolveCreateScope(
     { scope: scope && { organizationId: scope.organization_id } },
-    { id: req.user.id, isAdmin: Boolean(req.user.isAdmin) }
+    { id: req.user.id, isAdmin: Boolean(req.user.isAdmin) },
+    requestExposureCeiling(req)
   );
 
   const created = await insertSkill(

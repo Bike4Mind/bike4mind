@@ -51,6 +51,28 @@ const {
   mockPurgeMedia: vi.fn(),
 }));
 
+const { mockCreateConfirmation, mockFindOwnSession, mockKeyExists } = vi.hoisted(() => ({
+  mockCreateConfirmation: vi.fn(),
+  mockFindOwnSession: vi.fn(),
+  mockKeyExists: vi.fn(),
+}));
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    UserApiKey: Object.assign(Object.create(actual.UserApiKey as object), {
+      exists: (...a: unknown[]) => mockKeyExists(...a),
+    }),
+  };
+});
+vi.mock('@bike4mind/database/models/content/McpConfirmationModel', () => ({
+  mcpConfirmationRepository: { create: (...a: unknown[]) => mockCreateConfirmation(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  sessionRepository: { findByIdAndUserId: (...a: unknown[]) => mockFindOwnSession(...a) },
+}));
+
 vi.mock('@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia', () => ({
   purgeDeletedNotebookMedia: (...a: unknown[]) => mockPurgeMedia(...a),
 }));
@@ -86,32 +108,34 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ upload: vi.fn(), getSignedUrl: vi.fn(), getMetadata: vi.fn() }),
 }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-    sessionService: {
-      ...(actual.sessionService as object),
-      getSession: (...a: unknown[]) => mockGetSession(...a),
-      updateSession: (...a: unknown[]) => mockUpdateSession(...a),
-      deleteSession: (...a: unknown[]) => mockDeleteSession(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/sessionService', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getSession: (...a: unknown[]) => mockGetSession(...a),
+  updateSession: (...a: unknown[]) => mockUpdateSession(...a),
+  deleteSession: (...a: unknown[]) => mockDeleteSession(...a),
+}));
+vi.mock('@bike4mind/services/sessionService/get', () => ({
+  getSession: (...a: unknown[]) => mockGetSession(...a),
+}));
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
-vi.mock('@bike4mind/database', async orig => {
+// The DELETE route wraps deleteSession's grant cascade in a transaction; the real one opens a
+// mongo session this suite has no server for, so run the callback inline.
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  withTransaction: (...a: unknown[]) => mockWithTransaction(...a),
+}));
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
   return {
     ...actual,
-    connectDB: vi.fn().mockResolvedValue(undefined),
-    // The DELETE route wraps deleteSession's grant cascade in a transaction; the real one opens a
-    // mongo session this suite has no server for, so run the callback inline.
-    withTransaction: (...a: unknown[]) => mockWithTransaction(...a),
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
   };
 });
@@ -593,6 +617,69 @@ describe('/api/sessions/[id] (integration - dispatcher + contract wiring)', () =
         expect.objectContaining({ type: SessionEvents.DELETE_SESSION }),
         expect.anything()
       );
+    });
+
+    describe('from a key with an exposure ceiling (an MCP key)', () => {
+      const MCP_KEY_ID = '65f000000000000000000abc';
+      beforeEach(() => {
+        mockValidate.mockResolvedValue({
+          isValid: true,
+          keyId: MCP_KEY_ID,
+          userId: 'user-1',
+          scopes: [ApiKeyScope.WRITE_NOTEBOOKS],
+          explicitScopeOnly: true,
+          exposureCeiling: 'private',
+          rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
+        });
+        mockKeyExists.mockResolvedValue({ _id: MCP_KEY_ID });
+      });
+
+      it('deletes nothing and answers 202 needs_confirmation for the owner to approve', async () => {
+        vi.stubEnv('APP_URL', 'https://app.example.com');
+        mockFindOwnSession.mockResolvedValue({ id: 'sess-1', name: 'Plans' });
+        mockCreateConfirmation.mockResolvedValue({ _id: 'conf-1', expiresAt: new Date('2026-12-14T08:00:00Z') });
+        const { req, res } = fire({ method: 'DELETE' });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBe(202);
+        expect(res._getJSONData()).toMatchObject({
+          status: 'needs_confirmation',
+          confirmation_id: 'conf-1',
+          confirm_url: expect.stringContaining('/confirm/agent-action/conf-1'),
+        });
+        expect(mockFindOwnSession).toHaveBeenCalledWith('sess-1', 'user-1');
+        expect(mockCreateConfirmation).toHaveBeenCalledWith({
+          userId: 'user-1',
+          credentialKeyId: MCP_KEY_ID,
+          operation: 'deleteSession',
+          publicId: null,
+          frozen: { params: { sessionId: 'sess-1' } },
+          summary: { title: 'Plans', to: 'private' },
+        });
+        expect(mockDeleteSession).not.toHaveBeenCalled();
+        vi.unstubAllEnvs();
+      });
+
+      // A connector's keyId is its grant id, which names no UserApiKey, so approval could never replay it.
+      it('refuses a connector with 403, freezing and deleting nothing', async () => {
+        mockKeyExists.mockResolvedValue(null);
+        mockFindOwnSession.mockResolvedValue({ id: 'sess-1', name: 'Plans' });
+        const { req, res } = fire({ method: 'DELETE' });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBe(403);
+        expect(JSON.stringify(res._getData())).toContain('A connector cannot delete notebooks');
+        expect(mockKeyExists).toHaveBeenCalledWith({ _id: MCP_KEY_ID });
+        expect(mockCreateConfirmation).not.toHaveBeenCalled();
+        expect(mockDeleteSession).not.toHaveBeenCalled();
+      });
+
+      it('404s a notebook the user does not own without freezing anything', async () => {
+        mockFindOwnSession.mockResolvedValue(null);
+        const { req, res } = fire({ method: 'DELETE' });
+        await handler(req, res);
+        expect(res._getStatusCode()).toBe(404);
+        expect(mockCreateConfirmation).not.toHaveBeenCalled();
+        expect(mockDeleteSession).not.toHaveBeenCalled();
+      });
     });
 
     it('403s a notebooks:read-only key before the handler runs', async () => {

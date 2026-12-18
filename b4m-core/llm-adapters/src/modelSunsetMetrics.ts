@@ -1,4 +1,3 @@
-import { CloudWatchClient, PutMetricDataCommand, StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { Logger } from '@bike4mind/observability';
 
 /**
@@ -42,6 +41,8 @@ export async function recordDeprecatedModelRequest(
   if (!stage) return;
 
   try {
+    // Loaded on first emit: this module is on every API route's import path, and most requests never emit.
+    const { CloudWatchClient, PutMetricDataCommand } = await import('@aws-sdk/client-cloudwatch');
     // Fresh client per call: warm Lambda containers outlive their credentials,
     // and a module-level client captures expired ones (see server/utils/cloudwatch.ts).
     const client = new CloudWatchClient({ region: process.env.AWS_REGION || 'us-east-2' });
@@ -58,14 +59,14 @@ export async function recordDeprecatedModelRequest(
           {
             MetricName: DEPRECATED_MODEL_REQUEST_METRIC,
             Value: 1,
-            Unit: StandardUnit.Count,
+            Unit: 'Count',
             Timestamp: timestamp,
             Dimensions: [{ Name: 'Stage', Value: stage }],
           },
           {
             MetricName: DEPRECATED_MODEL_REQUEST_METRIC,
             Value: 1,
-            Unit: StandardUnit.Count,
+            Unit: 'Count',
             Timestamp: timestamp,
             // Model is the id the caller pinned, not what it resolved to - the
             // pin is the thing an operator has to go rewrite.

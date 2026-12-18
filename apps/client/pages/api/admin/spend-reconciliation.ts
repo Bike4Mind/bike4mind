@@ -10,7 +10,7 @@ import { spendReconciliationRepository } from '@bike4mind/database';
  * GET ?view=history -> all snapshots, newest first (audit trail / drift)
  * GET (default)     -> latest per provider
  */
-const handler = adminApi({ adminPermissions: { GET: 'support:read' }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
+const handler = adminApi({ adminPermissions: { GET: 'analytics:read' }, requiredScopes: [ApiKeyScope.ADMIN] }).get(
   async (req, res) => {
     const view = req.query.view as string | undefined;
 

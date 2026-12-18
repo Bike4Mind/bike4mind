@@ -7,7 +7,7 @@ import {
 } from '@bike4mind/database';
 import { UserApiKey, userApiKeyRepository } from '@bike4mind/database/auth';
 import { ApiKeyScope, ApiKeyStatus, isOrgServiceAccount } from '@bike4mind/common';
-import { userApiKeyService } from '@bike4mind/services';
+import * as userApiKeyService from '@bike4mind/services/userApiKeyService';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';

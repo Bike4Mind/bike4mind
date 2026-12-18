@@ -89,6 +89,10 @@ esac
 # Ubuntu 26 provides GNU coreutils with prefixed executable names.
 STUBS['gnutimeout'] = STUBS['timeout']
 
+# A hang guard, not a speed check: a step only spawns a dozen stubs, but on a loaded machine that has passed 5 s,
+# and a killed step's stubs keep appending to the call log of the next subtest.
+HANG_GUARD_SECONDS = 60
+
 
 class ChromiumActionTests(unittest.TestCase):
     def setUp(self):
@@ -121,7 +125,7 @@ class ChromiumActionTests(unittest.TestCase):
         environment = {**self.environment, **{key: str(value) for key, value in statuses.items()}}
         result = subprocess.run(
             ['bash', '-e', '-o', 'pipefail', '-c', step_script(name)],
-            env=environment, capture_output=True, text=True, timeout=5,
+            env=environment, capture_output=True, text=True, timeout=HANG_GUARD_SECONDS,
         )
         calls = self.log.read_text().splitlines() if self.log.exists() else []
         return result, calls
@@ -148,7 +152,7 @@ class ChromiumActionTests(unittest.TestCase):
              'retries', 'Acquire::Retries',
              'http', 'Acquire::http::Timeout',
              'https', 'Acquire::https::Timeout'],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, text=True, timeout=HANG_GUARD_SECONDS,
         )
         self.assertEqual(parsed.returncode, 0, parsed.stderr)
         self.assertEqual(parsed.stdout.splitlines(), [

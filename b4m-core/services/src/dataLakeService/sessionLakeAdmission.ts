@@ -1,7 +1,7 @@
 import type { IDataLakeRepository } from '@bike4mind/common';
 import type { ManageRecheckAdapter } from './filterStillManagedLakes';
 import {
-  narrowLakeAccessToSession,
+  scopeLakeAccessToSession,
   sessionGroundsOnNoLake,
   type ResolvedLakeAccessSet,
 } from './narrowLakeAccessToSession';
@@ -21,6 +21,8 @@ export interface SessionLakeAdmissionInput {
   lakeScopeExplicit?: boolean;
   /** Must already be vetted against the acting user (vetPreauthorizedLakeIds). */
   preauthorizedLakeIds?: string[];
+  /** resolveFollowedLakeIds; undefined (the follow gate off) filters nothing. */
+  followedLakeIds?: readonly string[];
 }
 
 export interface SessionLakeAdmission {
@@ -55,12 +57,15 @@ export function admitSessionLakes(
   return unionPreauthorizedLakeAccess(access, preauthorizedLakeIds, actorUserId, db);
 }
 
-/** The `searched` half of resolveSessionLakeAdmission: an admitted set narrowed to the session's scope. */
+/**
+ * The `searched` half of resolveSessionLakeAdmission: an admitted set narrowed to the session's
+ * scope, or, for a session naming no lake, without the public lakes the caller does not follow.
+ */
 export function searchedSessionLakes(
   admitted: ResolvedLakeAccessSet,
-  session: Pick<SessionLakeAdmissionInput, 'retrievalTags' | 'lakeScopeExplicit'>
+  session: Pick<SessionLakeAdmissionInput, 'retrievalTags' | 'lakeScopeExplicit' | 'followedLakeIds'>
 ): ResolvedLakeAccessSet {
   return sessionGroundsOnNoLake(session.retrievalTags, session.lakeScopeExplicit)
     ? noSessionLakes()
-    : narrowLakeAccessToSession(admitted, session.retrievalTags);
+    : scopeLakeAccessToSession(admitted, session.retrievalTags, session.followedLakeIds);
 }

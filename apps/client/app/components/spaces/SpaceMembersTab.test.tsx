@@ -71,6 +71,12 @@ describe('SpaceMembersTab roster', () => {
     expect(screen.getByTestId('space-member-remove-m')).toBeInTheDocument();
   });
 
+  it('gives each role select its own accessible name', () => {
+    renderTab(space('owner', true), 'o');
+    expect(screen.getByTestId('space-member-role-a')).toHaveAttribute('aria-label', 'Role for user-a');
+    expect(screen.getByTestId('space-member-role-m')).toHaveAttribute('aria-label', 'Role for user-m');
+  });
+
   it('lets an admin remove plain members only, with no role or transfer controls', () => {
     renderTab(space('admin', true), 'a');
     expect(screen.getByTestId('space-member-remove-m')).toBeInTheDocument();

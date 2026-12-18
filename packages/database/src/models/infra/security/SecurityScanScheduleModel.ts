@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import { IMongoDocument } from '@bike4mind/common';
 import mongoose, { Model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
@@ -153,7 +154,7 @@ export class SecurityScanScheduleRepository extends BaseRepository<ISecurityScan
         { stage, scanType },
         { $set: data },
         {
-          new: true,
+          returnDocument: 'after',
           upsert: true,
           setDefaultsOnInsert: true,
         }

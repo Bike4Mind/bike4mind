@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Button, Checkbox, FormControl, FormLabel, Input, MenuItem, Stack, Typography } from '@mui/joy';
 import { useNavigate } from '@tanstack/react-router';
-import { ADMIN_TAB_PARAM } from '@bike4mind/common';
+import { ADMIN_TAB_PARAM, CREDITS_PAGE_READ } from '@bike4mind/common';
 import { ADMIN_SUBSCRIPTIONS_TAB_SLUG } from './Subscriptions/Detail/subscriptionDetailModel';
 import { CLEARED_FILTER_PARAMS } from './Subscriptions/subscriptionsTabSearch';
 import { useSubscriptionsTab } from './Subscriptions/useSubscriptionsTabParams';
@@ -49,6 +49,7 @@ import { openInNewTab } from '@client/app/utils/externalLinks';
 import { organizationsPageToClampTo } from './organizationsTabSearch';
 import { useOpenOrganizationId, useOrganizationsParams, useOrganizationsTabUrlSync } from './useOrganizationsTabParams';
 import { RowActionsMenu } from './shared/RowActionsMenu';
+import { AdminPermissionAction, useMissingAdminPermission } from './shared/MissingPermission';
 
 /**
  * Adjust Seats modal, extracted so it can fetch pending invites for the org
@@ -159,7 +160,9 @@ const OrganizationsTab: React.FC = () => {
     orderBy: { by: params.sortBy, direction: params.sortDirection },
   });
 
-  const { data: grants } = useAdminOrgGrants();
+  // The grants list is a credits read, which an orgs:manage delegate may not hold.
+  const missingGrantsRead = useMissingAdminPermission(CREDITS_PAGE_READ);
+  const { data: grants } = useAdminOrgGrants({ enabled: !missingGrantsRead });
   const grantedOrgIds = useMemo(() => new Set((grants ?? []).map(g => g.ownerId)), [grants]);
   const grantSubscriptionIdByOrgId = useMemo(() => new Map((grants ?? []).map(g => [g.ownerId, g.id])), [grants]);
   const navigate = useNavigate();
@@ -325,45 +328,80 @@ const OrganizationsTab: React.FC = () => {
         <MenuItem onClick={() => setMembersOrg(org)} data-testid={`members-org-${org.id}`}>
           View members
         </MenuItem>
-        <MenuItem
-          data-testid={`topup-credits-${org.id}`}
-          onClick={() => {
-            setTopUpOrg(org);
-            setTopUpCredits(50_000);
-          }}
-        >
-          Top up credits
-        </MenuItem>
+        <AdminPermissionAction requirement="credits:adjust">
+          {disabled => (
+            <MenuItem
+              data-testid={`topup-credits-${org.id}`}
+              disabled={disabled}
+              onClick={() => {
+                setTopUpOrg(org);
+                setTopUpCredits(50_000);
+              }}
+            >
+              Top up credits
+            </MenuItem>
+          )}
+        </AdminPermissionAction>
         {isGranted && (
           <MenuItem data-testid={`view-subscription-${org.id}`} onClick={() => viewSubscription(org.id)}>
             View subscription
           </MenuItem>
         )}
         {isGranted && (
-          <MenuItem
-            data-testid={`adjust-seats-${org.id}`}
-            onClick={() => {
-              setSeatsOrg(org);
-              setSeatsValue(org.seats ?? 1);
-            }}
-          >
-            Adjust seats
-          </MenuItem>
+          <AdminPermissionAction requirement="credits:adjust">
+            {disabled => (
+              <MenuItem
+                disabled={disabled}
+                data-testid={`adjust-seats-${org.id}`}
+                onClick={() => {
+                  setSeatsOrg(org);
+                  setSeatsValue(org.seats ?? 1);
+                }}
+              >
+                Adjust seats
+              </MenuItem>
+            )}
+          </AdminPermissionAction>
         )}
         {!isGranted && !org.personal && (
-          <MenuItem data-testid={`sync-from-stripe-${org.id}`} onClick={() => syncFromStripe(org)}>
-            Sync from Stripe
-          </MenuItem>
+          <AdminPermissionAction requirement={CREDITS_PAGE_READ}>
+            {disabled => (
+              <MenuItem
+                disabled={disabled}
+                data-testid={`sync-from-stripe-${org.id}`}
+                onClick={() => syncFromStripe(org)}
+              >
+                Sync from Stripe
+              </MenuItem>
+            )}
+          </AdminPermissionAction>
         )}
         {isGranted && (
-          <MenuItem data-testid={`convert-to-paid-${org.id}`} onClick={() => setConvertOrg(org)}>
-            Convert to paid
-          </MenuItem>
+          <AdminPermissionAction requirement="credits:adjust">
+            {disabled => (
+              <MenuItem
+                disabled={disabled}
+                data-testid={`convert-to-paid-${org.id}`}
+                onClick={() => setConvertOrg(org)}
+              >
+                Convert to paid
+              </MenuItem>
+            )}
+          </AdminPermissionAction>
         )}
         {isGranted && (
-          <MenuItem data-testid={`revoke-grant-${org.id}`} color="danger" onClick={() => setRevokeOrg(org)}>
-            Revoke grant
-          </MenuItem>
+          <AdminPermissionAction requirement="credits:adjust">
+            {disabled => (
+              <MenuItem
+                disabled={disabled}
+                data-testid={`revoke-grant-${org.id}`}
+                color="danger"
+                onClick={() => setRevokeOrg(org)}
+              >
+                Revoke grant
+              </MenuItem>
+            )}
+          </AdminPermissionAction>
         )}
       </RowActionsMenu>
     );
@@ -377,13 +415,18 @@ const OrganizationsTab: React.FC = () => {
         description="Find organizations, manage their members and review grants."
         actions={
           <>
-            <Button
-              startDecorator={<AddIcon />}
-              onClick={() => setIsCreateModalOpen(true)}
-              data-testid="admin-organizations-create-btn"
-            >
-              Create organization
-            </Button>
+            <AdminPermissionAction requirement="orgs:manage">
+              {disabled => (
+                <Button
+                  startDecorator={<AddIcon />}
+                  disabled={disabled}
+                  onClick={() => setIsCreateModalOpen(true)}
+                  data-testid="admin-organizations-create-btn"
+                >
+                  Create organization
+                </Button>
+              )}
+            </AdminPermissionAction>
             <ContextHelpButton helpId="admin/organizations" tooltipText="Organizations Help" />
           </>
         }
@@ -520,12 +563,17 @@ const OrganizationsTab: React.FC = () => {
         data-testid="org-create-dialog"
       >
         <Stack spacing={2}>
-          <Checkbox
-            checked={grantMode}
-            onChange={e => setGrantMode(e.target.checked)}
-            label="Grant Free Org (no Stripe checkout)"
-            data-testid="grant-org-toggle"
-          />
+          <AdminPermissionAction requirement="credits:adjust">
+            {disabled => (
+              <Checkbox
+                checked={grantMode}
+                disabled={disabled}
+                onChange={e => setGrantMode(e.target.checked)}
+                label="Grant Free Org (no Stripe checkout)"
+                data-testid="grant-org-toggle"
+              />
+            )}
+          </AdminPermissionAction>
           <FormControl>
             <FormLabel>Organization Name</FormLabel>
             <Input

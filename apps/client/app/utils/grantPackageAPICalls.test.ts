@@ -23,6 +23,11 @@ describe('grantPackageAPICalls', () => {
     expect(api.get).toHaveBeenLastCalledWith('/api/admin/grant-packages', { params: { page: 1, usage: '1' } });
   });
 
+  it('sends the status filter as a query param', async () => {
+    await fetchGrantPackages({ page: 1, status: 'inactive' });
+    expect(api.get).toHaveBeenLastCalledWith('/api/admin/grant-packages', { params: { page: 1, status: 'inactive' } });
+  });
+
   it('creates and updates a package', async () => {
     const body = { name: 'Launch', credits: 100 } as Parameters<typeof createGrantPackage>[0];
     expect(await createGrantPackage(body)).toBe('body');

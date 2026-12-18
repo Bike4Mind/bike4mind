@@ -1,10 +1,12 @@
 import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { join, parse, sep } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  isNarrowReadOnlyRoot,
+  linkedReadTargets,
   MAX_WALK_NAMES,
   ownLocation,
   PathAccessDenied,
@@ -488,5 +490,103 @@ describe('realpathSyncNearest', () => {
     await symlink(join(base, 'loop-b'), join(base, 'loop-a'));
     expect(realpathSyncNearest(join(base, 'loop-a', 'x'))).toBeNull();
     expect(realpathSyncNearest(join(base, 'missing', 'x'))).toBe(join(base, 'missing', 'x'));
+  });
+});
+
+// An installed skill folder is read without asking, so one that is a link to somewhere broad
+// must not open that place up.
+describe('isNarrowReadOnlyRoot', () => {
+  let base: string;
+  let home: string;
+  let appData: string;
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-narrow-')));
+    home = join(base, 'home');
+    appData = join(home, 'Library', 'App');
+    await mkdir(join(home, '.claude', 'skills', 'review'), { recursive: true });
+    await mkdir(appData, { recursive: true });
+  });
+
+  it('accepts an ordinary skill folder', async () => {
+    await expect(isNarrowReadOnlyRoot(join(home, '.claude', 'skills', 'review'), [appData], home)).resolves.toBe(true);
+  });
+
+  it.each([
+    ['the home folder', (dir: string) => symlink(home, dir)],
+    ['a folder holding the home folder', (dir: string) => symlink(base, dir)],
+    ['a folder holding a protected path', (dir: string) => symlink(join(home, 'Library'), dir)],
+    ['a folder inside a protected path', (dir: string) => symlink(appData, dir)],
+  ])('refuses a skill folder that is a link to %s', async (_label, link) => {
+    const dir = join(home, '.claude', 'skills', 'linked');
+    await link(dir);
+    await expect(isNarrowReadOnlyRoot(dir, [appData], home)).resolves.toBe(false);
+  });
+
+  it('refuses the filesystem root and a folder that does not exist', async () => {
+    await expect(isNarrowReadOnlyRoot(parse(base).root, [], home)).resolves.toBe(false);
+    await expect(isNarrowReadOnlyRoot(join(base, 'missing'), [], home)).resolves.toBe(false);
+  });
+});
+
+describe('PathAccessDenied', () => {
+  it('carries the outside-folders code only for its default wording', () => {
+    expect(new PathAccessDenied('/x').reasonCode).toBe('outside-folders');
+    expect(new PathAccessDenied('/x', 'Refused: protected.').reasonCode).toBeUndefined();
+  });
+});
+
+describe('linkedReadTargets', () => {
+  let base: string;
+  let granted: string;
+  let store: string;
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-linked-')));
+    granted = join(base, 'granted');
+    store = join(base, 'store');
+    await mkdir(granted, { recursive: true });
+    await mkdir(store, { recursive: true });
+    await writeFile(join(store, 'SKILL.md'), 'skill\n');
+  });
+
+  const options = (extra: { protectedPaths?: string[]; skillRoots?: string[] } = {}) => ({
+    protectedPaths: extra.protectedPaths ?? [],
+    home: join(base, 'home'),
+    ...(extra.skillRoots ? { skillRoots: extra.skillRoots } : {}),
+  });
+
+  it('makes the target of a link directly inside an allowed folder readable', async () => {
+    await symlink(join(store, 'SKILL.md'), join(granted, 'SKILL.md'));
+    const linked = await linkedReadTargets([granted], options());
+    expect(linked).toEqual([join(store, 'SKILL.md')]);
+    await expect(resolveWithinRoots(join(store, 'SKILL.md'), [granted])).rejects.toThrow(PathAccessDenied);
+    await expect(resolveWithinRoots(join(store, 'SKILL.md'), [granted, ...linked])).resolves.toBe(
+      join(store, 'SKILL.md')
+    );
+  });
+
+  it('does not follow a link deeper than one level, except inside a skill folder', async () => {
+    await mkdir(join(granted, 'deep'), { recursive: true });
+    await symlink(join(store, 'SKILL.md'), join(granted, 'deep', 'SKILL.md'));
+    expect(await linkedReadTargets([granted], options())).toEqual([]);
+    expect(await linkedReadTargets([granted], options({ skillRoots: [granted] }))).toEqual([join(store, 'SKILL.md')]);
+  });
+
+  it('leaves out a target that is itself refused for reads', async () => {
+    const secrets = join(base, 'secrets');
+    await mkdir(secrets, { recursive: true });
+    await writeFile(join(secrets, 'key'), 'k');
+    await symlink(join(secrets, 'key'), join(granted, 'key'));
+    await symlink(base, join(granted, 'broad'));
+    await symlink(join(store, 'SKILL.md'), join(granted, 'SKILL.md'));
+    const linked = await linkedReadTargets([granted], options({ protectedPaths: [secrets] }));
+    expect(linked).toEqual([join(store, 'SKILL.md')]);
+  });
+
+  it('adds nothing for a link whose target is already inside the folder', async () => {
+    await writeFile(join(granted, 'real.txt'), 'x');
+    await symlink(join(granted, 'real.txt'), join(granted, 'alias.txt'));
+    expect(await linkedReadTargets([granted], options())).toEqual([]);
   });
 });

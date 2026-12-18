@@ -49,9 +49,10 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
     return (_req: unknown, _res: unknown, next: () => void) => next();
   },
 }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database/models/content/ReleaseNoteModel', () => ({
   releaseNoteRepository: { findPublishedById: mockFindPublishedById },
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   FabFile: {
     findOne: (filter: unknown) => ({
       setOptions: (options: unknown) => {
@@ -61,7 +62,8 @@ vi.mock('@bike4mind/database', () => ({
     }),
   },
 }));
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: mockGetSettings }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: mockGetSettings }));
 vi.mock('sst', () => ({ Resource: { fabFileBucket: { name: 'files-bucket' } } }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ getSignedUrl: mockSign }),

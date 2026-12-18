@@ -34,16 +34,16 @@ vi.mock('@bike4mind/database', () => ({
     find: (...args: any[]) => mockRefs.find(...args),
     populate: vi.fn().mockResolvedValue(undefined),
     hydrate: (u: any) => u,
-    aggregate: vi.fn(() => Object.assign(Promise.resolve([]), { option: () => Promise.resolve([]) })),
+    aggregate: vi.fn((pipeline: any[]) => {
+      const facet = pipeline.at(-1)?.$facet;
+      if (!facet) return Object.assign(Promise.resolve([]), { option: () => Promise.resolve([]) });
+      mockRefs.facet = facet;
+      mockRefs.pipeline = pipeline.slice(0, -1);
+      return Promise.resolve([{ totalCount: [{ count: 0 }], paginatedResults: [] }]);
+    }),
   },
   Project: { findById: vi.fn() },
   projectRepository: { shareable: { findAccessibleById: (...args: any[]) => mockRefs.findAccessibleById(...args) } },
-  executeFacetCompatible: (_m: any, pipeline: any, facet: any) => {
-    mockRefs.facet = facet;
-    mockRefs.pipeline = pipeline;
-    return Promise.resolve([{ totalCount: [{ count: 0 }], paginatedResults: [] }]);
-  },
-  convertPipelineForDocumentDB: (p: any) => p,
   mongoose: { Types: { ObjectId: class {} } },
 }));
 vi.mock('@server/users/sharedWorkspaceUserIds', () => ({

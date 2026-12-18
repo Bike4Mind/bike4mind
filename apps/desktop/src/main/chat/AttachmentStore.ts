@@ -1,7 +1,8 @@
 import { copyFile, open, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { basename, join } from 'node:path';
+import { basename, isAbsolute, join, relative } from 'node:path';
 import type { AddAttachmentsResult, ChatAttachmentInput } from '@shared/chat';
+import { sniffImageMediaType } from '../../host/attachments/storedAttachmentContent';
 import { isValidSessionId } from './SessionStore';
 import {
   IMAGE_INPUT_MAX,
@@ -24,6 +25,28 @@ const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Entries are capped text (at most TEXT_BYTE_CAP each), so this bounds the cache's memory too. */
 const PDF_TEXT_CACHE_MAX = 16;
+
+/**
+ * A file already on disk in the store's staging directory (an upload), taken in under the name and
+ * media type its sender gave. The name only labels and classifies the file; it is never a path.
+ */
+/**
+ * An upload staged for intake. `sourceBytes` is set when the staged file is only the head of a
+ * larger text file (attachment/uploadBeginTruncated): the size of the whole file.
+ */
+export type StagedAttachment = {
+  path: string;
+  name: string;
+  mediaType?: string | undefined;
+  sourceBytes?: number | undefined;
+};
+
+type IntakeInput = ChatAttachmentInput | ({ source: 'staged' } & StagedAttachment);
+
+const PARTIAL_NOT_TEXT = 'Only a text file can be sent in part, and this one is not text.';
+
+/** Under the base directory, and not a valid session id, so no session's files can land in it. */
+const STAGING_DIRECTORY = '.uploads';
 
 export interface AttachmentStoreLogger {
   debug(message: string): void;
@@ -57,6 +80,11 @@ export class AttachmentStore {
   private readonly disposedDrafts = new Set<string>();
   private readonly intakeWrites = new Map<string, Set<Promise<void>>>();
 
+  /** True once disposeDraft ran for this id: nothing more is taken in under it. */
+  isDiscardedDraft(sessionId: string): boolean {
+    return this.disposedDrafts.has(sessionId);
+  }
+
   private assertDraftActive(sessionId: string): void {
     if (this.disposedDrafts.has(sessionId)) throw new Error('This draft was discarded.');
   }
@@ -77,7 +105,28 @@ export class AttachmentStore {
    * A partial success is the right outcome: dropping three screenshots and one binary should
    * attach the three and say why the fourth did not, not refuse the gesture.
    */
-  async add(sessionId: string, inputs: readonly ChatAttachmentInput[]): Promise<AddAttachmentsResult> {
+  add(sessionId: string, inputs: readonly ChatAttachmentInput[]): Promise<AddAttachmentsResult> {
+    return this.track(sessionId, inputs);
+  }
+
+  /** Where uploads are written while they arrive; each file there is the caller's to remove. */
+  get stagingDirectory(): string {
+    return join(this.baseDirectory, STAGING_DIRECTORY);
+  }
+
+  /**
+   * Takes in one staged upload with the same classification and caps as a picked file. The staged
+   * file stays where it is; the caller removes it.
+   */
+  async addStaged(sessionId: string, staged: StagedAttachment): Promise<AddAttachmentsResult> {
+    const relativeToStaging = relative(this.stagingDirectory, staged.path);
+    if (!relativeToStaging || relativeToStaging.startsWith('..') || isAbsolute(relativeToStaging)) {
+      throw new Error('A staged attachment must be in the staging directory.');
+    }
+    return this.track(sessionId, [{ source: 'staged', ...staged }]);
+  }
+
+  private async track(sessionId: string, inputs: readonly IntakeInput[]): Promise<AddAttachmentsResult> {
     this.sessionDirectory(sessionId);
     this.assertDraftActive(sessionId);
     let finish!: () => void;
@@ -96,14 +145,23 @@ export class AttachmentStore {
     }
   }
 
-  private async intake(sessionId: string, inputs: readonly ChatAttachmentInput[]): Promise<AddAttachmentsResult> {
+  private async intake(sessionId: string, inputs: readonly IntakeInput[]): Promise<AddAttachmentsResult> {
     const result: AddAttachmentsResult = { attachments: [], rejected: [] };
 
     for (const input of inputs.slice(0, MAX_ATTACHMENTS_PER_TURN)) {
       const name = input.source === 'path' ? input.path : input.name;
       let prepared: PrepareResult;
       try {
-        prepared = input.source === 'path' ? await this.readPath(input.path) : await this.readBytes(input);
+        prepared =
+          input.source === 'path'
+            ? await this.readPath(input.path, { name: input.path })
+            : input.source === 'staged'
+              ? await this.readPath(input.path, {
+                  name: input.name,
+                  mediaType: input.mediaType,
+                  sourceBytes: input.sourceBytes,
+                })
+              : await this.readBytes(input);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         this.logger.warn(`CHAT: attachment intake failed for ${name}: ${message}`);
@@ -145,6 +203,16 @@ export class AttachmentStore {
     }
 
     return result;
+  }
+
+  /** At most the first `length` bytes, or null when the file is gone. */
+  async readHead(sessionId: string, attachmentId: string, length: number): Promise<Buffer | null> {
+    try {
+      return await readFileHead(this.filePath(sessionId, attachmentId), length);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
   }
 
   /** Raw bytes, or null when the file is gone. */
@@ -243,6 +311,24 @@ export class AttachmentStore {
   }
 
   /**
+   * Give another conversation its own copy of these files, for a send that moves to a new
+   * conversation (a synced web chat's local copy). An id whose file is already gone is skipped:
+   * the send that follows drops it the same way.
+   */
+  async copyToSession(fromSessionId: string, toSessionId: string, attachmentIds: readonly string[]): Promise<void> {
+    if (attachmentIds.length > MAX_ATTACHMENTS_PER_TURN) throw new Error('Too many attachments.');
+    if (attachmentIds.length === 0) return;
+    await mkdir(this.sessionDirectory(toSessionId), { recursive: true });
+    for (const id of attachmentIds) {
+      try {
+        await copyFile(this.filePath(fromSessionId, id), this.filePath(toSessionId, id));
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code !== 'ENOENT') throw cause;
+      }
+    }
+  }
+
+  /**
    * Drop every stored file for this session that no message references.
    *
    * Run when a turn is sent, which is the moment the set of attachments a conversation owns
@@ -270,22 +356,36 @@ export class AttachmentStore {
    *
    * A 50MB log is read as its first TEXT_BYTE_CAP+1 bytes: enough to fill the cap and to know
    * there is more, without pulling 50MB into the main process to throw away.
+   *
+   * `label` classifies the file: its name (the path itself for a picked file) and, for an upload,
+   * the media type its sender gave. That counts only when it names an image type and the bytes
+   * are one; the image type stored is then the one the bytes say. `sourceBytes` marks the file
+   * as the head of a larger one, which only text can be.
    */
-  private async readPath(path: string): Promise<PrepareResult> {
+  private async readPath(
+    path: string,
+    label: { name: string; mediaType?: string | undefined; sourceBytes?: number | undefined }
+  ): Promise<PrepareResult> {
+    const { name } = label;
     const info = await stat(path);
     if (info.isDirectory())
       return { ok: false, reason: 'That is a folder. Attach a file, or share the folder with the assistant.' };
     if (!info.isFile()) return { ok: false, reason: 'That is not a file.' };
 
-    const imageType = imageMediaTypeForName(path);
+    const declaredImage = label.mediaType !== undefined && isImageMediaType(label.mediaType);
+    const imageType =
+      (declaredImage ? sniffImageMediaType(await readFileHead(path, IMAGE_SIGNATURE_BYTES)) : null) ??
+      imageMediaTypeForName(name);
+    const truncated = label.sourceBytes !== undefined;
     if (imageType) {
+      if (truncated) return { ok: false, reason: PARTIAL_NOT_TEXT };
       if (info.size > IMAGE_INPUT_MAX) {
         return {
           ok: false,
           reason: `That image is ${formatBytes(info.size)}; the limit is ${formatBytes(IMAGE_INPUT_MAX)}.`,
         };
       }
-      return prepareImage(path, imageType, await readFile(path), this.shrink);
+      return prepareImage(name, imageType, await readFile(path), this.shrink);
     }
 
     const handle = await open(path, 'r');
@@ -293,16 +393,17 @@ export class AttachmentStore {
       const head = Buffer.alloc(Math.min(info.size, TEXT_BYTE_CAP + 1));
       const { bytesRead } = await handle.read(head, 0, head.length, 0);
       const headBytes = head.subarray(0, bytesRead);
-      if (looksLikePdf(path, undefined, headBytes)) {
+      if (looksLikePdf(name, label.mediaType, headBytes)) {
+        if (truncated) return { ok: false, reason: PARTIAL_NOT_TEXT };
         if (info.size > PDF_INPUT_MAX) {
           return {
             ok: false,
             reason: `That PDF is ${formatBytes(info.size)}; the limit is ${formatBytes(PDF_INPUT_MAX)}.`,
           };
         }
-        return preparePdf(path, await readFile(path));
+        return preparePdf(name, await readFile(path));
       }
-      return prepareText(path, headBytes, info.size);
+      return prepareText(name, headBytes, label.sourceBytes ?? info.size);
     } finally {
       await handle.close();
     }
@@ -316,5 +417,19 @@ export class AttachmentStore {
     if (mediaType) return prepareImage(input.name, mediaType, bytes, this.shrink);
     if (looksLikePdf(input.name, input.mediaType, bytes)) return preparePdf(input.name, bytes);
     return prepareText(input.name, bytes.subarray(0, TEXT_BYTE_CAP + 1), bytes.length);
+  }
+}
+
+/** Enough for every signature sniffImageMediaType reads (WEBP ends at byte 12). */
+const IMAGE_SIGNATURE_BYTES = 12;
+
+async function readFileHead(path: string, length: number): Promise<Buffer> {
+  const handle = await open(path, 'r');
+  try {
+    const head = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(head, 0, length, 0);
+    return head.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
   }
 }

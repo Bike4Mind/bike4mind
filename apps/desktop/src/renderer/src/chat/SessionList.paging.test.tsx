@@ -79,16 +79,23 @@ function Harness() {
       onToggleCollapsed={() => {}}
       onSelect={() => {}}
       onCreate={() => {}}
-      onOpenArtifacts={() => {}}
       onCreateInProject={() => {}}
       onCreateInSection={() => {}}
       onDelete={() => {}}
       onTogglePin={() => {}}
       onToggleArchived={() => {}}
+      onSetOrchestratorLabel={() => {}}
       onRename={() => {}}
-      onDownload={() => {}}
+      onExport={() => {}}
       userSections={EMPTY_SIDEBAR_SECTIONS}
-      sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
+      sectionActions={{
+        create: () => {},
+        rename: () => {},
+        remove: () => {},
+        move: () => {},
+        moveMany: async () => [],
+        createWith: async () => [],
+      }}
       paging={{ hasMore, loadingMore, onLoadMore: loadMore, total }}
       searchSessions={searchSessions}
     />

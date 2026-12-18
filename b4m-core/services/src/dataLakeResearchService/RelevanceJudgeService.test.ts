@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { ApiKeyTable } from '@bike4mind/llm-adapters';
-import { ChatModels, type CompletionInfo, type ModelInfo } from '@bike4mind/common';
+import { ChatModels, ModelBackend, type CompletionInfo, type ModelInfo } from '@bike4mind/common';
 
 // Fake backend whose `complete` streams whatever the test set, and reports whatever usage the test
 // set. Mirrors LakeMemoryExtractionService.test.ts.
@@ -15,6 +15,7 @@ let usageFrames: JudgeUsage[] | undefined;
 let lastPrompt = '';
 let llmAvailable = true;
 let completeError: Error | undefined;
+let lastOpts: unknown;
 
 vi.mock('@bike4mind/llm-adapters', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/llm-adapters')>('@bike4mind/llm-adapters');
@@ -26,10 +27,11 @@ vi.mock('@bike4mind/llm-adapters', async () => {
             complete: async (
               _model: string,
               messages: Array<{ content: string }>,
-              _opts: unknown,
+              opts: unknown,
               callback: (texts: string[], info?: unknown) => Promise<void>
             ) => {
               lastPrompt = messages[0].content;
+              lastOpts = opts;
               if (completeError) throw completeError;
               if (usageFrames) {
                 for (const frame of usageFrames) await callback([''], frame);
@@ -114,6 +116,32 @@ describe('RelevanceJudgeService.judge', () => {
       outputTokens: 1_000,
       cacheReadInputTokens: 0,
       cacheCreationInputTokens: 0,
+    });
+  });
+
+  describe('asks for the least thinking the model accepts, so it cannot spend the token budget', () => {
+    const judgeWith = (id: string, backend: ModelBackend, extra: Partial<ModelInfo> = {}) => {
+      nextResponse = JSON.stringify({ relevance: 0.5 });
+      const modelInfo = { ...judgeModel, id, backend, ...extra } as ModelInfo;
+      return judge({ models: [modelInfo], model: id });
+    };
+
+    it('turns thinking off on a Claude model with an off switch', async () => {
+      await judgeWith(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK, ModelBackend.Bedrock, {
+        can_think: true,
+        thinkingStyle: 'adaptive',
+      });
+      expect(lastOpts).toMatchObject({ maxTokens: 300, reasoningEffort: 'none' });
+    });
+
+    it('sends the lowest level an OpenAI reasoning model accepts, never none', async () => {
+      await judgeWith(ChatModels.GPT5, ModelBackend.OpenAI, { can_think: true });
+      expect(lastOpts).toMatchObject({ reasoningEffort: 'low' });
+    });
+
+    it('sends no level to a model that takes none', async () => {
+      await judgeWith(ChatModels.GPT4_1_MINI, ModelBackend.OpenAI);
+      expect((lastOpts as { reasoningEffort?: unknown }).reasoningEffort).toBeUndefined();
     });
   });
 
@@ -222,6 +250,6 @@ describe('RelevanceJudgeService.judge', () => {
   });
 
   it('names a default model, so a config that sets none still has a consumer', () => {
-    expect(RELEVANCE_JUDGE_DEFAULT_MODEL).toBe(ChatModels.GPT4_1_MINI);
+    expect(RELEVANCE_JUDGE_DEFAULT_MODEL).toBe(ChatModels.CLAUDE_5_5_HAIKU_BEDROCK);
   });
 });

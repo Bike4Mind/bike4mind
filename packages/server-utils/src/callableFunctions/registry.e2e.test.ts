@@ -75,7 +75,8 @@ async function seedArtifact(
   const contentHash = calculateContentHash(content);
   const contentSize = Buffer.byteLength(content, 'utf8');
   const row = await ArtifactContent.create({ artifactId: id, version: 1, content, contentHash, contentSize });
-  await Artifact.create({
+  // The constructor, not create(): IArtifactDocument does not declare the stored contentId.
+  await new Artifact({
     id,
     type,
     title: 'Beam deflection',
@@ -85,7 +86,7 @@ async function seedArtifact(
     contentId: row._id,
     contentHash,
     contentSize,
-  });
+  }).save();
 }
 
 // Typed as artifactService.update receives it.
@@ -225,6 +226,16 @@ describe('createCallableFunction', () => {
     for (const artifactId of ['theirs', 'shared', 'trashed', 'missing']) {
       await expect(save(artifactId)).rejects.toMatchObject({ statusCode: 404, message: 'Artifact not found' });
     }
+    expect(await CallableFunction.countDocuments({})).toBe(0);
+  });
+
+  it('refuses an artifact from a temporary chat (temporary_artifact)', async () => {
+    await seedArtifact('temp');
+    await Artifact.collection.updateOne({ id: 'temp' }, { $set: { retentionMode: 'temporary' } });
+    await expect(save('temp')).rejects.toMatchObject({
+      statusCode: 400,
+      additionalInfo: { code: 'temporary_artifact' },
+    });
     expect(await CallableFunction.countDocuments({})).toBe(0);
   });
 

@@ -16,7 +16,7 @@ vi.mock('@client/app/utils/turnstile', async importOriginal => ({
 }));
 beforeEach(() => {
   vi.resetAllMocks();
-  getMock.mockResolvedValue({ data: { turnstileSiteKey: '' } });
+  getMock.mockResolvedValue({ data: { turnstile_site_key: '' } });
 });
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: (...args: unknown[]) => getMock(...args), post: (...args: unknown[]) => postMock(...args) },
@@ -75,7 +75,7 @@ describe('useSendOTC challenge gate', () => {
   });
 
   it('solves again for each send and forwards the fresh token', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockResolvedValueOnce('token-1').mockResolvedValueOnce('token-2');
     postMock.mockResolvedValue({ data: { pendingToken: 'pending' } });
     const { result } = renderHook(() => useSendOTC(), { wrapper });
@@ -96,7 +96,7 @@ describe('useSendOTC challenge gate', () => {
   });
 
   it('does not send when the challenge fails', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValue(new Error('turnstile-error'));
     postMock.mockResolvedValue({ data: undefined });
     const { result } = renderHook(() => useSendOTC(), { wrapper });
@@ -107,7 +107,7 @@ describe('useSendOTC challenge gate', () => {
   });
 
   it('reports a failed challenge to the server with its reason and error code', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValue(new TurnstileError('error', 3, '110600'));
     postMock.mockResolvedValue({ data: undefined });
     const { result } = renderHook(() => useSendOTC(), { wrapper });
@@ -123,7 +123,7 @@ describe('useSendOTC challenge gate', () => {
   });
 
   it('points a browser Cloudflare keeps rejecting at a regular browser instead of a refresh', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValue(new TurnstileError('error', 3, '600010'));
     postMock.mockResolvedValue({ data: undefined });
     const { result } = renderHook(() => useSendOTC(), { wrapper });
@@ -139,7 +139,7 @@ describe('useSendOTC challenge gate', () => {
   });
 
   it('keeps the verification error when the failure report itself fails', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValue(new Error('unexpected'));
     postMock.mockRejectedValue(new Error('network down'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -176,7 +176,7 @@ describe('useSendOTC challenge gate', () => {
   });
 
   it('does not report a cancelled challenge or ask the user to refresh', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValue(new TurnstileCancelledError());
     const { result } = renderHook(() => useSendOTC(), { wrapper });
     const rejection = await result.current.mutateAsync({ email: 'x@test.com' }).catch(e => e);

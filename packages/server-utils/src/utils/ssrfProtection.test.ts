@@ -272,4 +272,19 @@ describe('fetchPinned and safeFetch - shared pinned client', () => {
     expect(isResponseTooLargeError(error)).toBe(true);
     expect(isResponseTooLargeError(new Error('other'))).toBe(false);
   });
+
+  it('recognizes errors from a second copy of the PinnedFetchError class', async () => {
+    class PinnedFetchErrorCopy extends Error {
+      constructor(
+        readonly code: string,
+        message: string
+      ) {
+        super(message);
+        this.name = 'PinnedFetchError';
+      }
+    }
+    pinned.fetch = vi.fn().mockRejectedValue(new PinnedFetchErrorCopy('ssrf_blocked', 'Blocked'));
+    await expect(fetchPinned('https://93.184.216.34')).rejects.toBeInstanceOf(SsrfError);
+    expect(isResponseTooLargeError(new PinnedFetchErrorCopy('size_cap', 'Too large'))).toBe(true);
+  });
 });

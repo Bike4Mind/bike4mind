@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   unprovisioned: false,
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/QuestModel', () => ({
   questRepository: {
     claimCallbackDispatch: h.claimCallbackDispatch,
     reclaimStaleCallbackDispatch: h.reclaimStaleCallbackDispatch,
@@ -20,7 +20,7 @@ vi.mock('@bike4mind/database', () => ({
   },
 }));
 
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/queue', () => ({
   SQSService: class {
     sendMessage(...args: unknown[]) {
       return h.sendMessage(...args);

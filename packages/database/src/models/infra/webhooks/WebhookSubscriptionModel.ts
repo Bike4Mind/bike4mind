@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import { IWebhookSubscriptionDocument, IWebhookSubscriptionRepository, IMongoDocument } from '@bike4mind/common';
 import mongoose, { Schema, Model, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
@@ -139,7 +140,7 @@ class WebhookSubscriptionRepository
         autoDisabledAt: null, // Not already auto-disabled
       },
       { $inc: { consecutiveFailures: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (incrementResult) {
@@ -160,7 +161,7 @@ class WebhookSubscriptionRepository
             autoDisabledReason: reason,
             circuitBreakerOpenedAt: new Date(),
           },
-          { new: true }
+          { returnDocument: 'after' }
         );
 
         return {
@@ -189,7 +190,7 @@ class WebhookSubscriptionRepository
     const result = await this.model.findByIdAndUpdate(
       subscriptionId,
       { $inc: { consecutiveFailures: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result?.consecutiveFailures ?? 0;
   }

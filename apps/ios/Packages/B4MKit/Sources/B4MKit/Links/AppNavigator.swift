@@ -18,6 +18,10 @@ public final class AppNavigator {
   public private(set) var externalURL: URL?
   /// The hands-free voice conversation on screen, presented over the whole stack.
   public private(set) var voiceRequest: VoiceRequest?
+  /// Whether the shell shows the persistent notebook sidebar (iPad at regular width) instead of the drawer.
+  /// Window state, not account state: `reset()` leaves it alone, and it never touches `sessionPath`, so the screen
+  /// on show survives a size-class change.
+  public private(set) var usesSidebarLayout = false
 
   /// A route that arrived before the user was signed in (cold-start notification tap). Applied by
   /// `releasePendingRoute()` once the shell is on screen.
@@ -52,6 +56,29 @@ public final class AppNavigator {
     externalURL = nil
     voiceRequest = nil
     openingTurns = [:]
+  }
+
+  /// Switches between the sidebar and drawer layouts. A drawer opened at compact width is closed on
+  /// widening, since the sidebar replaces it and nothing would be left to dismiss it.
+  public func setSidebarLayout(_ isOn: Bool) {
+    usesSidebarLayout = isOn
+    if isOn { isDrawerOpen = false }
+  }
+
+  /// The sidebar row matching the screen on show, derived from `sessionPath` so both layouts share one
+  /// stack. A conversation on top wins over whatever it was pushed from.
+  public var sidebarSelection: SidebarItem {
+    if let id = sessionPath.last?.sessionID { return .notebook(id: id) }
+    switch sessionPath.first {
+    case nil: return .newChat
+    case .sessionList: return .allNotebooks
+    case .studio: return .studio
+    case .brief: return .brief
+    case .artifacts: return .artifacts
+    case .lakes, .lake: return .lakes
+    case .settings: return .account
+    case .session(let session): return .notebook(id: session.id)
+    }
   }
 
   /// Opens the voice conversation over the current screen. A request from the drawer lands on home first so
@@ -109,9 +136,10 @@ public final class AppNavigator {
     case .brief(let id):
       sessionPath = [.brief(id: id)]
     case .lakes:
-      externalURL = Self.webURLForLakes
+      sessionPath = [.lakes]
     case .lake(let id):
-      externalURL = Self.webURL(forLake: id)
+      guard DeepLinkRouter.isValidIdentifier(id) else { return }
+      sessionPath = [.lakes, .lake(id: id)]
     case .web(let url):
       externalURL = url
     }
@@ -127,6 +155,12 @@ public final class AppNavigator {
   public func openArtifacts() {
     isDrawerOpen = false
     sessionPath = [.artifacts]
+  }
+
+  /// Opens the Lakes list (the drawer row).
+  public func openLakes() {
+    isDrawerOpen = false
+    sessionPath = [.lakes]
   }
 
   /// Pushes a conversation above the current screen (the brief's approval), so Back returns to that screen.
@@ -168,14 +202,6 @@ public final class AppNavigator {
     return composeRequest
   }
 
-  static var webURLForLakes: URL? { URL(string: "https://\(DeepLinkRouter.appHost)/lakes") }
-
-  /// Same shape as the universal link `DeepLinkRouter` reads, so the web app resolves it the same way.
-  static func webURL(forLake id: String) -> URL? {
-    guard DeepLinkRouter.isValidIdentifier(id) else { return nil }
-    return URL(string: "https://\(DeepLinkRouter.appHost)/lakes/\(id)")
-  }
-
   public func consumeExternalURL() {
     externalURL = nil
   }
@@ -190,7 +216,9 @@ public final class AppNavigator {
     case .session(let id): return sessionPath.last?.sessionID == id
     case .media: return sessionPath.last == .studio
     case .brief(let id): return sessionPath.last == .brief(id: id)
-    case .lakes, .lake, .web, .compose: return false
+    case .lakes: return sessionPath.last == .lakes
+    case .lake(let id): return sessionPath.last == .lake(id: id)
+    case .web, .compose: return false
     }
   }
 }
@@ -207,6 +235,10 @@ public enum SessionsDestination: Hashable, Sendable {
   case artifacts
   /// A brief by id; a `nil` id is the latest brief (the drawer row).
   case brief(id: String?)
+  /// The Lakes list (the drawer row).
+  case lakes
+  /// One lake's files, pushed above the Lakes list.
+  case lake(id: String)
 
   public var sessionID: String? {
     guard case .session(let session) = self else { return nil }
@@ -220,6 +252,18 @@ extension SessionSummary {
   static func placeholder(id: String, name: String = "") -> SessionSummary {
     SessionSummary(id: id, name: name, lastUsedModel: nil, firstCreated: .distantPast, lastUpdated: .distantPast)
   }
+}
+
+/// A row of the notebook sidebar (and drawer), for highlighting the one on show.
+public enum SidebarItem: Hashable, Sendable {
+  case newChat
+  case studio
+  case brief
+  case artifacts
+  case lakes
+  case notebook(id: String)
+  case allNotebooks
+  case account
 }
 
 /// A request to show the voice conversation. Identifiable so SwiftUI presents each one fresh.

@@ -88,6 +88,7 @@ import {
   type SettingKey,
   type SupportedEmbeddingModel,
 } from '@bike4mind/common';
+import { settingNameFilter } from '../migrate/settingNameFilter';
 import {
   assertAllAttributed,
   assertSupersessionSampleAttributed,
@@ -166,7 +167,7 @@ const PROBE_DOCS: ProbeDoc[] = [
 // ---------------------------------------------------------------------------
 
 async function readSetting(name: string): Promise<string | null> {
-  const row = await AdminSettings.findOne({ settingName: name }).lean<{ settingValue?: string } | null>();
+  const row = await AdminSettings.findOne(settingNameFilter(name)).lean<{ settingValue?: string } | null>();
   return row?.settingValue ?? null;
 }
 
@@ -180,10 +181,10 @@ async function readSetting(name: string): Promise<string | null> {
  */
 async function writeSetting(name: string, value: string | null): Promise<void> {
   if (value === null) {
-    await AdminSettings.deleteOne({ settingName: name }, { hardDelete: true });
+    await AdminSettings.deleteOne(settingNameFilter(name), { hardDelete: true });
   } else {
     await AdminSettings.updateOne(
-      { settingName: name },
+      settingNameFilter(name),
       { $set: { settingValue: value, deletedAt: null } },
       { upsert: true }
     ).setOptions({ includeDeleted: true });
@@ -228,7 +229,7 @@ async function acquireCollapseSettingLease(): Promise<{ originalValue: string | 
   let acquired = false;
   try {
     const result = await AdminSettings.updateOne(
-      { settingName: LEASE_SETTING },
+      settingNameFilter(LEASE_SETTING),
       { $setOnInsert: { settingValue: JSON.stringify({ holder, startedAt: now }), deletedAt: null } },
       { upsert: true }
     );
@@ -361,6 +362,7 @@ async function findOrCreateProbeLake(userId: string): Promise<{ lakeId: string }
     fileTagPrefix: FILE_TAG_PREFIX,
     datalakeTag: DATALAKE_TAG,
     createdByUserId: userId,
+    ownerKind: undefined,
     status: 'active',
     // Unlike the help-corpus cron, this lake is only ever seeded by a developer running this
     // script by hand - never on a schedule - so 'curated' is the accurate declaration here.

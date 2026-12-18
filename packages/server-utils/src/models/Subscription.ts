@@ -1,4 +1,5 @@
-import { mongoose } from '@bike4mind/database';
+import mongoose from 'mongoose';
+import mongooseLeanVirtuals from 'mongoose-lean-virtuals';
 import {
   ISubscription,
   ISubscriptionRepository,
@@ -9,9 +10,8 @@ import {
   pickDisplayedSubscription,
   resolveSubscriptionSource,
 } from '../lib/subscriptions/types';
-import BaseRepository from '@bike4mind/database';
+import BaseRepository from '@bike4mind/db-core';
 import { IMongoDocument } from '@bike4mind/common';
-import { executeFacetCompatible } from '@bike4mind/database';
 
 // One campaign touch (see SubscriptionAcquisition). Subdocument with no _id: it is a value.
 const TouchSchema = new mongoose.Schema(
@@ -148,6 +148,10 @@ SubscriptionSchema.index({ status: 1, createdAt: -1, _id: -1 });
 // 20260921236300_ensure-subscription-mirror-indexes migration; keep the two in sync.
 SubscriptionSchema.index({ source: 1, status: 1, periodEndsAt: 1 });
 SubscriptionSchema.index({ cancelAtPeriodEnd: 1, status: 1 });
+
+// The database root registers this plugin globally, but only models compiled after the root loads
+// get it; applied here so lean({ virtuals: true }) keeps `id` on routes that never load the root.
+SubscriptionSchema.plugin(mongooseLeanVirtuals);
 
 // Invoices remembered per row for the payment-failed claim. Only invoices still inside Stripe's
 // retry window can fire again, so a short history is enough and keeps the row bounded.
@@ -289,7 +293,7 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
         },
         data,
         {
-          new: true,
+          returnDocument: 'after',
         }
       )
       .lean({ virtuals: true });
@@ -299,7 +303,7 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
   clearCustomCreditsPerCycle(subscriptionId: string): Promise<ISubscription | null> {
     if (!subscriptionId) return Promise.resolve(null);
     return this.model
-      .findOneAndUpdate({ subscriptionId }, { $unset: { customCreditsPerCycle: 1 } }, { new: true })
+      .findOneAndUpdate({ subscriptionId }, { $unset: { customCreditsPerCycle: 1 } }, { returnDocument: 'after' })
       .lean({ virtuals: true });
   }
 
@@ -317,7 +321,7 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
   ): Promise<ISubscription | null> {
     if (!subscriptionId) return Promise.resolve(null);
     const filter = expectedUpdatedAt ? { subscriptionId, updatedAt: expectedUpdatedAt } : { subscriptionId };
-    return this.model.findOneAndUpdate(filter, data, { new: false }).lean({ virtuals: true });
+    return this.model.findOneAndUpdate(filter, data, { returnDocument: 'before' }).lean({ virtuals: true });
   }
 
   /**
@@ -325,14 +329,16 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
    * own listing. Admin grants have no Stripe subscription and are left out.
    */
   async findNonTerminalStripeRows(): Promise<ReconciliationSubscriptionRow[]> {
+    // Legacy rows carry no source or an empty one, which SubscriptionSource does not type.
+    const legacyStripe: Record<string, unknown> = {
+      source: { $in: [null, ''] },
+      subscriptionId: { $not: /^admin_granted_/ },
+    };
     const rows = await this.model
       .find({
         status: { $nin: [...TERMINAL_SUBSCRIPTION_STATUSES] },
         subscriptionId: { $exists: true, $nin: ['', null] },
-        $or: [
-          { source: SubscriptionSource.Stripe },
-          { source: { $in: [null, ''] }, subscriptionId: { $not: /^admin_granted_/ } },
-        ],
+        $or: [{ source: SubscriptionSource.Stripe }, legacyStripe],
       })
       .select(
         'ownerType ownerId subscriptionId source status priceId quantity periodEndsAt cancelAtPeriodEnd unitAmount updatedAt'
@@ -353,7 +359,7 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
       .findOneAndUpdate(
         { subscriptionId, status: { $nin: [...TERMINAL_SUBSCRIPTION_STATUSES] } },
         { status: 'past_due' },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .lean({ virtuals: true });
   }
@@ -532,14 +538,15 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
       });
     }
 
-    // Use DocumentDB compatible aggregation
-    const { convertPipelineForDocumentDB } = await import('@bike4mind/database');
-    const convertedPipeline = convertPipelineForDocumentDB(pipeline);
-
-    const results = await executeFacetCompatible(this.model, convertedPipeline, {
-      metadata: [{ $count: 'total' }],
-      data: [{ $skip: skip }, { $limit: limit }],
-    });
+    const results = await this.model.aggregate([
+      ...pipeline,
+      {
+        $facet: {
+          metadata: [{ $count: 'total' }],
+          data: [{ $skip: skip }, { $limit: limit }],
+        },
+      },
+    ]);
 
     const subscriptions = results[0].data || [];
     const total = results[0].metadata[0]?.total || 0;
@@ -658,9 +665,9 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
   flipAdminGrantToStripe(adminGrantId: string, data: Partial<ISubscription>): Promise<ISubscription | null> {
     return this.model
       .findOneAndUpdate(
-        { _id: new mongoose.Types.ObjectId(adminGrantId), source: 'admin_grant' },
+        { _id: new mongoose.Types.ObjectId(adminGrantId), source: SubscriptionSource.AdminGrant },
         { $set: data },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .lean({ virtuals: true });
   }
@@ -688,34 +695,38 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
     // Base pipeline to filter by ownerType if specified
     const basePipeline = ownerType ? [{ $match: { ownerType } }] : [];
 
-    // Execute with DocumentDB compatibility
-    const stats = await executeFacetCompatible(this.model, basePipeline, {
-      // Total subscriptions
-      total: [{ $count: 'count' }],
+    const stats = await this.model.aggregate([
+      ...basePipeline,
+      {
+        $facet: {
+          // Total subscriptions
+          total: [{ $count: 'count' }],
 
-      // Active subscriptions
-      // NOTE: "live subscriber" here = `status: 'active'` on User-owned subs.
-      // This exact definition is mirrored (hand-transcribed, raw collection)
-      // by the Overwatch product-stats self-report cron in the premium
-      // overlay, which cannot import this model. If the live-status set ever
-      // changes (e.g. counting `trialing`), update that mirror in the same
-      // change or the dashboard's subscriber count silently diverges.
-      active: [{ $match: { status: 'active' } }, { $count: 'count' }],
+          // Active subscriptions
+          // NOTE: "live subscriber" here = `status: 'active'` on User-owned subs.
+          // This exact definition is mirrored (hand-transcribed, raw collection)
+          // by the Overwatch product-stats self-report cron in the premium
+          // overlay, which cannot import this model. If the live-status set ever
+          // changes (e.g. counting `trialing`), update that mirror in the same
+          // change or the dashboard's subscriber count silently diverges.
+          active: [{ $match: { status: 'active' } }, { $count: 'count' }],
 
-      // Subscriptions expiring this month
-      expiringThisMonth: [
-        {
-          $match: {
-            status: 'active',
-            periodEndsAt: { $gte: startOfMonth, $lte: endOfMonth },
-          },
+          // Subscriptions expiring this month
+          expiringThisMonth: [
+            {
+              $match: {
+                status: 'active',
+                periodEndsAt: { $gte: startOfMonth, $lte: endOfMonth },
+              },
+            },
+            { $count: 'count' },
+          ],
+
+          // Canceled subscriptions
+          canceled: [{ $match: { canceledAt: { $ne: null } } }, { $count: 'count' }],
         },
-        { $count: 'count' },
-      ],
-
-      // Canceled subscriptions
-      canceled: [{ $match: { canceledAt: { $ne: null } } }, { $count: 'count' }],
-    });
+      },
+    ]);
 
     // Handle case where counts might be null (no documents)
     const result = stats[0] || {};

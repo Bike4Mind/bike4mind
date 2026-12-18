@@ -1,13 +1,14 @@
 /**
  * DataSyncer Lambda Handler
  *
- * Seeds a preview environment (pr* stages) with staging's config on preview deploys:
+ * Seeds a preview environment (preview stages) with staging's config on preview deploys:
  * adminsettings (minus sensitive rows) and rapid reply mappings, copied directly between
  * the two MongoDB databases. A syncmarkers doc makes later deploys of the same preview skip.
  *
  * Triggered during deployment by scripts/invoke-data-syncer.mjs when SYNC_PREVIEW_SETTINGS=true.
  */
 import { Logger } from '@bike4mind/observability';
+import { PREVIEW_STAGE_PATTERN, STRICT_PREVIEW_STAGE_PATTERN } from '@bike4mind/infra';
 
 import { Resource } from 'sst';
 import { ciphertextPatternSource } from '@bike4mind/utils/security';
@@ -109,8 +110,6 @@ function syncSourceFilter(collectionName: string): Record<string, unknown> {
 // Batch size for memory-efficient streaming
 const BATCH_SIZE = 1000;
 
-const PREVIEW_STAGE_PATTERN = /^pr\d+$/;
-
 const SYNC_MARKER_COLLECTION = 'syncmarkers';
 const SYNC_MARKER_KEY = 'staging-config-sync';
 
@@ -130,12 +129,12 @@ async function syncPreviewSettingsFromStaging(strict = false): Promise<{
 
   const stage = process.env.SEED_STAGE_NAME || 'unknown';
 
-  // Strict validation: only allow preview stages (pr<number>), never staging/production
+  // Strict validation: only allow preview stages, never staging/production
   if (!PREVIEW_STAGE_PATTERN.test(stage)) {
     Logger.error(
-      `Error: Target stage "${stage}" is not a valid preview environment (must match pr<number>). Sync aborted for safety.`
+      `Error: Target stage "${stage}" is not a valid preview environment (must be a preview stage name). Sync aborted for safety.`
     );
-    return { synced: 0, skipped: `target stage "${stage}" is not a preview (pr<number>)` };
+    return { synced: 0, skipped: `target stage "${stage}" is not a preview stage name` };
   }
 
   const stagingUri = process.env.STAGING_MONGODB_URI;
@@ -365,7 +364,7 @@ async function syncPreviewSettingsFromStaging(strict = false): Promise<{
 
 async function strictSeed(event: DataSyncerEvent): Promise<StrictSeedResponse> {
   const rawStage = process.env.SEED_STAGE_NAME ?? '';
-  const stage = /^pr[1-9][0-9]*$/.test(rawStage) ? rawStage : '';
+  const stage = STRICT_PREVIEW_STAGE_PATTERN.test(rawStage) ? rawStage : '';
   const result = (status: StrictSeedResponse['status']): StrictSeedResponse => ({
     schemaVersion: 1,
     status,

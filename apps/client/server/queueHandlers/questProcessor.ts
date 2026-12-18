@@ -1,5 +1,6 @@
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import {
   connectDB,
   questRepository,
@@ -31,14 +32,18 @@ import {
   fallbackLakeSettingsRepository,
   latticeModelRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   Quest,
   scopedSettingsRepository,
   usageEventRepository,
 } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '@bike4mind/server-utils/billing/userLimitEvents';
+import { createAdminAssistantBudget } from '@bike4mind/server-utils/admin/ai/adminAssistantBudget';
 import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteToolDb';
+import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 import { NotFoundError } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
 import { Config } from '@bike4mind/server-utils/utils/config';
@@ -68,6 +73,7 @@ import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkin
 import { operationalBillingAdapters } from '@bike4mind/server-utils/billing/operationalBilling';
 import { accessibleBy } from '@casl/mongoose';
 import { IUserDocument, Permission, SPEND_FROZEN_ERROR_CODE, isSpendFrozenError } from '@bike4mind/common';
+import type { ICompletionOptionTools } from '@bike4mind/llm-adapters';
 import { LLMEvents, SessionEvents } from '@bike4mind/server-utils/utils/eventBus';
 import {
   getSharedTokenizer,
@@ -132,12 +138,14 @@ export const getStaticOptions = () => {
       fabfilechunks: fabFileChunkRepository,
       dataLakes: dataLakeRepository,
       dataLakeAccessGrants: dataLakeAccessGrantRepository,
+      spaceMembership: lakeSpaceMembership,
       fallbackLakeSettings: fallbackLakeSettingsRepository,
       mementos: mementoRepository,
       projects: projectRepository,
       organizations: organizationRepository,
       spendFreezes: spendFreezeRepository,
       userApiKeys: userApiKeyRepository,
+      keySpend: keySpendMeterDb,
       mcpServers: mcpServerRepository,
       newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
       recordLimitEvent: recordUserLimitEvent,
@@ -184,6 +192,7 @@ export const getStaticOptions = () => {
       // in the tool) - this only wires the incident record, not the block.
       imageModerationIncidents,
       lakeAccessEvents: lakeAccessEventRepository,
+      lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
       ...lakeWriteToolDb,
     },
@@ -194,6 +203,8 @@ export const getStaticOptions = () => {
     slackWebhookUrl: Config.SLACK_WEBHOOK_URL,
     abilityGetter: defineAbilitiesFor,
     workspaceDeniedTools: premiumWorkspaceDeniedTools,
+    // Shared with getDefaultChatCompletionOptions: the admin panel's chat can reach either path.
+    adminAssistantBudget: createAdminAssistantBudget(new Logger({ metadata: { component: 'adminAssistantBudget' } })),
     workspaceSessionSettings: premiumWorkspaceSessionSettings,
     coreTutorialTurns,
     getScopeFilter: (user: IUserDocument, permission: Permission, modelName: string) =>
@@ -303,12 +314,13 @@ export const getImageJobsResolver = (apiKeyId: string | undefined) =>
 export type ProcessQuestOptions = {
   /** Sink for the turn's websocket frames; see IChatCompletionServiceOptions.clientMessageSender. */
   clientMessageSender?: ClientFrameSender;
+  desktopTools?: readonly ((getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools)[];
 };
 
 export async function processQuest(
   params: z.infer<typeof QuestStartBodySchema>,
   logger: Logger,
-  { clientMessageSender }: ProcessQuestOptions = {}
+  { clientMessageSender, desktopTools }: ProcessQuestOptions = {}
 ): Promise<void> {
   const handlerStartTime = Date.now();
   logger.debug('Quest processor start');
@@ -398,6 +410,7 @@ export async function processQuest(
         ...(frozen ? { errorCode: SPEND_FROZEN_ERROR_CODE } : {}),
       });
       await liveActivity.end('failed');
+      await settleFeatureOperationFromQuest(params.questId, logger);
       return;
     }
 
@@ -482,6 +495,7 @@ export async function processQuest(
       body: requestBody,
       logger,
       externalTools,
+      desktopTools,
       contributedToolNames: premiumLlmToolNames,
       videoToolConfigResolver: getVideoToolConfigResolver(params.apiKeyId, user.id),
       musicToolConfigResolver: getMusicToolConfigResolver(params.apiKeyId, user.id),
@@ -494,6 +508,7 @@ export async function processQuest(
     throw error;
   }
   await liveActivity.end();
+  await settleFeatureOperationFromQuest(params.questId, logger);
 
   await recordFirstChatValue({
     user,

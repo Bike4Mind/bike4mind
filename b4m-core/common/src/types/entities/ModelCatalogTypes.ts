@@ -375,6 +375,7 @@ export const FIELD_GROUP_OF: Record<keyof ModelRecord, FieldGroup> = {
  * model id by getImageModelCapabilities when GET /api/models lists the model. `access` is per caller,
  * stamped by getCallerModelList (apps/client/server/utils/callerModelList.ts) on a free account's locked models.
  * `thinkingAlwaysOn` is derived from the merged record by getAvailableModels (@bike4mind/llm-adapters).
+ * `offPeak` qualifies `pricing` and comes only from the adapter literal, so no overlay can drop it.
  */
 export const MODEL_INFO_FIELDS_NOT_IN_CATALOG = [
   'pricing',
@@ -383,6 +384,7 @@ export const MODEL_INFO_FIELDS_NOT_IN_CATALOG = [
   'image',
   'access',
   'thinkingAlwaysOn',
+  'offPeak',
 ] as const;
 
 /**

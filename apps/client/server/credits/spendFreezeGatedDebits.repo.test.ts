@@ -11,6 +11,8 @@ const REPO_ROOT = resolve(__dirname, '../../../..');
 // it needs none, so a new debit fails this test even inside a file that is already listed.
 const RULES: Record<string, RegExp> = {
   incrementCredits: /\bincrementCredits\(\s*[^,():]+,\s*-?[\w.]+/g,
+  // The one-argument form is a ChatPayer balance move (b4m-core/services/src/llm/chatPayer.ts).
+  payerIncrementCredits: /\bincrementCredits\(\s*-?[\w.]+\s*\)/g,
   decrementCredits: /\bdecrementCredits(?:Floored|IfCovered)\(\s*[^,():]+,\s*-?[\w.]+/g,
   rawCurrentCreditsInc: /\$inc:\s*\{[^}]*\bcurrentCredits\b[^}]*\}/g,
   holdCredits: /(?<!function )\bholdCredits\(/g,
@@ -52,6 +54,9 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
   'apps/client/pages/api/v1/sessions/semantic-search.ts': [
     ['assertOwnerHasCredits(', 'gated-by assertSpendNotFrozen earlier in the route'],
   ],
+  'apps/client/server/admin/creditGrants/selfCreditAdjustment.ts': [
+    ['incrementCredits(id, credits', 'approved admin credit grant (adds credits)'],
+  ],
   'apps/client/server/agents/authoring/generateAgentAvatar.ts': [['reserveRequestCredits(', VIA_RESERVE]],
   'apps/client/server/agents/createAgent.ts': [['subtractCredits(', TRANSFER]],
   'apps/client/server/agents/deleteAgent.ts': [['subtractCredits(', TRANSFER]],
@@ -75,6 +80,7 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
   ],
   'apps/workers/src/cron/creditLotSweep.ts': [['subtractCredits(', 'expiry of a stale credit lot, not metered spend']],
   'apps/workers/src/dataLakes/runLakeResearch.ts': [
+    ['recordOperationalUsage(', 'record-only under the platform principal (no debit)'],
     ['recordOperationalUsage(', 'gated-by assertSpendNotFrozen earlier in the run'],
   ],
   'apps/workers/src/emailIngestion/emailAnalyzer.ts': [
@@ -91,9 +97,7 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
     ['recordOperationalUsage(', 'record-only (settledCredits from its own reservation)'],
     ['reserveRequestCredits(', VIA_RESERVE],
   ],
-  'apps/workers/src/queueHandlers/orgFeedbackSummary.ts': [
-    ['recordOperationalUsage(', 'record-only (bypassCreditBilling)'],
-  ],
+  'apps/workers/src/queueHandlers/questExport.ts': [['recordOperationalUsage(', 'record-only (bypassCreditBilling)']],
   'b4m-core/services/src/billing/recordOperationalUsage.ts': [
     ['decrementCreditsFloored(holderId, params.credits', HELPER],
   ],
@@ -128,13 +132,15 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
     ['creditHolds.hold(', `${VIA_HOLD}; the credits-off branch runs assertSpendNotFrozen itself`],
   ],
   'b4m-core/services/src/llm/ChatCompletionProcess.ts': [
-    ['incrementCredits(reservationOwnerId, -requiredCredits', 'gated-by the chat turn freeze check before the hold'],
-    ['incrementCredits(reservationOwnerId, requiredCredits', REFUND],
-    ['incrementCredits(reservationOwnerId, requiredCredits', REFUND],
-    ['incrementCredits(ownerId, amount', REFUND],
-    ['incrementCredits(this.reservedCreditsOwnerId, delta', SETTLEMENT],
-    ['incrementCredits(ownerId, delta', SETTLEMENT],
-    ['subtractCredits(', SETTLEMENT],
+    ['incrementCredits(-requiredCredits)', 'gated-by the chat turn freeze check before the hold'],
+    ['incrementCredits(requiredCredits)', REFUND],
+    ['incrementCredits(requiredCredits)', REFUND],
+    ['incrementCredits(amount)', REFUND],
+    ['incrementCredits(delta)', SETTLEMENT],
+    ['incrementCredits(delta)', SETTLEMENT],
+  ],
+  'b4m-core/services/src/llm/chatPayer.ts': [
+    ['incrementCredits(owner.ownerId, delta', HELPER],
     ['subtractCredits(', SETTLEMENT],
   ],
   'b4m-core/services/src/llm/tools/base/recordToolOperationalUsage.ts': [['recordOperationalUsage(', VIA_TOOL_HOST]],

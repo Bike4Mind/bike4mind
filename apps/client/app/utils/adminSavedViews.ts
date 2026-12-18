@@ -3,6 +3,7 @@ import {
   ADMIN_USERS_PAGE_SIZES,
   ADMIN_USERS_SORT_FIELDS,
   AdminUsersFilterFieldsSchema,
+  RETIRED_PLAN_FILTERS,
   refineAdminUsersFilter,
 } from '@bike4mind/server-utils/app/utils/adminUsersFilter';
 
@@ -53,7 +54,7 @@ export type ParsedSavedView<S extends AdminSavedViewSurface> =
   { ok: true; view: AdminSavedViewPayload<S> } | { ok: false; reason: 'unknown-version' | 'invalid'; version: unknown };
 
 /**
- * Reads a stored view for `surface`. Never throws: a view written by a newer version, or one that
+ * Reads a view for `surface`. Never throws: a view written by a newer version, or one that
  * no longer validates, comes back as `ok: false` for the caller to skip and log.
  */
 export function parseSavedView<S extends AdminSavedViewSurface>(surface: S, stored: unknown): ParsedSavedView<S> {
@@ -63,6 +64,19 @@ export function parseSavedView<S extends AdminSavedViewSurface>(surface: S, stor
   return parsed.success
     ? { ok: true, view: parsed.data as AdminSavedViewPayload<S> }
     : { ok: false, reason: 'invalid', version };
+}
+
+/**
+ * parseSavedView for a view already stored: one saved when the Plan filter took user levels opens
+ * without a level that has no plan meaning. Writes stay on parseSavedView and refuse such a level.
+ */
+export function readStoredSavedView<S extends AdminSavedViewSurface>(surface: S, stored: unknown): ParsedSavedView<S> {
+  const params: unknown = (stored as { params?: unknown } | null)?.params;
+  if (typeof params !== 'object' || params === null || !RETIRED_PLAN_FILTERS.has((params as { plan?: unknown }).plan)) {
+    return parseSavedView(surface, stored);
+  }
+  const { plan, ...rest } = params as Record<string, unknown>;
+  return parseSavedView(surface, { ...(stored as object), params: rest });
 }
 
 export const ListAdminSavedViewsQuerySchema = z.object({ surface: AdminSavedViewSurfaceSchema });

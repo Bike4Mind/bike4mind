@@ -8,6 +8,9 @@ import type {
   UpdateFeedbackStatusResponse,
   FeedbackHistoryPage,
   FeedbackReporterSummary,
+  FeedbackRoutingConfigResponse,
+  FeedbackRoutingRuleInput,
+  FeedbackRoutingTeamInput,
 } from '@bike4mind/common';
 import type {
   FeedbackListParams,
@@ -123,3 +126,23 @@ export const getFeedbackReporterSummaryFromServer = async (id: string): Promise<
 export const addFeedbackNoteOnServer = async (id: string, note: string): Promise<void> => {
   await api.post(`/api/admin/feedback/${encodeURIComponent(id)}/history`, { note });
 };
+
+export const updateFeedbackAssigneeOnServer = async (id: string, assigneeId: string): Promise<void> => {
+  await api.patch(`/api/admin/feedback/${encodeURIComponent(id)}/assignee`, { assigneeId });
+};
+
+export const getFeedbackRoutingFromServer = async (): Promise<FeedbackRoutingConfigResponse> =>
+  (await api.get<FeedbackRoutingConfigResponse>('/api/admin/feedback/routing')).data;
+
+export type FeedbackRoutingSave =
+  | { kind: 'team'; id?: string; data: FeedbackRoutingTeamInput }
+  | { kind: 'rule'; id?: string; data: FeedbackRoutingRuleInput };
+
+export const saveFeedbackRoutingOnServer = async (body: FeedbackRoutingSave): Promise<FeedbackRoutingConfigResponse> =>
+  (await api.post<FeedbackRoutingConfigResponse>('/api/admin/feedback/routing', body)).data;
+
+export const deleteFeedbackRoutingOnServer = async (
+  kind: 'team' | 'rule',
+  id: string
+): Promise<FeedbackRoutingConfigResponse> =>
+  (await api.delete<FeedbackRoutingConfigResponse>('/api/admin/feedback/routing', { params: { kind, id } })).data;

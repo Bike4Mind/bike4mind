@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { IFavorite, IFavoriteRepository, FavoriteDocumentType } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';

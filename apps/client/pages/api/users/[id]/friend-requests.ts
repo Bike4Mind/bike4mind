@@ -1,11 +1,13 @@
-import { compareMongoIds, friendshipRepository, userRepository } from '@bike4mind/database';
-import { friendshipService } from '@bike4mind/services';
+import { compareMongoIds } from '@bike4mind/db-core';
+import { friendshipRepository } from '@bike4mind/database/models/social/FriendshipModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { listPendingFriendRequests } from '@bike4mind/services/friendshipService/list';
 import { baseApi } from '@server/middlewares/baseApi';
 
 const handler = baseApi().get(async (req, res) => {
   const userId = req.user.id;
 
-  const friends = await friendshipService.listPendingFriendRequests(
+  const friends = await listPendingFriendRequests(
     { userId },
     {
       db: {

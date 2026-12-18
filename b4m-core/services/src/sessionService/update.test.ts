@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
 
-// Mock only `getCachedSignedUrl` from `@bike4mind/utils`; everything else (NotFoundError,
-// secureParameters, etc.) stays real so `updateSession`'s validation/lookup logic still runs.
-vi.mock('@bike4mind/utils', async () => {
-  const actual = await vi.importActual<typeof import('@bike4mind/utils')>('@bike4mind/utils');
+// Mock only `getCachedSignedUrl`; everything else (NotFoundError, secureParameters, etc.)
+// stays real so `updateSession`'s validation/lookup logic still runs.
+vi.mock('@bike4mind/utils/cachedSignedUrl', async () => {
+  const actual = await vi.importActual<typeof import('@bike4mind/utils/cachedSignedUrl')>(
+    '@bike4mind/utils/cachedSignedUrl'
+  );
   return {
     ...actual,
     getCachedSignedUrl: vi.fn().mockResolvedValue('https://signed.example/fake-url'),
@@ -15,7 +17,7 @@ vi.mock('../projectService', () => ({
 }));
 
 import { updateSession } from './update';
-import { getCachedSignedUrl } from '@bike4mind/utils';
+import { getCachedSignedUrl } from '@bike4mind/utils/cachedSignedUrl';
 import { updateShareableFiles } from '../projectService';
 import { IUserDocument } from '@bike4mind/common';
 import { NotFoundError } from '@bike4mind/utils';

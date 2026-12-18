@@ -7,6 +7,7 @@ import {
   IEmbedBranding,
   API_KEY_TRUST_REQUIRED_ERROR_CODE,
   type ApiKeyRateLimitUsage,
+  type ApiKeyExposureCeiling,
   type AdminApiKeyAccess,
   type AdminApiKeyModerationException,
   type AdminApiKeyRequestCounts,
@@ -74,6 +75,9 @@ export interface CreateUserApiKeyRequest {
   agentId?: string;
   allowedOrigins?: string[];
   branding?: IEmbedBranding;
+  /** MCP key: admitted only on routes naming a scope it holds. The ceiling is the widest audience it may publish or share to. */
+  explicitScopeOnly?: boolean;
+  exposureCeiling?: ApiKeyExposureCeiling;
 }
 
 /**
@@ -234,6 +238,27 @@ export function useUpdateEmbedKey({ onSuccess }: { onSuccess?: () => void } = {}
   return useMutation<UpdateEmbedKeyResponse, Error, UpdateEmbedKeyRequest>({
     mutationFn: async ({ keyId, ...data }) => {
       const response = await api.patch(`/api/user-api-keys/${keyId}`, data);
+      return response.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['user-api-keys'] });
+      if (onSuccess) onSuccess();
+    },
+    onError: (error: Error) => {
+      toast.error(parseValidationError(error));
+    },
+  });
+}
+
+export type SetMonthlySpendCapResponse = { keyId: string; monthlySpendCap: number | null; monthSpentCredits: number };
+
+/** PUT /api/user-api-keys/[id]/spend-cap: sets or clears (null) an MCP key's monthly credit cap. */
+export function useSetApiKeyMonthlySpendCap({ onSuccess }: { onSuccess?: () => void } = {}) {
+  const queryClient = useQueryClient();
+
+  return useMutation<SetMonthlySpendCapResponse, Error, { keyId: string; monthlySpendCap: number | null }>({
+    mutationFn: async ({ keyId, monthlySpendCap }) => {
+      const response = await api.put(`/api/user-api-keys/${keyId}/spend-cap`, { monthlySpendCap });
       return response.data;
     },
     onSuccess: () => {

@@ -36,6 +36,15 @@ vi.mock('@bike4mind/database', () => ({
     },
   },
 }));
+// delegateTargets reads users and organizations through the model subpaths.
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  userRepository: (await import('@bike4mind/database')).userRepository,
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
 
 const mockFindById = vi.fn();
 const mockFindOneAndUpdate = vi.fn();

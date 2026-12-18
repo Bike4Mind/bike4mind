@@ -12,6 +12,7 @@ import { DAILY_FREE_LIMIT_REACHED_ERROR_CODE, TooManyRequestsError, insufficient
 const m = vi.hoisted(() => ({
   enforce: true,
   rapidReplyEnabled: true,
+  rapidReplyDefault: true,
   hasMapping: true,
   hold: vi.fn(),
   release: vi.fn(),
@@ -47,11 +48,26 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/sessionAccess', () => ({ assertSessionAccess: vi.fn() }));
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'wss://test' } } }));
+const adminSettingsRepositoryStub = vi.hoisted(() => ({
+  getSettingsValue: async (name: string) =>
+    name === 'EnableRapidReply'
+      ? m.rapidReplyEnabled
+      : name === 'EnableRapidReplyDefault'
+        ? m.rapidReplyDefault
+        : undefined,
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: adminSettingsRepositoryStub,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: async () => ({}),
+  getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
+  getSettingsByNames: async () => ({}),
+}));
 vi.mock('@bike4mind/database', async () => ({
   ...(await import('@bike4mind/server-utils/__tests__/pendingCreditHoldFake')).pendingCreditHoldFake,
-  adminSettingsRepository: {
-    getSettingsValue: async (name: string) => (name === 'EnableRapidReply' ? m.rapidReplyEnabled : undefined),
-  },
+  adminSettingsRepository: adminSettingsRepositoryStub,
   apiKeyRepository: {},
   rapidReplyMappingRepository: {
     findByMainModel: async () =>
@@ -140,6 +156,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.enforce = true;
   m.rapidReplyEnabled = true;
+  m.rapidReplyDefault = true;
   m.hasMapping = true;
   m.hold.mockResolvedValue({ ownerId: 'u1', ownerType: 'user', reservedCredits: 1 });
   m.settleHold.mockImplementation(async (_hold, credits: number) => credits);
@@ -257,5 +274,48 @@ describe('POST /api/ai/rapid-reply metering', () => {
     expect(res._getJSONData()).toMatchObject({ success: true });
     expect(m.complete).toHaveBeenCalledOnce();
     expect(m.hold).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/ai/rapid-reply user toggle', () => {
+  // A hydrated user carries experimentalFeatures as a Mongoose Map, so both shapes must be honoured.
+  const withToggle = (enabled: boolean, shape: 'map' | 'object') => ({
+    preferences: {
+      experimentalFeatures: shape === 'map' ? new Map([['enableRapidReply', enabled]]) : { enableRapidReply: enabled },
+    },
+  });
+
+  it.each(['map', 'object'] as const)('skips a user who turned the toggle off (%s)', async shape => {
+    const res = await call({}, withToggle(false, shape));
+
+    expect(res._getJSONData()).toEqual({ success: false, reason: 'disabled' });
+    expect(m.complete).not.toHaveBeenCalled();
+  });
+
+  it('serves a user who turned the toggle on when the admin default is off', async () => {
+    m.rapidReplyDefault = false;
+
+    const res = await call({}, withToggle(true, 'map'));
+
+    expect(res._getJSONData()).toMatchObject({ success: true });
+  });
+
+  it.each([
+    [true, { success: true }],
+    [false, { success: false, reason: 'disabled' }],
+  ])('follows the admin default (%s) for a user who never set the toggle', async (adminDefault, expected) => {
+    m.rapidReplyDefault = adminDefault;
+
+    const res = await call();
+
+    expect(res._getJSONData()).toMatchObject(expected);
+  });
+
+  it('stays off for everyone when the admin switch is off', async () => {
+    m.rapidReplyEnabled = false;
+
+    const res = await call({}, withToggle(true, 'map'));
+
+    expect(res._getJSONData()).toEqual({ success: false, reason: 'disabled' });
   });
 });

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IMongoDocument } from '@bike4mind/common';
 import mongoose, { Model, Schema, Types } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
@@ -14,8 +15,7 @@ export interface IToolExecutionLogDocument extends IMongoDocument {
   updatedAt: Date;
 }
 
-interface IToolExecutionLogMethods {
-}
+interface IToolExecutionLogMethods {}
 
 interface IToolExecutionLogModel extends Model<IToolExecutionLogDocument, {}, IToolExecutionLogMethods> {}
 
@@ -60,7 +60,7 @@ class ToolExecutionLogRepository
 
   async findByUserId(userId: string, limit: number = 100) {
     return this.model
-      .find({ userId: new Types.ObjectId(userId) })
+      .find({ userId: new Types.ObjectId(userId).toHexString() })
       .sort({ timestamp: -1 })
       .limit(limit)
       .lean();

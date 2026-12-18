@@ -1,7 +1,9 @@
-import { adminSettingsRepository, apiKeyRepository } from '@bike4mind/database';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { isSupportedEmbeddingModel, type SupportedEmbeddingModel } from '@bike4mind/common';
-import { apiKeyService } from '@bike4mind/services';
-import { getSettingsByNames, resolveEmbeddingWithKeylessFallback } from '@bike4mind/utils';
+import * as apiKeyService from '@bike4mind/auth/apiKeyService';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
+import { resolveEmbeddingWithKeylessFallback } from '@bike4mind/utils/embeddingCredentials';
 
 type LLMApiKeyTable = Awaited<ReturnType<typeof apiKeyService.getEffectiveLLMApiKeys>>;
 

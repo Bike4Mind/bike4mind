@@ -48,6 +48,27 @@ describe('assertCanRunUsersBulkAction managed tags', () => {
   });
 });
 
+describe('assertCanRunUsersBulkAction plan-filtered target', () => {
+  const byPlan = { kind: 'filter', filter: { plan: 'paid' } } as const;
+  const delegateReq = (...adminPermissions: string[]) =>
+    ({ user: { id: 'adm', isAdmin: false, adminPermissions }, ability: { can: () => true } }) as never;
+
+  it('needs the subscription read permission only when the filter sets a plan', async () => {
+    await expect(
+      assertCanRunUsersBulkAction(delegateReq('users:moderate'), 'suspend', { target: byPlan })
+    ).rejects.toThrow(ForbiddenError);
+    await expect(
+      assertCanRunUsersBulkAction(delegateReq('users:moderate', 'support:read'), 'suspend', { target: byPlan })
+    ).resolves.toBeUndefined();
+    await expect(assertCanRunUsersBulkAction(reqFor(true), 'suspend', { target: byPlan })).resolves.toBeUndefined();
+    await expect(
+      assertCanRunUsersBulkAction(delegateReq('users:moderate'), 'suspend', {
+        target: { kind: 'filter', filter: { status: 'active' } },
+      })
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe('tagsAddedBy', () => {
   it('returns the tag for addTag', () => {
     expect(tagsAddedBy({ type: 'addTag', tag: 'Developer' })).toEqual(['Developer']);

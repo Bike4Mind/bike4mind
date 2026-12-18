@@ -7,7 +7,13 @@ import {
 } from '@bike4mind/database';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { organizationService, creditService } from '@bike4mind/services';
-import { type AdminApproval, ConflictError, CreditHolderType, IOrganizationDocument } from '@bike4mind/common';
+import {
+  type AdminApproval,
+  assertWithinCreditBalanceCap,
+  ConflictError,
+  CreditHolderType,
+  IOrganizationDocument,
+} from '@bike4mind/common';
 import { ORGANIZATION_SUBSCRIPTION_PRICE_ID } from '@bike4mind/server-utils/lib/subscriptions/constants';
 import { getTeamPlanSettings } from '@bike4mind/server-utils/services/teamPlanSettings';
 import { priceAffectsEntitlements } from '@bike4mind/server-utils/entitlements/paidStanding';
@@ -15,9 +21,15 @@ import { SubscriptionOwnerType, SubscriptionSource } from '@bike4mind/server-uti
 import { grantIndividualAdminSubscription } from '@server/subscriptions/grantIndividualAdminSubscription';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
-import { isSelfOrImpersonator, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  auditBalanceCapRefusal,
+  isSelfOrImpersonator,
+  recordAdminActionFromRequest,
+  type AdminAuditWriter,
+} from '@bike4mind/server-utils/utils/adminAudit';
 import { assertDelegateCanCreditUser, organizationMemberIds } from './delegateTargets';
 import { assertApproverOutsideTargets, isApprovedSelfGrant } from './selfGrant';
+import { enforceCreditGrantCap, isLargeGrantApproval } from './tierCap';
 import { dayjs } from '@bike4mind/common';
 import { z } from 'zod';
 import { Resource } from 'sst';
@@ -35,6 +47,8 @@ export const GrantSubscriptionSchema = z.object({
   organizationId: z.string().optional(), // For existing team subscriptions
   durationMonths: z.number().min(1).max(12).prefault(1), // How many months to grant
   billingOwnerId: z.string().optional(), // User ID of the billing owner (maps to organization.userId)
+  // The typed large-grant confirmation (tierCap.ts); stored with an approval request.
+  confirmLargeGrant: z.boolean().optional(),
 });
 
 export const GrantSubscriptionParamsSchema = GrantSubscriptionSchema.extend({
@@ -91,9 +105,119 @@ export async function grantSubscriptionTargetIds({
   return ids;
 }
 
-/** Grants the subscription as `req.user`; shared by the route and the approval executor. */
+/** The audit writer for a grant run by `req.user`, pointing at the approval when it runs on one. */
+const grantAuditWriter =
+  (req: Request, approval?: AdminApproval): AdminAuditWriter =>
+  input =>
+    recordAdminActionFromRequest(req, { ...input, details: { ...approvalDetails(approval), ...input.details } });
+
+/**
+ * The per-recipient grant cap (tierCap.ts) for this grant as `req.user`. A team grant's credits count against
+ * the organization, not the member, and a subscription grant is exempt from the hard limit: approval is its
+ * control. An `immediate` outcome holds the credits until its `release`.
+ */
+export async function checkGrantSubscriptionCap(
+  req: Request,
+  params: GrantSubscriptionParams,
+  credits: number,
+  recipient: { id: string; email?: string | null; username?: string | null },
+  {
+    targetIds,
+    approval,
+    approvalAvailable,
+  }: { targetIds: readonly string[]; approval?: AdminApproval; approvalAvailable: boolean }
+) {
+  const team = params.subscriptionType === 'team';
+  const organization =
+    team && params.organizationId ? await organizationRepository.findById(params.organizationId) : undefined;
+  if (team && params.organizationId && !organization) throw new NotFoundError('Organization not found');
+  return enforceCreditGrantCap(
+    {
+      actor: req.user!,
+      recipient: { id: recipient.id, displayName: recipient.email ?? recipient.username ?? recipient.id },
+      countRecipient: !team,
+      organizationId: organization?.id,
+      credits,
+      targetsSelf: targetIds.some(id => isSelfOrImpersonator(req.user!, id)),
+      exemptFromHardLimit: true,
+      approvalAvailable,
+      approved: isLargeGrantApproval(approval),
+      confirmLargeGrant: params.confirmLargeGrant,
+      reason: params.reason,
+      attemptedAction: 'user.subscription.granted',
+    },
+    grantAuditWriter(req, approval)
+  );
+}
+
+/**
+ * Grants the subscription as `req.user`; shared by the route and the approval executor. The grant cap is
+ * checked here, so a grant run on approval is held to it too, and stays reserved until the grant is done.
+ */
 export async function grantSubscription(req: Request, params: GrantSubscriptionParams, approval?: AdminApproval) {
   const teamPlan = await getTeamPlanSettings();
+  const credits = grantSubscriptionCredits(params, teamPlan);
+  if (params.creditsAtRequest !== undefined && credits !== params.creditsAtRequest) {
+    throw new ConflictError('The credits this grant adds changed since it was requested. Submit a new request.');
+  }
+  const targetIds = await grantSubscriptionTargetIds(params);
+  const selfGrant = targetIds.some(
+    id => isSelfOrImpersonator(req.user!, id) || (approval?.requestedBy.selfIds.includes(id) ?? false)
+  );
+  const user = await validateGrantSubscription(params, teamPlan);
+  // Covers a grant over the immediate limit to the approver as well as a held self-grant.
+  if (isLargeGrantApproval(approval)) {
+    const what = params.subscriptionType === 'team' ? undefined : 'your own account';
+    assertApproverOutsideTargets(req.user!, targetIds, what);
+  }
+  if (!isApprovedSelfGrant(approval, targetIds)) {
+    await assertDelegateCanCreditUser(req.user!, user.id, 'grant a subscription to');
+  }
+
+  // Runs now: a grant that has come to need approval since it was checked is refused rather than queued.
+  const cap = await checkGrantSubscriptionCap(req, params, credits, user, {
+    targetIds,
+    approval,
+    approvalAvailable: false,
+  });
+  const release = cap.outcome === 'immediate' ? cap.release : async () => undefined;
+  try {
+    return await runGrantSubscription(req, params, { approval, teamPlan, user, selfGrant });
+  } finally {
+    await release();
+  }
+}
+
+type RunGrantSubscriptionOptions = {
+  approval?: AdminApproval;
+  teamPlan: TeamPlan;
+  user: Awaited<ReturnType<typeof validateGrantSubscription>>;
+  selfGrant: boolean;
+};
+
+/**
+ * Runs a grant whose checks the caller has already made (validateGrantSubscription, the delegate target check
+ * and a reserving checkGrantSubscriptionCap); the route uses it so an immediate grant reads all of them once.
+ * A balance cap refusal is audited here, so the route and the approval executor both record it.
+ */
+export async function runGrantSubscription(
+  req: Request,
+  params: GrantSubscriptionParams,
+  options: RunGrantSubscriptionOptions
+) {
+  try {
+    return await runGrantSubscriptionUnaudited(req, params, options);
+  } catch (error) {
+    await auditBalanceCapRefusal(req, error, 'user.subscription.granted', { targetUserId: params.userId });
+    throw error;
+  }
+}
+
+async function runGrantSubscriptionUnaudited(
+  req: Request,
+  params: GrantSubscriptionParams,
+  { approval, teamPlan, user, selfGrant }: RunGrantSubscriptionOptions
+) {
   const {
     userId,
     subscriptionType,
@@ -105,20 +229,6 @@ export async function grantSubscription(req: Request, params: GrantSubscriptionP
     billingOwnerId,
     reason,
   } = params;
-  if (params.creditsAtRequest !== undefined && grantSubscriptionCredits(params, teamPlan) !== params.creditsAtRequest) {
-    throw new ConflictError('The credits this grant adds changed since it was requested. Submit a new request.');
-  }
-  const targetIds = await grantSubscriptionTargetIds(params);
-  const selfGrant = targetIds.some(
-    id => isSelfOrImpersonator(req.user!, id) || (approval?.requestedBy.selfIds.includes(id) ?? false)
-  );
-  const user = await validateGrantSubscription(params, teamPlan);
-  if (!isApprovedSelfGrant(approval, targetIds)) {
-    await assertDelegateCanCreditUser(req.user!, user.id, 'grant a subscription to');
-  } else if (subscriptionType === 'team') {
-    assertApproverOutsideTargets(req.user!, targetIds);
-  }
-
   const now = dayjs();
   const periodStartsAt = now.toDate();
   const periodEndsAt = now.add(durationMonths, 'months').toDate();
@@ -134,6 +244,7 @@ export async function grantSubscription(req: Request, params: GrantSubscriptionP
       durationMonths,
       grantedBy: req.user!.id,
       grantedReason: reason,
+      onBalanceCapExceeded: 'refuse',
       onGranted: async ({ credits, creditTransactionId, subscriptionId }) => {
         await recordAdminActionFromRequest(req, {
           action: 'user.subscription.granted',
@@ -217,6 +328,13 @@ export async function grantSubscription(req: Request, params: GrantSubscriptionP
 
       targetOrganization = existingOrg;
     } else {
+      // Checked before the org is created: it is written outside the grant transaction below.
+      assertWithinCreditBalanceCap({
+        ownerType: CreditHolderType.Organization,
+        ownerId: null,
+        balance: 0,
+        credits: grantSubscriptionCredits(params, teamPlan),
+      });
       // Create new organization
       targetOrganization = await organizationService.create(
         user,
@@ -290,6 +408,8 @@ export async function grantSubscription(req: Request, params: GrantSubscriptionP
           },
           creditHolderMethods: organizationRepository,
           lotFundingSource: 'granted',
+          balanceCap: 'enforce',
+          onBalanceCapExceeded: 'refuse',
         }
       );
 

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { Logger } from '@bike4mind/observability';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { scopedSettingsService } from '@bike4mind/services';
+import * as scopedSettingsService from '@bike4mind/services/settings';
 import { CustomMcpPolicySchema, ForbiddenError, type CustomMcpPolicy } from '@bike4mind/common';
 
 const state = vi.hoisted(() => ({
@@ -22,42 +22,40 @@ type DroppedInfo = { platformRejected?: true; ignoredOverrides?: { scopeLevel: s
 vi.mock('../middlewares/featureFlag', () => ({
   isFeatureEnabled: vi.fn(async (key: string) => state.flags[key] === true),
 }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
-  scopedSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/ScopedSettingModel', () => ({ scopedSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findMembershipOrgIds: vi.fn(async () => state.orgIds) },
 }));
-vi.mock('@bike4mind/services', () => ({
-  scopedSettingsService: {
-    resolveScopedSettingEntries: vi.fn(async (keys: readonly string[], scope: { organizationId?: string }) => {
-      if (keys.includes('customMcpPolicy')) {
-        state.policyScopes.push(scope);
-        const override = scope.organizationId ? state.orgPolicies[scope.organizationId] : undefined;
-        return {
-          customMcpPolicy: {
-            value: CustomMcpPolicySchema.parse({ ...state.platformPolicy, ...override }),
-            source: 'platform',
-            stored: true,
-            ...state.policyEntry,
-          },
-        };
-      }
+vi.mock('@bike4mind/services/settings', () => ({
+  resolveScopedSettingEntries: vi.fn(async (keys: readonly string[], scope: { organizationId?: string }) => {
+    if (keys.includes('customMcpPolicy')) {
+      state.policyScopes.push(scope);
+      const override = scope.organizationId ? state.orgPolicies[scope.organizationId] : undefined;
       return {
-        customMcpBlockedHosts: {
-          value: { hosts: state.blockedHosts },
+        customMcpPolicy: {
+          value: CustomMcpPolicySchema.parse({ ...state.platformPolicy, ...override }),
           source: 'platform',
           stored: true,
-          ...state.blockedHostsEntry,
-        },
-        customMcpAllowPrivateNetworks: {
-          value: state.privateNetworks,
-          source: 'platform',
-          stored: true,
-          ...state.privateNetworksEntry,
+          ...state.policyEntry,
         },
       };
-    }),
-  },
+    }
+    return {
+      customMcpBlockedHosts: {
+        value: { hosts: state.blockedHosts },
+        source: 'platform',
+        stored: true,
+        ...state.blockedHostsEntry,
+      },
+      customMcpAllowPrivateNetworks: {
+        value: state.privateNetworks,
+        source: 'platform',
+        stored: true,
+        ...state.privateNetworksEntry,
+      },
+    };
+  }),
 }));
 
 const {

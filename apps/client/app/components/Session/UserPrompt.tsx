@@ -7,9 +7,8 @@ import ReactMarkdown, { ExtraProps } from 'react-markdown';
 import ErrorBoundary from '../common/ErrorBoundary';
 import ImageContainer from './ImageContainer';
 import { GetFileIcon } from '@client/app/utils/fabFileUtils';
-import { FC, memo, useState, useEffect, useMemo, useRef, ComponentProps, Children } from 'react';
+import { FC, memo, useState, useEffect, useMemo, useRef, ComponentProps } from 'react';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
-import { highlightTextSearch } from '@client/app/components/GenAI/highlight';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import KeyboardArrowDown from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUp from '@mui/icons-material/KeyboardArrowUp';
@@ -111,34 +110,29 @@ const isCodeContent = (content: string): { isCode: boolean; language: string } =
   }
 };
 
+const PromptParagraph = ({ node, children, ...props }: ComponentProps<'p'> & ExtraProps) => {
+  if (!children) return null;
+  // Check if this is the last paragraph in the parent
+  const isLast =
+    node &&
+    (node as any).parent &&
+    Array.isArray((node as any).parent.children) &&
+    (node as any).parent.children[(node as any).parent.children.length - 1] === node;
+
+  return (
+    <Typography
+      component="p"
+      level="body-md"
+      gutterBottom={false}
+      sx={{ display: 'block', color: 'text.primary', mb: isLast ? '0 !important' : '8px !important' }}
+    >
+      {children}
+    </Typography>
+  );
+};
+
 const promptMarkdownComponents: Omit<Components, 'img'> = {
-  p: ({ node, children, ...props }: ComponentProps<'p'> & ExtraProps) => {
-    if (!children) return null;
-    // Check if this is the last paragraph in the parent
-    const isLast =
-      node &&
-      (node as any).parent &&
-      Array.isArray((node as any).parent.children) &&
-      (node as any).parent.children[(node as any).parent.children.length - 1] === node;
-
-    const processedChildren = Children.map(children, child => {
-      if (typeof child === 'string') {
-        return highlightTextSearch(child);
-      }
-      return child;
-    });
-
-    return (
-      <Typography
-        component="p"
-        level="body-md"
-        gutterBottom={false}
-        sx={{ display: 'block', color: 'text.primary', mb: isLast ? '0 !important' : '8px !important' }}
-      >
-        {processedChildren}
-      </Typography>
-    );
-  },
+  p: PromptParagraph,
   code: ({ node, className, children, ...props }) => {
     const match = /language-(\w+)/.exec(className || '');
     const language = match ? match[1] : 'text';
@@ -171,7 +165,6 @@ const promptMarkdownComponents: Omit<Components, 'img'> = {
 };
 
 const remarkPlugins: PluggableList = [remarkBreaks, [remarkMath, { singleDollarTextMath: false }]];
-const rehypePlugins: PluggableList = [rehypeKatex];
 
 /**
  * Renders markdown or code content. The components map is memoized so a streaming re-render of
@@ -180,7 +173,6 @@ const rehypePlugins: PluggableList = [rehypeKatex];
  */
 const PromptContent: FC<{
   content: string;
-  search?: string;
   onSendMessage?: UserPromptProps['onSendMessage'];
 }> = memo(({ content, onSendMessage }) => {
   const { isCode, language } = isCodeContent(content);
@@ -204,6 +196,7 @@ const PromptContent: FC<{
     }),
     []
   );
+  const rehypePlugins = useMemo<PluggableList>(() => [rehypeKatex], []);
 
   return isCode ? (
     <CodeBlockHeader code={content} language={language}>
@@ -223,10 +216,9 @@ PromptContent.displayName = 'PromptContent';
  */
 const TruncatablePromptContent: FC<{
   content: string;
-  search?: string;
   isEnabled?: boolean;
   onSendMessage?: UserPromptProps['onSendMessage'];
-}> = ({ content, search, isEnabled = true, onSendMessage }) => {
+}> = ({ content, isEnabled = true, onSendMessage }) => {
   const { needsTruncation, isExpanded, toggleExpanded, displayContent } = useContentTruncation({
     content,
     isEnabled,
@@ -260,7 +252,7 @@ const TruncatablePromptContent: FC<{
           '& p:last-child': { mb: '0 !important' },
         })}
       >
-        <PromptContent content={displayContent} search={search} onSendMessage={onSendMessage} />
+        <PromptContent content={displayContent} onSendMessage={onSendMessage} />
       </Typography>
 
       <ExpandCollapseButton needsTruncation={needsTruncation} isExpanded={isExpanded} onToggle={toggleExpanded} />
@@ -287,9 +279,13 @@ const EditButton: FC<{
   );
 };
 
-const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, onEdit, onSendMessage, messageId }) => {
+const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, onSendMessage, messageId }) => {
   const [isEditMode, setIsEditMode] = useState(false);
   const [expandedSnippets, setExpandedSnippets] = useState<Record<string, boolean>>({});
+
+  const imageFiles = messageFiles.filter(f => f.mimeType?.startsWith('image/'));
+  const allImages = imageFiles.map(f => f.fileUrl || f.presignedUrl || '');
+  const allAlts = imageFiles.map(f => f.fileName);
 
   // Subscribe to the edit mode store for external edit triggers (e.g., dropdown menu "Edit" action).
   // Under virtualization, off-screen messages are unmounted - DOM queries would return null.
@@ -345,7 +341,6 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
                     [section.meta.id]: !prev[section.meta.id],
                   }));
                 }}
-                search={search}
                 isEditMode={isEditMode}
                 onSendMessage={onSendMessage}
               />
@@ -363,7 +358,7 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
                 }}
               >
                 {!isEditMode ? (
-                  <TruncatablePromptContent content={section.content} search={search} onSendMessage={onSendMessage} />
+                  <TruncatablePromptContent content={section.content} onSendMessage={onSendMessage} />
                 ) : (
                   <EditModeContent
                     content={prompt}
@@ -385,31 +380,28 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
           {messageFiles.length > 0 && (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
               {/* Images */}
-              {messageFiles.filter(f => f.mimeType?.startsWith('image/')).length > 0 && (
+              {imageFiles.length > 0 && (
                 <Box sx={{ display: 'flex', gap: '.5rem', flexWrap: 'wrap' }}>
                   <ErrorBoundary fallback={<p>Image failed to load.</p>}>
-                    {messageFiles
-                      .filter(f => f.mimeType?.startsWith('image/'))
-                      .map((file, index) => {
-                        const imageUrl = file.fileUrl || file.presignedUrl || '';
-                        const allImages = messageFiles
-                          .filter(f => f.mimeType?.startsWith('image/'))
-                          .map(f => f.fileUrl || f.presignedUrl || '');
-                        return (
-                          <ImageContainer
-                            key={file.id}
-                            id={file.id}
-                            src={imageUrl}
-                            index={index}
-                            totalImages={allImages.length}
-                            images={allImages}
-                            onSendMessage={onSendMessage}
-                            onNavigate={() => {}}
-                            variant="thumbnail"
-                            moderationStatus={file.moderationStatus}
-                          />
-                        );
-                      })}
+                    {imageFiles.map((file, index) => {
+                      const imageUrl = file.fileUrl || file.presignedUrl || '';
+                      return (
+                        <ImageContainer
+                          key={file.id}
+                          id={file.id}
+                          src={imageUrl}
+                          alt={file.fileName}
+                          imageAlts={allAlts}
+                          index={index}
+                          totalImages={allImages.length}
+                          images={allImages}
+                          onSendMessage={onSendMessage}
+                          onNavigate={() => {}}
+                          variant="thumbnail"
+                          moderationStatus={file.moderationStatus}
+                        />
+                      );
+                    })}
                   </ErrorBoundary>
                 </Box>
               )}
@@ -487,7 +479,7 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], search, on
       >
         {!isEditMode ? (
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2 }}>
-            <TruncatablePromptContent content={prompt} search={search} onSendMessage={onSendMessage} />
+            <TruncatablePromptContent content={prompt} onSendMessage={onSendMessage} />
 
             {/* Edit button */}
             {!!onEdit && (
@@ -524,10 +516,9 @@ const SnippetSection: FC<{
   section: { content: string; meta: { id: string } };
   isExpanded: boolean;
   onToggle: () => void;
-  search?: string;
   isEditMode: boolean;
   onSendMessage?: UserPromptProps['onSendMessage'];
-}> = ({ section, isExpanded, onToggle, search, isEditMode, onSendMessage }) => {
+}> = ({ section, isExpanded, onToggle, isEditMode, onSendMessage }) => {
   const {
     needsTruncation,
     isExpanded: isTruncationExpanded,
@@ -575,7 +566,7 @@ const SnippetSection: FC<{
               '& p:last-child': { mb: '0 !important' },
             })}
           >
-            <PromptContent content={contentToShow} search={search} onSendMessage={onSendMessage} />
+            <PromptContent content={contentToShow} onSendMessage={onSendMessage} />
           </Typography>
 
           {/* Only show expand button if not already manually expanded and truncation is needed */}

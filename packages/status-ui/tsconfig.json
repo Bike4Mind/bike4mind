@@ -1,0 +1,14 @@
+{
+  "extends": "@bike4mind/typescript-config/base.json",
+  "compilerOptions": {
+    "moduleResolution": "bundler",
+    "target": "es2022",
+    "lib": ["DOM", "DOM.Iterable", "ESNext"],
+    "jsx": "react-jsx",
+    "noEmit": true,
+    "rootDir": "../..",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "vitest.setup.ts"],
+  "exclude": ["node_modules"]
+}

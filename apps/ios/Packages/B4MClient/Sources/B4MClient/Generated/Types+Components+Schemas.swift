@@ -1684,6 +1684,14 @@ extension Components {
                 public var projectId: Swift.String?
                 /// - Remark: Generated from `#/components/schemas/listArtifactsResponse200/DataPayload/visibility`.
                 public var visibility: Swift.String
+                /// Whether you have a published page for this artifact. Only your own pages count, never another owner's.
+                ///
+                /// - Remark: Generated from `#/components/schemas/listArtifactsResponse200/DataPayload/published`.
+                public var published: Swift.Bool
+                /// The absolute URL of your published page for this artifact, or `null` when `published` is false.
+                ///
+                /// - Remark: Generated from `#/components/schemas/listArtifactsResponse200/DataPayload/published_url`.
+                public var publishedUrl: Swift.String?
                 /// ISO 8601 timestamp.
                 ///
                 /// - Remark: Generated from `#/components/schemas/listArtifactsResponse200/DataPayload/created_at`.
@@ -1710,6 +1718,8 @@ extension Components {
                 ///   - sessionId:
                 ///   - projectId:
                 ///   - visibility:
+                ///   - published: Whether you have a published page for this artifact. Only your own pages count, never another owner's.
+                ///   - publishedUrl: The absolute URL of your published page for this artifact, or `null` when `published` is false.
                 ///   - createdAt: ISO 8601 timestamp.
                 ///   - updatedAt: ISO 8601 timestamp.
                 ///   - content: The current version's content. `null` in a list (fetch the artifact by id for it), and in an update response to a caller who may edit the artifact but not read it, unless that update sent content.
@@ -1725,6 +1735,8 @@ extension Components {
                     sessionId: Swift.String? = nil,
                     projectId: Swift.String? = nil,
                     visibility: Swift.String,
+                    published: Swift.Bool,
+                    publishedUrl: Swift.String? = nil,
                     createdAt: Swift.String,
                     updatedAt: Swift.String,
                     content: Swift.String? = nil
@@ -1740,6 +1752,8 @@ extension Components {
                     self.sessionId = sessionId
                     self.projectId = projectId
                     self.visibility = visibility
+                    self.published = published
+                    self.publishedUrl = publishedUrl
                     self.createdAt = createdAt
                     self.updatedAt = updatedAt
                     self.content = content
@@ -1756,6 +1770,8 @@ extension Components {
                     case sessionId = "session_id"
                     case projectId = "project_id"
                     case visibility
+                    case published
+                    case publishedUrl = "published_url"
                     case createdAt = "created_at"
                     case updatedAt = "updated_at"
                     case content
@@ -1810,6 +1826,14 @@ extension Components {
             public var projectId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/getArtifactResponse200/visibility`.
             public var visibility: Swift.String
+            /// Whether you have a published page for this artifact. Only your own pages count, never another owner's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/getArtifactResponse200/published`.
+            public var published: Swift.Bool
+            /// The absolute URL of your published page for this artifact, or `null` when `published` is false.
+            ///
+            /// - Remark: Generated from `#/components/schemas/getArtifactResponse200/published_url`.
+            public var publishedUrl: Swift.String?
             /// ISO 8601 timestamp.
             ///
             /// - Remark: Generated from `#/components/schemas/getArtifactResponse200/created_at`.
@@ -1836,6 +1860,8 @@ extension Components {
             ///   - sessionId:
             ///   - projectId:
             ///   - visibility:
+            ///   - published: Whether you have a published page for this artifact. Only your own pages count, never another owner's.
+            ///   - publishedUrl: The absolute URL of your published page for this artifact, or `null` when `published` is false.
             ///   - createdAt: ISO 8601 timestamp.
             ///   - updatedAt: ISO 8601 timestamp.
             ///   - content: The current version's content. `null` in a list (fetch the artifact by id for it), and in an update response to a caller who may edit the artifact but not read it, unless that update sent content.
@@ -1851,6 +1877,8 @@ extension Components {
                 sessionId: Swift.String? = nil,
                 projectId: Swift.String? = nil,
                 visibility: Swift.String,
+                published: Swift.Bool,
+                publishedUrl: Swift.String? = nil,
                 createdAt: Swift.String,
                 updatedAt: Swift.String,
                 content: Swift.String? = nil
@@ -1866,6 +1894,8 @@ extension Components {
                 self.sessionId = sessionId
                 self.projectId = projectId
                 self.visibility = visibility
+                self.published = published
+                self.publishedUrl = publishedUrl
                 self.createdAt = createdAt
                 self.updatedAt = updatedAt
                 self.content = content
@@ -1882,6 +1912,8 @@ extension Components {
                 case sessionId = "session_id"
                 case projectId = "project_id"
                 case visibility
+                case published
+                case publishedUrl = "published_url"
                 case createdAt = "created_at"
                 case updatedAt = "updated_at"
                 case content

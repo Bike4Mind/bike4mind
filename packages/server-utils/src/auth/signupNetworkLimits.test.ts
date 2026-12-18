@@ -12,6 +12,20 @@ const mockFindSignupsSince = vi.fn();
 const mockTraceCounts = vi.fn();
 const mockRetainTraces = vi.fn();
 
+vi.mock('@bike4mind/database/models/auth/AuthEventModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authEventRepository: root.authEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/SignupTraceModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    signupTraceRepository: root.signupTraceRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: { findBySettingName: (...args: unknown[]) => mockFindBySettingName(...args) },
   authEventRepository: {

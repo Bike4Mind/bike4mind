@@ -200,6 +200,12 @@ export function isFocusToggle(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' |
   return mod && event.shiftKey && !event.altKey && event.code === 'KeyF';
 }
 
+/** Mod+Shift+M ("message"), matched by `code` like the others: shows or hides Agent View's composer. */
+export function isComposerToggle(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'code'>) {
+  const mod = isMac ? event.metaKey : event.ctrlKey;
+  return mod && event.shiftKey && !event.altKey && event.code === 'KeyM';
+}
+
 /** Mod+Shift+Esc, matched by `code` like the others: the reserved way back to a known layout. */
 export function isViewReset(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'code'>) {
   const mod = isMac ? event.metaKey : event.ctrlKey;
@@ -228,6 +234,7 @@ function focusedPane(layout: OrchestratorLayout): number {
 const SHORTCUT_HINT = isMac ? '\u2318\u21E7[ ]' : 'Ctrl+Shift+[ ]';
 const FOCUS_SHORTCUT = isMac ? '\u2318\u21E7F' : 'Ctrl+Shift+F';
 const RESET_SHORTCUT = isMac ? '\u2318\u21E7Esc' : 'Ctrl+Shift+Esc';
+export const COMPOSER_SHORTCUT = isMac ? '\u2318\u21E7M' : 'Ctrl+Shift+M';
 
 /** Window space a menu leaves free, in px; Joy Menu's 4px offset comes out of it, leaving a 4px gap. */
 const MENU_VIEWPORT_MARGIN = 8;
@@ -269,6 +276,8 @@ export function ViewSwitcher({
   ambient,
   focus,
   presenter,
+  hideDoneBubbles,
+  hideComposer,
   miniWindow,
   paneSessions,
 }: {
@@ -280,6 +289,10 @@ export function ViewSwitcher({
   focus?: Toggle;
   /** Presenter mode (presenter.ts), on top of whichever view is chosen; Reset leaves it as it is. */
   presenter?: Toggle;
+  /** Done agents' last-line bubbles kept off the scene; install-wide, on by default. */
+  hideDoneBubbles?: Toggle;
+  /** Agent View's composer kept out of the way until asked for (button, / or Mod+Shift+M); install-wide, off by default. */
+  hideComposer?: Toggle;
   /** The always-on-top Orchestrate mini window (orchestrateMini.ts); absent without the desktop bridge. */
   miniWindow?: Toggle;
   /** Lets each pane in a split be pinned to another session (panePins.ts); without it every pane follows. */
@@ -354,7 +367,7 @@ export function ViewSwitcher({
         </MenuButton>
         <Menu
           size="sm"
-          placement="bottom-start"
+          placement="bottom-end"
           modifiers={MENU_MODIFIERS}
           sx={{ minWidth: 260, overflowY: 'auto' }}
           data-testid="orchestrator-view-menu"
@@ -436,6 +449,38 @@ export function ViewSwitcher({
                   </Typography>
                 </Box>
                 {presenter.on && <CheckIcon />}
+              </MenuItem>
+            </>
+          )}
+          {hideDoneBubbles && (
+            <MenuItem
+              role="menuitemcheckbox"
+              aria-checked={hideDoneBubbles.on}
+              onClick={() => hideDoneBubbles.onToggle(!hideDoneBubbles.on)}
+              data-testid="orchestrator-hide-done-bubbles-toggle"
+            >
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography level="body-sm">Hide chat bubbles for done agents</Typography>
+              </Box>
+              {hideDoneBubbles.on && <CheckIcon />}
+            </MenuItem>
+          )}
+          {hideComposer && (
+            <>
+              <ListDivider />
+              <MenuItem
+                role="menuitemcheckbox"
+                aria-checked={hideComposer.on}
+                onClick={() => hideComposer.onToggle(!hideComposer.on)}
+                data-testid="orchestrator-hide-composer-toggle"
+              >
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography level="body-sm">Hide composer</Typography>
+                  <Typography level="body-xs" textColor="text.tertiary">
+                    {`Give the stage the room; ${COMPOSER_SHORTCUT}, Message or / brings it back`}
+                  </Typography>
+                </Box>
+                {hideComposer.on && <CheckIcon />}
               </MenuItem>
             </>
           )}

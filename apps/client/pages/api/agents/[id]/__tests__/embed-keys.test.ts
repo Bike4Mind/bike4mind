@@ -23,9 +23,7 @@ vi.mock('@server/middlewares/baseApi', () => {
 });
 
 const listAgentEmbedKeys = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/services', () => ({
-  userApiKeyService: { listAgentEmbedKeys },
-}));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ listAgentEmbedKeys }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
 const agentFindById = vi.hoisted(() => vi.fn());
 const findIdsAdministeredBy = vi.hoisted(() => vi.fn());

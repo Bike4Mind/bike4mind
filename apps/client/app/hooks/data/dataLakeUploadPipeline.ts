@@ -8,15 +8,16 @@ import {
   MIN_TAG_PREFIX_LENGTH,
 } from '@bike4mind/common';
 import type { CreateDataLakeRequestInputType, DataLakeStatus, UpdateDataLakeRequestInputType } from '@bike4mind/common';
-import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
-import { createLakeOrigin } from '@client/app/components/datalake/createLakeSourceKinds';
+import { createLakeOrigin, type CreateLakeSourceKind } from '@client/app/components/datalake/createLakeSourceKinds';
 import type {
   DataLakeFormValues,
+  OptionalSteps,
   PendingDriveFolder,
   RecoverableLake,
   UploadErrorKind,
   UploadProgress,
   WizardStep,
+  WizardTargetLake,
 } from '@client/app/stores/useDataLakeWizardStore';
 import { MIN_DATA_LAKE_SLUG_LENGTH, slugifyDataLakeName } from '@bike4mind/common';
 import { uploadFileToUrl } from '@client/app/utils/uploadFileToUrl';
@@ -135,7 +136,7 @@ export function classifyUploadError(
       if (slugifyDataLakeName(config.name).length < MIN_DATA_LAKE_SLUG_LENGTH) {
         return {
           kind: 'validation',
-          message: `The data lake name is too short. Use a name with at least ${MIN_DATA_LAKE_SLUG_LENGTH} letters or numbers.`,
+          message: `The data lake name needs at least ${MIN_DATA_LAKE_SLUG_LENGTH} Latin letters (a-z) or digits for its URL slug. Letters from other scripts are left out of the slug.`,
         };
       }
       const prefix = submittedTagPrefix(config.tagPrefix);
@@ -248,14 +249,12 @@ export function zeroProgressCounts(): Partial<UploadProgress> {
  */
 export async function createWizardLake(
   config: DataLakeFormValues,
-  tagPrefix: string
+  tagPrefix: string,
+  createSource: CreateLakeSourceKind | null
 ): Promise<{ id: string; status?: DataLakeStatus; slug: string }> {
   // Scope to the active account-switcher org (Personal -> undefined). activeOrgId reads the store
   // at call time, like the wizard config itself, so it can't go stale.
   const organizationId = activeOrgId();
-  // Read the source at call time, like the active account, so a card change cannot leave a stale
-  // origin captured by either create caller.
-  const { createSource } = useDataLakeWizardStore.getState();
   const res = await api.post<{ id: string; status?: DataLakeStatus; slug: string }>('/api/data-lakes', {
     name: config.name,
     // The slug we ask for. The server disambiguates it against lakes in scope, so the created
@@ -266,6 +265,7 @@ export async function createWizardLake(
     requiredUserTag: config.requiredUserTag || undefined,
     requiredEntitlement: config.requiredEntitlement || undefined,
     ...(organizationId ? { organizationId } : {}),
+    ...(config.platformLake ? { ownerKind: 'platform' as const } : {}),
     // The source card the user chose IS the declaration of who may fill this lake - a connector
     // source is born connector-fed rather than flipped on bind (see the schema comment on
     // CreateDataLakeRequestInput). Deriving it from the card rather than from a picked folder is
@@ -286,12 +286,14 @@ export async function createWizardLake(
 export function canReuseRecoverableLake(
   recoverableLake: RecoverableLake | null,
   tagPrefix: string,
-  organizationId: string | undefined
+  organizationId: string | undefined,
+  platformLake: boolean
 ): recoverableLake is RecoverableLake {
   return (
     recoverableLake !== null &&
     recoverableLake.tagPrefix === tagPrefix &&
-    recoverableLake.organizationId === organizationId
+    recoverableLake.organizationId === organizationId &&
+    !!recoverableLake.platformLake === platformLake
   );
 }
 
@@ -355,13 +357,14 @@ export async function deleteFailedUploadOrphans(batchId: string | undefined, fai
 export async function resolveCreateModeLake(
   config: DataLakeFormValues,
   tagPrefix: string,
+  createSource: CreateLakeSourceKind | null,
   recoverableLake: RecoverableLake | null,
   setRecoverableLake: (lake: RecoverableLake | null) => void
 ): Promise<{ id: string; status?: DataLakeStatus; slug: string }> {
   // Read at call time, like createWizardLake does, so a switch made behind the wizard modal counts.
   const organizationId = activeOrgId();
-  if (!canReuseRecoverableLake(recoverableLake, tagPrefix, organizationId)) {
-    return createWizardLake(config, tagPrefix);
+  if (!canReuseRecoverableLake(recoverableLake, tagPrefix, organizationId, !!config.platformLake)) {
+    return createWizardLake(config, tagPrefix, createSource);
   }
 
   if (!recoverableLake.restored) {
@@ -378,7 +381,7 @@ export async function resolveCreateModeLake(
       // the real restore failure instead and keep the lake remembered for the next retry.
       if (axios.isAxiosError(restoreErr) && restoreErr.response?.status === 404) {
         setRecoverableLake(null);
-        return createWizardLake(config, tagPrefix);
+        return createWizardLake(config, tagPrefix, createSource);
       }
       throw restoreErr;
     }
@@ -468,8 +471,7 @@ export async function runWithConcurrency<T>(
 /**
  * Callbacks the caller (useBatchUpload) supplies so this pure-ish orchestration
  * function can drive the wizard's store/step and react to completion - the seam
- * keeps this module's store coupling read-only (getState only), never importing
- * React or the store's write actions directly.
+ * keeps this module off the wizard store entirely, and off React.
  */
 export interface BatchUploadCallbacks {
   /** Store writers, injected so the pipeline never subscribes to react state. */
@@ -484,8 +486,20 @@ export interface BatchUploadCallbacks {
   /** Invalidate the lake list + gears status after upload-complete (the hook passes a closure over queryClient). */
   onUploadComplete: () => void;
   /** Refreshes the cached user (storage usage) for the fresh storage re-check below - injected so
-   * this module's store coupling stays getState-only and never imports a store write action. */
+   * this module never touches the wizard store. */
   refreshUser: () => Promise<void>;
+}
+
+/** What a batch upload reads, passed in so a caller other than the wizard can supply its own. */
+export interface BatchUploadInputs {
+  config: DataLakeFormValues;
+  allFiles: WizardFile[];
+  /** Set to upload into an existing lake (append mode); null creates one. */
+  targetLake: WizardTargetLake | null;
+  optionalSteps: OptionalSteps;
+  pendingDriveFolder: PendingDriveFolder | null;
+  recoverableLake: RecoverableLake | null;
+  createSource: CreateLakeSourceKind | null;
 }
 
 /**
@@ -496,16 +510,16 @@ export interface BatchUploadCallbacks {
  * 4. Uploads files to S3 with concurrency limit
  * 5. Updates progress in store
  */
-export async function runBatchUpload(cb: BatchUploadCallbacks): Promise<{
+export async function runBatchUpload(
+  inputs: BatchUploadInputs,
+  cb: BatchUploadCallbacks
+): Promise<{
   dataLakeId: string;
   batchId: string | undefined;
   uploadedCount: number;
   failedCount: number;
 }> {
-  // Read from store at mutation time to avoid stale closure
-  // (same pattern as useComputeHashes)
-  const { config, allFiles, targetLake, optionalSteps, pendingDriveFolder, recoverableLake } =
-    useDataLakeWizardStore.getState();
+  const { config, allFiles, targetLake, optionalSteps, pendingDriveFolder, recoverableLake, createSource } = inputs;
   let included = allFiles.filter(f => !f.excluded);
   if (included.length === 0) throw new Error('No files to upload');
 
@@ -561,7 +575,7 @@ export async function runBatchUpload(cb: BatchUploadCallbacks): Promise<{
   // adding files to a draft lake still grounds nothing.
   const committedLake = targetLake
     ? { id: targetLake.id, status: targetLake.status, slug: targetLake.slug }
-    : await resolveCreateModeLake(config, tagPrefix, recoverableLake, cb.setRecoverableLake);
+    : await resolveCreateModeLake(config, tagPrefix, createSource, recoverableLake, cb.setRecoverableLake);
   const dataLakeId = committedLake.id;
   let uploadedCount = 0;
   // Hoisted above the try so the outcome branch + the catch can reconcile the batch
@@ -748,7 +762,15 @@ export async function runBatchUpload(cb: BatchUploadCallbacks): Promise<{
         // Remember it for a same-session retry - but only once we know the archive
         // actually took, so a retry never tries to restore a lake still live in some other state.
         cb.setRecoverableLake(
-          archived ? { id: dataLakeId, tagPrefix, slug: committedLake.slug, organizationId: activeOrgId() } : null
+          archived
+            ? {
+                id: dataLakeId,
+                tagPrefix,
+                slug: committedLake.slug,
+                organizationId: activeOrgId(),
+                platformLake: !!config.platformLake,
+              }
+            : null
         );
       }
       // A presign refusal already says WHY (e.g. the request did not name the batch's lake),
@@ -843,7 +865,15 @@ export async function runBatchUpload(cb: BatchUploadCallbacks): Promise<{
           .then(() => true)
           .catch(() => false);
         cb.setRecoverableLake(
-          archived ? { id: dataLakeId, tagPrefix, slug: committedLake.slug, organizationId: activeOrgId() } : null
+          archived
+            ? {
+                id: dataLakeId,
+                tagPrefix,
+                slug: committedLake.slug,
+                organizationId: activeOrgId(),
+                platformLake: !!config.platformLake,
+              }
+            : null
         );
       }
     }

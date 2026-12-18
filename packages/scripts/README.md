@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Node.js v20 or later
+- Node.js 24 or later
 - MongoDB running locally with replica set
 - pnpm installed (`npm install -g pnpm`)
 
@@ -246,7 +246,7 @@ The `concurrent-cap` test aborts the 3 long-running parents as soon as the 4th's
 - **MongoDB inspection is out of scope.** The script prints the exact `db.agentExecutions.findOne(...)` queries to run for parent/child linkage and credit-rollup verification — these need direct DB access.
 - **MFA test users.** The script fails fast if the test user has MFA configured. Use a non-MFA account for automated testing.
 
-## Seed a PR preview's admin settings
+## Seed a preview's admin settings
 
 A fresh preview never receives sensitive admin settings from staging (the preview data sync skips
 them), so provider-key-gated tools start out unavailable. `preview:seed-settings` fills them in from
@@ -257,8 +257,8 @@ pnpm --filter @bike4mind/scripts preview:seed-settings --pr 1234 --dry-run
 pnpm --filter @bike4mind/scripts preview:seed-settings --pr 1234
 ```
 
-- **Target:** `--pr <N>` or `--stage pr<N>`. Anything that is not exactly `pr<N>` (staging, production,
-  a typo) is refused before any network call.
+- **Target:** `--pr <N>`, `--stage pr<N>` or `--stage opti<N>`. Anything that is not exactly `pr<N>` or
+  `opti<N>` (staging, production, a typo) is refused before any network call.
 - **Write path:** the admin `PUT /api/settings/update` route, so each value is schema-validated,
   encrypted at rest, audited and cache-invalidated exactly as an admin save from the UI. It needs no
   `sst shell`, AWS session or database access.

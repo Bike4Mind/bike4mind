@@ -71,12 +71,12 @@ describe('OpenAIImageProvider', () => {
   it('constructs the service with the key, logger and the lambda name read per call', async () => {
     const ctx = context();
     await provider.generate(request(), {}, ctx);
-    expect(constructed).toHaveBeenCalledWith('k', ctx.logger, 'image-processor');
+    expect(constructed).toHaveBeenCalledWith('k', ctx.logger, 'image-processor', expect.any(Function));
   });
 
   it('constructs the service without a lambda name when none is configured', async () => {
     await new OpenAIImageProvider().generate(request(), {}, context());
-    expect(constructed).toHaveBeenCalledWith('k', expect.anything(), undefined);
+    expect(constructed).toHaveBeenCalledWith('k', expect.anything(), undefined, expect.any(Function));
   });
 
   describe('generate mode', () => {

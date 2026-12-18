@@ -12,6 +12,13 @@ const h = vi.hoisted(() => ({
   remove: vi.fn(),
   navigate: vi.fn(),
   toastError: vi.fn(),
+  startDirect: vi.fn(),
+  directUnavailable: undefined as string | undefined,
+}));
+
+vi.mock('./DirectButton', () => ({
+  useStartDirect: () => h.startDirect,
+  useDirectUnavailableReason: () => h.directUnavailable,
 }));
 
 vi.mock('sonner', () => ({ toast: { error: h.toastError } }));
@@ -66,6 +73,8 @@ const summary: StudioCompositionSummaryResponse = {
 beforeEach(() => {
   vi.clearAllMocks();
   h.list = { isPending: false, isError: false, error: null, data: [] };
+  h.directUnavailable = undefined;
+  h.startDirect.mockResolvedValue(true);
 });
 
 describe('ProductionsList', () => {
@@ -109,7 +118,7 @@ describe('ProductionsList', () => {
     expect(screen.queryByTestId('productions-short-film-brief')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('productions-template-short_film'));
     expect(screen.getByTestId('productions-short-film-brief')).toBeInTheDocument();
-    expect(screen.getByTestId('productions-create-btn')).toHaveTextContent('Create short film');
+    expect(screen.getByTestId('productions-create-btn')).toHaveTextContent('Create empty');
     fireEvent.click(screen.getByTestId('productions-template-ad_campaign'));
     expect(screen.queryByTestId('productions-short-film-brief')).not.toBeInTheDocument();
   });
@@ -171,6 +180,57 @@ describe('ProductionsList', () => {
     expect(h.create).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('productions-short-film-aspect-4x5-checkbox'));
+    expect(screen.getByTestId('productions-create-btn')).toBeEnabled();
+  });
+
+  it('creates a production with its brief and starts Direct in one submit', async () => {
+    render(<ProductionsList />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('productions-create-direct-btn')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('productions-create-title-input'), { target: { value: 'Launch' } });
+    expect(screen.getByTestId('productions-create-direct-btn')).toBeDisabled();
+    fireEvent.change(screen.getByTestId('productions-create-brief-input'), { target: { value: ' A shoe ad ' } });
+    fireEvent.click(screen.getByTestId('productions-create-direct-btn'));
+
+    expect(h.create).toHaveBeenCalledWith(
+      { title: 'Launch', template: 'ad_campaign', brief: { summary: 'A shoe ad' } },
+      expect.anything()
+    );
+    const created = { id: ID, brief: { summary: 'A shoe ad' } };
+    await act(() => h.create.mock.calls[0][1].onSuccess(created));
+    expect(h.startDirect).toHaveBeenCalledWith(created, 'A shoe ad');
+    expect(h.navigate).not.toHaveBeenCalled();
+  });
+
+  it('opens the new production when Direct cannot start', async () => {
+    h.startDirect.mockResolvedValue(false);
+    render(<ProductionsList />, { wrapper: TestWrapper });
+    fireEvent.change(screen.getByTestId('productions-create-title-input'), { target: { value: 'Launch' } });
+    fireEvent.change(screen.getByTestId('productions-create-brief-input'), { target: { value: 'A shoe ad' } });
+    fireEvent.click(screen.getByTestId('productions-create-direct-btn'));
+    await act(() => h.create.mock.calls[0][1].onSuccess({ id: ID }));
+    expect(h.navigate).toHaveBeenCalledWith({
+      to: '/studio/productions/$compositionId',
+      params: { compositionId: ID },
+    });
+  });
+
+  it('directs a short film from its premise', async () => {
+    render(<ProductionsList />, { wrapper: TestWrapper });
+    fireEvent.click(screen.getByTestId('productions-template-short_film'));
+    expect(screen.queryByTestId('productions-create-brief-input')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('productions-create-title-input'), { target: { value: 'Keeper' } });
+    fireEvent.change(screen.getByTestId('productions-short-film-premise-input'), { target: { value: 'A keeper' } });
+    fireEvent.click(screen.getByTestId('productions-create-direct-btn'));
+    await act(() => h.create.mock.calls[0][1].onSuccess({ id: ID }));
+    expect(h.startDirect).toHaveBeenCalledWith({ id: ID }, 'A keeper');
+  });
+
+  it('disables create-and-direct while Agent Mode is off org-wide', () => {
+    h.directUnavailable = 'Agent Mode is turned off for your organization';
+    render(<ProductionsList />, { wrapper: TestWrapper });
+    fireEvent.change(screen.getByTestId('productions-create-title-input'), { target: { value: 'Launch' } });
+    fireEvent.change(screen.getByTestId('productions-create-brief-input'), { target: { value: 'A shoe ad' } });
+    expect(screen.getByTestId('productions-create-direct-btn')).toBeDisabled();
     expect(screen.getByTestId('productions-create-btn')).toBeEnabled();
   });
 

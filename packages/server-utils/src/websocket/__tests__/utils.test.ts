@@ -13,7 +13,7 @@ const sendToClientMocks = vi.hoisted(() => ({
   send: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database/social', () => ({
+vi.mock('@bike4mind/database/models/social/ConnectionModel', () => ({
   Connection: { find: sendToClientMocks.find, deleteOne: sendToClientMocks.deleteOne },
 }));
 

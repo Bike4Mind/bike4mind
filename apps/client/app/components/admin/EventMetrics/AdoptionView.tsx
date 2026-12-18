@@ -9,6 +9,7 @@ import {
   featureAdoptionQuerySchema,
   featureAdoptionResponseSchema,
   type AdoptionFeature,
+  type AdoptionOutcomeCounts,
 } from '@client/app/utils/featureAdoption';
 import {
   DataTable,
@@ -22,6 +23,31 @@ import {
 } from '../shared';
 import { ADMIN_REGION_GAP } from '../shared/adminStyles';
 import { EVENTS_SEARCH_KEYS } from './eventsTabSearch';
+import { AdoptionReceipts } from './AdoptionReceipts';
+import { AdoptionReleases, MATURITY_LABELS } from './AdoptionReleases';
+
+const ratio = (numerator: number, denominator: number) => `${numerator} / ${denominator}`;
+
+function attemptRate(counts: AdoptionOutcomeCounts | null): string {
+  if (!counts) return 'Unavailable';
+  return counts.attempted === 0 ? '0 attempts' : ratio(counts.succeeded, counts.attempted);
+}
+
+function OutcomeSummary({ title, counts }: { title: string; counts: AdoptionOutcomeCounts | null }) {
+  return (
+    <Typography level="body-sm" data-testid={`adoption-outcomes-${title.toLowerCase()}`}>
+      {title}:{' '}
+      {counts
+        ? `${counts.attempted} attempted by ${counts.users} ${counts.users === 1 ? 'user' : 'users'}; ` +
+          `${counts.succeeded} succeeded, ${counts.failed} failed, ${counts.stopped} stopped by the user, ` +
+          `${counts.unresolved} unresolved.` +
+          (counts.failureReasons.length > 0
+            ? ` Failure reasons: ${counts.failureReasons.map(row => `${row.reason} (${row.operations})`).join(', ')}.`
+            : '')
+        : 'Unavailable: attempt recording did not cover this whole period.'}
+    </Typography>
+  );
+}
 
 export function AdoptionView() {
   const [state, update] = useAdminListUrlState(EVENTS_SEARCH_KEYS);
@@ -121,15 +147,16 @@ export function AdoptionView() {
         </Button>
       </Stack>
       <Typography level="body-sm">
-        Observed successful use, not total product adoption. Coverage start and completeness, launch date, rollout/plan
-        eligibility and eligible population are unknown. Discovery is not measured. Attempts, failures and success rates
-        are unavailable. No release-effect or demand verdict is supported.
+        Observed successful use, not total product adoption. Launch date, rollout/plan eligibility and eligible
+        population come from the recorded release history and are unknown where none is recorded. Discovery is not
+        measured. No release-effect or demand verdict is supported.
       </Typography>
       <Typography level="body-sm">
-        Chat, image generation and image editing only. One successful operation per feature, user and request ID;
-        retries share that key. Tool/background features and worker runs are excluded. Client is the recorded source,
-        not a verified device; missing or mixed attribution stays unknown. API and agent can be selected separately.
-        Audience uses current Analytics account classification and account-access exclusions.
+        Successful users and operations come from the usage ledger: one operation per feature, user and request ID,
+        retries share that key, tool/background features and worker runs are excluded, and missing or mixed client
+        attribution stays unknown. Attempts and outcomes come from operation telemetry recorded at admission (one per
+        turn or image request, retries included) and are shown only for periods it fully covers; before that they are
+        unavailable, never zero. Audience uses current Analytics account classification and account-access exclusions.
       </Typography>
       {!parsed.success ? (
         <ErrorState
@@ -167,7 +194,10 @@ export function AdoptionView() {
             <Typography level="body-sm" data-testid="adoption-window">
               Complete UTC days: {data.window.from} to {data.window.to}; previous: {data.window.previousFrom} to{' '}
               {data.window.previousTo}. Comparisons are observations over equal windows, not signup-cohort retention.
-              Maturity is unknown. No previous records means unavailable, not zero. Counts are not population rates.
+              Comparison maturity comes from each feature&apos;s release history. No previous records means unavailable,
+              not zero. Counts are not population rates.
+              {data.populationOverBudget &&
+                ' Eligible populations are unavailable: too many active users to classify for this period.'}
             </Typography>
             <DataTable<AdoptionFeature>
               rows={data.features}
@@ -225,6 +255,25 @@ export function AdoptionView() {
                   render: row =>
                     row.repeatDenominator === null ? 'Unavailable' : `${row.repeatUsers} / ${row.repeatDenominator}`,
                 },
+                {
+                  id: 'attempts',
+                  label: 'Recorded attempts',
+                  numeric: true,
+                  render: row => row.outcomes.current?.attempted ?? 'Unavailable',
+                },
+                {
+                  id: 'succeeded',
+                  label: 'Succeeded / attempted',
+                  render: row => attemptRate(row.outcomes.current),
+                },
+                {
+                  id: 'maturity',
+                  label: 'Comparison',
+                  render: row =>
+                    row.release.latestEligibility && !row.release.latestEligibility.available
+                      ? 'Not available'
+                      : MATURITY_LABELS[row.release.maturity],
+                },
               ]}
             />
             {selected && (
@@ -232,14 +281,27 @@ export function AdoptionView() {
                 <Typography level="title-md">{selected.label}: user contributions</Typography>
                 <Typography level="body-sm">
                   Returned means the same person successfully used this feature in both complete periods, not multiple
-                  events in one session. Small cohorts are shown as counts. Operation-level receipts are not included in
-                  this first slice.
+                  events in one session. Small cohorts are shown as counts. Attempt recording began{' '}
+                  {selected.outcomes.coverageSince
+                    ? `${selected.outcomes.coverageSince.slice(0, 16).replace('T', ' ')} UTC`
+                    : 'never for this feature'}
+                  .
                 </Typography>
+                <OutcomeSummary title="Current" counts={selected.outcomes.current} />
+                <OutcomeSummary title="Previous" counts={selected.outcomes.previous} />
+                {parsed.success && (
+                  <AdoptionReleases
+                    feature={selected}
+                    query={parsed.data}
+                    window={data.window}
+                    onCompare={end => patch({ end })}
+                  />
+                )}
                 <Button
                   size="sm"
                   variant="plain"
                   color="neutral"
-                  onClick={() => patch({ feature: '' })}
+                  onClick={() => patch({ feature: '', user: '' })}
                   data-testid="adoption-close-detail"
                 >
                   Close detail
@@ -251,6 +313,8 @@ export function AdoptionView() {
                   onRetry={refresh}
                   pageResetKey={`${params}-${selected.feature}`}
                   testId="adoption-users"
+                  onRowActivate={row => patch({ user: row.userId })}
+                  activeRowId={filters.user || undefined}
                   columns={[
                     { id: 'user', label: 'User ID', render: row => row.userId },
                     { id: 'current', label: 'Successful operations', numeric: true, render: row => row.operations },
@@ -265,8 +329,43 @@ export function AdoptionView() {
                       label: 'Returned',
                       render: row => (row.operations > 0 && row.previousOperations > 0 ? 'Yes' : 'No'),
                     },
+                    {
+                      id: 'attempts',
+                      label: 'Recorded attempts',
+                      numeric: true,
+                      render: row => (selected.outcomes.current ? row.attempts : 'Unavailable'),
+                    },
+                    {
+                      id: 'attemptSuccesses',
+                      label: 'Recorded successes',
+                      numeric: true,
+                      render: row => (selected.outcomes.current ? row.attemptSuccesses : 'Unavailable'),
+                    },
+                    {
+                      id: 'receipts',
+                      label: 'Receipts',
+                      render: row => (
+                        <Button
+                          size="sm"
+                          variant="plain"
+                          color="neutral"
+                          data-testid={`adoption-receipts-${row.userId}`}
+                          onClick={() => patch({ user: row.userId })}
+                        >
+                          View
+                        </Button>
+                      ),
+                    },
                   ]}
                 />
+                {filters.user && parsed.success && (
+                  <AdoptionReceipts
+                    query={parsed.data}
+                    feature={selected.feature}
+                    userId={filters.user}
+                    onClose={() => patch({ user: '' })}
+                  />
+                )}
               </Stack>
             )}
           </>

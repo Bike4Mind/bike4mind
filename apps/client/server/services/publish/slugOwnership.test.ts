@@ -2,13 +2,15 @@ import { describe, it, expect } from 'vitest';
 import { mayRepublishSlug } from './slugOwnership';
 
 describe('mayRepublishSlug', () => {
+  const existing = { ownerId: 'owner1', tier: 'user' as const, scopeId: 'owner1' };
+
   it.each([
     ['owner', { id: 'owner1' }, true],
     ['non-owner', { id: 'member2' }, false],
     ['non-owner, isAdmin undefined', { id: 'member2', isAdmin: undefined }, false],
     ['non-owner, isAdmin false', { id: 'member2', isAdmin: false }, false],
     ['admin', { id: 'admin9', isAdmin: true }, true],
-  ])('%s', (_label, user, expected) => {
-    expect(mayRepublishSlug('owner1', user)).toBe(expected);
+  ])('%s', async (_label, user, expected) => {
+    expect(await mayRepublishSlug(existing, user)).toBe(expected);
   });
 });

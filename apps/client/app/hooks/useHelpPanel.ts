@@ -12,6 +12,8 @@ interface HelpHistoryEntry {
 /**
  * Zustand store for Help Panel state management
  */
+export type HelpPanelTab = 'shortcuts' | 'help';
+
 interface HelpPanelState {
   // Open state
   open: boolean;
@@ -32,6 +34,10 @@ interface HelpPanelState {
   // Persisted settings
   panelWidth: number; // Width in pixels
   chatHeight: number; // Height of help chat in pixels
+
+  // One-shot tab request from openHelpCenter(); HelpPanel applies and clears it.
+  // Without it the panel picks its tab from the slug, and the home slug means Shortcuts.
+  requestedTab?: HelpPanelTab;
 }
 
 interface HelpPanelActions {
@@ -53,6 +59,8 @@ interface HelpPanelActions {
   // Utility actions
   close: () => void;
   openToSlug: (slug: string, anchor?: string) => void;
+  openToTab: (tab: HelpPanelTab) => void;
+  clearRequestedTab: () => void;
 }
 
 type HelpPanelStore = HelpPanelState & HelpPanelActions;
@@ -74,6 +82,7 @@ export const useHelpPanel = create<HelpPanelStore>()(
       historyIndex: 0,
       panelWidth: DEFAULT_PANEL_WIDTH,
       chatHeight: DEFAULT_CHAT_HEIGHT,
+      requestedTab: undefined,
 
       // Actions
       setOpen: open => set({ open }),
@@ -161,6 +170,23 @@ export const useHelpPanel = create<HelpPanelStore>()(
           });
         }
       },
+
+      openToTab: tab => {
+        if (get().open) {
+          set({ requestedTab: tab });
+        } else {
+          set({
+            open: true,
+            requestedTab: tab,
+            currentSlug: DEFAULT_SLUG,
+            currentAnchor: undefined,
+            history: [{ slug: DEFAULT_SLUG }],
+            historyIndex: 0,
+          });
+        }
+      },
+
+      clearRequestedTab: () => set({ requestedTab: undefined }),
     }),
     {
       name: 'help-panel',
@@ -181,6 +207,11 @@ export const openHelpPanel = (slug?: string, anchor?: string) => {
   } else {
     store.setOpen(true);
   }
+};
+
+/** Opens the panel on the Help Center tab's home, for controls labelled "Help Center". */
+export const openHelpCenter = () => {
+  useHelpPanel.getState().openToTab('help');
 };
 
 export const closeHelpPanel = () => {

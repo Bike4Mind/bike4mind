@@ -79,6 +79,7 @@ beforeEach(() => {
       getSession: vi.fn().mockResolvedValue(null),
       getHeldRelays: vi.fn().mockResolvedValue([]),
       onStreamEvent: vi.fn(() => () => undefined),
+      onAttachmentUploadProgress: vi.fn(() => () => undefined),
       onQueueChanged: vi.fn(() => () => undefined),
       getRunSpend: vi.fn().mockResolvedValue({ status: 'unattributed' }),
     },

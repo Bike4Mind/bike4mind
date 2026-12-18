@@ -6,7 +6,7 @@ import {
   type ViewSnapshot,
 } from '@shared/viewSnapshot';
 import { hostChat } from '../../host/hostChat';
-import { agentNowText } from './activity';
+import { agentNowText, isVerifying } from './activity';
 import type { AgentView, ParentView } from './roster';
 import { isOneClickDecision } from './scene/bubbleAnswer';
 
@@ -27,6 +27,7 @@ function toViewAgent(agent: AgentView): ViewAgent {
     depth: agent.depth,
     updatedAt: agent.updatedAt,
     ...(now && { now }),
+    ...(agent.state === 'working' && !agent.preparing && isVerifying(agent.activity) && { verifying: true }),
     ...(agent.decision &&
       question &&
       agent.state === 'needs-you' && {
@@ -52,6 +53,14 @@ function toViewAgent(agent: AgentView): ViewAgent {
         ...(agent.pr.behind && { behind: true }),
         ...(agent.pr.autoMerge && { autoMerge: true }),
         ...(agent.pr.stale && { stale: true }),
+      },
+    }),
+    ...(agent.review && {
+      review: {
+        kind: agent.review.kind,
+        number: agent.review.pr.number,
+        repo: `${agent.review.pr.owner}/${agent.review.pr.repo}`,
+        ...('stale' in agent.review && agent.review.stale && { stale: true }),
       },
     }),
     ...(agent.usdCost !== undefined && { usdCost: agent.usdCost }),

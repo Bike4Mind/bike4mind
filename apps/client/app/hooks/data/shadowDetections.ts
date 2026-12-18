@@ -7,14 +7,17 @@ import {
   shadowDetectionItemSchema,
   shadowDetectionVerdictEntrySchema,
   type AbuseAssessmentRunResponse,
+  type DetectionCaseAccount,
   SHADOW_DETECTION_BULK_VERDICT_LIMIT,
   type ShadowDetectionBulkVerdictRequest,
+  type ShadowDetectionAccountActivity,
   type ShadowDetectionList,
   type ShadowDetectionListQuery,
   type ShadowDetectionVerdictRequest,
 } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
+import { adminActionCountsQueryKey } from './adminActionCounts';
 import { AI_ADVISORY_QUERY_KEY } from './aiAdvisory';
 import { verdictEvalReportSchema, type VerdictEvalWindowDays } from '@client/app/utils/verdictEval';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -46,7 +49,19 @@ export const shadowDetectionRowSchema = shadowDetectionItemSchema.extend({
 });
 export type ShadowDetectionRow = z.infer<typeof shadowDetectionRowSchema>;
 
-export type ShadowDetectionListResponse = Omit<ShadowDetectionList, 'data'> & { data: ShadowDetectionRow[] };
+/** A case brief account as it arrives over JSON. */
+export type DetectionCaseAccountRow = Omit<DetectionCaseAccount, 'signedUpAt'> & { signedUpAt: string | null };
+
+/** An account's API key use and signup grant as they arrive over JSON. */
+export type DetectionAccountActivityRow = Omit<ShadowDetectionAccountActivity, 'lastApiKeyUseAt'> & {
+  lastApiKeyUseAt: string | null;
+};
+
+export type ShadowDetectionListResponse = Omit<ShadowDetectionList, 'data' | 'caseAccounts' | 'accountActivity'> & {
+  data: ShadowDetectionRow[];
+  caseAccounts: DetectionCaseAccountRow[];
+  accountActivity: DetectionAccountActivityRow[];
+};
 
 export function useShadowDetections(query: ShadowDetectionListQuery) {
   return useQuery({
@@ -87,6 +102,7 @@ export function useShadowDetectionVerdict() {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: SHADOW_DETECTIONS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: AI_ADVISORY_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: adminActionCountsQueryKey }),
       ]),
   });
 }
@@ -139,6 +155,7 @@ export function useShadowDetectionBulkVerdict() {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: SHADOW_DETECTIONS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: AI_ADVISORY_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: adminActionCountsQueryKey }),
       ]),
   });
 }

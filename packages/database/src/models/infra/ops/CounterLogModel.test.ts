@@ -680,40 +680,32 @@ describe('findYoungAccountSpend', () => {
   });
 });
 
-describe('findSpendChannelsByUsers', () => {
-  const windowStart = new Date('2026-06-01T11:00:00.000Z');
-  const windowEnd = new Date('2026-06-01T12:00:00.000Z');
-  const inside = new Date('2026-06-01T11:30:00.000Z');
-  const insert = (ownerId: string, credits: number, source: string | undefined, createdAt: Date = inside) =>
-    mongoose.connection.collection('credittransactions').insertOne({
-      ownerId,
-      ownerType: 'User',
-      type: 'text_generation_usage',
-      credits: -credits,
-      createdAt,
-      ...(source === undefined ? {} : { source }),
-    });
-
-  it('splits in-window AI spend into API and chat, leaving agent, system and unclassified rows in neither', async () => {
-    await insert('api-user', 300, 'api');
-    await insert('api-user', 20, 'system');
-    await insert('api-user', 900, 'web', new Date('2026-06-01T10:00:00.000Z'));
-    await insert('mixed-user', 100, 'api');
-    await insert('mixed-user', 50, 'web');
-    await insert('mixed-user', 25, 'cli');
-    await insert('mixed-user', 5, 'desktop');
-    await insert('mixed-user', 7, 'agent');
-    await insert('mixed-user', 9, undefined);
-
-    expect(
-      await counterLogRepository.findSpendChannelsByUsers(
-        ['api-user', 'mixed-user', 'idle-user'],
-        windowStart,
-        windowEnd
-      )
-    ).toEqual({
-      'api-user': { apiCredits: 300, chatCredits: 0 },
-      'mixed-user': { apiCredits: 100, chatCredits: 80 },
-    });
+describe('activity report person provenance facet', () => {
+  it('filters services and the deleted placeholder and canonicalizes before its cardinality limit', async () => {
+    const person = 'a'.repeat(24); // Deliberately no User row: binding must still validate this person later.
+    await CounterLog.insertMany([
+      logFor(person, inWindow),
+      logFor(person.toUpperCase(), inWindow),
+      logFor('fleet-usage-export', inWindow),
+      logFor('SYSTEM', inWindow),
+      logFor('0'.repeat(24), inWindow),
+    ]);
+    const [unbounded] = await counterLogRepository.metricsByDate(REPORT_DATE);
+    const [bounded] = await counterLogRepository.metricsByDate(REPORT_DATE, undefined, 1);
+    expect(bounded.privacySubjectIds).toEqual([person]);
+    expect(bounded).toEqual({ ...unbounded, privacySubjectIds: [person] });
+    expect(bounded.thisWeek).toEqual([{ _id: 'Model Started', count: 5 }]);
+  });
+  it('retains a real comparison-only subject and rejects genuine person overflow', async () => {
+    const person = 'a'.repeat(24);
+    await CounterLog.insertMany([
+      logFor(person, new Date('2026-05-25T12:00:00.000Z')),
+      ...Array.from({ length: 4 }, (_, index) => logFor(`service-${index}`, inWindow)),
+    ]);
+    expect((await counterLogRepository.metricsByDate(REPORT_DATE, undefined, 1))[0].privacySubjectIds).toEqual([
+      person,
+    ]);
+    await CounterLog.create(logFor('b'.repeat(24), inWindow));
+    await expect(counterLogRepository.metricsByDate(REPORT_DATE, undefined, 1)).rejects.toThrow('exceeds its limit');
   });
 });

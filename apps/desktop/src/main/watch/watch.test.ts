@@ -79,7 +79,7 @@ describe('WatchService', () => {
       toolCalls: [
         {
           id: `c-${approvalId}`,
-          name: 'bash',
+          name: 'bash_execute',
           input: { command: 'ls' },
           status: 'awaiting-approval',
           approvalId,
@@ -93,17 +93,19 @@ describe('WatchService', () => {
   function setup(overrides: Partial<WatchSources> = {}) {
     let sessions = [session('root', null), session('a', 'root')];
     const messages = new Map<string, ChatMessage[]>();
-    const resolveApproval = vi.fn();
+    const respondToApproval = vi.fn(async () => undefined);
     const warn = vi.fn();
     const service = new WatchService({
+      available: () => true,
       listSessions: async () => sessions,
       sessionStatuses: () => [],
       sessionMessages: async id => messages.get(id) ?? [],
-      resolveApproval,
+      respondToApproval,
       warn,
       now: () => T0,
       ...overrides,
     });
+    service.start();
     const status = async (sessionId: string, value: ChatSessionStatusEvent['status']) => {
       service.observeStatus({ sessionId, status: value });
       await service.settled();
@@ -111,7 +113,7 @@ describe('WatchService', () => {
     return {
       service,
       messages,
-      resolveApproval,
+      respondToApproval,
       warn,
       status,
       setSessions: (next: ChatSessionSummary[]) => {
@@ -144,23 +146,45 @@ describe('WatchService', () => {
       expect(listener).toHaveBeenLastCalledWith(snapshot);
     });
 
+    it('reads an agent with only an unread finished reply as done, not waiting on the user', async () => {
+      const { service } = setup();
+      service.observeStatus({ sessionId: 'a', status: 'needs-action', unreadReply: true });
+      await service.settled();
+
+      const snapshot = service.snapshot();
+      expect(snapshot.needsYouCount).toBe(0);
+      expect(snapshot.overall).not.toBe('needs-you');
+      expect(snapshot.orchestrations[0]?.agents[0]?.state).not.toBe('needs-you');
+    });
+
+    it('counts an agent as waiting once an approval follows its unread finished reply', async () => {
+      const { service, messages } = setup();
+      service.observeStatus({ sessionId: 'a', status: 'needs-action', unreadReply: true });
+      await service.settled();
+      messages.set('a', [waitingMessage('approval-1')]);
+      service.observeStatus({ sessionId: 'a', status: 'needs-action' });
+      await service.settled();
+
+      expect(service.snapshot().needsYouCount).toBe(1);
+    });
+
     it('answers a quick approval through the approval gate, once only', async () => {
-      const { service, messages, status, resolveApproval } = setup();
+      const { service, messages, status, respondToApproval } = setup();
       messages.set('a', [waitingMessage('approval-1')]);
       await status('a', 'needs-action');
 
       await expect(service.respond('approval-1', 'once')).resolves.toBe(true);
-      expect(resolveApproval).toHaveBeenCalledWith('approval-1', { decision: 'once' });
+      expect(respondToApproval).toHaveBeenCalledWith('approval-1', { decision: 'once' });
     });
 
     it('refuses an id that is not pending, or one that needs the full card', async () => {
-      const { service, messages, status, resolveApproval } = setup();
+      const { service, messages, status, respondToApproval } = setup();
       messages.set('a', [waitingMessage('risky', { approvalIrreversible: true })]);
       await status('a', 'needs-action');
 
       await expect(service.respond('risky', 'once')).resolves.toBe(false);
       await expect(service.respond('answered-in-app', 'deny')).resolves.toBe(false);
-      expect(resolveApproval).not.toHaveBeenCalled();
+      expect(respondToApproval).not.toHaveBeenCalled();
     });
 
     it('drops an approval once its session stops waiting', async () => {
@@ -182,7 +206,7 @@ describe('WatchService', () => {
       service.observeStream({
         type: 'tool-start',
         sessionId: 'a',
-        call: { id: 'c-approval-2', name: 'bash', input: { command: 'ls' }, status: 'awaiting-approval' },
+        call: { id: 'c-approval-2', name: 'bash_execute', input: { command: 'ls' }, status: 'awaiting-approval' },
       } as never);
       await service.settled();
       expect(service.snapshot().pending.map(item => item.approvalId)).toEqual(['approval-1', 'approval-2']);
@@ -230,14 +254,14 @@ describe('WatchService', () => {
       service.observeStream({
         type: 'tool-start',
         sessionId: 'a',
-        call: { id: 'c', name: 'read_file', input: { path: 'src/index.ts' }, status: 'running' },
+        call: { id: 'c', name: 'file_read', input: { path: 'src/index.ts' }, status: 'running' },
       } as never);
       expect(listener).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(STREAM_THROTTLE_MS);
       await service.settled();
       expect(listener).toHaveBeenCalledTimes(1);
-      expect(service.snapshot().orchestrations[0].agents[0].activity).toBe('read_file index.ts');
+      expect(service.snapshot().orchestrations[0].agents[0].activity).toBe('Reading index.ts');
     });
 
     it('re-reads everything from the new scope after an account change', async () => {
@@ -315,7 +339,7 @@ describe('trayPresentation', () => {
       title: 'Ship the release',
       agents: [
         { id: 'a', title: 'Tests', state: 'needs-you', activity: null },
-        { id: 'b', title: 'Docs', state: 'working', activity: 'read_file README.md' },
+        { id: 'b', title: 'Docs', state: 'working', activity: 'Reading README.md' },
       ],
       sessions: [],
       statuses: {},
@@ -338,7 +362,7 @@ describe('trayPresentation', () => {
         rootId: 'root',
         agentTitle: 'Tests',
         orchestrationTitle: 'Ship the release',
-        summary: 'bash pnpm test',
+        summary: 'Run pnpm test',
         quick: true,
         since: 1,
       },
@@ -383,7 +407,7 @@ describe('trayPresentation', () => {
       expect(items[2]).toMatchObject({
         kind: 'approval',
         approvalId: 'approval-1',
-        label: 'Tests: bash pnpm test',
+        label: 'Tests: Run pnpm test',
         quick: true,
       });
       expect(items[4]).toMatchObject({
@@ -391,7 +415,7 @@ describe('trayPresentation', () => {
         label: 'Ship the release',
         agents: [
           { sessionId: 'a', label: '\u25CF Tests' },
-          { sessionId: 'b', label: '\u25D0 Docs - read_file README.md' },
+          { sessionId: 'b', label: '\u25D0 Docs - Reading README.md' },
         ],
       });
     });
@@ -430,7 +454,7 @@ describe('trayPresentation', () => {
   });
 
   describe('approval rows', () => {
-    const summary = `bash $ ${'x'.repeat(QUICK_SUMMARY_MAX - 'bash $ '.length)}`;
+    const summary = `bash $ ${'x'.repeat(QUICK_SUMMARY_MAX - 'Run '.length)}`;
     const withPending = (quick: boolean) =>
       trayPresentation(
         {
@@ -488,7 +512,7 @@ describe('tray', () => {
           rootId: 'root',
           agentTitle: 'Tests',
           orchestrationTitle: 'Root',
-          summary: 'bash ls',
+          summary: 'Run ls',
           quick: true,
           since: 1,
         },
@@ -498,7 +522,7 @@ describe('tray', () => {
           rootId: 'root',
           agentTitle: 'Tests',
           orchestrationTitle: 'Root',
-          summary: 'bash rm -rf build',
+          summary: 'Run rm -rf build',
           quick: false,
           since: 2,
         },
@@ -537,7 +561,7 @@ describe('tray', () => {
 
     it('approves once and denies through the handlers', () => {
       const { handlers, template, byLabel, click } = setup();
-      const approval = byLabel(template(), 'Tests: bash ls');
+      const approval = byLabel(template(), 'Tests: Run ls');
       const submenu = approval?.submenu as MenuItemConstructorOptions[];
       click(byLabel(submenu, 'Approve once'));
       click(byLabel(submenu, 'Deny'));
@@ -547,7 +571,7 @@ describe('tray', () => {
 
     it('sends a request that needs the full card to the app instead', () => {
       const { handlers, template, byLabel, click } = setup();
-      const submenu = byLabel(template(), 'Tests: bash rm -rf build')?.submenu as MenuItemConstructorOptions[];
+      const submenu = byLabel(template(), 'Tests: Run rm -rf build')?.submenu as MenuItemConstructorOptions[];
       expect(byLabel(submenu, 'Approve once')).toBeUndefined();
       click(submenu.find(item => item.label?.startsWith('Review in Bike4Mind')));
       expect(handlers.focus).toHaveBeenCalledWith({ sessionId: 'a', rootId: 'root' });

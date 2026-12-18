@@ -6,8 +6,10 @@ const h = vi.hoisted(() => ({
   warn: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database/auth', () => ({
+vi.mock('@bike4mind/database/models/auth/SideAppRefusalModel', () => ({
   sideAppRefusalRepository: { record: h.record },
+}));
+vi.mock('@bike4mind/database/models/auth/SideAppRefusalCounterModel', () => ({
   sideAppRefusalCounterRepository: { increment: h.increment },
 }));
 vi.mock('@bike4mind/observability', () => ({ Logger: { globalInstance: { warn: h.warn } } }));

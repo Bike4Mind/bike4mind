@@ -101,6 +101,17 @@ describe('shadowDetectionSignalTrip', () => {
     expect(shadowDetectionSignalTrip(signal(key, observed, threshold))).toBe(expected);
   });
 
+  it.each([
+    ['farmSignals', 2, 2, 'atLeast'],
+    ['apiOnlySpend', 1, 1, 'atLeast'],
+    ['minutesToApiKey', 5, 10, 'atMost'],
+    ['minutesToAuthenticator', 5, 10, 'atMost'],
+    ['youngNetworkPeers', 3, 2, 'atLeast'],
+    ['linkedFlaggedAccounts', 1, 1, 'atLeast'],
+  ] as const)('still explains an existing youngAccountSpend detection: %s', (key, observed, threshold, expected) => {
+    expect(shadowDetectionSignalTrip(signal(key, observed, threshold))).toBe(expected);
+  });
+
   it('never trips a signal with no known rule or no numbers', () => {
     expect(shadowDetectionSignalTrip(signal('accountCredits', 500, 100))).toBeNull();
     expect(shadowDetectionSignalTrip(signal('ipSignups', null, 2))).toBeNull();

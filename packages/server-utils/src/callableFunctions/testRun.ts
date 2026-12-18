@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   BadRequestError,
   ConflictError,
+  FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE,
   NotFoundError,
   ServiceUnavailableError,
   UnprocessableEntityError,
@@ -166,7 +167,11 @@ export async function prepareServerRun(
     throw new ServiceUnavailableError('The server runtime did not answer. Try again.', { code: 'runtime_unavailable' });
   }
   if (!read.ok) {
-    throw new UnprocessableEntityError('The server could not read the function contract.', {
+    const message =
+      read.reason === 'tool_call_outside_run'
+        ? FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE
+        : 'The server could not read the function contract.';
+    throw new UnprocessableEntityError(message, {
       code: 'contract_unreadable',
       outcome: read.outcome,
       ...(read.reason ? { reason: read.reason } : {}),

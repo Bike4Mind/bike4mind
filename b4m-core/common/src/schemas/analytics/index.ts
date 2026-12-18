@@ -28,3 +28,4 @@ export * from './events/marketingReports';
 export * from './events/briefcase';
 export * from './events/firstRun';
 export * from './events/mfaEnrollment';
+export * from './events/desktop';

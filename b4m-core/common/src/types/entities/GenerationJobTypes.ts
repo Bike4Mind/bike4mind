@@ -1,3 +1,4 @@
+import type { IImageProviderUsage } from '../../imageProviderUsage';
 import type { CompletionSource } from '../analytics';
 import type { GeneratedAssetSaveSkippedReason } from '../../generatedAsset';
 import type { GenerationProviderJobHandle, ProviderOutput } from '../../generation';
@@ -169,6 +170,7 @@ export type ImageJobPurpose = (typeof IMAGE_JOB_PURPOSES)[number];
  * polls, and the provider's delivery URL (never its bytes) until the store step downloads it.
  */
 export type ImageJobPayload = {
+  imageProviderUsage?: IImageProviderUsage;
   request: StoredImageRequest;
   /** Absent for a plain render. Server-set: a client cannot ask for it on the image-jobs route. */
   purpose?: ImageJobPurpose;
@@ -254,7 +256,7 @@ export type SoundEffectJobPayload = {
   /** As SpeechJobPayload.saveToFiles. */
   saveToFiles: boolean;
   sessionId?: string;
-  /** The client a public API request came from (cli, desktop, api), stamped on its ledger row and usage event. */
+  /** The client a public API request came from (cli, desktop, mcp, api), stamped on its ledger row and usage event. */
   usageSource?: CompletionSource;
   output?: AudioJobOutput;
 };

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, Schema, model } from 'mongoose';
 import type { ISkillListingImport } from '@bike4mind/common';
 

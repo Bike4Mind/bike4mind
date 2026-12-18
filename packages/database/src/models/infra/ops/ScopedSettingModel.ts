@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import {
   IScopedSetting,
@@ -104,7 +105,7 @@ class ScopedSettingsRepository extends BaseRepository<IScopedSetting> implements
     const doc = await this.model.findOneAndUpdate(
       { scopeLevel: write.scopeLevel, scopeId: write.scopeId, settingName: write.settingName, deletedAt: null },
       { $set: { settingValue: write.settingValue, ownerType: write.ownerType } },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     return doc.toJSON();
   }

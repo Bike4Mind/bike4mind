@@ -5,8 +5,8 @@ import {
   IUserRepository,
   isOrgServiceAccountOf,
   orgServiceAccountEmail,
+  NotFoundError,
 } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
 
 interface OrgServiceAccountAdapters {
   db: {

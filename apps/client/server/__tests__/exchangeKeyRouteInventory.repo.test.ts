@@ -42,11 +42,15 @@ const ALLOWED_CONTRACTS = new Set([
   'sendChatMessage',
   'startAgentExecution',
   'getAgentExecution',
+  'cancelAgentExecution',
   'createCompletion',
   'createCompletionRun',
   'getCompletionRunUsage',
   // Declares ai:generate, but its handler refuses an exchange key (REFUSING_ROUTES).
   'getCompletionRunEvaluation',
+  // Both declare AI scopes for MCP keys. Their handlers refuse exchange keys (REFUSING_ROUTES).
+  'getMcpConfirmation',
+  'withdrawMcpConfirmation',
   'raiseCompletionRunBudget',
   'synthesizeSpeech',
   'generateMusic',
@@ -64,10 +68,12 @@ const ALLOWED_CONTRACTS = new Set([
   'createEmbeddings',
   'listEmbeddingModels',
   'createTextRefinement',
+  'createMediumDescription',
   'createDecision',
   'listDecisionModels',
   'getQuest',
   'listQuestFiles',
+  'stopQuest',
   'createSession',
   'listCreditTransactions',
   'cancelVideoGeneration',
@@ -93,6 +99,8 @@ const ALLOWED_CONTRACTS = new Set([
   'searchWeb',
   'fetchWebPage',
   'getCurrentWeather',
+  // Declares ai:generate for ordinary keys; verifyApiKey refuses an exchange key because its route passes no `allowExchangeKeys`.
+  'createSessionTurn',
   // Listed because they declare ai:generate; their handlers refuse an exchange key (REFUSING_ROUTES).
   'createDelegation',
   'getDelegation',
@@ -151,6 +159,7 @@ const ALLOWED_ENDPOINTS = [
   'GET /api/v1/image-jobs/:id',
   'GET /api/v1/image-models',
   'GET /api/v1/me',
+  'GET|DELETE /api/v1/mcp-confirmations/:id',
   'GET /api/v1/models',
   'GET|PATCH /api/v1/obligations/:id',
   'GET|POST /api/v1/obligations',
@@ -158,6 +167,7 @@ const ALLOWED_ENDPOINTS = [
   'GET /api/v1/music-models',
   'GET /api/v1/quests/:id',
   'GET /api/v1/quests/:id/files',
+  'POST /api/v1/quests/:id/stop',
   'GET /api/v1/scene-compositions/:id',
   'GET /api/v1/video-generations/:id',
   'GET /api/v1/video-models',
@@ -182,6 +192,7 @@ const ALLOWED_ENDPOINTS = [
   'POST /api/transforms/batch',
   'POST /api/user-api-keys/:id/callback-secret',
   'POST /api/v1/agent-executions',
+  'POST /api/v1/agent-executions/:id/cancel',
   'POST /api/v1/completion-runs',
   'POST /api/v1/completion-runs/:runId/budget',
   'POST /api/v1/decisions',
@@ -190,6 +201,7 @@ const ALLOWED_ENDPOINTS = [
   'POST /api/v1/image-edits',
   'POST /api/v1/image-generations',
   'POST /api/v1/image-jobs/:id/cancel',
+  'POST /api/v1/medium-descriptions',
   'POST /api/v1/music-generations/:id/cancel',
   'POST /api/v1/scene-compositions/:id/cancel',
   'POST /api/v1/sessions',
@@ -199,10 +211,12 @@ const ALLOWED_ENDPOINTS = [
   'POST /api/v1/tools/web-search',
   'POST /api/v1/transcriptions',
   'POST /api/v1/transcriptions/uploads',
+  'POST /api/v1/turns',
   'POST /api/v1/video-generations/:id/cancel',
   'POST /api/v1/voice/sessions',
   'POST /api/v1/voice/sessions/:id/end',
   'POST /api/voice/v2/sessions/:id/activity',
+  'POST /api/mcp',
   'POST /api/mcp/functions',
   'GET /api/v1/functions',
   'GET /api/v1/functions/:id',
@@ -224,28 +238,55 @@ const ALLOWED_ENDPOINTS = [
   'PUT /api/v1/functions/:id/sources',
   'POST /api/v1/functions/:id/test-runs',
   'GET /api/v1/functions/mine',
+  'GET /api/agent-executions/:id',
+  'POST /api/blog/generate-featured-image',
+  'POST /api/briefcase/catalog',
+  'POST /api/mementos/create',
+  'GET /api/mementos',
+  'GET /api/organizations',
+  'GET /api/organizations/:id',
+  'GET /api/reg-invites',
+  'GET /api/settings/fetch',
+  'GET /api/settings/serverConfig',
+  'GET /api/usage',
+  'GET /api/users',
 ];
 
 // Routes whose door admits ai:generate but whose per-method check narrows it, so the registry omits them.
 const DOOR_ONLY_ROUTES = ['files/[id]/index.ts'];
 
 // Doors whose scope list the generator cannot resolve. Each needs a reason.
-const UNRESOLVABLE_DOOR_ALLOWLIST: Record<string, string> = {};
+const UNRESOLVABLE_DOOR_ALLOWLIST: Record<string, string> = {
+  'mcp/tools.ts': 'scopes are the overlay-declared union, known at codegen time; never an exchange scope',
+};
 
 // Scoped routes an exchange key may not use (credential management, other users' profiles,
 // gamification, delegations): each refuses an exchange key in its handler.
 const REFUSING_ROUTES = [
+  'agent-executions/[id]/index.ts',
+  'blog/generate-featured-image.ts',
+  'briefcase/catalog.ts',
   'gears/status.ts',
+  'mementos/create.ts',
+  'mementos/index.ts',
   'oauth/userinfo.ts',
+  'organizations/[id]/index.ts',
+  'organizations/index.ts',
+  'reg-invites/index.ts',
+  'settings/fetch.ts',
+  'settings/serverConfig.ts',
   'transforms/batch.ts',
   'transforms/batch/[id].ts',
+  'usage/index.ts',
   'user-api-keys/[id]/callback-secret.ts',
   'users/[id]/index.ts',
-  'v1/delegations/index.ts',
-  'v1/delegations/[id].ts',
-  'v1/obligations/index.ts',
-  'v1/obligations/[id].ts',
+  'users/index.ts',
   'v1/completion-runs/[runId]/evaluation.ts',
+  'v1/delegations/[id].ts',
+  'v1/delegations/index.ts',
+  'v1/mcp-confirmations/[id]/index.ts',
+  'v1/obligations/[id].ts',
+  'v1/obligations/index.ts',
 ];
 
 // Scope-less credential and account routes. They stay closed only while they declare no exchange scope.

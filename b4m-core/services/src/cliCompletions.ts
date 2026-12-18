@@ -16,6 +16,8 @@ import {
   withRequestTtlWrites,
   oneHourWritesOf,
   pricingTierForTokens,
+  mergeOpenAiNativeUsageObservations,
+  type IOpenAiNativeUsageObservations,
   publishesCacheReadRate,
   PUBLISHED_CACHE_READ_BACKENDS,
   CreditHolderType,
@@ -38,6 +40,7 @@ import {
   EmptyConversationError,
   hasReadableConversationMessage,
   HTTPError,
+  CompletionUsageRecordingError,
   UnauthorizedError,
   type CompletionSource,
   UNKNOWN_MODEL_ERROR_CODE,
@@ -89,12 +92,19 @@ import {
 import { sentBelowReasoningFloor } from '@bike4mind/llm-adapters/model-sizing';
 import { WORKFLOW_REMINDER_MARKER } from '@bike4mind/agents';
 import { Logger } from '@bike4mind/observability';
+import { isAuditedProviderRoute } from './billing/auditedProviderRoute';
 import { getEffectiveLLMApiKeys } from './apiKeyService';
 import { subtractCredits, isMemberCreditCapExceeded, MEMBER_CREDIT_CAP_MESSAGE } from './creditService';
 import { assertSpendNotFrozen } from './spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from './spendFreezeService/spendFreezeSubjectForHold';
+import {
+  assertKeyMonthlySpendWithinCap,
+  recordKeySpendSafely,
+  type KeySpendMeterDb,
+} from './billing/keyMonthlySpendCap';
 import { notifyOrgEvent } from './organizationService/orgEventObserver';
 import { isCurrentOrgMember } from './organizationService/orgAuthority';
+import { priceCompletionUsage } from './billing/priceCompletionUsage';
 import { timedOutAttemptUsageFields, timedOutUsageOf } from './llm/timedOutAttemptUsage';
 import { InsufficientCreditsError } from './llm/ChatCompletionProcess';
 import type { LimitEventRecord } from './llm/ChatCompletionFeatures';
@@ -235,6 +245,12 @@ export interface CompletionParams {
      * accumulated on the key via incrementSpend for spend-cap enforcement.
      */
     userApiKeys?: IUserApiKeyRepository;
+    /**
+     * The monthly per-key meter and cap (billing/keyMonthlySpendCap.ts). When wired, the cap is checked
+     * before any hold and settled credits meter onto the key and its OAuth grant; it replaces the
+     * userApiKeys increment above, so wire one or the other.
+     */
+    keySpend?: KeySpendMeterDb;
     /** Required: backs the daily token cap and per-minute limit, which are skipped when absent. */
     cache: Pick<ICacheRepository, 'tryAddWithinLimitFixedWindow' | 'tryIncrementWithinLimitFixedWindow'>;
     /** Records each credit refusal for the admin user timeline; must not throw (see ChatCompletionFeatures). */
@@ -446,6 +462,35 @@ function buildClaudeCacheStrategy(
     ...(endsWithReminder ? { historyCacheExcludeTrailingCount: 1 } : {}),
     cacheTTL: cacheTtl,
   };
+}
+
+/**
+ * A caller-echoed Gemini `thought_signature` is kept only for a Gemini backend; no other provider sees it.
+ * Routes like getLlmByModel (@bike4mind/llm-adapters): a catalog adapterFamily wins over the backend.
+ */
+function withoutForeignThoughtSignatures(
+  messages: IMessage[],
+  modelInfo: Pick<ModelInfo, 'backend' | 'adapterFamily'> | undefined
+): IMessage[] {
+  const routesToGemini = modelInfo?.adapterFamily
+    ? modelInfo.adapterFamily === 'gemini'
+    : modelInfo?.backend === ModelBackend.Gemini;
+  if (routesToGemini) return messages;
+  return messages.map(message => {
+    if (
+      !Array.isArray(message.content) ||
+      !message.content.some(b => b?.type === 'tool_use' && 'thought_signature' in b)
+    )
+      return message;
+    return {
+      ...message,
+      content: message.content.map(block => {
+        if (block?.type !== 'tool_use' || !('thought_signature' in block)) return block;
+        const { thought_signature: _geminiOnly, ...rest } = block;
+        return rest;
+      }),
+    } as IMessage;
+  });
 }
 
 /**
@@ -778,6 +823,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       { db: { spendFreezes: db.spendFreezes } }
     );
   }
+  if (db.keySpend) await assertKeyMonthlySpendWithinCap(apiKeyInfo?.keyId, db.keySpend);
 
   if (requestedModelInfo && !supportsAssistantPrefill(requestedModelInfo) && hasAssistantPrefill(messages)) {
     throw new BadRequestError(
@@ -809,12 +855,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     }
   }
   const modelInfo = shadowModelInfo ?? requestedModelInfo;
-  const evaluationFamilyAllowed =
-    modelInfo?.backend === ModelBackend.OpenAI
-      ? !modelInfo.adapterFamily || ['openai-chat', 'openai-responses'].includes(modelInfo.adapterFamily)
-      : modelInfo?.backend === ModelBackend.Anthropic &&
-        (!modelInfo.adapterFamily || modelInfo.adapterFamily === 'anthropic-messages');
-  if (params.evaluation && (shadowModelInfo || !evaluationFamilyAllowed || params.serverTools?.length)) {
+  if (params.evaluation && (shadowModelInfo || !isAuditedProviderRoute(modelInfo) || params.serverTools?.length)) {
     throw new BadRequestError(
       'Evaluation requires exact audited provider routing without server-side client tool execution.'
     );
@@ -1285,7 +1326,18 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     });
 
   const reasoningWithholder = withholdReasoning ? createReasoningWithholder(reasoningChannel) : null;
-  const wrappedOnChunk = async (text: (string | null | undefined)[], info?: CompletionInfo) => {
+  let openAiUsageObservations: IOpenAiNativeUsageObservations | undefined;
+  const observedUsageFields = () => (openAiUsageObservations ? { openAiUsageObservations } : {});
+  const wrappedOnChunk = async (
+    text: (string | null | undefined)[],
+    info?: CompletionInfo & { openAiUsageObservations?: IOpenAiNativeUsageObservations }
+  ) => {
+    if (info?.openAiUsageObservations !== undefined) {
+      openAiUsageObservations = mergeOpenAiNativeUsageObservations(
+        openAiUsageObservations,
+        info.openAiUsageObservations
+      );
+    }
     if (info?.inputTokens) finalInputTokens = info.inputTokens;
     if (info?.outputTokens) finalOutputTokens = info.outputTokens;
     if (info?.cacheReadInputTokens) finalCacheReadTokens = info.cacheReadInputTokens;
@@ -1365,36 +1417,87 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     finalCacheReadTokens = Math.max(finalCacheReadTokens, internal?.accumCacheReadTokens ?? 0);
     finalCacheCreationTokens = Math.max(finalCacheCreationTokens, internal?.accumCacheWriteTokens ?? 0);
   };
+  let completedErrorTurns: TurnUsage[] = [];
+  const errorPricingModel = modelInfo && useServerTools ? structuredClone(modelInfo) : undefined;
+  const captureCompletedErrorTurns = (turns: TurnUsage[] | undefined) => {
+    if (!Array.isArray(turns) || !turns.length || turns.length < completedErrorTurns.length) return;
+    const optionalCountKeys = ['cacheReadInputTokens', 'cacheCreationInputTokens', 'cacheWrite1hInputTokens'] as const;
+    const countKeys = ['inputTokens', 'outputTokens', ...optionalCountKeys] as const;
+    const keys = [...countKeys, 'startedAt', 'finishedAt'] as const;
+    const next: TurnUsage[] = [];
+    for (const turn of turns) {
+      if (!turn || typeof turn !== 'object') return;
+      if (
+        !Number.isSafeInteger(turn.inputTokens) ||
+        turn.inputTokens < 0 ||
+        !Number.isSafeInteger(turn.outputTokens) ||
+        turn.outputTokens < 0
+      )
+        return;
+      for (const key of optionalCountKeys) {
+        const value = turn[key];
+        if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) return;
+      }
+      if ((turn.cacheWrite1hInputTokens ?? 0) > (turn.cacheCreationInputTokens ?? 0)) return;
+      if (
+        [turn.startedAt, turn.finishedAt].some(
+          value => value !== undefined && !Number.isFinite(new Date(value).getTime())
+        )
+      )
+        return;
+      if (
+        !Number.isSafeInteger(
+          turn.inputTokens + turn.outputTokens + (turn.cacheReadInputTokens ?? 0) + (turn.cacheCreationInputTokens ?? 0)
+        )
+      )
+        return;
+      next.push(
+        Object.fromEntries(keys.filter(key => turn[key] !== undefined).map(key => [key, turn[key]])) as TurnUsage
+      );
+    }
+    const normalized = withRequestTtlWrites(next, cacheTtl);
+    if (completedErrorTurns.some((turn, index) => keys.some(key => turn[key] !== normalized[index][key]))) return;
+    for (const key of countKeys) {
+      if (!Number.isSafeInteger(normalized.reduce((sum, turn) => sum + (turn[key] ?? 0), 0))) return;
+    }
+    completedErrorTurns = normalized;
+  };
   const roundBudget = roundBudgetFor;
-  const completionLlm =
-    useServerTools && roundBudget
-      ? gateEveryRound(llm, async (roundMessages, roundOptions, round) => {
-          if (round === 0) return roundOptions;
-          adoptAccumulatedUsage(roundOptions._internal);
-          const spentCredits = usdToCredits(settledUsdCost(chargedModelInfo!));
-          await topUpRunClaim?.(roundMessages, spentCredits);
-          const balance = (await fetchHolder())?.currentCredits ?? 0;
-          const budget = roundBudget(
-            roundMessages,
-            withinRunClaim(balance + reservedCredits - spentCredits, spentCredits)
-          );
-          if (!budget.affordable) {
-            stoppedForCredits = true;
-            logger?.info?.('[CLI_CREDITS] Tool loop stopped: the balance or run budget cannot pay for another round', {
-              model,
-              round,
-              spentCredits,
-              requiredCredits: budget.minimumCredits,
-              runCredits,
-            });
-            return null;
-          }
-          return capRoundOutput(roundOptions, budget.outputTokens);
-        })
-      : llm;
+  const completionLlm = useServerTools
+    ? gateEveryRound(llm, async (roundMessages, roundOptions, round) => {
+        if (round === 0) return roundOptions;
+        captureCompletedErrorTurns(roundOptions._internal?.accumTurnUsage);
+        if (!roundBudget) return roundOptions;
+        adoptAccumulatedUsage(roundOptions._internal);
+        const spentCredits = usdToCredits(settledUsdCost(chargedModelInfo!));
+        await topUpRunClaim?.(roundMessages, spentCredits);
+        const balance = (await fetchHolder())?.currentCredits ?? 0;
+        const budget = roundBudget(
+          roundMessages,
+          withinRunClaim(balance + reservedCredits - spentCredits, spentCredits)
+        );
+        if (!budget.affordable) {
+          stoppedForCredits = true;
+          logger?.info?.('[CLI_CREDITS] Tool loop stopped: the balance or run budget cannot pay for another round', {
+            model,
+            round,
+            spentCredits,
+            requiredCredits: budget.minimumCredits,
+            runCredits,
+          });
+          return null;
+        }
+        return capRoundOutput(roundOptions, budget.outputTokens);
+      })
+    : llm;
   try {
     if (!params.evaluation) await params.onReady?.();
-    await completionLlm.complete(runModel, messages, completionOptions, wrappedOnChunk);
+    await completionLlm.complete(
+      runModel,
+      withoutForeignThoughtSignatures(messages, modelInfo),
+      completionOptions,
+      wrappedOnChunk
+    );
     if (stoppedForCredits) finalStopReason = 'max_tokens';
     const heldText = reasoningWithholder?.flush();
     if (heldText) await onChunk([heldText]);
@@ -1421,10 +1524,12 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       const isRefusal = error instanceof Error && isSafetyRefusalError(error);
       const recordsUsage = enforceCredits || params.alwaysRecordUsage;
       const timeoutUsage = timedOutUsageOf(error);
+      if (completedErrorTurns.length) captureCompletedErrorTurns(finalTurnUsage);
       if (modelInfo && recordsUsage && timeoutUsage) {
         db.usageEvents
           ?.record({
             requestId,
+            ...observedUsageFields(),
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1438,12 +1543,49 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
           })
           .catch(err => logger?.warn?.('Failed to record timed-out usage event', err));
       } else if (
+        errorPricingModel &&
+        recordsUsage &&
+        completedErrorTurns.some(
+          turn => turn.inputTokens || turn.outputTokens || turn.cacheReadInputTokens || turn.cacheCreationInputTokens
+        )
+      ) {
+        const usage = priceCompletionUsage(errorPricingModel, { turnUsage: completedErrorTurns });
+        try {
+          if (!db.usageEvents) throw new Error('Usage recording is unavailable');
+          await db.usageEvents.record({
+            requestId,
+            ...observedUsageFields(),
+            userId,
+            ownerId: holderId,
+            ownerType: holderType,
+            run: runLineage,
+            feature: 'completion_api',
+            source,
+            apiKeyId: apiKeyInfo?.keyId,
+            provider: requestedModelInfo!.backend,
+            model,
+            ...executedModelFields(requestedModelInfo!, shadowModelInfo),
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            cachedInputTokens: usage.cachedInputTokens,
+            cacheWriteTokens: usage.cacheWriteTokens,
+            costUsd: usage.costUsd,
+            ...usage.priceStamp,
+            creditsCharged: 0,
+            status: isRefusal ? 'refusal' : 'error',
+            latencyMs: Date.now() - completionStartTime,
+          });
+        } catch (recordError) {
+          throw new CompletionUsageRecordingError(error, recordError);
+        }
+      } else if (
         modelInfo &&
         ((isRefusal && recordsUsage) || (params.alwaysRecordUsage && (finalInputTokens > 0 || finalOutputTokens > 0)))
       ) {
         db.usageEvents
           ?.record({
             requestId,
+            ...observedUsageFields(),
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1561,6 +1703,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     db.usageEvents
       ?.record({
         requestId,
+        ...observedUsageFields(),
         userId,
         ownerId: holderId,
         ownerType: holderType,
@@ -1828,7 +1971,9 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   // toggle is off (the normal embed case). Fire-and-forget like recordUsageEvent:
   // the completion already streamed, so a lost increment (slight under-count)
   // beats delaying the response close on an extra round trip.
-  if (modelInfo && apiKeyInfo?.keyId && db.userApiKeys && finalCredits > 0) {
+  if (modelInfo && apiKeyInfo?.keyId && db.keySpend) {
+    await recordKeySpendSafely(apiKeyInfo.keyId, finalCredits, db.keySpend, logger ?? new Logger());
+  } else if (modelInfo && apiKeyInfo?.keyId && db.userApiKeys && finalCredits > 0) {
     const keyId = apiKeyInfo.keyId;
     db.userApiKeys
       .incrementSpend(keyId, finalCredits)

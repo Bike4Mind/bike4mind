@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import { WORKSPACE_SURFACES } from '@bike4mind/common';
+
 import { getThemeConfig } from '@client/app/utils/themes';
 
 /**
@@ -63,12 +63,18 @@ vi.mock('..', () => ({
 }));
 
 import NotebookSideNav from './index';
+import { premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
 // Found by shape rather than by name, so the hosting cases follow whichever workspace the registry
 // carries rather than pinning one overlay's surface into core's tests.
-const workspace = WORKSPACE_SURFACES.find(surface => surface.id !== null);
+const workspace = premiumWorkspaceSurfaces.find(surface => surface.id !== null);
 if (!workspace?.id) throw new Error('expected a registered workspace');
 
 function renderAt(

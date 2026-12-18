@@ -1,0 +1,8 @@
+{
+  "label": "Desktop",
+  "position": 3,
+  "link": {
+    "type": "doc",
+    "id": "desktop/index"
+  }
+}

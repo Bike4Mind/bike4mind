@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import {
   FUNCTION_CONTRACT_LIMITS,
   FUNCTION_RESULT_TOO_LARGE_MESSAGE,
+  FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE,
   PYODIDE_VERSION,
   functionJsonBytes,
 } from '@bike4mind/common';
@@ -214,6 +215,11 @@ describe('runCallableFunctionInChild', () => {
     ).toMatchObject({
       outcome: 'memory',
       errorClass: 'MemoryError',
+    });
+    expect(await run(call(reply({ error: FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE })))).toMatchObject({
+      outcome: 'error',
+      errorClass: 'FunctionCallError',
+      reason: 'tool_call_outside_run',
     });
   });
 

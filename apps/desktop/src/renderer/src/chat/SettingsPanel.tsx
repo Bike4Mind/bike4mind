@@ -19,7 +19,9 @@ import ToggleButtonGroup from '@mui/joy/ToggleButtonGroup';
 import Typography from '@mui/joy/Typography';
 import { useColorScheme, useTheme } from '@mui/joy/styles';
 import type { AuthState } from '@shared/auth';
+import type { HostEntry } from '@shared/hostConnection';
 import type { PermissionsState } from '@shared/permissions';
+import { useHostEntries } from '../host/hostRegistry';
 import { updateAttention, updateSummary } from '@shared/update';
 import { EnvironmentPicker } from '../auth/EnvironmentPicker';
 import type { ClaudeImportKind, ClaudeImportState } from '@shared/claudeImport';
@@ -28,10 +30,27 @@ import type { LocalContextFit, LocalContextSetting } from '@shared/localContextS
 import { LocalContextSettings, localContextSummary, useLocalContextSetting } from './LocalContextSettings';
 import { LocalHistorySettings } from './LocalHistorySettings';
 import type { ModelServerView } from '@shared/modelServers';
+import { ConnectionsSettings, connectionsAttention, connectionsSummary } from './ConnectionsSettings';
 import { ModelServersSettings, modelServersSummary, useModelServers } from './ModelServersSettings';
 import { WorktreesSettings } from './WorktreesSettings';
 import { AutoFixAttemptsSettings, autoFixAttemptsSummary, useAutoFixAttempts } from './AutoFixAttemptsSettings';
+import {
+  PrAutomationDefaultsSettings,
+  prAutomationDefaultsSummary,
+  usePrAutomationDefaults,
+} from './PrAutomationDefaultsSettings';
+import type { PrAutomationDefaults, PrDefaultKey } from '@shared/prAutomationDefaults';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
+import {
+  SHELL_SANDBOX_CHOICES,
+  shellSandboxChoice,
+  shellSandboxStored,
+  shellSandboxSummary,
+  useShellSandbox,
+  type ShellSandboxChoice,
+} from './ShellSandboxSetting';
+import type { ShellSandboxSetting } from '@shared/chat';
+import { SandboxNetworkControl } from './SandboxNetworkSettings';
 import type { CuratedListSettings as CuratedListSettingsState } from '@shared/models';
 import { CuratedListSettings, curatedListSummary, useCuratedListSettings } from './CuratedListSettings';
 import { SettingsRow, entryAttentionChip, settingHighlightSx, type ConfigEntry } from './ConfigEntry';
@@ -92,6 +111,10 @@ import {
   type SettingId,
   type SettingsSection,
 } from './settingsNavigation';
+import { ambientGlow, useAmbientGlow, useAmbientGlowPreference } from '../ambientGlow';
+
+/** Centred over the page column rather than the window, since the nav takes the left. */
+const SETTINGS_GLOW = ambientGlow('60%');
 
 const settingsColumnSx = {
   ...contentColumnSx,
@@ -138,6 +161,26 @@ function appearanceEntry(
           </Button>
         ))}
       </ToggleButtonGroup>
+    ),
+  };
+}
+
+function ambientGlowEntry(enabled: boolean, setEnabled: (enabled: boolean) => void): ConfigEntry {
+  return {
+    id: 'ambient-glow',
+    icon: null,
+    label: 'Ambient glow',
+    summary: enabled ? 'On' : 'Off',
+    description: 'A soft glow behind the chat, new chats and Settings. Turn it off for a plain background.',
+    control: (
+      <Switch
+        size="sm"
+        checked={enabled}
+        onChange={event => setEnabled(event.target.checked)}
+        slotProps={{
+          input: { 'aria-label': 'Ambient glow', 'data-testid': 'settings-ambient-glow-switch' },
+        }}
+      />
     ),
   };
 }
@@ -225,6 +268,22 @@ function worktreeEntry(enabled: boolean, toggle: () => void): ConfigEntry {
         }}
       />
     ),
+  };
+}
+
+function prAutomationDefaultsEntry(
+  defaults: PrAutomationDefaults | null,
+  onChange: (option: PrDefaultKey, enabled: boolean) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'pr-automation-defaults',
+    icon: <PullRequestIcon />,
+    label: 'Pull request automations',
+    summary: prAutomationDefaultsSummary(defaults),
+    description:
+      'Which boxes on the pull request bar start ticked when a conversation gets a new pull request: one set for your own, one for pull requests you review. You can still change them for each one.',
+    control: <PrAutomationDefaultsSettings defaults={defaults} onChange={onChange} error={error} />,
   };
 }
 
@@ -535,9 +594,9 @@ function localHistoryEntry(): ConfigEntry {
   return {
     id: 'local-history',
     icon: <FolderIcon />,
-    label: 'Keep history on this device',
-    summary: 'Opted-in conversations and pages stay on this device and remain searchable offline.',
-    description: 'Conversations you opt in stay on this device and are never uploaded.',
+    label: 'Search message text',
+    summary: 'Index your chats on this device so sidebar search finds words inside them. Nothing is uploaded.',
+    description: 'Turning it off removes the indexed message text from this device.',
     control: <LocalHistorySettings />,
   };
 }
@@ -639,6 +698,63 @@ function permissionsEntry(
   };
 }
 
+function sandboxNetworkEntry(): ConfigEntry {
+  return {
+    id: 'sandbox-network',
+    icon: null,
+    label: 'Sandbox network',
+    summary: 'Hosts a sandboxed command may reach through the local proxy.',
+    description:
+      'The hosts a sandboxed command will be able to reach through a local proxy: git hosts and package registries by default, plus the hosts you add. An exact name or a *.suffix (any depth below it, not the name itself). Not enforced yet: this list is stored now and takes effect in a later update.',
+    control: <SandboxNetworkControl />,
+  };
+}
+
+function shellSandboxEntry(
+  setting: ShellSandboxSetting | null,
+  onChange: (enabled: boolean | null) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'shell-sandbox',
+    icon: null,
+    label: 'Run commands in a sandbox',
+    summary: shellSandboxSummary(setting),
+    description:
+      'Agent shell commands that do not need the network run in a sandbox (Seatbelt on macOS, bubblewrap on Linux): they write only inside your shared folders and temp, cannot reach other computers directly or read credential folders, and on macOS Approve for me runs them without asking (on Linux a command whose writes Desktop cannot read still asks first). On macOS, servers on this computer, such as a dev server or a local proxy, stay reachable, so a local proxy can still pass traffic on; on Linux the sandbox has a network of its own, so they do not. A command that needs more asks you first.',
+    control: (
+      <Box>
+        <Select
+          size="sm"
+          value={shellSandboxChoice(setting)}
+          disabled={!setting?.available}
+          onChange={(_event, next: ShellSandboxChoice | null) => {
+            if (next) onChange(shellSandboxStored(next));
+          }}
+          slotProps={{ button: { 'aria-label': 'Run commands in a sandbox' } }}
+          data-testid="settings-shell-sandbox-select"
+          sx={{ minWidth: 220 }}
+        >
+          {SHELL_SANDBOX_CHOICES.map(choice => (
+            <Option
+              key={choice.value}
+              value={choice.value}
+              data-testid={`settings-shell-sandbox-${choice.value}-option`}
+            >
+              {choice.label}
+            </Option>
+          ))}
+        </Select>
+        {error ? (
+          <Typography level="body-xs" color="danger" sx={{ mt: 1 }}>
+            {error}
+          </Typography>
+        ) : null}
+      </Box>
+    ),
+  };
+}
+
 function claudeImportEntry(
   state: ClaudeImportState | null,
   setState: (state: ClaudeImportState) => void,
@@ -692,6 +808,19 @@ function updatesEntry(controller: AppUpdateController): ConfigEntry {
   };
 }
 
+function connectionsEntry(entries: readonly HostEntry[]): ConfigEntry {
+  const attention = connectionsAttention(entries);
+  return {
+    id: 'connections',
+    icon: <ServerIcon />,
+    label: 'Connections',
+    summary: connectionsSummary(entries),
+    description: 'Run sessions on other computers you reach over SSH.',
+    ...(attention ? { attention } : {}),
+    control: <ConnectionsSettings />,
+  };
+}
+
 function modelServersEntry(
   servers: ModelServerView[] | null,
   setServers: (servers: ModelServerView[]) => void,
@@ -724,6 +853,7 @@ const SECTION_ICON: Record<SettingsSection, ReactNode> = {
   notifications: <SoundIcon />,
   agents: <AgentsIcon />,
   models: <ModelsIcon />,
+  connections: <ServerIcon />,
   permissions: <ShieldIcon />,
   privacy: <FolderIcon />,
   advanced: <SlidersIcon />,
@@ -736,6 +866,7 @@ const EXPANDED_SETTINGS = new Set([
   'orchestration-policy',
   'local-context',
   'model-servers',
+  'connections',
   'permissions',
   'claude-import',
   'server',
@@ -754,6 +885,8 @@ function useSettingsEntries(
   importFocus?: ClaudeImportKind
 ): { entries: ConfigEntry[]; appVersion: string } {
   const showDollarCosts = useCostDisplayPreference(state => state.showDollarCosts);
+  const glowEnabled = useAmbientGlowPreference(state => state.enabled);
+  const chooseAmbientGlow = useAmbientGlowPreference(state => state.choose);
   const setShowDollarCosts = useCostDisplayPreference(state => state.setShowDollarCosts);
   const replyStatsPrefs = useReplyStatsPrefs();
   const update = useAppUpdate();
@@ -770,17 +903,21 @@ function useSettingsEntries(
   const setSortByAttention = usePrAttentionSort(state => state.setSortByAttention);
   const [orchestratorSound, toggleOrchestratorSound] = useOrchestratorSound();
   const [autoFixAttempts, setAutoFixAttempts, autoFixAttemptsError] = useAutoFixAttempts();
+  const [prDefaults, setPrDefault, prDefaultsError] = usePrAutomationDefaults();
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
+  const [shellSandbox, setShellSandbox, shellSandboxError] = useShellSandbox();
   const [menuBar, toggleMenuBar] = useMenuBarSetting();
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
   const [localContext, setLocalContext, localContextError, localContextFit] = useLocalContextSetting();
   const [modelServers, setModelServers, modelServersError] = useModelServers();
   const curatedList = useCuratedListSettings();
+  const hosts = useHostEntries();
 
   const entries: ConfigEntry[] = [
     launchPlaceEntry(launchPlace, setLaunchPlace),
     appearanceEntry(mode, setMode, theme.palette.mode),
+    ambientGlowEntry(glowEnabled, chooseAmbientGlow),
     menuBarEntry(menuBar, toggleMenuBar),
     suggestionsEntry(suggestions, toggleSuggestions, suggestionModel),
     nestedSessionsEntry(nestedSessions, toggleNestedSessions),
@@ -790,6 +927,7 @@ function useSettingsEntries(
     orchestratorSoundMixEntry(),
     spawnLocationEntry(spawnLocation, setSpawnLocation),
     worktreeEntry(worktreeDefault, toggleWorktreeDefault),
+    prAutomationDefaultsEntry(prDefaults, (option, enabled) => void setPrDefault(option, enabled), prDefaultsError),
     autoFixAttemptsEntry(autoFixAttempts, next => void setAutoFixAttempts(next), autoFixAttemptsError),
     turnExtensionsEntry(turnExtensions, next => void setTurnExtensions(next), turnExtensionsError),
     {
@@ -824,7 +962,10 @@ function useSettingsEntries(
       curatedList.saving
     ),
     modelServersEntry(modelServers, setModelServers, modelServersError),
+    connectionsEntry(hosts),
     permissionsEntry(permissions, setPermissions, permissionsError, retryPermissions),
+    shellSandboxEntry(shellSandbox, next => void setShellSandbox(next), shellSandboxError),
+    sandboxNetworkEntry(),
     localHistoryEntry(),
     localDataExportEntry(),
     claudeImportEntry(claudeImport, setClaudeImport, importError, retryImport, importFocus),
@@ -890,7 +1031,10 @@ function SectionPage({
   // Keyed on the page's design, not on what rendered: Advanced can be down to one row (Worktrees)
   // while auth loads, and that row still needs its label.
   const single = rows.length === 1 && PAGE_ENTRIES[section].length === 1 ? rows[0] : undefined;
-  const intro = section === 'permissions' ? (rows[0]?.summary ?? '') : SECTION_INTRO[section];
+  const intro =
+    section === 'permissions'
+      ? (rows.find(entry => entry.id === 'permissions')?.summary ?? '')
+      : SECTION_INTRO[section];
   return (
     <Stack spacing={single ? 2 : 3}>
       <PageHeading title={SECTION_LABEL[section]} intro={intro} />
@@ -1063,6 +1207,7 @@ export function SettingsScreen({
 }) {
   const focus = section === 'privacy' ? importFocus : undefined;
   const { entries, appVersion } = useSettingsEntries(auth, focus);
+  const glow = useAmbientGlow();
   const [query, setQuery] = useState('');
   const [highlightRequest, setHighlightRequest] = useState(0);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -1094,6 +1239,8 @@ export function SettingsScreen({
   const navItem = (id: SettingsSection) => (
     <ListItem key={id}>
       <ListItemButton
+        variant={id === 'about' ? 'outlined' : undefined}
+        sx={id === 'about' ? { bgcolor: 'background.level1' } : undefined}
         selected={!searching && id === section}
         onClick={() => openSection(id)}
         data-testid={`settings-nav-${id}-btn`}
@@ -1121,7 +1268,10 @@ export function SettingsScreen({
   );
 
   return (
-    <Stack sx={{ height: '100vh', bgcolor: 'background.body' }} data-testid="settings-panel">
+    <Stack
+      sx={{ height: '100vh', bgcolor: 'background.body', backgroundImage: glow ? SETTINGS_GLOW : undefined }}
+      data-testid="settings-panel"
+    >
       {/* ProfileScreen's header, with its column set over the page beside the nav rather than the
           whole window, so the back button lines up with the page below it: shares settingsColumnSx with the page column. */}
       <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', pl: `${SETTINGS_NAV_WIDTH}px`, ...columnStackSx }}>

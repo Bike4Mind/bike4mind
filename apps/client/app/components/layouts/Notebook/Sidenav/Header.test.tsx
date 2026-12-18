@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
   setInboxIndex: vi.fn(),
   navigate: vi.fn(),
   openExternalLinkByKey: vi.fn(),
-  optiVisible: false,
+  logoTarget: null as { routePrefix: string; label: string; primaryNav?: { label: string } } | null,
   inbox: [{ userId: 'SYSTEM', readAt: null }] as Array<{ userId: string; readAt: string | null }>,
 }));
 
@@ -22,7 +22,7 @@ vi.mock('@client/app/contexts/ModalTriggerContext', () => ({
   useModalTrigger: () => ({ triggerModalByTag: vi.fn() }),
 }));
 vi.mock('@client/app/hooks/useAppVersion', () => ({ useAppVersion: () => ({ data: undefined }) }));
-vi.mock('@client/app/hooks/data/opti', () => ({ useOptiVisible: () => h.optiVisible }));
+vi.mock('@client/app/hooks/data/workspaceAccess', () => ({ useLogoTargetWorkspace: () => h.logoTarget }));
 vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsTablet: () => false }));
 vi.mock('@client/app/hooks/useGetLogo', () => ({ default: () => 'logo.png' }));
 vi.mock('@client/app/contexts/InboxContext', () => ({
@@ -80,7 +80,7 @@ describe('SideNavHeader logo target', () => {
   beforeEach(() => {
     h.navigate.mockClear();
     h.openExternalLinkByKey.mockClear();
-    h.optiVisible = false;
+    h.logoTarget = null;
   });
 
   const renderHeader = () =>
@@ -91,10 +91,10 @@ describe('SideNavHeader logo target', () => {
     );
 
   it('opens the workspace when it is visible to the user', () => {
-    h.optiVisible = true;
+    h.logoTarget = { routePrefix: '/acme', label: 'Acme', primaryNav: { label: 'Acme' } };
     renderHeader();
     fireEvent.click(screen.getByAltText(/logo$/));
-    expect(h.navigate).toHaveBeenCalledWith({ to: '/opti' });
+    expect(h.navigate).toHaveBeenCalledWith({ href: '/acme' });
     expect(h.openExternalLinkByKey).not.toHaveBeenCalled();
   });
 

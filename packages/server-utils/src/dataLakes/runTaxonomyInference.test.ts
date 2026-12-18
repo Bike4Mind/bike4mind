@@ -9,6 +9,7 @@ vi.mock('openai', () => {
   return { default: OpenAI };
 });
 
+import { Logger } from '@bike4mind/observability';
 import { runTaxonomyInference, emptyTaxonomyResponse } from './runTaxonomyInference';
 
 const completionWith = (content: string | null) => ({
@@ -56,6 +57,19 @@ describe('runTaxonomyInference', () => {
     const result = await runTaxonomyInference('key', [], { existingPrefix: 'acme:' });
 
     expect(result).toEqual(emptyTaxonomyResponse('acme:'));
+  });
+
+  it('warns with the model and finish_reason when a reasoning reply is cut off empty', async () => {
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
+    createMock.mockResolvedValue({ choices: [{ message: { content: '' }, finish_reason: 'length' }] });
+
+    await runTaxonomyInference('key', [], { existingPrefix: 'acme:' });
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ model: expect.any(String), finishReason: 'length' })
+    );
+    warn.mockRestore();
   });
 
   it('returns an empty result for blank content', async () => {

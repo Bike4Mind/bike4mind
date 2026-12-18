@@ -13,6 +13,7 @@ import en from '@client/app/locales/en.json';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  invitesOptions: vi.fn(),
   put: vi.fn(),
   share: vi.fn(),
   confirm: vi.fn<(options: { onOk: () => Promise<void> }) => void>(),
@@ -35,6 +36,7 @@ const mocks = vi.hoisted(() => ({
     currentSeats: number;
     availableSeats: number;
     pendingSeats?: number;
+    pendingSeatsKnown?: boolean;
   },
   membersState: { isLoading: false, isError: false },
   refetch: vi.fn(),
@@ -73,8 +75,11 @@ vi.mock('@client/app/hooks/data/invites', () => ({
   },
 }));
 vi.mock('@client/app/hooks/data/organizations', () => ({
-  useOrganizationSeats: () => mocks.seats,
-  useOrganizationInvites: () => ({ data: mocks.invitations, isError: mocks.invitesError }),
+  useOrganizationSeats: () => ({ pendingSeatsKnown: true, ...mocks.seats }),
+  useOrganizationInvites: (_organizationId: string, options: unknown) => {
+    mocks.invitesOptions(options);
+    return { data: mocks.invitations, isError: mocks.invitesError };
+  },
   useResendOrganizationInvite: () => ({ mutate: mocks.resend, isPending: false }),
   useSetMemberCreditDefault: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useRemoveMemberFromOrganization: () => ({ mutateAsync: mocks.removeMember }),
@@ -1083,5 +1088,27 @@ describe('OrganizationMembers MFA policy save ownership', () => {
     await user.click(screen.getByTestId('organization-mfa-save'));
     await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(2));
     expect(mocks.put).toHaveBeenLastCalledWith('/api/organizations/org1/mfa-policy', { required: false, graceDays: 7 });
+  });
+});
+
+describe('OrganizationMembers invites request', () => {
+  // The membership gate itself is useOrganizationSeats' (organizationInviteSeats.test.tsx); the
+  // roster only follows its pendingSeatsKnown, so the two cannot drift apart.
+  beforeEach(() => {
+    mocks.invitesOptions.mockClear();
+    mocks.members = [{ id: 'm1', name: 'Member One' }];
+    mocks.viewer = { id: 'owner1', isAdmin: false };
+  });
+
+  it('is skipped when the seats hook says pending invites are not readable', () => {
+    mocks.seats = { maxSeats: 0, currentSeats: 0, availableSeats: 0, pendingSeatsKnown: false };
+    renderMembers(buildOrg({}));
+    expect(mocks.invitesOptions).toHaveBeenLastCalledWith({ enabled: false });
+  });
+
+  it('is made when the seats hook says pending invites are readable', () => {
+    mocks.seats = { maxSeats: 0, currentSeats: 0, availableSeats: 0, pendingSeatsKnown: true };
+    renderMembers(buildOrg({}));
+    expect(mocks.invitesOptions).toHaveBeenLastCalledWith({ enabled: true });
   });
 });

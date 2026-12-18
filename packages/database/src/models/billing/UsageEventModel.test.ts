@@ -149,6 +149,35 @@ describe('UsageEventRepository', () => {
     it('rejects an unknown feature', async () => {
       await expect(record({ feature: 'nonsense' as IUsageEventInput['feature'] })).rejects.toThrow();
     });
+
+    it.each(['quest_export_summary', 'lake_inconsistency_detection'] as const)(
+      'persists the %s operation in requestMeta and reads it back',
+      async operation => {
+        const doc = await record({ feature: 'operations', requestMeta: { operation, stopReason: 'end_turn' } });
+        const stored = await UsageEvent.findById(doc!.id).lean();
+        expect(stored!.requestMeta).toEqual({ operation, stopReason: 'end_turn' });
+        expect(stored!.inputTokens).toBe(baseEvent.inputTokens);
+        expect(stored!.outputTokens).toBe(baseEvent.outputTokens);
+        expect(stored!.creditsCharged).toBe(baseEvent.creditsCharged);
+        expect(stored!.costUsd).toBe(baseEvent.costUsd);
+      }
+    );
+
+    it('keeps a row with no operation valid, with or without requestMeta', async () => {
+      const bare = await record();
+      const stopOnly = await record({ requestId: 'quest-2', requestMeta: { stopReason: 'end_turn' } });
+      const storedBare = await UsageEvent.findById(bare!.id).lean();
+      const storedStopOnly = await UsageEvent.findById(stopOnly!.id).lean();
+      expect(storedBare!.requestMeta).toBeUndefined();
+      expect(storedStopOnly!.requestMeta).toEqual({ stopReason: 'end_turn' });
+      expect(storedStopOnly!.requestMeta?.operation).toBeUndefined();
+    });
+
+    it('rejects an operation outside the vocabulary', async () => {
+      await expect(
+        record({ requestMeta: { operation: 'nonsense' as NonNullable<IUsageEventInput['requestMeta']>['operation'] } })
+      ).rejects.toThrow();
+    });
   });
 
   describe('userTokensSince', () => {

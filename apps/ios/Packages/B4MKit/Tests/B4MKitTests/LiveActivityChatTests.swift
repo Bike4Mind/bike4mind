@@ -177,6 +177,17 @@ final class LiveActivityChatTests: XCTestCase {
     model.stop()
   }
 
+  func testAnUntrackedRunExportsItsPromptButNotTheClientNote() async {
+    await starter.setResult(.success(AgentRunReceipt(executionID: "e3", questID: nil, sessionID: "s1")))
+    let model = makeModel()
+    model.sendsAsAgentRun = true
+    model.draft = "Audit"
+    await model.send()
+
+    XCTAssertEqual(TranscriptExport.text(title: "Run", turns: model.exportTurns), "# Run\n\nYou:\n\nAudit")
+    model.stop()
+  }
+
   func testAFailedRunStartKeepsTheModeSoARetryIsStillARun() async {
     await starter.setResult(.failure(.server(status: 409)))
     let model = makeModel()

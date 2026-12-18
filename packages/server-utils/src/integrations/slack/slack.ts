@@ -1,4 +1,3 @@
-import axios from 'axios';
 import { Config } from '../../utils/config';
 import { Logger } from '@bike4mind/observability';
 import { classifyStage, isPlaceholderValue } from '@bike4mind/common';
@@ -7,8 +6,8 @@ import type {
   FeedbackDeliverySkipReason,
   FeedbackChannelDelivery,
 } from '@bike4mind/common';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { buildEmailMirrorMessage, type EmailMirrorPayload } from './emailMirror';
 import { buildFeedbackSlackMessage, type FeedbackPromptMetaInput } from './feedbackMessage';
 import type { FeedbackDeepLinks } from '../../utils/feedbackDeepLinks';
@@ -17,6 +16,9 @@ import {
   recordFeedbackDeliveryFailure,
   recordFeedbackDeliverySkipped,
 } from '../../utils/cloudwatch';
+
+// Loaded at the first post: checkBlockedIP's fraud alert puts this module on every API route's import path.
+const loadAxios = async () => (await import('axios')).default;
 
 /** Channel-specific Slack incoming-webhook settings (each maps to a dedicated Slack channel). */
 type SlackChannelSettingKey =
@@ -127,6 +129,7 @@ export async function postMessageToSlackWithOutcome(
       return 'unconfigured';
     }
 
+    const axios = await loadAxios();
     await axios.post(
       slackWebhookUrl,
       { text: message },
@@ -209,6 +212,7 @@ export async function postFeedbackToSlack(input: PostFeedbackToSlackInput): Prom
       links,
     });
 
+    const axios = await loadAxios();
     try {
       await axios.post(
         route.webhookUrl,
@@ -249,6 +253,17 @@ export const EMAIL_MIRROR_TIMEOUT_MS = 5_000;
  * it can never break email delivery.
  */
 export async function postEmailMirrorToSlack(payload: EmailMirrorPayload): Promise<void> {
+  await postToEmailAuditChannel(buildEmailMirrorMessage(payload), 'Error mirroring outbound email to Slack:');
+}
+
+/**
+ * Posts one message to the email-audit channel (`SlackEmailAuditWebhookUrl`). Best-effort: unconfigured
+ * is silent and a failure is logged and swallowed, so it can never break a send.
+ */
+export async function postToEmailAuditChannel(
+  text: string,
+  errorPrefix = 'Error posting to the email-audit Slack channel:'
+): Promise<void> {
   try {
     const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
     const slackWebhookUrl = getSettingsValue('SlackEmailAuditWebhookUrl', settings);
@@ -256,19 +271,20 @@ export async function postEmailMirrorToSlack(payload: EmailMirrorPayload): Promi
     // Unconfigured is the expected default - stay silent (debug only) so we don't
     // spam error logs on every email when the mirror channel isn't set up yet.
     if (!slackWebhookUrl) {
-      Logger.debug('[email-mirror] SlackEmailAuditWebhookUrl not configured — skipping mirror');
+      Logger.debug('[email-mirror] SlackEmailAuditWebhookUrl not configured - skipping post');
       return;
     }
 
+    const axios = await loadAxios();
     await axios.post(
       slackWebhookUrl,
-      { text: buildEmailMirrorMessage(payload) },
+      { text },
       // Bounded because MailService.sendEmail awaits this inside a request that has already done
       // its real work; a hung webhook must not push the route past the Lambda timeout.
       { headers: { 'Content-Type': 'application/json' }, timeout: EMAIL_MIRROR_TIMEOUT_MS }
     );
   } catch (error) {
-    Logger.error('Error mirroring outbound email to Slack:', error);
+    Logger.error(errorPrefix, error);
   }
 }
 
@@ -292,6 +308,7 @@ export async function postLowCreditsNotificationToSlack(
 
     const message = `⚠️ *Low Credits Alert*\n*User:* ${username} (${email})\n*User ID:* ${userId}\n*Current Credits:* ${currentCredits}\n${organization ? `*Organization:* ${organization.name} (${organization.id})` : ''}`;
 
+    const axios = await loadAxios();
     await axios.post(
       slackWebhookUrl,
       { text: message },

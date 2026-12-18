@@ -34,11 +34,20 @@ vi.mock('@bike4mind/database', () => ({
     tryIncrementWithinLimitFixedWindow: vi.fn(async () => ({ success: true, expiresAt: new Date() })),
   },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { update: db.updateUser } }));
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: {} }));
 
 const resolveUserRateLimitPerMin = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin }));
 
 vi.mock('@bike4mind/services/creditService', () => ({ assertSpendNotFrozen: vi.fn() }));
+const assertKeyMonthlySpendWithinCap = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/services/billing/keyMonthlySpendCap', () => ({ assertKeyMonthlySpendWithinCap }));
+const sessions = vi.hoisted(() => ({ findById: vi.fn(), delete: vi.fn() }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: sessions }));
+const createSession = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/services/sessionService', () => ({ createSession }));
 
 type InvokeArgs = { body: Record<string, unknown>; userId: string };
 const invoke = vi.hoisted(() => ({
@@ -64,6 +73,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   },
   SQSService: class {},
 }));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({}) }));
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));
@@ -105,21 +115,37 @@ vi.mock('@server/queueHandlers/questProcessor', () => ({
 }));
 const handleQuestProcessingFailure = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../internal/route', () => ({ handleQuestProcessingFailure }));
+const recordRequestFeatureAttempt = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@server/analytics/featureOperationAttempt', () => ({ recordRequestFeatureAttempt }));
 vi.mock('./apiKeyUsageLog', () => ({ logApiKeyUsageOnResponse: vi.fn().mockResolvedValue(undefined) }));
 
 import {
   ApiKeyScope,
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  CLIENT_UNLIMITED_HISTORY_VALUE,
+  B4MLLMToolsList,
+  BadRequestError,
+  CreditHolderType,
   FILE_READ_TOOL_NAMES,
+  ForbiddenError,
+  HOSTED_MCP_DENIED_TOOL_NAMES,
+  MEDIA_GENERATION_TOOL_NAMES,
   NotFoundError,
   SessionTurnStreamEventSchema,
+  TooManyRequestsError,
   UnauthorizedError,
 } from '@bike4mind/common';
 import type { ClientFrameSender } from '@bike4mind/services/llm';
+import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
+import { recommendTools } from '@client/app/utils/toolRecommender';
+import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { registerTurnsRoutes } from './turnsRoute';
 
 const SESSION_ID = 'a'.repeat(24);
 const QUEST_ID = 'b'.repeat(24);
 const USER = { id: 'user-1' };
+const NEW_SESSION_ID = 'd'.repeat(24);
 const VALID_BODY = { session_id: SESSION_ID, message: 'hi', model: 'claude-opus-4-8' };
 
 let server: Server;
@@ -189,6 +215,10 @@ beforeEach(() => {
   resolveUserRateLimitPerMin.mockResolvedValue(Infinity);
   resolveContractAuth.mockResolvedValue({ method: 'jwt', userId: USER.id, user: { user: USER } });
   getOrCreateSession.mockResolvedValue({ session: { id: SESSION_ID }, sessionId: SESSION_ID, asyncPromises: [] });
+  assertKeyMonthlySpendWithinCap.mockResolvedValue(undefined);
+  sessions.findById.mockResolvedValue({ id: SESSION_ID, userId: USER.id });
+  sessions.delete.mockResolvedValue(undefined);
+  createSession.mockResolvedValue({ id: NEW_SESSION_ID });
   invoke.fn.mockImplementation(async () => {
     await invoke.options?.invokeLambda({ questId: QUEST_ID, sessionId: SESSION_ID, userId: USER.id });
     return { id: QUEST_ID };
@@ -297,6 +327,185 @@ describe('POST /api/v1/turns', () => {
     });
   });
 
+  it.each([
+    { capabilities: {}, viaKey: false, tools: [] },
+    { capabilities: { desktop_shell: true }, viaKey: false, tools: ['desktop_shell'] },
+    {
+      capabilities: { desktop_shell: true, desktop_directory: true },
+      viaKey: false,
+      tools: ['desktop_shell', 'request_directory'],
+    },
+    { capabilities: { desktop_shell: true, desktop_directory: true }, viaKey: true, tools: [] },
+  ])(
+    'offers desktop tools $tools for capabilities $capabilities and API key $viaKey',
+    async ({ capabilities, viaKey, tools }) => {
+      processQuest.mockResolvedValueOnce(undefined);
+      if (viaKey) {
+        db.findUser.mockResolvedValue({ id: USER.id });
+        resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+      }
+      const res = await post({ ...VALID_BODY, ...capabilities });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      const options = processQuest.mock.calls[0][2];
+      const desktopTools = (options.desktopTools ?? []) as Array<
+        (getSignal: () => undefined) => { toolSchema: { name: string } }
+      >;
+      expect(desktopTools.map(create => create(() => undefined).toolSchema.name)).toEqual(tools);
+    }
+  );
+
+  describe('composer options', () => {
+    const COMPOSER = {
+      questId: QUEST_ID,
+      historyCount: CLIENT_UNLIMITED_HISTORY_VALUE,
+      messageOnlyFileIds: ['file-9'],
+      enableMementos: true,
+      tools: ['web_search'],
+      timezone: 'Asia/Manila',
+      projectId: 'project-1',
+      params: { temperature: 0.4 },
+    };
+
+    it('carries the web composer fields into the invoke body and the session lookup for a signed-in caller', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, composer: COMPOSER });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).toMatchObject({
+        questId: QUEST_ID,
+        historyCount: CLIENT_UNLIMITED_HISTORY_VALUE,
+        enableMementos: true,
+        tools: ['web_search'],
+        timezone: 'Asia/Manila',
+        projectId: 'project-1',
+        params: { model: 'claude-opus-4-8', temperature: 0.4 },
+      });
+      expect(body).not.toHaveProperty('messageOnlyFileIds');
+      expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ messageOnlyFileIds: ['file-9'] }));
+    });
+
+    it('accepts a workbench over the public 100-file cap and uses it for the invoke body and the lookup', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+      const fabFileIds = Array.from({ length: 150 }, (_, index) => `fab-${index}`);
+
+      const res = await post({ ...VALID_BODY, fab_file_ids: ['ignored'], composer: { fabFileIds } });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      expect((invoke.fn.mock.calls[0][0] as InvokeArgs).body.fabFileIds).toEqual(fabFileIds);
+      expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ fabFileIds }));
+    });
+
+    it('still caps the public fab_file_ids at 100', async () => {
+      const res = await post({
+        ...VALID_BODY,
+        fab_file_ids: Array.from({ length: 101 }, (_, index) => `fab-${index}`),
+      });
+
+      expect(res.status).toBe(422);
+    });
+
+    it('keeps the request model and top-level params over the composer params', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({
+        ...VALID_BODY,
+        temperature: 1,
+        composer: { params: { temperature: 0.4, model: 'other-model', top_p: 0.5 } },
+      });
+      await res.text();
+
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body.params).toEqual({ model: 'claude-opus-4-8', temperature: 1, top_p: 0.5 });
+    });
+
+    it('records the chat attempt for a composer turn only', async () => {
+      processQuest.mockResolvedValue(undefined);
+
+      await (await post(VALID_BODY)).text();
+      expect(recordRequestFeatureAttempt).not.toHaveBeenCalled();
+
+      await (await post({ ...VALID_BODY, composer: {} })).text();
+      expect(recordRequestFeatureAttempt).toHaveBeenCalledWith(expect.objectContaining({ user: USER }), {
+        feature: 'chat',
+        operationId: QUEST_ID,
+        outcomeSource: 'quest',
+      });
+    });
+
+    it('refuses an API key that sends composer options with a JSON 403 before anything runs', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      const res = await post({ ...VALID_BODY, composer: COMPOSER });
+
+      expect(res.status).toBe(403);
+      expect(res.headers.get('content-type')).toContain('application/json');
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('does not record a chat attempt for the refused API key', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      await post({ ...VALID_BODY, composer: COMPOSER });
+
+      expect(recordRequestFeatureAttempt).not.toHaveBeenCalled();
+    });
+
+    it('refuses an API key with 403 even when its composer object is malformed', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      const res = await post({ ...VALID_BODY, composer: { enableMementos: 'yes' } });
+
+      expect(res.status).toBe(403);
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+    });
+
+    it('answers a malformed composer object from a signed-in caller with 422 before any session lookup', async () => {
+      const res = await post({ ...VALID_BODY, composer: { enableMementos: 'yes' } });
+
+      expect(res.status).toBe(422);
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it.each([null, [], 'text'])('answers a non-object composer (%j) with 422', async composer => {
+      const res = await post({ ...VALID_BODY, composer });
+
+      expect(res.status).toBe(422);
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { label: 'public attachments', composer: { enableMementos: false }, messageFileIds: ['public-1'] },
+      { label: 'composer attachments', composer: { messageFileIds: ['composer-1'] }, messageFileIds: ['composer-1'] },
+      { label: 'an explicitly empty composer list', composer: { messageFileIds: [] }, messageFileIds: [] },
+    ])('uses $label for both the invoke body and lookup', async ({ composer, messageFileIds }) => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, message_file_ids: ['public-1'], composer });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      expect((invoke.fn.mock.calls[0][0] as InvokeArgs).body.messageFileIds).toEqual(messageFileIds);
+      expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ messageFileIds }));
+    });
+
+    it('still refuses the reserved unlimited mark on the public history_count', async () => {
+      const res = await post({ ...VALID_BODY, history_count: CLIENT_UNLIMITED_HISTORY_VALUE });
+
+      expect(res.status).toBe(422);
+    });
+  });
+
   it('keeps the turn running when the client disconnects', async () => {
     let finish: () => void = () => {};
     let sender: ClientFrameSender | undefined;
@@ -402,6 +611,20 @@ describe('POST /api/v1/turns', () => {
     );
   });
 
+  it('resolves the billing organization against a request that still carries the transport and the caller', async () => {
+    const res = await post({ ...VALID_BODY, organization_id: 'c'.repeat(24) });
+    await res.text();
+
+    expect(res.status).toBe(200);
+    const [billingReq, requestedOrgId] = vi.mocked(resolveRequestBillingOrgId).mock.calls[0];
+    expect(requestedOrgId).toBe('c'.repeat(24));
+    expect(billingReq).toMatchObject({
+      user: USER,
+      url: '/api/v1/turns',
+      headers: expect.objectContaining({ authorization: 'Bearer token' }),
+    });
+  });
+
   it('answers an API key whose owner no longer exists with a JSON 401', async () => {
     db.findUser.mockResolvedValue(null);
     resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
@@ -449,6 +672,20 @@ describe('POST /api/v1/turns', () => {
     expect(body).not.toHaveProperty('deniedTools');
   });
 
+  it.each([
+    ['defaults an API key to all', true, undefined, 'all'],
+    ['carries an API key followed', true, 'followed', 'followed'],
+    ['leaves a signed-in caller unset', false, 'all', undefined],
+  ] as const)('public lake scope: %s', async (_, viaKey, requested, expected) => {
+    db.findUser.mockResolvedValue({ id: USER.id });
+    if (viaKey) resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+    const res = await post({ ...VALID_BODY, ...(requested ? { public_lakes: requested } : {}) });
+    await res.text();
+
+    expect(invoke.fn.mock.calls[0][0].publicLakeScope).toBe(expected);
+  });
+
   it('answers a body over the 25 MB limit with a JSON 413 before the handler runs', async () => {
     const res = await post({ ...VALID_BODY, message: 'x'.repeat(26 * 1024 * 1024) });
 
@@ -457,9 +694,369 @@ describe('POST /api/v1/turns', () => {
     expect(resolveContractAuth).not.toHaveBeenCalled();
   });
 
+  it('sends the daily allowance headers on an accepted turn', async () => {
+    vi.mocked(checkFreeTierDailySpendCap).mockResolvedValueOnce({
+      limitCredits: 2500,
+      remainingCredits: 640,
+      resetAt: new Date('2026-11-25T00:00:00.000Z'),
+    });
+
+    const res = await post(VALID_BODY);
+    await res.text();
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-daily-credits-limit')).toBe('2500');
+    expect(res.headers.get('x-daily-credits-remaining')).toBe('640');
+    expect(res.headers.get('x-daily-credits-reset')).toBe(String(Date.parse('2026-11-25T00:00:00.000Z') / 1000));
+  });
+
+  it('sends the refusal headers on a daily cap 429', async () => {
+    vi.mocked(checkFreeTierDailySpendCap).mockRejectedValueOnce(
+      new TooManyRequestsError('Daily free usage limit reached.', {
+        errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+        retryAfter: 3600,
+        rateLimitHeaders: { 'X-Daily-Credits-Limit': 2500, 'X-Daily-Credits-Remaining': 0 },
+      })
+    );
+
+    const res = await post(VALID_BODY);
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get('x-daily-credits-remaining')).toBe('0');
+    expect(await res.json()).not.toHaveProperty('rateLimitHeaders');
+  });
+
+  it('sends no allowance headers when the cap does not apply', async () => {
+    const res = await post(VALID_BODY);
+    await res.text();
+
+    expect(res.headers.get('x-daily-credits-remaining')).toBeNull();
+  });
+
   it('answers another verb with 405', async () => {
     const res = await fetch(`${baseUrl}/api/v1/turns`, { method: 'GET' });
     expect(res.status).toBe(405);
     expect(res.headers.get('allow')).toBe('POST');
+  });
+
+  describe('session selection', () => {
+    it.each([
+      ['both', { new_session: true }],
+      ['neither', { session_id: undefined }],
+    ])('answers %s of session_id and new_session with 422 before authenticating', async (_label, override) => {
+      const res = await post({ ...VALID_BODY, ...override });
+
+      expect(res.status).toBe(422);
+      expect(resolveContractAuth).not.toHaveBeenCalled();
+      expect(createSession).not.toHaveBeenCalled();
+    });
+
+    it('asks the contract auth to admit MCP keys', async () => {
+      const res = await post(VALID_BODY);
+      await res.text();
+
+      expect(resolveContractAuth).toHaveBeenCalledWith(expect.anything(), expect.anything(), { allowMcpKeys: true });
+    });
+
+    describe.each([
+      ['a JWT', () => ({ method: 'jwt', userId: USER.id, user: { user: USER } })],
+      ['an ai:chat key', () => apiKeyAuth([ApiKeyScope.AI_CHAT])],
+      ['an ai:generate key', () => apiKeyAuth([ApiKeyScope.AI_GENERATE])],
+    ])('%s', (_label, auth) => {
+      beforeEach(() => {
+        db.findUser.mockResolvedValue({ id: USER.id });
+        resolveContractAuth.mockResolvedValue(auth());
+      });
+
+      it('adds a turn to the named session without creating a notebook', async () => {
+        const res = await post(VALID_BODY);
+        await res.text();
+
+        expect(res.status).toBe(200);
+        expect(createSession).not.toHaveBeenCalled();
+        expect(invoke.fn.mock.calls[0][0].body.sessionId).toBe(SESSION_ID);
+        expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID }));
+      });
+
+      it('opens a placeholder-named notebook for new_session and leaves the web reopen cursor alone', async () => {
+        getOrCreateSession.mockResolvedValue({
+          session: { id: NEW_SESSION_ID },
+          sessionId: NEW_SESSION_ID,
+          asyncPromises: [],
+        });
+        const res = await post({ ...VALID_BODY, session_id: undefined, new_session: true });
+        const events = parseEvents(await res.text())
+          .slice(0, -1)
+          .map(event => JSON.parse(event));
+
+        expect(res.status).toBe(200);
+        const [, input] = createSession.mock.calls[0];
+        expect(input.name).toMatch(/^(API chat|New chat) - \d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
+        expect(input.autoNamePlaceholder).toBe(input.name);
+        expect(invoke.fn.mock.calls[0][0].body.sessionId).toBe(NEW_SESSION_ID);
+        expect(events.find(event => event.type === 'turn').session_id).toBe(NEW_SESSION_ID);
+        expect(db.updateUser).not.toHaveBeenCalled();
+      });
+    });
+
+    it('points the web reopen cursor at the session for a signed-in turn on a named session', async () => {
+      const res = await post(VALID_BODY);
+      await res.text();
+
+      expect(db.updateUser).toHaveBeenCalledWith({ id: USER.id, lastNotebookId: SESSION_ID });
+    });
+
+    it('removes the new notebook when invoke rejects the turn', async () => {
+      invoke.fn.mockRejectedValue(new BadRequestError('Unknown model'));
+
+      const res = await post({ ...VALID_BODY, session_id: undefined, new_session: true });
+
+      expect(res.status).toBe(400);
+      expect(sessions.delete).toHaveBeenCalledWith(NEW_SESSION_ID);
+      expect(quotaRelease).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers with the original error when removing the new notebook fails too', async () => {
+      invoke.fn.mockRejectedValue(new BadRequestError('Unknown model'));
+      sessions.delete.mockRejectedValue(new Error('db down'));
+
+      const res = await post({ ...VALID_BODY, session_id: undefined, new_session: true });
+
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toContain('Unknown model');
+    });
+
+    it('does not remove a named session when invoke rejects the turn', async () => {
+      invoke.fn.mockRejectedValue(new BadRequestError('Unknown model'));
+
+      await post(VALID_BODY);
+
+      expect(sessions.delete).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'the daily free cap',
+        () => vi.mocked(checkFreeTierDailySpendCap).mockRejectedValueOnce(new TooManyRequestsError('cap')),
+      ],
+      ['the key monthly cap', () => assertKeyMonthlySpendWithinCap.mockRejectedValueOnce(new ForbiddenError('cap'))],
+    ])('creates no notebook when %s refuses a new_session turn', async (_label, refuse) => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+      refuse();
+
+      const res = await post({ ...VALID_BODY, session_id: undefined, new_session: true });
+
+      expect([403, 429]).toContain(res.status);
+      expect(createSession).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('key monthly spend cap', () => {
+    it('checks the cap of the key making the turn', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      const res = await post(VALID_BODY);
+      await res.text();
+
+      expect(assertKeyMonthlySpendWithinCap).toHaveBeenCalledWith('key-1', expect.anything());
+    });
+  });
+
+  describe('billing', () => {
+    it('bills the resolved organization, and nobody when it resolves to none', async () => {
+      vi.mocked(resolveRequestBillingOrgId).mockResolvedValueOnce('c'.repeat(24));
+      await (await post(VALID_BODY)).text();
+      await (await post(VALID_BODY)).text();
+
+      expect(invoke.fn.mock.calls[0][0].body.organizationId).toBe('c'.repeat(24));
+      expect(invoke.fn.mock.calls[1][0].body.organizationId).toBeNull();
+    });
+  });
+
+  describe('tool_mode and skip_auto_offers', () => {
+    const SEARCH = 'search the web for the latest news about the moon landing';
+
+    it('runs fast with no tools and the optional capabilities off', async () => {
+      await (await post({ ...VALID_BODY, tool_mode: 'fast' })).text();
+
+      expect(invoke.fn.mock.calls[0][0].body).toMatchObject({
+        toolMode: 'fast',
+        tools: [],
+        enableMementos: false,
+        enableAgents: false,
+        enableArtifacts: false,
+      });
+    });
+
+    it('offers the recommended tools in smart mode, as /api/chat does', async () => {
+      const recommended = recommendTools(SEARCH).map(recommendation => recommendation.tool);
+      expect(recommended.length).toBeGreaterThan(0);
+
+      await (await post({ ...VALID_BODY, message: SEARCH, tool_mode: 'smart' })).text();
+
+      expect(invoke.fn.mock.calls[0][0].body).toMatchObject({
+        toolMode: 'smart',
+        tools: recommended,
+        enableMementos: false,
+        enableAgents: false,
+        enableArtifacts: false,
+      });
+    });
+
+    it('omits tools in smart mode when none are recommended', async () => {
+      await (await post({ ...VALID_BODY, message: 'hello', tool_mode: 'smart' })).text();
+
+      const { body } = invoke.fn.mock.calls[0][0];
+      expect(body.toolMode).toBe('smart');
+      expect(body).not.toHaveProperty('tools');
+    });
+
+    it('leaves the tool fields out when tool_mode is unset for a signed-in caller', async () => {
+      await (await post(VALID_BODY)).text();
+
+      const { body } = invoke.fn.mock.calls[0][0];
+      for (const key of ['toolMode', 'tools', 'enableMementos', 'enableAgents', 'enableArtifacts', 'skipAutoOffers']) {
+        expect(body).not.toHaveProperty(key);
+      }
+    });
+
+    it('passes skip_auto_offers through', async () => {
+      await (await post({ ...VALID_BODY, skip_auto_offers: true })).text();
+
+      expect(invoke.fn.mock.calls[0][0].body.skipAutoOffers).toBe(true);
+    });
+
+    it('lets top-level tool_mode and skip_auto_offers win over the composer fields', async () => {
+      await (
+        await post({
+          ...VALID_BODY,
+          tool_mode: 'fast',
+          skip_auto_offers: true,
+          composer: { tools: ['web_search'], enableMementos: true, enableAgents: true, skipAutoOffers: false },
+        })
+      ).text();
+
+      expect(invoke.fn.mock.calls[0][0].body).toMatchObject({
+        tools: [],
+        enableMementos: false,
+        enableAgents: false,
+        skipAutoOffers: true,
+      });
+    });
+
+    it('offers no desktop tools to a fast turn', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      await (await post({ ...VALID_BODY, tool_mode: 'fast', desktop_shell: true, desktop_directory: true })).text();
+
+      expect(processQuest.mock.calls[0][2].desktopTools).toBeUndefined();
+    });
+  });
+
+  describe('MCP keys', () => {
+    const ORG_ID = 'e'.repeat(24);
+    const MCP_KEYS = [
+      ['a personal MCP key', {}],
+      ['an org-billed MCP key', { billingOwnerType: CreditHolderType.Organization, organizationId: ORG_ID }],
+    ] as const;
+
+    function mcpAuth(scopes: ApiKeyScope[], billing: object) {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue({
+        method: 'apiKey',
+        apiKeyInfo: { keyId: 'key-1', userId: USER.id, scopes, explicitScopeOnly: true, ...billing },
+      });
+    }
+
+    describe.each(MCP_KEYS)('%s', (_label, billing) => {
+      it('runs tools-off by default with the shared denied tools, no auto offers and no user integrations', async () => {
+        mcpAuth([ApiKeyScope.AI_CHAT], billing);
+
+        const res = await post(VALID_BODY);
+        await res.text();
+
+        expect(res.status).toBe(200);
+        const { body } = invoke.fn.mock.calls[0][0];
+        expect(body).toMatchObject({
+          toolMode: 'fast',
+          tools: [],
+          skipAutoOffers: true,
+          disableUserIntegrations: true,
+        });
+        expect(body.deniedTools).toEqual(
+          expect.arrayContaining([
+            ...HOSTED_MCP_DENIED_TOOL_NAMES,
+            ...MEDIA_GENERATION_TOOL_NAMES,
+            ...B4MLLMToolsList,
+            ...premiumLlmToolNames,
+          ])
+        );
+        expect(db.updateUser).not.toHaveBeenCalled();
+      });
+
+      it('keeps forced tools available in smart mode and frees media tools for ai:generate', async () => {
+        mcpAuth([ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE, ApiKeyScope.READ_FILES], billing);
+
+        await (await post({ ...VALID_BODY, tool_mode: 'smart' })).text();
+
+        const { body } = invoke.fn.mock.calls[0][0];
+        expect(body).toMatchObject({ toolMode: 'smart', skipAutoOffers: true, disableUserIntegrations: true });
+        expect(body.deniedTools).toEqual(expect.arrayContaining([...HOSTED_MCP_DENIED_TOOL_NAMES]));
+        expect(body.deniedTools).not.toEqual(expect.arrayContaining([...B4MLLMToolsList]));
+        for (const tool of MEDIA_GENERATION_TOOL_NAMES) expect(body.deniedTools).not.toContain(tool);
+      });
+
+      it('refuses a notebook it does not own with notebook_not_owned before anything is created', async () => {
+        mcpAuth([ApiKeyScope.AI_CHAT], billing);
+        sessions.findById.mockResolvedValue({ id: SESSION_ID, userId: 'someone-else' });
+
+        const res = await post(VALID_BODY);
+
+        expect(res.status).toBe(403);
+        expect((await res.json()).errorCode).toBe('notebook_not_owned');
+        expect(sessions.findById).toHaveBeenCalledWith(SESSION_ID);
+        expect(invoke.fn).not.toHaveBeenCalled();
+        expect(createSession).not.toHaveBeenCalled();
+        expect(quotaRelease).toHaveBeenCalledTimes(1);
+      });
+
+      it('refuses a missing notebook the same way', async () => {
+        mcpAuth([ApiKeyScope.AI_CHAT], billing);
+        sessions.findById.mockResolvedValue(null);
+
+        const res = await post(VALID_BODY);
+
+        expect(res.status).toBe(403);
+        expect(invoke.fn).not.toHaveBeenCalled();
+      });
+
+      it('starts a new notebook with new_session under the same policy', async () => {
+        mcpAuth([ApiKeyScope.AI_CHAT], billing);
+
+        const res = await post({ ...VALID_BODY, session_id: undefined, new_session: true });
+        await res.text();
+
+        expect(res.status).toBe(200);
+        expect(sessions.findById).not.toHaveBeenCalled();
+        expect(createSession).toHaveBeenCalledTimes(1);
+        expect(invoke.fn.mock.calls[0][0].body).toMatchObject({ skipAutoOffers: true, disableUserIntegrations: true });
+      });
+    });
+
+    it('does not apply the MCP policy to an ordinary key', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      await (await post(VALID_BODY)).text();
+
+      const { body } = invoke.fn.mock.calls[0][0];
+      expect(sessions.findById).not.toHaveBeenCalled();
+      for (const key of ['skipAutoOffers', 'disableUserIntegrations', 'toolMode', 'tools']) {
+        expect(body).not.toHaveProperty(key);
+      }
+    });
   });
 });

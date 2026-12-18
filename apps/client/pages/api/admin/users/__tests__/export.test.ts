@@ -108,8 +108,17 @@ describe('GET /api/admin/users/export', () => {
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
     expect(res._getJSONData()).toEqual({ users: [{ username: 'u' }], truncated: true });
     expect(mockExport).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'suspended', emailDomain: 'example.com' })
+      expect.objectContaining({ status: 'suspended', emailDomain: 'example.com' }),
+      { canReadPlans: true }
     );
+  });
+
+  it.each([
+    ['support:read', true],
+    ['users:moderate', false],
+  ])('tells the export whether a delegate holding %s may read plans', async (permission, canReadPlans) => {
+    await call({}, { id: 'd'.repeat(24), isAdmin: false, adminPermissions: [permission] });
+    expect(mockExport.mock.calls[0][1]).toEqual({ canReadPlans });
   });
 
   it("accepts up to 50 tags, past qs's default array limit of 20", async () => {

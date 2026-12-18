@@ -12,9 +12,11 @@ import {
   toPersistedSummaryTrigger,
   MAX_TOOL_CALLS_CEILING,
   type WorkspaceSessionSettingsTable,
+  type WorkspaceSurfaceTable,
+  NotFoundError,
+  secureParameters,
+  assertSessionNotTemporary,
 } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
-import { secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { copyOrganizationId } from './copyOrganizationId';
 import { createSession, CreateSessionAdapters } from './create';
@@ -41,6 +43,8 @@ type CloneSessionAdapters = {
   };
   /** Required to honor `targetSurface`; without it a targeted clone is refused. */
   resolveSurfaceAccess?: ResolveSurfaceAccess;
+  /** The registered workspaces, so a targeted copy or move is checked against this build's table. */
+  workspaceSurfaces: WorkspaceSurfaceTable;
   /** Fields the source's workspace owns, dropped from the copy. */
   workspaceSessionSettings: WorkspaceSessionSettingsTable;
 } & CreateSessionAdapters;
@@ -58,6 +62,7 @@ export const cloneSession = async (
 
   const session = await db.sessions.shareable.findAccessibleById(user, id);
   if (!session) throw new NotFoundError('Session not found');
+  assertSessionNotTemporary(session, 'copy');
 
   // A share/subscribe grant (findAccessibleById also matches on session.users[]/groups[], not just
   // ownership) authorizes reading the session, not walking away with an unredacted copy of whatever
@@ -65,7 +70,12 @@ export const cloneSession = async (
   // Hoisted above the clone params because the lake scope below keys on it for the same reason.
   const isOwner = session.userId === userId;
 
-  const surface = await resolveCopySurface(session.surface, targetSurface, adapters.resolveSurfaceAccess);
+  const surface = await resolveCopySurface(
+    session.surface,
+    targetSurface,
+    adapters.resolveSurfaceAccess,
+    adapters.workspaceSurfaces
+  );
 
   const buildCloneSession = {
     name: `Cloned ${session.name}`,
@@ -86,6 +96,8 @@ export const cloneSession = async (
     temperature: session.temperature,
     // A stored value can predate MAX_TOOL_CALLS_CEILING, which createSession enforces.
     maxToolCalls: session.maxToolCalls && Math.min(session.maxToolCalls, MAX_TOOL_CALLS_CEILING),
+    kbMaxSearches: session.kbMaxSearches,
+    kbMaxRetrieves: session.kbMaxRetrieves,
     retrievalExcludeFilenameMarkers: session.retrievalExcludeFilenameMarkers,
     retrievalVectorizedOnly: session.retrievalVectorizedOnly,
     // Also outside the gate. disabledTools/disableUserIntegrations only restrict. enabledTools and

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import { USER_LIMIT_EVENT_KINDS, type UserLimitEventKind } from '@bike4mind/common';
 

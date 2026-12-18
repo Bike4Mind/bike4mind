@@ -29,6 +29,7 @@ export async function resolveSessionLakeAccess(
   return searchedSessionLakes(await ownerAccess(), {
     retrievalTags: context.sessionRetrievalTags,
     lakeScopeExplicit: context.sessionLakeScopeExplicit,
+    followedLakeIds: context.followedLakeIds,
   });
 }
 

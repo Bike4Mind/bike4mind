@@ -61,16 +61,24 @@ API-key responses include `X-RateLimit-Limit-Minute`, `X-RateLimit-Remaining-Min
 include `Retry-After` in seconds; reset headers are Unix epoch seconds. Pause for
 `Retry-After` rather than re-exchanging a key.
 
-### Paid-only API key switch
+### API key access switch and the unpaid-accounts opt-out
 
-Under `apiKeyAccess = paid`, a key from the exchange is admitted for an owner without
-paid standing, both at mint and on every use, unless the OAuth client sets
-`unpaidAccountsAllowed: false`. Unset means allowed. The marker is the key's own
-`oauthExchangeClientId`, projected from trusted key metadata; the exchange passes the
-client it just verified by secret. Mint and rotate of personal keys never carry it, so
-personal keys and CLI login stay paid-only. `disabled` still refuses everything. The
-client lookup runs only after the paid-standing check fails, ignores `isActive`, is
-cached for 30 seconds, and a lookup failure is a retryable 5xx rather than a refusal.
+An OAuth client can set `unpaidAccountsAllowed: false`. Its exchange keys then require
+paid standing (or purchased credits), both at mint and on every use. This holds under
+`all` and under `paid`. Unset means allowed. Admins, developer-tagged users and
+admin-provisioned keys bypass it. `disabled` refuses everything.
+
+The marker is the key's own `oauthExchangeClientId`, projected from trusted key
+metadata. The exchange passes the client it just verified by secret. Mint and rotate of
+personal keys never carry it, so personal keys and CLI login never see the opt-out.
+
+The check order differs by mode, on purpose. Under `all`, the client lookup runs
+first. The paid-standing check runs only when the client has opted out. Keys from
+admitting clients, and keys with no client, do no subscription read. Under `paid`, the
+client lookup runs only after the paid-standing check fails.
+
+The lookup ignores `isActive` and is cached for 30 seconds. A missing client counts as
+opted out. A lookup failure is a retryable 5xx rather than a refusal.
 
 ### Operator rollout
 
@@ -80,21 +88,10 @@ with `expectedUpdatedAt` from the admin client-list response. Preserve the trust
 config, scopes, and secret. `rateLimit: null` removes the override for future
 mints. Existing keys keep their stored profile until the next exchange.
 
-For the requested higher profile, set 300/minute and 20,000/day separately on
-staging and production, then read back each registration and verify a newly
-exchanged key's quota headers. This document is a rollout procedure, not evidence
-that either live environment has been changed. Do not identify registrations by
-display name alone. Billing and limits changes remain human-merged.
-
 ## Grant enforcement and rollout
 
 The SST `production` and `dev` stages, and preview stages, enforce grants
-automatically. Other stages (e.g. self-host, local, personal stages) use grace mode unless
-`OAUTH_AI_TOKEN_ENFORCE_GRANT=true`; in grace mode missing grants or scope gaps
-produce warnings rather than rejection. Setting
-`OAUTH_AI_TOKEN_ENFORCE_GRANT=false` (or any value other than `true`) overrides
-the stage default and disables enforcement, including on `production`, `dev`
-and previews.
+automatically. Set `OAUTH_AI_TOKEN_ENFORCE_GRANT=true` to enforce them on any other stage.
 
 In enforcement mode, relying-party clients need a durable OAuth grant for the
 user/client pair, and the grant must cover every scope the exchange mints. An
@@ -104,7 +101,7 @@ client registration and policy acceptance checks still apply.
 
 Before deployment, verify existing client registrations contain their requested
 API-key scopes. Newly seeded federated clients include both supported scopes;
-re-running the seed script does not update an existing registration. Check grace
+re-running the seed script does not update an existing registration. Check the logged
 warnings for relying parties that need re-authorization before enabling enforcement.
 
 For `access_denied` due to missing grants or AI consent, send the user through the
@@ -112,9 +109,8 @@ OAuth authorization flow requesting the needed scope. Refreshing or re-exchangin
 an ID token does not create a grant. A grant lookup failure returns 503 in
 enforcement mode; retry after the underlying service recovers.
 
-The self-asserted `'identities'` subject source (see below) stays accepted on every
-stage, `production` and `dev` included, unless `OAUTH_AI_TOKEN_REQUIRE_SUB=true` is
-set for that stage. Set it only once every live federated client uses `'sub'`.
+`OAUTH_AI_TOKEN_REQUIRE_SUB=true` restricts a stage to the `'sub'` subject source (see below).
+Set it once every live federated client uses `'sub'`.
 
 ## The two issuer shapes
 

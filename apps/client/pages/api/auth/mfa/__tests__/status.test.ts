@@ -17,6 +17,27 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 vi.mock('@server/auth/signInSecondFactor', () => ({ readEnforceMfa: mocks.readEnforceMfa }));
+vi.mock('@bike4mind/auth/mfaService/status', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    getMFAStatus: root.mfaService.getMFAStatus,
+  };
+});
+vi.mock('@bike4mind/auth/mfaService/utils', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    isMfaEnforcementExempt: root.mfaService.isMfaEnforcementExempt,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   userRepository: { findByIdWithMfaSecrets: mocks.findByIdWithMfaSecrets },
 }));

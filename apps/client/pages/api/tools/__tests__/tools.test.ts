@@ -50,13 +50,13 @@ vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
     apiKeyService: { ...(actual.apiKeyService as object), getOpenWeatherKey: async () => null },
   };
 });
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 vi.mock('@bike4mind/services/llm/tools/implementation/websearch', () => ({
   performWebSearch: (...a: unknown[]) => mockSearch(...a),
   resolveWebSearchProviders: async () => [null, null],
@@ -122,6 +122,38 @@ vi.mock('@bike4mind/database', async orig => {
       },
     },
     toolExecutionLogRepository: { create: (...a: unknown[]) => mockAuditCreate(...a) },
+    adminSettingsRepository: { findBySettingNames: async () => [], findBySettingName: async () => null },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockUserFindById(...a) }),
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    cacheRepository: {
+      tryIncrementWithinLimitFixedWindow: async (key: string, limit: number, windowMs: number) => {
+        const count = (counters.get(key) ?? 0) + 1;
+        if (count > limit) return { success: false, count: limit, expiresAt: new Date(Date.now() + windowMs) };
+        counters.set(key, count);
+        return { success: true, count, expiresAt: new Date(Date.now() + windowMs) };
+      },
+    },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     adminSettingsRepository: { findBySettingNames: async () => [], findBySettingName: async () => null },
   };
 });

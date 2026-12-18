@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
-import { baked, copyTreeSitterWasm, devVersionInfo, PRODUCTION_API_URL } from './buildShared';
+import { baked, bakedBuildChannel, copyTreeSitterWasm, devVersionInfo, PRODUCTION_API_URL } from './buildShared';
 
 /**
  * The headless host, `out/host/b4m-host.cjs`: a plain-Node program with every dependency bundled,
@@ -25,6 +25,7 @@ export default defineConfig(({ mode }) => {
       'process.env.B4M_DEFAULT_API_URL': JSON.stringify(
         baked(mode, 'B4M_DEFAULT_API_URL') || (mode === 'development' ? '' : PRODUCTION_API_URL)
       ),
+      'process.env.B4M_BUILD_CHANNEL': JSON.stringify(bakedBuildChannel()),
       // Packaging passes the app's own version (scripts/host-artifact.cjs), so host and Desktop always match.
       __B4M_HOST_VERSION__: JSON.stringify(process.env.B4M_HOST_VERSION || devVersionInfo().version || packageVersion),
     },

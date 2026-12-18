@@ -8,8 +8,9 @@ import {
   SPACE_NAME_MAX,
   hasOrgPermission,
   isSpaceManager,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { loadForMember } from './loadForMember';
 

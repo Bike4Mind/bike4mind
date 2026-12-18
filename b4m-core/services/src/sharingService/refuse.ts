@@ -1,5 +1,4 @@
-import { IInvite, IUserDocument } from '@bike4mind/common';
-import { BadRequestError, secureParameters, UnprocessableEntityError } from '@bike4mind/utils';
+import { IInvite, IUserDocument, BadRequestError, secureParameters, UnprocessableEntityError } from '@bike4mind/common';
 import { z } from 'zod';
 
 const refuseInviteSchema = z.object({

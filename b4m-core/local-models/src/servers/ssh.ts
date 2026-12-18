@@ -105,6 +105,10 @@ export function sshChildEnv(
   return out;
 }
 
+// The host-key options a host app may add (SshSetup.hostKeyOptions). They can widen which known_hosts files ssh
+// reads, never relax StrictHostKeyChecking=yes, which comes first and so wins anyway.
+const HOST_KEY_OPTION = /^(StrictHostKeyChecking=yes|(GlobalKnownHostsFile|CheckHostIP|UpdateHostKeys)=[^\0\r\n]*)$/;
+
 /**
  * Arguments for one stdio forward to the far end's loopback `port`. Nothing in them can prompt or run a command.
  * Without our own `controlPath` the forward may reuse the user's master but never becomes one: a master
@@ -114,10 +118,13 @@ export function sshArgs(
   destination: string,
   controlPath: string | null = null,
   platform: NodeJS.Platform = process.platform,
-  port: number = SSH_DEFAULT_PORT
+  port: number = SSH_DEFAULT_PORT,
+  hostKeyOptions: readonly string[] = []
 ): string[] {
   const target = parseSshPort(port);
   if (target === null) throw new SshRefusedError(SSH_PORT_PROBLEM);
+  const refused = hostKeyOptions.find(value => !HOST_KEY_OPTION.test(value));
+  if (refused !== undefined) throw new Error(`Not a host-key option ssh can be given: ${JSON.stringify(refused)}`);
   const option = (value: string) => ['-o', value];
   return [
     ...option('BatchMode=yes'),
@@ -131,6 +138,7 @@ export function sshArgs(
     ...option('PermitLocalCommand=no'),
     ...option('ServerAliveInterval=15'),
     ...option('ServerAliveCountMax=3'),
+    ...hostKeyOptions.flatMap(option),
     ...(controlPath
       ? [...option('ControlMaster=auto'), ...option(`ControlPath=${controlPath}`), ...option('ControlPersist=120')]
       : [...option('ControlMaster=no'), ...(platform === 'win32' ? option('ControlPath=none') : [])]),
@@ -276,6 +284,15 @@ type Spawn = (
   options: { env: Record<string, string>; windowsHide: boolean; detached?: boolean }
 ) => ChildProcess;
 
+/** What a host app resolves before a fetch's first ssh run; each field replaces the matching SshDeps one. */
+export interface SshSetup {
+  command?: string;
+  /** Still filtered by sshChildEnv. */
+  env?: Record<string, string | undefined>;
+  /** `Keyword=value` options: GlobalKnownHostsFile, CheckHostIP, UpdateHostKeys or StrictHostKeyChecking=yes only. */
+  hostKeyOptions?: string[];
+}
+
 export interface SshDeps {
   /** The ssh binary; defaults to `ssh` on PATH. */
   command?: string;
@@ -285,6 +302,12 @@ export interface SshDeps {
   /** The home ssh expands `~` to, which is the account's, not $HOME. */
   home?: string;
   makeDir?(dir: string): Promise<void>;
+  /**
+   * Runs once per fetch before its first ssh run (`ssh -G` included); Desktop uses it so model servers check host
+   * keys against the same known_hosts files as Remote Connections. A failure fails that request; the next retries.
+   * The CLI passes none, so its ssh runs are unchanged.
+   */
+  setup?(destination: string): Promise<SshSetup>;
 }
 
 const STDERR_LIMIT = 8 * 1024;
@@ -432,10 +455,10 @@ export function createSshFetch(endpoint: SshEndpoint, deps: SshDeps = {}): Fetch
   const destination = parseSshDestination(endpoint.destination);
   const port = parseSshPort(endpoint.port ?? SSH_DEFAULT_PORT);
   const app = endpoint.app ?? 'Desktop';
-  const command = deps.command ?? 'ssh';
+  let command = deps.command ?? 'ssh';
   const spawn = deps.spawn ?? defaultSpawn;
   const platform = deps.platform ?? process.platform;
-  const env = sshChildEnv(deps.env, platform);
+  let env = sshChildEnv(deps.env, platform);
   const usable = destination !== null && port !== null;
   let args: string[] = usable ? sshArgs(destination, null, platform, port) : [];
   let prepared: Promise<void> | null = null;
@@ -449,6 +472,12 @@ export function createSshFetch(endpoint: SshEndpoint, deps: SshDeps = {}): Fetch
 
   const prepare = async () => {
     if (!usable) return;
+    // Before the early returns below: the host-key options apply with or without connection sharing.
+    const setup = deps.setup ? await deps.setup(destination) : {};
+    if (setup.command) command = setup.command;
+    if (setup.env) env = sshChildEnv(setup.env, platform);
+    const hostKeyOptions = setup.hostKeyOptions ?? [];
+    args = sshArgs(destination, null, platform, port, hostKeyOptions);
     const shared = sharedControlPath(deps.home ?? accountHome(), platform);
     if (!shared) return;
     const read = effectiveConfig(destination);
@@ -461,7 +490,19 @@ export function createSshFetch(endpoint: SshEndpoint, deps: SshDeps = {}): Fetch
     } catch {
       return;
     }
-    args = sshArgs(destination, shared.option, platform, port);
+    args = sshArgs(destination, shared.option, platform, port, hostKeyOptions);
+  };
+
+  // Only setup can reject. Its failure fails the requests waiting on it and clears `prepared` so the next one retries.
+  const startPrepare = (): Promise<void> => {
+    const run: Promise<void> = prepare().catch((error: unknown) => {
+      if (prepared === run) prepared = null;
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new SshConnectionError(`${app} could not set up ssh for ${destination}: ${reason}`);
+    });
+    // Every waiting request may have been aborted, leaving no one else to handle the rejection.
+    run.catch(() => undefined);
+    return run;
   };
 
   // `ssh -G` prints the configuration ssh would use, without connecting.
@@ -537,7 +578,7 @@ export function createSshFetch(endpoint: SshEndpoint, deps: SshDeps = {}): Fetch
     // An aborted request would still spawn ssh (-G, then -W) before http notices the signal.
     const signal = init?.signal;
     signal?.throwIfAborted();
-    const current = (prepared ??= prepare().catch(() => undefined));
+    const current = (prepared ??= startPrepare());
     waiting++;
     try {
       if (signal) {

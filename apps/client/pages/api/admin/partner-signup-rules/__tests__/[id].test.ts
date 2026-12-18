@@ -64,7 +64,7 @@ describe('/api/admin/partner-signup-rules/[id] — update (PUT)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     repo.findById.mockResolvedValue(null);
-    repo.update.mockResolvedValue({ id: 'r1', domain: 'partner.com', entitlements: ['optihashi:pro'], enabled: true });
+    repo.update.mockResolvedValue({ id: 'r1', domain: 'partner.com', entitlements: ['meetings:pro'], enabled: true });
   });
 
   it('rejects a non-admin with 403 (ForbiddenError) and never writes', async () => {
@@ -133,10 +133,10 @@ describe('/api/admin/partner-signup-rules/[id] — update (PUT)', () => {
   });
 
   it('applies a valid entitlements update (200) and busts the cache', async () => {
-    const { req, res } = makeReqRes('PUT', { body: { entitlements: ['optihashi:pro'] } });
+    const { req, res } = makeReqRes('PUT', { body: { entitlements: ['meetings:pro'] } });
     await handlers.put(req, res);
     expect(res._getStatusCode()).toBe(200);
-    expect(repo.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', entitlements: ['optihashi:pro'] }));
+    expect(repo.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1', entitlements: ['meetings:pro'] }));
     expect(invalidatePartnerRuleCache).toHaveBeenCalledTimes(1);
   });
 
@@ -196,7 +196,7 @@ describe('/api/admin/partner-signup-rules/[id] — update (PUT)', () => {
 });
 
 describe('/api/admin/partner-signup-rules/[id] - admin audit', () => {
-  const stored = { id: 'r1', domain: 'partner.com', entitlements: ['optihashi:pro'], enabled: true };
+  const stored = { id: 'r1', domain: 'partner.com', entitlements: ['meetings:pro'], enabled: true };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -207,7 +207,7 @@ describe('/api/admin/partner-signup-rules/[id] - admin audit', () => {
   });
 
   it('records a strict .updated entry with the before/after diff of the sent fields', async () => {
-    const { req, res } = makeReqRes('PUT', { body: { enabled: false, entitlements: ['optihashi:pro'] } });
+    const { req, res } = makeReqRes('PUT', { body: { enabled: false, entitlements: ['meetings:pro'] } });
     await handlers.put(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(audit).toHaveBeenCalledTimes(1);
@@ -266,13 +266,13 @@ describe('/api/admin/partner-signup-rules/[id] - delegated admins (PUT)', () => 
 
   beforeEach(() => {
     vi.clearAllMocks();
-    repo.findById.mockResolvedValue({ id: 'r1', domain: 'partner.com', tags: ['beta', 'optihashi:pro'] });
+    repo.findById.mockResolvedValue({ id: 'r1', domain: 'partner.com', tags: ['beta', 'acme:pro'] });
     repo.update.mockResolvedValue({ id: 'r1', domain: 'partner.com', enabled: true });
   });
 
   it('refuses a settings:manage delegate with a 403 and never writes', async () => {
     const { req, res } = makeReqRes('PUT', { user: DELEGATE, body: { organizationId: 'org-2' } });
-    await expect(handlers.put(req, res)).rejects.toThrow(/only full administrators/i);
+    await expect(handlers.put(req, res)).rejects.toThrow(/^Missing permission: identity:manage$/);
     expect(repo.update).not.toHaveBeenCalled();
   });
 
@@ -280,5 +280,71 @@ describe('/api/admin/partner-signup-rules/[id] - delegated admins (PUT)', () => 
     const { req, res } = makeReqRes('PUT', { body: { tags: ['beta'] } });
     await handlers.put(req, res);
     expect(res._getStatusCode()).toBe(200);
+  });
+});
+
+describe('/api/admin/partner-signup-rules/[id] - update (PUT) by an identity:manage delegate', () => {
+  const delegate = { isAdmin: false, id: 'delegate-1', adminPermissions: ['identity:manage'] };
+  const plainStored = {
+    id: 'r1',
+    domain: 'partner.com',
+    entitlements: ['meetings:pro'],
+    signupCredits: 0,
+    enabled: true,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repo.findById.mockResolvedValue(plainStored);
+    repo.update.mockResolvedValue({ ...plainStored, enabled: false });
+  });
+
+  it('edits a rule that grants nothing', async () => {
+    const { req, res } = makeReqRes('PUT', { user: delegate, query: { id: 'r1' }, body: { enabled: false } });
+    await handlers.put(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(repo.update).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['signup credits', { signupCredits: 100 }],
+    ['a subscription', { subscription: { priceId: SUBSCRIPTION_PLANS[0].priceId, durationMonths: 3 } }],
+    ['a grant package', { grantPackageId: 'pkg-1' }],
+    ['an organization', { organizationId: 'a'.repeat(24) }],
+  ])('refuses an edit that adds %s and never writes', async (label, body) => {
+    const { req, res } = makeReqRes('PUT', { user: delegate, query: { id: 'r1' }, body });
+    await expect(handlers.put(req, res)).rejects.toThrow(
+      new RegExp(`^Only full administrators can save a partner signup rule that grants ${label}$`)
+    );
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['signup credits', { signupCredits: 100 }],
+    ['a subscription', { subscription: { priceId: 'price_kept', durationMonths: 3 } }],
+    ['a grant package', { grantPackageId: 'pkg-1' }],
+    ['an organization', { organizationId: 'a'.repeat(24) }],
+  ])('refuses any edit to a stored rule that grants %s', async (label, stored) => {
+    repo.findById.mockResolvedValue({ ...plainStored, ...stored });
+    const { req, res } = makeReqRes('PUT', { user: delegate, query: { id: 'r1' }, body: { label: 'Renamed' } });
+    await expect(handlers.put(req, res)).rejects.toThrow(
+      new RegExp(`^Only full administrators can save a partner signup rule that grants ${label}$`)
+    );
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it('lets the delegate clear every grant from a rule', async () => {
+    repo.findById.mockResolvedValue({ ...plainStored, signupCredits: 100, grantPackageId: 'pkg-1' });
+    const body = { signupCredits: 0, grantPackageId: null, organizationId: null, subscription: null };
+    const { req, res } = makeReqRes('PUT', { user: delegate, query: { id: 'r1' }, body });
+    await handlers.put(req, res);
+    expect(repo.update).toHaveBeenCalledOnce();
+  });
+
+  it('lets a full admin edit a rule that grants credits', async () => {
+    repo.findById.mockResolvedValue({ ...plainStored, signupCredits: 100 });
+    const { req, res } = makeReqRes('PUT', { query: { id: 'r1' }, body: { label: 'Renamed' } });
+    await handlers.put(req, res);
+    expect(repo.update).toHaveBeenCalledOnce();
   });
 });

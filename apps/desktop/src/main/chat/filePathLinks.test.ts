@@ -10,6 +10,7 @@ import type {
 } from '@shared/chat';
 import { IPC_CHANNELS } from '@shared/ipc';
 import {
+  attachFilePath,
   markdownFileLink,
   MAX_PATHS_PER_CHECK,
   MAX_VIEW_BYTES,
@@ -86,8 +87,7 @@ beforeEach(async () => {
     handlers.get(IPC_CHANNELS.chatReadFilePath)!({}, sessionId, path) as Promise<ChatFileView>;
   act = (sessionId, path, action) =>
     handlers.get(IPC_CHANNELS.chatFilePathAction)!({}, sessionId, path, action) as Promise<ChatFilePathActionResult>;
-  attach = (sessionId, path) =>
-    handlers.get(IPC_CHANNELS.chatAttachFilePath)!({}, sessionId, path) as Promise<AddAttachmentsResult>;
+  attach = (sessionId, path) => attachFilePath(sessionId, path, { ...deps, platform: 'darwin' });
 });
 
 describe('checking the paths a reply names', () => {

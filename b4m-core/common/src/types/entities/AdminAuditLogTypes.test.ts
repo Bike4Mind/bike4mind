@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AuditEntrySchema } from './AdminAuditLogTypes';
 import { ADMIN_AUDIT_CATALOGUE } from './adminAuditCatalogue';
 
-const CATEGORIES = ['credits', 'access', 'identity', 'account', 'org', 'settings', 'support'];
+const CATEGORIES = ['credits', 'access', 'identity', 'account', 'org', 'settings', 'support', 'status'];
 
 const validEntry = {
   id: '507f1f77bcf86cd799439011',
@@ -31,6 +31,17 @@ describe('AuditEntrySchema', () => {
   });
 });
 
+describe('Space audit entries', () => {
+  it('accepts a space target kind', () => {
+    const entry = { ...validEntry, target: { kind: 'space', id: 's1', displayName: 'Team' } };
+    expect(AuditEntrySchema.safeParse(entry).success).toBe(true);
+  });
+
+  it.each(['space.member.removed', 'space.deleted'] as const)('%s is a strict write', action => {
+    expect(ADMIN_AUDIT_CATALOGUE[action]).toMatchObject({ write: 'strict' });
+  });
+});
+
 describe('ADMIN_AUDIT_CATALOGUE', () => {
   const entries = Object.entries(ADMIN_AUDIT_CATALOGUE);
 
@@ -44,4 +55,15 @@ describe('ADMIN_AUDIT_CATALOGUE', () => {
       expect(CATEGORIES).toContain(category);
     }
   );
+});
+
+describe('status audit entries', () => {
+  it('writes every status action strictly except internal notes', async () => {
+    const { ADMIN_AUDIT_CATALOGUE } = await import('./adminAuditCatalogue');
+    const status = Object.entries(ADMIN_AUDIT_CATALOGUE).filter(([, entry]) => entry.category === 'status');
+    expect(status.length).toBeGreaterThanOrEqual(18);
+    for (const [action, entry] of status) {
+      expect(entry.write, action).toBe(action === 'status.incident.note_added' ? 'bestEffort' : 'strict');
+    }
+  });
 });

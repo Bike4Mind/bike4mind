@@ -87,7 +87,8 @@ export const isRewardRecipientBlocked = (party: RewardPartyFields) =>
 /** Metadata key naming the invited friend on a referral reward; that friend is re-checked before paying. */
 export const REFERRED_USER_ID_METADATA_KEY = 'referredUserId';
 
-export type PayCreditRewardAdapters = AddCreditsAdapters & {
+/** Rewards are never paid for, so payNow always enforces the balance cap; callers do not choose. */
+export type PayCreditRewardAdapters = Omit<AddCreditsAdapters, 'balanceCap' | 'onBalanceCapExceeded'> & {
   heldRewards: HeldCreditRewardRepository;
   users: { findById(id: string): Promise<RewardPartyFields | null> };
   adminSettings: Pick<IAdminSettingsRepository, 'findBySettingName'>;
@@ -101,7 +102,8 @@ export type PayCreditRewardAdapters = AddCreditsAdapters & {
 };
 
 export type PayCreditRewardOutcome =
-  { outcome: 'paid'; creditTransactionId: string } | { outcome: 'queued' | 'duplicate' | 'blocked' };
+  | { outcome: 'paid'; creditTransactionId: string; creditsAdded: number }
+  | { outcome: 'queued' | 'duplicate' | 'blocked' };
 
 /**
  * 'transient' covers states an account can leave (dispute pending, suspension or suspend_pending, both
@@ -136,7 +138,7 @@ async function partiesBlock(reward: HeldCreditRewardInput, adapters: PayCreditRe
 }
 
 type PayNowResult =
-  | { status: 'paid'; creditTransactionId: string }
+  | { status: 'paid'; creditTransactionId: string; creditsAdded: number }
   | { status: 'exhausted' | 'contended' | 'duplicate' | 'blocked' | 'changed' };
 
 /** Thrown inside the payout transaction when the held row changed since it was listed, to roll the payout back. */
@@ -162,6 +164,7 @@ async function payNow(
   // A duplicate insert aborts an owned transaction, so it must throw out of it rather than read on.
   const creditAdapters: AddCreditsAdapters = {
     ...adapters,
+    balanceCap: 'enforce',
     ...(withTransaction ? { duplicateTransactionId: 'throw' as const } : {}),
     lotRef: reward.lotRef ?? adapters.lotRef,
   };
@@ -197,12 +200,12 @@ async function payNow(
       await reservation.release();
       return { status: 'blocked' };
     }
-    const { creditTransactionId } = credited;
+    const { creditTransactionId, creditsAdded } = credited;
     if (!creditTransactionId) {
       await reservation.release();
       return { status: 'duplicate' };
     }
-    return { status: 'paid', creditTransactionId };
+    return { status: 'paid', creditTransactionId, creditsAdded };
   } catch (error) {
     if (error instanceof HeldRewardChangedError) {
       await reservation.release();
@@ -259,7 +262,8 @@ export async function payCreditReward(
     !(await queueHeadBlocks(adapters, 'trickle', adapters.heldRewards, reward.credits))
   ) {
     const paid = await payNow(reward, adapters);
-    if (paid.status === 'paid') return { outcome: 'paid', creditTransactionId: paid.creditTransactionId };
+    if (paid.status === 'paid')
+      return { outcome: 'paid', creditTransactionId: paid.creditTransactionId, creditsAdded: paid.creditsAdded };
     if (paid.status === 'duplicate') return { outcome: 'duplicate' };
     if (paid.status === 'blocked') return { outcome: 'blocked' };
     // 'contended': another attempt holds today's draw and may still fail or have died before paying, so

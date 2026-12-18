@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 import { FEEDBACK_AI_AREAS, FEEDBACK_AI_SEVERITIES, type FeedbackAiLabels } from '@bike4mind/common';
 

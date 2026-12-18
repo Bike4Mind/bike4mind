@@ -37,6 +37,11 @@ same run attempt does not add a comment. Global non-cancelling concurrency
 serializes writes. API errors fail the triage run instead of treating missing
 tracking as an empty successful lookup.
 
+CI gate jobs (`Run Tests` and `CI Complete` in `ci.yml`) fail only because
+another job failed, so they are skipped when a real job also failed; if only a
+gate failed, it is tracked as usual. Each new issue gets one priority label:
+`P1` for a confirmed last-change regression, `P2` otherwise.
+
 The signature is workflow path + job name + failed step names, not a test-level
 diagnosis. Several test failures can share one tracking issue. A maintainer can
 route that signature to an existing issue by copying the tracking marker and
@@ -45,7 +50,8 @@ each marker; reconcile any older duplicate manually. No fuzzy title matching is
 used to guess that a failure is already known.
 
 Issues link the exact run attempt, original job logs and retained artifacts.
-They never copy job names, test output, logs, artifacts or secrets into issues.
+The issue title names the failed job. Issues never copy test output, logs,
+artifacts or secrets.
 GitHub's original retention still applies: this automation does not archive logs
 or extend artifact lifetimes. Preserve necessary evidence in approved storage
 before it expires.

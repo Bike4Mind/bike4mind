@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { BAR_CODES, type BarCode } from '@bike4mind/common/status';
 

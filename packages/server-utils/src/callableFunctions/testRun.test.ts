@@ -2,7 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parseFunctionContract, type FunctionContract } from '@bike4mind/common';
+import {
+  FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE,
+  parseFunctionContract,
+  type FunctionContract,
+} from '@bike4mind/common';
 import type { DispatchFunctionCallResult } from './dispatch';
 
 const h = vi.hoisted(() => ({
@@ -240,6 +244,16 @@ describe('runCallableFunctionTests', () => {
     await expect(runCallableFunctionTests(OWNER, FUNCTION_ID, { runner })).rejects.toMatchObject({
       statusCode: 422,
       additionalInfo: { code: 'contract_unreadable', outcome: 'error', reason: 'contract_missing' },
+    });
+    expect(h.calls).toEqual([]);
+  });
+
+  it('answers 422 with the glue message when the code calls a tool before run starts', async () => {
+    h.read = { ok: false, outcome: 'error', reason: 'tool_call_outside_run', callId: 'read-1' };
+    await expect(runCallableFunctionTests(OWNER, FUNCTION_ID, { runner })).rejects.toMatchObject({
+      statusCode: 422,
+      message: FUNCTION_TOOL_CALL_OUTSIDE_RUN_MESSAGE,
+      additionalInfo: { code: 'contract_unreadable', outcome: 'error', reason: 'tool_call_outside_run' },
     });
     expect(h.calls).toEqual([]);
   });

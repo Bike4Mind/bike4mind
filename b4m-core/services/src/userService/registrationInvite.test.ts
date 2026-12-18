@@ -44,6 +44,20 @@ describe('resolveRegistrationInvite', () => {
     ).rejects.toBeInstanceOf(BadRequestError);
   });
 
+  it('tags every refusal with the inviteCode field, which the register form keys its inline error on', async () => {
+    const tagged = { additionalInfo: { field: 'inviteCode' } };
+    await expect(resolveRegistrationInvite('X', EMAIL, repo(null))).rejects.toMatchObject(tagged);
+    await expect(
+      resolveRegistrationInvite('X', EMAIL, repo(invite({ expiresAt: new Date(Date.now() - 1000) })))
+    ).rejects.toMatchObject(tagged);
+    await expect(resolveRegistrationInvite('X', EMAIL, repo(invite({ used: new Date() })))).rejects.toMatchObject(
+      tagged
+    );
+    await expect(
+      resolveRegistrationInvite('X', EMAIL, repo(invite({ email: 'Someone@Example.com' })))
+    ).rejects.toMatchObject(tagged);
+  });
+
   it('refuses a code an admin set to used, unlimited or not', async () => {
     await expect(
       resolveRegistrationInvite(

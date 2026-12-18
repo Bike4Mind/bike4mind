@@ -300,7 +300,7 @@ describe('Use in chat', () => {
     await sendDraft();
     expect(document.querySelector('[data-testid="chat-send-error"]')).not.toBeNull();
 
-    await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-artifacts-btn"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="sidebar-mission-control-btn"]')?.click());
     expect(document.querySelector('[data-testid="models-screen"]')).toBeNull();
     shownError = undefined;
     await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-models-btn"]')?.click());

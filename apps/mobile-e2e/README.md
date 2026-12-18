@@ -68,6 +68,32 @@ red lane is a signal, not a merge gate. Drop it from the `ios` and `android` job
 To get the full pass on a PR that only touches an app, run the workflow from the Actions tab on the PR branch.
 Locally, `MOBILE_E2E_SCOPE=smoke scripts/run-flows.sh <platform>` runs the fast pass.
 
+## Installable builds from CI
+
+CI uploads the builds it tests as workflow artifacts (kept 7 days), on the workflow run's summary page:
+
+| Artifact | Workflow | Contents |
+|---|---|---|
+| `ios-simulator-app` | `mobile-e2e.yml`, `iOS simulator` job | zipped `Bike4Mind.app`, a **simulator** build |
+| `android-debug-apk` | `android.yml` | the debug APK |
+
+The iOS artifact only exists when the `iOS simulator` lane ran: on a PR touching `apps/ios`, `apps/mobile-e2e` or
+the workflow files, nightly, on a push to `main` that touches the mobile apps, or on a manual run. The Android one
+needs the `android.yml` path filter to match.
+The iOS build runs on a Mac simulator, not on a phone. It is a Debug build for the runner's architecture only
+(arm64), so it installs on an Apple silicon Mac's simulator but not on an Intel Mac's.
+
+GitHub serves every artifact as a zip. `gh run download` extracts that outer zip for you; a browser download
+needs an `unzip` first. Then:
+
+```bash
+gh run download <run-id> -n ios-simulator-app
+unzip Bike4Mind-simulator.app.zip && xcrun simctl install booted Bike4Mind.app
+
+gh run download <run-id> -n android-debug-apk
+adb install app-debug.apk
+```
+
 ## Flake policy: quarantine, never delete
 
 A flaky flow must not block merges and must not be deleted (deleting hides the drift it was written to catch).

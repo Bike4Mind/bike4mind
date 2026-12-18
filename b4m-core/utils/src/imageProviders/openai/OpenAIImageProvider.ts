@@ -1,4 +1,4 @@
-import { OPENAI_IMAGE_MODELS, type StoredImageRequest } from '@bike4mind/common';
+import { OPENAI_IMAGE_MODELS, type IImageProviderUsage, type StoredImageRequest } from '@bike4mind/common';
 import { OpenAIImageService, type OpenAIImageGenerationOptions } from '../../imageGeneration/OpenAIImageService';
 import type { ProviderContext, ProviderOutput, ProviderTerminalResult } from '../../generationProviders/types';
 import {
@@ -37,7 +37,10 @@ export class OpenAIImageProvider implements SyncImageProvider {
     inputs: ImageInputs,
     ctx: ProviderContext
   ): Promise<ProviderTerminalResult> {
-    const service = new OpenAIImageService(ctx.apiKey, ctx.logger, this.options.imageProcessorLambdaName?.());
+    let imageProviderUsage: IImageProviderUsage | undefined;
+    const service = new OpenAIImageService(ctx.apiKey, ctx.logger, this.options.imageProcessorLambdaName?.(), usage => {
+      imageProviderUsage = usage;
+    });
     let dataUrl: string;
     try {
       dataUrl = await raceAbort(async () => {
@@ -50,7 +53,7 @@ export class OpenAIImageProvider implements SyncImageProvider {
       if (classified) return classified;
       throw error;
     }
-    return { status: 'succeeded', output: dataUrlToOutput(dataUrl) };
+    return { status: 'succeeded', output: dataUrlToOutput(dataUrl), ...(imageProviderUsage && { imageProviderUsage }) };
   }
 
   async fetchOutput(output: ProviderOutput, ctx: ProviderContext): Promise<Buffer> {

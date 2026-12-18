@@ -64,16 +64,10 @@ export const orgAccessMock = async (orig: ImportOriginal) => ({
   resolveBillingOrgId: (...a: unknown[]) => h.resolveBillingOrgId(...a),
 });
 
-export const servicesMock = async (orig: ImportOriginal) => {
-  const actual = await orig<ModuleExports>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => h.validate(...a),
-    },
-  };
-};
+export const validateApiKeyMock = async (orig: ImportOriginal) => ({
+  ...(await orig<ModuleExports>()),
+  validateUserApiKey: (...a: unknown[]) => h.validate(...a),
+});
 
 export const videoJobsServiceMock = async (orig: ImportOriginal) => ({
   ...(await orig<ModuleExports>()),
@@ -90,6 +84,11 @@ export const sceneJobsServiceMock = async (orig: ImportOriginal) => ({
   createSceneCompositionJob: (...a: unknown[]) => h.createSceneCompositionJob(...a),
 });
 
+const generationJobRepository = {
+  listByRequester: (...a: unknown[]) => h.listByRequester(...a),
+  findById: (...a: unknown[]) => h.findById(...a),
+};
+
 export const databaseMock = async (orig: ImportOriginal) => {
   const actual = await orig<ModuleExports>();
   const RealUser = actual.User as Record<string, unknown>;
@@ -104,10 +103,37 @@ export const databaseMock = async (orig: ImportOriginal) => {
       findById: (...a: unknown[]) => h.orgFindById(...a),
       shareable: { findAccessibleById: (...a: unknown[]) => h.orgFindAccessibleById(...a) },
     }),
-    generationJobRepository: {
-      listByRequester: (...a: unknown[]) => h.listByRequester(...a),
-      findById: (...a: unknown[]) => h.findById(...a),
-    },
+    generationJobRepository,
+  };
+};
+
+// The single-job lookup imports the repository from its model file, past the databaseMock above.
+export const generationJobModelMock = async (orig: ImportOriginal) => ({
+  ...(await orig<ModuleExports>()),
+  generationJobRepository,
+});
+
+// The org gate and billing-org resolvers import the repository from its model file, past the databaseMock above.
+export const organizationModelMock = async (orig: ImportOriginal) => {
+  const actual = await orig<ModuleExports>();
+  const realOrgs = actual.organizationRepository as Record<string, unknown>;
+  return {
+    ...actual,
+    organizationRepository: Object.assign(Object.create(realOrgs), {
+      findById: (...a: unknown[]) => h.orgFindById(...a),
+      shareable: { findAccessibleById: (...a: unknown[]) => h.orgFindAccessibleById(...a) },
+    }),
+  };
+};
+
+// baseApi's middleware imports connectDB and User per module, past the databaseMock above.
+export const connectMock = () => ({ connectDB: vi.fn().mockResolvedValue(undefined) });
+
+export const userModelMock = async (orig: ImportOriginal) => {
+  const actual = await orig<ModuleExports>();
+  return {
+    ...actual,
+    User: Object.assign(Object.create(actual.User as object), { findById: (...a: unknown[]) => h.userFindById(...a) }),
   };
 };
 

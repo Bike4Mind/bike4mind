@@ -61,8 +61,13 @@ vi.mock('@tanstack/react-router', async () => ({
   useBlocker: mocks.useBlocker,
 }));
 
+import { useUser } from '@client/app/contexts/UserContext';
 import { fakeAdminRouter } from './__tests__/fakeAdminRouter';
 import RapidReplyTab from './RapidReplyTab';
+
+type CurrentUser = ReturnType<typeof useUser.getState>['currentUser'];
+const signIn = (user: { isAdmin: boolean; adminPermissions?: string[] }) =>
+  useUser.setState({ currentUser: user as unknown as CurrentUser });
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
@@ -103,6 +108,7 @@ beforeEach(() => {
   mocks.updateSettings.mockReset().mockResolvedValue({});
   mocks.deleteMapping.mockReset();
   fakeAdminRouter.reset({ tab: 'rapid-reply' });
+  signIn({ isAdmin: true });
 });
 
 describe('RapidReplyTab', () => {
@@ -318,5 +324,77 @@ describe('RapidReplyTab', () => {
 
     fireEvent.click(within(empty).getByTestId('rapid-reply-metrics-open-models-btn'));
     expect(screen.getByRole('tab', { name: 'Models' })).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('RapidReplyTab write controls for a delegate', () => {
+  // Joy puts the testid on a control's root and the disabled flag on its inner input or button.
+  const isDisabled = (testId: string) => {
+    const element = screen.getByTestId(testId);
+    const inner = element.querySelector('input, button');
+    return (
+      element.matches(':disabled') ||
+      element.getAttribute('aria-disabled') === 'true' ||
+      (inner instanceof HTMLInputElement || inner instanceof HTMLButtonElement ? inner.disabled : false)
+    );
+  };
+
+  const writeControlStates = async () => {
+    renderTab();
+    const row = await screen.findByTestId('admin-table-row-mapping-1');
+    const states: Record<string, boolean> = {};
+    for (const testId of [
+      'rapid-reply-enabled-switch',
+      'rapid-reply-transition-mode-select',
+      'rapid-reply-new-mapping-btn',
+    ]) {
+      states[testId] = isDisabled(testId);
+    }
+    fireEvent.click(within(row).getByTestId('rapid-reply-mapping-actions-mapping-1'));
+    for (const testId of ['rapid-reply-edit-mapping-mapping-1', 'rapid-reply-delete-mapping-mapping-1']) {
+      states[testId] = isDisabled(testId);
+    }
+    fireEvent.click(screen.getByRole('tab', { name: 'Metrics' }));
+    for (const testId of ['rapid-reply-max-latency-input', 'rapid-reply-min-success-rate-input']) {
+      states[testId] = isDisabled(testId);
+    }
+    return states;
+  };
+
+  it('opens for a support reader with every write disabled and naming settings:manage', async () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    const states = await writeControlStates();
+    expect(Object.values(states).every(Boolean)).toBe(true);
+    expect(Object.keys(states)).toHaveLength(7);
+    expect(screen.getAllByTestId('admin-missing-permission-action')[0]).toHaveAttribute(
+      'aria-label',
+      expect.stringContaining('settings:manage')
+    );
+  });
+
+  it('disables Create mapping in the empty state for a support reader only', async () => {
+    mappingsResponse = { mappings: [] };
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    const { unmount } = renderTab();
+    expect(await screen.findByTestId('rapid-reply-create-first-mapping-btn')).toBeDisabled();
+    unmount();
+
+    signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
+    renderTab();
+    expect(await screen.findByTestId('rapid-reply-create-first-mapping-btn')).not.toBeDisabled();
+  });
+
+  it('keeps the mapping editor from saving for a support reader', async () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read'] });
+    renderTab();
+    fireEvent.click(await screen.findByTestId('admin-table-row-mapping-1'));
+    expect(isDisabled('rapid-reply-mapping-save-btn')).toBe(true);
+  });
+
+  it('leaves every write enabled for a delegate who also holds settings:manage', async () => {
+    signIn({ isAdmin: false, adminPermissions: ['support:read', 'settings:manage'] });
+    const states = await writeControlStates();
+    expect(states).toEqual(Object.fromEntries(Object.keys(states).map(testId => [testId, false])));
+    expect(screen.queryByTestId('admin-missing-permission-action')).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 import type { CompletionSource } from '../analytics';
 
 export interface FacetResults {
+  privacySubjectIds?: string[];
   last24h?: Array<{ _id: string; count: number }>;
   thisWeek?: Array<{ _id: string; count: number }>;
   lastWeek?: Array<{ _id: string; count: number }>;
@@ -49,7 +50,7 @@ export interface FacetResults {
     avgEvents: number;
   };
   /**
-   * Counter-log events grouped by `metadata.source` (web/cli/desktop/api/agent/system)
+   * Counter-log events grouped by `metadata.source` (web/cli/desktop/mcp/api/agent/system)
    * for the current period. Drives the "Usage by Source" line in the daily/
    * weekly report. Empty when no events carry `metadata.source` yet (pre-
    * instrumentation history).

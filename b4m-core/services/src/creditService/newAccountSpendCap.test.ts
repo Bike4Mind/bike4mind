@@ -11,8 +11,8 @@ import {
 import { holdCredits, type CreditHoldAdapters } from './creditHold';
 
 const settings = vi.hoisted(() => ({ current: {} as Record<string, string> }));
-vi.mock('@bike4mind/utils', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: vi.fn(async () => settings.current),
 }));
 

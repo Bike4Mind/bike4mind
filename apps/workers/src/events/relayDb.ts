@@ -10,7 +10,7 @@ export function connectRelayDb(timeoutMs: number): Promise<unknown> {
     serverSelectionTimeoutMS: timeoutMs,
     connectTimeoutMS: timeoutMs,
     socketTimeoutMS: timeoutMs,
-    timeoutMS: timeoutMs,
+    waitQueueTimeoutMS: timeoutMs,
     bufferCommands: false,
   });
 }

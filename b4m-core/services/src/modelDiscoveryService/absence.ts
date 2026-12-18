@@ -54,15 +54,13 @@ export function planAbsence({ coveredBackends, sightedModelIds, base }: AbsenceI
   for (const [modelId, resolved] of base) {
     const backend = backendOf(resolved);
     if (backend) seenBackends.add(backend);
-    if (sightedModelIds.has(modelId)) {
+    if (heardThisRun(modelId, backend, sightedModelIds)) {
       sighted.push(modelId);
       continue;
     }
-    const foundationId = backend === ModelBackend.Bedrock ? bedrockFoundationIdOf(modelId) : null;
-    if (foundationId !== null) {
-      if (sightedModelIds.has(foundationId)) sighted.push(modelId);
+    if (backend === ModelBackend.Bedrock && bedrockFoundationIdOf(modelId) !== null) {
       // An already-sunset profile id is not a maintenance gap, so it would only bury the real ones.
-      else if (coveredBackends.has(ModelBackend.Bedrock) && !isTerminal(resolved)) frozenProfileIds.push(modelId);
+      if (coveredBackends.has(ModelBackend.Bedrock) && !isTerminal(resolved)) frozenProfileIds.push(modelId);
       continue;
     }
     // Absence is only evidence when someone successfully listed that backend.
@@ -77,6 +75,20 @@ export function planAbsence({ coveredBackends, sightedModelIds, base }: AbsenceI
 
   const frozenBackends = [...seenBackends].filter(backend => !coveredBackends.has(backend)).sort();
   return { sighted: sighted.sort(), missed: missed.sort(), frozenBackends, frozenProfileIds: frozenProfileIds.sort() };
+}
+
+/**
+ * Whether `modelIds` (what the run heard about: listings, sunsets) holds the model by its own id, or a
+ * Bedrock profile id by its foundation id, which is the only id Bedrock lists.
+ */
+export function heardThisRun(
+  modelId: string,
+  backend: string | null | undefined,
+  modelIds: ReadonlySet<string>
+): boolean {
+  if (modelIds.has(modelId)) return true;
+  const foundationId = backend === ModelBackend.Bedrock ? bedrockFoundationIdOf(modelId) : null;
+  return foundationId !== null && modelIds.has(foundationId);
 }
 
 export async function applyAbsence(

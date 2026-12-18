@@ -10,6 +10,13 @@ vi.mock('@bike4mind/server-utils/lib/userSubscriptions/constants', () => ({
   SUBSCRIPTION_PLANS_MAP: { price_basic: { tier: 1 } },
   TEAM_PLAN: { priceId: 'price_team', tier: 2 },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ organizationRepository: { findById: mocks.findById } }));
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({
   subscriptionRepository: { findActiveSubscriptionsByOwners: mocks.findActiveSubscriptionsByOwners },

@@ -20,6 +20,16 @@ describe('signup drip preview test mode', () => {
     }
   );
 
+  it('uses the preview drip mode on a tagged preview stage', async () => {
+    await resolveSignupDripPeriod(now, 'pr-demo-123');
+    expect(setting).toHaveBeenCalled();
+  });
+
+  it('does not treat prod1 as a preview', async () => {
+    expect(await resolveSignupDripPeriod(now, 'prod1')).toEqual(daily);
+    expect(setting).not.toHaveBeenCalled();
+  });
+
   it.each([true, 'true'])('uses five-minute windows on a PR preview when enabled with %s', async value => {
     setting.mockResolvedValue({ settingValue: value });
     const period = await resolveSignupDripPeriod(now, 'pr6157');

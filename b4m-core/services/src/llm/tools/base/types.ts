@@ -1,4 +1,4 @@
-import { BaseStorage } from '@bike4mind/utils';
+import type { BaseStorage } from '@bike4mind/utils';
 import type { ILatticeModelRepository } from '../../../latticeService/latticeModelService';
 import type { RetrievalExclusionOptions } from '@bike4mind/utils/retrievalExclusion';
 import { type ICompletionBackend, type ICompletionOptionTools } from '@bike4mind/llm-adapters';
@@ -36,6 +36,7 @@ import {
   type DecisionResponse,
   type ReadOrgModelPolicy,
 } from '@bike4mind/common';
+import type { LakeSpaceMembership } from '../../../dataLakeService/resolveLakeReadAccess';
 
 /**
  * Strips comments from source code, returning the stripped text, or `null` when the
@@ -249,6 +250,8 @@ export interface ToolContext {
     dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByPrincipal' | 'listActiveByLakes'> &
       // Manage-gate grant snapshot and the new lake's owner-grant seed, for the data-lake write tools.
       Partial<Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'upsertGrant'>>;
+    /** Live Space membership for Space reader grants (getDynamicDataLakeAccess). Absent -> none. */
+    spaceMembership?: LakeSpaceMembership;
     /**
      * The rest of what the data-lake write tools need (addFileToDataLake's restore lookup and its
      * config/membership audit sinks). Optional - absent, those tools report themselves unavailable
@@ -374,6 +377,12 @@ export interface ToolContext {
    */
   sessionIncludeLibraryFiles?: boolean;
   /**
+   * Per-session overrides of the knowledge-base tools' per-completion call caps (the session's
+   * `kbMaxSearches` / `kbMaxRetrieves`). Unset or out of bounds falls back to the tool default.
+   */
+  sessionKbMaxSearches?: number;
+  sessionKbMaxRetrieves?: number;
+  /**
    * Every file the user attached to this turn or session (session knowledge, session files,
    * message files), inlined or not. With the library off it is the only way a non-lake file is
    * still retrievable by id - see knowledgeBaseRetrieve.
@@ -393,6 +402,12 @@ export interface ToolContext {
    * field, since there is no principal to vet it against.
    */
   sessionPreauthorizedLakeIds?: string[];
+  /**
+   * Lake ids the caller follows (resolveFollowedLakeIds), resolved once per turn. Present only
+   * while EnableLakeFollow is on; absent filters nothing. A session naming no lake then skips the
+   * public lakes the caller does not follow (dropUnfollowedPublic); a session naming one is unaffected.
+   */
+  followedLakeIds?: string[];
   /**
    * FabFile ids attached to THIS session whose text was actually delivered into this turn's
    * prompt (the `sessionKnowledgeIds` subset that is both NOT deferred to retrieval and NOT

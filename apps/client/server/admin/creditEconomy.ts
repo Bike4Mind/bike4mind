@@ -1,11 +1,4 @@
-import {
-  CreditTransaction,
-  CreditLot,
-  UsageEvent,
-  User,
-  Organization,
-  executeFacetCompatible,
-} from '@bike4mind/database';
+import { CreditTransaction, CreditLot, UsageEvent, User, Organization } from '@bike4mind/database';
 import type { PipelineStage } from 'mongoose';
 import { z } from 'zod';
 import {
@@ -51,7 +44,7 @@ export const economyFlowExpression = {
       {
         case: genericReason(
           ['generic_add', 'generic_deduct'],
-          ['admin_adjustment', 'manual', 'adjustment', 'refund_adjustment']
+          ['admin_adjustment', 'manual', 'adjustment', 'refund_adjustment', 'balance_cap_cleanup']
         ),
         then: 'adjustments',
       },
@@ -81,31 +74,35 @@ export function economyStages(query: EconomyQueryInput): PipelineStage[] {
 
 type FlowBucket = { _id: EconomyFlow; credits: number; rows: number };
 export async function readEconomyPage(query: EconomyQueryInput) {
-  const rawResult: unknown = await executeFacetCompatible(
-    CreditTransaction,
-    [...economyStages(query), ...(query.flow ? [{ $match: { flow: query.flow } }] : [])],
-    {
-      rows: [
-        { $sort: { createdAt: -1, _id: -1 } },
-        { $skip: (query.page - 1) * query.limit },
-        { $limit: query.limit },
-        {
-          $project: {
-            _id: 0,
-            id: { $toString: '$_id' },
-            at: { $dateToString: { date: '$createdAt', format: '%Y-%m-%dT%H:%M:%S.%LZ' } },
-            ownerId: 1,
-            ownerType: 1,
-            type: 1,
-            reason: { $ifNull: ['$reason', null] },
-            credits: 1,
-            delta: 1,
-            flow: 1,
-          },
+  const rawResult: unknown = await CreditTransaction.aggregate(
+    [
+      ...economyStages(query),
+      ...(query.flow ? [{ $match: { flow: query.flow } }] : []),
+      {
+        $facet: {
+          rows: [
+            { $sort: { createdAt: -1, _id: -1 } },
+            { $skip: (query.page - 1) * query.limit },
+            { $limit: query.limit },
+            {
+              $project: {
+                _id: 0,
+                id: { $toString: '$_id' },
+                at: { $dateToString: { date: '$createdAt', format: '%Y-%m-%dT%H:%M:%S.%LZ' } },
+                ownerId: 1,
+                ownerType: 1,
+                type: 1,
+                reason: { $ifNull: ['$reason', null] },
+                credits: 1,
+                delta: 1,
+                flow: 1,
+              },
+            },
+          ],
+          count: [{ $count: 'total' }],
         },
-      ],
-      count: [{ $count: 'total' }],
-    },
+      },
+    ],
     { maxTimeMS: MAX_TIME_MS }
   );
   const [result] = z

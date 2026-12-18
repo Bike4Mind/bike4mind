@@ -5,8 +5,8 @@ import { pendingDecisionOf } from '@shared/orchestration';
 /**
  * The Agents place's board: every session the dock badge counts (needsYouBadgeCount), so the rail
  * badge, the dock badge and the rows on the board are always the same number. A session is on it
- * while its status is 'needs-action', which SessionActivity sets for a turn parked on the user and
- * for a finished reply nobody has opened yet (`unreadReply`). Opening the session clears either.
+ * while it is parked on the user ('needs-action') or has a finished reply nobody has opened yet
+ * (`unreadReplies`; the status map reads that as 'done', see shownStatus). Opening the session clears either.
  */
 
 export type BoardGroupKey = 'waiting' | 'failed' | 'finished';
@@ -74,7 +74,10 @@ export function agentsBoard(
 ): BoardGroup[] {
   const alertable = alertableSessions(sessions, 'all');
   const entries: BoardEntry[] = sessions
-    .filter(session => alertable.has(session.id) && statuses.get(session.id) === 'needs-action')
+    .filter(
+      session =>
+        alertable.has(session.id) && (statuses.get(session.id) === 'needs-action' || unreadReplies.has(session.id))
+    )
     .map(session => {
       const group = groupOf(session, unreadReplies.has(session.id));
       const detail = detailOf(session, group);

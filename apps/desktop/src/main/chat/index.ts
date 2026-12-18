@@ -1,10 +1,20 @@
-import { z } from 'zod';
 import { registerOrchestrationIpc } from './orchestrationIpc';
+import { registerShellSandboxIpc } from './shellSandboxIpc';
+import { registerSandboxNetworkIpc } from './sandboxNetworkIpc';
+import { parseVersion } from '@shared/semver';
+import { currentVersion } from '../appVersion';
 import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
 import { registerProductions } from './productions/registerProductions';
+import { registerDirect } from './productions/registerDirect';
+import { configureLinkedFolderStore } from './productions/linkedFolder';
+import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
+import { readDirectPricing } from './productions/directPricing';
+import { DirectModeStore } from './productions/localGeneration/DirectModeStore';
+import { probeLocalSteps } from './productions/localGeneration/registry';
+import { changedProductionId, isProductionTool } from './productions/productionChanged';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
@@ -20,19 +30,18 @@ import {
   shell,
   type WebContents,
 } from 'electron';
-import { isPromptCacheTtl } from '@bike4mind/common';
+import type { AuthState } from '@shared/auth';
+import { isExternallyOpenable } from '@shared/externalLinks';
+import { isOrchestratorLabel } from '@shared/chat';
 import type {
   ChatApprovalAnswer,
-  ChatApprovalMode,
   ChatArtifactPublishRequest,
-  ChatAttachmentInput,
-  ChatSessionStatusEvent,
   ChatStreamEvent,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
   UpdateProjectRequest,
 } from '@shared/chat';
-import type { CookieImportRequest } from '@shared/browserCookies';
+import { isCookieRetention, type BrowserCookieProfile, type CookieImportRequest } from '@shared/browserCookies';
 import type { CapabilitySubject } from '@shared/capabilities';
 import type {
   SkillMarketFilters,
@@ -61,14 +70,13 @@ import {
 } from '@shared/ipc';
 import type { McpMutationResult, McpServerInput, McpServersState } from '@shared/mcp';
 import { NO_SKILLS } from '@shared/skills';
-import type { AuthService } from '../auth';
+import { onAuthStateChanged, type AuthService } from '../auth';
 import { createMainLogger } from '../logger';
 import { LocalContextPreference } from './LocalContextPreference';
 import { SpawnLocationPreference } from './SpawnLocationPreference';
 import { registerSpawnLocationIpc } from './spawnLocationIpc';
 import { SPAWN_LOCATION_FILE_NAME } from '@shared/spawnLocation';
 import { createLateReload } from './lateReload';
-import { registerGenerationIpc } from './generationIpc';
 import { modelSettingsChanged, registerModelSettingsIpc } from './modelSettingsIpc';
 import { ModelSettingsStore } from './ModelSettingsStore';
 import { registerLocalContextIpc } from './localContextIpc';
@@ -83,15 +91,17 @@ import { registerSessionExportIpc } from './sessionExportIpc';
 import { registerLocalDataExportIpc } from './localDataExportIpc';
 import { confirmArchiveFromIpc } from './sessionArchive';
 import { registerSessionCreateIpc } from './sessionCreateIpc';
+import { registerTemporarySessionIpc } from './temporarySessionIpc';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
-import { AttachmentStore } from './AttachmentStore';
 import { BrowserManager, NO_PAGE } from './browser/BrowserManager';
-import { IMAGE_BYTE_CAP, IMAGE_MAX_EDGE, isImageMediaType } from './attachments';
+import { IMAGE_BYTE_CAP, IMAGE_MAX_EDGE } from './attachments';
 import { ArtifactLibrary } from './artifacts/ArtifactLibrary';
 import { SkillMarket } from './skills/SkillMarket';
 import { ArtifactPublisher } from './artifacts/ArtifactPublisher';
 import { SharePublisher } from './artifacts/SharePublisher';
+import { ArtifactCompiler } from './artifacts/ArtifactCompiler';
+import createCompileWorker from './artifacts/compileWorker?nodeWorker';
 import { registerArtifactProtocol } from './artifacts/sandboxProtocol';
 import { registerModelProtocol } from './model3d/engineProtocol';
 import { ModelLiveViews } from './model3d/ModelLiveViews';
@@ -108,24 +118,24 @@ import { MediaStore } from './media/MediaStore';
 import { VideoJobScheduler } from './media/VideoJobScheduler';
 import { VideoJobStore } from './media/VideoJobStore';
 import { registerMediaProtocol } from './media/protocol';
-import { ModelCatalog } from './ModelCatalog';
 import type { SessionStore } from './SessionStore';
 import { LocalHistory } from './LocalHistory';
-import { registerHistoryIpc } from './historyIpc';
 import { captureHistoryPage } from './captureHistoryPage';
 import { forgetLocalContexts, forgetLocalContextOf, OllamaLocal } from './OllamaLocal';
 import { registerModelServersIpc } from '../modelServers/ipc';
 import { LocalModels, optionCatalogSampling, type CatalogSamplingHook } from '../modelServers/LocalModels';
 import { hostLaunchers } from '../modelServers/LocalServerSupervisor';
 import { ModelServerRegistry } from '../modelServers/ModelServerRegistry';
+import { modelServerSshSetup } from '../modelServers/modelServerSshSetup';
 import { ModelServerStore } from '../modelServers/ModelServerStore';
 import { readHostOllamaEnv } from '../modelServers/observedOllama';
 import { withEnteredSpecs } from '../models/enteredHardware';
 import { machineView } from '../models/fit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import { MODEL_SETTINGS_FILE_NAME } from '@shared/modelSettings';
-import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './sessionScope';
+import { sessionScopeFor, sessionScopeKey, sessionScopeKeyForChat } from './sessionScope';
 import { readWorkspaceChanges } from './project/workspaceChanges';
+import { registerApprovalLogExportIpc } from './permissions/approvalLogExportIpc';
 import { formatApprovalSummary, readApprovalLog, summarizeApprovals } from './permissions/approvalSummary';
 import { PermissionRuleStore } from './permissions/PermissionRuleStore';
 import { CapabilityLedger } from './capabilities/CapabilityLedger';
@@ -135,26 +145,24 @@ import { detectLaunchSignals } from './launchSignals';
 import { SpareWorktrees } from './project/workspace';
 import { folderToRemember } from './project/recentFolderToRecord';
 import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
-import { storedReasoningEffortSetting } from './reasoningEffort';
 import type { PreparedImage } from './tools/types';
-import { desktopScreenCapturer } from './screen/desktopScreen';
 import { parsePaneInput, SimulatorLiveView } from './simulator/SimulatorLiveView';
 import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
 import { registerPullRequests } from '../pr';
 import type { PrMonitor } from '../pr/PrMonitor';
 import { appWindows, focusedAppWindow } from '../windows';
-import { registerClaudeImport } from '../claudeImport';
+import { registerClaudeImport, registerWebParts } from '../claudeImport';
+import { fetchSignedBytes } from '../claudeImport/webParts';
 import type { ClaudeImportService } from '../claudeImport/ClaudeImportService';
-import { HostRuntime, hostProtectedLocations, type HostEnvironment, type HostEventSink } from '../../host';
-import { HostEventRelay } from '../../host/server';
-import { createHostPermissionStack, permissionRulesPath } from '../../host/permissionStack';
+import type { HostEnvironment, HostEventSink } from '../../host';
+import { composeHost } from '../../host/composeHost';
+import { simulatorToolsPresent } from '../../host/nativePieces';
+import { permissionRulesPath } from '../../host/permissionStack';
+import { localHostControl } from '../host/localHostControl';
+import { KNOWN_HOSTS_FILE_NAME } from '../host/remote/hostKeys/desktopKnownHosts';
+import { nodePtyResolves } from '../terminal/nodePty';
+import { openRuntimeSocket } from '../claudeImport/WebLiveSocket';
 import type { LocalHost } from '../host/registerHostConnections';
-
-const editMessageRequestSchema = z.object({
-  sessionId: z.string(),
-  messageId: z.string(),
-  text: z.string(),
-});
 
 const VERBOSE = process.env.B4M_DESKTOP_VERBOSE === '1';
 
@@ -164,9 +172,6 @@ function sameSubject(left: CapabilitySubject, right: CapabilitySubject): boolean
   if (left.kind === 'project' && right.kind === 'project') return left.directory === right.directory;
   return left.kind === 'session' && right.kind === 'session' && left.sessionId === right.sessionId;
 }
-
-/** How much of a background process's output the panel asks for when it rejoins after a reload. */
-const PANEL_TAIL_CHARS = 20_000;
 
 /** Window (ms) that gathers late server listings into one chat model list reload; see lateReload.ts. */
 const LATE_RELOAD_DEBOUNCE_MS = 250;
@@ -182,7 +187,11 @@ const SHRUNK_JPEG_QUALITY = 82;
  * when that is already small enough, because re-encoding a screenshot of text as JPEG blurs
  * exactly the part the user attached it for; JPEG is only the fallback for what is still large.
  */
-function shrinkImage(bytes: Buffer, mediaType: string, maxEdge: number): { bytes: Buffer; mediaType: string } | null {
+export function shrinkImage(
+  bytes: Buffer,
+  mediaType: string,
+  maxEdge: number
+): { bytes: Buffer; mediaType: string } | null {
   const image = nativeImage.createFromBuffer(bytes);
   if (image.isEmpty()) return null;
 
@@ -339,12 +348,20 @@ async function pickDirectory(sender: WebContents): Promise<string | null> {
   return picked.canceled || picked.filePaths.length === 0 ? null : picked.filePaths[0];
 }
 
+/** The OS file picker for attachments, parented to the window that asked; the files chosen, or none. */
+export async function pickAttachmentFiles(sender: WebContents): Promise<string[]> {
+  const window = BrowserWindow.fromWebContents(sender);
+  const properties: ('openFile' | 'multiSelections')[] = ['openFile', 'multiSelections'];
+  const options = { properties, defaultPath: pickerStart() };
+  const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options));
+  return picked.canceled ? [] : picked.filePaths;
+}
+
 export function registerChat(
   auth: AuthService,
+  /** What the local host reports as its version and how it hears of Desktop's sign-in changes. */
+  localHost: { version: string; onAuthStateChanged(listener: (state: AuthState) => void): () => void },
   hooks: Pick<ChatServiceDeps, 'sessionClosed' | 'releaseSessionTerminals'> & {
-    observeStream?(event: ChatStreamEvent): void;
-    /** Every session status push, as the renderers get it; main's needs-you watch reads these. */
-    observeSessionStatus?(event: ChatSessionStatusEvent): void;
     /** Revoking a model-pull grant in Settings stops that download; true once it no longer runs. */
     cancelModelPull?(key: string): Promise<boolean>;
     /** The curated list's projector sizes, so chat sizes a vision model the way the Models screen does. */
@@ -359,42 +376,35 @@ export function registerChat(
     homeDirectory: app.getPath('home'),
     appName: app.getName(),
     platform: process.platform,
+    prerelease: (parseVersion(currentVersion())?.prerelease.length ?? 0) > 0,
+    appVersion: currentVersion(),
   };
   const userData = environment.dataDirectory;
-  const protection = hostProtectedLocations(environment, logger);
   const capabilityLedger = new CapabilityLedger(join(userData, 'capability-ledger.json'));
   // App-wide like approval-mode.json; see SidebarSectionStore.
   const sidebarSections = new SidebarSectionStore(join(userData, 'sidebar-sections.json'));
   const spareWorktrees = new SpareWorktrees();
-  const { projectTrust, skills, permissions } = createHostPermissionStack({ environment, protection, auth, logger });
   const home = environment.homeDirectory;
-  const attachmentsDir = join(userData, 'attachments');
-  const attachments = new AttachmentStore(attachmentsDir, logger, shrinkImage);
   // App-wide like sidebar-sections.json: session ids are unique across scopes.
   const composerDrafts = new ComposerDraftStore(join(userData, 'composer-drafts.json'));
   const composerDraftsLoaded = composerDrafts.load();
   const media = new MediaStore(join(userData, 'media'));
+  configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
   registerMediaProtocol(media);
   registerArtifactProtocol();
   registerModelProtocol();
   const artifacts = new ArtifactPublisher(() => auth.getApiClient(), logger);
-  const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), logger);
-  const skillMarket = new SkillMarket({
-    getApiClient: () => auth.getApiClient(),
-    getEnvironmentUrl: () => auth.getState().environment.url,
-    catalog: skills,
-    openExternal: url => shell.openExternal(url),
-    getUserId: () => auth.getState().user?.id ?? null,
-    // The same root listSkills resolves, so only a skill Customize could show is readable.
-    localSkill: async (sessionId, name) => {
-      const session = sessionId ? await store.get(sessionId) : null;
-      return skills.get(session?.project?.workingDirectory ?? null, name);
-    },
-    writeClipboard: text => clipboard.writeText(text),
-    logger,
+  const accountScopeKey = () => {
+    const scope = sessionScopeFor(auth.getState());
+    return scope ? sessionScopeKey(scope) : null;
+  };
+  const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), accountScopeKey, logger, {
+    writeFile: (path, content) => writeFile(path, content, 'utf8'),
   });
+  onAuthStateChanged(() => artifactLibrary.syncScope());
   const localContext = new LocalContextPreference(join(userData, 'local-context.json'));
   const spawnLocation = new SpawnLocationPreference(join(userData, SPAWN_LOCATION_FILE_NAME));
+  const directModes = new DirectModeStore(join(userData, 'direct-step-modes.json'), line => logger.warn(line));
   const localSizing = localContextSizing({
     setting: () => localContext.read(),
     pinnedProjectors: () => hooks.pinnedProjectors?.() ?? new Map(),
@@ -429,6 +439,8 @@ export function registerChat(
     edited: () => models.forgetLocal(),
     listedLate: lateReload.notify,
     readOllamaEnv: url => readHostOllamaEnv(url),
+    // Host keys are checked against the same known_hosts files as Remote Connections.
+    sshSetup: modelServerSshSetup({ knownHostsFiles: [join(userData, KNOWN_HOSTS_FILE_NAME)] }),
     launchers: hostLaunchers({
       unifiedMemory: async () => (await localHardware.profile())?.memoryKind === 'unified',
       // The probe itself: hardware entered in Settings carries no vendor.
@@ -461,15 +473,6 @@ export function registerChat(
     // Matched on every server; requestGeneration keeps each server to the fields it takes.
     optionCatalogSampling(hooks.catalogSampling)
   );
-  const models = new ModelCatalog(
-    {
-      logger,
-      getApiClient: () => auth.getApiClient(),
-      getEnvironmentUrl: () => auth.getState().environment.url,
-      changed: () => send(IPC_CHANNELS.chatModelsChanged, null),
-    },
-    local
-  );
   const send = (channel: string, payload: unknown) => {
     logDownstream(channel, payload);
     for (const window of appWindows()) {
@@ -477,31 +480,22 @@ export function registerChat(
     }
   };
 
-  // History is an opt-in, rebuildable index: an unopenable file must not take chat down with it.
-  let history: LocalHistory | undefined;
-  try {
-    history = new LocalHistory(
-      join(userData, 'local-history.sqlite'),
-      () => {
-        const scope = sessionScopeForChat(auth.getState());
-        return scope ? sessionScopeKey(scope) : null;
-      },
-      () => {
-        try {
-          send(IPC_CHANNELS.chatHistoryChanged, undefined);
-        } catch (error) {
-          logger.warn(`CHAT: could not notify local history change: ${String(error)}`);
-        }
-      }
-    );
-  } catch (err) {
-    logger.warn(`CHAT: local history is unavailable: ${err instanceof Error ? err.message : err}`);
-  }
+  const historyScopeKey = () => sessionScopeKeyForChat(auth.getState());
 
   // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
   const observeStreamEvent = (event: ChatStreamEvent) => {
     logDownstream('session/event', event);
+    if (event.type === 'tool-start') pullRequests.observeToolStart(event.sessionId, event.call);
     if (event.type === 'tool-end') pullRequests.observeToolEnd(event.sessionId, event.call);
+    if (event.type === 'tool-end' && isProductionTool(event.call.name)) {
+      void changedProductionId(event.sessionId, store)
+        .then(id => {
+          if (!id) return;
+          productions.forgetPoster(id);
+          send(IPC_CHANNELS.productionsChanged, { id });
+        })
+        .catch(error => logger.warn(`PRODUCTIONS: could not report a director change: ${String(error)}`));
+    }
     if (event.type === 'tool-end' && event.call.media?.length) {
       void studioIntegration
         .indexChatSession(event.sessionId)
@@ -552,16 +546,14 @@ export function registerChat(
 
   const browser = new BrowserManager(
     (sessionId, state) => send(IPC_CHANNELS.browserPageState, { sessionId, ...state }),
-    state => send(IPC_CHANNELS.browserCookiesChanged, state),
+    () => send(IPC_CHANNELS.browserCookiesChanged, undefined),
     (sessionId, snapshot) =>
       captureHistoryPage(sessionId, snapshot.model, {
         history,
         store,
-        scopeKey: () => {
-          const scope = sessionScopeForChat(auth.getState());
-          return scope ? sessionScopeKey(scope) : null;
-        },
-      })
+        scopeKey: historyScopeKey,
+      }),
+    join(userData, 'browser-cookie-retention.json')
   );
 
   const modelViews = new ModelLiveViews(
@@ -594,7 +586,7 @@ export function registerChat(
         for (const window of appWindows()) window.webContents.send(IPC_CHANNELS.simulatorFrame, { udid, bytes: jpeg });
       },
     },
-    { available: process.platform === 'darwin' }
+    { available: simulatorToolsPresent(environment.platform) }
   );
 
   const events: HostEventSink = {
@@ -602,41 +594,38 @@ export function registerChat(
     sessionSummary: summary => logDownstream('session/summaryChanged', summary),
     sessionStatus: (event, statusChanged) => {
       logDownstream('session/statusChanged', event);
-      hooks.observeSessionStatus?.(event);
       // Only reached once a turn has run, long after pullRequests below exists. A background job
-      // starting or ending re-sends 'done' without a new turn, so only a real change settles one.
+      // starting or ending can re-send the same status without a new turn, so only a real change settles one.
       if (statusChanged && (event.status === 'done' || event.unreadReply)) pullRequests.turnSettled(event.sessionId);
     },
     queueChanged: event => logDownstream('session/queueChanged', event),
     taskDecisions: decisions => logDownstream('session/taskDecisionsChanged', decisions),
-    // Loops are not on the host protocol yet, so their state still reaches windows over IPC.
-    loopChanged: (sessionId, state) => send(IPC_CHANNELS.chatLoopChanged, { sessionId, state }),
   };
 
-  // Annotated: the machine tools' callbacks read the runtime's store, so inference would cycle.
-  const hostEvents = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
-  // The runtime's own sink, so a change main makes outside the runtime reaches the host protocol too.
-  const runtimeEvents = hostEvents.tee(events);
-  const runtime: HostRuntime = new HostRuntime({
+  const host = composeHost({
     environment,
-    events: runtimeEvents,
     auth,
     logger,
-    protection,
+    control: localHostControl({
+      auth,
+      onAuthStateChanged: localHost.onAuthStateChanged,
+      dataDirectory: userData,
+      homeDirectory: home,
+      version: localHost.version,
+      log: message => logger.warn(message),
+    }),
+    shrinkImage,
+    models: { local, changed: () => send(IPC_CHANNELS.chatModelsChanged, null) },
+    events,
     machine: {
       browser,
-      screen: desktopScreenCapturer(environment.appName),
-      ...(environment.platform === 'darwin' ? { simulator: { driver: simulatorDriver, view: simulatorView } } : {}),
       model: modelViews,
       prepareImage: prepareToolImage,
     },
     collaborators: {
-      attachments,
       composerDrafts,
-      models,
       modelSettings,
       spawnLocation,
-      permissions,
       capabilities: {
         grant: async input => {
           await capabilitiesReady;
@@ -650,24 +639,54 @@ export function registerChat(
       spareWorktrees,
       media,
       videoJobs,
+      directModes,
       sidebarSections,
       mcp,
       pullRequests: () => pullRequests,
-      history,
       local,
       artifacts,
-      skills,
-      // Attachments sit inside userData but hold only what the user attached, so the agent may be
-      // given a folder of them to hand to another tool; the file tools still refuse every write there.
-      shareableUnderProtected: [attachmentsDir],
+      modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
+      discardUnsentWebNotebook: notebookId => claudeImport.discardUnsentWebNotebook(notebookId),
     },
     hooks: {
-      observeStream: hooks.observeStream,
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     },
+    optional: {
+      history: (changed, messagesEnabled) =>
+        new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed, messagesEnabled),
+      simulator: { driver: simulatorDriver, view: simulatorView },
+      resolvePty: nodePtyResolves,
+    },
   });
-  const { service, store, access, approvals, approvalLog, background, foreground } = runtime;
+  // The runtime's own sink, so a change main makes outside the runtime reaches the host protocol too.
+  const {
+    runtime,
+    events: runtimeEvents,
+    protection,
+    projectTrust,
+    skills,
+    permissions,
+    attachments,
+    models,
+    history,
+  } = host;
+  const skillMarket = new SkillMarket({
+    getApiClient: () => auth.getApiClient(),
+    getEnvironmentUrl: () => auth.getState().environment.url,
+    catalog: skills,
+    openExternal: url => shell.openExternal(url),
+    getUserId: () => auth.getState().user?.id ?? null,
+    // The same root listSkills resolves, so only a skill Customize could show is readable.
+    localSkill: async (sessionId, name) => {
+      const session = sessionId ? await store.get(sessionId) : null;
+      return skills.get(session?.project?.workingDirectory ?? null, name);
+    },
+    writeClipboard: text => clipboard.writeText(text),
+    logger,
+  });
+  const { service, store, access, approvals, approvalLog, background } = runtime;
+  store.onTemporaryLeftover = ids => void service.purgeTemporarySessions(ids);
   const capabilitiesReady = Promise.all([
     access.list(),
     projectTrust.list(),
@@ -681,7 +700,9 @@ export function registerChat(
   // Reaches the service only through `chat`, which is first called long after both exist.
   const pullRequests = registerPullRequests({
     path: join(userData, 'pull-requests.json'),
+    reviewsPath: join(userData, 'review-targets.json'),
     autoFixAttemptsPath: join(userData, 'auto-fix-attempts.json'),
+    automationDefaultsPath: join(userData, 'pr-automation-defaults.json'),
     chat: () => service,
     store,
     logger,
@@ -703,7 +724,42 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
-  registerProductions({ ipc: ipcMain, sessions: store, media, auth });
+  const productions = registerProductions({
+    ipc: ipcMain,
+    sessions: store,
+    media,
+    auth,
+    reveal: path => shell.showItemInFolder(path),
+  });
+  const directClient = () => {
+    const api = auth.getSessionBoundApiClient();
+    if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+    return new ProductionsClient(api);
+  };
+  registerDirect(ipcMain, {
+    getProduction: async id => directClient().get(id),
+    listSessions: () => store.list(),
+    createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title),
+    saveSteps: async (id, directorSteps) =>
+      directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
+    readModes: id => directModes.read(id),
+    saveModes: (id, modes) => directModes.write(id, modes),
+    probeLocal: () => probeLocalSteps(),
+    warn: line => logger.warn(line),
+    saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
+    pricing: () =>
+      readDirectPricing(
+        {
+          imageModels: () => models.listImageModels(),
+          videoModels: () => models.listVideoModels(),
+          musicModels: async () => {
+            const api = auth.getApiClient();
+            return api ? new MediaApiClient(api).listMusicModels() : [];
+          },
+        },
+        line => logger.warn(line)
+      ),
+  });
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
 
@@ -787,28 +843,16 @@ export function registerChat(
     skillMarket.copyShareLink(listingId)
   );
   ipcMain.handle(IPC_CHANNELS.skillMarketOpenSource, (_event, url: string) => skillMarket.openSourceUrl(url));
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionModel, (_event, sessionId: string, model: string) =>
-    service.setSessionModel(sessionId, model)
-  );
   ipcMain.handle(IPC_CHANNELS.chatSettleLocalModel, (_event, sessionId: string) =>
     service.settleSessionModel(sessionId)
-  );
-  registerHistoryIpc(ipcMain, service, history);
-  // Validated here rather than trusted, like the approval mode below: an unrecognised value
-  // must not reach the store, where it would be sent verbatim on the next turn.
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionReasoningEffort, (_event, sessionId: string, effort: unknown) => {
-    const setting = storedReasoningEffortSetting(effort);
-    return setting ? service.setSessionReasoningEffort(sessionId, setting) : null;
-  });
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionPromptCacheTtl, (_event, sessionId: string, ttl: unknown) =>
-    isPromptCacheTtl(ttl) ? service.setSessionPromptCacheTtl(sessionId, ttl) : null
   );
   ipcMain.handle(IPC_CHANNELS.chatGetTurnExtensions, () => runtime.turnExtensions.read());
   // Coerced by the preference: anything out of range is saved as the default.
   ipcMain.handle(IPC_CHANNELS.chatSetTurnExtensions, (_event, extensions: unknown) =>
     runtime.turnExtensions.record(extensions)
   );
-  registerGenerationIpc(ipcMain, service);
+  registerShellSandboxIpc(ipcMain, runtime.shellSandbox);
+  registerSandboxNetworkIpc(ipcMain, runtime.sandboxNetwork);
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({
@@ -817,19 +861,22 @@ export function registerChat(
       announce: () => send(IPC_CHANNELS.chatModelsChanged, undefined),
     }),
   });
-  ipcMain.handle(IPC_CHANNELS.chatSetSessionPinned, (_event, sessionId: string, pinned: boolean) =>
-    service.setSessionPinned(sessionId, pinned)
-  );
+  ipcMain.handle(IPC_CHANNELS.chatSetSessionOrchestratorLabel, (_event, sessionId: string, label: unknown) => {
+    if (!isOrchestratorLabel(label)) throw new Error(`Unknown orchestrator label: ${String(label)}`);
+    return service.setSessionOrchestratorLabel(sessionId, label);
+  });
   registerSessionOrchestrateIpc(ipcMain, service);
+  ipcMain.handle(IPC_CHANNELS.chatContinueAsLocalCopy, (_event, sessionId: unknown, attachmentIds: unknown) => {
+    if (typeof sessionId !== 'string') return { ok: false, error: 'That conversation no longer exists.' };
+    const ids = attachmentIds ?? [];
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) {
+      return { ok: false, error: 'Those attachments are no longer available.' };
+    }
+    return service.continueAsLocalCopy(sessionId, ids);
+  });
   registerOrchestrationIpc(ipcMain, service);
   // Decisions asked before a restart badge the dock and notify even before a window asks for them.
   void service.listTaskDecisions();
-  // Validated here rather than trusted, for the same reason the folder grant goes through a
-  // native picker: this is the only door to the approval mode, so an unrecognised value must
-  // not reach the store and land as something looser than the user asked for.
-  ipcMain.handle(IPC_CHANNELS.chatSetApprovalMode, (_event, sessionId: string, mode: ChatApprovalMode) =>
-    mode === 'ask' || mode === 'auto' || mode === 'full' ? service.setApprovalMode(sessionId, mode) : null
-  );
   ipcMain.handle(IPC_CHANNELS.chatListSessions, () => runtime.listSessions());
   ipcMain.handle(IPC_CHANNELS.permissionsGetState, () => permissions.state());
   // Shapes checked here: this is the only door a rule comes in by besides the approval card.
@@ -876,6 +923,14 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.permissionsSetSharing, (_event, share: unknown) =>
     permissions.setShareClaudeCode(share === true)
   );
+  // Forgetting only narrows what runs unasked, so the renderer may ask for it; remembering is main-only (the card).
+  ipcMain.handle(IPC_CHANNELS.permissionsForgetLaunch, async (_event, launch: unknown) => {
+    const { directory, command } = (launch ?? {}) as { directory?: unknown; command?: unknown };
+    if (typeof directory !== 'string' || !isAbsolute(directory) || typeof command !== 'string') {
+      return permissions.state();
+    }
+    return permissions.forgetLaunch({ directory, command });
+  });
   // Written only where the user picks in the save dialog: the digest never leaves the machine otherwise.
   ipcMain.handle(IPC_CHANNELS.permissionsExportApprovalSummary, async event => {
     const options = {
@@ -888,6 +943,17 @@ export function registerChat(
     const entries = await readApprovalLog([approvalLog.rotatedPath, approvalLog.filePath]);
     await writeFile(picked.filePath, formatApprovalSummary(summarizeApprovals(entries)), 'utf8');
     return true;
+  });
+  registerApprovalLogExportIpc(ipcMain, {
+    readEntries: () => readApprovalLog([approvalLog.rotatedPath, approvalLog.filePath], { strict: true }),
+    pickSavePath: async (sender, options) => {
+      const window = BrowserWindow.fromWebContents(sender);
+      const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
+      return picked.canceled || !picked.filePath ? null : picked.filePath;
+    },
+    writeFile: (path, content) => writeFile(path, content, 'utf8'),
+    downloadsDirectory: () => app.getPath('downloads'),
+    now: () => new Date(),
   });
   const capabilityIpc = capabilityHandlers({
     ledger: capabilityLedger,
@@ -921,8 +987,17 @@ export function registerChat(
   });
   ipcMain.handle(IPC_CHANNELS.capabilitiesGetState, () => capabilityIpc.getState());
   ipcMain.handle(IPC_CHANNELS.capabilitiesRevoke, (_event, grantId: unknown) => capabilityIpc.revoke(grantId));
+  registerTemporarySessionIpc(ipcMain, service);
   registerSessionCreateIpc(ipcMain, {
-    createSession: mode => runtime.createSession(mode),
+    createSession: (mode, options) => runtime.createSession(mode, options),
+    createWebSession: async request => {
+      try {
+        return (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
+      } catch (error) {
+        logger.warn(`CHAT: starting a local chat, as a web chat could not start: ${String(error)}`);
+        return null;
+      }
+    },
     place: (sessionId, sectionId) =>
       placeNewSession(sidebarSections, sessionId, sectionId, error =>
         logger.warn(`CHAT: could not place new session in its sidebar section: ${String(error)}`)
@@ -995,6 +1070,18 @@ export function registerChat(
     await knownRepository(directory);
     return service.revealWorktree(directory, path, listed => shell.showItemInFolder(listed));
   });
+  // Looked up by session id, so the renderer can only reveal a folder a stored session already works in.
+  ipcMain.handle(IPC_CHANNELS.chatRevealSessionFolder, async (_event, sessionId: unknown) => {
+    if (typeof sessionId !== 'string') throw new Error('Invalid session');
+    const folder = (await store.get(sessionId))?.project?.workingDirectory;
+    if (!folder) return false;
+    const isFolder = await stat(folder).then(
+      info => info.isDirectory(),
+      () => false
+    );
+    if (isFolder) shell.showItemInFolder(folder);
+    return isFolder;
+  });
   const isKnownSession = (sessionId: string) =>
     store.get(sessionId).then(
       session => session !== null,
@@ -1002,25 +1089,6 @@ export function registerChat(
     );
   registerSidebarIpc(ipcMain, sidebarSections, isKnownSession);
   registerComposerDraftsIpc(ipcMain, composerDrafts, composerDraftsLoaded, isKnownSession);
-  ipcMain.handle(IPC_CHANNELS.chatLoopCommand, (_event, sessionId: string, args: string) =>
-    service.loopCommand(sessionId, args)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatGetLoop, (_event, sessionId: string) => service.getLoop(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatContinueReply, (_event, sessionId: string) => service.continueReply(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatEditMessage, (_event, request: unknown) => {
-    const parsed = editMessageRequestSchema.safeParse(request);
-    if (!parsed.success) return { ok: false, error: 'That edit could not be read.' };
-    return service.editMessage(parsed.data.sessionId, parsed.data.messageId, parsed.data.text);
-  });
-  ipcMain.handle(IPC_CHANNELS.chatRegenerateReply, (_event, sessionId: unknown) =>
-    typeof sessionId === 'string'
-      ? service.regenerateReply(sessionId)
-      : { ok: false, error: 'That conversation no longer exists.' }
-  );
-  ipcMain.handle(IPC_CHANNELS.chatClearContext, (_event, sessionId: string) => service.clearContext(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatCompactContext, (_event, sessionId: string, focus?: string) =>
-    service.compactContext(sessionId, focus ?? '')
-  );
   ipcMain.handle(IPC_CHANNELS.chatSuggestNextPrompt, (_event, sessionId: string, model: unknown) =>
     service.suggestNextPrompt(sessionId, typeof model === 'string' && model ? model : null)
   );
@@ -1044,51 +1112,6 @@ export function registerChat(
   // `respondToApproval`; the app's own cards go through the host server's request/respond.
   const respondToApproval = (approvalId: string, answer: ChatApprovalAnswer) =>
     runtime.respondToApproval(approvalId, answer);
-
-  // The picker runs in main because that is where Electron's dialog lives, and it is the one
-  // entry path that can name a file the renderer never saw.
-  ipcMain.handle(IPC_CHANNELS.chatPickAttachments, async (event, sessionId: string) => {
-    const window = BrowserWindow.fromWebContents(event.sender);
-    const properties: ('openFile' | 'multiSelections')[] = ['openFile', 'multiSelections'];
-    const options = { properties, defaultPath: pickerStart() };
-    const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options));
-    if (picked.canceled || picked.filePaths.length === 0) return { attachments: [], rejected: [] };
-    return attachments.add(
-      sessionId,
-      picked.filePaths.map(path => ({ source: 'path' as const, path }))
-    );
-  });
-
-  ipcMain.handle(IPC_CHANNELS.chatAddAttachments, (_event, sessionId: string, inputs: ChatAttachmentInput[]) =>
-    attachments.add(sessionId, Array.isArray(inputs) ? inputs : [])
-  );
-
-  // One channel for both kinds, because the renderer wants one thing from each: something it
-  // can put in an <img src> or in a <pre>.
-  // `mediaType` comes from the descriptor the renderer already holds, and is validated against
-  // the image allowlist here rather than trusted: it ends up inside a `data:` URL, and the one
-  // thing that must not be reachable is an attacker-chosen scheme in an <img src>.
-  ipcMain.handle(
-    IPC_CHANNELS.chatReadAttachment,
-    async (_event, sessionId: string, attachmentId: string, mediaType: string) => {
-      const bytes = await attachments.read(sessionId, attachmentId);
-      if (!bytes) return null;
-      return isImageMediaType(mediaType)
-        ? `data:${mediaType};base64,${bytes.toString('base64')}`
-        : bytes.toString('utf8');
-    }
-  );
-
-  ipcMain.handle(IPC_CHANNELS.chatDiscardAttachment, (_event, sessionId: string, attachmentId: string) =>
-    attachments.discard(sessionId, attachmentId)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatCopyDraftAttachments, (_event, draftId: string, sessionId: string, ids: string[]) =>
-    attachments.copyDraft(draftId, sessionId, ids)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatDiscardDraftAttachments, (_event, draftId: string) => {
-    if (!draftId.startsWith('draft-')) throw new Error('Invalid draft id.');
-    return attachments.disposeDraft(draftId);
-  });
 
   registerImageMenuIpc(ipcMain, {
     media,
@@ -1122,7 +1145,6 @@ export function registerChat(
     openPath: path => shell.openPath(path),
     reveal: path => shell.showItemInFolder(path),
     copyText: async text => clipboard.writeText(text),
-    attach: (sessionId, path) => attachments.add(sessionId, [{ source: 'path', path }]),
   });
 
   registerSessionExportIpc(ipcMain, {
@@ -1132,8 +1154,10 @@ export function registerChat(
       const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
       return picked.canceled || !picked.filePath ? null : picked.filePath;
     },
-    writeFile: (path, content) => writeFile(path, content, 'utf8'),
+    writeFile: (path, content) =>
+      typeof content === 'string' ? writeFile(path, content, 'utf8') : writeFile(path, content),
     downloadsDirectory: () => app.getPath('downloads'),
+    reveal: path => shell.showItemInFolder(path),
   });
 
   registerLocalDataExportIpc(ipcMain, {
@@ -1144,23 +1168,43 @@ export function registerChat(
     pickFolder: sender => pickDirectory(sender),
   });
 
-  ipcMain.handle(IPC_CHANNELS.chatListArtifacts, () => artifactLibrary.list());
+  const artifactCompiler = new ArtifactCompiler(() => createCompileWorker({}));
+  ipcMain.handle(IPC_CHANNELS.artifactsCompile, (_event, request: unknown) => artifactCompiler.compile(request));
+  ipcMain.handle(IPC_CHANNELS.chatListArtifacts, (_event, query: unknown) => artifactLibrary.list(query));
+  ipcMain.handle(IPC_CHANNELS.chatArtifactCounts, (_event, query: unknown) => artifactLibrary.counts(query));
+  ipcMain.handle(IPC_CHANNELS.chatRenameArtifact, (_event, artifactId: unknown, title: unknown) =>
+    artifactLibrary.rename(artifactId, title)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatSetArtifactAccess, (_event, change: unknown) => artifactLibrary.setAccess(change));
+  ipcMain.handle(IPC_CHANNELS.chatDeleteArtifact, (_event, artifactId: unknown, unpublish: unknown) =>
+    artifactLibrary.delete(artifactId, unpublish)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatUnpublishArtifact, (_event, artifactId: unknown) =>
+    artifactLibrary.unpublish(artifactId)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatDownloadArtifact, (event, artifactId: unknown) =>
+    artifactLibrary.download(artifactId, async suggestedName => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      const options = { defaultPath: join(app.getPath('downloads'), suggestedName) };
+      const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
+      return picked.canceled || !picked.filePath ? null : picked.filePath;
+    })
+  );
   ipcMain.handle(IPC_CHANNELS.chatReadArtifact, (_event, artifactId: string) => artifactLibrary.read(artifactId));
+  ipcMain.handle(IPC_CHANNELS.chatListArtifactVersions, (_event, artifactId: string) =>
+    artifactLibrary.listVersions(artifactId)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatReadArtifactVersion, (_event, artifactId: string, version: number) =>
+    artifactLibrary.readVersion(artifactId, version)
+  );
+  ipcMain.handle(IPC_CHANNELS.chatReadArtifactThumbnail, (_event, artifactId: string) =>
+    artifactLibrary.readThumbnail(artifactId)
+  );
   ipcMain.handle(IPC_CHANNELS.chatPublishArtifact, (_event, request: ChatArtifactPublishRequest) =>
     sharePublisher.publish(request)
   );
   ipcMain.handle(IPC_CHANNELS.chatReadArtifactPublishState, (_event, artifactId: string) =>
     sharePublisher.readState(artifactId)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatListBackground, (_event, sessionId: string) => background.list(sessionId));
-  ipcMain.handle(IPC_CHANNELS.chatReadBackground, (_event, sessionId: string, processId: string) =>
-    background.tail(processId, sessionId, PANEL_TAIL_CHARS)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatStopBackground, (_event, sessionId: string, processId: string) =>
-    runtime.stopBackgroundProcess(sessionId, processId).then(() => undefined)
-  );
-  ipcMain.handle(IPC_CHANNELS.chatMoveToBackground, (_event, sessionId: string, callId: string) =>
-    foreground.moveToBackground(sessionId, callId)
   );
 
   // Every mutation returns the whole state rather than the one row: a change to one server can
@@ -1262,19 +1306,43 @@ export function registerChat(
    * tool, and the sites an import reads come from the request the chooser built out of the
    * user's own Chrome profile - never from the open page, a reply, or anything the model said.
    */
-  ipcMain.handle(IPC_CHANNELS.browserCookiesGetState, () => browser.cookies.state());
-  ipcMain.handle(IPC_CHANNELS.browserCookiesListProfiles, () => browser.cookies.profiles());
-  ipcMain.handle(IPC_CHANNELS.browserCookiesListHosts, (_event, profileDir: unknown) =>
-    browser.cookies.hosts(typeof profileDir === 'string' ? profileDir : '')
+  const cookieSessionId = (sessionId: unknown): string => {
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error('A conversation is required.');
+    return sessionId;
+  };
+  const cookieProfile = (profile: BrowserCookieProfile) => {
+    if (!isCookieRetention(profile?.retention)) throw new Error('A cookie retention mode is required.');
+    return browser.cookiesFor(cookieSessionId(profile.sessionId), profile.retention);
+  };
+  ipcMain.handle(IPC_CHANNELS.browserCookiesGetState, (_event, sessionId: unknown) =>
+    browser.cookieState(cookieSessionId(sessionId))
   );
-  ipcMain.handle(IPC_CHANNELS.browserCookiesImport, (_event, request: CookieImportRequest) => {
-    const hosts = Array.isArray(request?.hosts) ? request.hosts.filter(host => typeof host === 'string') : [];
-    return browser.cookies.importSites(typeof request?.profileDir === 'string' ? request.profileDir : '', hosts);
+  ipcMain.handle(IPC_CHANNELS.browserCookiesSetRetention, (_event, retention: unknown) => {
+    if (!isCookieRetention(retention)) throw new Error('Choose a valid cookie retention mode.');
+    return browser.setCookieRetention(retention);
   });
-  ipcMain.handle(IPC_CHANNELS.browserCookiesForget, (_event, host: unknown) =>
-    browser.cookies.forget(typeof host === 'string' ? host : '')
+  ipcMain.handle(IPC_CHANNELS.browserCookiesListProfiles, (_event, sessionId: unknown) =>
+    browser.cookiesFor(cookieSessionId(sessionId)).profiles()
   );
-  ipcMain.handle(IPC_CHANNELS.browserCookiesClear, () => browser.cookies.clear());
+  ipcMain.handle(IPC_CHANNELS.browserCookiesListHosts, (_event, sessionId: unknown, profileDir: unknown) =>
+    browser.cookiesFor(cookieSessionId(sessionId)).hosts(typeof profileDir === 'string' ? profileDir : '')
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.browserCookiesImport,
+    (_event, profile: BrowserCookieProfile, request: CookieImportRequest) => {
+      const hosts = Array.isArray(request?.hosts) ? request.hosts.filter(host => typeof host === 'string') : [];
+      return cookieProfile(profile).importSites(
+        typeof request?.profileDir === 'string' ? request.profileDir : '',
+        hosts
+      );
+    }
+  );
+  ipcMain.handle(IPC_CHANNELS.browserCookiesForget, (_event, profile: BrowserCookieProfile, host: unknown) =>
+    cookieProfile(profile).forget(typeof host === 'string' ? host : '')
+  );
+  ipcMain.handle(IPC_CHANNELS.browserCookiesClear, (_event, profile: BrowserCookieProfile) =>
+    cookieProfile(profile).clear()
+  );
 
   ipcMain.handle(IPC_CHANNELS.toolsGetAccess, async () => ({ roots: await access.list() }));
   // The picker is the ONLY way a root is added. Keeping the grant behind an OS dialog the user
@@ -1376,11 +1444,13 @@ export function registerChat(
     userData,
     store,
     attachments,
-    scopeKey: () => {
-      const scope = sessionScopeFor(auth.getState());
-      return scope ? sessionScopeKey(scope) : null;
-    },
+    scopeKey: accountScopeKey,
     pickModel: () => service.modelForNewSession().catch(() => undefined),
+    webChatModels: async () => {
+      const catalog = await service.listWebChatModels().catch(() => null);
+      if (!catalog || catalog.error) return null;
+      return catalog.models.filter(model => !model.unavailable).map(model => model.id);
+    },
     listSessions: () => store.list(),
     deleteImported: async (sessionId, scopeKey) => {
       const outcome = await service.deleteImportedSession(sessionId, scopeKey);
@@ -1390,11 +1460,28 @@ export function registerChat(
     send,
     logger,
     webApi: () => auth.getApiClient(),
+    notebookApi: () => auth.getApiClient(),
+    isReplying: sessionId => service.isReplying(sessionId),
+    live: {
+      api: () => auth.getApiClient(),
+      createSocket: openRuntimeSocket,
+      authExpiresAt: () => auth.accessTokenExpiresAt(),
+    },
+  });
+
+  registerWebParts(ipcMain, {
+    api: () => auth.getApiClient(),
+    fetchBytes: fetchSignedBytes,
+    media,
+    store,
+    openExternal: url => {
+      if (isExternallyOpenable(url)) void shell.openExternal(url);
+    },
   });
 
   return {
     service,
-    host: { runtime, events: hostEvents, logger },
+    host: { server: host.server, logger },
     background,
     mcp,
     browser,

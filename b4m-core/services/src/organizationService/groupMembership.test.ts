@@ -53,6 +53,29 @@ describe('group membership (assign / remove)', () => {
     expect(db.users.addGroupToUser).toHaveBeenCalledWith(TARGET, GROUP);
   });
 
+  it('lets an orgs:manage delegate assign another member but not itself', async () => {
+    const delegate = {
+      id: 'delegate-1',
+      isAdmin: false,
+      roleAdminPermissions: ['orgs:manage'],
+    } as unknown as IUserDocument;
+    db.organizations.findById.mockResolvedValue(
+      org({ users: [{ userId: TARGET }, { userId: 'owner-1' }, { userId: 'orgadmin-1' }, { userId: 'delegate-1' }] })
+    );
+    await assign(delegate);
+    expect(db.users.addGroupToUser).toHaveBeenCalledWith(TARGET, GROUP);
+
+    await expect(
+      assignUserToGroup(delegate, { organizationId: ORG, groupId: GROUP, userId: 'delegate-1' }, { db })
+    ).rejects.toThrow(ForbiddenError);
+    expect(db.users.addGroupToUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a team manager assign themselves', async () => {
+    await assignUserToGroup(orgAdmin, { organizationId: ORG, groupId: GROUP, userId: 'orgadmin-1' }, { db });
+    expect(db.users.addGroupToUser).toHaveBeenCalledWith('orgadmin-1', GROUP);
+  });
+
   it('forbids a plain member / non-admin from assigning', async () => {
     await expect(assign(outsiderAdmin)).rejects.toThrow(ForbiddenError);
     expect(db.users.addGroupToUser).not.toHaveBeenCalled();

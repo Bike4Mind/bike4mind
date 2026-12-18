@@ -1,9 +1,31 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { OAUTH_RSA_PRIVATE_KEY: 'not-configured' } }));
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRepository: root.oauthClientRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthClientRoleAssignmentModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRoleAssignmentRepository: root.oauthClientRoleAssignmentRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthAuthorizationCodeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthAuthorizationCodeRepository: root.oauthAuthorizationCodeRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   oauthClientRepository: {},
   oauthAuthorizationCodeRepository: {},
+  oauthClientRoleAssignmentRepository: {},
 }));
 
 import { getOidcDiscovery } from './oauthServer';
@@ -34,6 +56,12 @@ describe('getOidcDiscovery', () => {
 
   it('advertises the RP-Initiated Logout page as the end_session_endpoint', () => {
     expect(getOidcDiscovery().end_session_endpoint).toBe(`${APP_URL}/oauth/logout`);
+  });
+
+  it('advertises the roles scope and claim', () => {
+    const discovery = getOidcDiscovery();
+    expect(discovery.scopes_supported).toContain('roles');
+    expect(discovery.claims_supported).toContain('roles');
   });
 
   it('advertises offline_access and the refresh_token grant', () => {

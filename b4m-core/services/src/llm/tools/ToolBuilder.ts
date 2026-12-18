@@ -176,8 +176,12 @@ export interface ToolBuilderConfig {
   sessionLakeScopeExplicit?: ToolContext['sessionLakeScopeExplicit'];
   /** libraryFlagForScope(session), forwarded to the tool context (see ToolContext.sessionIncludeLibraryFiles). */
   sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
+  sessionKbMaxSearches?: ToolContext['sessionKbMaxSearches'];
+  sessionKbMaxRetrieves?: ToolContext['sessionKbMaxRetrieves'];
   /** Pre-authorized lake ids, forwarded to the tool context (see ToolContext.sessionPreauthorizedLakeIds). */
   sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
+  /** Followed lake ids, forwarded to the tool context (see ToolContext.followedLakeIds). */
+  followedLakeIds?: ToolContext['followedLakeIds'];
   logger: Logger;
   storage: IChatCompletionServiceOptions['storage'];
   imageGenerateStorage: IChatCompletionServiceOptions['imageGenerateStorage'];
@@ -1047,7 +1051,10 @@ export class ToolBuilder {
         sessionReaderConsentDatalakeTags: this.deps.sessionReaderConsentDatalakeTags,
         sessionLakeScopeExplicit: this.deps.sessionLakeScopeExplicit,
         sessionIncludeLibraryFiles: this.deps.sessionIncludeLibraryFiles,
+        sessionKbMaxSearches: this.deps.sessionKbMaxSearches,
+        sessionKbMaxRetrieves: this.deps.sessionKbMaxRetrieves,
         sessionPreauthorizedLakeIds: this.deps.sessionPreauthorizedLakeIds,
+        followedLakeIds: this.deps.followedLakeIds,
         organizationId: organization?.id,
         authOrigin: this.deps.authOrigin,
         apiKeyId: this.deps.apiKeyId,
@@ -1345,14 +1352,19 @@ When user wants to blog about conversation/content:
 - User can edit/review
 
 ## Step 3: User Publishes (Not Your Job)
-- User clicks button in preview modal
-- That triggers blog_publish
-- You don't call blog_publish yourself
+- User clicks Publish in the preview modal
+- That publishes the post directly; no tool is involved
+- You never publish a post yourself
 
 ## EXCEPTION
 ONLY call blog_publish directly if:
 - User provides exact title, content, tags already formatted
-- User explicitly says "publish this exact text"
+
+Note: blog_publish saves a DRAFT. In the app chat it also shows the user a "Publish this post?" card; never say the post is live until the user confirms. Elsewhere, tell the user to publish it from their blog.
+
+## Editing a post (blog_edit)
+- Unpublishing (status draft and no other field) happens at once.
+- Any other change waits for the user to click Update on a card. Tell the user to click it; nothing changes until they do.
 
 Otherwise: USE blog_draft TOOL FIRST!`);
     }

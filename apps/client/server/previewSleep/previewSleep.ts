@@ -34,7 +34,8 @@ export const isPreviewSleepEnabled = (): boolean =>
   process.env.PREVIEW_SLEEP_ENABLED === 'true' && Resource.App.stage !== 'production';
 
 const readTargets = (): PreviewSleepTarget[] => {
-  const raw = process.env.PREVIEW_SLEEP_TARGETS;
+  // Linked by infra/previewSleep.ts; empty off-preview and unlinked on self-host.
+  const raw = Resource.previewSleepTargets?.list;
   if (!raw) return [];
   let parsed: unknown;
   try {

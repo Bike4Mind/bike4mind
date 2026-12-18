@@ -1,24 +1,20 @@
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
-import { protocol } from 'electron';
+import { protocol, type CustomScheme } from 'electron';
 import { MEDIA_SCHEME, parseMediaUrl, type MediaStore } from './MediaStore';
 
 /**
- * Declare the media scheme before the app is ready.
+ * The media scheme's privileges, declared with every other scheme (main/privilegedSchemes.ts).
  *
  * `standard` gives it an origin so the URL parses into host + path; `secure` keeps a page
  * loading it from being treated as mixed content; `supportFetchAPI`/`stream` are what let an
  * `<audio>` element use it. Deliberately NOT `bypassCSP` - the renderer's policy names this
  * scheme explicitly, so widening it stays a visible edit to index.html.
  */
-export function registerMediaScheme(): void {
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: MEDIA_SCHEME,
-      privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
-    },
-  ]);
-}
+export const MEDIA_PRIVILEGED_SCHEME: CustomScheme = {
+  scheme: MEDIA_SCHEME,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+};
 
 /**
  * Serve stored media to the renderer. Must run after the app is ready.

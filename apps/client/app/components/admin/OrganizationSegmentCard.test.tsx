@@ -15,6 +15,13 @@ vi.mock('@client/app/utils/organizationAPICalls', () => ({
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+const adminUser = vi.hoisted(() => ({
+  current: { id: 'admin-1', isAdmin: true, adminPermissions: [] as string[], roleAdminPermissions: [] as string[] },
+}));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: adminUser.current }) }));
+const FULL_ADMIN = adminUser.current;
+const DELEGATE = { id: 'delegate-1', isAdmin: false, adminPermissions: ['orgs:manage'], roleAdminPermissions: [] };
+
 const appTheme = extendTheme({ ...getThemeConfig() });
 const renderCard = (org: WithId<IOrganizationDocument>) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -33,6 +40,7 @@ const makeOrg = (overrides: Partial<IOrganizationDocument> = {}): WithId<IOrgani
 
 describe('OrganizationSegmentCard', () => {
   beforeEach(() => {
+    adminUser.current = FULL_ADMIN;
     setOrganizationAccountSegment.mockReset();
     setOrganizationAccountSegment.mockResolvedValue({ accountSegment: 'partner' });
   });
@@ -76,5 +84,16 @@ describe('OrganizationSegmentCard', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Reason is required'));
     expect(screen.getByTestId('org-segment-select')).toHaveTextContent('Customer');
+  });
+
+  it('disables the segment picker for a delegate without settings:manage', () => {
+    adminUser.current = DELEGATE;
+    renderCard(makeOrg());
+    expect(screen.getByTestId('org-segment-select')).toBeDisabled();
+  });
+
+  it('keeps the segment picker enabled for a full admin', () => {
+    renderCard(makeOrg());
+    expect(screen.getByTestId('org-segment-select')).not.toBeDisabled();
   });
 });

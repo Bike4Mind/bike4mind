@@ -13,7 +13,7 @@ import { dlqAlarmTopic } from './dlqAlarms';
 import { messageFilterPattern } from './logMessageFilterPattern';
 import { isMonitoredStage as _isMonitoredStage } from '@bike4mind/infra';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 const metricNamespace = `${$app.name}/${$app.stage}/Turnstile`;
@@ -47,6 +47,8 @@ if (isMonitoredStage) {
         name: metricName,
         namespace: metricNamespace,
         value: '1',
+        // Emit 0 for every non-matching log line, so a quiet hour reads as zero rather than missing data.
+        defaultValue: '0',
         unit: 'Count',
       },
     });

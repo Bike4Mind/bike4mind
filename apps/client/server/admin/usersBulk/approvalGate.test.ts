@@ -183,6 +183,18 @@ describe('requestUsersBulkApprovalIfNeeded', () => {
     expect(stored.cohortHash).toBe(body.cohortHash);
   });
 
+  it('carries the detections to grade into the approval, so they are graded only when it is approved', async () => {
+    const users = cohort(3);
+    const detectionGrade = { items: [{ id: 'd'.repeat(24), expectedRevision: 4 }] };
+    await requestUsersBulkApprovalIfNeeded(
+      req,
+      requestFor(users, { type: 'suspend' }, { detectionGrade }),
+      depsFor(users)
+    );
+    const stored = mocks.requestApproval.mock.calls[0][1].params as AdminUsersBulkExecuteRequest;
+    expect(stored.detectionGrade).toEqual(detectionGrade);
+  });
+
   it('binds a direct set action to the balances used for its credit gate', async () => {
     const users = cohort(1, 1000);
     expect(

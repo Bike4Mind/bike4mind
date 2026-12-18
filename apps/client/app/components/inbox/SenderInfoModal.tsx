@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useId, useMemo } from 'react';
 import { Modal, ModalClose, Sheet, Box, Typography, Avatar, Button } from '@mui/joy';
 import dayjs from 'dayjs';
 import { getAppFileUrl } from '@client/app/utils/s3';
@@ -35,6 +35,7 @@ function getDisplayName(sender?: Sender): string {
 
 export default function SenderInfoModal({ open, onClose, sender }: SenderInfoModalProps) {
   const { openWithPrefill } = useAddFriendModal();
+  const titleId = useId();
   const friendship = useGetFriendshipByUserId(sender?.id);
 
   const avatarUrl = useMemo(() => {
@@ -62,6 +63,9 @@ export default function SenderInfoModal({ open, onClose, sender }: SenderInfoMod
     <>
       <Modal open={open} onClose={onClose} sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
         <Sheet
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
           variant="outlined"
           sx={{
             width: '616px',
@@ -88,7 +92,7 @@ export default function SenderInfoModal({ open, onClose, sender }: SenderInfoMod
 
           {/* Header: title + meta */}
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', mb: 1 }}>
-            <Typography level="h4" sx={{ color: 'text.primary', fontWeight: 600 }}>
+            <Typography id={titleId} level="h4" sx={{ color: 'text.primary', fontWeight: 600 }}>
               Profile
             </Typography>
             {joined && (

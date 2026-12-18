@@ -10,7 +10,7 @@ vi.hoisted(() => {
 // Only the enabled rules come back from the repository (the enabled filter is the query itself,
 // pinned in PartnerSignupRuleModel.test.ts), so a disabled rule is simply absent here.
 const mockFindActiveRules = vi.fn();
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/PartnerSignupRuleModel', () => ({
   partnerSignupRuleRepository: {
     findActiveRules: (...a: unknown[]) => mockFindActiveRules(...a),
   },

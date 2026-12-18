@@ -45,6 +45,10 @@ const mockMarkFailed = vi.fn().mockResolvedValue(undefined);
 vi.mock('@bike4mind/database', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/database')>('@bike4mind/database');
   vi.spyOn(actual.agentExecutionRepository, 'markFailed').mockImplementation((...args) => mockMarkFailed(...args));
+  vi.spyOn(actual.agentExecutionRepository, 'markFailedIfActive').mockImplementation(async (...args) => {
+    await mockMarkFailed(...args);
+    return true;
+  });
   return {
     ...actual,
     connectDB: vi.fn().mockResolvedValue(undefined),

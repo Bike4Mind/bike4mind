@@ -1,9 +1,15 @@
-import { DAILY_FREE_LIMIT_REACHED_ERROR_CODE, formatZodError, type ApiCompletionOutcome } from '@bike4mind/common';
+import {
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  formatZodError,
+  setFreeTierDailyCreditHeaders,
+  type ApiCompletionOutcome,
+} from '@bike4mind/common';
 import { resolveCompletionBillingOrgId } from '@server/billing/resolveCompletionBillingOrgId';
 import { createCompletionCreditHolds } from '@server/billing/completionCreditHolds';
 import { assertEvaluationAuthorized, evaluationTransport } from '@server/completionRuns/evaluation';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { actorScopeForKey } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import express, { type Request, type Response, type Express, type NextFunction } from 'express';
@@ -12,7 +18,6 @@ import {
   BadRequestError,
   HTTPError,
   REQUEST_ID_HEADER,
-  TooManyRequestsError,
   UnauthorizedError,
   UnprocessableEntityError,
   buildMetaEvent,
@@ -20,6 +25,9 @@ import {
   buildCompletionStreamEvent,
   createCompletionContract,
   formatSSEError,
+  isCompletionUsageRecordingError,
+  COMPLETION_USAGE_RECORDING_ERROR_MESSAGE,
+  USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
   normalizeCompletionRequest,
   resolveApiCompletionSource,
   resolveRequestClient,
@@ -114,6 +122,13 @@ async function verifyRunOwnership(
 
 /** A failure after onReady: a typed in-band frame that never carries the raw upstream body. */
 function toStreamErrorFrame(error: unknown, requestId: string, callerSetMaxTokens: boolean): SSEErrorEvent {
+  if (isCompletionUsageRecordingError(error)) {
+    return formatSSEError(
+      new Error(COMPLETION_USAGE_RECORDING_ERROR_MESSAGE),
+      requestId,
+      USAGE_RECORDING_UNCONFIRMED_ERROR_CODE
+    );
+  }
   const questCode = resolveQuestErrorCode(error);
   let frameError: unknown = error;
   let code: CompletionSseErrorCode | undefined = questCode;
@@ -305,6 +320,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         apiKeyInfo,
         requestedOrgId: body.organization_id,
         userId,
+        audit: req,
       });
 
       const run = body.run
@@ -332,13 +348,15 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       );
 
       // Daily spend cap before the credit hold; applies to all free-tier users regardless of auth method.
-      await checkFreeTierDailySpendCap({
+      const dailyAllowance = await checkFreeTierDailySpendCap({
         userId,
         userRepository,
         billingOrganizationId,
         usageEventRepository,
         logger,
       });
+      // Headers are still unsent here; onReady flushes them with the stream.
+      setFreeTierDailyCreditHeaders(res, dailyAllowance);
 
       // Tracked, not awaited: the drain waits for it, the stream does not.
       if (platformEndUser) track(recordPlatformEndUserSeen(platformEndUser, logger));
@@ -366,6 +384,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
           organizations: organizationRepository,
           cache: cacheRepository,
           recordLimitEvent: recordUserLimitEvent,
+          keySpend: keySpendMeterDb,
           spendFreezes: spendFreezeRepository,
         },
         apiKeyInfo: apiKeyInfoForCompletion,
@@ -471,7 +490,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       }
 
       // After the response so a slow analytics write cannot delay it.
-      if (userId && body && !(error instanceof TooManyRequestsError)) {
+      if (userId && body && !(error instanceof HTTPError && error.statusCode === 429)) {
         await logCompletionAnalytics({
           type: 'failure',
           requestId,

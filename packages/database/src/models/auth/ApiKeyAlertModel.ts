@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IMongoDocument } from '@bike4mind/common';
 import mongoose, { Model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
@@ -106,7 +107,7 @@ export class ApiKeyAlertRepository extends BaseRepository<IApiKeyAlertDocument> 
           metadata,
           detectedAt: new Date(),
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!updated) {
         throw new Error(`Failed to update alert ${existing._id}`);
@@ -137,7 +138,7 @@ export class ApiKeyAlertRepository extends BaseRepository<IApiKeyAlertDocument> 
       {
         resolvedAt: new Date(),
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 

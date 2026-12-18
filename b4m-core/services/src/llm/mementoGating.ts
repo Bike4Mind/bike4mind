@@ -1,3 +1,5 @@
+import { isTemporarySession } from '@bike4mind/common';
+
 /**
  * Which memento pipelines are live for one chat completion - resolved from the caller's
  * per-request flag, the deployment admin setting, and the user's V2 opt-in. Within
@@ -39,4 +41,17 @@ export function resolveMementoGates(
     v1: requestEnableMementos === true && adminEnabled,
     v2: v2OptIn && requestEnableMementos !== false,
   };
+}
+
+/**
+ * The memento request flag for a turn in `session`. A temporary session is never used for memory,
+ * in either direction, so it resolves to the explicit opt-out whatever the caller sent. The single
+ * memory entry point for chat: every memento write rides MementoFeature, which only exists when
+ * resolveMementoGates (fed by this) opens a pipeline.
+ */
+export function mementoRequestForSession(
+  session: { retentionMode?: string | null },
+  requestEnableMementos: boolean | undefined
+): boolean | undefined {
+  return isTemporarySession(session) ? false : requestEnableMementos;
 }

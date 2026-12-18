@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema, Types } from 'mongoose';
 
 /**
@@ -137,7 +138,7 @@ class AdminSavedViewRepository implements IAdminSavedViewRepository {
       .findOneAndUpdate(
         { _id: new Types.ObjectId(id), ownerId: new Types.ObjectId(ownerId) },
         { $set: patch },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .lean<AdminSavedViewDocumentShape>();
     return document ? toRecord(document) : null;

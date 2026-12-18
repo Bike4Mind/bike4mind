@@ -9,6 +9,7 @@ import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { SectionCard, formatMoney } from '../shared';
 import { formatCount } from '../Analytics/analyticsFormat';
 import { AdminTab } from '../adminSidebarConfig';
+import { useMissingAdminPermission } from '../shared/MissingPermission';
 import { RANGE_DAYS, spendKpi, trendWindow, type DashboardRange } from './dashboardRange';
 
 type QueryState<T> = { data: T | undefined; isLoading: boolean; isError: boolean; refetch: () => unknown };
@@ -56,7 +57,8 @@ const cellGridSx = { display: 'grid', gap: 1, p: 2, gridTemplateColumns: 'repeat
 const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 const formatRate = (rate: number) => `${(rate * 100).toFixed(1)}%`;
 
-function alarmCell(signals: ReturnType<typeof useSecurityIncidentSignals>) {
+function alarmCell(signals: ReturnType<typeof useSecurityIncidentSignals>, canReadAlarms: boolean) {
+  if (!canReadAlarms) return { value: '-', detail: 'Needs Support read' };
   if (signals.isLoading) return { value: '\u2026' };
   if (signals.isError || !signals.data || signals.data.alarms.total === null || signals.data.alarms.error)
     return { value: '-', detail: 'Could not read alarms', tone: 'warning' as const };
@@ -77,13 +79,14 @@ export function PlatformHealthCard({
   onNavigate: (tab: AdminTab) => void;
 }) {
   const impersonating = useAccessToken(state => state.impersonating);
-  const signals = useSecurityIncidentSignals('24h');
+  const canReadAlarms = useMissingAdminPermission('support:read') === null;
+  const signals = useSecurityIncidentSignals('24h', { enabled: canReadAlarms });
   const counts = useAdminActionCounts({ enabled: !impersonating });
   const errorRate = spendKpi(spend.data, 'errorRate');
   const p50 = spendKpi(spend.data, 'p50Latency');
   const p95 = spendKpi(spend.data, 'p95Latency');
   const deadLetters = counts.data?.deadLetters;
-  const alarms = alarmCell(signals);
+  const alarms = alarmCell(signals, canReadAlarms);
   const spendValue = (render: () => string) => (spend.isLoading ? '\u2026' : spend.isError ? '-' : render());
   const rangeLabel = `last ${RANGE_DAYS[range]} days`;
 

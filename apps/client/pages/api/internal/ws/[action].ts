@@ -5,6 +5,7 @@ import { func as disconnectFunc } from '@server/websocket/disconnect';
 import { func as subscribeFunc } from '@server/websocket/dataSubscribeRequest';
 import { func as unsubscribeFunc } from '@server/websocket/dataUnsubscribeRequest';
 import { func as reauthFunc } from '@server/websocket/reauthConnection';
+import { sendAgentEvent } from '@bike4mind/server-utils/agentExecution/sendAgentEvent';
 import type { Context } from 'aws-lambda';
 import { Resource } from 'sst';
 import crypto from 'crypto';
@@ -97,8 +98,9 @@ const handler = baseApi({ auth: false }).post(
 
     if (action === 'message') {
       let parsedAction: string | undefined;
+      let parsedCommand: unknown;
       try {
-        parsedAction = JSON.parse(body ?? '{}').action;
+        ({ action: parsedAction, command: parsedCommand } = JSON.parse(body ?? '{}'));
       } catch {
         /* non-JSON frame */
       }
@@ -116,8 +118,21 @@ const handler = baseApi({ auth: false }).post(
         const result = await reauthFunc(event as never, lambdaContext('selfhost_ws_reauth'));
         return res.status(result.statusCode).json(result);
       }
-      // Self-host bridges the realtime subset only: subscribe_query /
-      // unsubscribe_query / reauth_connection here, heartbeat in the gateway. Other hosted WS actions
+      if (parsedAction === 'agent_execute') {
+        if (parsedCommand === 'start' && !process.env.AGENT_EXECUTOR_SERVICE?.trim()) {
+          await sendAgentEvent(connectionId, Resource.websocket.managementEndpoint, {
+            action: 'agent_error',
+            message: 'Agent execution is not enabled on this server (AGENT_EXECUTOR_SERVICE is not set).',
+          });
+          return res.status(200).json({ statusCode: 200 });
+        }
+        // Loaded on demand: the handler's import graph is far larger than the realtime subset's.
+        const { func: agentExecuteFunc } = await import('@server/websocket/agentExecute');
+        const result = await agentExecuteFunc(event as never, lambdaContext('selfhost_ws_agent_execute'));
+        return res.status(result.statusCode).json(result);
+      }
+      // Self-host bridges subscribe_query / unsubscribe_query / reauth_connection /
+      // agent_execute here, heartbeat in the gateway. Other hosted WS actions
       // (voice, cli, cc_agent, jupyter, keep) are not wired up. Ack-and-ignore so
       // the gateway does not treat them as errors; extend here to add more.
       return res.status(200).json({ statusCode: 200, ignored: parsedAction ?? null });

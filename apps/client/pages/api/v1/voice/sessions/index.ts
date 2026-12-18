@@ -17,6 +17,7 @@ import {
   CONVERSATIONAL_VOICE_MODEL_ID,
   createVoiceSessionContract,
   insufficientCreditsError,
+  requestPublicLakeScope,
   type ChatModelName,
   type IAgent,
   type ISessionDocument,
@@ -25,6 +26,8 @@ import {
 import { sessionService } from '@bike4mind/services';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
+import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import {
   billedOrganizationIdForFreeze,
   spendFreezeSubjectForRequest,
@@ -98,6 +101,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, freezeOrganizationId), {
     db: { spendFreezes: spendFreezeRepository },
   });
+  await assertKeyMonthlySpendWithinCap(req.apiKeyInfo?.keyId, keySpendMeterDb);
   const { sessionId, reasoningModelId: bodyModelId, isReconnect } = req.validated;
 
   const settings = await getSettingsMap(
@@ -203,6 +207,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   // request-body fields, so the proxy URL can't be used to impersonate a user.
   // Coerce ids to strings - req.user.organizationId is a Mongo ObjectId, and the
   // token schema (and JWT payload) require plain strings.
+  const publicLakeScope = requestPublicLakeScope(Boolean(req.apiKeyInfo), undefined);
   const sessionToken = signVoiceSessionToken(
     {
       userId: String(req.user.id),
@@ -210,6 +215,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       sessionId: String(resolvedSessionId),
       reasoningModelId,
       ...requestTurnAuth(req),
+      ...(publicLakeScope ? { publicLakeScope } : {}),
       fileInputsAllowed: fileInputsAllowedFor(req),
       ...(req.apiKeyInfo?.billingOwnerType ? { apiKeyBillingOwnerType: req.apiKeyInfo.billingOwnerType } : {}),
       ...(adminRoleWithheldFor(req.apiKeyInfo) ? { adminRoleWithheld: true } : {}),

@@ -4,7 +4,7 @@ import {
   settingsMap,
   type ThinkingVisibility,
 } from '@bike4mind/common';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { hasPaidStanding, type PaidStandingSubject } from './userApiKeyService/trust';
 
 export type ThinkingVisibilitySettings = { free: ThinkingVisibility; paid: ThinkingVisibility };

@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import { IMongoDocument } from '@bike4mind/common';
 import mongoose, { Model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
@@ -246,7 +247,7 @@ export class IntegrationCircuitOverrideRepository extends BaseRepository<IIntegr
         setAt: new Date(),
         reason: data.reason,
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     return result;
   }

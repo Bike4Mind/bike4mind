@@ -35,6 +35,27 @@ vi.mock('@server/middlewares/baseApi', () => {
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit: () => () => undefined }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { OAUTH_RSA_PRIVATE_KEY: undefined } }));
 vi.mock('passport', () => ({ default: { authenticate: h.authenticate } }));
+vi.mock('@bike4mind/database/models/auth/OAuthClientModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthClientRepository: root.oauthClientRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/OAuthAuthorizationCodeModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    oauthAuthorizationCodeRepository: root.oauthAuthorizationCodeRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/SystemSecretsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    systemSecretRepository: root.systemSecretRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   oauthClientRepository: { findByClientId: h.findByClientId },
   oauthAuthorizationCodeRepository: {},

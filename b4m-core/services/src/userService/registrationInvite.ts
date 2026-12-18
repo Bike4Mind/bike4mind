@@ -6,6 +6,14 @@ import {
 } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/utils';
 
+/**
+ * A refused invite code. `field: 'inviteCode'` lands in the error body, which the register form
+ * reads to show the message under its invite field (apps/client/app/components/Register.tsx).
+ */
+export function inviteCodeError(message: string): BadRequestError {
+  return new BadRequestError(message, { field: 'inviteCode' });
+}
+
 export interface RegistrationInviteRepository {
   findByCode: (code: string) => Promise<IRegInviteDocument | null>;
   update: (
@@ -41,23 +49,23 @@ export async function resolveRegistrationInvite(
   if (!trimmed) return null;
 
   const invite = await registrationInvites.findByCode(trimmed);
-  if (!invite) throw new BadRequestError('Invalid invite code');
+  if (!invite) throw inviteCodeError('Invalid invite code');
   const isUnlimited = Boolean(invite.unlimitedUse);
   if (invite.expiresAt && invite.expiresAt.getTime() < Date.now()) {
-    throw new BadRequestError('Invite code has expired');
+    throw inviteCodeError('Invite code has expired');
   }
-  if (invite.used && !isUnlimited) throw new BadRequestError('Invite code already used');
+  if (invite.used && !isUnlimited) throw inviteCodeError('Invite code already used');
   // An admin closes a code by setting it used (/api/reg-invites/update). An unlimited code keeps
   // `used` from older redemptions, so only its status says it was closed.
   if (invite.status === RegInviteStatusType.used) {
-    throw new BadRequestError(isUnlimited ? 'This invite code has been disabled' : 'Invite code already used');
+    throw inviteCodeError(isUnlimited ? 'This invite code has been disabled' : 'Invite code already used');
   }
 
   // An invite issued to a specific inbox is redeemable only by that inbox, so a leaked or
   // forwarded referral code cannot move its grant to another account. Admin bulk codes carry
   // no email and stay freely redeemable.
   if (invite.email && invite.email.toLowerCase().trim() !== normalizedEmail) {
-    throw new BadRequestError('This invite code was issued for a different email address');
+    throw inviteCodeError('This invite code was issued for a different email address');
   }
 
   return { invite, isUnlimited, isReferral: !isUnlimited && invite.source === RegInviteSource.referral };

@@ -6,12 +6,13 @@ import type {
   IUserDocument,
   WorkspaceTurnReply,
 } from '@bike4mind/common';
+import type { Request } from 'express';
 import { isFeatureEnabled } from '../middlewares/featureFlag';
 import { CORE_TUTORIAL_SETTING } from './settingName';
 import { setCoreSessionMarker } from './sessionMarker';
 import { resolveCoreTutorial } from './registry';
 import type { TutorialModule } from './types';
-import { coreTutorialVisibleTo } from './visibility';
+import { coreTutorialAvailable, coreTutorialVisibleTo } from './visibility';
 
 // Loaded on first use: core.ts pulls in the session and sheet deps the chat path has no need for.
 async function turnsFor(ctx: Omit<CoreTutorialTurnContext, 'quest'>) {
@@ -23,6 +24,9 @@ async function turnsFor(ctx: Omit<CoreTutorialTurnContext, 'quest'>) {
   let served: TutorialModule[];
   if (tutorial) {
     if (!tutorial.enabled || !(await coreTutorialVisibleTo(user, tutorial.visibility))) return undefined;
+    // The chat path has no request, only the user, which is all a Studio feature's audience and plan read needs.
+    const req = { user } as unknown as Request;
+    if (!(await coreTutorialAvailable(tutorial.requires, { req, usableModel: 'unchecked' }))) return undefined;
     const { coreContent } = await import('./core');
     // The one module the marker names: a stale marker never reaches another walk.
     served = (await coreContent.resolve()).modules.filter(m => m.id === moduleId);

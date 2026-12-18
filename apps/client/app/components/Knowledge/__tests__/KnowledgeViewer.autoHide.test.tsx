@@ -26,6 +26,8 @@ vi.mock('@client/app/hooks/useSessionLayout', async importOriginal => {
 });
 
 vi.mock('@client/app/contexts/SessionsContext', () => ({
+  useWorkBenchStore: (selector: (state: { sessionStates: Record<string, { hydrated: boolean }> }) => unknown) =>
+    selector({ sessionStates: {} }),
   useSessions: () => ({ currentSession: { id: h.currentSessionId }, currentSessionId: h.currentSessionId }),
   useWorkBenchFiles: () => [],
   useSystemPromptFiles: () => ({ systemFiles: h.systemFiles }),

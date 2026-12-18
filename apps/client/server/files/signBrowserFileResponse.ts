@@ -1,6 +1,8 @@
 import type { IFabFileDocument } from '@bike4mind/common';
-import { adminSettingsRepository, fabFileRepository, userRepository } from '@bike4mind/database';
-import { fabFilesService } from '@bike4mind/services';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { generateSignedUrl } from '@bike4mind/services/fabFileService/get';
 import { browserFileStorage } from '@bike4mind/server-utils/files/browserFileSigner';
 
 export async function signBrowserFileResponse(file: IFabFileDocument): Promise<IFabFileDocument> {
@@ -8,7 +10,7 @@ export async function signBrowserFileResponse(file: IFabFileDocument): Promise<I
     typeof (file as { toJSON?: unknown }).toJSON === 'function'
       ? (file as unknown as { toJSON: () => IFabFileDocument }).toJSON()
       : file;
-  return fabFilesService.generateSignedUrl(plainFile, {
+  return generateSignedUrl(plainFile, {
     db: { fabFiles: fabFileRepository, users: userRepository, adminSettings: adminSettingsRepository },
     storage: browserFileStorage(),
   });

@@ -12,7 +12,6 @@ import { Badge, Box, LinearProgress, TabList, TabPanel, Tabs, Tooltip, Typograph
 import { styled } from '@mui/system';
 import PeopleIcon from '@mui/icons-material/People';
 import LinkIcon from '@mui/icons-material/Link';
-import ShareIcon from '@mui/icons-material/Share';
 import dynamic from 'next/dynamic';
 import React, { useEffect, useRef } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
@@ -24,8 +23,6 @@ import CommunityTabContent from '@client/app/components/ProfileModal/CommunityTa
 import { ContextHelpButton } from '@client/app/components/help';
 import { profileTabListSx } from '@client/app/components/common/profileTabListSx';
 import { PageTab } from '@client/app/components/common/pageTabs';
-import { useQuery } from '@tanstack/react-query';
-import { listMyPublishedArtifacts } from '@client/app/utils/publishApi';
 
 const SettingsTabContent = dynamic(() => import('@client/app/components/ProfileModal/SettingsTabContent'), {
   ssr: false,
@@ -50,13 +47,6 @@ const SecurityTabContent = dynamic(() => import('@client/app/components/ProfileM
   ssr: false,
   loading: () => <LinearProgress />,
 });
-const PublishedArtifactsTabContent = dynamic(
-  () => import('@client/app/components/ProfileModal/PublishedArtifactsTabContent'),
-  {
-    ssr: false,
-    loading: () => <LinearProgress />,
-  }
-);
 
 export enum ProfileTab {
   Profile = '',
@@ -66,7 +56,6 @@ export enum ProfileTab {
   Usage = 'usage',
   Integrations = 'integrations',
   Security = 'security',
-  Published = 'published',
 }
 
 /**
@@ -82,10 +71,29 @@ const LEGACY_SETTINGS_REDIRECTS: Record<string, string> = {
   mementos: 'mementos',
 };
 
+const KNOWN_TABS = new Set<string>(Object.values(ProfileTab));
+
+const LEGACY_ADMIN_TAB = 'admin-settings';
+const LEGACY_CREDIT_TAB = 'credit-analysis';
+/** Live Artifacts merged into /artifacts, which opens on its Live filter. */
+const LEGACY_PUBLISHED_TAB = 'published';
+
+/** True for a `?tab=` value that is neither a current tab nor a legacy value the redirect effect rewrites. */
+const isUnknownTab = (tab: unknown): boolean =>
+  tab !== undefined &&
+  (typeof tab !== 'string' ||
+    !(
+      KNOWN_TABS.has(tab) ||
+      tab === LEGACY_ADMIN_TAB ||
+      tab === LEGACY_CREDIT_TAB ||
+      tab === LEGACY_PUBLISHED_TAB ||
+      Object.hasOwn(LEGACY_SETTINGS_REDIRECTS, tab)
+    ));
+
 /**
  * Tab text label: hidden on phones unless the tab is active, so the current section is named
- * while the other tabs stay icon-only. The phone cap fits the longest label (Live Artifacts,
- * ~100px at 16px Libre Franklin) and only truncates a future, longer one.
+ * while the other tabs stay icon-only. The phone cap fits today's longest label and only
+ * truncates a future, longer one.
  */
 const TabLabel = ({ active, children }: { active: boolean; children: React.ReactNode }) => (
   <Typography
@@ -111,36 +119,28 @@ const ProfilePage = () => {
   const rawTab = (search as { tab?: string })?.tab;
   const rawSubtab = (search as { subtab?: string })?.subtab;
   const rawSection = (search as { section?: string })?.section;
-  const activeTab = rawTab || ProfileTab.Profile;
+  const unknownTab = isUnknownTab(rawTab);
+  const activeTab = unknownTab ? ProfileTab.Profile : rawTab || ProfileTab.Profile;
   const tabListRef = useRef<HTMLDivElement>(null);
   const { t } = useTranslation();
   const { data: friendRequests } = useGetFriendRequests(currentUser?.id);
   const { currentSession } = useSessions();
-  const {
-    data: publishedArtifacts,
-    isPending: publishedPending,
-    isError: publishedError,
-  } = useQuery({
-    // This screen only needs "does the caller have any", so it asks for a single row and reads
-    // the total rather than pulling the whole library. Distinct key from the tab's paged query,
-    // but under the same prefix so the tab's invalidation still refreshes it.
-    queryKey: ['published-artifacts', 'mine', 'any'],
-    queryFn: () => listMyPublishedArtifacts({ limit: 1 }),
-    enabled: !!currentUser,
-  });
-  const hasPublishedArtifacts = (publishedArtifacts?.total ?? 0) > 0;
 
   // Redirect legacy tab values to their new homes (see LEGACY_SETTINGS_REDIRECTS).
   useEffect(() => {
-    if (!rawTab) return;
-    if (rawTab === 'admin-settings') {
+    if (rawTab === undefined || rawTab === '') return;
+    if (rawTab === LEGACY_ADMIN_TAB) {
       navigate({ to: '/admin', search: { tab: adminTabToSlug(AdminTab.AdminSettings) }, replace: true });
+      return;
+    }
+    if (rawTab === LEGACY_PUBLISHED_TAB) {
+      navigate({ to: '/artifacts', search: { show: 'live' }, replace: true });
       return;
     }
     // Credit Usage was promoted to its own top-level tab: redirect the legacy
     // top-level alias (`?tab=credit-analysis`) and the old Settings->Billing sub-tab
     // (`?tab=settings&subtab=billing`) to it.
-    if (rawTab === 'credit-analysis' || (rawTab === ProfileTab.Settings && rawSubtab === 'billing')) {
+    if (rawTab === LEGACY_CREDIT_TAB || (rawTab === ProfileTab.Settings && rawSubtab === 'billing')) {
       navigate({ to: '/profile', search: { tab: ProfileTab.Usage }, replace: true });
       return;
     }
@@ -149,19 +149,15 @@ const ProfilePage = () => {
       navigate({ to: '/profile', search: { tab: ProfileTab.Security }, replace: true });
       return;
     }
-    const subtab = LEGACY_SETTINGS_REDIRECTS[rawTab];
-    if (subtab) {
-      navigate({ to: '/profile', search: { tab: ProfileTab.Settings, subtab }, replace: true });
-      return;
-    }
-    // Redirect to Profile if user navigates to a hidden tab. Wait for currentUser to hydrate
-    // and for the published query to settle, to avoid bouncing users who are still loading.
-    if (!currentUser) return;
-    if (rawTab === ProfileTab.Published && !publishedPending && !publishedError && !hasPublishedArtifacts) {
+    if (unknownTab) {
       navigate({ to: '/profile', search: { tab: ProfileTab.Profile }, replace: true });
       return;
     }
-  }, [rawTab, rawSubtab, rawSection, navigate, currentUser, publishedPending, publishedError, hasPublishedArtifacts]);
+    const subtab = Object.hasOwn(LEGACY_SETTINGS_REDIRECTS, rawTab) ? LEGACY_SETTINGS_REDIRECTS[rawTab] : undefined;
+    if (subtab) {
+      navigate({ to: '/profile', search: { tab: ProfileTab.Settings, subtab }, replace: true });
+    }
+  }, [rawTab, rawSubtab, rawSection, unknownTab, navigate]);
 
   const profileName = currentUser?.name || currentUser?.username;
   useDocumentTitle(profileName ? `${profileName}'s Profile` : 'Profile');
@@ -172,7 +168,7 @@ const ProfilePage = () => {
     tabListRef.current
       ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
       ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [activeTab, hasPublishedArtifacts]);
+  }, [activeTab]);
 
   const handleClose = () => {
     if (currentSession?.id) {
@@ -302,17 +298,6 @@ const ProfilePage = () => {
               </Box>
             </Tooltip>
           </PageTab>
-
-          {hasPublishedArtifacts && (
-            <PageTab data-testid="published-tab" value={ProfileTab.Published} aria-label="Live Artifacts">
-              <Tooltip title="Manage your Live Artifacts (published & shared)">
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                  <ShareIcon sx={{ color: 'text.primary', fontSize: '16px' }} />
-                  <TabLabel active={activeTab === ProfileTab.Published}>Live Artifacts</TabLabel>
-                </Box>
-              </Tooltip>
-            </PageTab>
-          )}
         </TabList>
 
         {/* Tab Panels */}
@@ -344,12 +329,6 @@ const ProfilePage = () => {
         <StyledTabPanel value={ProfileTab.Security}>
           {activeTab === ProfileTab.Security && <SecurityTabContent />}
         </StyledTabPanel>
-
-        {hasPublishedArtifacts && (
-          <StyledTabPanel value={ProfileTab.Published}>
-            {activeTab === ProfileTab.Published && <PublishedArtifactsTabContent />}
-          </StyledTabPanel>
-        )}
       </Tabs>
     </Box>
   );

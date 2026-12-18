@@ -662,6 +662,62 @@ describe('POST /api/admin/model-prices', () => {
     expect(Object.keys(mockAppend.mock.calls[0][0].pricing)).toEqual(['272000']);
   });
 
+  it('rejects a 0 key beside higher keys: keys are upper bounds, so it would bill the higher tier for every prompt', async () => {
+    mockRowsInForce.mockResolvedValue([grokInForce]);
+    const err = await post({
+      modelId: 'grok-4.5',
+      unit: 'per_token',
+      pricing: { '0': { input: 2e-6, output: 6e-6 }, '272000': { input: 4e-6, output: 12e-6 } },
+      note: 'lower-bound entry',
+    });
+    expect(err.statusCode).toBe(400);
+    expect(err.message).toContain('keyed 0 beside higher tiers');
+    expect(mockAppend).not.toHaveBeenCalled();
+  });
+
+  it('saves the corrected ladder over a lower-bound row without a ladder or band confirm', async () => {
+    mockRowsInForce.mockResolvedValue([
+      {
+        modelId: 'gpt-5.6-sol',
+        unit: 'per_token',
+        pricing: { '0': { input: 1.25e-6, output: 10e-6 }, '272000': { input: 2.5e-6, output: 15e-6 } },
+        note: 'legacy',
+      },
+    ]);
+    const pricing = {
+      '272000': { input: 1.25e-6, output: 10e-6 },
+      '1050000': { input: 2.5e-6, output: 15e-6 },
+    };
+    await call({
+      method: 'POST',
+      body: { modelId: 'gpt-5.6-sol', unit: 'per_token', pricing, note: 'corrected ranges' },
+    }).run();
+    expect(mockAppend).toHaveBeenCalledTimes(1);
+    expect(mockAppend.mock.calls[0][0].pricing).toEqual(pricing);
+  });
+
+  it('bands a corrected ladder against the lower-bound row by position when there is no seed', async () => {
+    mockRowsInForce.mockResolvedValue([
+      {
+        modelId: 'gpt-5.6-sol',
+        unit: 'per_token',
+        pricing: { '0': { input: 1.25e-6, output: 10e-6 }, '272000': { input: 2.5e-6, output: 15e-6 } },
+        note: 'legacy',
+      },
+    ]);
+    const err = await expectGuardrail({
+      modelId: 'gpt-5.6-sol',
+      unit: 'per_token',
+      pricing: {
+        '272000': { input: 1.25e-4, output: 10e-6 },
+        '1050000': { input: 2.5e-6, output: 15e-6 },
+      },
+      note: 'fat finger',
+    });
+    expect(err.message).toContain('gpt-5.6-sol input (tier 272000)');
+    expect(err.message).not.toContain('tier ladder');
+  });
+
   it('rejects a leading-zero tier key: one threshold must have exactly one spelling in the map', async () => {
     mockRowsInForce.mockResolvedValue([grokInForce]);
     const err = await post({

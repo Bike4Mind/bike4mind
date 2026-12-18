@@ -7,7 +7,7 @@ import type {
   IDataLakeResearchRunDocument,
 } from '../types/entities/DataLakeResearchTypes';
 import type { IDataLakeOwnershipOfferDocument } from '../types/entities/DataLakeOwnershipOfferTypes';
-import type { RetrievabilityLabeledDataLake } from '../constants/dataLakes';
+import type { DataLakeViewer, RetrievabilityLabeledDataLake } from '../constants/dataLakes';
 import { fabFileResponseSchema } from './fabFileResponse';
 import { passthroughField, passthroughShape } from './responseShape';
 
@@ -54,15 +54,39 @@ const DATA_LAKE_RESPONSE_FIELDS = {
   purgeStartedAt: true,
   lakeMemoryEnabled: true,
   lakeMemoryExtractionAt: true,
+  lakeMemoryCoverageGeneration: true,
+  lakeMemoryCoverageScopeKey: true,
+  lakeMemoryPassStartedAt: true,
   lakeMemoryCursor: true,
   lakeMemoryPurgedAt: true,
   origin: true,
   pendingConnector: true,
   modelInconsistencyRunAt: true,
+  lakeMemoryRehomeAt: true,
+  ownerKind: true,
+  releasedAt: true,
+  researchBudgetMonthlyUsd: true,
 } as const satisfies Record<keyof IDataLakeDocument, true>;
 
 /** A lake document as returned by the SPA data-lake routes (editor document or reader projection). */
 export const dataLakeResponseSchema = z.object(passthroughShape(DATA_LAKE_RESPONSE_FIELDS));
+
+// Held to DataLakeViewer. GET-only: the shared lake schema above also serves the write routes,
+// which have no reason to carry the caller's rights.
+const DATA_LAKE_VIEWER_FIELDS = {
+  canManage: true,
+  canManageSettings: true,
+  canRebuild: true,
+  isOwn: true,
+  pendingProposalCount: true,
+  accessReason: true,
+  isFollowed: true,
+} as const satisfies Record<keyof DataLakeViewer, true>;
+
+/** GET /api/data-lakes/:id: the lake plus the caller's rights on it, in a named `viewer` object. */
+export const dataLakeWithViewerResponseSchema = dataLakeResponseSchema.extend({
+  viewer: z.object(passthroughShape(DATA_LAKE_VIEWER_FIELDS)),
+});
 
 /** The archived/deleted management views: each lake already redacted for the actor. */
 export const dataLakeListResponseSchema = z.object({ data: z.array(dataLakeResponseSchema) });
@@ -86,6 +110,8 @@ const DATA_LAKE_CONFIG_RESPONSE_FIELDS = {
   canManage: true,
   status: true,
   origin: true,
+  ownerKind: true,
+  releasedAt: true,
   systemPrompt: true,
   requiredPassageTokenTarget: true,
   isOwn: true,
@@ -104,6 +130,8 @@ const DATA_LAKE_CONFIG_RESPONSE_FIELDS = {
   canManageSettings: true,
   canManageMemory: true,
   retrievable: true,
+  accessReason: true,
+  sharedViaSpace: true,
 } as const satisfies Record<keyof RetrievabilityLabeledDataLake, true>;
 
 /** GET /api/data-lakes: the actor-aware list projection, optionally retrievability-labeled. */
@@ -180,6 +208,11 @@ export const lakeProposalResponseSchema = z.object(passthroughShape(LAKE_PROPOSA
 
 /** GET /api/data-lakes/:id/proposals. */
 export const lakeProposalListResponseSchema = z.object({ data: z.array(lakeProposalResponseSchema) });
+
+/** GET /api/data-lakes/:id/proposals/host-counts. */
+export const lakeProposalHostCountsResponseSchema = z.object({
+  data: z.record(z.string(), z.object({ approved: z.number(), declined: z.number() })),
+});
 
 /** POST /api/data-lakes/:id/proposals/:proposalId, `decline` and `restore` decisions. */
 export const lakeProposalReviewResponseSchema = z.object({ data: lakeProposalResponseSchema });
@@ -261,7 +294,8 @@ const RESEARCH_RUN_RESPONSE_FIELDS = {
   feedBacklog: true,
   judgeModel: true,
   error: true,
-} as const satisfies Record<keyof IDataLakeResearchRunDocument, true>;
+  // apiKeyId is server-only billing attribution (the key or grant that started the run).
+} as const satisfies Record<Exclude<keyof IDataLakeResearchRunDocument, 'apiKeyId'>, true>;
 
 /** One research run. */
 export const researchRunResponseSchema = z.object(passthroughShape(RESEARCH_RUN_RESPONSE_FIELDS));

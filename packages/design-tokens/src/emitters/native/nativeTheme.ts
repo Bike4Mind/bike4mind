@@ -158,9 +158,15 @@ export const NATIVE_COLOR_ROLES: readonly ColorRoleSpec[] = [
   },
   {
     name: 'sendButton',
-    description: 'Send button fill (web primary solidBg: blue[600] light, the Joy default primary 500 dark).',
+    description: 'Send button fill (web primary solidBg; dark keeps the brand blue, not the reading accent).',
     light: ramp('blue', '600'),
     dark: ramp('brand', '800'),
+  },
+  {
+    name: 'sendButtonGlyph',
+    description: 'Glyph on the send button fill (web Joy solid white in both modes).',
+    light: ramp('gray', '0'),
+    dark: ramp('gray', '0'),
   },
   {
     name: 'codeSurface',

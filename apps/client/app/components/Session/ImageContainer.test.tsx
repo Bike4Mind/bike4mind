@@ -116,6 +116,25 @@ describe('ImageContainer (alt text)', () => {
     expect(modal.getByTestId('ai-response-image')).toHaveAttribute('alt', 'Generated image 2 of 2');
   });
 
+  it('labels each lightbox image from imageAlts when navigating', () => {
+    render(
+      <TestWrapper>
+        <ImageContainer
+          {...baseProps}
+          totalImages={2}
+          images={['https://example.com/image.png', 'https://example.com/other.png']}
+          src="https://example.com/image.png"
+          alt="first.png"
+          imageAlts={['first.png', 'second.png']}
+        />
+      </TestWrapper>
+    );
+    const modal = openLightbox();
+    expect(modal.getByTestId('ai-response-image')).toHaveAttribute('alt', 'first.png');
+    fireEvent.click(modal.getByTestId('image-nav-next-btn'));
+    expect(modal.getByTestId('ai-response-image')).toHaveAttribute('alt', 'second.png');
+  });
+
   it.each([undefined, '', '   '])('falls back to the generated label when alt is %j', alt => {
     renderWith(alt);
     expect(screen.getByTestId('ai-response-image')).toHaveAttribute('alt', 'Generated image 1 of 1');

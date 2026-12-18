@@ -1,3 +1,4 @@
+const nativeImageEdit = vi.hoisted(() => vi.fn());
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { z } from 'zod';
 import {
@@ -14,6 +15,7 @@ import {
   type CompletionRunAttribution,
   type IUserDocument,
   type ModelInfo,
+  monthlySpendPeriod,
 } from '@bike4mind/common';
 import { silentLogger } from '../__tests__/utils/testUtils';
 import { getAvailableModels } from '@bike4mind/llm-adapters';
@@ -30,6 +32,15 @@ import { ImageEditBodySchema, ImageEditService, type ImageEditBody } from './Ima
 import type { SaveGeneratedAssetFn } from './saveGeneratedImage';
 
 const notFrozen = { findActiveForSubject: async () => null };
+const noKeySpend = {
+  userApiKeys: { findSpendState: async () => null, incrementSpend: async () => undefined },
+  oauthGrants: {
+    findSpendState: async () => null,
+    findSpendStateById: async () => null,
+    incrementMonthlySpend: async () => undefined,
+    incrementMonthlySpendById: async () => undefined,
+  },
+};
 
 // The real stochastic rounding, with its draw pinned so the final debit is assertable.
 const { settlementDraw } = vi.hoisted(() => ({ settlementDraw: vi.fn(() => 0.5) }));
@@ -190,6 +201,7 @@ describe('ImageEditService.process model dispatch', () => {
       creditHolds,
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: { findById: vi.fn(async () => quest), update: vi.fn(async () => quest) },
         users: { findById: vi.fn(async () => richUser) },
@@ -534,6 +546,7 @@ describe('ImageEditService.process model dispatch', () => {
 
     // Nothing resets this mock globally, so leave enforcement off for whatever runs next.
     afterEach(() => {
+      vi.unstubAllGlobals();
       vi.mocked(getSettingsValue).mockImplementation(() => undefined);
     });
 
@@ -815,12 +828,13 @@ describe('ImageEditService.process model dispatch', () => {
     const runCharged = (
       record: ReturnType<typeof vi.fn>,
       settledCredits?: number,
-      bodyOverride: Record<string, unknown> = {}
+      bodyOverride: Record<string, unknown> = {},
+      dbExtra: Record<string, unknown> = {}
     ) =>
       run(
         ImageModels.GPT_IMAGE_1_5,
         bodyOverride,
-        { creditTransactions: { create: vi.fn() }, usageEvents: { record } },
+        { creditTransactions: { create: vi.fn() }, usageEvents: { record }, ...dbExtra },
         settledCredits
       );
 
@@ -833,6 +847,65 @@ describe('ImageEditService.process model dispatch', () => {
 
     afterEach(() => {
       vi.mocked(getSettingsValue).mockImplementation(() => undefined);
+    });
+
+    it('records raw Images usage from the real edit service without changing image charges', async () => {
+      const actual = await vi.importActual<typeof import('@bike4mind/utils')>('@bike4mind/utils');
+      vi.mocked(aiImageService).mockImplementationOnce((vendor, key, logger, lambda, observer) =>
+        actual.aiImageService(vendor, key, { ...logger, log: vi.fn() } as typeof logger, lambda, observer)
+      );
+      nativeImageEdit.mockResolvedValue({
+        data: [{ b64_json: 'AAAA' }],
+        usage: {
+          input_tokens: 8,
+          output_tokens: 20,
+          total_tokens: 28,
+          input_tokens_details: { text_tokens: 3, image_tokens: 5 },
+        },
+      });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          const expected = 'https://api.openai.com/v1/images/edits';
+          if (url !== expected) throw new Error('External network disabled in image usage tests');
+          return new Response(JSON.stringify(await nativeImageEdit()), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        })
+      );
+      vi.mocked(downloadImageAsBuffer).mockResolvedValueOnce(
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZAAAAABJRU5ErkJggg==',
+          'base64'
+        )
+      );
+      const record = vi.fn().mockResolvedValue(null);
+      const quest = await runCharged(
+        record,
+        undefined,
+        {
+          image:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZAAAAABJRU5ErkJggg==',
+          fabFileIds: [],
+        },
+        { fabFiles: { findAccessibleInIds: vi.fn(async () => []) } }
+      );
+      expect(record.mock.calls, JSON.stringify(quest)).toHaveLength(1);
+      expect(record.mock.calls[0][0]).toMatchObject({
+        feature: 'image_edit',
+        outputTokens: 0,
+        units: 1,
+        imageProviderUsage: {
+          api: 'images',
+          method: 'edit',
+          input: { status: 'reported', value: 8 },
+          inputImage: { status: 'reported', value: 5 },
+        },
+      });
+      expect(nativeImageEdit).toHaveBeenCalledTimes(1);
+      vi.unstubAllGlobals();
     });
 
     it('has landed the usage event by the time process() returns', async () => {
@@ -1023,6 +1096,7 @@ describe('ImageEditService.process reference images (#2744)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: { findById: vi.fn(async () => quest), update: vi.fn(async () => quest) },
         users: { findById: vi.fn(async () => richUser) },
@@ -1288,6 +1362,7 @@ describe('ImageEditService.process mask access (#3069)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: { findById: vi.fn(async () => quest), update: vi.fn(async () => quest) },
         users: { findById: vi.fn(async () => richUser) },
@@ -1666,6 +1741,7 @@ describe('ImageEditService.invoke (retry quest bound to its session)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: {
           findById: vi.fn(async () => ({
@@ -1750,6 +1826,7 @@ describe('ImageEditService quest partial writes', () => {
       creditHolds,
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: { findById: vi.fn(async () => quest), update },
         users: { findById: vi.fn(async () => richUser) },
@@ -1953,6 +2030,39 @@ describe('ImageEditService quest partial writes', () => {
         expect(doneWrite(update)?.status).toBe('done');
       });
     });
+
+    it('refuses a key at its monthly spend cap with spend_cap_exceeded before the hold and the provider call', async () => {
+      editSpy.mockResolvedValue({ type: 'success', dataUrl: 'https://example.invalid/out.png' });
+      const findSpendState = vi.fn(async () => ({
+        name: 'capped key',
+        userId: 'user1',
+        monthlySpendCap: 1,
+        monthSpend: { period: monthlySpendPeriod(new Date()), credits: 5 },
+      }));
+      const { service, update, creditHolds } = makeService('session1', undefined, {
+        keySpend: { ...noKeySpend, userApiKeys: { ...noKeySpend.userApiKeys, findSpendState } },
+      });
+
+      await service.process({
+        body: {
+          sessionId: 'session1',
+          questId: 'quest1',
+          userId: 'user1',
+          prompt: 'make it blue',
+          model: ImageModels.GPT_IMAGE_1_5,
+          image: 'https://example.invalid/source.png',
+          fabFileIds: [],
+          apiKeyId: 'key-1',
+        } as never,
+        logger: silentLogger,
+      });
+
+      expect(findSpendState).toHaveBeenCalledWith('key-1');
+      expect(editSpy).not.toHaveBeenCalled();
+      expect(creditHolds.hold).not.toHaveBeenCalled();
+      const errorWrite = update.mock.calls.map(c => c[0] as Record<string, unknown>).find(arg => arg.type === 'error');
+      expect(errorWrite?.errorCode).toBe('spend_cap_exceeded');
+    });
   });
 
   describe('saving the edited image to the user files', () => {
@@ -2109,6 +2219,7 @@ describe('ImageEditService.process (settled quest and early failure)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById: vi.fn(async () => quest), update },
         users: { findById: usersFindById },
         organizations: { findById: vi.fn(async () => null) },

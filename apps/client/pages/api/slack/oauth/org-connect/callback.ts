@@ -27,9 +27,12 @@ import { encryptToken } from '@bike4mind/server-utils/security/tokenEncryption';
 import { recordAdminActionForActor } from '@bike4mind/server-utils/utils/adminAudit';
 import { recordOrganizationAuditEventSafe } from '@bike4mind/server-utils/utils/organizationAudit';
 import { randomUUID } from 'crypto';
+import { withTransaction } from '@bike4mind/db-core';
+import { fenceOrgSlackWorkspace } from '@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace';
 import type { Response } from 'express';
 
 const logger = new Logger();
+class WorkspaceAlreadyConnectedError extends Error {}
 
 /**
  * Stores the target SPA path in sessionStorage, then navigates to "/".
@@ -181,65 +184,95 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
       return sendClientRedirect(res, `${orgRedirectBase}?tab=integrations&slack_error=workspace_taken`);
     }
 
-    // Check if org already has a workspace connected
-    const existingForOrg = await orgSlackWorkspaceRepository.findByOrganizationId(organizationId);
+    await withTransaction(async session => {
+      // Check if org already has a workspace connected
+      const currentTeamOwner = await orgSlackWorkspaceRepository.findBySlackTeamIdAny(slackTeamId);
+      if (currentTeamOwner && currentTeamOwner.organizationId !== organizationId) {
+        throw new WorkspaceAlreadyConnectedError();
+      }
+      const existingForOrg = await orgSlackWorkspaceRepository.findByOrganizationId(organizationId);
+      if (existingForOrg) await fenceOrgSlackWorkspace(existingForOrg, session);
 
-    await SlackFeedbackChannel.updateMany({ $or: [{ organizationId }, { slackTeamId }] }, { $set: { enabled: false } });
-
-    // API posting opt-ins are only ever this organization's own: drop any granted under another
-    // connection of this workspace, and all of a workspace this organization is moving away from.
-    const clearedChannelIds = await slackChannelConfigRepository.clearApiPostingBySlackTeamId(
-      slackTeamId,
-      organizationId
-    );
-    if (existingForOrg && existingForOrg.slackTeamId !== slackTeamId) {
-      clearedChannelIds.push(
-        ...(await slackChannelConfigRepository.clearApiPostingBySlackTeamId(existingForOrg.slackTeamId))
+      await SlackFeedbackChannel.updateMany(
+        { $or: [{ organizationId }, { slackTeamId }] },
+        { $set: { enabled: false } }
       );
-    }
-    if (clearedChannelIds.length > 0) {
-      await recordAdminActionForActor(
-        req,
-        { kind: 'user', scope: 'organization', userId, name: userId, wasAdmin: false },
-        {
-          action: 'org.slack_channel_api_posting.updated',
-          target: { kind: 'organization', id: organizationId, displayName: org.name },
-          summary: `disabled Slack API posting for ${clearedChannelIds.length} channel(s) on workspace connect`,
-          changes: [{ field: 'apiPostEnabled', before: true, after: false }],
-          details: { slackTeamId, channelIds: clearedChannelIds },
-        }
-      );
-    }
 
-    if (existingForOrg) {
-      // Update existing record (reconnect scenario)
-      await orgSlackWorkspaceRepository.update({
-        id: existingForOrg.id,
+      // API posting and app reading opt-ins are only ever this organization's own: drop any granted under
+      // another connection of this workspace, and all of a workspace this organization is moving away from.
+      const clearedChannelIds = await slackChannelConfigRepository.clearApiPostingBySlackTeamId(
         slackTeamId,
-        slackTeamName,
-        slackAppId: appId || appCredentials.appId,
-        slackBotToken: encryptToken(botToken)!,
-        slackBotUserId: botUserId,
-        enabled: true,
-        installedAt: new Date(),
-        installedBy: userId,
-      });
-      logger.info('[ORG-SLACK-CALLBACK] Reconnected workspace', { organizationId, slackTeamId });
-    } else {
-      await orgSlackWorkspaceRepository.create({
-        organizationId,
+        organizationId
+      );
+      const clearedReadChannelIds = await slackChannelConfigRepository.clearAppReadBySlackTeamId(
         slackTeamId,
-        slackTeamName,
-        slackAppId: appId || appCredentials.appId,
-        slackBotToken: encryptToken(botToken)!,
-        slackBotUserId: botUserId,
-        slackBotId: botUserId,
-        enabled: true,
-        installedAt: new Date(),
-        installedBy: userId,
-      });
-      logger.info('[ORG-SLACK-CALLBACK] Connected new workspace', { organizationId, slackTeamId, slackTeamName });
-    }
+        organizationId
+      );
+      if (existingForOrg && existingForOrg.slackTeamId !== slackTeamId) {
+        clearedChannelIds.push(
+          ...(await slackChannelConfigRepository.clearApiPostingBySlackTeamId(existingForOrg.slackTeamId))
+        );
+        clearedReadChannelIds.push(
+          ...(await slackChannelConfigRepository.clearAppReadBySlackTeamId(existingForOrg.slackTeamId))
+        );
+      }
+      if (clearedChannelIds.length > 0) {
+        await recordAdminActionForActor(
+          req,
+          { kind: 'user', scope: 'organization', userId, name: userId, wasAdmin: false },
+          {
+            action: 'org.slack_channel_api_posting.updated',
+            target: { kind: 'organization', id: organizationId, displayName: org.name },
+            summary: `disabled Slack API posting for ${clearedChannelIds.length} channel(s) on workspace connect`,
+            changes: [{ field: 'apiPostEnabled', before: true, after: false }],
+            details: { slackTeamId, channelIds: clearedChannelIds },
+          }
+        );
+      }
+      if (clearedReadChannelIds.length > 0) {
+        await recordAdminActionForActor(
+          req,
+          { kind: 'user', scope: 'organization', userId, name: userId, wasAdmin: false },
+          {
+            action: 'org.slack_channel_app_read.updated',
+            target: { kind: 'organization', id: organizationId, displayName: org.name },
+            summary: `disabled Slack app reading for ${clearedReadChannelIds.length} channel(s) on workspace connect`,
+            changes: [{ field: 'appReadEnabled', before: true, after: false }],
+            details: { slackTeamId, channelIds: clearedReadChannelIds },
+          }
+        );
+      }
+
+      if (existingForOrg) {
+        // Update existing record (reconnect scenario)
+        await orgSlackWorkspaceRepository.update({
+          id: existingForOrg.id,
+          slackTeamId,
+          slackTeamName,
+          slackAppId: appId || appCredentials.appId,
+          slackBotToken: encryptToken(botToken)!,
+          slackBotUserId: botUserId,
+          enabled: true,
+          installedAt: new Date(),
+          installedBy: userId,
+        });
+        logger.info('[ORG-SLACK-CALLBACK] Reconnected workspace', { organizationId, slackTeamId });
+      } else {
+        await orgSlackWorkspaceRepository.create({
+          organizationId,
+          slackTeamId,
+          slackTeamName,
+          slackAppId: appId || appCredentials.appId,
+          slackBotToken: encryptToken(botToken)!,
+          slackBotUserId: botUserId,
+          slackBotId: botUserId,
+          enabled: true,
+          installedAt: new Date(),
+          installedBy: userId,
+        });
+        logger.info('[ORG-SLACK-CALLBACK] Connected new workspace', { organizationId, slackTeamId, slackTeamName });
+      }
+    });
 
     auditLogger.setWorkspaceId(slackTeamId);
     await recordOrganizationAuditEventSafe({ organizationId, actorUserId: userId, action: 'connector.connected' });
@@ -258,7 +291,10 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
     return sendClientRedirect(res, `${orgRedirectBase}?tab=integrations&slack_connected=true`);
   } catch (err: unknown) {
     // Handle MongoDB duplicate key (race condition: concurrent OAuth for same team)
-    if (err instanceof Error && 'code' in err && (err as Error & { code: number }).code === 11000) {
+    if (
+      err instanceof WorkspaceAlreadyConnectedError ||
+      (err instanceof Error && 'code' in err && (err as Error & { code: number }).code === 11000)
+    ) {
       logger.warn('[ORG-SLACK-CALLBACK] Duplicate key race condition', { organizationId });
       auditLogger.failure('duplicate_key_race');
       return sendClientRedirect(res, `${orgRedirectBase}?tab=integrations&slack_error=workspace_taken`);

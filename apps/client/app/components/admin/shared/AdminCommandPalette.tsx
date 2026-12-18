@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Input, Modal, ModalClose, ModalDialog, Stack, Typography } from '@mui/joy';
 import { useNavigate } from '@tanstack/react-router';
+import { adminSettingPath } from '@bike4mind/common';
 import { AdminTab } from '../adminSidebarConfig';
+import { useStageHiddenSettingKeys } from '../useStageHiddenSettingKeys';
+import { searchAdminSettings } from './adminSettingSearch';
 import { adminTabToSlug } from '../adminTabSlugs';
 import { adminOrganizationHref } from '../organizationsTabSearch';
 import { useAdminEntitySearch } from './useAdminEntitySearch';
@@ -57,6 +60,8 @@ const shortcuts = [
   ['?', 'Show keyboard shortcuts'],
 ];
 
+type SettingCommand = { id: string; label: string; href: string };
+
 type PaletteProps = {
   commands?: AdminCommand[];
   onNavigate?: (tab: AdminTab) => void;
@@ -72,7 +77,19 @@ export function AdminCommandPalette(props: PaletteProps) {
 function ConnectedPalette(props: PaletteProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const search = useAdminEntitySearch(searchQuery);
-  return <CommandPalette {...props} entitySearch={search} onSearchQuery={setSearchQuery} />;
+  const hiddenSettingKeys = useStageHiddenSettingKeys();
+  const { canOpenTab } = props;
+  const settingCommands = useMemo(() => {
+    if (canOpenTab && !canOpenTab(AdminTab.AdminSettings)) return [];
+    return searchAdminSettings(searchQuery, hiddenSettingKeys).map((definition): SettingCommand => ({
+      id: `setting-${definition.key}`,
+      label: `Setting: ${definition.name}`,
+      href: adminSettingPath(definition.key),
+    }));
+  }, [searchQuery, hiddenSettingKeys, canOpenTab]);
+  return (
+    <CommandPalette {...props} entitySearch={search} onSearchQuery={setSearchQuery} settingCommands={settingCommands} />
+  );
 }
 
 function CommandPalette({
@@ -82,7 +99,9 @@ function CommandPalette({
   onOpenHelp,
   entitySearch,
   onSearchQuery,
+  settingCommands = [],
 }: PaletteProps & {
+  settingCommands?: SettingCommand[];
   entitySearch?: ReturnType<typeof useAdminEntitySearch>;
   onSearchQuery?: (query: string) => void;
 }) {
@@ -142,6 +161,7 @@ function CommandPalette({
   });
   const results: AdminCommand[] = [
     ...entityCommands,
+    ...settingCommands.map(({ id, label, href }) => ({ id, label, run: () => navigate({ href }) })),
     ...(userId && !entityCommands.some(command => command.id === `user-${userId}`)
       ? [
           {

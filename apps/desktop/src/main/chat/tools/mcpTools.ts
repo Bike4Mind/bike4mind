@@ -506,7 +506,7 @@ export const mcpSetServerEnabled: ToolDefinition = {
         : `Turn off the MCP server "${server.name}"? Its tools stop being available.`,
       key: `mcp_set_server_enabled:${server.id}:${enabled}`,
       // Turning one on starts a program; 'auto' is a decision about this project's files, not that.
-      ...(enabled ? { askInAuto: true as const } : {}),
+      ...(enabled ? { askInAuto: true as const, effects: ['guarded' as const] } : {}),
     };
   },
   async run(input, context) {
@@ -540,6 +540,7 @@ export const mcpRemoveServer: ToolDefinition = {
       detail: `Remove the MCP server "${server.name}" (${commandLine(server)}) and its stored secrets? This cannot be undone.`,
       key: `mcp_remove_server:${server.id}`,
       irreversible: true,
+      effects: ['irreversible'],
     };
   },
   async run(input, context) {

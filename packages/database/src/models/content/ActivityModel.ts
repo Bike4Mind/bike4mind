@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { IActivityDocument, IActivityRepository } from '@bike4mind/common';
 import mongoose, { Schema, Model, model, Document } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
@@ -58,7 +59,7 @@ class ActivityRepository extends BaseRepository<IActivityDocument> implements IA
     return this.model
       .find({
         ownerType: ownerType,
-        ownerId: new mongoose.Types.ObjectId(ownerId),
+        ownerId: new mongoose.Types.ObjectId(ownerId).toHexString(),
       })
       .sort({ createdAt: -1 });
   }

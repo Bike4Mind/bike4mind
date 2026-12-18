@@ -22,6 +22,8 @@ import OrgGitHubConnectionTab from '@client/app/components/organizations/OrgGitH
 import OrgCustomMcpPolicySection from '@client/app/components/organizations/OrgCustomMcpPolicySection';
 import OrgModelPolicySection from '@client/app/components/organizations/OrgModelPolicySection';
 import OrgDomainsTab from '@client/app/components/organizations/OrgDomainsTab';
+import OrgSpacesTab from '@client/app/components/organizations/OrgSpacesTab';
+import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
 import OrgApiKeysSection from '@client/app/components/organizations/OrgApiKeysSection';
 import OrgMemberApiKeysSection from '@client/app/components/organizations/OrgMemberApiKeysSection';
 import OrganizationAuditSection from '@client/app/components/organizations/OrganizationAuditSection';
@@ -69,6 +71,7 @@ import KeyOutlinedIcon from '@mui/icons-material/KeyOutlined';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import LocalLibraryOutlinedIcon from '@mui/icons-material/LocalLibraryOutlined';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
+import WorkspacesOutlinedIcon from '@mui/icons-material/WorkspacesOutlined';
 import {
   canManageOrgApiKeys,
   canManageOrgConnectors,
@@ -79,6 +82,8 @@ import {
   canViewOrgAnalysis,
   canViewOrgBilling,
   canViewOrgAudit,
+  canViewOrgSpaces,
+  canReadOrgPlan,
   canViewOrgUsage,
   IntegrationSections,
   isOrgTabLocked,
@@ -143,6 +148,12 @@ const RAIL_GROUPS: ReadonlyArray<{ key: 'team' | 'insights' | 'integrations' | '
         visible: a => a.canManageDomains,
         testId: 'org-tab-domains',
       },
+      {
+        tab: OrganizationTabs.Spaces,
+        icon: <WorkspacesOutlinedIcon />,
+        visible: a => !!a.canViewSpaces,
+        testId: 'org-tab-spaces',
+      },
       // A manager gets it as a locked entry: plan, credits and seats read-only, changes owner-only.
       { tab: OrganizationTabs.Billing, icon: <CreditCardOutlinedIcon />, visible: a => a.canViewBilling },
       { tab: OrganizationTabs.ApiKeys, icon: <KeyOutlinedIcon />, visible: a => a.canManageApiKeys },
@@ -167,6 +178,7 @@ const OrganizationPage: FC = () => {
   const { currentUser } = useUser();
   const isMobile = useIsMobile();
   const sectionId = useId();
+  const { enabled: spacesEnabled } = useSpacesEnabled();
 
   // A pre-merge ?tab=github|webhooks|connectors reads as the Integrations section it moved to, on the
   // first paint, and the effect below rewrites the URL to the current shape.
@@ -219,11 +231,14 @@ const OrganizationPage: FC = () => {
       canManageConnectors: canManageOrgConnectors(currentUser, organization),
       canManageApiKeys: canManageOrgApiKeys(currentUser, organization),
       canManageDomains: canManageOrgDomains(currentUser, organization),
+      canViewSpaces: spacesEnabled && canViewOrgSpaces(currentUser, organization),
       canViewAudit: canViewOrgAudit(currentUser, organization),
       seesLockedTabs: !!currentUser && !!organization && isOrgOwnerOrCurrentAdmin(currentUser, organization),
     }),
-    [currentUser, organization]
+    [currentUser, organization, spacesEnabled]
   );
+
+  const canReadPlan = canReadOrgPlan(currentUser, organization);
 
   const canManageModelPolicy =
     !!currentUser && !!organization && hasOrgPermission(currentUser, organization, 'managePolicies');
@@ -368,6 +383,7 @@ const OrganizationPage: FC = () => {
       <OrganizationHeader
         organization={organization}
         canManageOrg={access.canManageOrg}
+        canReadPlan={canReadPlan}
         onSettingsClick={() => requestTab(OrganizationTabs.Settings)}
       />
 
@@ -520,7 +536,7 @@ const OrganizationPage: FC = () => {
                   onOpen={requestTab}
                 />
               )}
-              <OrganizationOverviewSection organization={organization} />
+              <OrganizationOverviewSection organization={organization} canReadPlan={canReadPlan} />
               <OrganizationRetentionSection key={organization.id} organization={organization} />
             </TabPanel>
             <TabPanel value={OrganizationTabs.Library} {...panelAccessibility(OrganizationTabs.Library)}>
@@ -601,6 +617,12 @@ const OrganizationPage: FC = () => {
               <TabPanel value={OrganizationTabs.Domains} {...panelAccessibility(OrganizationTabs.Domains)}>
                 {header(OrganizationTabs.Domains)}
                 <OrgDomainsTab key={organization.id} organizationId={organization.id} />
+              </TabPanel>
+            )}
+            {access.canViewSpaces && (
+              <TabPanel value={OrganizationTabs.Spaces} {...panelAccessibility(OrganizationTabs.Spaces)}>
+                {header(OrganizationTabs.Spaces)}
+                <OrgSpacesTab key={organization.id} organizationId={organization.id} />
               </TabPanel>
             )}
             {access.canManageApiKeys && (
@@ -707,11 +729,14 @@ const LockedBillingSummary: FC<{ organization: WithId<IOrganizationDocument> }> 
 const OrganizationHeader: FC<{
   organization: WithId<IOrganizationDocument>;
   canManageOrg: boolean;
+  canReadPlan: boolean;
   onSettingsClick: () => void;
-}> = ({ organization, canManageOrg, onSettingsClick }) => {
+}> = ({ organization, canManageOrg, canReadPlan, onSettingsClick }) => {
   const { t } = useTranslation();
   const { name, description } = organization;
-  const { data: subscriptions } = useGetSubscriptionsByOwner(SubscriptionOwnerType.Organization, organization.id);
+  const { data: subscriptions } = useGetSubscriptionsByOwner(SubscriptionOwnerType.Organization, organization.id, {
+    enabled: canReadPlan,
+  });
   const planState = getOrgPlanState(pickDisplayedSubscription(subscriptions ?? []));
   const { activeSeats } = useOrganizationSeats(organization.id);
 
@@ -755,14 +780,16 @@ const OrganizationHeader: FC<{
             >
               {t('organization.x_credits', creditBalanceParams(organization.currentCredits))}
             </Chip>
-            <Chip
-              size="sm"
-              variant="soft"
-              color={orgPlanChipColor(planState)}
-              startDecorator={<WorkspacePremiumOutlinedIcon sx={{ fontSize: 14 }} />}
-            >
-              {t(`organization.plan_states.${planState}`)}
-            </Chip>
+            {canReadPlan && (
+              <Chip
+                size="sm"
+                variant="soft"
+                color={orgPlanChipColor(planState)}
+                startDecorator={<WorkspacePremiumOutlinedIcon sx={{ fontSize: 14 }} />}
+              >
+                {t(`organization.plan_states.${planState}`)}
+              </Chip>
+            )}
           </Stack>
         </Stack>
       </Stack>
@@ -770,10 +797,15 @@ const OrganizationHeader: FC<{
   );
 };
 
-const OrganizationOverviewSection: FC<{ organization: IOrganizationDocument }> = ({ organization }) => {
+const OrganizationOverviewSection: FC<{ organization: IOrganizationDocument; canReadPlan: boolean }> = ({
+  organization,
+  canReadPlan,
+}) => {
   const { t, i18n } = useTranslation();
   const { activeSeats } = useOrganizationSeats(organization.id);
-  const { data: subscriptions } = useGetSubscriptionsByOwner(SubscriptionOwnerType.Organization, organization.id);
+  const { data: subscriptions } = useGetSubscriptionsByOwner(SubscriptionOwnerType.Organization, organization.id, {
+    enabled: canReadPlan,
+  });
 
   const subscription = pickDisplayedSubscription(subscriptions ?? []);
   const planState = getOrgPlanState(subscription);
@@ -810,48 +842,50 @@ const OrganizationOverviewSection: FC<{ organization: IOrganizationDocument }> =
         </Card>
       </Stack>
 
-      {/* Second row - Detailed cards */}
-      <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-        {/* Subscription Status Card */}
-        <Card variant="outlined" sx={{ flex: 1, minWidth: 280, p: 3 }} data-testid="subscription-status-card">
-          <Stack spacing={2}>
-            <Typography level="title-md" startDecorator={<WorkspacePremiumOutlinedIcon sx={{ fontSize: 20 }} />}>
-              {t('organization.overview.subscription_status')}
-            </Typography>
-            <Stack spacing={1}>
-              <Stack direction="row" justifyContent="space-between" alignItems="center">
-                <Typography level="body-sm" color="neutral">
-                  {t('organization.overview.plan')}
-                </Typography>
-                <Chip size="sm" variant="soft" color={orgPlanChipColor(planState)}>
-                  {t(`organization.plan_states.${planState}`)}
-                </Chip>
+      {/* Second row - Detailed cards (canReadOrgPlan) */}
+      {canReadPlan && (
+        <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
+          {/* Subscription Status Card */}
+          <Card variant="outlined" sx={{ flex: 1, minWidth: 280, p: 3 }} data-testid="subscription-status-card">
+            <Stack spacing={2}>
+              <Typography level="title-md" startDecorator={<WorkspacePremiumOutlinedIcon sx={{ fontSize: 20 }} />}>
+                {t('organization.overview.subscription_status')}
+              </Typography>
+              <Stack spacing={1}>
+                <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Typography level="body-sm" color="neutral">
+                    {t('organization.overview.plan')}
+                  </Typography>
+                  <Chip size="sm" variant="soft" color={orgPlanChipColor(planState)}>
+                    {t(`organization.plan_states.${planState}`)}
+                  </Chip>
+                </Stack>
+                {activeSubscription && (
+                  <>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Typography level="body-sm" color="neutral">
+                        {t('organization.overview.status')}
+                      </Typography>
+                      <Typography level="body-sm">
+                        {planState === 'ending'
+                          ? t('organization.overview.canceling')
+                          : t('organization.overview.active')}
+                      </Typography>
+                    </Stack>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Typography level="body-sm" color="neutral">
+                        <EventAvailableOutlinedIcon sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'text-bottom' }} />
+                        {t('organization.overview.next_billing')}
+                      </Typography>
+                      <Typography level="body-sm">{formatDate(activeSubscription.periodEndsAt)}</Typography>
+                    </Stack>
+                  </>
+                )}
               </Stack>
-              {activeSubscription && (
-                <>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center">
-                    <Typography level="body-sm" color="neutral">
-                      {t('organization.overview.status')}
-                    </Typography>
-                    <Typography level="body-sm">
-                      {planState === 'ending'
-                        ? t('organization.overview.canceling')
-                        : t('organization.overview.active')}
-                    </Typography>
-                  </Stack>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center">
-                    <Typography level="body-sm" color="neutral">
-                      <EventAvailableOutlinedIcon sx={{ fontSize: 14, mr: 0.5, verticalAlign: 'text-bottom' }} />
-                      {t('organization.overview.next_billing')}
-                    </Typography>
-                    <Typography level="body-sm">{formatDate(activeSubscription.periodEndsAt)}</Typography>
-                  </Stack>
-                </>
-              )}
             </Stack>
-          </Stack>
-        </Card>
-      </Stack>
+          </Card>
+        </Stack>
+      )}
     </Stack>
   );
 };

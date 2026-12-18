@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { meterCompletionBackend, researchTaskService } from '@bike4mind/services';
+import { dataLakeService, meterCompletionBackend, researchTaskService } from '@bike4mind/services';
 import {
   adminSettingsRepository,
   dataLakeAccessGrantRepository,
   dataLakeRepository,
+  lakeFollowRepository,
   organizationRepository,
   researchTaskRepository,
   researchDataRepository,
@@ -31,6 +32,7 @@ import { OperationsModelService } from '@bike4mind/server-utils/services/operati
 import { assertOwnerCanAfford, createCompletionMeter } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
 import { isTerminalCreditRefusal, type IUserDocument } from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
+import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 
 /**
  * The operations text model with every completion reserved and settled against the task owner's
@@ -133,7 +135,9 @@ const process = async (parameters: { id: string; userId: string }, logger: Logge
             apiKeys: apiKeyRepository,
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            spaceMembership: lakeSpaceMembership,
             organizations: organizationRepository,
+            lakeFollows: lakeFollowRepository,
           },
           llm,
           scraper: {
@@ -177,7 +181,7 @@ const process = async (parameters: { id: string; userId: string }, logger: Logge
       logger.error(`Failed to process research task ${researchTaskId}`, {
         errorName: err?.name ?? 'Unknown',
         errorMessage: err?.message ?? 'No message',
-        statusCode: err?.statusCode ?? 'No status code',
+        statusCode: err?.statusCode ?? err?.status ?? 'No status code',
         stack: err?.stack ?? 'No stack',
         ...(err?.response
           ? {
@@ -185,7 +189,8 @@ const process = async (parameters: { id: string; userId: string }, logger: Logge
               responseData: (err.response as Record<string, unknown>).data,
             }
           : {}),
-        ...(err?.error ? { firecrawlError: err.error } : {}),
+        ...(err?.code ? { errorCode: err.code } : {}),
+        ...(err?.details ? { errorDetails: err.details } : {}),
       });
 
       // Reset task status to FAILED to prevent it from getting stuck in PROCESSING
@@ -291,6 +296,7 @@ const downloadRelevantLinks = async (parameters: { id: string; userId: string },
         organizations: organizationRepository,
         fileTags: fileTagRepository,
         dataLakes: dataLakeRepository,
+        dataLakeAccessGrants: dataLakeAccessGrantRepository,
       },
       logger,
       storage: {
@@ -355,6 +361,7 @@ const deepResearchIntoQuestJob = async (
     users: userRepository,
     dataLakes: dataLakeRepository,
     dataLakeAccessGrants: dataLakeAccessGrantRepository,
+    spaceMembership: lakeSpaceMembership,
     organizations: organizationRepository,
   };
   const noStorage = { upload: async () => '', getSignedUrl: async () => '', getPublicUrl: () => '' };
@@ -373,6 +380,10 @@ const deepResearchIntoQuestJob = async (
         logger,
         sessionId: job.sessionId,
         questId: job.questId,
+        followedLakeIds: await dataLakeService.resolveFollowedLakeIds(
+          { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
+          job.userId
+        ),
       } as never,
       llm: llm as never,
       logger,

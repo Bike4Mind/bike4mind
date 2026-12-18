@@ -1,19 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { IUserDocument } from '@bike4mind/common';
 
-vi.mock('@bike4mind/database', async () => ({
-  // The shared share arm is the REAL implementation - it takes the resource list as a parameter,
-  // so it registers rules against the stub classes below and CASL still matches them.
-  applySharedShareableRules: (
-    await vi.importActual<typeof import('../../../../../packages/database/src/utils/ability')>(
-      '../../../../../packages/database/src/utils/ability'
-    )
-  ).applySharedShareableRules,
-  applyOrganizationShareableRules: (
-    await vi.importActual<typeof import('../../../../../packages/database/src/utils/ability')>(
-      '../../../../../packages/database/src/utils/ability'
-    )
-  ).applyOrganizationShareableRules,
+// Stub model classes: the ability registers rules against whatever classes its per-model imports
+// return, and CASL matches these. The shared share arm (@bike4mind/database/ability) stays real - it
+// takes the resource list as a parameter.
+const models = vi.hoisted(() => ({
   AdminSettings: class AdminSettings {},
   CounterLog: class CounterLog {},
   Session: class Session {
@@ -32,14 +23,30 @@ vi.mock('@bike4mind/database', async () => ({
   Memento: class Memento {},
   Project: class Project {},
 }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: models.Session }));
+vi.mock('@bike4mind/database/models/auth/UserActivityCounterModel', () => ({
+  UserActivityCounter: models.UserActivityCounter,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: models.User }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: models.FabFile }));
+vi.mock('@bike4mind/database/models/content/MementoModel', () => ({ Memento: models.Memento }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ Project: models.Project }));
+vi.mock('@bike4mind/database/models/content/PromptModel', () => ({ Prompt: models.Prompt }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ Organization: models.Organization }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ AdminSettings: models.AdminSettings }));
+vi.mock('@bike4mind/database/models/infra/ops/CounterLogModel', () => ({ CounterLog: models.CounterLog }));
+vi.mock('@bike4mind/database/models/social/FeedbackModel', () => ({ FeedbackModel: models.FeedbackModel }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ Invite: models.Invite }));
+vi.mock('@bike4mind/database/models/social/ModalModel', () => ({ ModalModel: models.ModalModel }));
 
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({
   Subscription: class Subscription {},
 }));
 
 import defineAbilitiesFor from '@bike4mind/server-utils/auth/ability';
-import { Prompt, FabFile, FeedbackModel, Organization, ModalModel, User, AdminSettings } from '@bike4mind/database';
 import { accessibleBy } from '@casl/mongoose';
+
+const { Prompt, FabFile, FeedbackModel, Organization, ModalModel, User, AdminSettings } = models;
 
 const makeUser = (overrides: Partial<IUserDocument> = {}): IUserDocument =>
   ({

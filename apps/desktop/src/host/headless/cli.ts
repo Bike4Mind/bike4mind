@@ -17,6 +17,7 @@ Commands:
   daemon    Run the host daemon in the foreground
   status    Show whether the daemon is running
   stop      Stop the running daemon
+  sign-out  Sign the host out and forget its stored sign-in
   version   Print this build's version
 
 Options:
@@ -25,7 +26,7 @@ Options:
   --data-dir <path>  Use another data directory (for tests; default ~/.b4m/host)
 `;
 
-const COMMANDS = ['connect', 'daemon', 'status', 'stop', 'version'] as const;
+const COMMANDS = ['connect', 'daemon', 'status', 'stop', 'sign-out', 'version'] as const;
 type Command = (typeof COMMANDS)[number];
 const isCommand = (value: string | undefined): value is Command => COMMANDS.some(command => command === value);
 
@@ -128,6 +129,10 @@ export async function main(argv: readonly string[], io: CliIo = process): Promis
     case 'stop': {
       const [{ stopDaemon }, { createStderrLogger }] = await Promise.all([import('./commands'), import('./logging')]);
       return stopDaemon(dataDirectory, createStderrLogger(verbose));
+    }
+    case 'sign-out': {
+      const [{ runSignOut }, { createStderrLogger }] = await Promise.all([import('./signOut'), import('./logging')]);
+      return runSignOut({ dataDirectory, version: HOST_BUILD_VERSION, logger: createStderrLogger(verbose) });
     }
     case 'connect': {
       const [{ runConnect }, { createStderrLogger }] = await Promise.all([import('./connect'), import('./logging')]);

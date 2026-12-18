@@ -22,6 +22,7 @@ const SCOPE_LABELS: Readonly<Record<string, string>> = {
   profile: 'See your name and profile details',
   email: 'See your email address',
   offline_access: 'Stay connected to your account when you are not using the app',
+  roles: 'See your roles in this app',
   'ai:chat': 'Use your Bike4Mind credits to generate AI responses',
   'ai:generate': 'Use your Bike4Mind credits to generate AI responses, images, video and audio',
   'ai:decide': 'Use your Bike4Mind credits to answer yes/no, pick-one and rating questions',
@@ -35,6 +36,18 @@ const SCOPE_LABELS: Readonly<Record<string, string>> = {
   'notebooks:write': 'Create and modify your notebooks',
   'files:read': 'View your uploaded files',
   'files:write': 'Upload and modify your files',
+  // The MCP connector scopes below: keep in sync with their descriptions in
+  // @bike4mind/server-utils/app/constants/apiKeyScopes.ts (consentScopes.test.ts asserts each has a label).
+  'datalake:read': 'List and browse the data lakes you can already reach',
+  'datalake:query': 'Search your data lakes (uses your Bike4Mind credits)',
+  'datalake:write': 'Create and update data lakes, and add, retag or remove their files',
+  'artifacts:publish': 'Publish, republish and unpublish your artifacts as web pages',
+  'skills:write': 'Create, update and read your skills, and publish them to the Skill Market',
+  'projects:read': 'View your projects',
+  'projects:write': 'Create, modify, share and delete your projects',
+  'agents:read': 'View your agents',
+  'bob:read': 'Read your Bob reports and the runs you have left',
+  'bob:run': 'Start Bob site reads, comparisons and re-checks (uses your Bike4Mind credits)',
 };
 
 /**

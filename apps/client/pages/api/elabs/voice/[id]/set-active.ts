@@ -18,7 +18,7 @@ const handler = baseApi().post(
     const updatedApiKey = await Voice.findOneAndUpdate(
       { _id: id, userId },
       { isActive: true },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
 
     await logEvent({ userId, type: ElabsEvents.SET_ACTIVE_ELABS_VOICE, metadata: { id } }, { ability: req.ability });

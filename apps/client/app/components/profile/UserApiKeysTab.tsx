@@ -7,6 +7,7 @@ import {
   useBillingOrganizations,
   useApiKeyEligibility,
   useRotateCallbackSigningSecret,
+  useSetApiKeyMonthlySpendCap,
   CreateUserApiKeyRequest,
   CreateUserApiKeyResponse,
 } from '@client/app/hooks/data/userApiKeys';
@@ -45,12 +46,17 @@ import {
 } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import {
+  buildHostedMcpClaudeCodeSnippet,
+  HOSTED_MCP_CLAUDE_CODE_HINT,
+} from '@client/app/components/ProfileModal/agentConnectPrompts';
 import { cardSurfaceSx, hairlineBorderColor, tableHeaderSx } from '@client/app/components/ProfileModal/settingsStyles';
 import { ScopeEndpointList } from '@client/app/components/profile/ScopeEndpointList';
 import AddIcon from '@mui/icons-material/Add';
 import RotateLeftIcon from '@mui/icons-material/RotateLeft';
 import BlockIcon from '@mui/icons-material/Block';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import SavingsOutlinedIcon from '@mui/icons-material/SavingsOutlined';
 import CopyIcon from '@mui/icons-material/ContentCopy';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
@@ -71,6 +77,15 @@ import {
   listAgentsContract,
   listDataLakesContract,
   listFunctionsContract,
+  API_KEY_RATE_LIMIT_DEFAULTS,
+  MCP_API_KEY_DEFAULT_TTL_DAYS,
+  MCP_API_KEY_RATE_LIMIT_DEFAULTS,
+  MCP_API_KEY_SCOPES,
+  MCP_OPT_IN_API_KEY_SCOPES,
+  isBuiltInApiKeyScope,
+  type ApiKeyExposureCeiling,
+  creditsSpentInPeriod,
+  monthlySpendPeriod,
 } from '@bike4mind/common';
 import {
   EXPLICIT_ONLY_API_KEY_SCOPES,
@@ -78,10 +93,12 @@ import {
   type ApiKeyScopeOption,
 } from '@bike4mind/server-utils/app/constants/apiKeyScopes';
 import { useGenericApiKeyScopes } from '@client/app/hooks/useGenericApiKeyScopes';
+import { EXPOSURE_CEILING_OPTIONS } from '@client/app/utils/exposureCeilingOptions';
 import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunctions';
 import { isRevoked, revocationTooltip } from '@client/app/utils/apiKeyRevocation';
 import { ExternalLinks } from '@client/app/utils/externalLinks';
 import ConfirmationModal from '@client/app/components/common/ConfirmationModal';
+import MonthlySpendCapModal, { formatMonthlySpend } from '@client/app/components/profile/MonthlySpendCapModal';
 import { toast } from 'sonner';
 import { useMemo, useState } from 'react';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
@@ -90,6 +107,10 @@ import relativeTime from 'dayjs/plugin/relativeTime';
 import { styled, alpha } from '@mui/system';
 
 dayjs.extend(relativeTime);
+
+/** The key's settled spend in the current UTC month (its meter reads 0 once the month turns over). */
+const monthSpentCredits = (key: IUserApiKeyDocument): number =>
+  creditsSpentInPeriod(key.usage?.monthSpend, monthlySpendPeriod(new Date()));
 
 const StyledTab = styled(Tab)(({ theme }) => ({
   borderBottomLeftRadius: '0',
@@ -120,7 +141,6 @@ const RESOURCE_LABELS: Record<string, string> = {
   projects: 'Projects',
   ai: 'AI',
   'marketing-reports': 'Marketing Reports',
-  optihashi: 'OptiHashi',
   me: 'Account',
   'api-keys': 'API Keys',
 };
@@ -139,6 +159,14 @@ const humanize = (s: string) =>
     .split('-')
     .map(w => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
+
+// A contributed row names its product in a "<Product>: <Action>" label, which keeps the
+// product's own casing that humanize() would lose.
+const contributedResourceLabel = (scope: ApiKeyScopeOption): string | undefined => {
+  if (isBuiltInApiKeyScope(scope.value)) return undefined;
+  const sep = scope.label.indexOf(': ');
+  return sep > 0 ? scope.label.slice(0, sep).trim() || undefined : undefined;
+};
 
 interface ScopeGroup {
   resource: string;
@@ -168,7 +196,7 @@ const buildScopeModel = (scopes: ApiKeyScopeOption[]): ScopeModel => {
     if (!groups.has(resource)) {
       groups.set(resource, {
         resource,
-        resourceLabel: RESOURCE_LABELS[resource] ?? humanize(resource),
+        resourceLabel: RESOURCE_LABELS[resource] ?? contributedResourceLabel(scope) ?? humanize(resource),
         scopes: [],
       });
     }
@@ -209,6 +237,32 @@ const FUNCTIONS_SCOPE_OPTION = findApiKeyScopeOption(ApiKeyScope.FUNCTIONS_INVOK
 const FUNCTIONS_SCOPES: readonly ApiKeyScopeValue[] =
   CONFINED_API_KEY_SCOPE_FAMILIES.find(family => family.includes(ApiKeyScope.FUNCTIONS_INVOKE)) ?? [];
 
+// An MCP key is confined too: functions, lake search and AI scopes are opt-in.
+const MCP_OPT_IN_SCOPES: readonly ApiKeyScopeValue[] = [...FUNCTIONS_SCOPES, ApiKeyScope.DATALAKE_QUERY];
+const MCP_SCOPES: readonly ApiKeyScopeValue[] = MCP_API_KEY_SCOPES.filter(
+  scope => !MCP_OPT_IN_SCOPES.includes(scope) && !MCP_OPT_IN_API_KEY_SCOPES.includes(scope)
+);
+const MCP_OPT_IN_SCOPE_NAMES: readonly string[] = MCP_OPT_IN_API_KEY_SCOPES;
+const MCP_OPT_IN_LABELS: Record<string, string> = {
+  [ApiKeyScope.AI_CHAT]: 'Also use AI chat (chat turns in your notebooks; uses credits)',
+  [ApiKeyScope.AI_GENERATE]: 'Also use AI generation (images, video, music and audio; uses credits)',
+  [ApiKeyScope.SKILLS_WRITE]:
+    "Also read and update your skills, and submit new Skill Market versions. A clean version goes live to the listing's audience at once. The exposure ceiling below limits which skills and listings the key can change or share.",
+  [ApiKeyScope.WRITE_NOTEBOOKS]:
+    'Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval), and create, edit and delete your artifacts. The exposure ceiling below limits sharing.',
+  [ApiKeyScope.WRITE_FILES]: 'Also upload, change and delete files in your library',
+  [ApiKeyScope.READ_PROJECTS]: 'Also read your projects, with their members and invites',
+  [ApiKeyScope.WRITE_PROJECTS]:
+    'Also create, change, share and delete your projects. The exposure ceiling below limits sharing.',
+  [ApiKeyScope.DATALAKE_WRITE]:
+    'Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals',
+  [ApiKeyScope.READ_AGENTS]:
+    'Also list your agents. With AI chat, the key can run them; a run that needs web or other outbound tools waits for your approval.',
+  [ApiKeyScope.BOB_READ]: 'Also read your Bob reports and the runs you have left',
+  [ApiKeyScope.BOB_RUN]:
+    'Also start Bob site reads, comparisons and re-checks. Each read uses credits and publishes its report as you.',
+};
+
 const isFunctionsOnly = (scopes: ApiKeyScopeValue[]) =>
   scopes.includes(ApiKeyScope.FUNCTIONS_INVOKE) && scopes.every(scope => FUNCTIONS_SCOPES.includes(scope));
 
@@ -230,17 +284,20 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
     },
   });
   const [expirationDays, setExpirationDays] = useState<string>('never');
+  const [editedRateLimits, setEditedRateLimits] = useState({ requestsPerMinute: false, requestsPerDay: false });
 
-  // Opti access can resolve after mount (entitlement fetch) or be revoked mid-session, so
-  // re-seed the selection whenever the offered scopes change: a preset selection follows
-  // its preset into the new model, and a custom one keeps the user's picks minus any scope
-  // no longer offered, so a hidden scope can't be submitted.
+  // Scope access (a contributed row's requiredEntitlement, via the entitlement fetch) can
+  // resolve after mount or be revoked mid-session, so re-seed the selection whenever the
+  // offered scopes change: a preset selection follows its preset into the new model, and a
+  // custom one keeps the user's picks minus any scope no longer offered, so a hidden scope
+  // can't be submitted. An MCP or functions-only selection is kept as is: the functions scopes
+  // sit outside the offered model, and no MCP scope is gated.
   const [seededModel, setSeededModel] = useState(scopeModel);
   if (seededModel !== scopeModel) {
     const previousModel = seededModel;
     setSeededModel(scopeModel);
     setFormData(fd => {
-      if (isFunctionsOnly(fd.scopes)) return fd;
+      if (fd.explicitScopeOnly || isFunctionsOnly(fd.scopes)) return fd;
       const presetId = PRESETS.find(p => sameScopeSet(fd.scopes, previousModel.presetScopes[p.id]))?.id;
       const scopes = presetId
         ? [...scopeModel.presetScopes[presetId]]
@@ -271,6 +328,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
       },
     });
     setExpirationDays('never');
+    setEditedRateLimits({ requestsPerMinute: false, requestsPerDay: false });
   };
 
   const handleSubmit = () => {
@@ -282,12 +340,51 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
   };
 
   const functionsOffered = useCallableFunctionsEnabled() && FUNCTIONS_SCOPE_OPTION !== undefined;
-  const functionsOnly = isFunctionsOnly(formData.scopes);
-  const activePreset = PRESETS.find(p => sameScopeSet(formData.scopes, scopeModel.presetScopes[p.id]))?.id;
-  const isCustom = !activePreset && !functionsOnly;
+  const mcpKey = formData.explicitScopeOnly === true;
+  const functionsOnly = !mcpKey && isFunctionsOnly(formData.scopes);
+  const activePreset = mcpKey
+    ? undefined
+    : PRESETS.find(p => sameScopeSet(formData.scopes, scopeModel.presetScopes[p.id]))?.id;
+  const isCustom = !activePreset && !functionsOnly && !mcpKey;
 
-  const applyPreset = (id: PresetId) => setFormData(fd => ({ ...fd, scopes: [...scopeModel.presetScopes[id]] }));
-  const applyFunctions = () => setFormData(fd => ({ ...fd, scopes: [ApiKeyScope.FUNCTIONS_INVOKE] }));
+  // Switching key kind moves each ceiling to the new kind's default, unless the user already changed it.
+  const swapRateDefaults = (
+    rateLimit: CreateUserApiKeyRequest['rateLimit'],
+    to: typeof API_KEY_RATE_LIMIT_DEFAULTS
+  ) => ({
+    requestsPerMinute: editedRateLimits.requestsPerMinute
+      ? (rateLimit?.requestsPerMinute ?? to.requestsPerMinute)
+      : to.requestsPerMinute,
+    requestsPerDay: editedRateLimits.requestsPerDay
+      ? (rateLimit?.requestsPerDay ?? to.requestsPerDay)
+      : to.requestsPerDay,
+  });
+  const leaveMcp = (fd: CreateUserApiKeyRequest): CreateUserApiKeyRequest => {
+    if (!fd.explicitScopeOnly) return fd;
+    const { explicitScopeOnly: _flag, exposureCeiling: _ceiling, ...rest } = fd;
+    return {
+      ...rest,
+      rateLimit: swapRateDefaults(fd.rateLimit, API_KEY_RATE_LIMIT_DEFAULTS),
+    };
+  };
+  const applyPreset = (id: PresetId) =>
+    setFormData(fd => ({ ...leaveMcp(fd), scopes: [...scopeModel.presetScopes[id]] }));
+  const applyFunctions = () => setFormData(fd => ({ ...leaveMcp(fd), scopes: [ApiKeyScope.FUNCTIONS_INVOKE] }));
+  // Scopes the account is not offered are left out, so a hidden scope can't be submitted.
+  const applyMcp = () => {
+    // Re-clicking the active chip must not discard ticked scopes, the ceiling or the chosen expiry.
+    if (mcpKey) return;
+    setFormData(fd => ({
+      ...fd,
+      scopes: MCP_SCOPES.filter(scope => scopeModel.scopeValues.includes(scope)),
+      explicitScopeOnly: true,
+      organizationId: undefined,
+      exposureCeiling: 'private',
+      // An MCP key is charged once per tool call, so it starts with higher ceilings than an ordinary key.
+      rateLimit: swapRateDefaults(fd.rateLimit, MCP_API_KEY_RATE_LIMIT_DEFAULTS),
+    }));
+    setExpirationDays(String(MCP_API_KEY_DEFAULT_TTL_DAYS));
+  };
 
   const toggleScope = (value: ApiKeyScopeValue) =>
     setFormData(fd => ({
@@ -320,7 +417,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
         <Stack spacing={2.5} className="project-api-keys-modal-content">
           {blockedByGate && (
             <Alert color="warning" variant="soft" data-testid="api-key-gate-alert">
-              {canBillOrg && someOrgAdmitted
+              {canBillOrg && someOrgAdmitted && !mcpKey
                 ? `${eligibility?.message} You can still create a key billed to an organization you manage.`
                 : eligibility?.message}
             </Alert>
@@ -343,6 +440,7 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
               <FormLabel>Bill usage to</FormLabel>
               <Select
                 value={formData.organizationId ?? 'personal'}
+                disabled={mcpKey}
                 onChange={(_, value) =>
                   setFormData(fd => ({
                     ...fd,
@@ -406,6 +504,23 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                   </Chip>
                 </Tooltip>
               )}
+              <Tooltip
+                title="For MCP clients. Works only on endpoints that name a permission the key holds, and expires."
+                variant="soft"
+                size="sm"
+              >
+                <Chip
+                  variant={mcpKey ? 'solid' : 'outlined'}
+                  color={mcpKey ? 'primary' : 'neutral'}
+                  startDecorator={mcpKey ? <CheckIcon sx={{ fontSize: 14 }} /> : undefined}
+                  onClick={applyMcp}
+                  slotProps={{ action: { 'aria-pressed': mcpKey } }}
+                  data-testid="api-key-preset-mcp"
+                  sx={{ '--Chip-radius': '8px', py: 0.5, px: 1.25 }}
+                >
+                  MCP
+                </Chip>
+              </Tooltip>
               {isCustom && (
                 <Chip variant="solid" color="warning" sx={{ '--Chip-radius': '8px' }}>
                   Custom
@@ -414,7 +529,74 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
             </Box>
           </FormControl>
 
-          {functionsOnly ? (
+          {mcpKey ? (
+            <Sheet variant="outlined" sx={{ borderRadius: 'md', px: 1.5, py: 1.25 }} data-testid="api-key-mcp-summary">
+              <Typography level="title-sm">MCP</Typography>
+              <Typography level="body-sm" sx={{ color: 'text.secondary', mt: 0.5 }}>
+                Holds{' '}
+                {formData.scopes
+                  .filter(scope => !MCP_OPT_IN_SCOPES.includes(scope) && !MCP_OPT_IN_SCOPE_NAMES.includes(scope))
+                  .join(', ')}
+                . Works only on endpoints that name one of its permissions, and expires.
+                {formData.scopes.includes(ApiKeyScope.READ_NOTEBOOKS) &&
+                  ' Searching notebooks with a query spends credits.'}
+              </Typography>
+              {MCP_OPT_IN_API_KEY_SCOPES.filter(scope => scopeModel.scopeValues.includes(scope)).map(scope => (
+                <Checkbox
+                  key={scope}
+                  size="sm"
+                  sx={{ mt: 1, display: 'flex' }}
+                  label={MCP_OPT_IN_LABELS[scope]}
+                  checked={formData.scopes.includes(scope)}
+                  onChange={() => toggleScope(scope)}
+                  data-testid={`api-key-mcp-${scope.replace(':', '-')}-checkbox`}
+                />
+              ))}
+              {functionsOffered &&
+                FUNCTIONS_SCOPES.map(scope => (
+                  <Checkbox
+                    key={scope}
+                    size="sm"
+                    sx={{ mt: 1, display: 'flex' }}
+                    label={
+                      scope === ApiKeyScope.FUNCTIONS_INVOKE ? 'Also call your functions' : 'Also author your functions'
+                    }
+                    checked={formData.scopes.includes(scope)}
+                    onChange={() => toggleScope(scope)}
+                    data-testid={`api-key-mcp-${scope.replace(':', '-')}-checkbox`}
+                  />
+                ))}
+              {scopeModel.scopeValues.includes(ApiKeyScope.DATALAKE_QUERY) && (
+                <Checkbox
+                  size="sm"
+                  sx={{ mt: 1, display: 'flex' }}
+                  label="Also search your data lakes (spends credits)"
+                  checked={formData.scopes.includes(ApiKeyScope.DATALAKE_QUERY)}
+                  onChange={() => toggleScope(ApiKeyScope.DATALAKE_QUERY)}
+                  data-testid="api-key-mcp-datalake-query-checkbox"
+                />
+              )}
+              <FormControl sx={{ mt: 1.5 }}>
+                <FormLabel>Exposure ceiling</FormLabel>
+                <Select
+                  value={formData.exposureCeiling ?? 'private'}
+                  onChange={(_, value) =>
+                    setFormData(fd => ({ ...fd, exposureCeiling: (value as ApiKeyExposureCeiling) ?? 'private' }))
+                  }
+                  data-testid="api-key-exposure-ceiling-select"
+                >
+                  {EXPOSURE_CEILING_OPTIONS.map(option => (
+                    <Option key={option.value} value={option.value}>
+                      {option.label}
+                    </Option>
+                  ))}
+                </Select>
+                <Typography level="body-xs" sx={{ color: 'text.tertiary', mt: 0.5 }}>
+                  The widest audience this key may publish or share to. It cannot be changed later.
+                </Typography>
+              </FormControl>
+            </Sheet>
+          ) : functionsOnly ? (
             <Sheet
               variant="outlined"
               sx={{ borderRadius: 'md', px: 1.5, py: 1.25 }}
@@ -504,11 +686,13 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                       value={expirationDays}
                       onChange={(_, value) => setExpirationDays(value as string)}
                       className="project-api-keys-expiration-select"
+                      data-testid="api-key-expiration-select"
                     >
                       <Option value="30">30 days</Option>
                       <Option value="90">90 days</Option>
+                      <Option value="180">180 days</Option>
                       <Option value="365">1 year</Option>
-                      <Option value="never">Never expires</Option>
+                      {!mcpKey && <Option value="never">Never expires</Option>}
                     </Select>
                   </FormControl>
 
@@ -521,10 +705,12 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                         <FormLabel className="project-api-keys-rate-limit-label">Requests per minute</FormLabel>
                         <Input
                           type="number"
+                          data-testid="api-key-rate-per-minute-input"
                           value={formData.rateLimit?.requestsPerMinute}
                           onChange={e => {
                             const val = parseInt(e.target.value);
                             if (!isNaN(val) && val >= 0) {
+                              setEditedRateLimits(edited => ({ ...edited, requestsPerMinute: true }));
                               setFormData({
                                 ...formData,
                                 rateLimit: { ...formData.rateLimit!, requestsPerMinute: val },
@@ -538,10 +724,12 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                         <FormLabel>Requests per day</FormLabel>
                         <Input
                           type="number"
+                          data-testid="api-key-rate-per-day-input"
                           value={formData.rateLimit?.requestsPerDay}
                           onChange={e => {
                             const val = parseInt(e.target.value);
                             if (!isNaN(val) && val >= 0) {
+                              setEditedRateLimits(edited => ({ ...edited, requestsPerDay: true }));
                               setFormData({
                                 ...formData,
                                 rateLimit: { ...formData.rateLimit!, requestsPerDay: val },
@@ -650,12 +838,57 @@ interface KeyCreatedModalProps {
   callbackSigningSecret?: string;
   /** The key's scopes, which pick the endpoint the test snippet calls. */
   scopes: readonly ApiKeyScopeValue[];
+  /** An MCP key: adds the command that connects Claude Code to the hosted /mcp endpoint. */
+  explicitScopeOnly: boolean;
 }
 
-function KeyCreatedModal({ open, onClose, apiKey, callbackSigningSecret, scopes }: KeyCreatedModalProps) {
+function SnippetBlock({ title, code, testId, hint }: { title: string; code: string; testId: string; hint?: string }) {
   const theme = useTheme();
   const isDarkMode = theme.palette.mode === 'dark';
+  return (
+    <Alert
+      color="primary"
+      startDecorator={<InfoOutlinedIcon />}
+      sx={{ mb: 2 }}
+      className="project-api-keys-created-info"
+    >
+      <Stack spacing={1}>
+        <Typography level="body-sm">
+          <strong>{title}</strong>
+        </Typography>
+        <Box
+          component="pre"
+          sx={{
+            p: 1,
+            bgcolor: isDarkMode ? 'neutral.900' : 'neutral.100',
+            borderRadius: 'sm',
+            fontSize: 'xs',
+            overflow: 'auto',
+            fontFamily: 'monospace',
+          }}
+          className="project-api-keys-documentation-code"
+          data-testid={testId}
+        >
+          {code}
+        </Box>
+        {hint && (
+          <Typography level="body-xs" data-testid={`${testId}-hint`}>
+            {hint}
+          </Typography>
+        )}
+      </Stack>
+    </Alert>
+  );
+}
 
+function KeyCreatedModal({
+  open,
+  onClose,
+  apiKey,
+  callbackSigningSecret,
+  scopes,
+  explicitScopeOnly,
+}: KeyCreatedModalProps) {
   // The key stays in its one-time copy field only; the snippet reads it from the shell.
   const testPath = keyTestPath(scopes);
   const exampleCode =
@@ -666,7 +899,13 @@ curl -H "Authorization: Bearer $B4M_API_KEY" \\
 
   return (
     <Modal open={open} onClose={onClose} className="project-api-keys-created-modal">
-      <ModalDialog size="lg" className="project-api-keys-created-dialog" data-testid="api-key-created-dialog">
+      <ModalDialog
+        size="lg"
+        className="project-api-keys-created-dialog"
+        data-testid="api-key-created-dialog"
+        // Joy caps the dialog height; scroll so the actions stay reachable on short windows
+        sx={{ overflowY: 'auto' }}
+      >
         <Typography level="h4" mb={2} color="success" className="project-api-keys-created-title">
           🎉 API Key Created Successfully!
         </Typography>
@@ -704,34 +943,15 @@ curl -H "Authorization: Bearer $B4M_API_KEY" \\
           </>
         )}
 
-        {exampleCode && (
-          <Alert
-            color="primary"
-            startDecorator={<InfoOutlinedIcon />}
-            sx={{ mb: 2 }}
-            className="project-api-keys-created-info"
-          >
-            <Stack spacing={1}>
-              <Typography level="body-sm">
-                <strong>Test your API key:</strong>
-              </Typography>
-              <Box
-                component="pre"
-                sx={{
-                  p: 1,
-                  bgcolor: isDarkMode ? 'neutral.900' : 'neutral.100',
-                  borderRadius: 'sm',
-                  fontSize: 'xs',
-                  overflow: 'auto',
-                  fontFamily: 'monospace',
-                }}
-                className="project-api-keys-documentation-code"
-                data-testid="api-key-created-snippet"
-              >
-                {exampleCode}
-              </Box>
-            </Stack>
-          </Alert>
+        {exampleCode && <SnippetBlock title="Test your API key:" code={exampleCode} testId="api-key-created-snippet" />}
+
+        {explicitScopeOnly && (
+          <SnippetBlock
+            title="Connect Claude Code:"
+            code={buildHostedMcpClaudeCodeSnippet(window.location.origin)}
+            testId="api-key-created-mcp-snippet"
+            hint={HOSTED_MCP_CLAUDE_CODE_HINT}
+          />
         )}
 
         <Stack direction="row" spacing={1} justifyContent="flex-end" className="project-api-keys-created-actions">
@@ -762,7 +982,12 @@ interface SigningSecretRevealModalProps {
 function SigningSecretRevealModal({ open, onClose, keyName, secret }: SigningSecretRevealModalProps) {
   return (
     <Modal open={open} onClose={onClose} className="project-api-keys-signing-secret-modal">
-      <ModalDialog size="lg" className="project-api-keys-signing-secret-dialog">
+      <ModalDialog
+        size="lg"
+        className="project-api-keys-signing-secret-dialog"
+        data-testid="api-key-signing-secret-dialog"
+        sx={{ overflowY: 'auto' }}
+      >
         <Typography level="h4" mb={2} color="success" className="project-api-keys-signing-secret-title">
           Signing secret ready for {keyName}
         </Typography>
@@ -820,16 +1045,18 @@ function ApiDocumentation({ sampleApiKey = 'b4m_live_your_api_key_here' }: ApiDo
   -H "Content-Type: application/json" \\
   -d '{"name": "My API Session"}' \\
   ${origin}/api/v1/sessions`,
-      aiChatSimple: `curl -X POST \\
+      aiChatSimple: `# Create a session first: POST ${origin}/api/v1/sessions with {"name": "My session"}
+curl -N -X POST \\
   -H "Authorization: Bearer ${sampleApiKey}" \\
   -H "Content-Type: application/json" \\
   -d '{
+    "session_id": "<session-id>",
     "message": "Hello! Can you help me with my project?",
     "model": "gpt-4o-mini",
     "temperature": 0.7,
     "max_tokens": 500
   }' \\
-  ${origin}/api/chat`,
+  ${origin}/api/v1/turns`,
       aiChatSync: `curl -X POST \\
   -H "Authorization: Bearer ${sampleApiKey}" \\
   -H "Content-Type: application/json" \\
@@ -1080,8 +1307,9 @@ ai_response = response.json()`,
                 <InfoOutlinedIcon sx={{ fontSize: '20px', color: 'text.primary', mt: 0.5, opacity: 0.5 }} />
                 <Typography level="body-sm" sx={{ color: 'text.primary' }}>
                   Use your API key to authenticate requests by sending it as{' '}
-                  <code>Authorization: Bearer &lt;key&gt;</code>. The <code>/api/chat</code> endpoint supports both
-                  asynchronous (returns quest ID for tracking) and synchronous modes (add{' '}
+                  <code>Authorization: Bearer &lt;key&gt;</code>. The <code>/api/v1/turns</code> endpoint streams the
+                  reply as Server-Sent Events. The older <code>/api/chat</code> endpoint is deprecated (sunset
+                  2027-06-30) and supports both asynchronous (returns quest ID for tracking) and synchronous modes (add{' '}
                   <code>&quot;wait&quot;: true</code> to get the response immediately). Pass <code>sessionId</code> to
                   continue an existing notebook. An API key that omits it starts a new notebook (named{' '}
                   <code>API chat - ...</code>) and returns its id as <code>sessionId</code> - pass that back to continue
@@ -2012,6 +2240,7 @@ export default function UserApiKeysTab() {
   const [newlyCreatedKey, setNewlyCreatedKey] = useState('');
   const [newlyCreatedSigningSecret, setNewlyCreatedSigningSecret] = useState<string | undefined>(undefined);
   const [newlyCreatedScopes, setNewlyCreatedScopes] = useState<ApiKeyScopeValue[]>([]);
+  const [newlyCreatedExplicitScopeOnly, setNewlyCreatedExplicitScopeOnly] = useState(false);
   const [mainTab, setMainTab] = useState(0);
   // Off by default: revoked rows accumulate forever (scopes are write-once, so
   // every scope change mints a replacement and leaves one behind) and their
@@ -2019,6 +2248,13 @@ export default function UserApiKeysTab() {
   const [showRevoked, setShowRevoked] = useState(false);
   const [keyPendingDelete, setKeyPendingDelete] = useState<IUserApiKeyDocument | null>(null);
   const [keyPendingRevoke, setKeyPendingRevoke] = useState<IUserApiKeyDocument | null>(null);
+  const [keyEditingSpendCap, setKeyEditingSpendCap] = useState<IUserApiKeyDocument | null>(null);
+  const spendCapMutation = useSetApiKeyMonthlySpendCap({
+    onSuccess: () => {
+      toast.success('Spend cap saved');
+      setKeyEditingSpendCap(null);
+    },
+  });
   const [signingSecretRotationPending, setSigningSecretRotationPending] = useState<IUserApiKeyDocument | null>(null);
   const [revealedSigningSecret, setRevealedSigningSecret] = useState<{ keyName: string; secret: string } | null>(null);
 
@@ -2026,8 +2262,10 @@ export default function UserApiKeysTab() {
     onSuccess: result => {
       setNewlyCreatedKey(result.key);
       setNewlyCreatedSigningSecret(undefined);
-      // Rotation keeps the key's scopes; the response omits them, so read them off the list.
-      setNewlyCreatedScopes(data?.find(key => key.id === result.id)?.scopes ?? []);
+      // Rotation keeps the key's scopes and MCP flag; the response omits them, so read them off the list.
+      const rotated = data?.find(key => key.id === result.id);
+      setNewlyCreatedScopes(rotated?.scopes ?? []);
+      setNewlyCreatedExplicitScopeOnly(rotated?.explicitScopeOnly === true);
       setShowKeyCreatedModal(true);
     },
   });
@@ -2059,6 +2297,7 @@ export default function UserApiKeysTab() {
     setNewlyCreatedKey(result.key);
     setNewlyCreatedSigningSecret(result.callbackSigningSecret);
     setNewlyCreatedScopes(result.scopes ?? []);
+    setNewlyCreatedExplicitScopeOnly(result.explicitScopeOnly === true);
     setShowKeyCreatedModal(true);
   };
 
@@ -2232,6 +2471,32 @@ export default function UserApiKeysTab() {
                       <td>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                           <Typography fontWeight="lg">{key.name}</Typography>
+                          {key.explicitScopeOnly && (
+                            <Tooltip
+                              title={`MCP key. Publish and share ceiling: ${key.exposureCeiling ?? 'private'}`}
+                              variant="soft"
+                              size="sm"
+                            >
+                              <Chip
+                                size="sm"
+                                variant="soft"
+                                color="primary"
+                                data-testid={`api-key-mcp-badge-${key.id}`}
+                              >
+                                MCP: {key.exposureCeiling ?? 'private'}
+                              </Chip>
+                            </Tooltip>
+                          )}
+                          {key.explicitScopeOnly && key.monthlySpendCap !== undefined && (
+                            <Chip
+                              size="sm"
+                              variant="soft"
+                              color="neutral"
+                              data-testid={`api-key-spend-cap-badge-${key.id}`}
+                            >
+                              {formatMonthlySpend(monthSpentCredits(key), key.monthlySpendCap)}
+                            </Chip>
+                          )}
                           {legacyEndsAt(key) && (
                             <Tooltip
                               title="This key was created before scopes were enforced. Before this date, create a new key with the scopes it needs; rotating keeps the key legacy."
@@ -2348,6 +2613,20 @@ export default function UserApiKeysTab() {
                               <RotateLeftIcon />
                             </IconButton>
                           </Tooltip>
+                          {key.explicitScopeOnly && (
+                            <Tooltip title="Monthly spend cap">
+                              <IconButton
+                                size="sm"
+                                variant="outlined"
+                                onClick={() => setKeyEditingSpendCap(key)}
+                                disabled={isRevoked(key)}
+                                aria-label={`Monthly spend cap for ${key.name}`}
+                                data-testid={`api-key-spend-cap-${key.id}`}
+                              >
+                                <SavingsOutlinedIcon />
+                              </IconButton>
+                            </Tooltip>
+                          )}
                           <Tooltip title="Revoke key">
                             <IconButton
                               size="sm"
@@ -2405,6 +2684,7 @@ export default function UserApiKeysTab() {
         apiKey={newlyCreatedKey}
         callbackSigningSecret={newlyCreatedSigningSecret}
         scopes={newlyCreatedScopes}
+        explicitScopeOnly={newlyCreatedExplicitScopeOnly}
       />
 
       <ConfirmationModal
@@ -2447,6 +2727,18 @@ export default function UserApiKeysTab() {
         confirmText="Rotate"
         confirmColor="danger"
         showWarningIcon
+      />
+
+      <MonthlySpendCapModal
+        open={keyEditingSpendCap !== null}
+        onClose={() => setKeyEditingSpendCap(null)}
+        subjectName={keyEditingSpendCap?.name ?? ''}
+        currentCap={keyEditingSpendCap?.monthlySpendCap ?? null}
+        spentCredits={keyEditingSpendCap ? monthSpentCredits(keyEditingSpendCap) : 0}
+        saving={spendCapMutation.isPending}
+        onSave={monthlySpendCap => {
+          if (keyEditingSpendCap) spendCapMutation.mutate({ keyId: keyEditingSpendCap.id, monthlySpendCap });
+        }}
       />
 
       <SigningSecretRevealModal

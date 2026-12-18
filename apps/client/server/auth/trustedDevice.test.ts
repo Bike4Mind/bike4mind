@@ -8,6 +8,29 @@ const mockCreate = vi.fn();
 const mockExtend = vi.fn();
 const mockTouch = vi.fn();
 
+vi.mock('@bike4mind/database/models/auth/TrustedDeviceModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    TRUSTED_DEVICE_TTL_MS: root.TRUSTED_DEVICE_TTL_MS,
+    trustedDeviceRepository: root.trustedDeviceRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/utils/settings', async importOriginal => {
+  const root = await import('@bike4mind/utils');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    getSettingsMap: root.getSettingsMap,
+    getSettingsValue: root.getSettingsValue,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   TRUSTED_DEVICE_TTL_MS: 30 * 24 * 60 * 60 * 1000,
   adminSettingsRepository: { findAll: vi.fn(), findBySettingNames: vi.fn() },

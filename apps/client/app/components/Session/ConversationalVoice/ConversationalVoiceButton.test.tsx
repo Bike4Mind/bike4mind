@@ -68,7 +68,7 @@ describe('ConversationalVoiceButton cost hint', () => {
 
     const button = screen.getByTestId('conversational-voice-btn');
     expect(button).toHaveAccessibleDescription(
-      `Needs ${hold.toLocaleString('en-US')} credits to start; unused credits are refunded`
+      `Voice calls need ${hold.toLocaleString('en-US')} credits to start. Unused credits are refunded.`
     );
     fireEvent.click(button);
     expect(storeState.start).not.toHaveBeenCalled();

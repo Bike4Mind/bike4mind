@@ -79,7 +79,7 @@ export async function payInviteBonus(userId: string, adapters: InviteBonusAdapte
       }
       // A denied claim may have aborted the Mongo transaction, so leave it by throwing.
       if (!(await db.users.claimFreeCreditGrant(userId))) throw new InviteBonusClaimDeniedError();
-      await addCreditsWithLedgerRow(
+      const { creditsAdded } = await addCreditsWithLedgerRow(
         {
           ownerId: userId,
           ownerType: CreditHolderType.User,
@@ -93,11 +93,13 @@ export async function payInviteBonus(userId: string, adapters: InviteBonusAdapte
           db: { creditTransactions: db.creditTransactions, creditLots: db.creditLots },
           creditHolderMethods: db.users,
           duplicateTransactionId: 'throw',
+          balanceCap: 'enforce',
         }
       );
       // A path write, so a concurrent drip or unlock write to signupGrant cannot be overwritten here.
-      if (!(await db.users.markInviteBonusPaid(userId, amount))) throw new InviteBonusAlreadyMarkedError();
-      return { creditsGranted: amount };
+      // creditsAdded is below amount when the balance cap clamped the bonus.
+      if (!(await db.users.markInviteBonusPaid(userId, creditsAdded))) throw new InviteBonusAlreadyMarkedError();
+      return { creditsGranted: creditsAdded };
     });
     if (result.creditsGranted === 0) await releaseReservations();
     return result;

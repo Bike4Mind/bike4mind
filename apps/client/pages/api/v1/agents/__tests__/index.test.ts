@@ -56,12 +56,16 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin: () => 60 }));
 vi.mock('@bike4mind/database', () => ({
-  agentRepository: {
-    listAccessibleAfterId: mockListAccessibleAfterId,
-    create: mockCreate,
-    countByUserId: mockCountByUserId,
-  },
+  agentRepository: { listAccessibleAfterId: mockListAccessibleAfterId },
+}));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
+  agentRepository: { create: mockCreate, countByUserId: mockCountByUserId },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: { findById: mockFindUser, incrementCredits: mockIncrementCredits },
+}));
+vi.mock('@bike4mind/db-core', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 

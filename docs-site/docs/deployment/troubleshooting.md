@@ -65,8 +65,8 @@ aws sso login --profile your-profile-name
 
 **Fix:**
 ```bash
-nvm install 20
-nvm use 20
+nvm install 24
+nvm use 24
 ```
 
 ---
@@ -188,15 +188,6 @@ curl -I https://app.example.com/
 ---
 
 ## Database Issues
-
-### "Retryable writes are not supported"
-
-**Cause:** Using DocumentDB without setting `MAIN_DB_TYPE`
-
-**Fix:**
-```bash
-pnpm sst secret set MAIN_DB_TYPE DocumentDB --stage <stage>
-```
 
 ### Database Connection Timeout
 

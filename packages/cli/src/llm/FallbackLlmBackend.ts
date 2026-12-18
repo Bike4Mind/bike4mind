@@ -1,4 +1,10 @@
-import { isProviderRefusalStopReason, MODEL_DECLINED_MESSAGE, type IMessage, type ModelInfo } from '@bike4mind/common';
+import {
+  isProviderRefusalStopReason,
+  MODEL_DECLINED_MESSAGE,
+  USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
+  type IMessage,
+  type ModelInfo,
+} from '@bike4mind/common';
 import type {
   ICompletionBackend,
   ICompletionOptions,
@@ -124,8 +130,12 @@ export class FallbackLlmBackend implements ICompletionBackend {
         if (!refused) return;
         throw new ModelCallError('refused', MODEL_DECLINED_MESSAGE);
       } catch (error) {
-        // Abort, or output already delivered: propagate - no fallback
-        if (options.abortSignal?.aborted || delivered) {
+        // Abort, delivered output, or unconfirmed accounting: propagate without another paid attempt.
+        if (
+          options.abortSignal?.aborted ||
+          delivered ||
+          (error instanceof ModelCallError && error.code === USAGE_RECORDING_UNCONFIRMED_ERROR_CODE)
+        ) {
           throw error;
         }
 

@@ -21,8 +21,10 @@ const {
   mockAdmitApiKeyCompletion,
   mockSessionUpdate,
   mockFindOwnedComposition,
+  mockSetDirectSession,
   mockIsStudioFeatureEnabled,
 } = vi.hoisted(() => ({
+  mockSetDirectSession: vi.fn(),
   mockAdmitApiKeyCompletion: vi.fn(),
   mockSessionUpdate: vi.fn(),
   mockFindOwnedComposition: vi.fn(),
@@ -54,7 +56,7 @@ vi.mock('@aws-sdk/client-lambda', () => ({
 
 vi.mock('@bike4mind/database', () => ({
   sessionRepository: { findById: mockSessionFindById, update: mockSessionUpdate },
-  studioCompositionRepository: { findOwned: mockFindOwnedComposition },
+  studioCompositionRepository: { findOwned: mockFindOwnedComposition, setDirectSession: mockSetDirectSession },
   organizationRepository: { findById: mockOrgFindById },
   agentExecutionRepository: {
     cleanupStaleActive: mockCleanupStaleActive,
@@ -62,9 +64,19 @@ vi.mock('@bike4mind/database', () => ({
     create: mockCreateExecution,
     persistLinkedQuestId: mockPersistLinkedQuestId,
   },
-  Quest: { create: mockQuestCreate, deleteOne: mockQuestDeleteOne },
+  // The constructor's save() reports through mockQuestCreate too, so both insert paths are asserted alike.
+  Quest: Object.assign(
+    function Quest(doc: unknown) {
+      return { save: () => mockQuestCreate(doc) };
+    },
+    { create: mockQuestCreate, deleteOne: mockQuestDeleteOne }
+  ),
   sessionToolApprovalRepository: { findByUserAndSession: mockFindRememberedApprovals },
   userRepository: { findById: mockUserFindById },
+}));
+
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: mockOrgFindById },
 }));
 
 vi.mock('@bike4mind/server-utils/middlewares/studioFeatureFlag', () => ({
@@ -140,6 +152,7 @@ beforeEach(() => {
   mockSessionUpdate.mockResolvedValue(null);
   mockFindOwnedComposition.mockImplementation(async (id: string, userId: string) => ({ id, userId }));
   mockIsStudioFeatureEnabled.mockResolvedValue(true);
+  mockSetDirectSession.mockResolvedValue(undefined);
 });
 
 describe('startAgentExecution', () => {
@@ -190,6 +203,24 @@ describe('startAgentExecution', () => {
 
     await startAgentExecution(input({ userId: 'personal-start', apiKeyInfo: keyInfo }), logger);
     expect(mockCreateExecution.mock.calls.at(-1)?.[0]).not.toHaveProperty('oauthClientId');
+  });
+
+  it.each([
+    ['defaults a key start to all', true, undefined, 'all'],
+    ['persists a key start that asks for followed', true, 'followed', 'followed'],
+    ['leaves a signed-in start unset', false, 'all', undefined],
+  ] as const)('public lake scope: %s', async (name, viaKey, publicLakes, expected) => {
+    const keyInfo = {
+      keyId: 'k1',
+      scopes: [ApiKeyScope.AI_CHAT],
+      ownerUntrusted: false,
+      billingOwnerType: CreditHolderType.User,
+    } satisfies NonNullable<StartAgentExecutionInput['apiKeyInfo']>;
+    await startAgentExecution(
+      input({ userId: `lake-scope-${name}`, apiKeyInfo: viaKey ? keyInfo : undefined, publicLakes }),
+      logger
+    );
+    expect(mockCreateExecution.mock.calls.at(-1)?.[0]?.publicLakeScope).toBe(expected);
   });
 
   it('leaves signed-in starts outside the API-key quota', async () => {
@@ -696,6 +727,7 @@ describe('startAgentExecution', () => {
       expect(result.ok).toBe(true);
       expect(mockIsStudioFeatureEnabled).toHaveBeenCalledWith('productions', { user: { id: 'directed-run' } });
       expect(mockFindOwnedComposition).toHaveBeenCalledWith(compositionId, 'directed-run');
+      expect(mockSetDirectSession).toHaveBeenCalledWith(compositionId, 'directed-run', 's1');
       expect(mockSend).toHaveBeenCalledTimes(1);
       expect(dispatchedPayload()).not.toHaveProperty('productionCompositionId');
     });
@@ -721,6 +753,7 @@ describe('startAgentExecution', () => {
 
       expect(result.ok).toBe(true);
       expect(mockSessionUpdate).not.toHaveBeenCalled();
+      expect(mockSetDirectSession).not.toHaveBeenCalled();
     });
 
     it('never marks a session from an API-key run', async () => {
@@ -900,6 +933,32 @@ describe('startAgentExecution', () => {
     await startAgentExecution(input({ userId: 'headless-with-remembered-denial' }), logger);
 
     expect(mockCreateExecution).toHaveBeenCalledWith(expect.objectContaining({ deniedTools: [] }));
+  });
+
+  it("persists an MCP-key run's denied tools and isolation on a headless start", async () => {
+    mockFindRememberedApprovals.mockResolvedValue({ approvedTools: [], deniedTools: ['image_generation'] });
+
+    await startAgentExecution(
+      input({ userId: 'mcp-key-run', deniedTools: ['web_search', 'web_fetch'], disableUserIntegrations: true }),
+      logger
+    );
+
+    const doc = mockCreateExecution.mock.calls[0][0];
+    expect(doc.deniedTools).toEqual(['web_search', 'web_fetch']);
+    expect(doc.disableUserIntegrations).toBe(true);
+  });
+
+  it('keeps the input denials alongside the remembered ones on an interactive start', async () => {
+    mockFindRememberedApprovals.mockResolvedValue({ approvedTools: [], deniedTools: ['image_generation'] });
+
+    await startAgentExecution(
+      input({ userId: 'mcp-key-interactive', connectionId: 'real-ws-conn', deniedTools: ['web_fetch'] }),
+      logger
+    );
+
+    const doc = mockCreateExecution.mock.calls[0][0];
+    expect(doc.deniedTools).toEqual(['web_fetch', 'image_generation']);
+    expect(doc).not.toHaveProperty('disableUserIntegrations');
   });
 
   it('refuses before creating anything when the executor is not linked to this deployment', async () => {

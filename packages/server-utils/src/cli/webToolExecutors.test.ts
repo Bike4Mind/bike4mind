@@ -33,6 +33,20 @@ const {
   orgFindById: vi.fn(),
 }));
 
+vi.mock('../billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('../billing/freeTierDailyCapGate', () => ({ checkFreeTierDailySpendCap: vi.fn() }));
 vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -74,12 +88,17 @@ vi.mock('@bike4mind/database', async orig => {
     },
     spendFreezeRepository: { findActiveForSubject: async () => null },
     withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
-    newAccountSpendCapAdapters: {
-      adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
-      personalSpendSince: async () => [],
-    },
   };
 });
+vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({
+  newAccountSpendCapAdapters: {
+    adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
+    personalSpendSince: async () => [],
+  },
+}));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
+}));
 
 import { executeToolWithLogging, toolResultStatus } from './toolsHandler.shared';
 import { buildWebToolExecutors } from './webToolExecutors';

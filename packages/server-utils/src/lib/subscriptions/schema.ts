@@ -1,5 +1,5 @@
 import { TEAM_PLAN_SEATS_HARD_LIMIT } from '@bike4mind/common';
-import { SubscriptionOwnerType } from './types';
+import { SubscriptionOwnerType, type SubscriptionMetadata } from './types';
 import { checkoutSurfaceSchema } from '../userSubscriptions/schemas';
 import { z } from 'zod';
 
@@ -25,6 +25,28 @@ export const StripeSubscriptionMetadataSchema = z.union([
   UserStripeSubscriptionMetadata,
   OrganizationStripeSubscriptionMetadata,
 ]);
+
+/**
+ * A Stripe subscription's metadata as the invoice worker reads it: validated, or, for a legacy
+ * subscription whose metadata does not validate, its raw fields with no owner type (treated as a
+ * user's). `legacyIssues` is set only on that fallback, for the caller to log.
+ */
+export function readStripeSubscriptionMetadata(subscription: { metadata: Record<string, string> }): {
+  metadata: SubscriptionMetadata;
+  legacyIssues?: z.core.$ZodIssue[];
+} {
+  const parsed = StripeSubscriptionMetadataSchema.safeParse(subscription.metadata);
+  if (parsed.success) return { metadata: parsed.data };
+  return {
+    metadata: {
+      userId: subscription.metadata.userId,
+      stage: subscription.metadata.stage,
+      ownerType: undefined,
+      organizationId: subscription.metadata.organizationId,
+    },
+    legacyIssues: parsed.error.issues,
+  };
+}
 
 export const OrgSubscriptionSubscribeSchema = z
   .object({

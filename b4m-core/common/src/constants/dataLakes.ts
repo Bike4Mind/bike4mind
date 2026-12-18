@@ -417,6 +417,19 @@ export interface DataLakeConfig {
    * which has no document.
    */
   origin?: DataLakeOrigin;
+  /** Platform-owned lake marker (see IDataLake.ownerKind). Absent on personal and organization lakes. */
+  ownerKind?: 'platform';
+  /** When a platform lake was released to its readers (see IDataLake.releasedAt). */
+  releasedAt?: Date;
+}
+
+/**
+ * A platform lake that has not been released: Private to platform admins and explicit reader grants,
+ * whatever its gate or isPublic flag says. Mirrored datastore-side by `unreleasedPlatformExclusion`
+ * in DataLakeModel, which must stay in step with this.
+ */
+export function isUnreleasedPlatformLake(lake: { ownerKind?: 'platform'; releasedAt?: Date | string | null }): boolean {
+  return lake.ownerKind === 'platform' && !lake.releasedAt;
 }
 
 /**
@@ -447,7 +460,15 @@ export type RetrievabilityLabeledDataLake = ManageableDataLakeConfig & DataLakeR
  * invariant that keeps the prompt text out of every actor-less projection (see
  * getAccessibleDataLakePrompts, which reads it off the raw documents for the same reason).
  */
+/** Why a lake is on the caller's list (GET /api/data-lakes), in precedence order. */
+export const LAKE_ACCESS_REASONS = ['owner', 'manager', 'organization', 'shared', 'tag', 'followed', 'public'] as const;
+export type LakeAccessReason = (typeof LAKE_ACCESS_REASONS)[number];
+
 export interface ManageableDataLakeConfig extends DataLakeConfig {
+  /** Why the caller sees this lake. Set by the non-admin list route only; absent on the admin list. */
+  accessReason?: LakeAccessReason;
+  /** The caller's Space that shares this lake, when a Space grant is the caller's only grant on it. */
+  sharedViaSpace?: { id: string; name: string };
   /**
    * Per-lake system prompt (see IDataLake.systemPrompt). EDITOR-ONLY: a user who can merely
    * read the lake must never receive the wording, only its effect on answers. Present only
@@ -652,6 +673,14 @@ export interface PublicDataLakeSummary {
   isOwn: boolean;
   /** True when the caller may manage the lake (admin or owner) - gates management affordances. */
   canManage: boolean;
+  /** When the lake's content last changed: its last stats sync, else its last write. */
+  lastUpdatedAt?: Date | string;
+  /** Up to 3 trusted sites from the lake's research configs; empty when it has none. */
+  trustedSites?: string[];
+  /** How many users follow the lake. Present only while EnableLakeFollow is on. */
+  followerCount?: number;
+  /** Whether the caller follows the lake. Present only while EnableLakeFollow is on. */
+  isFollowed?: boolean;
 }
 
 /** One page of public-lake browse results plus the unpaged total for "showing X of Y". */
@@ -687,9 +716,10 @@ export const DATA_LAKES: DataLakeConfig[] = [
     name: 'Optimization Knowledge Base',
     // OR-semantics: keep the legacy `Opti` tag AND add the entitlement, so
     // existing Opti-tagged users retain access while tag-less holders of
-    // `optihashi:pro` (domain-based entitlement grants, future subscribers) also match.
+    // the entitlement below (domain-based entitlement grants, future subscribers) also match.
+    // The key is product-neutral; a premium overlay grants it through an implied-entitlement row.
     requiredUserTag: 'Opti',
-    requiredEntitlement: 'optihashi:pro',
+    requiredEntitlement: 'opti-knowledge:read',
     fileTagPrefix: 'opti:',
     datalakeTag: 'datalake:opti-knowledge',
   },
@@ -785,6 +815,68 @@ export function lakeMatchesAccess(
   return tagMatch || entMatch;
 }
 
+/** The caller half of `lakeAccessReason`, resolved once per request. */
+export interface LakeAccessReasonCaller {
+  organizationIds: string[];
+  userTags: string[];
+  entitlementKeys: string[];
+  /** User-principal grant reach, plus the org-principal buckets, from `grantedLakeReachFor`. */
+  grantedLakeIds: string[];
+  orgGrantedLakes: Record<string, string[]>;
+  followedLakeIds: ReadonlySet<string>;
+  /** Lakes the caller reaches only through a Space grant, keyed by lake id. */
+  spaceSharedLakes?: Record<string, { id: string; name: string }>;
+}
+
+/**
+ * Why a lake is on the caller's list, in precedence order. A Mongo `$or` cannot report which arm
+ * matched and several usually do, so the label is derived from the row and the caller instead.
+ */
+export function lakeAccessReason(
+  row: Pick<
+    ManageableDataLakeConfig,
+    'id' | 'isOwn' | 'canManage' | 'organizationId' | 'requiredUserTag' | 'requiredEntitlement'
+  >,
+  caller: LakeAccessReasonCaller
+): LakeAccessReason {
+  if (row.isOwn) return 'owner';
+  if (row.canManage) return 'manager';
+  if (row.organizationId && caller.organizationIds.includes(row.organizationId)) return 'organization';
+  if (
+    caller.grantedLakeIds.includes(row.id) ||
+    Object.values(caller.orgGrantedLakes).some(ids => ids.includes(row.id))
+  ) {
+    return 'shared';
+  }
+  const heldTags = caller.userTags.map(t => t.toLowerCase());
+  const heldKeys = caller.entitlementKeys.map(normalizeEntitlementKey);
+  if (
+    (row.requiredUserTag && heldTags.includes(row.requiredUserTag.toLowerCase())) ||
+    (row.requiredEntitlement && heldKeys.includes(normalizeEntitlementKey(row.requiredEntitlement)))
+  ) {
+    return 'tag';
+  }
+  if (caller.followedLakeIds.has(row.id)) return 'followed';
+  return 'public';
+}
+
+/**
+ * The caller's rights on one lake, as `describeLakeForViewer` (b4m-core services) computes them for
+ * the lake list rows and both single-lake GETs. Returned by GET /api/data-lakes/:id as `viewer`.
+ */
+export interface DataLakeViewer {
+  canManage: boolean;
+  canManageSettings: boolean;
+  canRebuild: boolean;
+  isOwn: boolean;
+  /** Present only when the caller can manage the lake and the count is non-zero. */
+  pendingProposalCount?: number;
+  /** Absent for a platform admin, matching the admin list. */
+  accessReason?: LakeAccessReason;
+  /** Absent while EnableLakeFollow is off. */
+  isFollowed?: boolean;
+}
+
 /**
  * The names of the access arms `DataLakeModel.findAccessible` ORs together, in the order that
  * method emits them. What each one admits, and the condition that includes it, lives with the code
@@ -830,6 +922,8 @@ export function toDataLakeConfig(dl: {
   injectPromptForReaders?: boolean;
   status?: DataLakeStatus;
   origin?: DataLakeOrigin;
+  ownerKind?: 'platform';
+  releasedAt?: Date;
 }): DataLakeConfig {
   return {
     id: dl.id,
@@ -846,6 +940,8 @@ export function toDataLakeConfig(dl: {
     injectPromptForReaders: dl.injectPromptForReaders,
     status: dl.status,
     origin: dl.origin,
+    ownerKind: dl.ownerKind,
+    releasedAt: dl.releasedAt,
   };
 }
 

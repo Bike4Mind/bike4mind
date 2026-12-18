@@ -34,6 +34,24 @@ const log = (userId: string, keyId: string, timestamp: Date) => ({
   statusCode: 200,
 });
 
+describe('ApiKeyUsageLog schema', () => {
+  it('persists mcpClient alongside the mcp source', async () => {
+    const created = await ApiKeyUsageLog.create({ ...log('u1', 'k1', now), source: 'mcp', mcpClient: 'claude-code' });
+
+    const row = await ApiKeyUsageLog.findById(created._id).lean();
+    expect(row).toMatchObject({ source: 'mcp', mcpClient: 'claude-code' });
+  });
+
+  it('persists the mcpTool a hosted MCP tool call names, up to 128 characters', async () => {
+    const created = await ApiKeyUsageLog.create({ ...log('u1', 'k1', now), source: 'mcp', mcpTool: 'whats_new' });
+    expect(await ApiKeyUsageLog.findById(created._id).lean()).toMatchObject({ mcpTool: 'whats_new' });
+
+    await expect(
+      ApiKeyUsageLog.create({ ...log('u1', 'k1', now), source: 'mcp', mcpTool: 'x'.repeat(129) })
+    ).rejects.toThrow(/mcpTool/);
+  });
+});
+
 describe('ApiKeyUsageLogRepository latency statistics', () => {
   it('counts unfinished requests while excluding them from mean and p95 latency', async () => {
     const timestamp = new Date();

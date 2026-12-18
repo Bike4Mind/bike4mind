@@ -1,6 +1,6 @@
 import { REFERRAL_REWARD_REASON, type ReferralMilestone } from '@bike4mind/common';
-import { User } from '@bike4mind/database';
-import { creditService } from '@bike4mind/services';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import { payCreditReward } from '@bike4mind/services/creditService';
 import { buildCreditRewardAdapters } from '../credits/creditRewardAdapters';
 import { activeReferredFriendsFilter } from './activeFriends';
 
@@ -24,7 +24,7 @@ export async function payReachedMilestones(
   for (const milestone of milestones) {
     // Sorted by friend count (parseReferralMilestones), so the first one out of reach ends the run.
     if (milestone.friends > active) break;
-    const result = await creditService.payCreditReward(
+    const result = await payCreditReward(
       {
         transactionId: milestoneTransactionId(inviterId, milestone.friends),
         userId: inviterId,

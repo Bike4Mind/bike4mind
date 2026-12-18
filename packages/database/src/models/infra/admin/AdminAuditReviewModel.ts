@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema, Types } from 'mongoose';
 import type { AuditReview, IAdminAuditReviewRepository, NewAuditReview } from '@bike4mind/common';
 

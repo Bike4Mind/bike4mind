@@ -15,6 +15,7 @@
 #     prints an INFO line for entries that no longer need exemption.
 
 apps/client/pages/api/referrals/visit/[code].ts # Deliberately public auth:false share-link redirect; stores a referral cookie and returns no account data
+apps/client/pages/api/turns-proxy.ts # Passthrough to the turns service for local and self-host: it forwards the caller's credentials unchanged and the service enforces which kinds it accepts, so there is no app-side auth to declare
 apps/client/pages/api/[...unmatchedApiPath].ts
 apps/client/pages/api/[type]/[id]/index.ts
 apps/client/pages/api/[type]/[id]/invites/index.ts
@@ -63,6 +64,7 @@ apps/client/pages/api/admin/email/jobs/[id]/schedule.ts
 apps/client/pages/api/admin/email/jobs/[id]/send.ts
 apps/client/pages/api/admin/email/jobs/[id]/start.ts
 apps/client/pages/api/admin/email/jobs/[id]/summary.ts
+apps/client/pages/api/admin/email/jobs/[id]/test-send.ts # Admin campaign test send beside send.ts: same admin:* key access as the rest of the admin email routes, which are admin-only and not on the contract system
 apps/client/pages/api/admin/email/jobs/index.ts
 apps/client/pages/api/admin/email/jobs/preview-recipients.ts
 apps/client/pages/api/admin/email/templates/[id].ts
@@ -152,7 +154,6 @@ apps/client/pages/api/admin/security-dashboard/attack-simulation-ingest.ts
 apps/client/pages/api/admin/security-dashboard/attack-simulation.ts
 apps/client/pages/api/admin/security-dashboard/cloud-prowler-ingest.ts
 apps/client/pages/api/admin/security-dashboard/cloud-prowler.ts
-apps/client/pages/api/admin/security-dashboard/cloud.ts
 apps/client/pages/api/admin/security-dashboard/overview.ts
 apps/client/pages/api/admin/security-dashboard/run-attack-simulation.ts
 apps/client/pages/api/admin/security-dashboard/waf-blocked-requests.ts
@@ -160,8 +161,6 @@ apps/client/pages/api/admin/security-dashboard/waf-logs-insights.ts
 apps/client/pages/api/admin/security-dashboard/waf-traffic.ts
 apps/client/pages/api/admin/security-dashboard/web-owasp-ingest.ts
 apps/client/pages/api/admin/security-dashboard/web.ts
-apps/client/pages/api/admin/security-scan-schedule/[scanType].ts
-apps/client/pages/api/admin/security-scan-schedules/index.ts
 apps/client/pages/api/admin/session-usage.ts
 apps/client/pages/api/admin/sessions/[id]/index.ts
 apps/client/pages/api/admin/sessions/[id]/quests.ts
@@ -382,6 +381,10 @@ apps/client/pages/api/elabs/voice/[id]/index.ts
 apps/client/pages/api/elabs/voice/[id]/set-active.ts
 apps/client/pages/api/elabs/voice/index.ts
 apps/client/pages/api/email/cancel-change.ts
+apps/client/pages/api/email/lake-digest/one-click.ts # unauthenticated RFC 8058 one-click route, HMAC token in the query
+apps/client/pages/api/email/lake-digest/preferences.ts # unauthenticated email-link route, HMAC token in the body
+apps/client/pages/api/email/lake-digest/unsubscribe.ts # unauthenticated email-link route, HMAC token in the body
+apps/client/pages/api/email/one-click-unsubscribe.ts # unauthenticated RFC 8058 one-click route, send-attempt token in the query
 apps/client/pages/api/email/resend-verification.ts
 apps/client/pages/api/email/send-verification.ts
 apps/client/pages/api/email/send.ts
@@ -505,6 +508,8 @@ apps/client/pages/api/mcp/confirm.ts
 apps/client/pages/api/mcp/delete-attachment.ts
 apps/client/pages/api/mcp/download-attachment.ts
 apps/client/pages/api/mcp/functions.ts  # deliberately accepts functions:invoke API keys: an MCP server (JSON-RPC over streamable HTTP) for the key owner's own live functions, not a REST operation, so kept out of the public OpenAPI; session callers refused in the handler, rate limited
+apps/client/pages/api/mcp/tools.ts  # deliberately accepts API keys: the CLI's MCP server reads the tool manifest with its configured key; read-only, filtered per caller to the scopes and entitlements it holds
+apps/client/pages/api/mcp/index.ts  # deliberately accepts MCP API keys only: the hosted MCP server (JSON-RPC over streamable HTTP), not a REST operation, so kept out of the public OpenAPI; each tool call runs its /api/v1 route in-process under that route's own scope gate; sessions and other keys refused before auth, rate limited
 apps/client/pages/api/mcp/github/repositories.ts
 apps/client/pages/api/mcp/github/status.ts
 apps/client/pages/api/mementos/[id]/delete.ts
@@ -531,6 +536,7 @@ apps/client/pages/api/notebooks/export.ts
 apps/client/pages/api/notebooks/import.ts
 apps/client/pages/api/notebooks/import/upload.ts
 apps/client/pages/api/oauth/ai-token.ts
+apps/client/pages/api/oauth/authorization-server.ts  # public RFC 8414 metadata (auth: false), fetched by MCP clients before sign-in
 apps/client/pages/api/oauth/code.ts
 apps/client/pages/api/oauth/device/initiate.ts
 apps/client/pages/api/oauth/device/token.ts
@@ -539,6 +545,7 @@ apps/client/pages/api/oauth/end-session.ts  # deliberately unauthenticated (auth
 apps/client/pages/api/oauth/federated-admin.ts
 apps/client/pages/api/oauth/jwks.ts
 apps/client/pages/api/oauth/openid-configuration.ts
+apps/client/pages/api/oauth/protected-resource.ts  # public RFC 9728 metadata (auth: false), named by the /mcp 401 challenge
 apps/client/pages/api/oauth/refresh.ts
 apps/client/pages/api/oauth/token.ts
 apps/client/pages/api/oauth/userinfo.ts
@@ -610,11 +617,13 @@ apps/client/pages/api/publish/artifact/upload-url.ts
 apps/client/pages/api/publish/artifacts/[id].ts
 apps/client/pages/api/publish/artifacts/[id]/report.ts
 apps/client/pages/api/publish/artifacts/index.ts
+apps/client/pages/api/publish/event.ts  # deliberately auth: false for anonymous page visitors; optionalJwtAuth reads a Bearer JWT only, never an API key
 apps/client/pages/api/publish/fabfile.ts
 apps/client/pages/api/publish/gate/owner.ts
 apps/client/pages/api/publish/gate/passphrase.ts
 apps/client/pages/api/publish/reply.ts
 apps/client/pages/api/publish/serve/[...path].ts
+apps/client/pages/api/publish/sitemap.ts  # deliberately unauthenticated (auth: false): the crawler sitemap of search-listed published pages; reads only pages their owners opted into search, CDN-cached
 apps/client/pages/api/publish/tags.ts
 apps/client/pages/api/publish/view.ts
 apps/client/pages/api/publish/widget.ts
@@ -730,6 +739,7 @@ apps/client/pages/api/test/admin-approval.ts  # deliberately unauthenticated (au
 apps/client/pages/api/test/cleanup.ts
 apps/client/pages/api/test/create-user.ts
 apps/client/pages/api/test/expire-account-deletion.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E stages only, gated by the x-e2e-cleanup-secret header and -e2e@test.com emails
+apps/client/pages/api/test/grant-packages.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E stages only, gated by the x-e2e-cleanup-secret header, deletes only E2E-named packages created by -e2e@test.com users
 apps/client/pages/api/test/mfa-code.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E stages only, gated by the x-e2e-cleanup-secret header and -e2e@test.com emails
 apps/client/pages/api/test/otc-code.ts
 apps/client/pages/api/test/preview-sleep.ts  # deliberately unauthenticated (auth: false) like the other api/test routes: E2E preview stages only, gated by the x-e2e-cleanup-secret header, rate limited, takes no caller input
@@ -804,3 +814,5 @@ apps/client/pages/api/work-items/graph.ts
 apps/client/pages/api/work-items/index.ts
 apps/client/pages/api/work-items/ready.ts
 apps/client/pages/api/mcp-connections/oauth/client-metadata.ts # public OAuth client metadata document fetched by authorization servers
+apps/client/pages/api/status/[file].ts # Deliberately public status snapshot for deployments without a static status origin; serves only the stored public projection, and answers 404 where a status site is configured and when disabled
+apps/client/pages/api/status/ecosystem/[...path].ts # Deliberately public ecosystem status files; same handler and gating as status/[file].ts, stored public projection only

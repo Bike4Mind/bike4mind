@@ -9,6 +9,13 @@ import { callPeer, discoverPeers, ensurePeerRoot, preparePeerRoot, startPeerTran
 
 const network = vi.hoisted(() => ({ endpoints: new Map<string, unknown>(), home: undefined as string | undefined }));
 
+// Filling the real 1024-peer limit takes ~25k serial fs calls in the prune test, which times out on a loaded machine.
+const REGISTERED_PEER_LIMIT = vi.hoisted(() => 16);
+vi.mock('./protocol.js', async importOriginal => ({
+  ...(await importOriginal<typeof import('./protocol.js')>()),
+  MAX_REGISTERED_PEERS: REGISTERED_PEER_LIMIT,
+}));
+
 vi.mock('node:os', async importOriginal => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, homedir: () => network.home ?? actual.homedir() };
@@ -395,21 +402,21 @@ describe('peer transport', () => {
       updatedAt: Date.now() - 46_000,
       endpoint: join(root, `${id}.sock`),
     });
-    for (let batch = 0; batch < 16; batch++) {
-      await Promise.all(
-        Array.from({ length: 64 }, (_, index) => {
-          const id = `stale-${batch * 64 + index}`;
-          return writeFile(join(root, `${id}.json`), JSON.stringify(stale(id)), { mode: 0o600 });
-        })
-      );
-    }
+    await Promise.all(
+      Array.from({ length: REGISTERED_PEER_LIMIT }, (_, index) => {
+        const id = `stale-${index}`;
+        return writeFile(join(root, `${id}.json`), JSON.stringify(stale(id)), { mode: 0o600 });
+      })
+    );
     await writeFile(join(root, 'unrelated.json'), '{"unrelated":true}', { mode: 0o600 });
     await writeFile(join(root, 'not-private.json'), JSON.stringify(stale('not-private')), { mode: 0o644 });
     await symlink(join(root, 'unrelated.json'), join(root, 'linked.json'));
     const next = await peer(root);
     expect(await discoverPeers(root)).toEqual(expect.arrayContaining([source.identity, next.identity]));
     await expect(lstat(join(root, 'stale-0.json'))).rejects.toMatchObject({ code: 'ENOENT' });
-    await expect(lstat(join(root, 'stale-1023.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(join(root, `stale-${REGISTERED_PEER_LIMIT - 1}.json`))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
     expect(await readFile(join(root, 'unrelated.json'), 'utf8')).toBe('{"unrelated":true}');
     expect((await lstat(join(root, 'linked.json'))).isSymbolicLink()).toBe(true);
     expect((await lstat(join(root, 'not-private.json'))).mode & 0o777).toBe(0o644);

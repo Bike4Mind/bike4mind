@@ -52,41 +52,85 @@ vi.mock('@server/middlewares/asyncHandler', () => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
+  withTransaction: (fn: () => Promise<unknown>) => mocks.withTransaction(fn),
+}));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
   Project: {
     exists: (...a: unknown[]) => mocks.projectExists(...a),
     aggregate: (...a: unknown[]) => mocks.projectAggregate(...a),
   },
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   FabFile: { exists: (...a: unknown[]) => mocks.fabFileExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PublishedArtifact: { exists: (...a: unknown[]) => mocks.publishedExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ArtifactModel', () => ({
   Artifact: { exists: (...a: unknown[]) => mocks.artifactExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({
   ApiKey: { exists: (...a: unknown[]) => mocks.apiKeyExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({
   UsageEvent: { distinct: (...a: unknown[]) => mocks.usageDistinct(...a) },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   User: {
     exists: (...a: unknown[]) => mocks.miscExists(...a),
     findById: (...a: unknown[]) => mocks.userFindById(...a),
   },
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   Session: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({
   Agent: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
-  Memento: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
-  QuestMasterPlan: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
-  McpServer: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
   agentRepository: { countByUserId: (...a: unknown[]) => mocks.agentCount(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/MementoModel', () => ({
+  Memento: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/QuestMasterPlanModel', () => ({
+  QuestMasterPlan: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/McpServerModel', () => ({
+  McpServer: { exists: (...a: unknown[]) => mocks.miscExists(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({
   dataLakeRepository: { findOne: (...a: unknown[]) => mocks.dataLakeFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({
   creditTransactionRepository: {
     find: (...a: unknown[]) => mocks.txFind(...a),
     findOne: (...a: unknown[]) => mocks.txFindOne(...a),
   },
+}));
+vi.mock('@bike4mind/database/models/content/GearStampModel', () => ({
   gearStampRepository: {
     stampedKeys: (...a: unknown[]) => mocks.stampedKeys(...a),
   },
+}));
+vi.mock('@bike4mind/database/models/content/GearOverrideModel', () => ({
   gearOverrideRepository: { byKey: (...a: unknown[]) => mocks.overridesByKey(...a) },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { getSettingsValue: (...a: unknown[]) => mocks.gearMinAgeSetting(...a) },
+}));
+vi.mock('@bike4mind/database/models/hearth/MongoHearthStore', () => ({
   hearthRepository: { hasAnyChannelForUser: (...a: unknown[]) => mocks.hearthHasAnyChannel(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ImportHistoryJobModel', () => ({
   importHistoryJobRepository: { findOne: (...a: unknown[]) => mocks.importFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/ai/RapidReplyAuditLogModel', () => ({
   rapidReplyAuditLogRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/content/ResearchDataModel', () => ({
   researchDataRepository: { findOne: (...a: unknown[]) => mocks.miscFindOne(...a) },
+}));
+vi.mock('@bike4mind/database/models/billing/HeldCreditRewardModel', () => ({
   heldCreditRewardRepository: { findByTransactionIds: (...a: unknown[]) => mocks.heldFind(...a) },
-  withTransaction: (fn: () => Promise<unknown>) => mocks.withTransaction(fn),
 }));
 // Stand-in for creditService.payCreditReward: the ledger check, then the outcome the test picks
 // (default paid). Its real behavior is covered on a real DB in server/credits/creditReward.e2e.test.ts.
@@ -97,7 +141,7 @@ vi.mock('@bike4mind/services', () => ({
       const outcome = (mocks.rewardOutcome() as string | undefined) ?? 'paid';
       if (outcome === 'queued') mocks.hold(reward);
       if (outcome !== 'paid') return { outcome };
-      await mocks.addCredits({
+      const written = (await mocks.addCredits({
         ownerId: reward.userId,
         credits: reward.credits,
         type: 'generic_add',
@@ -105,17 +149,24 @@ vi.mock('@bike4mind/services', () => ({
         reason: reward.reason,
         description: reward.description,
         source: reward.source,
-      });
-      return { outcome: 'paid', creditTransactionId: 'tx1' };
+      })) as { creditsAdded?: number } | undefined;
+      // The real payout reports what landed, which the balance cap can hold below the reward.
+      return {
+        outcome: 'paid',
+        creditTransactionId: 'tx1',
+        creditsAdded: written?.creditsAdded ?? (reward.credits as number),
+      };
     },
-    // Stand-in for the payout gate catalog.evaluateGears mirrors (the real one is covered in creditReward.e2e).
-    isRewardRecipientBlocked: (party: {
-      isBanned?: boolean;
-      moderation?: { status?: string };
-      signupGrant?: { blocked?: unknown };
-    }) => !!party.isBanned || party.moderation?.status === 'suspend_pending' || !!party.signupGrant?.blocked,
   },
   userService: { refundBudgetOnFailure: (fn: () => Promise<unknown>) => mocks.refundBudgetOnFailure(fn) },
+}));
+vi.mock('@bike4mind/services/creditService/payCreditReward', () => ({
+  // Stand-in for the payout gate catalog.evaluateGears mirrors (the real one is covered in creditReward.e2e).
+  isRewardRecipientBlocked: (party: {
+    isBanned?: boolean;
+    moderation?: { status?: string };
+    signupGrant?: { blocked?: unknown };
+  }) => !!party.isBanned || party.moderation?.status === 'suspend_pending' || !!party.signupGrant?.blocked,
 }));
 vi.mock('@bike4mind/server-utils/credits/creditRewardAdapters', () => ({
   buildCreditRewardAdapters: (...a: unknown[]) => mocks.buildAdapters(...a),
@@ -368,6 +419,14 @@ describe('POST /api/gears/claim', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ key: 'projects', alreadyClaimed: true });
     expect(mocks.addCredits).not.toHaveBeenCalled();
+  });
+
+  it('reports the credits that landed when the balance cap clamped the reward', async () => {
+    unlockProjects();
+    mocks.addCredits.mockResolvedValueOnce({ creditsAdded: 40 });
+    const { res, promise } = claim({ key: 'projects' });
+    await promise;
+    expect(res._getJSONData()).toEqual({ key: 'projects', creditsAwarded: 40 });
   });
 
   it('pays the admin override amount, unscaled', async () => {

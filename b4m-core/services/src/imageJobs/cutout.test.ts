@@ -4,8 +4,10 @@ import {
   ALL_IMAGE_MODELS,
   CreditHolderType,
   IMAGE_MODEL_CATALOG,
+  isModelDeprecated,
   type ImageModels as ImageModelId,
 } from '@bike4mind/common';
+import { OpenAIBackend } from '@bike4mind/llm-adapters';
 import {
   createImageProviderRegistry,
   type ImageProvider,
@@ -147,6 +149,23 @@ beforeEach(() => {
     reservedCredits: params.requiredCredits,
     balanceAfterHold: 1000,
   }));
+});
+
+describe('CUTOUT_MODEL', () => {
+  // A retired id is a 400 on `model` from OpenAI, so every cutout fails while still holding credits.
+  it('is a model OpenAI still serves', async () => {
+    const row = (await new OpenAIBackend('test-key').getModelInfo()).find(model => model.id === CUTOUT_MODEL);
+
+    expect(row).toBeDefined();
+    expect(isModelDeprecated(row!)).toBe(false);
+  });
+
+  it('renders a transparent background on the edit endpoint, which the matte needs', () => {
+    const entry = IMAGE_MODEL_CATALOG[CUTOUT_MODEL];
+
+    expect(entry.transparentBackground).toBe(true);
+    expect(entry.modes.edit).toBeDefined();
+  });
 });
 
 describe('createCutoutJob', () => {

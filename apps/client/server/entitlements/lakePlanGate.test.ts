@@ -9,8 +9,24 @@ const h = vi.hoisted(() => ({
   getRequestActiveSubscriptions: vi.fn(),
   isPayingOrganization: vi.fn(),
   holdsPaidStanding: vi.fn(),
+  getCompleteRequestEntitlements: vi.fn(),
 }));
 
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    adminSettingsRepository: root.adminSettingsRepository,
+  };
+});
+vi.mock('@bike4mind/utils/settings', async importOriginal => {
+  const root = await import('@bike4mind/utils');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    getSettingsMap: root.getSettingsMap,
+    getSettingsValue: root.getSettingsValue,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: h.getSettingsMap,
@@ -20,7 +36,13 @@ vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({
   getRequestActiveSubscriptions: h.getRequestActiveSubscriptions,
 }));
 vi.mock('@server/entitlements/orgPaidStanding', () => ({ isPayingOrganization: h.isPayingOrganization }));
-vi.mock('@bike4mind/server-utils/entitlements/paidStanding', () => ({ holdsPaidStanding: h.holdsPaidStanding }));
+vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
+  getCompleteRequestEntitlements: h.getCompleteRequestEntitlements,
+}));
+vi.mock('@bike4mind/server-utils/entitlements/paidStanding', () => ({
+  holdsPaidStanding: h.holdsPaidStanding,
+  SUBSCRIBER_ENTITLEMENT_KEYS: ['questmaster:pro'],
+}));
 
 import { assertLakePlanAllowed, clearLakePlanGateCache, isLakePlanAllowed } from './lakePlanGate';
 
@@ -34,6 +56,7 @@ beforeEach(() => {
   h.getSettingsMap.mockResolvedValue({});
   h.getRequestActiveSubscriptions.mockResolvedValue([]);
   h.holdsPaidStanding.mockReturnValue(false);
+  h.getCompleteRequestEntitlements.mockResolvedValue([]);
   h.isPayingOrganization.mockResolvedValue(false);
 });
 
@@ -61,6 +84,30 @@ describe('lake plan gate', () => {
     const request = req();
     await expect(isLakePlanAllowed(request)).resolves.toBe(true);
     expect(h.holdsPaidStanding).toHaveBeenCalledWith(request.user, subscriptions);
+  });
+
+  it('admits a granted subscriber entitlement with no subscription once on', async () => {
+    h.settingValue = true;
+    h.getCompleteRequestEntitlements.mockResolvedValue(['questmaster:pro']);
+    await expect(isLakePlanAllowed(req())).resolves.toBe(true);
+  });
+
+  it('still refuses a caller holding only unrelated entitlements', async () => {
+    h.settingValue = true;
+    h.getCompleteRequestEntitlements.mockResolvedValue(['plan:other']);
+    await expect(isLakePlanAllowed(req())).resolves.toBe(false);
+  });
+
+  it('propagates a failed entitlement read instead of returning the upgrade refusal', async () => {
+    h.settingValue = true;
+    const failure = new Error('rules store down');
+    h.getCompleteRequestEntitlements.mockRejectedValueOnce(failure);
+    await expect(assertLakePlanAllowed(req())).rejects.toBe(failure);
+  });
+
+  it('does not read entitlements while the setting is off', async () => {
+    await isLakePlanAllowed(req());
+    expect(h.getCompleteRequestEntitlements).not.toHaveBeenCalled();
   });
 
   it('fails closed: a failed settings or subscription read rejects instead of admitting', async () => {

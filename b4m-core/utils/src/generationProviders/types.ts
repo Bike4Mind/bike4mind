@@ -1,4 +1,10 @@
-import type { GenerationProviderJobHandle, ProviderOutput, SpeechWordTiming, VideoInputRole } from '@bike4mind/common';
+import type {
+  IImageProviderUsage,
+  GenerationProviderJobHandle,
+  ProviderOutput,
+  SpeechWordTiming,
+  VideoInputRole,
+} from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 
 // Defined in common because the job payload persists them; re-exported so adapters import one module.
@@ -8,6 +14,7 @@ export type { GenerationProviderJobHandle, ProviderOutput };
 export type ProviderTerminalResult =
   | {
       status: 'succeeded';
+      imageProviderUsage?: IImageProviderUsage;
       output: ProviderOutput;
       reportedDurationSeconds?: number;
       /** Lyrics the provider sang (its own or the user's), as plain lines; absent for instrumental output. */

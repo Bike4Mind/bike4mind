@@ -9,10 +9,8 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { SkillSummary } from '@shared/skills';
 import type { ComposerCommand } from './commands';
-import { contentColumnSx } from './layout';
 import { skillChipColor, skillSourceLabel } from './skillMenu';
 
-/** Past this the menu scrolls rather than pushing the transcript off the top of the window. */
 const MAX_HEIGHT = 280;
 
 /**
@@ -35,6 +33,7 @@ export function SkillPicker({
   query = '',
   activeIndex,
   untrustedProject,
+  skillsUnavailable = false,
   onPickCommand,
   onPick,
   onTrustProject,
@@ -51,6 +50,8 @@ export function SkillPicker({
   activeIndex: number;
   /** The bound project whose skills are being withheld, if any. See SkillsState. */
   untrustedProject: string | null;
+  /** The session's host cannot list its skills, so the empty state says that instead of "none found". */
+  skillsUnavailable?: boolean;
   onPickCommand?: (command: ComposerCommand) => void;
   onPick: (skill: SkillSummary) => void;
   onTrustProject: () => void;
@@ -66,137 +67,148 @@ export function SkillPicker({
 
   if (skills.length === 0 && commands.length === 0 && !untrustedProject) {
     return (
-      <Box sx={{ ...contentColumnSx, pt: 1 }}>
-        <Sheet variant="outlined" sx={{ borderRadius: 'md', px: 2, py: 1.25 }} data-testid="skill-picker">
-          <EmptySkillsMessage installedCount={installedCount} query={query} />
-          {onBrowseMarket && <BrowseMarketLink onBrowse={onBrowseMarket} />}
-        </Sheet>
-      </Box>
+      <Sheet variant="outlined" sx={{ borderRadius: 'md', px: 2, py: 1.25 }} data-testid="skill-picker">
+        <EmptySkillsMessage installedCount={installedCount} query={query} unavailable={skillsUnavailable} />
+        {onBrowseMarket && <BrowseMarketLink onBrowse={onBrowseMarket} />}
+      </Sheet>
     );
   }
 
   return (
-    <Box sx={{ ...contentColumnSx, pt: 1 }}>
-      <Sheet
-        variant="outlined"
-        sx={{ borderRadius: 'md', maxHeight: MAX_HEIGHT, overflowY: 'auto' }}
-        data-testid="skill-picker"
-      >
-        {untrustedProject && (
-          <Stack
-            direction="row"
-            spacing={1}
-            alignItems="center"
-            sx={{ px: 1.5, py: 1, borderBottom: skills.length > 0 ? '1px solid' : 'none', borderColor: 'divider' }}
-            data-testid="skill-picker-trust"
+    <Sheet
+      variant="outlined"
+      sx={{ borderRadius: 'md', maxHeight: MAX_HEIGHT, overflowY: 'auto' }}
+      data-testid="skill-picker"
+    >
+      {untrustedProject && (
+        <Stack
+          direction="row"
+          spacing={1}
+          alignItems="center"
+          sx={{ px: 1.5, py: 1, borderBottom: skills.length > 0 ? '1px solid' : 'none', borderColor: 'divider' }}
+          data-testid="skill-picker-trust"
+        >
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography level="body-xs" textColor="text.secondary">
+              This project ships its own skills. They run instructions written by whoever wrote the repository.
+            </Typography>
+            <Typography level="body-xs" textColor="text.tertiary" noWrap title={untrustedProject}>
+              {untrustedProject}
+            </Typography>
+          </Box>
+          <Button size="sm" variant="soft" color="warning" onClick={onTrustProject} data-testid="skill-trust-btn">
+            Trust
+          </Button>
+        </Stack>
+      )}
+
+      {skills.length === 0 && (commands.length === 0 || skillsUnavailable) && (
+        <Box sx={{ px: 1.5, py: 1 }}>
+          <EmptySkillsMessage installedCount={installedCount} query={query} unavailable={skillsUnavailable} />
+        </Box>
+      )}
+
+      <List size="sm" sx={{ '--ListItem-paddingY': '6px' }}>
+        {commands.map((command, index) => (
+          <ListItemButton
+            key={`command:${command.name}`}
+            ref={index === activeIndex ? activeRef : undefined}
+            selected={index === activeIndex}
+            onMouseDown={event => {
+              event.preventDefault();
+              onPickCommand?.(command);
+            }}
+            data-testid="command-picker-option"
+            data-command-name={command.name}
           >
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography level="body-xs" textColor="text.secondary">
-                This project ships its own skills. They run instructions written by whoever wrote the repository.
-              </Typography>
-              <Typography level="body-xs" textColor="text.tertiary" noWrap title={untrustedProject}>
-                {untrustedProject}
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Stack direction="row" spacing={0.75} alignItems="baseline" sx={{ minWidth: 0 }}>
+                <Typography level="title-sm" noWrap>
+                  /{command.name}
+                </Typography>
+                {command.argumentHint && (
+                  <Typography level="body-xs" textColor="text.tertiary" noWrap>
+                    {command.argumentHint}
+                  </Typography>
+                )}
+                <Box sx={{ flex: 1 }} />
+                <Chip size="sm" variant="soft" color="primary">
+                  command
+                </Chip>
+              </Stack>
+              <Typography level="body-xs" textColor="text.tertiary" noWrap>
+                {command.description}
               </Typography>
             </Box>
-            <Button size="sm" variant="soft" color="warning" onClick={onTrustProject} data-testid="skill-trust-btn">
-              Trust
-            </Button>
-          </Stack>
-        )}
+          </ListItemButton>
+        ))}
 
-        {skills.length === 0 && commands.length === 0 && (
-          <Box sx={{ px: 1.5, py: 1 }}>
-            <EmptySkillsMessage installedCount={installedCount} query={query} />
-          </Box>
-        )}
-
-        <List size="sm" sx={{ '--ListItem-paddingY': '6px' }}>
-          {commands.map((command, index) => (
-            <ListItemButton
-              key={`command:${command.name}`}
-              ref={index === activeIndex ? activeRef : undefined}
-              selected={index === activeIndex}
-              onMouseDown={event => {
-                event.preventDefault();
-                onPickCommand?.(command);
-              }}
-              data-testid="command-picker-option"
-              data-command-name={command.name}
-            >
-              <Box sx={{ minWidth: 0, flex: 1 }}>
-                <Stack direction="row" spacing={0.75} alignItems="baseline" sx={{ minWidth: 0 }}>
-                  <Typography level="title-sm" noWrap>
-                    /{command.name}
-                  </Typography>
-                  {command.argumentHint && (
-                    <Typography level="body-xs" textColor="text.tertiary" noWrap>
-                      {command.argumentHint}
-                    </Typography>
-                  )}
-                  <Box sx={{ flex: 1 }} />
-                  <Chip size="sm" variant="soft" color="primary">
-                    command
-                  </Chip>
-                </Stack>
-                <Typography level="body-xs" textColor="text.tertiary" noWrap>
-                  {command.description}
+        {skills.map((skill, index) => (
+          <ListItemButton
+            key={`${skill.source}:${skill.name}`}
+            ref={commands.length + index === activeIndex ? activeRef : undefined}
+            selected={commands.length + index === activeIndex}
+            // Mouse down, not click: a click fires after the textarea has already lost focus,
+            // and the caret position the insertion needs would be gone with it.
+            onMouseDown={event => {
+              event.preventDefault();
+              onPick(skill);
+            }}
+            data-testid="skill-picker-option"
+          >
+            <Box sx={{ minWidth: 0, flex: 1 }}>
+              <Stack direction="row" spacing={0.75} alignItems="baseline" sx={{ minWidth: 0 }}>
+                <Typography level="title-sm" noWrap>
+                  /{skill.name}
                 </Typography>
-              </Box>
-            </ListItemButton>
-          ))}
-
-          {skills.map((skill, index) => (
-            <ListItemButton
-              key={`${skill.source}:${skill.name}`}
-              ref={commands.length + index === activeIndex ? activeRef : undefined}
-              selected={commands.length + index === activeIndex}
-              // Mouse down, not click: a click fires after the textarea has already lost focus,
-              // and the caret position the insertion needs would be gone with it.
-              onMouseDown={event => {
-                event.preventDefault();
-                onPick(skill);
-              }}
-              data-testid="skill-picker-option"
-            >
-              <Box sx={{ minWidth: 0, flex: 1 }}>
-                <Stack direction="row" spacing={0.75} alignItems="baseline" sx={{ minWidth: 0 }}>
-                  <Typography level="title-sm" noWrap>
-                    /{skill.name}
+                {skill.argumentHint && (
+                  <Typography level="body-xs" textColor="text.tertiary" noWrap>
+                    {skill.argumentHint}
                   </Typography>
-                  {skill.argumentHint && (
-                    <Typography level="body-xs" textColor="text.tertiary" noWrap>
-                      {skill.argumentHint}
-                    </Typography>
-                  )}
-                  <Box sx={{ flex: 1 }} />
-                  <Chip
-                    size="sm"
-                    variant="soft"
-                    color={skillChipColor(skill.source)}
-                    title={skill.filePath}
-                    data-testid="skill-picker-chip"
-                  >
-                    {skillSourceLabel(skill.source)}
-                  </Chip>
-                </Stack>
-                <Typography level="body-xs" textColor="text.tertiary" noWrap>
-                  {skill.description}
-                </Typography>
-              </Box>
-            </ListItemButton>
-          ))}
-        </List>
-        {skills.length === 0 && onBrowseMarket && (
-          <Box sx={{ px: 1.5, pb: 1 }}>
-            <BrowseMarketLink onBrowse={onBrowseMarket} />
-          </Box>
-        )}
-      </Sheet>
-    </Box>
+                )}
+                <Box sx={{ flex: 1 }} />
+                <Chip
+                  size="sm"
+                  variant="soft"
+                  color={skillChipColor(skill.source)}
+                  title={skill.filePath}
+                  data-testid="skill-picker-chip"
+                >
+                  {skillSourceLabel(skill.source)}
+                </Chip>
+              </Stack>
+              <Typography level="body-xs" textColor="text.tertiary" noWrap>
+                {skill.description}
+              </Typography>
+            </Box>
+          </ListItemButton>
+        ))}
+      </List>
+      {skills.length === 0 && onBrowseMarket && (
+        <Box sx={{ px: 1.5, pb: 1 }}>
+          <BrowseMarketLink onBrowse={onBrowseMarket} />
+        </Box>
+      )}
+    </Sheet>
   );
 }
 
-function EmptySkillsMessage({ installedCount, query }: { installedCount: number; query: string }) {
+function EmptySkillsMessage({
+  installedCount,
+  query,
+  unavailable,
+}: {
+  installedCount: number;
+  query: string;
+  unavailable: boolean;
+}) {
+  if (unavailable) {
+    return (
+      <Typography level="body-xs" textColor="text.tertiary" data-testid="skill-picker-unavailable-text">
+        Skills aren't available on this host. Update the host to list its skills here.
+      </Typography>
+    );
+  }
   return installedCount > 0 ? (
     <Typography level="body-xs" textColor="text.tertiary" data-testid="skill-picker-no-match-text">
       No skills match /{query}.

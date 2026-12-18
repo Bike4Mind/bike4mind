@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   IQuestMasterPlanDocument,
   IQuestMasterPlanRepository,
@@ -13,7 +14,7 @@ import {
 import mongoose, { Model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { softDeletePlugin } from '../../utils/mongo';
-import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
+import { ForbiddenError, NotFoundError } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 
 export const QuestMasterDataSchema: Schema<QuestMasterData> = new Schema<QuestMasterData>(
@@ -276,7 +277,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
       },
       {
         arrayFilters: [{ 'quest.id': mainQuestId }, { 'subQuest.id': subQuestId }],
-        new: true,
+        returnDocument: 'after',
         // Mongoose resolves the positional paths above to `quests.N.subQuests.M.status` and runs
         // the schema enum against them. Without this the enum on that path is dead on every
         // update (it only fires on create), which is how a retired status vocabulary could
@@ -477,7 +478,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
         },
         $inc: { 'sessionHistory.$.actions': 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (existingResult) {
@@ -497,7 +498,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
         },
         $set: { lastAccessedAt: new Date() },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     // Access is re-checked in the filter, so a revoke or delete since the read above lands here.
@@ -605,7 +606,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
         { ...updateOp, $set: { ...(updateOp.$set as Record<string, unknown>), state: 'active' } },
         {
           arrayFilters: [{ 'quest.id': questId }, { 'subQuest.id': subQuestId }],
-          new: true,
+          returnDocument: 'after',
           runValidators: true,
         }
       );
@@ -620,7 +621,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
     // Use atomic update with arrayFilters to prevent race conditions
     const result = await this.questMasterPlanModel.findOneAndUpdate(query, updateOp, {
       arrayFilters: [{ 'quest.id': questId }, { 'subQuest.id': subQuestId }],
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     });
 
@@ -646,7 +647,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
     const result = await this.questMasterPlanModel.findOneAndUpdate(
       { _id: planId, ...writableBy(userId), notebookId: expectedNotebookId },
       { $set: { notebookId: newNotebookId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return result !== null;
   }
@@ -694,7 +695,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
 
     // Perform atomic update and return the updated document
     // This eliminates the need for a separate findById() call after metrics update
-    return this.questMasterPlanModel.findByIdAndUpdate(planId, updateOp, { new: true });
+    return this.questMasterPlanModel.findByIdAndUpdate(planId, updateOp, { returnDocument: 'after' });
   }
 
   /** Flips a paused plan to active through the write gate; null when not paused, revoked or deleted. */
@@ -702,7 +703,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
     return this.questMasterPlanModel.findOneAndUpdate(
       { _id: planId, ...writableBy(userId), state: 'paused' },
       { $set: { state: 'active' } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -710,7 +711,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
     return this.questMasterPlanModel.findOneAndUpdate(
       { _id: planId, ...writableBy(userId) },
       { $set: { handoff } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   }
 
@@ -725,7 +726,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
           },
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   }
 
@@ -743,7 +744,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
           'blockers.$.resolution': resolution,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   }
 
@@ -758,7 +759,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
           },
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
   }
 
@@ -788,7 +789,7 @@ class QuestMasterPlanRepository extends BaseRepository<IQuestMasterPlanDocument>
       { $set: setFields },
       {
         arrayFilters: [{ 'quest.id': questId }, { 'subQuest.id': subQuestId }],
-        new: true,
+        returnDocument: 'after',
         // Same reason as the status writes above: without this the reviewStatus enum is dead on
         // the update path, and this is the only writer of that field.
         runValidators: true,

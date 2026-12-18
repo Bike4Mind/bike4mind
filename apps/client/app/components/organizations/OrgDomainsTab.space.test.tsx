@@ -6,9 +6,13 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import OrgDomainsTab from './OrgDomainsTab';
 
-const api = vi.hoisted(() => ({ fetchClaims: vi.fn(), update: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock('sonner', () => ({ toast }));
+
+const api = vi.hoisted(() => ({ fetchClaims: vi.fn(), fetchInherited: vi.fn(), update: vi.fn() }));
 vi.mock('@client/app/utils/spaceDomainAPICalls', () => ({
   fetchSpaceDomainClaims: api.fetchClaims,
+  fetchSpaceDomainInheritedFrom: api.fetchInherited,
   addSpaceDomainClaim: vi.fn(),
   verifySpaceDomainClaim: vi.fn(),
   updateSpaceDomainClaimPolicy: api.update,
@@ -46,6 +50,7 @@ const renderTab = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   api.fetchClaims.mockResolvedValue([VERIFIED]);
+  api.fetchInherited.mockResolvedValue(null);
 });
 
 describe('OrgDomainsTab as a Space domain tab', () => {
@@ -54,6 +59,20 @@ describe('OrgDomainsTab as a Space domain tab', () => {
     expect(await screen.findByTestId('space-domains-row')).toHaveTextContent('b.com');
     expect(api.fetchClaims).toHaveBeenCalledWith('sp1');
     expect(screen.queryByTestId('org-domains-row')).not.toBeInTheDocument();
+  });
+
+  it('notes that domain join also comes from the parent organization, without naming domains', async () => {
+    api.fetchInherited.mockResolvedValue({ organizationName: 'Acme Org' });
+    renderTab();
+    expect(await screen.findByTestId('space-domains-inherited-note')).toHaveTextContent(
+      'Domain join also comes from Acme Org.'
+    );
+  });
+
+  it('shows no inherited note when nothing is inherited', async () => {
+    renderTab();
+    await screen.findByTestId('space-domains-row');
+    expect(screen.queryByTestId('space-domains-inherited-note')).not.toBeInTheDocument();
   });
 
   it('never offers auto-join, only off and suggest', async () => {
@@ -74,5 +93,19 @@ describe('OrgDomainsTab as a Space domain tab', () => {
     const options = await screen.findAllByRole('option');
     fireEvent.click(options[1]);
     await waitFor(() => expect(api.update).toHaveBeenCalledWith('sp1', 'c2', { policy: 'suggest' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Who can join set to Suggest joining'));
+  });
+
+  it('shows the Space policy help once verified and the lock note while pending', async () => {
+    api.fetchClaims.mockResolvedValue([{ ...VERIFIED, policy: 'suggest' }]);
+    const first = renderTab();
+    expect(await screen.findByTestId('space-domains-policy-help')).toHaveTextContent('offer to join this Space');
+    first.unmount();
+
+    api.fetchClaims.mockResolvedValue([{ ...VERIFIED, status: 'pending', recordName: 'n', recordValue: 'v' }]);
+    renderTab();
+    expect(await screen.findByTestId('space-domains-policy-help')).toHaveTextContent(
+      'Available once the domain is verified.'
+    );
   });
 });

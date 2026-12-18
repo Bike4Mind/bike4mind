@@ -15,12 +15,14 @@ import {
 import { hashOf, type AgentPersona } from '@shared/agentPersona';
 import { toolKind, type ToolKind } from '../activity';
 import { AgentPrIndicator } from '../AgentPrIndicator';
+import { ReviewSeal } from '../ReviewSeal';
 import { prefersReducedMotion } from '../motion';
 import type { OrchestratorViewProps } from '../OrchestratorStage';
 import {
   AGENT_STATE_LABEL,
   describeAgentStates,
   spawnerName,
+  withBranchLine,
   type AgentState,
   type AgentView,
   type ParentView,
@@ -29,6 +31,8 @@ import { stateLampColor } from '../statePalette';
 import { VISUALLY_HIDDEN } from '../../../visuallyHidden';
 import { useAgentAnnouncements } from './announcements';
 import { bubbleText, hostBubbleText, truncate } from './bubbleText';
+import { agentModelLabel, useModelNameResolver } from '../agentModelLabel';
+import { resolveDialogue, type DialogueLook } from './dialogueTokens';
 import { AskBubble, type SpriteAsk } from './AskBubble';
 import { assignSheets, hueFilter, type SceneArt } from './cast';
 import { hostAct, hostBubble } from './host';
@@ -180,12 +184,14 @@ function useAfterFirstPaint(already: boolean) {
 const useArrived = (introPlaying: boolean) => useAfterFirstPaint(!introPlaying || prefersReducedMotion());
 
 function Bubble({
+  look,
   testId,
   text,
   urgent,
   onHover = false,
   clickable = false,
 }: {
+  look: DialogueLook;
   testId: string;
   text: string;
   urgent: boolean;
@@ -207,9 +213,9 @@ function Bubble({
         px: '0.6em',
         py: '0.25em',
         borderRadius: '6px',
-        border: '2px solid #2a1d10',
-        bgcolor: urgent ? stateLampColor('needs-you') : 'rgba(255, 250, 240, 0.94)',
-        color: '#2a1d10',
+        border: `2px solid ${look.bubble.border}`,
+        bgcolor: urgent ? stateLampColor('needs-you') : look.bubble.fill,
+        color: look.bubble.ink,
         fontSize: urgent ? 'clamp(11px, 2.8cqh, 18px)' : 'clamp(9px, 2.1cqh, 13px)',
         fontWeight: urgent ? 700 : 500,
         lineHeight: 1.2,
@@ -281,19 +287,27 @@ function ContactShadow({ hidden = false }: { hidden?: boolean }) {
   );
 }
 
-/** The plate under a sprite naming it, in the scene's plate look; `state` adds its lamp. */
+/**
+ * The plate under a sprite naming it, in the scene's plate look; `state` adds its lamp. A review
+ * sub-session's `seal` (ReviewSeal) takes the lamp's place at the plate's left end.
+ */
 function NamePlate({
   testId,
   label,
   text,
   plate,
+  shadow,
   state,
+  seal,
 }: {
   testId: string;
   label: NameLabel;
   text: string;
   plate: SceneDefinition['look']['plate'];
+  /** The ink-shadow colour under the text (the scene's dialogue tokens). */
+  shadow: string;
   state?: AgentState;
+  seal?: ReactNode;
 }) {
   return (
     <Box
@@ -325,26 +339,36 @@ function NamePlate({
         background: plate.background,
         boxShadow: plate.edge,
         color: plate.ink,
-        textShadow: '0 1px 0 #1f1208',
+        textShadow: `0 1px 0 ${shadow}`,
         fontSize: 'clamp(9px, 1.9cqh, 12px)',
         lineHeight: 1.4,
         pointerEvents: 'none',
-        ...(state && {
-          pl: '1.25em',
-          '&::before': {
-            content: '""',
-            position: 'absolute',
-            left: '0.45em',
-            top: '50%',
-            width: '0.45em',
-            height: '0.45em',
-            transform: 'translateY(-50%)',
-            bgcolor: 'var(--lamp)',
-            boxShadow: '0 0 4px var(--lamp)',
-          },
-        }),
+        ...(seal && { pl: '1.45em' }),
+        ...(state &&
+          !seal && {
+            pl: '1.25em',
+            '&::before': {
+              content: '""',
+              position: 'absolute',
+              left: '0.45em',
+              top: '50%',
+              width: '0.45em',
+              height: '0.45em',
+              transform: 'translateY(-50%)',
+              bgcolor: 'var(--lamp)',
+              boxShadow: '0 0 4px var(--lamp)',
+            },
+          }),
       }}
     >
+      {seal && (
+        <Box
+          component="span"
+          sx={{ position: 'absolute', left: '0.2em', top: '50%', transform: 'translateY(-50%)', display: 'flex' }}
+        >
+          {seal}
+        </Box>
+      )}
       {truncate(text, NAME_MAX)}
     </Box>
   );
@@ -391,11 +415,14 @@ function Sprite({
   animated,
   roam: swim,
   plate,
+  dialogue,
   via,
   walkFrom,
   selected,
   visited,
   cheering,
+  hideDoneBubble,
+  modelLabel,
   onSelect,
   onOpenPr,
 }: {
@@ -415,6 +442,7 @@ function Sprite({
   /** The pose swims back and forth across its seat. */
   roam: Roam | undefined;
   plate: SceneDefinition['look']['plate'];
+  dialogue: DialogueLook;
   /** The agent that spawned this one, below the first level; kept off the nameplate to keep it short. */
   via?: string;
   /** Mount here (the door, or the stack it waited in) and walk to `point`; read on mount only. */
@@ -423,17 +451,24 @@ function Sprite({
   /** The host is checking on this agent but, under reduced motion, does not walk over. */
   visited: boolean;
   cheering: boolean;
+  hideDoneBubble: boolean;
+  /** The model's display name for the hover line; '' omits it. */
+  modelLabel: string;
   onSelect(id: string): void;
   onOpenPr?(id: string): void;
 }) {
   const [start] = useState(walkFrom);
   const entered = useAfterFirstPaint(!start);
   const at = entered || !start ? point : start;
-  const bubble = bubbleText(agent, needsYou);
+  const bubble = hideDoneBubble && agent.state === 'done' ? undefined : bubbleText(agent, needsYou);
   const displayName = persona?.label ?? agent.title;
   const viaSuffix = via ? ` \u00B7 via ${via}` : '';
   const fullName = `${withPersona(persona, agent.title)}${viaSuffix}`;
-  const tooltip = `${persona ? `${persona.label}: ${persona.shortTitle}` : agent.title}${viaSuffix}`;
+  const branchTooltip = withBranchLine(
+    `${persona ? `${persona.label}: ${persona.shortTitle}` : agent.title}${viaSuffix}`,
+    agent
+  );
+  const tooltip = modelLabel ? `${branchTooltip}\nModel: ${modelLabel}` : branchTooltip;
   return (
     <Box
       role="button"
@@ -508,10 +543,11 @@ function Sprite({
       />
       {agent.state === 'working' && !agent.preparing && <Spark kind={sparkKind(agent)} />}
       {ask ? (
-        <AskBubble testId={`${testId}-bubble-${agent.id}`} ask={ask} />
+        <AskBubble look={dialogue} testId={`${testId}-bubble-${agent.id}`} ask={ask} />
       ) : (
         bubble && (
           <Bubble
+            look={dialogue}
             testId={`${testId}-bubble-${agent.id}`}
             text={bubble}
             urgent={agent.state === 'needs-you'}
@@ -524,7 +560,13 @@ function Sprite({
         label={label}
         text={displayName}
         plate={plate}
+        shadow={dialogue.shadow}
         state={agent.state}
+        seal={
+          agent.review && (
+            <ReviewSeal review={agent.review} testId={`orchestrator-review-seal-${agent.id}`} size="1.1em" />
+          )
+        }
       />
       {agent.pr && (
         <Box sx={{ position: 'absolute', top: '100%', left: '50%', transform: 'translateX(-50%)' }}>
@@ -558,6 +600,7 @@ function standBeside(point: ScenePoint): ScenePoint {
 
 /** The parent conversation as a character: its pose, its status or greeting, and its walks to agents. */
 function Host({
+  dialogue,
   testId,
   scene,
   point,
@@ -568,6 +611,7 @@ function Host({
   greeting,
   onSelect,
 }: {
+  dialogue: DialogueLook;
   testId: string;
   scene: SceneDefinition;
   point: ScenePoint;
@@ -677,10 +721,11 @@ function Host({
         }}
       />
       {bubble ? (
-        <Bubble testId={`${testId}-host-bubble`} text={hostBubbleText(bubble)} urgent={urgent} />
+        <Bubble look={dialogue} testId={`${testId}-host-bubble`} text={hostBubbleText(bubble)} urgent={urgent} />
       ) : (
         greeting && (
           <Bubble
+            look={dialogue}
             testId={`${testId}-host-greeting`}
             text={copy.hostGreeting}
             urgent={false}
@@ -688,7 +733,13 @@ function Host({
           />
         )
       )}
-      <NamePlate testId={`${testId}-host-name`} label={label} text={copy.hostName} plate={scene.look.plate} />
+      <NamePlate
+        testId={`${testId}-host-name`}
+        label={label}
+        text={copy.hostName}
+        plate={scene.look.plate}
+        shadow={dialogue.shadow}
+      />
     </Box>
   );
 }
@@ -728,17 +779,20 @@ export function SceneStage({
   answerFromBubble = true,
   inSceneDecisions = false,
   needsYouFocusRequest,
+  hideDoneBubbles = false,
 }: SceneStageProps) {
   const scene = useSkinnedScene(definition);
   const { map, cast, states, copy, ambience, look } = scene;
   const testId = `orchestrator-${scene.id}`;
   const backdrop = map.backdrop;
   const mode = useTheme().palette.mode;
+  const dialogueLook = useMemo(() => resolveDialogue(scene, mode === 'dark' ? 'dark' : 'light'), [scene, mode]);
   const mood: SceneMood = settled ? 'last-call' : mode === 'dark' ? 'night' : 'day';
   const { placements, previous } = usePlacements(agents, scene);
   const sheets = useSheets(agents, personas, scene);
   const animatedPoses = useMemo(() => new Set(cast.animatedPoses), [cast]);
   const roamingPoses = useMemo(() => new Set(cast.roam?.poses), [cast]);
+  const resolveModelName = useModelNameResolver();
   const artOf = useCallback(
     (id: string, state: AgentState): SceneArt => {
       const sheet = cast.sheets[sheets.get(id) ?? 0];
@@ -811,6 +865,12 @@ export function SceneStage({
   const answerBubbles =
     answerFromBubble && arrived && !dialogue ? needsYouGroupsByCarrier : new Map<string, string[]>();
   const agentsById = new Map(agents.map(agent => [agent.id, agent]));
+  // The open details drawer shows its agent's requests in its own thread, so the box leaves them to it.
+  const drawerId = settled ? null : selectedId;
+  const dialogueAgents = useMemo(
+    () => (drawerId ? agents.filter(agent => agent.id !== drawerId) : agents),
+    [agents, drawerId]
+  );
   const [dialogueFront, setDialogueFront] = useState<string | undefined>(undefined);
   const [dialogueFocus, setDialogueFocus] = useState(0);
   const { asks: dialogueAsks, outcomes, onAsksChange, onAnswered } = useAskStates(dialogue, agents);
@@ -952,6 +1012,7 @@ export function SceneStage({
           testId={`${testId}-quest`}
           board={map.board}
           plate={look.plate}
+          look={dialogueLook}
           copy={copy.board}
           notes={quests}
           name={shortName}
@@ -976,11 +1037,14 @@ export function SceneStage({
               cast.roam && roamingPoses.has(states.pose[agent.state]) ? roamOf(agent.id, cast.roam.reach) : undefined
             }
             plate={look.plate}
+            modelLabel={agentModelLabel(agent, resolveModelName)}
+            dialogue={dialogueLook}
             via={spawnerName(agent, agents, spawner => personas.get(spawner.id)?.label ?? spawner.title)}
             walkFrom={mounted.current && !prefersReducedMotion() ? walkStart(previous.get(agent.id)) : undefined}
             selected={agent.id === selectedId}
             visited={reducedMotion && agent.id === visit}
             cheering={celebrating}
+            hideDoneBubble={hideDoneBubbles}
             onSelect={selectSprite}
             onOpenPr={onOpenPr}
           />
@@ -992,6 +1056,7 @@ export function SceneStage({
           return (
             <BubbleAnchor key={carrierId} point={point}>
               <NeedsYouBubble
+                look={dialogueLook}
                 testId={`${testId}-bubble-${carrierId}`}
                 waiting={waiting}
                 nameOf={shortName}
@@ -1001,6 +1066,7 @@ export function SceneStage({
           );
         })}
         <Host
+          dialogue={dialogueLook}
           testId={testId}
           scene={scene}
           point={hostPoint}
@@ -1013,11 +1079,12 @@ export function SceneStage({
         />
         {desk && reply && (
           <ReplyBubble
+            look={dialogueLook}
             testId={testId}
             anchor={map.reply}
             board={map.board}
             snippet={reply.snippet}
-            onReadAll={() => {
+            onOpenConversation={() => {
               setDismissedReply(reply.id);
               desk.onReadReply(reply.id);
             }}
@@ -1026,6 +1093,7 @@ export function SceneStage({
         )}
         {[...stacks].map(([zone, stack]) => (
           <OverflowStack
+            look={dialogueLook}
             key={zone}
             testId={testId}
             zone={zone}
@@ -1040,7 +1108,7 @@ export function SceneStage({
         ))}
         {dialogue && (
           <SceneDialogue
-            agents={agents}
+            agents={dialogueAgents}
             nameOf={id => {
               const agent = agentsById.get(id);
               return agent ? shortName(agent) : id;
@@ -1052,7 +1120,7 @@ export function SceneStage({
             onAnswered={onAnswered}
             onOpenDetails={onSelect}
             focusRequest={dialogueFocus + (needsYouFocusRequest ?? 0)}
-            look={mode === 'dark' ? 'wood' : 'parchment'}
+            look={dialogueLook}
           />
         )}
         {sceneOverlay}

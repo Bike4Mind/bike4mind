@@ -2,7 +2,11 @@ import { ApiKeyScope, MODERATION_PAGE_READ } from '@bike4mind/common';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { adminApi } from '@server/middlewares/adminApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
-import { ADMIN_USERS_LIST_MAX, AdminUsersQuerySchema } from '@bike4mind/server-utils/app/utils/adminUsersFilter';
+import {
+  ADMIN_USERS_LIST_MAX,
+  AdminUsersQuerySchema,
+  canReadUserPlans,
+} from '@bike4mind/server-utils/app/utils/adminUsersFilter';
 import { adminUsersDomainGroups, listAdminUsers } from '@bike4mind/server-utils/admin/usersList/listAdminUsers';
 import { providerIdSearchAudit } from '@bike4mind/server-utils/admin/usersList/providerIdSearchAudit';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -33,16 +37,17 @@ const handler = adminApi({
       }
       res.setHeader('Cache-Control', 'private, no-store');
       const { groupBy, ...params } = parsed.data;
+      const canReadPlans = canReadUserPlans(req.user);
       const audit = async (matches?: Parameters<typeof providerIdSearchAudit>[2]) => {
         const input = providerIdSearchAudit(params.search, 'users_list', matches);
         if (input) await recordAdminActionFromRequest(req, input);
       };
       if (groupBy) {
-        const groups = await adminUsersDomainGroups(params);
+        const groups = await adminUsersDomainGroups(params, { canReadPlans });
         await audit();
         return res.json(groups);
       }
-      const viewer = { userId: String(req.user.id), isAdmin: req.user.isAdmin === true };
+      const viewer = { userId: String(req.user.id), isAdmin: req.user.isAdmin === true, canReadPlans };
       const list = await listAdminUsers(params, viewer, {
         logError: (message, error) => req.logger.error(message, error),
       });

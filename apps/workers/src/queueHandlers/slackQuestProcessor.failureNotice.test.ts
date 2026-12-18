@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import type { VideoToolConfig } from '@bike4mind/services/llm/tools';
-import { ForbiddenError, TooManyRequestsError } from '@bike4mind/common';
+import { ForbiddenError, ModerationThrottleError, TooManyRequestsError } from '@bike4mind/common';
 import { ACCOUNT_BANNED_MESSAGE } from '@bike4mind/services/userService/accountState';
 import { Logger } from '@bike4mind/observability';
 
@@ -351,6 +351,28 @@ describe('slackQuestProcessor failure notice', () => {
         expect.stringContaining('Chat processing failed'),
         expect.objectContaining({ questId: QUEST_ID })
       );
+    });
+  });
+
+  describe('when the moderation throttle refuses the turn', () => {
+    const throttleError = new ModerationThrottleError(
+      'Your account is temporarily rate-limited. Please try again later.'
+    );
+
+    it('consumes the event, still posts the failure notice, and logs at warn', async () => {
+      const warnSpy = vi.spyOn(Logger.prototype, 'warn');
+      const errorSpy = vi.spyOn(Logger.prototype, 'error');
+      mockProcess.mockRejectedValueOnce(throttleError);
+      questDoc = { slackNotification, type: 'error', reply: throttleError.message };
+
+      await expect(handler(makeEvent())).resolves.toBeUndefined();
+
+      expect(mockUpdateMessage).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('refused before'),
+        expect.objectContaining({ questId: QUEST_ID })
+      );
+      expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining('Chat processing failed'), expect.anything());
     });
   });
 });

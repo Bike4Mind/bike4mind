@@ -18,8 +18,9 @@ import {
   TextGenerationUsageTransaction,
   ToolUsageTransaction,
   TransferCreditTransaction,
+  BadRequestError,
+  secureParameters,
 } from '@bike4mind/common';
-import { BadRequestError, secureParameters } from '@bike4mind/utils';
 import { notifyOrgEvent } from '../organizationService/orgEventObserver';
 import type { CreditLedgerWrite } from './ledgerWrite';
 import { z } from 'zod';

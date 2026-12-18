@@ -73,14 +73,15 @@ export const MobileSearchFilter: React.FC<MobileSearchFilterProps> = ({
 
   return (
     <Box sx={{ display: { xs: 'block', md: 'none' }, px: 0, mb: 0 }}>
-      <Stack direction="row" gap={1} alignItems="center">
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
         <Input
+          data-testid="mobile-file-search-input"
           placeholder="Search files..."
           value={searchValue}
           onChange={e => onSearchChange(e.target.value)}
           startDecorator={<SearchIcon sx={{ fontSize: '16px' }} />}
           sx={{
-            flex: 1,
+            flex: '1 1 100%',
             minHeight: '32px',
             boxShadow: 'none',
             color: theme => theme.palette.text.primary,

@@ -32,7 +32,7 @@ import type { ReplSession } from './ReplSession';
 export interface BackendSubAgentDeps {
   /** Backend to use for the leaf call. Typically the Haiku tier. */
   llm: ICompletionBackend;
-  /** Model id (e.g. 'us.anthropic.claude-haiku-4-5-20251001-v1:0'). */
+  /** Model id (e.g. 'global.anthropic.claude-haiku-5-5'). */
   modelId: string;
   /** Session to record cost/token usage against. */
   session: ReplSession;

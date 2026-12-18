@@ -51,14 +51,9 @@ const NOT_TRACED_TO_AN_ORG_EVENT = new Set([
     'voiceSessionSendTranscript',
   ].map(name => `${CLIENT_SERVER}/websocket/${name}`),
   // Hold sweeps refund; grant releases pay users from platform pools; the risk sweep only queues refreshes.
-  ...[
-    'creditHoldSweep',
-    'voiceHoldSweep',
-    'signupGrantHeldRelease',
-    'signupDomainHoldTriage',
-    'signupRiskSweep',
-    'secopsTriageWorker',
-  ].map(name => `${WORKERS}/cron/${name}`),
+  ...['creditHoldSweep', 'voiceHoldSweep', 'signupGrantHeldRelease', 'signupDomainHoldTriage', 'signupRiskSweep'].map(
+    name => `${WORKERS}/cron/${name}`
+  ),
   // Runs on the lake owner's own provider keys, unmetered.
   `${WORKERS}/emailIngestion/emailAnalyzer`,
   `${WORKERS}/queueHandlers/lakeInconsistencyModelDetection`,

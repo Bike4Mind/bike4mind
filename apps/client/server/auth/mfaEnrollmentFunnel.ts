@@ -5,7 +5,7 @@ import {
   type IUserDocument,
   type MfaEnrollmentEventPayload,
 } from '@bike4mind/common';
-import { mfaService } from '@bike4mind/services';
+import { isMfaEnforcementExempt, userHasMFAConfigured } from '@bike4mind/auth/mfaService/utils';
 import { isMfaEnrollmentRequired } from '@bike4mind/server-utils/auth/mfaEnforcement';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import type { SignInOrigin } from '@server/auth/signInSecondFactor';
@@ -27,7 +27,7 @@ export async function forcedEnrollmentSurface(
   user: IUserDocument,
   credential: RequestCredential
 ): Promise<MfaEnrollmentSurface | null> {
-  if (credential.impersonatedBy || mfaService.isMfaEnforcementExempt(user) || mfaService.userHasMFAConfigured(user)) {
+  if (credential.impersonatedBy || isMfaEnforcementExempt(user) || userHasMFAConfigured(user)) {
     return null;
   }
   if (credential.mfaPending) return 'signin';

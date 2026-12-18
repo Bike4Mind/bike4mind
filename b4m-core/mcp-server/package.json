@@ -1,0 +1,49 @@
+{
+  "name": "@bike4mind/mcp-server",
+  "version": "0.9.1",
+  "description": "Transport-agnostic Bike4Mind MCP tool framework shared by the stdio and hosted servers",
+  "publishConfig": {
+    "access": "restricted"
+  },
+  "type": "module",
+  "main": "dist/index.cjs",
+  "module": "dist/index.mjs",
+  "types": "dist/index.d.mts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "pnpm clean && tsdown",
+    "incremental": "tsdown",
+    "dev": "tsdown --watch",
+    "typecheck:tsc": "tsc --noEmit",
+    "typecheck": "tsgo --noEmit --types node",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/ext-tasks": "0.2.3",
+    "tsdown": "^0.22.3",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12"
+  },
+  "dependencies": {
+    "@bike4mind/common": "workspace:*",
+    "@bike4mind/sdk": "workspace:*",
+    "@modelcontextprotocol/server": "2.5.0",
+    "zod": "^4.6.6"
+  }
+}

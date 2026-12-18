@@ -125,7 +125,10 @@ export function getControlledScopes(): { bot: string[]; user: string[] } {
       'users:read.email',
       'files:read',
     ],
-    user: ['reminders:write', 'identity.basic', 'search:read'],
+    // No Sign in with Slack scopes (identity.*, openid): Slack rejects them alongside any other scope, which
+    // breaks the app-settings "Reinstall to workspace" button. The user-link flow reads authed_user.id
+    // instead; see SLACK_USER_SCOPES in b4m-core/slack/src/user-link-helpers.ts.
+    user: ['reminders:write', 'search:read'],
   };
 }
 

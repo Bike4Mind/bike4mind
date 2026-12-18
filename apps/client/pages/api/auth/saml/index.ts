@@ -2,7 +2,7 @@ import passport from 'passport';
 import { identityProviderRepository } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
 import { checkBlockedIP } from '@server/middlewares/checkBlockedIP';
-import { setupSamlStrategy } from '@server/auth/auth';
+import { setupSamlStrategy } from '@server/auth/passportProviders';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { AuthenticateOptions } from '@node-saml/passport-saml/lib/types';
 import { issueSamlStateNonce } from '@bike4mind/server-utils/auth/oauthFlowCookie';

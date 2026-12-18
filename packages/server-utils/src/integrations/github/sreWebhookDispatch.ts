@@ -83,6 +83,7 @@ export const SreIssuePayloadSchema = z.object({
     labels: z.array(z.object({ name: z.string() })).optional(),
   }),
   repository: z.object({ full_name: z.string() }).optional(),
+  sender: z.object({ login: z.string() }).optional(),
 });
 
 export type SreIssuePayload = z.infer<typeof SreIssuePayloadSchema>;
@@ -230,6 +231,19 @@ export async function dispatchIssueToSre(
 
   if (!repoConfig.sources.github.enabled) {
     return { dispatched: false, reason: 'github-source-disabled' };
+  }
+
+  if (payload.action === 'labeled' || payload.action === 'reopened') {
+    const senderLogin = payload.sender?.login.trim().toLowerCase();
+    const ignored = (repoConfig.sources.github.ignoredSenderLogins ?? []).map(l => l.trim().toLowerCase());
+    if (senderLogin && ignored.includes(senderLogin)) {
+      logger?.info('[SRE-SENTINEL] Issue event from ignored sender, skipping', {
+        action: payload.action,
+        issueNumber: payload.issue.number,
+        sender: senderLogin,
+      });
+      return { dispatched: false, reason: 'ignored-sender' };
+    }
   }
 
   const issueLabels = (payload.issue.labels || []).map(l => l.name);

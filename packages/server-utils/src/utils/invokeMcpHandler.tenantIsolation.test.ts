@@ -30,7 +30,7 @@ vi.mock('sst', () => ({
   Resource: { mcpHandler: { name: '' } },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/RateLimitSnapshotModel', () => ({
   rateLimitSnapshotRepository: {
     create: vi.fn(async (doc: StoredSnapshot) => {
       snapshots.push(doc);
@@ -41,7 +41,11 @@ vi.mock('@bike4mind/database', () => ({
       return matching.at(-1) ?? null;
     }),
   },
-  INTEGRATION_AUDIT_INTEGRATION_NAMES: [],
+}));
+
+vi.mock('@bike4mind/database/models/infra/integrations/IntegrationAuditLogModel', () => ({
+  isIntegrationAuditName: () => false,
+  registerIntegrationAuditNames: () => ({ invalid: 0, added: [] }),
 }));
 
 vi.mock('./cloudwatch', () => ({

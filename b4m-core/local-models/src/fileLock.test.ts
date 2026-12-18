@@ -100,18 +100,31 @@ describe('lockFile', () => {
     async () => {
       const path = target();
       const lock = await lockFile(path, 'test', { refreshMs: 20, staleMs: 400 });
-      await chmod(`${path}.lock`, 0o000);
-      await wait(100);
-      lock.assertHeld();
-      await lock.check();
-      await expect(lock.verify()).rejects.toMatchObject({ name: 'RuntimeStorageError', code: 'EACCES' });
-      // verify() retries: a lock readable again within its retries passes.
-      const verified = lock.verify();
-      setTimeout(() => void chmod(`${path}.lock`, 0o644), 50);
-      await verified;
-      await chmod(`${path}.lock`, 0o000);
-      await wait(600);
-      expect(() => lock.assertHeld()).toThrow(ModelFileBusyError);
+      // The stale window is measured on Date, so only Date is held still: the refresh and verify() retries stay on
+      // real timers, and a loaded machine cannot run the window out before the steps that must land inside it.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        await chmod(`${path}.lock`, 0o000);
+        await wait(100);
+        lock.assertHeld();
+        await lock.check();
+        await expect(lock.verify()).rejects.toMatchObject({ name: 'RuntimeStorageError', code: 'EACCES' });
+        // verify() retries: a lock readable again within its retries passes.
+        const verified = lock.verify();
+        setTimeout(() => void chmod(`${path}.lock`, 0o644), 50);
+        await verified;
+        await chmod(`${path}.lock`, 0o000);
+        vi.setSystemTime(Date.now() + 399);
+        await wait(100);
+        lock.assertHeld();
+        vi.setSystemTime(Date.now() + 2);
+        await vi.waitFor(() => expect(() => lock.assertHeld()).toThrow(ModelFileBusyError), {
+          timeout: 5000,
+          interval: 10,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
       await chmod(`${path}.lock`, 0o644);
       await lock.release();
       expect(JSON.parse(await readFile(`${path}.lock`, 'utf8'))).toMatchObject({ pid: process.pid });
@@ -156,6 +169,7 @@ describe('lockFile', () => {
     await expect(stat(`${path}.lock.takeover`)).rejects.toThrow();
   });
 
+  // 300 trials make the orphaned-guard race fail outright (about 1s idle); the long budget is for a loaded machine.
   it('gives a stale lock behind a stale guard to exactly one of many contenders', async () => {
     for (let trial = 0; trial < 300; trial++) {
       const path = target();
@@ -172,7 +186,7 @@ describe('lockFile', () => {
       await (won[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof lockFile>>>).value.release();
       await expect(stat(`${path}.lock.takeover`)).rejects.toThrow();
     }
-  });
+  }, 120_000);
 
   it('takes over with a guard that is never empty and leaves no draft behind', async () => {
     const path = join(await mkdtemp(join(dir, 'guard-')), 'model.gguf');

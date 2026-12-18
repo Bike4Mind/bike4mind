@@ -14,7 +14,7 @@ import {
   computeWebsiteScore,
 } from '@bike4mind/server-utils/security/securityDashboardScoring';
 import { resolveCheckedAt } from '@bike4mind/server-utils/security/resolveCheckedAt';
-import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
+import { scanFindingsQueueUrl } from '@bike4mind/server-utils/security/scanFindingsQueue';
 import { Logger } from '@bike4mind/observability';
 
 const logger = new Logger({ metadata: { service: 'web-owasp-ingest' } });
@@ -139,39 +139,43 @@ const handler = baseApi<Request, Response>({ auth: false }).post(async (req: Req
     checkedAt,
   } as unknown as ISecurityDashboardSnapshotDocument);
 
-  // Auto-close in the triage worker is only safe when the alert list matches the reported counts.
+  // Tells the consumer whether the alert list covers every reported finding.
   const findingsComplete =
     Array.isArray(alerts) &&
     alerts.length === safeCounts.critical + safeCounts.high + safeCounts.medium + safeCounts.low;
 
-  // Always fan out full payload (with instances) to SecOps Triage queue.
-  // The triage Lambda reads secopsTriageConfig from AdminSettings and decides whether to act.
+  // The full payload (with instances) goes to the scan findings queue when a package contributes one.
   try {
-    await sqsClient.send(
-      new SendMessageCommand({
-        QueueUrl: getSourceQueueUrl('secopsTriageQueue'),
-        MessageBody: JSON.stringify({
-          stage,
-          scanSource: 'web-owasp' as const,
-          snapshotId: snapshot.id,
-          targetUrl,
-          findingsComplete,
-          findings: (alerts || []).map(alert => ({
-            id: alert.id,
-            title: alert.title,
-            severity: alert.severity,
-            description: stripHtml(alert.description) || alert.description,
-            recommendation: stripHtml(alert.recommendation) || alert.recommendation,
-            documentationUrl: alert.documentationUrl,
-            instances: alert.instances ?? [],
-          })),
-        }),
-      })
-    );
-    logger.info('SecOps Triage: published ZAP findings to SQS', { stage, findingCount: alerts?.length ?? 0 });
+    const queueUrl = scanFindingsQueueUrl();
+    if (!queueUrl) {
+      logger.debug('No scan findings queue; ZAP findings not published', { stage });
+    } else {
+      await sqsClient.send(
+        new SendMessageCommand({
+          QueueUrl: queueUrl,
+          MessageBody: JSON.stringify({
+            stage,
+            scanSource: 'web-owasp' as const,
+            snapshotId: snapshot.id,
+            targetUrl,
+            findingsComplete,
+            findings: (alerts || []).map(alert => ({
+              id: alert.id,
+              title: alert.title,
+              severity: alert.severity,
+              description: stripHtml(alert.description) || alert.description,
+              recommendation: stripHtml(alert.recommendation) || alert.recommendation,
+              documentationUrl: alert.documentationUrl,
+              instances: alert.instances ?? [],
+            })),
+          }),
+        })
+      );
+      logger.info('Published ZAP findings to the scan findings queue', { stage, findingCount: alerts?.length ?? 0 });
+    }
   } catch (err) {
-    // Non-fatal: triage fan-out failure must never block the ingest response
-    logger.error('SecOps Triage: failed to publish to SQS (non-fatal)', {
+    // Non-fatal: a failed publish must never block the ingest response
+    logger.error('Failed to publish ZAP findings to the scan findings queue (non-fatal)', {
       error: err instanceof Error ? err.message : String(err),
     });
   }

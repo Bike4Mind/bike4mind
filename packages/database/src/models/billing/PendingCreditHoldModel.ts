@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { CreditHolderType, type CreditHoldRecord } from '@bike4mind/common';
 
@@ -128,7 +129,7 @@ export class PendingCreditHoldRepository {
       .findOneAndUpdate(
         { _id: id, settledAt: { $exists: false } },
         { $set: { settledAt: new Date(), settledCredits }, $unset: { holdKey: 1 } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .lean<PendingCreditHoldDocument>();
     return doc ? toPendingCreditHold(doc) : null;

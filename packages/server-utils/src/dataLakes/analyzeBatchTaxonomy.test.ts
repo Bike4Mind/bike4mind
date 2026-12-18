@@ -22,7 +22,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   userRepository: { findById: async (id: string) => ({ id }) },
 }));
-vi.mock('@bike4mind/llm-adapters', () => ({ getAvailableModels: async () => [{ id: 'gpt-4o-mini' }] }));
+vi.mock('@bike4mind/llm-adapters', () => ({ getAvailableModels: async () => [{ id: 'gpt-6-luna' }] }));
 vi.mock('../billing/meterPlatformCompletion', () => ({
   createCompletionMeter: () => h.meter,
   createRequestCompletionMeter: (...a: unknown[]) => h.createRequestCompletionMeter(...a),
@@ -256,8 +256,8 @@ describe('analyzeBatchTaxonomy', () => {
 
     const { reserve } = h.runTaxonomyInference.mock.calls[0][2];
     await reserve([{ role: 'user', content: 'x' }], 4000);
-    expect(h.meter).toHaveBeenCalledWith({ id: 'gpt-4o-mini' }, [{ role: 'user', content: 'x' }], 4000, [
-      { id: 'gpt-4o-mini' },
+    expect(h.meter).toHaveBeenCalledWith({ id: 'gpt-6-luna' }, [{ role: 'user', content: 'x' }], 4000, [
+      { id: 'gpt-6-luna' },
     ]);
   });
 

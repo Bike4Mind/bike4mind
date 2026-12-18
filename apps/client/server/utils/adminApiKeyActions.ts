@@ -6,9 +6,10 @@ import {
   type AuditTarget,
   type IUserApiKeyDocument,
 } from '@bike4mind/common';
-import { realtimeConnectionRepository, userRepository } from '@bike4mind/database';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
-import { authSessionService } from '@bike4mind/services';
+import { realtimeConnectionRepository } from '@bike4mind/database/models/social/realtimeConnectionRepository';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { endRealtimeConnections } from '@bike4mind/services/authSessionService/endRealtimeConnections';
 
 /** Reads the `[id]` route segment, which is the user API key document id. */
 export function readApiKeyIdParam(req: { query: unknown }): string {
@@ -46,7 +47,7 @@ export const auditKeyRef = (key: Pick<IUserApiKeyDocument, 'id' | 'keyPrefix'>) 
 
 /** Drops the sockets a revoked key opened; never throws (the realtime sweep backstops a failure). */
 export async function endKeyRealtimeConnections(keyId: string, logger: Request['logger']): Promise<void> {
-  await authSessionService.endRealtimeConnections(
+  await endRealtimeConnections(
     { apiKeyId: keyId },
     { db: { realtimeConnections: realtimeConnectionRepository }, logger }
   );

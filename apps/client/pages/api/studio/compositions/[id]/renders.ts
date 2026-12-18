@@ -1,6 +1,7 @@
 /**
  * POST /api/studio/compositions/:id/renders - export the Production: one render job per selected output size, under
- *   one groupId; 202 with the jobs. Credits are held per job and settled on delivery or refunded on failure.
+ *   one groupId; 202 with the jobs. An optional `organization_id` picks the payer, as on the media routes. Credits
+ *   are held per job and settled on delivery or refunded on failure.
  *   Paid-plan only: a free-tier account gets the paid-model ForbiddenError (admins and developers exempt).
  * GET  /api/studio/compositions/:id/renders - the caller's recent render jobs of this Production, newest first.
  *
@@ -47,8 +48,9 @@ const handler = baseApi({ auth: 'jwtOnly' })
       if (!query.success) return res.status(404).json(NOT_FOUND);
       const body = StudioRenderCreateInputSchema.safeParse(req.body);
       if (!body.success) return res.status(400).json({ error: 'invalid_request', issues: body.error.issues });
-      // undefined: bill the caller's active organization, as a first-party session does on every media route.
-      const organizationId = await resolveMediaBillingOrgId(req, undefined);
+      // Omitted: the caller's active organization, as on every media route; null is personal credits. A named org
+      // the caller may not bill throws (403/404) rather than falling back to another payer.
+      const organizationId = await resolveMediaBillingOrgId(req, body.data.organization_id);
       const result = await createRenderJobs(
         {
           user: { id: req.user.id, organizationId, isAdmin: req.user.isAdmin, tags: req.user.tags },

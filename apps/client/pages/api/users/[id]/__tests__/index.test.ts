@@ -53,12 +53,17 @@ vi.mock('@bike4mind/server-utils/middlewares/apiKeyScopeGate', () => ({
 
 import handler from '../index';
 
-const SUBJECT_ID = 'subject-1';
+const SUBJECT_ID = '0123456789abcdef01234567';
 const throttle = { tier: 'shadow', reason: 'x', source: 'admin' };
 const riskSignals = [{ type: 'signup_honeypot', at: new Date('2025-01-01T00:00:00Z') }];
 
-const fire = async (viewer: { id: string; isAdmin: boolean }, viaApiKey = false, scopes: string[] = ['me:read']) => {
-  const { req, res } = createMocks({ method: 'GET', query: { id: SUBJECT_ID } });
+const fire = async (
+  viewer: { id: string; isAdmin: boolean },
+  viaApiKey = false,
+  scopes: string[] = ['me:read'],
+  id = SUBJECT_ID
+) => {
+  const { req, res } = createMocks({ method: 'GET', query: { id } });
   Object.assign(req, { user: viewer, ...(viaApiKey && { apiKeyInfo: { keyId: 'k1', scopes } }) });
   await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, res);
   return res;
@@ -101,6 +106,14 @@ describe('GET /api/users/[id] restricted-tier fields', () => {
     expect(body.username).toBe('subject');
     expect(body).not.toHaveProperty('throttle');
     expect(body).not.toHaveProperty('riskSignals');
+  });
+
+  it('404s a non-ObjectId id without looking it up', async () => {
+    const res = await fire({ id: 'admin-1', isAdmin: true }, false, [], 'api-keys');
+
+    expect(res._getStatusCode()).toBe(404);
+    expect(res._getJSONData()).toEqual({ error: 'User not found' });
+    expect(mockFindById).not.toHaveBeenCalled();
   });
 
   describe('API-key caller', () => {

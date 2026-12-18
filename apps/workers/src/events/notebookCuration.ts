@@ -1,3 +1,4 @@
+import { isTemporarySession } from '@bike4mind/common';
 import { withEventContext } from '@workers/utils/eventContext';
 import { NotebookCurationEvents } from '@bike4mind/server-utils/utils/eventBus';
 import { Session, User } from '@bike4mind/database';
@@ -41,6 +42,11 @@ export const handler = withEventContext(async (event, logger) => {
     const session = await Session.findById(sessionId);
     if (!session) {
       logger.warn(`Session ${sessionId} not found`);
+      return;
+    }
+    // Curation exports the chat into a notebook file, which a temporary session never becomes.
+    if (isTemporarySession(session)) {
+      logger.warn(`Session ${sessionId} is temporary; not curating it`);
       return;
     }
 

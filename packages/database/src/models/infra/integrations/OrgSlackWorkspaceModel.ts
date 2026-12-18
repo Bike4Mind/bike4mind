@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import { IOrgSlackWorkspaceDocument, IOrgSlackWorkspaceRepository, IMongoDocument } from '@bike4mind/common';
 import mongoose, { Schema, Model, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // serverConfig.ts builds its API handler at module load, so stub the middleware and the
 // heavy DB/service deps; the two compute* helpers are thin delegations this test verifies.
@@ -16,15 +16,16 @@ vi.mock('sst', () => ({
 }));
 vi.mock('@server/utils/deploymentMediaOrigins', () => ({ resolveWhatsNewUpstreamOrigin: () => '' }));
 
-vi.mock('@bike4mind/database', () => ({
-  apiKeyRepository: { name: 'apiKeys' },
-  adminSettingsRepository: { name: 'adminSettings' },
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: { name: 'apiKeys' } }));
+const getSettingsValue = vi.fn();
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
+  adminSettingsRepository: { name: 'adminSettings', getSettingsValue: (...a: unknown[]) => getSettingsValue(...a) },
 }));
 
 const resolveToolAvailability = vi.fn().mockResolvedValue({ weather_info: true });
 const getEffectiveLLMApiKeys = vi.fn();
-vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { getEffectiveLLMApiKeys: (...a: unknown[]) => getEffectiveLLMApiKeys(...a) },
+vi.mock('@bike4mind/auth/apiKeyService', () => ({
+  getEffectiveLLMApiKeys: (...a: unknown[]) => getEffectiveLLMApiKeys(...a),
 }));
 vi.mock('@bike4mind/services/llm/toolAvailability', () => ({
   resolveToolAvailability: (...a: unknown[]) => resolveToolAvailability(...a),
@@ -32,7 +33,7 @@ vi.mock('@bike4mind/services/llm/toolAvailability', () => ({
   isLocalEmbedderAvailable: vi.fn(),
 }));
 
-vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: { name: 'getSettingsByNames' } }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: { name: 'getSettingsByNames' } }));
 
 // The resolution rule itself is pinned in packages/server-utils/src/embeddings/effectiveEmbeddingModel.test.ts; what
 // belongs here is only how this route adapts it for the wire.
@@ -54,7 +55,7 @@ describe('computeToolAvailability (thin wrapper over resolveToolAvailability)', 
 
     expect(resolveToolAvailability).toHaveBeenCalledWith(
       'user-1',
-      { db: { apiKeys: { name: 'apiKeys' }, adminSettings: { name: 'adminSettings' } } },
+      { db: { apiKeys: { name: 'apiKeys' }, adminSettings: expect.objectContaining({ name: 'adminSettings' }) } },
       {}
     );
     expect(result).toEqual({ weather_info: true });
@@ -131,6 +132,26 @@ describe('computeEffectiveEmbeddingModel (wire adapter over the shared resolver)
   });
 });
 
+describe('handler key lookup', () => {
+  it('resolves the caller key table once and hands it to both computations', async () => {
+    getEffectiveLLMApiKeys.mockResolvedValue({ openai: 'sk-live' });
+    resolveEffectiveEmbeddingModel.mockResolvedValue('m');
+    const json = vi.fn();
+
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)({ user: { id: 'u' } }, { json });
+
+    expect(getEffectiveLLMApiKeys).toHaveBeenCalledTimes(1);
+    expect(getEffectiveLLMApiKeys).toHaveBeenCalledWith(
+      'u',
+      expect.objectContaining({
+        db: { apiKeys: { name: 'apiKeys' }, adminSettings: expect.objectContaining({ name: 'adminSettings' }) },
+      })
+    );
+    expect(resolveToolAvailability).toHaveBeenCalledWith('u', expect.anything(), { llmKeys: { openai: 'sk-live' } });
+    expect(resolveEffectiveEmbeddingModel).toHaveBeenCalledWith('u', { llmKeys: { openai: 'sk-live' } });
+  });
+});
+
 describe('turnstileSecretConfigured', () => {
   it.each([
     ['a real key', 'real-key', true],
@@ -168,5 +189,41 @@ describe('hiddenAdminSettingKeys', () => {
   it.each(['pr6157', 'my-personal-stage'])('hides nothing on %s', async stage => {
     mockConfig.STAGE = stage;
     expect(await callHandler()).toEqual([]);
+  });
+});
+
+describe('chat completion endpoint urls', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['https://cc.test/', 'https://cc.test/api/ai/v1/completions', 'https://cc.test/api/v1/turns'],
+    ['https://cc.test', 'https://cc.test/api/ai/v1/completions', 'https://cc.test/api/v1/turns'],
+    ['', '', ''],
+  ])('derives both urls from CHAT_COMPLETION_PUBLIC_URL=%j', async (origin, completions, turns) => {
+    vi.stubEnv('CHAT_COMPLETION_PUBLIC_URL', origin);
+    getEffectiveLLMApiKeys.mockResolvedValue({});
+    resolveEffectiveEmbeddingModel.mockResolvedValue('m');
+    const json = vi.fn();
+
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)({ user: { id: 'u' } }, { json });
+
+    const payload = json.mock.calls[0][0];
+    expect(payload.sseCompletionsUrl).toBe(completions);
+    expect(payload.sseTurnsUrl).toBe(turns);
+  });
+
+  it('advertises empty urls when CHAT_COMPLETION_PUBLIC_URL is unset', async () => {
+    vi.stubEnv('CHAT_COMPLETION_PUBLIC_URL', undefined);
+    getEffectiveLLMApiKeys.mockResolvedValue({});
+    resolveEffectiveEmbeddingModel.mockResolvedValue('m');
+    const json = vi.fn();
+
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)({ user: { id: 'u' } }, { json });
+
+    const payload = json.mock.calls[0][0];
+    expect(payload.sseCompletionsUrl).toBe('');
+    expect(payload.sseTurnsUrl).toBe('');
   });
 });

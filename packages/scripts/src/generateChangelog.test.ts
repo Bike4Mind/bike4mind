@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { buildFallbackTitle, extractPRNumber } from './generateChangelog';
 
 describe('extractPRNumber', () => {
@@ -92,5 +92,53 @@ describe('buildFallbackTitle', () => {
   it('degrades to a generic title only when nothing is categorized', () => {
     expect(buildFallbackTitle([])).toBe('Production Release');
     expect(buildFallbackTitle([{ type: 'internal', items: [] }])).toBe('Production Release');
+  });
+});
+
+describe('generateChangelog AI fallback flag', () => {
+  const commits = [{ sha: 'a'.repeat(40), message: 'feat(x): add thing', author: 'dev', date: '2026-01-01T00:00:00Z' }];
+  const meta = { prNumber: null, deployNumber: 1 };
+
+  it('flags the fallback and emits a warning annotation when the backend throws', async () => {
+    vi.resetModules();
+    vi.doMock('@bike4mind/llm-adapters', () => ({
+      AnthropicBedrockBackend: class {
+        async complete() {
+          throw new Error('AccessDeniedException');
+        }
+      },
+    }));
+    vi.doMock('./utils/githubApi', () => ({ getPRWithCommits: vi.fn() }));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { generateChangelog } = await import('./generateChangelog');
+    const result = await generateChangelog(commits, meta);
+    expect(result.aiFallback).toBe(true);
+    expect(
+      log.mock.calls.some(c => String(c[0]).startsWith('::warning::') && String(c[0]).includes('AccessDenied'))
+    ).toBe(true);
+    vi.restoreAllMocks();
+    vi.doUnmock('@bike4mind/llm-adapters');
+    vi.doUnmock('./utils/githubApi');
+  });
+
+  it('reports no fallback when the AI response is valid', async () => {
+    vi.resetModules();
+    const json = JSON.stringify({ title: 'T', sections: [], briefSummary: ['b'] });
+    vi.doMock('@bike4mind/llm-adapters', () => ({
+      AnthropicBedrockBackend: class {
+        async complete(_m: unknown, _msgs: unknown, _o: unknown, cb: (c: string[]) => Promise<void>) {
+          await cb([json]);
+        }
+      },
+    }));
+    vi.doMock('./utils/githubApi', () => ({ getPRWithCommits: vi.fn() }));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { generateChangelog } = await import('./generateChangelog');
+    const result = await generateChangelog(commits, meta);
+    expect(result.aiFallback).toBe(false);
+    vi.restoreAllMocks();
+    vi.doUnmock('@bike4mind/llm-adapters');
+    vi.doUnmock('./utils/githubApi');
   });
 });

@@ -32,8 +32,11 @@ import {
 import { MCP_READ_TOOLS, MCP_TOOLS } from './mcpTools';
 import { loopTool } from './loopTool';
 import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
+import { orchestratorLabelTool } from './orchestratorLabelTool';
+import { PRODUCTION_TOOLS } from './productionTools';
 import { setSessionPullRequest } from './pullRequestTool';
 import { requestDirectory } from './requestDirectoryTool';
+import { APP_TOOLS } from './appTools';
 import { screenCapture } from './screenTools';
 import { bashExecute } from './shellTools';
 import { MODEL_TOOLS } from './modelTools';
@@ -149,6 +152,7 @@ const BY_NAME = new Map(
   [
     ...localTools(false),
     todoWrite,
+    orchestratorLabelTool,
     applyPatch,
     exploreTool,
     ...MEDIA_TOOLS,
@@ -161,6 +165,7 @@ const BY_NAME = new Map(
     taskAssess,
     ...BROWSER_TOOLS,
     screenCapture,
+    ...APP_TOOLS,
     ...SIMULATOR_TOOLS,
     ...MODEL_TOOLS,
     ...MEMORY_TOOLS,
@@ -171,6 +176,7 @@ const BY_NAME = new Map(
     setSessionPullRequest,
     ...MCP_TOOLS,
     ...WEB_TOOLS,
+    ...PRODUCTION_TOOLS,
   ].map(tool => [tool.schema.name, tool])
 );
 
@@ -302,6 +308,11 @@ export function toolsForRequest(options: {
    * typed may run.
    */
   pullRequest?: boolean;
+  /**
+   * A directed session (ChatSession.productionId): the director's production tools, on every turn, as the web
+   * agent executor re-adds them. Needs a signed-in session, like the generation tools.
+   */
+  production?: boolean;
 }): { toolSchema: ToolSchema }[] {
   if (options.studio) return studioTools(options);
   // Shared families first and per-session ones last, so a spawned worker's list is a prefix of
@@ -309,12 +320,16 @@ export function toolsForRequest(options: {
   const available = [
     ...(options.roots.length > 0 ? localTools(usesApplyPatch(options.modelId)) : []),
     todoWrite,
+    // Needs no folder or project: it labels this conversation's own sidebar row.
+    orchestratorLabelTool,
     ...(options.roots.length > 0 && options.explore ? [exploreTool] : []),
     ...(options.media ? MEDIA_TOOLS : []),
     // Writes into the project, so it needs a granted folder as well as a session that generated something.
     ...(options.media && options.roots.length > 0 ? [saveGeneratedImageTool] : []),
     ...(options.browser ? BROWSER_TOOLS : []),
     ...(options.screen ? [screenCapture] : []),
+    // Launching runs a command in a granted folder, and driving shows its windows the way a capture does.
+    ...(options.screen && options.roots.length > 0 ? APP_TOOLS : []),
     ...(options.simulator ? SIMULATOR_TOOLS : []),
     ...(options.model && options.roots.length > 0 ? MODEL_TOOLS : []),
     ...(options.memory ? MEMORY_TOOLS : []),
@@ -336,6 +351,7 @@ export function toolsForRequest(options: {
     // tool list; its run refuses when nobody typed the turn (see pullRequestTool.ts).
     ...(options.pullRequest ? [setSessionPullRequest] : []),
     ...(options.mcpServers && options.ask ? MCP_MANAGE_TOOLS : []),
+    ...(options.production ? PRODUCTION_TOOLS : []),
   ];
   const schemaOf = (tool: ToolDefinition): ToolSchema =>
     tool === sessionSpawn && options.delegates

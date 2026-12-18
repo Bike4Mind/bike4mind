@@ -3,19 +3,24 @@ import { Checkbox, FormControl, FormLabel, Input, Skeleton, Stack, Typography } 
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import {
+  ADMIN_USERS_BULK_ACTION_PERMISSIONS,
   ADMIN_USERS_BULK_MAX,
   ADMIN_USERS_BULK_MAX_CREDIT_ADD,
   ADMIN_USERS_BULK_MAX_CREDIT_TOTAL,
   type AdminUsersBulkAction,
   type AdminUsersBulkActionType,
+  type AdminUsersBulkDetectionGrade,
   type AdminUsersBulkEmailDomains,
+  type AdminUsersBulkResult,
   type AdminUsersBulkPreview,
   type AdminUsersBulkTarget,
 } from '@bike4mind/server-utils/app/utils/adminUsersBulk';
 import { getErrorMessage } from '@client/app/utils/error';
 import { ActionDialog } from '../../shared/ActionDialog';
-import { ADMIN_REASON_PRESETS } from '../../shared/adminReason';
+import { CreditGrantNotice } from '../../shared/CreditGrantNotice';
+import { ADMIN_REASON_PRESETS, type AdminReasonDraft } from '../../shared/adminReason';
 import { SegmentedControl } from '../../shared/SegmentedControl';
+import { useMissingAdminPermission } from '../../shared/MissingPermission';
 import { useUsersBulkResult } from './useUsersBulkResult';
 import { APPROVAL_SUBMITTED_MESSAGE, isApprovalPending } from '@client/app/hooks/data/adminApprovals';
 import { useAdminUsersBulkExecute, useAdminUsersBulkPreview } from './useAdminUsersBulk';
@@ -106,6 +111,12 @@ export const USERS_BULK_ACTION_COPY: Record<AdminUsersBulkActionType, BulkAction
 
 const PREVIEW_DEBOUNCE_MS = 300;
 
+const ZERO_CREDITS_REQUIREMENT = { allOf: ADMIN_USERS_BULK_ACTION_PERMISSIONS.contain };
+
+// Suspend's description with "Credits are kept." swapped for what a ticked "Also set credits to 0" does.
+const SUSPEND_ZERO_CREDITS_DESCRIPTION =
+  'Blocks sign-in and API access, closes open connections, revokes their API keys and cancels Stripe subscriptions of theirs and of organizations they own. A positive credit balance is set to 0.';
+
 const plural = (count: number) => `${count.toLocaleString()} ${count === 1 ? 'user' : 'users'}`;
 
 function useDebounced<T>(value: T, delayMs: number): T {
@@ -185,6 +196,16 @@ function DryRunSummary({ preview, type }: { preview: AdminUsersBulkPreview; type
 }
 
 /**
+ * What a confirmed bulk write did: `pending` when it went to a second admin for approval instead.
+ * `detectionGrade` is the server's report on the detections the request graded, when it ran.
+ */
+export type UsersBulkActionOutcome = {
+  reason: string;
+  pending: boolean;
+  detectionGrade?: AdminUsersBulkResult['detectionGrade'];
+};
+
+/**
  * One audited bulk write over the selected users. The dry run re-runs as the inputs change; the
  * confirmed `eligible` count travels to execute, which refuses with 409 if the cohort moved.
  */
@@ -193,24 +214,43 @@ export function UsersBulkActionDialog({
   target,
   onClose,
   onDone,
+  initialBlockDomains = false,
+  initialReason,
+  initialSetCreditsToZero,
+  detectionGrade,
 }: {
   type: AdminUsersBulkActionType;
   target: AdminUsersBulkTarget;
   onClose: () => void;
-  onDone: () => void;
+  onDone: (outcome: UsersBulkActionOutcome) => void;
+  initialBlockDomains?: boolean;
+  initialReason?: AdminReasonDraft;
+  /**
+   * Offers "Also set credits to 0" on a suspend, ticked or not; left out, a suspend keeps credits as it
+   * always has. Ticked, the batch runs as contain (suspend plus removing any positive balance), so its
+   * dry run counts the credits removed and its undo restores them.
+   */
+  initialSetCreditsToZero?: boolean;
+  /** Detections the batch grades confirmed_abuse once it runs (suspend and contain only); its undo removes the grades. */
+  detectionGrade?: AdminUsersBulkDetectionGrade;
 }) {
   const copy = USERS_BULK_ACTION_COPY[type];
   const [creditMode, setCreditMode] = useState<CreditMode>('set');
   const [amount, setAmount] = useState(type === 'adjustCredits' ? '0' : '');
   const [tag, setTag] = useState('');
-  const [blockDomains, setBlockDomains] = useState(false);
+  const [blockDomains, setBlockDomains] = useState(initialBlockDomains);
+  const [zeroCredits, setZeroCredits] = useState(initialSetCreditsToZero ?? false);
+  const zeroCreditsMissing = useMissingAdminPermission(ZERO_CREDITS_REQUIREMENT);
+  const offersZeroCredits = type === 'suspend' && initialSetCreditsToZero !== undefined;
+  const actionType: AdminUsersBulkActionType =
+    offersZeroCredits && zeroCredits && !zeroCreditsMissing ? 'contain' : type;
   // One key per dialog: a double submit or a retried request replays instead of acting twice.
   const [idempotencyKey] = useState(() => randomUuid());
   const showBulkResult = useUsersBulkResult();
 
   const action = useMemo(
-    () => buildAction(type, creditMode, amount, tag, blockDomains),
-    [type, creditMode, amount, tag, blockDomains]
+    () => buildAction(actionType, creditMode, amount, tag, blockDomains),
+    [actionType, creditMode, amount, tag, blockDomains]
   );
   const debouncedAction = useDebounced(action, PREVIEW_DEBOUNCE_MS);
   const previewRequest = useMemo(
@@ -250,11 +290,15 @@ export function UsersBulkActionDialog({
         idempotencyKey,
         expectedCount: eligible,
         cohortHash: current.cohortHash,
+        ...(detectionGrade ? { detectionGrade } : {}),
       });
-      onDone();
+      const pending = isApprovalPending(result);
+      onDone(pending ? { reason, pending } : { reason, pending, detectionGrade: result.detectionGrade });
       onClose();
-      if (isApprovalPending(result)) {
-        toast.info(`${APPROVAL_SUBMITTED_MESSAGE} No users were changed yet.`);
+      if (pending) {
+        toast.info(
+          `${APPROVAL_SUBMITTED_MESSAGE} No users were changed yet.${detectionGrade ? ' The detections are graded confirmed abuse when it is approved.' : ''}`
+        );
         return;
       }
       showBulkResult(result, copy.done);
@@ -273,8 +317,9 @@ export function UsersBulkActionDialog({
       open
       onClose={onClose}
       title={`${copy.label} ${current ? plural(eligible) : 'users'}`}
-      description={copy.description}
+      description={actionType !== type ? SUSPEND_ZERO_CREDITS_DESCRIPTION : copy.description}
       reasonPresets={copy.reasonPresets}
+      initialReason={initialReason}
       confirmLabel={copy.confirmLabel(current ? plural(eligible) : 'users')}
       onConfirm={onConfirm}
       tone={copy.tone}
@@ -324,8 +369,29 @@ export function UsersBulkActionDialog({
             slotProps={{ input: { 'data-testid': 'admin-users-bulk-block-domains-checkbox' } }}
           />
         )}
+        {offersZeroCredits && (
+          <Stack gap={0.25}>
+            <Checkbox
+              checked={zeroCredits && !zeroCreditsMissing}
+              disabled={!!zeroCreditsMissing}
+              onChange={event => setZeroCredits(event.target.checked)}
+              label="Also set credits to 0"
+              slotProps={{ input: { 'data-testid': 'admin-users-bulk-zero-credits-checkbox' } }}
+            />
+            {zeroCreditsMissing && (
+              <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+                {zeroCreditsMissing}
+              </Typography>
+            )}
+          </Stack>
+        )}
+        {current && type === 'adjustCredits' && (
+          // A batch cannot ask for approval or the typed phrase: a user it would take past the admin's
+          // immediate limit is refused on its own row by the server (tierCap.ts usersBulkCreditGrantCap).
+          <CreditGrantNotice credits={current.creditsGranted} data-testid="admin-users-bulk-grant-value" />
+        )}
         {current ? (
-          <DryRunSummary preview={current} type={type} />
+          <DryRunSummary preview={current} type={actionType} />
         ) : action && !preview.isError ? (
           <Skeleton variant="text" level="body-sm" sx={{ width: '60%' }} />
         ) : null}

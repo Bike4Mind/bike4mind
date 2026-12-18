@@ -5,6 +5,7 @@ import { adminApi, requireAdminPermission } from '@server/middlewares/adminApi';
 import { providerIdSearchAudit } from '@bike4mind/server-utils/admin/usersList/providerIdSearchAudit';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { selfIdsOf } from '@server/admin/usersBulk/actor';
+import { assertCanTargetUsersBulk } from '@server/admin/usersBulk/authorize';
 import { usersBulkPreviewDeps, usersBulkResolveDeps } from '@bike4mind/server-utils/admin/usersBulk/adapters';
 import { previewAdminUsersBulk, resolveAdminUsersBulk } from '@bike4mind/server-utils/admin/usersBulk/resolve';
 import {
@@ -28,6 +29,7 @@ const handler = adminApi({
     asyncHandler(async (req, res) => {
       const { target, action } = AdminUsersBulkPreviewRequestSchema.parse(req.body);
       for (const permission of adminUsersBulkActionPermissions(action)) requireAdminPermission(req, permission);
+      assertCanTargetUsersBulk(req, target);
       const cohort = await resolveAdminUsersBulk(target, selfIdsOf(req.user), usersBulkResolveDeps, new Date(), {
         actorIsFullAdmin: isFullAdmin(req.user),
       });

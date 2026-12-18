@@ -6,13 +6,14 @@
  *
  * DLQ-specific alarms are defined separately in dlqAlarms.ts.
  *
- * Stage-gated: Only deployed to `dev` and `production` stages.
+ * Stage-gated: Only deployed to the `production` stage.
  * Set ENABLE_MONITORING=true to opt in for other stages (e.g., PR previews
  * that touch alarm/dashboard code).
  */
 
 import {
   accountDeletionSweep,
+  lakeDigest,
   dataLakeVectorIndexKeepWarmCron,
   disposableDomainRefreshCron,
   modelDiscoveryCronEnabled,
@@ -51,7 +52,7 @@ import {
   VOICE_METRICS,
 } from '@bike4mind/infra';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 // Retained: this topic was already orphaned before this PR -- no alarm ever pointed at it.
@@ -171,18 +172,20 @@ if (isMonitoredStage) {
    * Alarm: Billing Event Ingest Failures
    *
    * Fires when billing and account events (purchase, payment_failed, subscription_ended, ...)
-   * repeatedly fail to reach Overwatch's ingest endpoint: a network failure or timeout, a 5xx, or
-   * a 4xx or redirect, which means a bad key or OVERWATCH_INGEST_URL. Each failure is an event
-   * dropped for good, since the webhook or worker that sent it succeeds and is not retried, so
-   * revenue and churn reporting would otherwise go quietly short. Three in an hour, not one, so a
-   * single ingest blip stays quiet.
+   * repeatedly fail to reach Overwatch's ingest endpoint: a network failure, timeout, 5xx, 408 or
+   * 429 that outlasted the emitter's retries, or a 4xx or redirect, which means a bad key or
+   * OVERWATCH_INGEST_URL. Each such event is sent to overwatchAnalyticsEmitDLQ for replay rather
+   * than dropped, but revenue and churn reporting stays short until someone replays it. Three in an
+   * hour, not one, so a single ingest blip stays quiet; a dead-letter that also failed is
+   * billingEventIngestLost below.
    *
-   * Metric emitted by: apps/client/server/analytics/emitActiveEvent.ts (INGEST_FAILURE_METRIC)
+   * Metric emitted by: packages/server-utils/src/analytics/emitActiveEvent.ts (INGEST_FAILURE_METRIC)
    * Namespace: Lumina5/Analytics / IngestEmitFailed
    */
   new aws.cloudwatch.MetricAlarm('billingEventIngestFailures', {
     name: `${$app.name}-${$app.stage}-billing-event-ingest-failures`,
-    alarmDescription: 'Billing events are failing to reach Overwatch ingest and are being dropped',
+    alarmDescription:
+      'Billing events are failing to reach Overwatch ingest after retries; they are dead-lettered to overwatchAnalyticsEmitDLQ for replay',
     comparisonOperator: 'GreaterThanOrEqualToThreshold',
     evaluationPeriods: 1,
     metricName: 'IngestEmitFailed',
@@ -193,9 +196,40 @@ if (isMonitoredStage) {
     threshold: 3,
     treatMissingData: 'notBreaching',
     alarmActions: [dlqAlarmTopic.arn],
+    okActions: [dlqAlarmTopic.arn],
     tags: {
       Application: 'Analytics',
       Severity: 'Medium',
+    },
+  });
+
+  /**
+   * Alarm: Billing Event Ingest Lost
+   *
+   * Fires when a billing event failed ingest and could not be dead-lettered either (no queue URL
+   * resolvable in that Lambda, or the SQS send failed). That event is gone for good, so one is
+   * enough to page.
+   *
+   * Metric emitted by: packages/server-utils/src/analytics/emitActiveEvent.ts (INGEST_LOST_METRIC)
+   * Namespace: Lumina5/Analytics / IngestEmitLost
+   */
+  new aws.cloudwatch.MetricAlarm('billingEventIngestLost', {
+    name: `${$app.name}-${$app.stage}-billing-event-ingest-lost`,
+    alarmDescription: 'Billing events failed Overwatch ingest and could not be dead-lettered; they are dropped',
+    comparisonOperator: 'GreaterThanOrEqualToThreshold',
+    evaluationPeriods: 1,
+    metricName: 'IngestEmitLost',
+    namespace: 'Lumina5/Analytics',
+    dimensions: { Stage: $app.stage },
+    period: 300, // 5 minutes
+    statistic: 'Sum',
+    threshold: 1,
+    treatMissingData: 'notBreaching',
+    alarmActions: [dlqAlarmTopic.arn],
+    okActions: [dlqAlarmTopic.arn],
+    tags: {
+      Application: 'Analytics',
+      Severity: 'High',
     },
   });
 
@@ -414,26 +448,29 @@ if (isMonitoredStage) {
    * Monitors the Lambda function itself for execution errors.
    * Complements the application-level failure metric.
    */
-  new aws.cloudwatch.MetricAlarm('webhookDeliveryLambdaErrors', {
-    name: `${$app.name}-${$app.stage}-webhook-delivery-lambda-errors`,
-    alarmDescription: 'Webhook delivery Lambda has errors',
-    comparisonOperator: 'GreaterThanThreshold',
-    evaluationPeriods: 1,
-    metricName: 'Errors',
-    namespace: 'AWS/Lambda',
-    period: 300, // 5 minutes
-    statistic: 'Sum',
-    threshold: 0, // Alert on any error
-    treatMissingData: 'notBreaching',
-    dimensions: {
-      FunctionName: webhookDeliveryQueueSubscription.nodes.function.name,
-    },
-    alarmActions: [dlqAlarmTopic.arn],
-    tags: {
-      Application: 'WebhookDelivery',
-      Severity: 'High',
-    },
-  });
+  // Undefined on a preview, which never runs this consumer (infra/previewQueueConsumers.ts).
+  if (webhookDeliveryQueueSubscription) {
+    new aws.cloudwatch.MetricAlarm('webhookDeliveryLambdaErrors', {
+      name: `${$app.name}-${$app.stage}-webhook-delivery-lambda-errors`,
+      alarmDescription: 'Webhook delivery Lambda has errors',
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      metricName: 'Errors',
+      namespace: 'AWS/Lambda',
+      period: 300, // 5 minutes
+      statistic: 'Sum',
+      threshold: 0, // Alert on any error
+      treatMissingData: 'notBreaching',
+      dimensions: {
+        FunctionName: webhookDeliveryQueueSubscription.nodes.function.name,
+      },
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: {
+        Application: 'WebhookDelivery',
+        Severity: 'High',
+      },
+    });
+  }
 
   /**
    * Alarm: Integration Rate Limit Near Threshold
@@ -1619,6 +1656,40 @@ if (isMonitoredStage) {
     tags: { Application: 'Billing', Severity: 'Medium' },
   });
 
+  // Emitted by apps/workers/src/lib/userSubscriptions/billingBackstop.ts (the invoice webhook) and the
+  // reconciliation cron. Each is a customer Stripe is billing with no one-to-one row, so one is enough to page.
+  const billingBackstopAlarms = [
+    {
+      id: 'duplicateLiveSubscription',
+      slug: 'duplicate-live-subscription',
+      metricName: 'DuplicateLiveSubscription',
+      description: 'A customer has a second live Stripe subscription for the same plan (see Admin > Subscriptions)',
+    },
+    {
+      id: 'renewalWithoutRow',
+      slug: 'renewal-without-row',
+      metricName: 'RenewalWithoutRow',
+      description: 'A paid Stripe renewal has no Subscription row (see Admin > Subscriptions > Mismatched)',
+    },
+  ];
+  for (const { id, slug, metricName, description } of billingBackstopAlarms) {
+    new aws.cloudwatch.MetricAlarm(id, {
+      name: `${$app.name}-${$app.stage}-${slug}`,
+      alarmDescription: description,
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      metricName,
+      namespace: 'Lumina5/Billing',
+      dimensions: { Stage: $app.stage },
+      period: 300,
+      statistic: 'Sum',
+      threshold: 0,
+      treatMissingData: 'notBreaching',
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: { Application: 'Billing', Severity: 'High' },
+    });
+  }
+
   /**
    * Alarm: Data Lake un-chunked rescue sweep, failing enqueues
    *
@@ -2094,6 +2165,37 @@ if (isMonitoredStage) {
       tags: {
         Application: 'AccountDeletion',
         Severity: 'High',
+      },
+    });
+  }
+
+  /**
+   * Alarm: Lake digest failures
+   *
+   * Pages when a daily run could not deliver for any user (a failed mail, read or progress write).
+   * The run counts failures and carries on, so the metric is the signal. A day with no datapoint
+   * (flag off, or the run did not start) is not a breach; a run that dies outright reaches the DLQ.
+   *
+   * Metric emitted by: apps/workers/src/cron/lakeDigest.ts
+   * Namespace: Lumina5/LakeDigest / Failed
+   */
+  if (lakeDigest) {
+    new aws.cloudwatch.MetricAlarm('lakeDigestFailures', {
+      name: `${$app.name}-${$app.stage}-lake-digest-failures`,
+      alarmDescription: 'The daily lake digest failed for at least one user. Check the lakeDigest function logs.',
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 1,
+      metricName: 'Failed',
+      namespace: 'Lumina5/LakeDigest',
+      period: 86400,
+      statistic: 'Sum',
+      threshold: 0,
+      treatMissingData: 'notBreaching',
+      dimensions: { Stage: $app.stage },
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: {
+        Application: 'DataLakes',
+        Severity: 'Medium',
       },
     });
   }

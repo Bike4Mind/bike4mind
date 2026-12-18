@@ -36,11 +36,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   spaceRepository: {},
+  spaceAuditRepository: {},
   userRepository: { findById: mocks.findUser },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
+vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({ spaceRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: mocks.findUser } }));
 vi.mock('@bike4mind/services', () => ({
   spaceService: { joinViaDomain: mocks.joinViaDomain, listDomainSuggestions: mocks.listDomainSuggestions },
+}));
+vi.mock('@bike4mind/services/spaceService', () => ({
+  joinViaDomain: mocks.joinViaDomain,
+  listDomainSuggestions: mocks.listDomainSuggestions,
 }));
 vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: async () => ({}),

@@ -9,18 +9,18 @@ const { uploadMock, leanMock } = vi.hoisted(() => ({
 }));
 
 vi.mock('sst', () => ({ Resource: { appFilesBucket: { name: 'test-bucket' } } }));
-vi.mock('@bike4mind/fab-pipeline', () => ({
+vi.mock('@bike4mind/fab-pipeline/storage', () => ({
   // class so `new S3Storage(...)` is constructable; every instance shares the upload spy.
   S3Storage: class {
     upload = uploadMock;
   },
 }));
-vi.mock('@bike4mind/database/infra', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   AdminSettings: { find: vi.fn(() => ({ lean: leanMock })) },
 }));
 
 // Imported dynamically (after the vi.mock factories above are hoisted) so Vite's static
-// import-analysis doesn't eagerly resolve @bike4mind/fab-pipeline - mirrors storage/index.test.ts.
+// import-analysis doesn't eagerly resolve @bike4mind/fab-pipeline/storage - mirrors storage/index.test.ts.
 const loadModule = () => import('./publicSettingsArtifact');
 
 describe('publicSettingsArtifact', () => {

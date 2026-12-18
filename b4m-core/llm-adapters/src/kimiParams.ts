@@ -19,14 +19,13 @@ export type KimiEffort = (typeof KIMI_EFFORT_LEVELS)[number];
  * Takes `reasoning_effort`. K3 only, and K3 always reasons - there is no way to
  * turn thinking off, so the parameter selects depth, never whether.
  */
-const EFFORT_MODELS: ReadonlySet<string> = new Set<string>([ChatModels.KIMI_K3]);
+const EFFORT_MODELS: ReadonlySet<string> = new Set<string>([ChatModels.KIMI_K3, ChatModels.KIMI_K3_1_PRO]);
 
 /** Takes the `thinking` object instead of `reasoning_effort`. */
 const THINKING_MODELS: ReadonlySet<string> = new Set<string>([
   ChatModels.KIMI_K2_7_CODE,
   ChatModels.KIMI_K2_7_CODE_HIGHSPEED,
   ChatModels.KIMI_K2_6,
-  ChatModels.KIMI_K2_5,
 ]);
 
 /**
@@ -57,10 +56,10 @@ const NO_REQUIRED_TOOL_CHOICE: ReadonlySet<string> = new Set<string>([
 /** Every Kimi id this build ships, direct-served. Bedrock-served Kimi is not here. */
 export const KIMI_MODELS: ReadonlySet<string> = new Set<string>([
   ChatModels.KIMI_K3,
+  ChatModels.KIMI_K3_1_PRO,
   ChatModels.KIMI_K2_7_CODE,
   ChatModels.KIMI_K2_7_CODE_HIGHSPEED,
   ChatModels.KIMI_K2_6,
-  ChatModels.KIMI_K2_5,
 ]);
 
 /**

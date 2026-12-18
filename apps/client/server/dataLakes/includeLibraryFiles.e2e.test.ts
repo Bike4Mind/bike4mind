@@ -104,6 +104,7 @@ async function forcedRetrievalCitables(s: SessionShape): Promise<string[]> {
     user: { id: userId, tags: [], groups: [] },
     db,
     resolveEntitlementKeys: async () => ({ keys: [], resolved: true }),
+    resolveFollowedLakeIds: async () => undefined,
     sendStatusUpdate: async () => undefined,
   };
   const feature = new KnowledgeRetrievalFeature(

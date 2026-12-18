@@ -16,10 +16,14 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 const mockFindBySettingName = vi.fn();
 const mockUserCount = vi.fn();
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   adminSettingsRepository: {
     findBySettingName: (...a: unknown[]) => mockFindBySettingName(...a),
   },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
   userRepository: {
     count: (...a: unknown[]) => mockUserCount(...a),
   },

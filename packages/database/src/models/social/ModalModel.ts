@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { IModalDocument } from '@bike4mind/common';
 import { IndividualCounterSchema } from '../infra/ops/CounterModel';
@@ -103,22 +104,21 @@ ModalSchema.index(
   {
     unique: true,
     partialFilterExpression: {
-      'generationMetadata.generatedDate': { $exists: true, $ne: null },
+      'generationMetadata.generatedDate': { $type: 'string' },
     },
     name: 'generation_date_environment_unique',
   }
 );
 
-// Sparse unique index on sourceModalId: at most one row per production modal.
-// Only indexes documents where sourceModalId exists, which only historical
+// Partial unique index on sourceModalId: at most one row per production modal.
+// Only indexes documents where sourceModalId is a string, which only historical
 // fork-imported rows carry.
 ModalSchema.index(
   { 'generationMetadata.sourceModalId': 1 },
   {
     unique: true,
-    sparse: true,
     partialFilterExpression: {
-      'generationMetadata.sourceModalId': { $exists: true, $ne: null },
+      'generationMetadata.sourceModalId': { $type: 'string' },
     },
     name: 'source_modal_id_unique',
   }
@@ -139,9 +139,8 @@ ModalSchema.index(
 ModalSchema.index(
   { 'generationMetadata.sourceModalId': 1, 'generationMetadata.importedFrom': 1 },
   {
-    sparse: true,
     partialFilterExpression: {
-      'generationMetadata.sourceModalId': { $exists: true, $ne: null },
+      'generationMetadata.sourceModalId': { $type: 'string' },
       'generationMetadata.importedFrom': 'production',
     },
     name: 'sync_query_index',

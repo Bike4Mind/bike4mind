@@ -5,8 +5,9 @@ import {
   IProjectRepository,
   IUserDocument,
   IUserRepository,
+  NotFoundError,
+  secureParameters,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { canonicalId } from '../utils/objectIds';
 import { revokeProjectFileGrants } from './revokeProjectFileGrants';

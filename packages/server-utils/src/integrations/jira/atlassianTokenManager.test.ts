@@ -8,8 +8,8 @@ const { findById, userUpdate, mcpFindOne, mcpUpdate } = vi.hoisted(() => ({
   mcpUpdate: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
-  userRepository: { findById, update: userUpdate },
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById, update: userUpdate } }));
+vi.mock('@bike4mind/database/models/ai/McpServerModel', () => ({
   mcpServerRepository: { findOne: mcpFindOne, update: mcpUpdate },
 }));
 vi.mock('./atlassianConfig', () => ({

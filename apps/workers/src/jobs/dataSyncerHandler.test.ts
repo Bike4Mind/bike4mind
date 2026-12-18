@@ -162,6 +162,16 @@ describe('dataSyncerHandler', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('treats a tagged preview stage as a preview environment', async () => {
+    process.env.SEED_STAGE_NAME = 'pr-demo-123';
+
+    const result = await invoke();
+
+    expect(result).toMatchObject({ success: true });
+    expect(result?.message).not.toContain('is not a preview');
+    expect(inserted.get('adminsettings')).toBe(1);
+  });
+
   it('refuses to sync into a non-preview stage', async () => {
     process.env.SEED_STAGE_NAME = 'staging';
 
@@ -505,7 +515,11 @@ describe('strict seed result', () => {
     state.marker = { syncedAt: new Date() };
     expect(await strict()).toMatchObject({ status: 'failed' });
   });
-  it.each(['', 'production', 'pr0', 'pr001'])('rejects non-canonical stage %s', async stage => {
+  it('accepts a tagged preview stage', async () => {
+    vi.stubEnv('SEED_STAGE_NAME', 'pr-demo-123');
+    expect(await strict()).not.toMatchObject({ status: 'misconfigured' });
+  });
+  it.each(['', 'production', 'pr0', 'pr001', 'pr-demo-0'])('rejects non-canonical stage %s', async stage => {
     vi.stubEnv('SEED_STAGE_NAME', stage);
     expect(await strict()).toMatchObject({ schemaVersion: 1, status: 'misconfigured' });
   });

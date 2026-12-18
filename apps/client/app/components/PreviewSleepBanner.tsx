@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Box, Button, Typography } from '@mui/joy';
 import { api } from '@client/app/contexts/ApiContext';
 import { useIsTablet } from '@client/app/hooks/useIsMobile';
+import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 
 interface PreviewSleepStatus {
   asleep: boolean;
@@ -79,13 +80,14 @@ const PreviewSleepBanner = ({ placement }: { placement: 'sidenav' | 'floating' }
   if (placement === 'sidenav') return alert;
   return (
     <Box
+      data-testid="preview-sleep-banner-float"
       sx={{
         position: 'fixed',
         top: 'calc(var(--notebook-header-height, 0px) + 8px)',
         left: '50%',
         transform: 'translateX(-50%)',
         width: 'min(92vw, 420px)',
-        zIndex: 1200,
+        zIndex: `calc(${NAV_DRAWER_Z_INDEX} - 1)`,
       }}
     >
       {alert}

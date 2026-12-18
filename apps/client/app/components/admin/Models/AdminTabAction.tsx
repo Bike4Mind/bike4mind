@@ -6,14 +6,27 @@ import { canOpenAdminTab } from '../adminTabPermissions';
 
 export const TAB_NOT_OPEN_MESSAGE = 'Only full administrators can open this page';
 
-/** Wraps a link from Models into another admin tab: disabled, with the reason, when the signed-in admin cannot open it. */
-export function AdminTabAction({ tab, children }: { tab: AdminTab; children: (disabled: boolean) => ReactElement }) {
+/**
+ * Wraps a link into another admin tab: disabled, with `message` on hover and focus, when the signed-in admin cannot
+ * open it. Pass the tab the link lands on, which for a retired tab is the page that replaced it.
+ */
+export function AdminTabAction({
+  tab,
+  message = TAB_NOT_OPEN_MESSAGE,
+  testId = 'models-tab-blocked-action',
+  children,
+}: {
+  tab: AdminTab;
+  message?: string;
+  testId?: string;
+  children: (disabled: boolean) => ReactElement;
+}) {
   const { currentUser } = useUser();
   if (canOpenAdminTab(currentUser, tab)) return children(false);
   return (
-    <Tooltip title={TAB_NOT_OPEN_MESSAGE}>
+    <Tooltip title={message}>
       {/* In a table row, a click on the disabled control must not open the row. */}
-      <span tabIndex={0} onClick={event => event.stopPropagation()} data-testid="models-tab-blocked-action">
+      <span tabIndex={0} onClick={event => event.stopPropagation()} data-testid={testId}>
         {children(true)}
       </span>
     </Tooltip>

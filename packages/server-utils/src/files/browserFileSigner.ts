@@ -1,5 +1,5 @@
 import { hkdfSync } from 'crypto';
-import { mintFileContentSig } from '@bike4mind/utils';
+import { mintFileContentSig } from '@bike4mind/utils/fileContentToken';
 import type { fabFilesService } from '@bike4mind/services';
 import { Config } from '../utils/config';
 import { getFilesStorage } from '../utils/storage/index';

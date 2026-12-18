@@ -3,7 +3,7 @@ import { z } from 'zod';
 /** Highlights job fields; on the What's New queue the message is `WhatsNewHighlightsJobSchema`, which adds `kind`. */
 export const WhatsNewHighlightsPayloadSchema = z.object({
   /** Unique ID for tracking this generation request */
-  correlationId: z.string(),
+  correlationId: z.string().min(1).max(128),
   /** Environment where highlights are being generated */
   environment: z.enum(['dev', 'production']),
   /** Start date for the release-note query (YYYY-MM-DD format) */

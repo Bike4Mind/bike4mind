@@ -11,8 +11,9 @@ import {
   SettingValue,
   SETTING_SCOPE_PRECEDENCE,
   settingsMap,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
 } from '@bike4mind/common';
-import { getScopedOverrides, getSettingsByNames, getSettingsValue, scopedOverrideKey } from '@bike4mind/utils';
+import { getScopedOverrides, getSettingsByNames, getSettingsValue, scopedOverrideKey } from '@bike4mind/utils/settings';
 import { Logger } from '@bike4mind/observability';
 
 /**
@@ -422,8 +423,13 @@ export function scopeForLake(lake: {
   id?: string;
   createdByUserId: string;
   organizationId?: string | null;
+  ownerKind: 'platform' | undefined;
 }): SettingScope {
   const orgId = lake.organizationId || undefined; // '' (org-less lake convention) counts as absent
+  if (lake.ownerKind === 'platform') {
+    // The platform principal's rung, never the creator's: overrides written for the creator must not act on it.
+    return { owner: { id: PLATFORM_LAKES_SYSTEM_USER_ID, type: CreditHolderType.User }, lakeId: lake.id };
+  }
   return {
     organizationId: orgId,
     owner: orgId

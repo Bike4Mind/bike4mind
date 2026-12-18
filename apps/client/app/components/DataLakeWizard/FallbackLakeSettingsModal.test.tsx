@@ -8,6 +8,9 @@ import { FallbackLakeSettingsModal } from './FallbackLakeSettingsModal';
 
 const updateMutate = vi.fn();
 
+vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
+  useAdminSettings: () => ({ getSetting: (_key: string, fallback = '') => fallback }),
+}));
 vi.mock('@client/app/hooks/data/dataLakes', () => ({
   useUpdateFallbackLakeSettings: () => ({ mutate: updateMutate, isPending: false }),
 }));
@@ -36,7 +39,7 @@ const Wrapper = ({ children }: { children: ReactNode }) => (
 
 const lake = {
   id: 'opti-knowledge',
-  name: 'OptiHashi Knowledge',
+  name: 'Premium Knowledge',
   groundingMode: 'retrieve' as const,
   preferredSystemPromptId: '',
   systemPrompt: '',

@@ -128,7 +128,7 @@ describe('POST /api/users/:id/confirm-photo', () => {
     expect(mockUserFindOneAndUpdate).toHaveBeenCalledWith(
       { _id: OWN },
       { photoUrl: NEW_KEY },
-      { new: false, session: transactionSession }
+      { returnDocument: 'before', session: transactionSession }
     );
     expect(mockStorageDelete).toHaveBeenCalledWith(OLD_KEY);
     expect(mockAppFileFindOne).toHaveBeenCalledWith(
@@ -241,7 +241,7 @@ describe('POST /api/users/:id/confirm-photo', () => {
     expect(mockUserFindOneAndUpdate).toHaveBeenCalledWith(
       { _id: OWN },
       { photoUrl: NEW_KEY },
-      { new: false, session: transactionSession }
+      { returnDocument: 'before', session: transactionSession }
     );
     expect(mockAppFileFindOneAndDelete).not.toHaveBeenCalled();
     expect(mockStorageDelete).not.toHaveBeenCalled();
@@ -352,7 +352,7 @@ describe('POST /api/users/:id/confirm-photo', () => {
     expect(mockUserFindOneAndUpdate).toHaveBeenCalledWith(
       { _id: OWN },
       { photoUrl: NEW_KEY },
-      { new: false, session: transactionSession }
+      { returnDocument: 'before', session: transactionSession }
     );
   });
 });

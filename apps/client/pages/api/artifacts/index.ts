@@ -1,6 +1,9 @@
 import {
   ApiKeyScope,
   ARTIFACTS_DISABLED_ERROR,
+  ArtifactAccessLevelSchema,
+  ArtifactListSortBySchema,
+  ArtifactLiveStatusFilterSchema,
   ArtifactTypeSchema,
   queryBool,
   readExperimentalFeaturePreference,
@@ -13,11 +16,16 @@ import {
   artifactVersionRepository,
 } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
+import { artifactLiveStateReader, artifactSourceReader } from '@server/services/artifacts/artifactListReaders';
+import { artifactLibraryQuery } from '@server/services/artifacts/artifactLibraryQuery';
 import { baseApi } from '@server/middlewares/baseApi';
+import { respond } from '@server/utils/respond';
+import { artifactShareAudience, enforceExposureCeiling, requestExposureCeiling } from '@server/sharing/exposureCeiling';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveUserArtifactGate } from '@bike4mind/server-utils/utils/artifactGate';
 import { createArtifactSourceRefsGuard } from '@bike4mind/server-utils/utils/artifactSourceRefsGuards';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
+import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import type { Request } from 'express';
 import { z } from 'zod';
 import qs from 'qs';
@@ -25,10 +33,11 @@ import qs from 'qs';
 const ListArtifactsSchema = z.object({
   limit: z.coerce.number().min(1).max(100).prefault(20),
   offset: z.coerce.number().min(0).prefault(0),
-  sortBy: z.enum(['type', 'title', 'createdAt', 'updatedAt']).prefault('createdAt'),
+  sortBy: ArtifactListSortBySchema.prefault('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).prefault('desc'),
   includeDeleted: queryBool,
-  type: z.string().optional(),
+  // Repeat the param to match any of several: `type=code&type=python`.
+  type: z.union([z.string(), z.array(z.string()).min(1)]).optional(),
   status: z.enum(['draft', 'review', 'published', 'archived']).optional(),
   visibility: z.enum(['private', 'project', 'organization', 'public']).optional(),
   projectId: z.string().optional(),
@@ -36,7 +45,13 @@ const ListArtifactsSchema = z.object({
   // A plain string: qs.parse turns `identifier[$ne]=x` into an object, which this rejects.
   identifier: z.string().min(1).optional(),
   tags: z.array(z.string()).prefault([]),
+  excludeTags: z.array(z.string()).prefault([]),
   search: z.string().optional(),
+  liveStatus: ArtifactLiveStatusFilterSchema.optional(),
+  access: z.union([ArtifactAccessLevelSchema, z.array(ArtifactAccessLevelSchema).min(1)]).optional(),
+  facets: queryBool,
+  // Merge in the live pages with no artifact row and order live first; the web library sends it.
+  includePages: queryBool,
 });
 
 const CreateArtifactSchema = z.object({
@@ -64,6 +79,19 @@ const CreateArtifactSchema = z.object({
     })
     .optional(),
   metadata: z.record(z.string(), z.unknown()).prefault({}),
+});
+
+// The answer to a create whose id the caller already saved: enough to identify the row, never its
+// permissions, owner, or metadata.
+const ExistingArtifactResponseSchema = z.object({
+  artifact: z.object({
+    id: z.string(),
+    type: z.string(),
+    title: z.string(),
+    version: z.number(),
+    identifier: z.string().nullish(),
+    sessionId: z.string().nullish(),
+  }),
 });
 
 /**
@@ -123,6 +151,9 @@ const handler = baseApi({
         db: {
           artifacts: artifactRepository as any,
         },
+        liveState: artifactLiveStateReader,
+        sources: artifactSourceReader,
+        library: artifactLibraryQuery,
       });
 
       return res.json(result);
@@ -148,6 +179,11 @@ const handler = baseApi({
       }
 
       const validatedData = CreateArtifactSchema.parse(req.body);
+      await enforceExposureCeiling(
+        requestExposureCeiling(req),
+        'Sharing this artifact',
+        artifactShareAudience(userId, validatedData)
+      );
 
       validatedData.organizationId = await resolveActiveOrg(req as Request, validatedData.organizationId);
 
@@ -155,14 +191,29 @@ const handler = baseApi({
         return res.status(403).json({ error: ARTIFACTS_DISABLED_ERROR });
       }
 
-      const result = await artifactService.create(userId, validatedData, {
-        assertSourceRefsAccessible: createArtifactSourceRefsGuard(user),
-        db: {
-          artifacts: artifactRepository as any,
-          artifactContents: artifactContentRepository as any,
-          artifactVersions: artifactVersionRepository as any,
-        },
-      });
+      let result;
+      try {
+        result = await artifactService.create(userId, validatedData, {
+          assertSourceRefsAccessible: createArtifactSourceRefsGuard(user),
+          db: {
+            artifacts: artifactRepository as any,
+            artifactContents: artifactContentRepository as any,
+            artifactVersions: artifactVersionRepository as any,
+          },
+        });
+      } catch (err: unknown) {
+        // Every open client of a notebook saves the same reply under the same id (see
+        // getArtifactTimestamp), so a duplicate id means another client already saved it.
+        if (!isDuplicateKeyError(err) || !validatedData.id) {
+          throw err;
+        }
+        const existing = await artifactRepository.findOne({ id: validatedData.id });
+        if (existing && existing.userId === userId && !existing.deletedAt) {
+          return respond(res, ExistingArtifactResponseSchema, { artifact: existing });
+        }
+        // Someone else's row, or the winning write has not reached the artifact row yet.
+        return res.status(409).json({ error: 'An artifact with this id already exists' });
+      }
 
       return res.status(201).json(result);
     })

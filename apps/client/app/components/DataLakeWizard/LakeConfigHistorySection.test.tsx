@@ -142,14 +142,14 @@ describe('describeLakeConfigChange', () => {
 
   it('renders status with the labels the rest of the UI uses', () => {
     expect(describeLakeConfigChange({ field: 'status', kind: 'literal', before: 'draft', after: 'active' })).toBe(
-      'Draft -> Published'
+      'Draft -> Live'
     );
     expect(describeLakeConfigChange({ field: 'status', kind: 'literal', after: 'draft' })).toBe('set to Draft');
   });
 
   it('degrades an unknown stored status to its raw value', () => {
     expect(describeLakeConfigChange({ field: 'status', kind: 'literal', before: 'active', after: 'frozen' })).toBe(
-      'Published -> frozen'
+      'Live -> frozen'
     );
   });
 

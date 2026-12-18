@@ -1,6 +1,9 @@
-import { User, publishedArtifactViewAuditRepository } from '@bike4mind/database';
+import { User } from '@bike4mind/database/models/auth/UserModel';
+import {
+  publishedArtifactViewAuditRepository,
+  type PublishedArtifactViewGateKind,
+} from '@bike4mind/database/models/content/PublishedArtifactViewAuditModel';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
-import type { PublishedArtifactViewGateKind } from '@bike4mind/database';
 
 export interface RecordGatedViewInput {
   publicId: string;

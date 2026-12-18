@@ -31,6 +31,27 @@ vi.mock('@server/auth/trustedDevice', () => ({ clearTrustedDeviceCookie: (...a: 
 const mockRevokeAllForUser = vi.fn();
 const mockFindById = vi.fn();
 const mockRemovePasskeys = vi.fn();
+vi.mock('@bike4mind/auth/mfaService/utils', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userHasMFAConfigured: root.mfaService.userHasMFAConfigured,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/PasskeyCredentialModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    passkeyCredentialRepository: root.passkeyCredentialRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   realtimeConnectionRepository: { endConnections: vi.fn().mockResolvedValue({ connectionIds: [] }) },
   userRepository: { findById: (...a: any[]) => mockFindById(...a) },

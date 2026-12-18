@@ -2,7 +2,14 @@ import { useState } from 'react';
 import Checkbox from '@mui/joy/Checkbox';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import { AUTO_FIX_LABEL, type PrActionResult, type PrBarState, type PrOption } from '@shared/pullRequest';
+import {
+  AUTO_FIX_LABEL,
+  AUTO_REVIEW_LABEL,
+  isReviewerBinding,
+  type PrActionResult,
+  type PrBarState,
+  type PrOption,
+} from '@shared/pullRequest';
 
 /** One line under the auto-merge box saying who merges and what it is waiting for. */
 export function autoMergeDescription(state: PrBarState): string {
@@ -20,6 +27,14 @@ export function autoFixDescription(state: PrBarState): string {
   if (note) return note;
   if (status === 'exhausted') return `Gave up after ${max} attempts. Re-check the box to allow more.`;
   return `Watching for failed checks, merge conflicts and new review comments. ${attempts} of ${max} attempts used.`;
+}
+
+/** One line under the auto review box: what it is doing now, and how many reviews are left. */
+export function autoReviewDescription(state: PrBarState): string {
+  const { status, attempts, max, note } = state.autoReview;
+  if (note) return note;
+  if (status === 'exhausted') return `Stopped after ${max} reviews. Re-check the box to allow more.`;
+  return `Watching for new commits after your change request, a dismissed approval, or a re-request. ${attempts} of ${max} reviews used.`;
 }
 
 /**
@@ -48,26 +63,53 @@ export function PrAutomations({
 
   const snapshot = state.snapshot;
   const noMethod = !!snapshot && snapshot.repoSettings.allowedMethods.length === 0;
+  // A reviewer re-reviews; only the author's own session may push fixes to the branch.
+  const reviewer = isReviewerBinding(binding);
 
   return (
     <Stack spacing={0.75} data-testid="pr-ci-automations">
-      <Checkbox
-        size="sm"
-        label={AUTO_FIX_LABEL}
-        checked={binding.autoFix === true}
-        disabled={busy !== null}
-        onChange={event => toggle('autoFix', event.target.checked)}
-        slotProps={{ input: { 'data-testid': 'pr-ci-autofix-checkbox' } }}
-      />
-      {binding.autoFix && (
-        <Typography
-          level="body-xs"
-          textColor={state.autoFix.status === 'exhausted' ? 'warning.plainColor' : 'text.tertiary'}
-          sx={{ pl: 3.5 }}
-          data-testid="pr-ci-autofix-note"
-        >
-          {autoFixDescription(state)}
-        </Typography>
+      {reviewer ? (
+        <>
+          <Checkbox
+            size="sm"
+            label={AUTO_REVIEW_LABEL}
+            checked={binding.autoReview === true}
+            disabled={busy !== null}
+            onChange={event => toggle('autoReview', event.target.checked)}
+            slotProps={{ input: { 'data-testid': 'pr-review-auto-checkbox' } }}
+          />
+          {binding.autoReview && (
+            <Typography
+              level="body-xs"
+              textColor={state.autoReview.status === 'exhausted' ? 'warning.plainColor' : 'text.tertiary'}
+              sx={{ pl: 3.5 }}
+              data-testid="pr-review-auto-note"
+            >
+              {autoReviewDescription(state)}
+            </Typography>
+          )}
+        </>
+      ) : (
+        <>
+          <Checkbox
+            size="sm"
+            label={AUTO_FIX_LABEL}
+            checked={binding.autoFix === true}
+            disabled={busy !== null}
+            onChange={event => toggle('autoFix', event.target.checked)}
+            slotProps={{ input: { 'data-testid': 'pr-ci-autofix-checkbox' } }}
+          />
+          {binding.autoFix && (
+            <Typography
+              level="body-xs"
+              textColor={state.autoFix.status === 'exhausted' ? 'warning.plainColor' : 'text.tertiary'}
+              sx={{ pl: 3.5 }}
+              data-testid="pr-ci-autofix-note"
+            >
+              {autoFixDescription(state)}
+            </Typography>
+          )}
+        </>
       )}
       <Checkbox
         size="sm"

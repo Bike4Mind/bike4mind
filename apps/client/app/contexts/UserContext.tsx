@@ -497,7 +497,10 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
             // was revoked server-side (password reset / MFA change / unlink) -
             // drop the token and force re-auth. See shouldRevokeForTokenVersion
             // for why a legacy (version-less) token is NOT exempted.
-            if (shouldRevokeForTokenVersion({ accessToken, userTokenVersion: data.tokenVersion })) {
+            // Read at push time rather than captured: an accessToken dependency would re-create this
+            // callback on every refresh and resubscribe the users collection each time.
+            const currentToken = useAccessToken.getState().accessToken;
+            if (shouldRevokeForTokenVersion({ accessToken: currentToken, userTokenVersion: data.tokenVersion })) {
               // Session revoked server-side. markSessionRevoked() clears every token
               // (including the impersonation return tokens, so an admin's stashed return
               // credential can't survive a hard revocation) and stamps expiredReason:
@@ -522,7 +525,7 @@ export const UserProvider: React.FC<UserProviderProps> = ({ children }) => {
           }
         }
       },
-      [setCurrentUser, userId, accessToken]
+      [setCurrentUser, userId]
     ),
     { fetchInitialData: true }
   );

@@ -92,8 +92,16 @@ export class DataLakePage extends BasePage {
   settingsBtn(id: string): Locator {
     return this.lakeInfo.getByTestId(`datalake-settings-btn-${id}`);
   }
+  moreBtn(id: string): Locator {
+    return this.lakeInfo.getByTestId(`datalake-more-btn-${id}`);
+  }
+  /** Lifecycle and maintenance actions (Archive, Access, Research, ...) sit behind More. */
+  async openMoreMenu(id: string): Promise<void> {
+    await this.moreBtn(id).click();
+  }
+  /** Inside the More menu, which renders in a portal outside lakeInfo: call openMoreMenu first. */
   archiveBtn(id: string): Locator {
-    return this.lakeInfo.getByTestId(`datalake-archive-btn-${id}`);
+    return this.page.getByTestId(`datalake-archive-btn-${id}`);
   }
 
   // ── Wizard ────────────────────────────────────────────────────────────────
@@ -400,6 +408,7 @@ export class DataLakePage extends BasePage {
     // filter on, unlike the upload's.
     const errorToast = this.page.locator('[data-sonner-toast][data-type="error"]');
     const errorsBefore = await errorToast.count();
+    await this.openMoreMenu(id);
     await this.archiveBtn(id).click();
 
     // Archive cancels in-flight batches and soft-hides files server-side, then invalidates and

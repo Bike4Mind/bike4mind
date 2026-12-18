@@ -11,17 +11,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   evaluate: vi.fn(),
   recordUsage: vi.fn(),
+  recordFailureUsage: vi.fn(),
   payerCanFund: vi.fn(),
   availableModels: vi.fn(),
+  findSession: vi.fn(),
 }));
 
-vi.mock('@workers/utils/eventContext', () => ({ withEventContext: (handler: unknown) => handler }));
+vi.mock('@workers/utils/eventContext', () => ({
+  withEventContext: (handler: (event: unknown, context: unknown) => unknown) => (event: unknown) =>
+    handler(event, logger),
+}));
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
   LLMEvents: { CompletionCompleted: { schema: { parse: (properties: unknown) => properties } } },
 }));
 vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   adminSettingsRepository: {},
+  sessionRepository: { findById: h.findSession },
   Memento: { find: vi.fn(() => ({ select: async () => [] })), create: vi.fn(), updateOne: vi.fn() },
 }));
 vi.mock('@bike4mind/utils', () => ({ getSettingsByNames: vi.fn() }));
@@ -44,12 +50,16 @@ vi.mock('@bike4mind/server-utils/utils/mementoEmbedding', () => ({ generateMemen
 vi.mock('@workers/events/recordSessionOperationalUsage', () => ({ recordSessionOperationalUsage: h.recordUsage }));
 vi.mock('@workers/events/sessionOperationalCreditGate', () => ({ payerCanFundSessionOperation: h.payerCanFund }));
 
+import { Memento } from '@bike4mind/database';
 import { apiKeyService } from '@bike4mind/services';
 import { handler } from './createMemento';
+import { ModelBackend } from '@bike4mind/common';
+
+vi.mock('./mementoFailureUsage', () => ({ recordMementoFailureUsage: h.recordFailureUsage }));
 
 const logger = { updateMetadata: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn() };
-const run = () =>
-  (handler as unknown as (event: unknown, logger: unknown) => Promise<void>)(
+const run = (context?: Parameters<typeof handler>[1]) =>
+  (handler as unknown as (event: unknown, context: unknown) => Promise<void>)(
     {
       properties: {
         userId: 'user-1',
@@ -61,13 +71,14 @@ const run = () =>
         enableMementosV2: false,
       },
     },
-    logger
+    context
   );
 
 describe('createMemento evaluation usage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.payerCanFund.mockResolvedValue(true);
+    h.findSession.mockResolvedValue({ id: 'session-1' });
   });
 
   it("records the evaluation call as the session owner's operational usage", async () => {
@@ -124,5 +135,80 @@ describe('createMemento evaluation usage', () => {
 
     const [{ resolveModelInfo }] = h.payerCanFund.mock.calls[0];
     await expect(resolveModelInfo()).rejects.toThrow('chat-model');
+  });
+
+  it('skips extraction for a temporary session without evaluating or writing', async () => {
+    h.findSession.mockResolvedValue({ id: 'session-1', retentionMode: 'temporary' });
+
+    await run();
+
+    expect(h.payerCanFund).not.toHaveBeenCalled();
+    expect(h.evaluate).not.toHaveBeenCalled();
+    expect(h.recordUsage).not.toHaveBeenCalled();
+    expect(Memento.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('createMemento per-invocation failure budget', () => {
+  const usage = () => ({
+    modelInfo: {
+      id: 'chat-model',
+      backend: ModelBackend.Anthropic,
+      pricing: { 1000: { input: 0.000001, output: 0.000002 } },
+    },
+    completionInfo: { inputTokens: 100, outputTokens: 4 },
+    startTime: Date.now(),
+    status: 'error',
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.payerCanFund.mockResolvedValue(true);
+    h.findSession.mockResolvedValue({ id: 'session-1' });
+    h.recordFailureUsage.mockResolvedValue({ status: 'recorded' });
+  });
+
+  it('uses the failure-only recorder and leaves successful billing unused on failure', async () => {
+    h.evaluate.mockImplementation(async ({ onFailureUsage }) => {
+      await onFailureUsage(usage());
+      return null;
+    });
+    const context = {
+      budget: 3000,
+      getRemainingTimeInMillis() {
+        return this.budget;
+      },
+    };
+    await run(context);
+    expect(h.recordUsage).not.toHaveBeenCalled();
+    expect(h.recordFailureUsage).toHaveBeenCalledTimes(1);
+    expect(h.recordFailureUsage.mock.calls[0][0].remainingTimeInMillis()).toBe(3000);
+    expect(h.payerCanFund).toHaveBeenCalledTimes(1);
+    expect(apiKeyService.getEffectiveLLMApiKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps concurrent invocation budget closures independent', async () => {
+    const callbacks: Array<(failure: unknown) => Promise<void>> = [];
+    h.evaluate.mockImplementation(async ({ onFailureUsage }) => {
+      callbacks.push(onFailureUsage);
+      return null;
+    });
+    const first = { getRemainingTimeInMillis: () => 3000 };
+    const second = { getRemainingTimeInMillis: () => 4000 };
+    await Promise.all([run(first), run(second)]);
+    await callbacks[0](usage());
+    await callbacks[1](usage());
+    expect(h.recordFailureUsage.mock.calls.map(call => call[0].remainingTimeInMillis())).toEqual([3000, 4000]);
+  });
+
+  it('skips missing invocation context without changing the result', async () => {
+    h.evaluate.mockImplementation(async ({ onFailureUsage }) => {
+      await onFailureUsage(usage());
+      return null;
+    });
+    await expect(run()).resolves.toBeUndefined();
+    expect(h.recordFailureUsage).not.toHaveBeenCalled();
+    expect(h.recordUsage).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith('Memento failure usage skipped', { reason: 'missing_budget' });
   });
 });

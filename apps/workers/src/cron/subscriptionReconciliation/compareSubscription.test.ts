@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   diffSubscription,
   GRACE_MS,
-  isStageSubscription,
   withinGrace,
   type ComparableRow,
 } from './compareSubscription';
@@ -96,18 +95,6 @@ describe('diffSubscription', () => {
   it('flags organization seats that differ from the billed quantity', () => {
     expect(diffSubscription(row(), stripeSub(), 5)).toEqual([{ field: 'seats', mongo: '5', stripe: '3' }]);
     expect(diffSubscription(row(), stripeSub(), 3)).toEqual([]);
-  });
-});
-
-describe('isStageSubscription', () => {
-  it('matches the stamped stage', () => {
-    expect(isStageSubscription({ metadata: { stage: 'dev' } }, 'dev')).toBe(true);
-    expect(isStageSubscription({ metadata: { stage: 'production' } }, 'dev')).toBe(false);
-  });
-
-  it('claims an unstamped subscription for production only', () => {
-    expect(isStageSubscription({ metadata: {} }, 'production')).toBe(true);
-    expect(isStageSubscription({ metadata: {} }, 'dev')).toBe(false);
   });
 });
 

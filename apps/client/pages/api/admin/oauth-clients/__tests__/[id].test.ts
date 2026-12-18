@@ -2,10 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { ApiKeyScope, BadRequestError, NotFoundError } from '@bike4mind/common';
 
-const { handlers, configs, db, recordAdminActionFromRequest } = vi.hoisted(() => ({
+const { handlers, configs, db, keys, recordAdminActionFromRequest, endKeyRealtimeConnections } = vi.hoisted(() => ({
+  endKeyRealtimeConnections: vi.fn().mockResolvedValue(undefined),
+  keys: { revokeLiveExchangeKeysByOAuthClientId: vi.fn() },
   configs: {} as Record<string, unknown>,
   handlers: {} as Record<string, Record<string, (req: unknown, res: unknown) => unknown>>,
-  db: { updateOAuthClient: vi.fn(), rotateOAuthClientSecret: vi.fn() },
+  db: { getOAuthClient: vi.fn(), updateOAuthClient: vi.fn(), rotateOAuthClientSecret: vi.fn() },
   recordAdminActionFromRequest: vi.fn().mockResolvedValue(null),
 }));
 
@@ -36,6 +38,8 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@bike4mind/database', () => db);
+vi.mock('@server/utils/adminApiKeyActions', () => ({ endKeyRealtimeConnections }));
+vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: keys }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest }));
 
 const view = (over: Record<string, unknown> = {}) => ({
@@ -64,6 +68,7 @@ function makeReqRes(method: string, over: { user?: unknown; body?: unknown; quer
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  db.getOAuthClient.mockResolvedValue(view());
   if (!handlers.update) {
     current = 'update';
     await import('@pages/api/admin/oauth-clients/[id]/index');
@@ -79,6 +84,81 @@ describe('route registration', () => {
 });
 
 describe('PATCH /api/admin/oauth-clients/[id]', () => {
+  it("deactivating revokes the client's live exchange keys and audits the count", async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view({ isActive: false }) });
+    keys.revokeLiveExchangeKeysByOAuthClientId.mockResolvedValue({ revokedCount: 3, keyIds: ['k1', 'k2', 'k3'] });
+    const { req, res } = makeReqRes('PATCH', { body: { isActive: false } });
+    await handlers.update.patch(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(keys.revokeLiveExchangeKeysByOAuthClientId).toHaveBeenCalledWith('b4m_my_app_0011aabb', {
+      revokedBy: 'admin-1',
+      revokedReason: 'OAuth client deactivated',
+    });
+    expect(db.updateOAuthClient.mock.invocationCallOrder[0]).toBeLessThan(
+      keys.revokeLiveExchangeKeysByOAuthClientId.mock.invocationCallOrder[0]
+    );
+    expect(recordAdminActionFromRequest).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({
+        action: 'oauth_client.deactivated',
+        details: { clientId: 'b4m_my_app_0011aabb', revokedExchangeKeys: 3 },
+      })
+    );
+    expect(endKeyRealtimeConnections.mock.calls.map(call => call[0]).sort()).toEqual(['k1', 'k2', 'k3']);
+  });
+
+  it('attributes the sweep to the impersonator when the admin is impersonated', async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view({ isActive: false }) });
+    keys.revokeLiveExchangeKeysByOAuthClientId.mockResolvedValue({ revokedCount: 0, keyIds: [] });
+    const { req, res } = makeReqRes('PATCH', {
+      body: { isActive: false },
+      user: { isAdmin: true, id: 'admin-1', impersonatedBy: 'root-9' },
+    });
+    await handlers.update.patch(req, res);
+    expect(keys.revokeLiveExchangeKeysByOAuthClientId).toHaveBeenCalledWith('b4m_my_app_0011aabb', {
+      revokedBy: 'root-9',
+      revokedReason: 'OAuth client deactivated',
+    });
+  });
+
+  it('re-sweeps when an already inactive client is deactivated again', async () => {
+    const inactive = view({ isActive: false });
+    db.updateOAuthClient.mockResolvedValue({ before: inactive, after: inactive });
+    keys.revokeLiveExchangeKeysByOAuthClientId.mockResolvedValue({ revokedCount: 0, keyIds: [] });
+    const { req, res } = makeReqRes('PATCH', { body: { isActive: false } });
+    await handlers.update.patch(req, res);
+    expect(keys.revokeLiveExchangeKeysByOAuthClientId).toHaveBeenCalledTimes(1);
+  });
+
+  it('still audits the deactivation when the key sweep fails, then surfaces the failure', async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view({ isActive: false }) });
+    keys.revokeLiveExchangeKeysByOAuthClientId.mockRejectedValueOnce(new Error('db down'));
+    const { req, res } = makeReqRes('PATCH', { body: { isActive: false } });
+    await expect(handlers.update.patch(req, res)).rejects.toThrow('db down');
+    expect(recordAdminActionFromRequest).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({
+        action: 'oauth_client.deactivated',
+        details: { clientId: 'b4m_my_app_0011aabb' },
+      })
+    );
+  });
+
+  it('leaves exchange keys alone on any other update', async () => {
+    db.updateOAuthClient.mockResolvedValue({
+      before: view(),
+      after: view({ redirectUris: ['https://app.example.test/cb2'] }),
+    });
+    const { req, res } = makeReqRes('PATCH', { body: { redirectUris: ['https://app.example.test/cb2'] } });
+    await handlers.update.patch(req, res);
+    expect(keys.revokeLiveExchangeKeysByOAuthClientId).not.toHaveBeenCalled();
+    expect(recordAdminActionFromRequest).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ details: { clientId: 'b4m_my_app_0011aabb' } })
+    );
+  });
+
   it('audits postLogoutRedirectUris before/after', async () => {
     const uris = ['https://app.example.test/signed-out'];
     db.updateOAuthClient.mockResolvedValue({ before: view(), after: view({ postLogoutRedirectUris: uris }) });
@@ -318,5 +398,76 @@ describe('POST /api/admin/oauth-clients/[id]/rotate-secret', () => {
     const { req, res } = makeReqRes('POST');
     await expect(handlers.rotate.post(req, res)).rejects.toMatchObject({ statusCode: 400 });
     expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe('identity:manage delegate on /api/admin/oauth-clients/[id]', () => {
+  const delegate = { isAdmin: false, id: 'delegate-1', adminPermissions: ['identity:manage'] };
+  const idp = { subjectSource: 'sub', issuer: 'https://b4m.example.test', jwksUri: 'https://b4m.example.test/jwks' };
+
+  it("edits the client's own settings", async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view({ allowedScopes: ['openid', 'email'] }) });
+    const { req, res } = makeReqRes('PATCH', { user: delegate, body: { allowedScopes: ['openid', 'email'] } });
+    await handlers.update.patch(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(db.updateOAuthClient).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['sets', idp],
+    ['removes', null],
+  ])('refuses an edit that %s the federated identity provider and never writes', async (_verb, federatedIdp) => {
+    const { req, res } = makeReqRes('PATCH', { user: delegate, body: { allowedScopes: ['openid'], federatedIdp } });
+    await expect(handlers.update.patch(req, res)).rejects.toThrow(
+      "Only full administrators can change an OAuth client's federated identity provider"
+    );
+    expect(db.updateOAuthClient).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin set the federated identity provider', async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view() });
+    const { req, res } = makeReqRes('PATCH', { body: { federatedIdp: idp } });
+    await handlers.update.patch(req, res);
+    expect(db.updateOAuthClient).toHaveBeenCalledOnce();
+  });
+
+  it('rotates the secret', async () => {
+    db.rotateOAuthClientSecret.mockResolvedValue({ client: view(), clientSecret: SECRET });
+    const { req, res } = makeReqRes('POST', { user: delegate });
+    await handlers.rotate.post(req, res);
+    expect(db.rotateOAuthClientSecret).toHaveBeenCalledOnce();
+  });
+
+  it('refuses any edit to a first-party client and never writes', async () => {
+    db.getOAuthClient.mockResolvedValue(view({ clientType: 'first-party' }));
+    const { req, res } = makeReqRes('PATCH', {
+      user: delegate,
+      body: { redirectUris: ['https://elsewhere.example.test/cb'] },
+    });
+    await expect(handlers.update.patch(req, res)).rejects.toThrow(
+      'Only full administrators can change a first-party OAuth client'
+    );
+    expect(db.updateOAuthClient).not.toHaveBeenCalled();
+  });
+
+  it("refuses to rotate a first-party client's secret before any secret is issued", async () => {
+    db.getOAuthClient.mockResolvedValue(view({ clientType: 'first-party' }));
+    const { req, res } = makeReqRes('POST', { user: delegate });
+    await expect(handlers.rotate.post(req, res)).rejects.toThrow(
+      'Only full administrators can rotate the secret of a first-party OAuth client'
+    );
+    expect(db.rotateOAuthClientSecret).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin edit and rotate a first-party client without the extra lookup', async () => {
+    db.updateOAuthClient.mockResolvedValue({ before: view(), after: view() });
+    db.rotateOAuthClientSecret.mockResolvedValue({ client: view(), clientSecret: SECRET });
+    const patch = makeReqRes('PATCH', { body: { redirectUris: ['https://app.example.test/cb'] } });
+    await handlers.update.patch(patch.req, patch.res);
+    const rotate = makeReqRes('POST');
+    await handlers.rotate.post(rotate.req, rotate.res);
+    expect(db.updateOAuthClient).toHaveBeenCalledOnce();
+    expect(db.rotateOAuthClientSecret).toHaveBeenCalledOnce();
+    expect(db.getOAuthClient).not.toHaveBeenCalled();
   });
 });

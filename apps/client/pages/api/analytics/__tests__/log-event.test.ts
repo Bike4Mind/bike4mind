@@ -1,15 +1,16 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import {
   AiEvents,
   CreditPurchaseEvents,
+  DesktopEvents,
   FirstRunEvents,
   MfaEnrollmentEvents,
   OrganizationEvents,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => ({ post: (fn: (req: unknown, res: unknown) => unknown) => fn }),
@@ -20,11 +21,30 @@ vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({
   logEvent: (...args: unknown[]) => mockLogEvent(...args),
 }));
 
-const { mockEmitProductEvent } = vi.hoisted(() => ({ mockEmitProductEvent: vi.fn() }));
+const { mockEmitProductEvent, mockRequestHasEntitlement, originalStaffDomains } = vi.hoisted(() => {
+  // The registry reads the staff domains once, when it loads, so they are set before any import.
+  const originalStaffDomains = process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS;
+  process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS = 'staff.example';
+  return { mockEmitProductEvent: vi.fn(), mockRequestHasEntitlement: vi.fn(), originalStaffDomains };
+});
 vi.mock('@bike4mind/server-utils/analytics/emitActiveEvent', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/analytics/emitActiveEvent')>()),
   emitProductEvent: mockEmitProductEvent,
 }));
+// The Rounds gate asks the resolver for the staff grant only of a user the registry would give it to
+// (a verified staff email, here on the made-up domain above). The resolver's rules are tested through
+// the real resolver in questFeature.test.ts, so here it only answers.
+vi.mock('@bike4mind/server-utils/premium-generated/premiumEntitlementGrants.generated', () => ({
+  premiumEntitlementGrants: { internalStaffEntitlements: ['rounds:play'] },
+}));
+vi.mock('@bike4mind/server-utils/entitlements/index', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/entitlements/index')>()),
+  requestHasEntitlement: mockRequestHasEntitlement,
+}));
+afterAll(() => {
+  if (originalStaffDomains === undefined) delete process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS;
+  else process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS = originalStaffDomains;
+});
 
 import handler from '../log-event';
 import { __resetQuestFeatureThrottle } from '@server/analytics/questFeature';
@@ -46,6 +66,7 @@ describe('POST /api/analytics/log-event', () => {
     vi.clearAllMocks();
     mockLogEvent.mockResolvedValue(undefined);
     mockEmitProductEvent.mockResolvedValue(undefined);
+    mockRequestHasEntitlement.mockResolvedValue(false);
     __resetQuestFeatureThrottle();
   });
   afterEach(() => vi.restoreAllMocks());
@@ -74,6 +95,27 @@ describe('POST /api/analytics/log-event', () => {
       { type: FirstRunEvents.SEND_BLOCKED, metadata: { reason: 'uploading' }, userId: 'user_1' },
       expect.anything()
     );
+  });
+
+  it.each(['Not A Type', undefined, 42])('answers 400 for the unregistered type %s', async type => {
+    const { run } = call({ type, metadata: {} }, { user: roundsPlayer });
+
+    await expect(run()).rejects.toBeInstanceOf(BadRequestError);
+    expect(mockLogEvent).not.toHaveBeenCalled();
+    expect(mockEmitProductEvent).not.toHaveBeenCalled();
+  });
+
+  it('records a desktop event', async () => {
+    const metadata = { enabled: false, source: 'settings' };
+    const { res, run } = call({ type: DesktopEvents.AMBIENT_GLOW_CHOICE, metadata });
+
+    await run();
+
+    expect(mockLogEvent).toHaveBeenCalledWith(
+      { type: DesktopEvents.AMBIENT_GLOW_CHOICE, metadata, userId: 'user_1' },
+      expect.anything()
+    );
+    expect(res.statusCode).toBe(204);
   });
 
   it.each([
@@ -119,11 +161,31 @@ describe('POST /api/analytics/log-event', () => {
       expect(res.statusCode).toBe(204);
     });
 
-    it('forwards nothing for a user without Rounds access', async () => {
+    it('forwards the action of a staff member who plays through the staff grant alone', async () => {
+      mockRequestHasEntitlement.mockResolvedValue(true);
+      const staff = { id: 'staff_1', isAdmin: false, tags: [], email: 'pat@staff.example', emailVerified: true };
+      const { res, run } = call({ type: AiEvents.AI_GENERATE_IMAGE, metadata: {} }, { user: staff });
+
+      await run();
+
+      expect(mockRequestHasEntitlement).toHaveBeenCalledWith(expect.objectContaining({ user: staff }), 'rounds:play');
+      expect(mockEmitProductEvent).toHaveBeenCalledTimes(1);
+      expect(mockEmitProductEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'quest_feature_used',
+          userId: 'staff_1',
+          metadata: { feature: 'ai_image_generated', internal: true },
+        })
+      );
+      expect(res.statusCode).toBe(204);
+    });
+
+    it('forwards nothing for a user without Rounds access, and asks the resolver nothing for them', async () => {
       const { res, run } = call({ type: AiEvents.AI_GENERATE_IMAGE, metadata: {} });
 
       await run();
 
+      expect(mockRequestHasEntitlement).not.toHaveBeenCalled();
       expect(mockLogEvent).toHaveBeenCalledTimes(1);
       expect(mockEmitProductEvent).not.toHaveBeenCalled();
       expect(res.statusCode).toBe(204);
@@ -138,8 +200,8 @@ describe('POST /api/analytics/log-event', () => {
     });
 
     it('forwards nothing for an event the log refuses', async () => {
-      mockLogEvent.mockRejectedValueOnce(new Error('Invalid counter event: Not A Type'));
-      const { run } = call({ type: 'Not A Type', metadata: {} }, { user: roundsPlayer });
+      mockLogEvent.mockRejectedValueOnce(new Error('Invalid counter event'));
+      const { run } = call({ type: AiEvents.AI_GENERATE_IMAGE, metadata: {} }, { user: roundsPlayer });
 
       await expect(run()).rejects.toThrow('Invalid counter event');
       expect(mockEmitProductEvent).not.toHaveBeenCalled();

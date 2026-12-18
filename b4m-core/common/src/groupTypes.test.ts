@@ -23,12 +23,13 @@ describe('group type catalog', () => {
   it('resolves and validates keys', () => {
     expect(getGroupType('sales')?.label).toBe('Sales');
     expect(getGroupType('nope')).toBeUndefined();
-    expect(isKnownGroupType('research')).toBe(true);
-    expect(isKnownGroupType('research ')).toBe(false); // exact match, no trimming
+    expect(isKnownGroupType('sales')).toBe(true);
+    expect(isKnownGroupType('research')).toBe(false);
+    expect(isKnownGroupType('sales ')).toBe(false); // exact match, no trimming
   });
 
   it('reports unknown keys for defense-in-depth validation', () => {
-    expect(unknownGroupTypeKeys(['sales', 'bogus', 'customer'])).toEqual(['bogus']);
+    expect(unknownGroupTypeKeys(['sales', 'bogus', 'customer', 'research'])).toEqual(['bogus', 'customer', 'research']);
     expect(unknownGroupTypeKeys(['sales'])).toEqual([]);
   });
 });

@@ -1,3 +1,6 @@
+import { Config } from '@bike4mind/server-utils/utils/config';
+import { randomUUID } from 'node:crypto';
+import { createTelemetryAccounting } from '@bike4mind/server-utils/utils/telemetryAccounting';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { Quest } from '@bike4mind/database';
@@ -55,6 +58,7 @@ const handler = adminApi({
     });
 
     const result = await createTelemetryIssue({
+      accounting: createTelemetryAccounting('manual-issue', randomUUID(), Config.STAGE),
       telemetry,
       repository,
       additionalContext,

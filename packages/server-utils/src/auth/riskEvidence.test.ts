@@ -2,6 +2,48 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const claimRiskEvidenceRefresh = vi.fn();
 const releaseRiskEvidenceRefresh = vi.fn();
+vi.mock('@bike4mind/database/models/billing/AgentExecutionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    agentExecutionRepository: root.agentExecutionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthEventModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authEventRepository: root.authEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    usageEventRepository: root.usageEventRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserApiKeyModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userApiKeyRepository: root.userApiKeyRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserAuthAuditLogModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userAuthAuditLogRepository: root.userAuthAuditLogRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   agentExecutionRepository: {},
   authEventRepository: {},

@@ -9,11 +9,14 @@ import {
   USER_FILE_MARKER_HEADER,
   noindexResponseInjection,
   prepareRouterRequestFunction,
+  statusRedirectInjection,
   userFileCdnPrefixes as bareUserFileCdnPrefixes,
   userFileCspInjection as userFileCspInjectionFor,
 } from './routerFunctionCode';
 import { AUTH_NETWORK_HEADERS, authNetworkCacheBehaviors, authNetworkJa4Injection } from './authNetworkForwarding';
+import { MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ARGS, mcpChallengeCacheBehaviors } from './mcpAuthChallenge';
 import { deleteRouterKvDataWithRouter } from './routerKvData';
+import { statusSiteWebEnvironment } from './statusSnapshotAccess';
 
 // const isPermanentStage = ['production', 'dev'].includes($app.stage);
 
@@ -152,6 +155,12 @@ const usercontentGateInjection = `
   }
 `;
 
+// Retired in-app /status URLs, answered at the edge on the app host before SST routing.
+const statusRedirectEdgeInjection = statusRedirectInjection(
+  statusSiteWebEnvironment.STATUS_PAGE_URL,
+  domain ? `app.${domain}` : ''
+);
+
 // Applied ONLY to user-file responses so the SPA (default behavior) and the ALB API routes
 // (/api/ai/v1/completions, ...) are left untouched.
 const userFileCspInjection = userFileCspInjectionFor(userFileCdnPrefixes);
@@ -196,6 +205,18 @@ const authNetworkOriginRequestPolicyId = shouldUseSharedRouter
       queryStringsConfig: { queryStringBehavior: 'all' },
     }).id);
 
+// Same per-account cap as above (20 custom response headers policies by default): a deployer can point every
+// stage at one account-level policy (infra/mcp-challenge-response-headers-policy.md has the create command).
+const sharedMcpChallengeResponseHeadersPolicyId = process.env.MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ID || undefined;
+
+const mcpChallengeResponseHeadersPolicyId = shouldUseSharedRouter
+  ? undefined
+  : (sharedMcpChallengeResponseHeadersPolicyId ??
+    new aws.cloudfront.ResponseHeadersPolicy(
+      'McpChallengeResponseHeadersPolicy',
+      MCP_CHALLENGE_RESPONSE_HEADERS_POLICY_ARGS
+    ).id);
+
 const routerInstance = shouldUseSharedRouter
   ? sst.aws.Router.get('Router', process.env.DEV_ROUTER_DISTRIBUTION_ID!)
   : new sst.aws.Router('Router', {
@@ -235,14 +256,15 @@ const routerInstance = shouldUseSharedRouter
             }
           : {}),
       // Attach both edge functions on every stage that owns its router (deployed +
-      // shared-dev). The viewer-request function stamps the origin-verify secret and the
-      // user-file marker BEFORE SST's URI rewrite; the viewer-response function reads the
+      // shared-dev). The viewer-request function answers retired /status URLs with a redirect,
+      // then stamps the origin-verify secret and the user-file marker, all BEFORE SST's URI
+      // rewrite; the viewer-response function reads the
       // marker to apply the CSP backstop, adds x-robots-tag noindex on every non-production
       // stage, and additionally injects permissive CORS on personal `sst dev` stages.
       // Previews on the shared response function get it attached in transform.cdn below.
       edge: {
         viewerRequest: {
-          injection: $interpolate`${usercontentGateInjection}${originVerifyInjection}${userFileMarkerInjection}`,
+          injection: $interpolate`${usercontentGateInjection}${statusRedirectEdgeInjection}${originVerifyInjection}${userFileMarkerInjection}`,
         },
         ...(sharedResponseFunctionArn
           ? {}
@@ -296,6 +318,18 @@ const routerInstance = shouldUseSharedRouter
               ...authNetworkCacheBehaviors(
                 args.defaultCacheBehavior as aws.types.input.cloudfront.DistributionDefaultCacheBehavior,
                 authNetworkOriginRequestPolicyId
+              ),
+            ];
+          }
+
+          if (mcpChallengeResponseHeadersPolicyId && args.defaultCacheBehavior) {
+            const existing = args.orderedCacheBehaviors as
+              aws.types.input.cloudfront.DistributionOrderedCacheBehavior[] | undefined;
+            args.orderedCacheBehaviors = [
+              ...(existing ?? []),
+              ...mcpChallengeCacheBehaviors(
+                args.defaultCacheBehavior as aws.types.input.cloudfront.DistributionDefaultCacheBehavior,
+                mcpChallengeResponseHeadersPolicyId
               ),
             ];
           }

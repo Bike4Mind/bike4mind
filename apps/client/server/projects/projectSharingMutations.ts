@@ -3,6 +3,7 @@ import {
   fabFileRepository,
   Group,
   spaceRepository,
+  spaceAuditRepository,
   inviteRepository,
   organizationRepository,
   Project,
@@ -201,6 +202,7 @@ export async function createProjectInvite(ctx: Ctx, requestedProjectId: string, 
           organizations: organizationRepository,
           groups: Group,
           spaces: spaceRepository,
+          spaceAudit: spaceAuditRepository,
         },
       }
     )

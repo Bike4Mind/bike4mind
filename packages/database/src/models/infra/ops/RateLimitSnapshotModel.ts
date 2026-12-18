@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import { IMongoDocument, RATE_LIMIT_INTEGRATIONS, type RateLimitIntegrationType } from '@bike4mind/common';
 import mongoose, { Model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';

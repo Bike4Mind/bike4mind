@@ -1,5 +1,5 @@
 import { limitConcurrency } from '@bike4mind/common';
-import { realtimeConnectionRepository } from '@bike4mind/database';
+import { realtimeConnectionRepository } from '@bike4mind/database/models/social/realtimeConnectionRepository';
 import { Logger } from '@bike4mind/observability';
 import { closeConnection } from '@bike4mind/server-utils/websocket/closeConnection';
 import { Resource } from 'sst';

@@ -13,6 +13,7 @@ import HelpCenterButton from '@client/app/components/common/HelpCenterButton';
 import { PageTab, pageTabListSx } from '@client/app/components/common/pageTabs';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { useMobileHeader } from '@client/app/hooks/useMobileHeader';
+import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { FirstRunEvents } from '@bike4mind/common';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
 import { GearCard } from '@client/app/components/gears/GearCard';
@@ -64,6 +65,7 @@ const GearsPage = () => {
   // Desktop hides the header but still mounts it, so the button goes there only on a
   // phone - otherwise it would be in the DOM twice.
   useMobileHeader('Gears', isMobile ? helpCenter : undefined);
+  useDocumentTitle('Gears');
 
   const tabsRef = useRef<HTMLDivElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);

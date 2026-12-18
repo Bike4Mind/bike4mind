@@ -9,8 +9,9 @@ import { User } from '@bike4mind/database/auth';
 import { FabFile } from '@bike4mind/database/content';
 import { fabFilesService } from '@bike4mind/services';
 import type { dataLakeService } from '@bike4mind/services';
-import type { AccessContext } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID, type AccessContext } from '@bike4mind/common';
 import { getFilesStorage } from '../utils/storage/index';
+import { lakeMembershipAuditDb } from './lakeMembershipAuditDb';
 
 /**
  * Binds the acquisition queue's approval step to the ORDINARY URL ingestion door (#1671): the same
@@ -50,7 +51,8 @@ export function admitProposedSource(
   params: dataLakeService.AdmitSourceParams
 ): Promise<dataLakeService.AdmittedFile> {
   return fabFilesService.createFabFileByUrl(
-    actor.userId,
+    // A platform lake's files belong to the platform principal, never to the person approving.
+    params.platformLake ? PLATFORM_LAKES_SYSTEM_USER_ID : actor.userId,
     { url: params.url },
     {
       db: {
@@ -73,6 +75,7 @@ export function admitProposedSource(
         // prediction stops matching what the chunker will do for a reviewer holding an owner-scoped
         // `DefaultChunkSize` - so content that violates the target can be admitted as compliant.
         scopedSettings: scopedSettingsRepository,
+        ...lakeMembershipAuditDb,
       },
       storage: {
         upload: async (filepath, content, option) => {
@@ -95,6 +98,7 @@ export function admitProposedSource(
       deleteCreatedFile: (id: string) => FabFile.findByIdAndDelete(id),
       nameFile: fabFilesService.urlFileName,
       assertFinalUrl: params.assertFinalUrl,
+      ...(params.platformLake && { storageExempt: true }),
     }
   );
 }

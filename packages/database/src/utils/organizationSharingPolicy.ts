@@ -126,7 +126,13 @@ const SHARING_KEYS = [
 ];
 // The one repository pipeline performs recipient checks before constructing its atomic merge.
 // Query identity keeps that exception local to the checked write, rather than an ambient bypass.
-const checkedSharingQueries = new WeakSet<object>();
+// Held on globalThis under a registered symbol so every loaded copy of this module shares one
+// registry. A model's schema hooks are installed once per process, by whichever copy defines the
+// model first, while the checked write may be issued through another copy (a bundler that builds
+// each route separately loads one per route).
+const CHECKED_SHARING_QUERIES = Symbol.for('bike4mind.database.checkedSharingQueries');
+const registryHost = globalThis as typeof globalThis & { [CHECKED_SHARING_QUERIES]?: WeakSet<object> };
+const checkedSharingQueries = (registryHost[CHECKED_SHARING_QUERIES] ??= new WeakSet<object>());
 export function checkedOrganizationSharingQuery<Query extends object>(query: Query): Query {
   checkedSharingQueries.add(query);
   return query;
@@ -209,7 +215,9 @@ export function organizationContentPolicyPlugin(schema: Schema): void {
         this.isModified(key)
       )
     ) {
-      const previous = this.isNew ? undefined : await this.$model().findById(this._id).lean<BoundContent>();
+      const previous: BoundContent | null | undefined = this.isNew
+        ? undefined
+        : await this.$model().findById(this._id).lean();
       await assertContentSharing(content, previous ?? {});
     }
     if (this.isNew && (content.sessionIds?.length || content.fileIds?.length)) {
@@ -234,7 +242,7 @@ export function organizationContentPolicyPlugin(schema: Schema): void {
       await assertSharingChange(current, changes);
     }
   });
-  schema.pre('bulkWrite', function (next, operations: unknown[]) {
+  schema.pre('bulkWrite', function (operations: unknown[]) {
     for (const operation of operations) {
       if (!isRecord(operation)) continue;
       for (const kind of ['updateOne', 'updateMany']) {
@@ -253,7 +261,6 @@ export function organizationContentPolicyPlugin(schema: Schema): void {
         throw new ForbiddenError('Shared or organization-bound content must be created through the model.');
       }
     }
-    next();
   });
 }
 

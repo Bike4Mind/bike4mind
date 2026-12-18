@@ -9,6 +9,8 @@ import { releasePageUrl, resolveFeedUrl } from './feed';
 import { parseUpdatePublicKeys } from './manifestSignature';
 import { SignedFeed } from './signedFeed';
 import { UpdateService, type UpdaterPort } from './UpdateService';
+import { registerWhatsNew } from './whatsNew';
+import { WhatsNewPreference, type WhatsNewMemory } from './WhatsNewPreference';
 import { appWindows } from '../windows';
 
 /**
@@ -59,13 +61,16 @@ export interface RegisteredUpdates {
 export interface UpdateDeps {
   busy: () => UpdateBusyReport;
   prepareQuit: () => Promise<void>;
+  /** Where the last-run and seen versions live; defaults to `<userData>/last-run-version.json`. */
+  whatsNewMemory?: WhatsNewMemory;
 }
 
 /**
  * Wire electron-updater to the state machine, expose it over IPC, and schedule the checks.
  *
- * The updater is only constructed when this is a packaged build WITH a feed, and with update
- * keys that all parse if any were baked in. In dev, or in a fork that configured nothing, the
+ * The updater is only constructed when this is a packaged build WITH a feed AND update keys that
+ * all parse: a feed's manifests are never trusted on the feed's word alone. In dev, or in a fork
+ * that configured nothing, the
  * service is created with a null port: every operation no-ops, the state stays 'unsupported',
  * and the Customize row still shows the version. That is deliberate - the alternative is
  * electron-updater throwing "application is not packed" on every launch of every dev run.
@@ -74,11 +79,12 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
   const feedUrl = resolveFeedUrl(CONFIGURED_FEED);
   const keys = parseUpdatePublicKeys(CONFIGURED_PUBLIC_KEYS);
   const fakeVersion = app.isPackaged ? null : FAKE_UPDATE_VERSION;
-  const real = app.isPackaged && feedUrl !== null && keys.kind !== 'invalid';
+  const signed = app.isPackaged && feedUrl !== null && keys.kind === 'keys' ? new SignedFeed(keys.keys) : null;
+  const real = signed !== null;
   const enabled = real || fakeVersion !== null;
   const log = (message: string) => console.warn(message);
   if (keys.kind === 'invalid') log(`[update] updates are off in this build: ${keys.reason}`);
-  const signed = real && keys.kind === 'keys' ? new SignedFeed(keys.keys) : null;
+  if (feedUrl !== null && keys.kind === 'none') log('[update] updates are off in this build: no update keys');
 
   const send = (state: UpdateState) => {
     for (const window of appWindows()) {
@@ -94,14 +100,14 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
       download: async () => log('[update] fake update: download is not simulated'),
       install: () => log('[update] fake update: install is not simulated'),
     };
-  } else if (real && feedUrl) {
+  } else if (signed && feedUrl) {
     // Downloading is the user's choice, not a side effect of launching: it is their bandwidth
     // and their disk. And nothing installs itself on quit - an update applied because the user
     // closed the window is an update they never agreed to.
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;
     autoUpdater.logger = VERBOSE ? console : null;
-    autoUpdater.setFeedURL(signed ? signed.publishOptions(feedUrl) : { provider: 'generic', url: feedUrl });
+    autoUpdater.setFeedURL(signed.publishOptions(feedUrl));
 
     port = {
       check: async () => {
@@ -110,7 +116,7 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
       download: async () => {
         const [file] = await autoUpdater.downloadUpdate();
         // A mismatch rejects here, so it lands as a failed download like any other.
-        if (signed) service.apply({ type: 'downloaded', version: await signed.confirmDownload(file) });
+        service.apply({ type: 'downloaded', version: await signed.confirmDownload(file) });
       },
       // Silent, so Windows applies the update without showing the assisted setup wizard. A silent
       // install only reopens the app when asked to, hence the second flag. macOS ignores both.
@@ -130,6 +136,12 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
   });
   void service.restoreDismissed();
 
+  void registerWhatsNew({
+    memory: deps.whatsNewMemory ?? new WhatsNewPreference(join(app.getPath('userData'), 'last-run-version.json')),
+    currentVersion: currentVersion(),
+    log,
+  });
+
   if (real) {
     autoUpdater.on('update-available', info => {
       service.apply({ type: 'available', version: info.version, at: Date.now() });
@@ -139,10 +151,6 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
     });
     autoUpdater.on('download-progress', progress => {
       service.apply({ type: 'progress', percent: progress.percent });
-    });
-    autoUpdater.on('update-downloaded', info => {
-      // With keys, the download port applies this once the file has been checked against the signed manifest.
-      if (!signed) service.apply({ type: 'downloaded', version: info.version });
     });
     // No network, a feed that 404s, a manifest that does not parse, and a signature that does
     // not verify all arrive here. None of them is shown: the user did not ask about updates,

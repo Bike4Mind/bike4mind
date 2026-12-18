@@ -91,8 +91,8 @@ export const ADMIN_ROLE_TEMPLATES = [
   {
     id: 'billing',
     name: 'Billing',
-    description: 'Support lookups plus credit adjustments and subscription changes.',
-    permissions: ['support:read', 'credits:adjust'],
+    description: 'Support lookups, credit adjustments, subscription changes and revenue and credit analytics.',
+    permissions: ['support:read', 'credits:adjust', 'analytics:read'],
   },
   {
     id: 'trust-and-safety',
@@ -105,6 +105,12 @@ export const ADMIN_ROLE_TEMPLATES = [
     name: 'Platform settings',
     description: 'Manage platform settings and curate the model list.',
     permissions: ['settings:manage', 'models:curate'],
+  },
+  {
+    id: 'incident-communications',
+    name: 'Incident communications',
+    description: 'Support lookups plus publishing and updating status page incidents.',
+    permissions: ['support:read', 'status:manage'],
   },
 ] as const satisfies readonly AdminRoleTemplate[];
 

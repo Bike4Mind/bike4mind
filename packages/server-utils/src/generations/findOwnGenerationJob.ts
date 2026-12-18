@@ -5,7 +5,7 @@ import {
   type IGenerationJobDocumentOf,
   type IGenerationJobRepository,
 } from '@bike4mind/common';
-import { generationJobRepository } from '@bike4mind/database';
+import { generationJobRepository } from '@bike4mind/database/models/ai/GenerationJobModel';
 
 /**
  * Visibility is the requester, not the credit owner: org members never see each other's jobs. A malformed id,

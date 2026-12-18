@@ -3,6 +3,8 @@ import {
   ORG_PERMISSIONS,
   ORG_ROLE_PERMISSIONS,
   hasOrgPermission,
+  hasTeamOrgPermission,
+  isPlatformRosterAdmin,
   orgMemberHasPermission,
   organizationMemberRole,
   type OrgPermission,
@@ -101,6 +103,45 @@ describe('hasOrgPermission', () => {
       billingManager: ['manageBilling', 'viewUsage'],
       member: [],
     });
+  });
+});
+
+describe('orgs:manage delegates', () => {
+  const delegate = { id: 'outsider', adminPermissions: ['orgs:manage'] };
+
+  it.each(ORG_PERMISSIONS)('hold %s on any org only when it is manageMembers', permission => {
+    expect(hasOrgPermission(delegate, org, permission)).toBe(permission === 'manageMembers');
+  });
+
+  it('counts a role grant the same as a direct one', () => {
+    expect(hasOrgPermission({ id: 'outsider', roleAdminPermissions: ['orgs:manage'] }, org, 'manageMembers')).toBe(
+      true
+    );
+  });
+
+  it('gives other delegated admins no org authority', () => {
+    const other = {
+      id: 'outsider',
+      adminPermissions: ['support:read', 'users:moderate', 'settings:manage', 'credits:adjust'],
+    };
+    for (const permission of ORG_PERMISSIONS) expect(hasOrgPermission(other, org, permission)).toBe(false);
+  });
+
+  it('holds no team permission through hasTeamOrgPermission, which full admins and team roles still pass', () => {
+    for (const permission of ORG_PERMISSIONS) {
+      expect(hasTeamOrgPermission(delegate, org, permission)).toBe(false);
+      expect(hasTeamOrgPermission(actors.platformAdmin, org, permission)).toBe(true);
+      expect(hasTeamOrgPermission(actors.manager, org, permission)).toBe(
+        hasOrgPermission(actors.manager, org, permission)
+      );
+    }
+  });
+
+  it('marks full admins and orgs:manage holders as platform roster admins, and no one else', () => {
+    expect(isPlatformRosterAdmin(delegate)).toBe(true);
+    expect(isPlatformRosterAdmin(actors.platformAdmin)).toBe(true);
+    expect(isPlatformRosterAdmin(actors.owner)).toBe(false);
+    expect(isPlatformRosterAdmin({ id: 'x', adminPermissions: ['users:moderate'] })).toBe(false);
   });
 });
 

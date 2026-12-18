@@ -4,13 +4,14 @@ import {
   CreditHolderType,
   ForbiddenError,
 } from '@bike4mind/common';
-import { organizationRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import {
   API_KEY_DEPARTED_HOLDER_MESSAGE,
   isApiKeyOrgMembershipStale,
   type ApiKeyHolder,
 } from '@bike4mind/server-utils/billing/assertApiKeyOrgMembership';
 import { resolveBillingOrgId } from '@bike4mind/server-utils/utils/orgAccess';
+import { isAuditRequest, recordAdminNonMemberBilling } from '@bike4mind/server-utils/utils/orgBillingAudit';
 import { resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
 import type { Request } from 'express';
 
@@ -35,7 +36,8 @@ export type ApiKeyBillingOrg =
 
 export const MISMATCH_MESSAGE =
   "This API key bills its own organization; omit the billing organization or set it to the key's.";
-const MISSING_ORG_MESSAGE = 'This API key bills an organization that no longer exists. Re-mint the key to continue.';
+export const MISSING_ORG_MESSAGE =
+  'This API key bills an organization that no longer exists. Re-mint the key to continue.';
 
 /** The organization an org-billed API key bills, or null for no key / a user-billed key. */
 export function apiKeyBillingOrgId(apiKeyInfo: ApiKeyBillingFields | undefined): string | null {
@@ -82,14 +84,24 @@ export async function resolveApiKeyBillingOrg({
  * member (assertApiKeyOrgMembership), so a departed holder fails closed instead of billing anyone.
  *
  * A user-billed key and a session caller keep resolveBillingOrgId's rules: the body's
- * `organization_id`, else the caller's home org.
+ * `organization_id`, else the caller's home org. A platform admin who names an organization they do
+ * not belong to is audited before the request proceeds (recordAdminNonMemberBilling), so that caller
+ * must pass the full request (headers, url); `audit: false` is for lookups that spend nothing.
  */
 export async function resolveRequestBillingOrgId(
   req: BillingRequest,
-  requestedOrgId: string | null | undefined
+  requestedOrgId: string | null | undefined,
+  { audit = true }: { audit?: boolean } = {}
 ): Promise<string | null> {
   if (!apiKeyBillingOrgId(req.apiKeyInfo)) {
-    return resolveBillingOrgId(req, requestedOrgId);
+    const organizationId = await resolveBillingOrgId(req, requestedOrgId);
+    if (audit && organizationId && typeof requestedOrgId === 'string' && req.user?.isAdmin) {
+      if (!isAuditRequest(req)) {
+        throw new Error('resolveRequestBillingOrgId: an admin naming an organization needs the full request to audit');
+      }
+      await recordAdminNonMemberBilling(req, organizationId);
+    }
+    return organizationId;
   }
 
   if (!req.user) throw new BadRequestError('User not found');

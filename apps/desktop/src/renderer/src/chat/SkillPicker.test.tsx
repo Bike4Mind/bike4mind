@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { SkillSummary, SkillSource, SkillsScope, SkillsState } from '@shared/skills';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { COMPOSER_COMMANDS } from './commands';
 import { SkillPicker } from './SkillPicker';
 import {
   highlightedTokens,
@@ -14,9 +15,12 @@ import {
   skillSourceLabel,
   type SlashQuery,
 } from './skillMenu';
-import { useSkills, type SkillsController } from './useSkills';
+import { skillsSourceFor, useSkills, type SkillsController, type SkillsSource } from './useSkills';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const hostReads = vi.hoisted(() => ({ listSkills: vi.fn(), setProjectSkillsTrusted: vi.fn() }));
+vi.mock('../host/hostChat', () => ({ hostChat: hostReads }));
 
 describe('SkillPicker', () => {
   // jsdom ships no matchMedia, and Joy's colour-scheme provider asks for one on mount.
@@ -157,6 +161,47 @@ describe('SkillPicker', () => {
       );
       expect(container.querySelector('[data-testid="skill-picker-empty-text"]')).toBeNull();
       expect(container.querySelector('[data-testid="skill-picker-market-btn"]')).not.toBeNull();
+    });
+
+    it('says the host cannot list skills, instead of "none found", when skillsUnavailable is set', () => {
+      act(() =>
+        root.render(
+          <CssVarsProvider>
+            <SkillPicker
+              skills={[]}
+              activeIndex={0}
+              untrustedProject={null}
+              skillsUnavailable
+              onPick={() => {}}
+              onTrustProject={() => {}}
+            />
+          </CssVarsProvider>
+        )
+      );
+      expect(container.querySelector('[data-testid="skill-picker-unavailable-text"]')?.textContent).toContain(
+        "Skills aren't available on this host"
+      );
+      expect(container.querySelector('[data-testid="skill-picker-empty-text"]')).toBeNull();
+    });
+
+    it('still says the host cannot list skills when commands fill the menu', () => {
+      act(() =>
+        root.render(
+          <CssVarsProvider>
+            <SkillPicker
+              commands={COMPOSER_COMMANDS.slice(0, 1)}
+              skills={[]}
+              activeIndex={0}
+              untrustedProject={null}
+              skillsUnavailable
+              onPick={() => {}}
+              onTrustProject={() => {}}
+            />
+          </CssVarsProvider>
+        )
+      );
+      expect(container.querySelector('[data-testid="command-picker-option"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="skill-picker-unavailable-text"]')).not.toBeNull();
     });
 
     it.each([0, 1])(
@@ -372,12 +417,13 @@ describe('useSkills', () => {
   const setProjectSkillsTrusted =
     vi.fn<(scope: SkillsScope, trusted: boolean, expectedProjectDirectory: string) => Promise<SkillsState>>();
 
-  function Probe({ scope }: { scope: SkillsScope | null }) {
-    latest = useSkills(scope);
+  function Probe({ scope, source }: { scope: SkillsScope | null; source?: SkillsSource }) {
+    latest = useSkills(scope, source);
     return (
       <CssVarsProvider>
         <SkillPicker
           skills={latest.skills}
+          skillsUnavailable={latest.unavailable}
           activeIndex={0}
           untrustedProject={latest.untrustedProject}
           onPick={() => undefined}
@@ -387,8 +433,8 @@ describe('useSkills', () => {
     );
   }
 
-  const render = async (scope: SkillsScope | null) => {
-    await act(async () => root.render(<Probe scope={scope} />));
+  const render = async (scope: SkillsScope | null, source?: SkillsSource) => {
+    await act(async () => root.render(<Probe scope={scope} source={source} />));
   };
 
   beforeEach(() => {
@@ -397,6 +443,8 @@ describe('useSkills', () => {
       .mockReset()
       .mockImplementation(async scope => stateFor('draftDirectory' in scope ? scope.draftDirectory : 'session'));
     setProjectSkillsTrusted.mockReset().mockImplementation(async () => stateFor('trusted'));
+    hostReads.listSkills.mockReset().mockResolvedValue(stateFor('on-host'));
+    hostReads.setProjectSkillsTrusted.mockReset().mockResolvedValue(stateFor('host-trusted'));
     (window as unknown as { b4m: unknown }).b4m = { chat: { listSkills, setProjectSkillsTrusted } };
     host = document.createElement('div');
     document.body.append(host);
@@ -409,7 +457,86 @@ describe('useSkills', () => {
     latest = null;
   });
 
+  describe('skillsSourceFor', () => {
+    it('reads locally for a session with the desktop chat IPC', () => {
+      expect(skillsSourceFor('local', { desktopChat: true, skills: true }, true)).toEqual({ kind: 'local' });
+    });
+
+    it('reads from the remote host that serves the skills list', () => {
+      expect(skillsSourceFor('devbox', { desktopChat: false, skills: true }, true)).toEqual({
+        kind: 'host',
+        hostId: 'devbox',
+      });
+    });
+
+    it('is unavailable on a connected remote host without the skills list', () => {
+      expect(skillsSourceFor('devbox', { desktopChat: false, skills: false }, true)).toEqual({ kind: 'unavailable' });
+    });
+
+    it('still asks a host that is not connected rather than calling it too old', () => {
+      expect(skillsSourceFor('devbox', { desktopChat: false, skills: false }, false)).toEqual({
+        kind: 'host',
+        hostId: 'devbox',
+      });
+    });
+  });
+
   describe('useSkills', () => {
+    it('reads a remote host through hostChat, never the local IPC', async () => {
+      await render({ sessionId: 's1' }, { kind: 'host', hostId: 'devbox' });
+      expect(hostReads.listSkills).toHaveBeenCalledExactlyOnceWith('devbox', { sessionId: 's1' });
+      expect(listSkills).not.toHaveBeenCalled();
+      expect(latest?.skills.map(skill => skill.name)).toEqual(['skill-on-host']);
+      expect(latest?.unavailable).toBe(false);
+    });
+
+    it('trusts a project on the remote host, never locally', async () => {
+      hostReads.listSkills.mockResolvedValueOnce({ ...stateFor('/repo'), untrustedProject: '/repo' });
+      await render({ draftDirectory: '/repo' }, { kind: 'host', hostId: 'devbox' });
+      await act(async () => latest?.trustProject());
+      expect(hostReads.setProjectSkillsTrusted).toHaveBeenCalledExactlyOnceWith(
+        'devbox',
+        { draftDirectory: '/repo' },
+        true,
+        '/repo'
+      );
+      expect(setProjectSkillsTrusted).not.toHaveBeenCalled();
+      expect(latest?.projectDirectory).toBe('host-trusted');
+    });
+
+    it('keeps the list and its Trust button when the trust call fails', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      hostReads.listSkills.mockResolvedValueOnce({ ...stateFor('/repo'), untrustedProject: '/repo' });
+      hostReads.setProjectSkillsTrusted.mockRejectedValueOnce(new Error('host dropped'));
+      await render({ draftDirectory: '/repo' }, { kind: 'host', hostId: 'devbox' });
+      await act(async () => latest?.trustProject());
+      expect(latest?.untrustedProject).toBe('/repo');
+      expect(latest?.skills.map(skill => skill.name)).toEqual(['skill-/repo']);
+      warn.mockRestore();
+    });
+
+    it('lists nothing, reads nothing and says unavailable for an unavailable source', async () => {
+      await render({ sessionId: 's1' }, { kind: 'unavailable' });
+      expect(listSkills).not.toHaveBeenCalled();
+      expect(hostReads.listSkills).not.toHaveBeenCalled();
+      expect(latest?.unavailable).toBe(true);
+      expect(latest?.skills).toEqual([]);
+      expect(host.querySelector('[data-testid="skill-picker-unavailable-text"]')).not.toBeNull();
+    });
+
+    it('lists nothing when the read rejects', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      hostReads.listSkills.mockRejectedValueOnce(new Error('host dropped'));
+      await render({ sessionId: 's1' }, { kind: 'host', hostId: 'devbox' });
+      expect(latest?.skills).toEqual([]);
+      expect(latest?.unavailable).toBe(false);
+
+      listSkills.mockRejectedValueOnce(new Error('ipc failed'));
+      await render({ draftDirectory: '/x' });
+      expect(latest?.skills).toEqual([]);
+      warn.mockRestore();
+    });
+
     it('lists a Chat draft as global only, and reads nothing without a conversation', async () => {
       await render(null);
       expect(listSkills).not.toHaveBeenCalled();

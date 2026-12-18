@@ -1,3 +1,4 @@
+import type { FunctionMcpServer } from '../../schemas/functionContract';
 import { IMongoDocument } from './common';
 import { MCP_TOOL_APPROVAL_MODES } from './McpConnectionTypes';
 
@@ -7,8 +8,8 @@ export type CallableFunctionApprovalMode = (typeof CALLABLE_FUNCTION_APPROVAL_MO
 
 /**
  * One recipient's review of a function shared with them, in `callablefunctionreviews`, one row per function and
- * person. It holds while `reviewHash` matches the live pin's interface (name, description, and schemas, never the
- * code), so a new pin with the same interface keeps it and a changed one reads as pending again.
+ * person. It holds while `reviewHash` matches the live pin's interface (name, description, schemas, and declared MCP
+ * tools, never the code), so a new pin with the same interface keeps it and a changed one reads as pending again.
  */
 export interface ICallableFunctionReview {
   functionId: string;
@@ -27,6 +28,7 @@ export interface CallableFunctionReviewedInterface {
   description: string;
   inputs: unknown;
   outputs: unknown;
+  mcp?: FunctionMcpServer[];
 }
 
 export interface ICallableFunctionReviewDocument extends ICallableFunctionReview, IMongoDocument {}

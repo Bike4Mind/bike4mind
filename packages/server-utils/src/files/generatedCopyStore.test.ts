@@ -6,8 +6,10 @@ const h = vi.hoisted(() => ({
   findAllByIds: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/content/QuestModel', () => ({
   questRepository: { findSessionIdsByMedia: h.findSessionIdsByMedia },
+}));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   sessionRepository: { findAllByIds: h.findAllByIds },
 }));
 vi.mock('../utils/storage/index', () => ({

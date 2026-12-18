@@ -23,6 +23,11 @@ describe('the scheduled task isolates the two passes', () => {
   });
 });
 
+it('warns about expiring models at boot regardless of the discovery driver flag', async () => {
+  const src = await readFile(resolve(__dirname, 'main.ts'), 'utf8');
+  expect(src).toMatch(/^ {2}void warnExpiringModels\(bootLogger\);$/m);
+});
+
 describe('long-running queue registrations', () => {
   // Source-shape guard for the same reason as above: the registrations live in the boot closure.
   // A missing consumer leaves every message parked forever, and a dropped batchSize/runBudgetMs

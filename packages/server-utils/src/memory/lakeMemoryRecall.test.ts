@@ -4,10 +4,26 @@ const findByDatalakeTag = vi.fn();
 const findMembershipOrgIds = vi.fn(async () => ['org-1']);
 const recallLakeMemoryMock = vi.fn(async () => []);
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/ai/DataLakeModel', () => ({
   dataLakeRepository: { findByDatalakeTag: (...args: unknown[]) => findByDatalakeTag(...args) },
-  fabFileRepository: {},
-  organizationRepository: { findMembershipOrgIds: (...args: unknown[]) => findMembershipOrgIds(...(args as [])) },
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: {
+    findMembershipOrgIds: (...args: unknown[]) => findMembershipOrgIds(...(args as [])),
+    findIdsWithAdminRights: async () => [],
+  },
+}));
+const findUser = vi.fn();
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  userRepository: { findById: (...args: unknown[]) => findUser(...args) },
+}));
+vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
+  dataLakeAccessGrantRepository: { listByLake: vi.fn(async () => []) },
+}));
+vi.mock('../entitlements/index', () => ({
+  getUserEntitlements: vi.fn(async () => []),
+  toEntitlementUser: (user: unknown) => user,
 }));
 vi.mock('../embeddings/effectiveEmbeddingModel', () => ({
   resolveEffectiveEmbeddingModel: async () => 'text-embedding-3-small',
@@ -16,6 +32,7 @@ vi.mock('./recallLakeMemory', () => ({
   recallLakeMemory: (...args: unknown[]) => recallLakeMemoryMock(...(args as [])),
 }));
 
+import { PLATFORM_LAKES_SYSTEM_USER_ID } from '@bike4mind/common';
 import { recallLakeMemoryForSession } from './lakeMemoryRecall';
 
 describe('recallLakeMemoryForSession', () => {
@@ -95,6 +112,88 @@ describe('recallLakeMemoryForSession', () => {
       });
       expect(findMembershipOrgIds).not.toHaveBeenCalled();
       expect(recalledTags()).toEqual(Object.keys(lakes));
+    });
+  });
+
+  describe('a platform lake', () => {
+    const platformLake = {
+      id: 'lake-p',
+      createdByUserId: 'creator-1',
+      ownerKind: 'platform',
+      requiredUserTag: 'researcher',
+      // Released, so the tag gate applies: an unreleased platform lake reaches no reader through a tag.
+      releasedAt: new Date('2026-01-01T00:00:00Z'),
+      status: 'active',
+      lakeMemoryEnabled: true,
+    };
+    const recalled = () => ((recallLakeMemoryMock.mock.calls[0] as unknown[])[0] as { lakes: unknown[] }).lakes;
+
+    beforeEach(() => {
+      findByDatalakeTag.mockResolvedValue(platformLake);
+    });
+
+    it('recalls under the platform principal when the session named it and the user can read it', async () => {
+      findUser.mockResolvedValue({ id: 'u1', tags: ['researcher'], isAdmin: false });
+      await recallLakeMemoryForSession({
+        userId: 'u1',
+        query: 'q',
+        dataLakeTags: ['datalake:p'],
+        trustedLakesOnly: false,
+        k: 5,
+      });
+      expect(recalled()).toEqual([{ datalakeTag: 'datalake:p', ownerUserId: PLATFORM_LAKES_SYSTEM_USER_ID }]);
+    });
+
+    it('drops an unreleased platform lake even for a user the gate would admit', async () => {
+      findByDatalakeTag.mockResolvedValue({ ...platformLake, releasedAt: undefined });
+      findUser.mockResolvedValue({ id: 'u1', tags: ['researcher'], isAdmin: false });
+      await recallLakeMemoryForSession({
+        userId: 'u1',
+        query: 'q',
+        dataLakeTags: ['datalake:p'],
+        trustedLakesOnly: false,
+        k: 5,
+      });
+      expect(recallLakeMemoryMock).not.toHaveBeenCalled();
+    });
+
+    it('never recalls ambiently, even for a reader', async () => {
+      findUser.mockResolvedValue({ id: 'u1', tags: ['researcher'], isAdmin: false });
+      await recallLakeMemoryForSession({
+        userId: 'u1',
+        query: 'q',
+        dataLakeTags: ['datalake:p'],
+        trustedLakesOnly: true,
+        k: 5,
+      });
+      expect(recallLakeMemoryMock).not.toHaveBeenCalled();
+    });
+
+    it('skips a platform lake whose access check throws and still recalls the others', async () => {
+      findUser.mockRejectedValue(new Error('db down'));
+      findByDatalakeTag.mockImplementation(async (tag: string) =>
+        tag === 'datalake:p' ? platformLake : { createdByUserId: 'u1', status: 'active', lakeMemoryEnabled: true }
+      );
+      await recallLakeMemoryForSession({
+        userId: 'u1',
+        query: 'q',
+        dataLakeTags: ['datalake:p', 'datalake:own'],
+        trustedLakesOnly: false,
+        k: 5,
+      });
+      expect(recalled()).toEqual([{ datalakeTag: 'datalake:own', ownerUserId: 'u1' }]);
+    });
+
+    it('drops a lake the user cannot read, whoever created it', async () => {
+      findUser.mockResolvedValue({ id: 'creator-1', tags: [], isAdmin: false });
+      await recallLakeMemoryForSession({
+        userId: 'creator-1',
+        query: 'q',
+        dataLakeTags: ['datalake:p'],
+        trustedLakesOnly: false,
+        k: 5,
+      });
+      expect(recallLakeMemoryMock).not.toHaveBeenCalled();
     });
   });
 });

@@ -60,7 +60,9 @@ its `deepLink` (see below), else its `sessionId`. Which categories a user receiv
 ## Links
 
 `kit/links/DeepLinkRouter` (twin of the iOS router) maps Bike4Mind URLs to screens: `/notebooks/<id>` and
-`/sessions/<id>` open that chat, `/briefs/<id>` that brief, `/notebooks`, `/sessions` and the root the chats list.
+`/sessions/<id>` open that chat, `/briefs/<id>` that brief, `/briefs` the latest brief, `/media` the Studio gallery,
+`/settings` Settings, and `/notebooks`, `/sessions` and the root the chats list. The home-screen widgets open their
+screens through these links.
 Any other page opens in the browser. It accepts `https://app.bike4mind.com` links and links to the server the build talks
 to, since a push `deepLink` is built from that server's URL.
 
@@ -72,6 +74,18 @@ open in the browser. To try one without that, target the app directly:
 adb shell am start -a android.intent.action.VIEW -d https://app.bike4mind.com/notebooks/<id> com.bike4mind.app
 ```
 
+## Artifacts
+
+`kit/artifacts` and the Artifacts screens (reachable from the chats list while `features.artifacts` is on) read the user's
+own artifacts through the public API (`listArtifacts`, `getArtifact`). `ArtifactType.presentation` decides how each type is
+shown: html, svg and mermaid in a hardened WebView, code and prose as selectable text, and react, recharts, lattice and chess
+as an "Open full version" link to the web app in a Custom Tab. `ArtifactDocuments` builds the WebView pages: every page gets a
+Content-Security-Policy, the markup is stripped of frames, base and meta tags, and svg is stripped of scripts. The WebView
+has no JS bridge, file access, storage or cookies, and loads with a null origin.
+
+`app/src/main/assets/mermaid.min.js` is the diagram renderer (mermaid 11.17.2, MIT, licence beside it), served to the
+WebView from the app's assets. To update it, copy `dist/mermaid.min.js` from the `mermaid` package and bump the version here.
+
 ## Client identity
 
 Every request carries `X-Client-Name: b4m-android` and `X-Client-Version` (the app's `versionName`, padded to
@@ -81,6 +95,21 @@ to one to three integers; anything else sends neither header.
 ## Releases
 
 Release builds ship on the monthly mobile train: `.github/workflows/android-play-internal.yml` builds a signed bundle and uploads it to the Play internal testing track on a `mobile-v*` tag. `versionName` and `versionCode` come from `-Pb4m.versionName` / `-Pb4m.versionCode`, and signing from `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`; without them a release build is unsigned at `0.1.0` (1). Process, version scheme and secrets: [docs/mobile-release-train.md](../../docs/mobile-release-train.md).
+
+## Host protocol types
+
+`kit/src/main/kotlin/com/bike4mind/kit/hostprotocol` speaks the desktop host protocol (the protocol a phone uses to drive a
+machine's sessions). The wire types, the method table (`HostMethods`) and the notification decoder
+(`HostNotificationEvent`) in `generated/` come from the desktop app's checked-in schema
+(`apps/desktop/protocol/host-protocol.schema.json`) through `scripts/host-protocol/generate.py`; the JSON-RPC envelope
+(`HostMessage`) and the request table (`HostRequestTable`) are hand-written next to them.
+
+- **Regenerate** with `make generate-host-protocol`. CI regenerates and fails on any diff, and a change to the schema
+  or the generator runs this job, so a protocol change shows up here in the same PR.
+- **Open payloads.** Where the schema lists only some fields (session summaries, turn params, events), the listed
+  fields are typed and the rest are kept in `additionalFields` and sent back unchanged.
+- **Test fixtures.** `scripts/host-protocol/fixtures.json` holds synthetic host messages; the same file generates
+  `HostProtocolFixtures` for the tests. The same generator also has a Swift target for the iOS client, so both platforms can decode the same bytes.
 
 ## Generated API client
 

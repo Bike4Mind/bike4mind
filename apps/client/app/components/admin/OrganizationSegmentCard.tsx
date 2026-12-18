@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { setOrganizationAccountSegment } from '@client/app/utils/organizationAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
 import { ActionDialog, ADMIN_REASON_PRESETS, SettingsSection } from './shared';
+import { AdminPermissionAction } from './shared/MissingPermission';
 
 const SEGMENT_LABELS: Record<AccountSegment, string> = {
   internal: 'Internal',
@@ -54,20 +55,25 @@ const OrganizationSegmentCard: FC<{ org: WithId<IOrganizationDocument> }> = ({ o
         <Typography level="title-md">Account segment</Typography>
         <FormControl>
           <FormLabel>Account segment</FormLabel>
-          <Select
-            size="sm"
-            value={saved}
-            onChange={(_event, value) => {
-              if (value && value !== saved) setPending(value);
-            }}
-            slotProps={{ button: { 'data-testid': 'org-segment-select' } }}
-          >
-            {ACCOUNT_SEGMENTS.map(segment => (
-              <Option key={segment} value={segment} data-testid={`org-segment-option-${segment}`}>
-                {SEGMENT_LABELS[segment]}
-              </Option>
-            ))}
-          </Select>
+          <AdminPermissionAction requirement="settings:manage">
+            {disabled => (
+              <Select
+                size="sm"
+                disabled={disabled}
+                value={saved}
+                onChange={(_event, value) => {
+                  if (value && value !== saved) setPending(value);
+                }}
+                slotProps={{ button: { 'data-testid': 'org-segment-select' } }}
+              >
+                {ACCOUNT_SEGMENTS.map(segment => (
+                  <Option key={segment} value={segment} data-testid={`org-segment-option-${segment}`}>
+                    {SEGMENT_LABELS[segment]}
+                  </Option>
+                ))}
+              </Select>
+            )}
+          </AdminPermissionAction>
           <FormHelperText>
             Splits this organization&apos;s AI cost in Spend explorer. Absent reads as customer.
           </FormHelperText>

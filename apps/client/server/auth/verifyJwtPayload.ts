@@ -1,6 +1,7 @@
-import { User, authSessionRepository } from '@bike4mind/database';
+import { authSessionRepository } from '@bike4mind/database/models/auth/AuthSessionModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import { isAuthSessionActive } from '@bike4mind/common';
-import { isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/services';
+import { isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/auth/tokens';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { isImpersonatorAuthorized } from '@bike4mind/server-utils/auth/impersonatorAccess';
@@ -67,7 +68,8 @@ export async function verifyJwtPayload(
       assertAccountStateUsable(user);
       // A token carrying a sid is only as live as its AuthSession: revoking the session (logout,
       // per-device sign-out, reuse detection) rejects its access tokens on the next request. Tokens
-      // without a sid (legacy, mfaPending, OAuth relying-party) have no session to check.
+      // without a sid (legacy, mfaPending, OAuth relying-party) have no session to check. Mirrored in
+      // the CLI verifier (cli/auth.ts verifyJwtToken); keep the two in sync.
       if (jwt_payload.sid && (!session || session.userId !== user.id || !isAuthSessionActive(session))) {
         return done(null, false);
       }
@@ -90,6 +92,9 @@ export async function verifyJwtPayload(
       // Surface the session id so per-device logout can revoke exactly THIS session
       // (see signOutBrowserSession.ts + users/me/sessions.ts) without re-decoding the token.
       (user as any).sid = jwt_payload.sid;
+      // The OAuth client the session was issued to, read from the session row loaded above and never
+      // from the token or the request. null when there is no session (sid-less token) or it has no client.
+      Object.assign(user, { clientId: session?.clientId ?? null });
       // The realtime connect ticket inherits this token's expiry (see pages/api/websocket/ticket.ts).
       (user as any).accessTokenExpiresAt = jwt_payload.exp ? new Date(jwt_payload.exp * 1000) : undefined;
       // An OAuth (relying-party) access token is recognized here but NOT rejected: first-party

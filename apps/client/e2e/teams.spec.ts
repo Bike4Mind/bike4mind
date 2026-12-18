@@ -2,7 +2,14 @@ import type { Browser } from '@playwright/test';
 import { test, expect, openPageAs } from './fixtures';
 import { TEAMS_INVITEE_KEY, TEAMS_MANAGER_KEY, TEAMS_MEMBER_KEY, TIMEOUTS } from './constants';
 import { getTestUsers, type TestUser } from './helpers/test-users';
-import { apiAddTeamMember, apiDeleteGrantedTeam, apiGetTeam, apiGrantTeam, apiRevokeTeamGrant } from './helpers/api';
+import {
+  apiAddTeamMember,
+  apiDeleteGrantedTeam,
+  apiGetAdminSettings,
+  apiGetTeam,
+  apiGrantTeam,
+  apiRevokeTeamGrant,
+} from './helpers/api';
 import { AdminPage } from './pages/AdminPage';
 import { fetchWithWafBypass, newWafRequestContext } from './helpers/waf-bypass';
 import { ALL_TEAM_TABS, TeamsPage } from './pages/TeamsPage';
@@ -38,6 +45,7 @@ let invitee: TestUser;
 let mainTeamId: string;
 let fullTeamId: string;
 let disposableTeamId: string;
+let spacesEnabled = false;
 
 async function openTeamsPageAs(browser: Browser, baseURL: string | undefined, user: TestUser) {
   const { page, close } = await openPageAs(browser, baseURL, user);
@@ -63,6 +71,9 @@ test.describe('Teams', () => {
     }
 
     const ctx = await newWafRequestContext(playwright.request);
+    // Parsed the way the page reads the flag (getSettingBoolean in app/contexts/AdminSettingsContext.tsx).
+    const enableSpaces = String((await apiGetAdminSettings(ctx, adminToken)).get('EnableSpaces') ?? '').toLowerCase();
+    spacesEnabled = enableSpaces === 'true' || enableSpaces === '1';
     mainTeamId = await apiGrantTeam(ctx, adminToken, { name: MAIN_TEAM, ownerEmail: owner.email, seats: 6 });
     await apiAddTeamMember(ctx, adminToken, mainTeamId, member.userId);
     await apiAddTeamMember(ctx, adminToken, mainTeamId, manager.userId);
@@ -137,7 +148,9 @@ test.describe('Teams', () => {
 
   test('the owner sees every tab', async ({ teamsPage }) => {
     await teamsPage.gotoTeam(mainTeamId);
-    expect(await teamsPage.visibleTabs()).toEqual(ALL_TEAM_TABS);
+    const expectedTabs = spacesEnabled ? ALL_TEAM_TABS : ALL_TEAM_TABS.filter(tab => tab !== 'Spaces');
+    // Polled: the Spaces tab renders only once the signed-in settings fetch has landed.
+    await expect.poll(() => teamsPage.visibleTabs(), { timeout: TIMEOUTS.VISIBLE }).toEqual(expectedTabs);
   });
 
   test('a ?tab= deep link opens that tab', async ({ page, teamsPage }) => {

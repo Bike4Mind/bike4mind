@@ -1,4 +1,4 @@
-import { gearStampRepository } from '@bike4mind/database';
+import { gearStampRepository } from '@bike4mind/database/models/content/GearStampModel';
 
 /**
  * Gears - stamp keys for actions that leave no other queryable trace.

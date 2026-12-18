@@ -57,8 +57,11 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
     refetch: refetchMembers,
   } = useGetOrganizationUsers(organization.id);
   const { currentUser } = useUser();
-  const { maxSeats, availableSeats } = useOrganizationSeats(organization.id);
-  const { data: pendingInvites, isError: pendingInvitesError } = useOrganizationInvites(organization.id);
+  // pendingSeatsKnown is the invites route's membership gate, which a delegated admin lacks.
+  const { maxSeats, availableSeats, pendingSeatsKnown } = useOrganizationSeats(organization.id);
+  const { data: pendingInvites, isError: pendingInvitesError } = useOrganizationInvites(organization.id, {
+    enabled: pendingSeatsKnown,
+  });
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const navigate = useNavigate();

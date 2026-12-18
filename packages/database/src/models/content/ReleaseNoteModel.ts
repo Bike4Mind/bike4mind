@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model } from 'mongoose';
 import type { ReleaseNote as ReleaseNoteData } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
@@ -100,7 +101,7 @@ const afterKeyset = (after: ReleaseNoteKeyset) => ({
 });
 
 // What readers may see at `now`: scheduled and past its embargo.
-const publishedAt = (now: Date) => ({ status: 'scheduled', publishAt: { $lte: now } });
+const publishedAt = (now: Date) => ({ status: 'scheduled' as const, publishAt: { $lte: now } });
 
 const isDuplicateKeyError = (err: unknown): boolean =>
   typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 11000;
@@ -122,14 +123,14 @@ export class ReleaseNoteRepository extends BaseRepository<IReleaseNoteDocument> 
     try {
       const saved = await this.model.findOneAndUpdate(filter, update, {
         upsert: true,
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
         setDefaultsOnInsert: true,
       });
       return { note: saved, preserved: false };
     } catch (err) {
       if (!isDuplicateKeyError(err)) throw err;
-      const saved = await this.model.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+      const saved = await this.model.findOneAndUpdate(filter, update, { returnDocument: 'after', runValidators: true });
       if (saved) return { note: saved, preserved: false };
       const existing = await this.model.findOne({ releaseTag: note.releaseTag });
       if (!existing) throw err;
@@ -196,7 +197,7 @@ export class ReleaseNoteRepository extends BaseRepository<IReleaseNoteDocument> 
     const note = await this.model.findOneAndUpdate(
       { _id: id },
       { $set: { video } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return note ? { kind: 'ok', note } : { kind: 'notFound' };
   }
@@ -206,7 +207,7 @@ export class ReleaseNoteRepository extends BaseRepository<IReleaseNoteDocument> 
     const note = await this.model.findOneAndUpdate(
       { _id: id },
       { $set: { image } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return note ? { kind: 'ok', note } : { kind: 'notFound' };
   }
@@ -219,11 +220,11 @@ export class ReleaseNoteRepository extends BaseRepository<IReleaseNoteDocument> 
   /** Edits copy. Emptying `items` is refused unless the note is hidden, so nothing empty goes live. */
   async edit(id: string, edit: ReleaseNoteEdit): Promise<ReleaseNoteMutationResult> {
     const emptiesItems = edit.items !== undefined && edit.items.length === 0;
-    const filter = emptiesItems ? { _id: id, status: 'hidden' } : { _id: id };
+    const filter = emptiesItems ? { _id: id, status: 'hidden' as const } : { _id: id };
     const note = await this.model.findOneAndUpdate(
       filter,
       { $set: { ...edit, editedAt: new Date() } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return note ? { kind: 'ok', note } : this.notFoundOrEmptyItems(id);
   }
@@ -232,7 +233,7 @@ export class ReleaseNoteRepository extends BaseRepository<IReleaseNoteDocument> 
     const note = await this.model.findOneAndUpdate(
       { _id: id },
       { $set: { status: 'hidden', editedAt: new Date() } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return note ? { kind: 'ok', note } : { kind: 'notFound' };
   }
@@ -247,13 +248,13 @@ export class ReleaseNoteRepository extends BaseRepository<IReleaseNoteDocument> 
     const notHidden = await this.model.findOneAndUpdate(
       { _id: id, ...hasItems, status: 'scheduled' },
       { $set: { editedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (notHidden) return { kind: 'ok', note: notHidden };
     const note = await this.model.findOneAndUpdate(
       { _id: id, ...hasItems },
       { $set: { status: 'scheduled', editedAt: now }, $max: { publishAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return note ? { kind: 'ok', note } : this.notFoundOrEmptyItems(id);
   }
@@ -267,13 +268,13 @@ export class ReleaseNoteRepository extends BaseRepository<IReleaseNoteDocument> 
     const live = await this.model.findOneAndUpdate(
       { _id: id, ...hasItems, status: 'scheduled', publishAt: { $lte: now } },
       { $set: { editedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (live) return { kind: 'ok', note: live };
     const note = await this.model.findOneAndUpdate(
       { _id: id, ...hasItems },
       { $set: { status: 'scheduled', publishAt: now, editedAt: now } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     return note ? { kind: 'ok', note } : this.notFoundOrEmptyItems(id);
   }

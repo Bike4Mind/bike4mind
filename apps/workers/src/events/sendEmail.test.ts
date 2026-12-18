@@ -64,6 +64,41 @@ it('passes the category through so the transport can pick the configuration set'
   );
 });
 
+it('passes List-Unsubscribe headers to the transport', async () => {
+  const headers = {
+    'List-Unsubscribe': '<https://app.example.test/api/email/lake-digest/one-click?token=t>',
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' as const,
+  };
+  await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', headers });
+  expect(mocks.send).toHaveBeenCalledWith(
+    'test@example.org',
+    { subject: 'Test', html: 'Body', headers },
+    { category: undefined }
+  );
+});
+
+it('passes a campaign From, Reply-To and text part to the transport', async () => {
+  await deliver({
+    to: 'test@example.org',
+    subject: 'Test',
+    body: 'Body',
+    text: 'Body text',
+    from: '"News" <news@example.org>',
+    replyTo: 'hello@example.org',
+  });
+  expect(mocks.send).toHaveBeenCalledWith(
+    'test@example.org',
+    {
+      subject: 'Test',
+      html: 'Body',
+      text: 'Body text',
+      from: '"News" <news@example.org>',
+      replyTo: 'hello@example.org',
+    },
+    { category: undefined }
+  );
+});
+
 it('decodes base64 attachments back into buffers', async () => {
   await send(undefined, [
     { filename: 'a.txt', content: Buffer.from('hello').toString('base64'), contentType: 'text/plain' },

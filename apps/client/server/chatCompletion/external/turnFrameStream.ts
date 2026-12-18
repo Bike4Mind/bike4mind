@@ -1,13 +1,12 @@
 import {
   QUEST_OUTCOME_ERROR_CODES,
-  type MessageDataToClient,
+  type IMessageDataToClient,
   type QuestOutcomeErrorCode,
   type SessionTurnSettledEvent,
   type SessionTurnSlotEvent,
   type SessionTurnStreamEvent,
 } from '@bike4mind/common';
 import type { ClientFrameSender } from '@bike4mind/services/llm';
-import type { z } from 'zod';
 
 /**
  * Turns the websocket frames of one turn into the session-turns SSE events (turnsRoute.ts).
@@ -115,7 +114,7 @@ export function createTurnFrameTee({
   onFrame: (snapshot: QuestSnapshot) => void;
 }): ClientFrameSender {
   return {
-    sendToClient(userId: string, endpoint: string, action: z.infer<typeof MessageDataToClient>) {
+    sendToClient(userId: string, endpoint: string, action: IMessageDataToClient) {
       const forwarded = forward.sendToClient(userId, endpoint, action);
       if (action.action === 'streamed_chat_completion' && action.quest?.id === questId) {
         onFrame({ ...action.quest, id: questId });

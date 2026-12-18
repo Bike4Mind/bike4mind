@@ -9,6 +9,7 @@ export const EVENTS_SEARCH_KEYS = {
     days: 'adoptionDays',
     end: 'adoptionEnd',
     feature: 'adoptionFeature',
+    user: 'adoptionUser',
   },
 } as const;
 export const EVENTS_TAB_PARAMS = Object.values(EVENTS_SEARCH_KEYS.filters);

@@ -56,6 +56,24 @@ export const SCOPE_POLICY: Record<
   },
 };
 
+export const AgentUpdatePermissionSchema = z.object({
+  visibility: VisibilitySchema,
+  grantedBy: z.string(),
+  grantedAt: z.date(),
+});
+export type AgentUpdatePermission = z.infer<typeof AgentUpdatePermissionSchema>;
+
+/**
+ * True while the page sits at the visibility its standing agent permission was granted at. Not a lapse: the
+ * grant is honored again if the page returns to that visibility.
+ */
+export function isAgentUpdatePermissionLive(page: {
+  visibility?: string | null;
+  agentUpdatePermission?: { visibility: string } | null;
+}): boolean {
+  return !!page.agentUpdatePermission && page.agentUpdatePermission.visibility === page.visibility;
+}
+
 // ─── Source provenance (B4M-specific) ─────────────────────────────────────────
 
 export const PublishSourceKindSchema = z.enum(['bundle', 'reply', 'fabfile']);
@@ -200,9 +218,11 @@ export type PublishQuotaScope = keyof typeof PUBLISH_QUOTAS;
 /**
  * Per-user daily publish allowance: how many publish actions one user may take in any rolling
  * `windowMs`, counted across the publish write routes (upload-url, reply, fabfile, revise,
- * restore). finalize is not counted, since every draft it promotes came from a counted upload-url.
- * An action that fails or is refused after it was counted, before anything is published, is
- * handed back, except that a revise attempt that reaches the model keeps its count. Accounts younger than `newAccount.maxAgeMs` (by the user's `createdAt`) get the lower
+ * restore, an artifact PATCH that widens exposure, a share-link mint including rotate and
+ * additional). finalize is not counted, since every draft it promotes came from a counted
+ * upload-url. An action that fails or is refused after it was counted, before anything is
+ * published, is handed back, except that a revise attempt that reaches the model keeps its count.
+ * Accounts younger than `newAccount.maxAgeMs` (by the user's `createdAt`) get the lower
  * `newAccount.maxActions`. API-key callers count toward the key owner's allowance. Admins are
  * exempt. Enforced by apps/client/server/services/publish/publishRateLimit.ts.
  */
@@ -343,6 +363,75 @@ export const EmbedOriginsSchema = z
     message: 'each embed origin must be an exact, normalized https origin',
   });
 
+// --- Share image (publisher-chosen link-card image) ---
+
+export const SHARE_IMAGE_URL_MAX_LENGTH = 2048;
+
+/**
+ * Whether a query string carries a signed-URL credential: S3/GCS presigned (`X-Amz-*`,
+ * `X-Goog-*`), CloudFront signed (`Signature` with `Expires`, `Policy` or `Key-Pair-Id`)
+ * or Azure SAS (`sig` with `se`). Keys are compared case-insensitively.
+ */
+function isSignedUrlQuery(params: URLSearchParams): boolean {
+  const keys = new Set([...params.keys()].map(k => k.toLowerCase()));
+  for (const key of keys) {
+    if (/^x-(amz|goog)-/.test(key)) return true;
+  }
+  if (keys.has('signature') && (keys.has('expires') || keys.has('policy') || keys.has('key-pair-id'))) return true;
+  return keys.has('sig') && keys.has('se');
+}
+
+/**
+ * Parse a publisher-supplied link-card image (og:image / twitter:image). Returns the
+ * normalized URL (fragment dropped), or null unless it is an absolute https URL on a real
+ * DNS host that an unfurler can fetch anonymously and cache:
+ *  - no userinfo, no IP literal or bare label;
+ *  - not a signed, expiring link (see isSignedUrlQuery): it expires and the card breaks;
+ *  - no `publish-thumbnails` path segment: artifact thumbnails are owner-only renders and
+ *    must never become a public card (apps/client/server/services/publish/thumbnailUrl.ts).
+ *    Must stay in sync with PUBLISH_THUMBNAIL_PREFIX in
+ *    packages/server-utils/src/utils/publishThumbnails.ts, which common cannot import.
+ * The serve route re-checks the stored value with this same function before emitting it.
+ */
+export function parseShareImageUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > SHARE_IMAGE_URL_MAX_LENGTH) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  const host = url.hostname;
+  if (host.startsWith('[') || /^\d+(\.\d+){3}$/.test(host)) return null;
+  const labels = host.split('.');
+  if (labels.length < 2 || !/[a-z]/.test(labels[labels.length - 1])) return null;
+  if (isSignedUrlQuery(url.searchParams)) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname).toLowerCase();
+  } catch {
+    return null;
+  }
+  if (path.split('/').includes('publish-thumbnails')) return null;
+  url.hash = '';
+  const normalized = url.href;
+  if (normalized.length > SHARE_IMAGE_URL_MAX_LENGTH) return null;
+  return normalized;
+}
+
+/** A link-card image URL as a caller sends it. No `.transform()` (public request schemas forbid
+ *  one), so write sites store `parseShareImageUrl(value)`, the normalized form. */
+export const ShareImageUrlSchema = z
+  .string()
+  .max(SHARE_IMAGE_URL_MAX_LENGTH)
+  .refine(v => parseShareImageUrl(v) !== null, {
+    message:
+      'shareImageUrl must be an absolute https URL to a publicly reachable image (no signed or expiring links, no artifact thumbnails)',
+  });
+
 // ─── Moderation (abuse reporting + takedown) ───────────────────────
 
 /**
@@ -351,6 +440,39 @@ export const EmbedOriginsSchema = z
  *   reported   - one or more abuse reports filed; awaiting admin review
  *   taken_down - an admin removed it (also soft-deleted, so it 404s at serve)
  */
+/** The only visitor events a published artifact may report; see /api/publish/event. */
+export const PublishedArtifactEventNameSchema = z.enum(['save_image', 'search']);
+export type PublishedArtifactEventName = z.infer<typeof PublishedArtifactEventNameSchema>;
+
+/** Distinct search terms kept per page; past it `searchCount` still grows but new terms are dropped. */
+export const PUBLISHED_SEARCH_TERMS_CAP = 100;
+export const PUBLISHED_SEARCH_TERM_MAX_LENGTH = 60;
+
+// C0 and C1 control characters, checked after whitespace (which includes tab and newline) is collapsed.
+// eslint-disable-next-line no-control-regex -- rejecting control characters is the point
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** Normalize a visitor-typed search term for aggregation, or null when it is unusable. */
+export function normalizeSearchTerm(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const collapsed = raw.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!collapsed || CONTROL_CHAR_RE.test(collapsed)) return null;
+  const term = Array.from(collapsed).slice(0, PUBLISHED_SEARCH_TERM_MAX_LENGTH).join('').trim();
+  return term || null;
+}
+
+export type PublishedSearchTermCount = { term: string; count: number };
+
+/** The most-searched terms, highest count first (ties by term), for owner and admin listings. */
+export function topSearchTerms(terms: unknown, limit = 5): PublishedSearchTermCount[] {
+  if (!Array.isArray(terms)) return [];
+  return terms
+    .filter((t): t is PublishedSearchTermCount => typeof t?.term === 'string' && typeof t?.count === 'number')
+    .map(({ term, count }) => ({ term, count }))
+    .sort((a, b) => b.count - a.count || a.term.localeCompare(b.term))
+    .slice(0, limit);
+}
+
 export const ModerationStatusSchema = z.enum(['active', 'reported', 'taken_down']);
 export type ModerationStatus = z.infer<typeof ModerationStatusSchema>;
 
@@ -439,6 +561,39 @@ export function normalizePublishTags(raw: readonly string[]): string[] {
 const RAW_TAG_SLACK = 20;
 export const PublishTagsSchema = z.array(z.string().max(PUBLISH_TAG_MAX_LENGTH + RAW_TAG_SLACK)).max(PUBLISH_TAGS_MAX);
 
+/** How many UTC days of `dailyViews` a published page keeps. */
+export const DAILY_VIEWS_KEPT = 30;
+
+export const DailyViewBucketSchema = z.object({
+  /** `YYYY-MM-DD`, UTC. */
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  count: z.int().nonnegative(),
+});
+export type DailyViewBucket = z.infer<typeof DailyViewBucketSchema>;
+
+/** The `dailyViews` key of the UTC day `date` falls on. */
+export function utcDayKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * Views per day for the `days` UTC days ending today, oldest first, zero where no bucket exists.
+ * Buckets outside the window are ignored.
+ */
+export function viewsForLastDays(
+  buckets: readonly DailyViewBucket[] | null | undefined,
+  now: Date,
+  days: number
+): number[] {
+  const byDay = new Map((buckets ?? []).map(bucket => [bucket.day, bucket.count]));
+  const series: number[] = [];
+  for (let offset = days - 1; offset >= 0; offset -= 1) {
+    const day = new Date(now.getTime() - offset * 86_400_000);
+    series.push(byDay.get(utcDayKey(day)) ?? 0);
+  }
+  return series;
+}
+
 export const PublishedArtifactSchema = z.object({
   /** Short opaque id for short URLs (`/p/r/{publicId}`, `/p/f/{publicId}`) and lookups. */
   publicId: z.string(),
@@ -450,6 +605,9 @@ export const PublishedArtifactSchema = z.object({
 
   title: z.string().min(1).max(200),
   description: z.string().max(1000).optional(),
+  /** Link-card image for shared links; preferred over the deploy default (PUBLISH_SHARE_IMAGE_URL).
+   *  Stored normalized by parseShareImageUrl. */
+  shareImageUrl: ShareImageUrlSchema.optional(),
 
   /** Freeform owner-supplied labels, normalized by normalizePublishTags. Shares a vocabulary
    *  with AppFile tags (see GET /api/publish/tags) so one label means one thing across the app,
@@ -483,6 +641,18 @@ export const PublishedArtifactSchema = z.object({
    *  non-discoverable link previews correctly in chat without entering a search index. */
   discoverable: z.boolean().prefault(false),
 
+  /** Owner's opt-in to the in-app Explore gallery. Separate from `discoverable` because a gallery card
+   *  shows the owner's name and avatar. Only honored while the page is public with no access gate. */
+  listedInExplore: z.boolean().prefault(false),
+
+  /** The owner's standing permission for their own API keys to republish, restore and comment on this page
+   *  without a browser confirmation. Honored only while the page is at the visibility it was granted at
+   *  (see isAgentUpdatePermissionLive): a visibility change pauses it with no write, and returning to that
+   *  visibility resumes it. A grant made below public is cleared by the page's first live share link, at
+   *  whatever visibility the page then has (shareLinks.ts). Only the owner grants; any manager may revoke.
+   *  Set only through the session-only `/api/v1/published-pages/{public_id}/agent-permission` route. */
+  agentUpdatePermission: AgentUpdatePermissionSchema.nullish(),
+
   /** Exact external origins permitted to embed this artifact (frame-ancestors
    *  grants). Publication-level; empty/absent means app host only. Uses the same
    *  normalizing/deduping EmbedOriginsSchema as the write path so the stored
@@ -513,6 +683,15 @@ export const PublishedArtifactSchema = z.object({
    *  `{storageKeyPrefix}versions/{sha256Index}.html`. */
   versions: z.array(ArtifactVersionMetaSchema).prefault([]),
   viewCount: z.int().nonnegative().prefault(0),
+  /** When a counted view last landed. Null until the first one. */
+  lastViewedAt: z.date().nullish(),
+  /** Counted views per UTC day (`YYYY-MM-DD`), oldest first, the last DAILY_VIEWS_KEPT days only. */
+  dailyViews: z.array(DailyViewBucketSchema).optional(),
+  /** Visitor events an artifact reports through the wrapper (see /api/publish/event). Owner and crawlers excluded. */
+  saveImageCount: z.int().nonnegative().optional(),
+  searchCount: z.int().nonnegative().optional(),
+  /** Per-place search counts, normalized and capped at PUBLISHED_SEARCH_TERMS_CAP distinct terms. */
+  searchTerms: z.array(z.object({ term: z.string(), count: z.int().nonnegative() })).optional(),
 
   /** Concurrency lock for AI revise (set while a revision is in flight). */
   revisingAt: z.date().nullish(),
@@ -566,6 +745,8 @@ export const UploadUrlRequestSchema = z.object({
   slug: SlugSchema,
   title: z.string().min(1).max(200),
   description: z.string().max(1000).optional(),
+  /** Link-card image for shared links (see parseShareImageUrl). */
+  shareImageUrl: ShareImageUrlSchema.optional(),
   visibility: VisibilitySchema.optional(),
   /** Optional at publish time so a client that already knows its labels - the CLI publish
    *  skill - can set them in the same call instead of a follow-up PATCH. */

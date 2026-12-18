@@ -1,7 +1,7 @@
 import { hasDeveloperUserTag, isShadowTier, type IUser, type SettingKey } from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { Logger } from '@bike4mind/observability';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import {
   getActiveSubscriptionsForUser,
   getRequestActiveSubscriptions,

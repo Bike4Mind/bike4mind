@@ -28,11 +28,11 @@ vi.mock('../models/Subscription', () => ({
     findActiveSubscriptionsByOwners: findActiveSubscriptionsByOwnersMock,
   },
 }));
-vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
   organizationRepository: { findPlanHolderOrgIds: findPlanHolderOrgIdsMock },
 }));
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: (...args: unknown[]) => getSettingsMapMock(...(args as [])),
   getSettingsValue: (key: string, settings: Record<string, string>) => getSettingsValueMock(key, settings),
 }));

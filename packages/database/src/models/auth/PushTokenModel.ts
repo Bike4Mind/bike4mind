@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Types, type Document, type Model } from 'mongoose';
 
 export const PUSH_TOKEN_KINDS = ['device', 'liveActivity'] as const;
@@ -88,7 +89,7 @@ export class PushTokenRepository {
         },
         ...(Object.keys(unset).length > 0 && { $unset: unset }),
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, runValidators: true }
     ).exec();
   }
 

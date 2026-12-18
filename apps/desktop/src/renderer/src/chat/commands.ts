@@ -13,6 +13,10 @@
  */
 
 import type { ChatSessionMode } from '@shared/chat';
+import type { SessionCapabilities } from '../host/sessionCapabilities';
+
+/** The session capability a command needs; a host without it does not offer the command. */
+type CommandRequirement = keyof Pick<SessionCapabilities, 'desktopChat' | 'sessionActions' | 'loops'>;
 
 export interface ComposerCommand {
   /** What the user types after the slash. Lower case, no spaces. */
@@ -25,17 +29,20 @@ export interface ComposerCommand {
   requiresArgument?: true;
   /** Offered only in Code sessions. Elsewhere `/name` is ordinary text, like any unknown slash. */
   codeOnly?: true;
+  requires: CommandRequirement;
 }
 
 export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
   {
     name: 'clear',
     description: 'Start fresh. The model stops seeing what came before; nothing is deleted.',
+    requires: 'sessionActions',
   },
   {
     name: 'compact',
     description: 'Summarise this conversation and carry only the summary forward.',
     argumentHint: '[what to focus on]',
+    requires: 'sessionActions',
   },
   {
     name: 'pr',
@@ -43,11 +50,13 @@ export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
     argumentHint: '<GitHub PR URL>',
     requiresArgument: true,
     codeOnly: true,
+    requires: 'desktopChat',
   },
   {
     name: 'add-dir',
     description: 'Share another folder with this conversation. Bare, it opens the folder picker.',
     argumentHint: '[path]',
+    requires: 'desktopChat',
   },
   {
     name: 'loop',
@@ -55,17 +64,30 @@ export const COMPOSER_COMMANDS: readonly ComposerCommand[] = [
       'Run a prompt or /skill repeatedly. Omit the interval for model-selected pacing. /loop help for details.',
     argumentHint: '[30s-1d] <prompt> | list | stop | help',
     requiresArgument: true,
+    requires: 'loops',
   },
 ];
 
-function commandsFor(mode: ChatSessionMode): ComposerCommand[] {
-  return COMPOSER_COMMANDS.filter(command => !command.codeOnly || mode === 'code');
+/** The names of the commands a session with these capabilities can run. */
+export function offeredCommandNames(capabilities: Pick<SessionCapabilities, CommandRequirement>): ReadonlySet<string> {
+  return new Set(COMPOSER_COMMANDS.filter(command => capabilities[command.requires]).map(command => command.name));
+}
+
+/** `offered` narrows to what the session's host can run; left out, every command of the mode. */
+function commandsFor(mode: ChatSessionMode, offered?: ReadonlySet<string>): ComposerCommand[] {
+  return COMPOSER_COMMANDS.filter(
+    command => (!command.codeOnly || mode === 'code') && (!offered || offered.has(command.name))
+  );
 }
 
 /** The command by that exact name in a session of this mode, or undefined. Names are matched case-insensitively. */
-export function findCommand(name: string, mode: ChatSessionMode): ComposerCommand | undefined {
+export function findCommand(
+  name: string,
+  mode: ChatSessionMode,
+  offered?: ReadonlySet<string>
+): ComposerCommand | undefined {
   const needle = name.trim().toLowerCase();
-  return commandsFor(mode).find(command => command.name === needle);
+  return commandsFor(mode, offered).find(command => command.name === needle);
 }
 
 /**
@@ -75,9 +97,9 @@ export function findCommand(name: string, mode: ChatSessionMode): ComposerComman
  * user would reach for. The skill menu needs that fallback because a deployment can hold thirty
  * skills whose names nobody remembers; this list is read in full at a glance.
  */
-export function matchCommands(query: string, mode: ChatSessionMode): ComposerCommand[] {
+export function matchCommands(query: string, mode: ChatSessionMode, offered?: ReadonlySet<string>): ComposerCommand[] {
   const needle = query.trim().toLowerCase();
-  const available = commandsFor(mode);
+  const available = commandsFor(mode, offered);
   if (!needle) return available;
   return available.filter(command => command.name.startsWith(needle));
 }
@@ -96,10 +118,14 @@ export interface CommandInvocation {
  * skill, and `/notacommand` is a message the user meant to send - swallowing any of the three
  * would make the composer unpredictable in exactly the way a command surface must not be.
  */
-export function parseCommandInvocation(text: string, mode: ChatSessionMode): CommandInvocation | null {
+export function parseCommandInvocation(
+  text: string,
+  mode: ChatSessionMode,
+  offered?: ReadonlySet<string>
+): CommandInvocation | null {
   const match = /^\/([A-Za-z][A-Za-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!match) return null;
-  const command = findCommand(match[1], mode);
+  const command = findCommand(match[1], mode, offered);
   return command ? { command, args: (match[2] ?? '').trim() } : null;
 }
 

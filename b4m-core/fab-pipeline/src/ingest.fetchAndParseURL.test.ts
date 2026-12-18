@@ -697,6 +697,36 @@ describe('fetchAndParseURL page-chrome stripping', () => {
     expect(text).toBe('The chapter itself, in prose.');
   });
 
+  describe('chromeOnly', () => {
+    const fetchResult = async (page: string) => {
+      axiosGet.mockResolvedValueOnce(html(page));
+      return fetchAndParseURL('http://93.184.216.34/docs', { logger });
+    };
+
+    it('is set when only restored navigation survives, and the chrome text is still returned', async () => {
+      const entries = Array.from({ length: 40 }, (_unused, index) => `<a href="/p${index}">Chapter ${index}</a>`).join(
+        ''
+      );
+
+      const result = await fetchResult(`<html><body><div>${entries}</div></body></html>`);
+
+      expect(result.chromeOnly).toBe(true);
+      expect(result.textContent).toContain('Chapter 0');
+    });
+
+    it('is absent when real prose survives pruning', async () => {
+      const entries = Array.from({ length: 40 }, (_unused, index) => `<a href="/p${index}">Chapter ${index}</a>`).join(
+        ''
+      );
+
+      const result = await fetchResult(
+        `<html><body><div>${entries}</div><p>The chapter itself, in prose.</p></body></html>`
+      );
+
+      expect(result.chromeOnly).toBeUndefined();
+    });
+  });
+
   it('ignores an empty <main> shell instead of extracting nothing from it', async () => {
     // A client-rendered app can ship <main></main> with the real content elsewhere in the document.
     const page =

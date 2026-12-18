@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { SessionList } from './SessionList';
 import { useSidebarSections } from './useSidebarSections';
-import { localHostConnections } from '../__fixtures__/chatBackedHostBridge';
+import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -109,14 +109,14 @@ function Harness({
       onToggleCollapsed={onToggleCollapsed}
       onSelect={() => {}}
       onCreate={onCreate}
-      onOpenArtifacts={() => {}}
       onCreateInProject={() => {}}
       onCreateInSection={onCreateInSection}
       onDelete={onDelete}
       onTogglePin={() => {}}
       onToggleArchived={() => {}}
+      onSetOrchestratorLabel={() => {}}
       onRename={() => {}}
-      onDownload={() => {}}
+      onExport={() => {}}
       userSections={sections}
       sectionActions={actions}
       sectionError={sectionError}
@@ -132,7 +132,11 @@ async function mount(
   mode: ChatSessionMode = 'chat'
 ) {
   bridge = fakeSidebarBridge(initial);
-  (window as unknown as { b4m: unknown }).b4m = { sidebar: bridge, host: localHostConnections() };
+  (window as unknown as { b4m: unknown }).b4m = {
+    sidebar: bridge,
+    host: chatBackedHostBridge(),
+    chat: { searchMessages: async () => ({ messages: [], pages: [] }) },
+  };
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -753,7 +757,7 @@ describe('searching with sections', () => {
 
     await search('zzz');
     expect(all('sidebar-section')).toEqual([]);
-    expect(query('chat-sessions-empty')).not.toBeNull();
+    await vi.waitFor(() => expect(query('message-results-no-match')).not.toBeNull());
 
     await search('');
     expect(all('sidebar-section-name').map(node => node.textContent)).toEqual(['Work', 'Home']);

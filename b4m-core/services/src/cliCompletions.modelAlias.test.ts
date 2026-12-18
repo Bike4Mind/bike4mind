@@ -184,7 +184,7 @@ describe('executeCompletion - OpenAI bare model alias resolution', () => {
     vi.stubEnv('B4M_SELF_HOST', 'true');
     const { db } = buildDb();
 
-    const rejection = executeCompletion({ ...baseParams, model: ChatModels.CLAUDE_4_SONNET_BEDROCK, db });
+    const rejection = executeCompletion({ ...baseParams, model: ChatModels.CLAUDE_5_5_SONNET_BEDROCK, db });
     await expect(rejection).rejects.toMatchObject({
       statusCode: 503,
       additionalInfo: { errorCode: 'provider_not_configured' },
@@ -194,7 +194,7 @@ describe('executeCompletion - OpenAI bare model alias resolution', () => {
   it('raises a plain 400 for an unlisted Bedrock model on hosted, where Bedrock is always reachable', async () => {
     const { db } = buildDb();
 
-    const rejection = executeCompletion({ ...baseParams, model: ChatModels.CLAUDE_4_SONNET_BEDROCK, db });
+    const rejection = executeCompletion({ ...baseParams, model: ChatModels.CLAUDE_5_5_SONNET_BEDROCK, db });
     await expect(rejection).rejects.toBeInstanceOf(BadRequestError);
   });
 

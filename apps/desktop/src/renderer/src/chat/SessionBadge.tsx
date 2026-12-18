@@ -44,6 +44,7 @@ export function SessionBadge({
   pr,
   outcome,
   deciding = false,
+  label: labelOverride,
 }: {
   status: ChatSessionStatus;
   pr?: PrSummary | undefined;
@@ -51,16 +52,19 @@ export function SessionBadge({
   outcome?: ChildOutcome | undefined;
   /** A worker waiting on a decision only the user can make, which names itself more precisely. */
   deciding?: boolean;
+  /** Replaces the derived name, for a row whose review verdict says more than its status. */
+  label?: string | undefined;
 }) {
   const marker = badgeMarker(status, outcome, pr !== undefined);
   const label =
-    marker === 'pr' && pr
+    labelOverride ??
+    (marker === 'pr' && pr
       ? prIconLabel(pr.number, pr)
       : marker === 'needs-you' && deciding
         ? 'Needs your decision'
         : marker === 'failed' || marker === 'stopped'
           ? AGENT_STATE_LABEL[marker]
-          : STATUS_LABEL[status];
+          : STATUS_LABEL[status]);
 
   return (
     <Box

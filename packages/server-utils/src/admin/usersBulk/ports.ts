@@ -27,6 +27,8 @@ export type UsersBulkDb = {
   adjustCredits: (input: {
     userId: string;
     delta: number;
+    /** Only trusted undo of a recorded deduction may return the owner's credits past the cap. */
+    purpose: 'adjustment' | 'deduction_reversal';
     actorId: string;
     previousBalance: number;
     note: string;
@@ -46,13 +48,31 @@ export type UsersBulkStore = Pick<
 >;
 
 export type UsersBulkAuditEntry = {
-  action: Extract<AdminAuditAction, `user.bulk.${string}`>;
+  /** `user.credits.denied` records a credit change the balance cap refused, which rolls back that user's steps. */
+  action: Extract<AdminAuditAction, `user.bulk.${string}`> | 'user.credits.denied';
   user: Pick<BulkUser, 'id' | 'email' | 'username'>;
   summary: string;
   changes?: AuditChange[];
   details?: Record<string, unknown>;
   related?: { creditTransactionId?: string };
 };
+
+/**
+ * Grades a suspend or contain batch's detections confirmed_abuse, each entry stamped with the batch id,
+ * and audits every record graded. `graded` includes records already confirmed; `notGraded` counts those
+ * changed since selected, gone or errored.
+ */
+export type GradeBatchDetections = (input: {
+  items: { id: string; expectedRevision: number }[];
+  /** Accounts the batch left in the action's state; a detection naming none of them is not graded. */
+  userIds: string[];
+  reason: string;
+  reviewerId: string;
+  batchId: string;
+}) => Promise<{ graded: number; notGraded: number }>;
+
+/** Removes the grades GradeBatchDetections recorded for a batch that are still latest; returns how many. */
+export type RevertBatchDetectionGrades = (batchId: string) => Promise<number>;
 
 export type UsersBulkLogger = { error: (message: string, meta?: Record<string, unknown>) => void };
 

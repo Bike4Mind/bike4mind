@@ -122,13 +122,18 @@ class PendingActionWire(private val environment: ServerEnvironment, private val 
 
         /** Maps one answer of the route. Twin of apps/ios PendingActionWire.result. */
         fun outcome(status: Int, body: String, decision: PendingActionDecision): PendingActionOutcome {
-            val failure = when (status) {
-                in 200..299 -> {
-                    val parsed = parse(body, Success.serializer())
-                    return PendingActionOutcome.Answered(
-                        PendingActionResult(decision, toolSucceeded = parsed?.success ?: true, message = parsed?.message),
-                    )
-                }
+            if (status in 200..299) {
+                val parsed = parse(body, Success.serializer())
+                return PendingActionOutcome.Answered(
+                    PendingActionResult(decision, toolSucceeded = parsed?.success ?: true, message = parsed?.message),
+                )
+            }
+            return PendingActionOutcome.Failed(failureFor(status, body))
+        }
+
+        /** Why a non-2xx answer failed. Also reads the brief route's statuses for notification answers, with no body. */
+        fun failureFor(status: Int, body: String = ""): PendingActionFailure =
+            when (status) {
                 401 -> PendingActionFailure.SignedOut
                 404 -> PendingActionFailure.NotFound
                 409 -> when (parse(body, ErrorEnvelope.serializer())?.errorCode) {
@@ -144,7 +149,5 @@ class PendingActionWire(private val environment: ServerEnvironment, private val 
                 )
                 else -> PendingActionFailure.ServerError
             }
-            return PendingActionOutcome.Failed(failure)
-        }
     }
 }

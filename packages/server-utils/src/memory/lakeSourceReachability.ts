@@ -1,4 +1,4 @@
-import { dataLakeService } from '@bike4mind/services';
+import { lakeMembershipSignals } from '@bike4mind/services/dataLakeService/lakeMembership';
 import type { CitableFabFileFields, IFabFileRepository } from '@bike4mind/common';
 import { isRetrievalExcluded, type RetrievalExclusionOptions } from '@bike4mind/utils/retrievalExclusion';
 
@@ -106,9 +106,7 @@ export function createLakeMemberSourcesResolver(deps: {
     if (!lake) return new Set();
     const files = await deps.fabfiles.findAllByIds(sourceIds);
     return new Set(
-      files
-        .filter(file => !file.deletedAt && dataLakeService.lakeMembershipSignals(lake, file).inLake)
-        .map(file => file.id)
+      files.filter(file => !file.deletedAt && lakeMembershipSignals(lake, file).inLake).map(file => file.id)
     );
   };
 }

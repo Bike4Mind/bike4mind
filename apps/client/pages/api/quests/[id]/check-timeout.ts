@@ -1,3 +1,4 @@
+import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import { chatMessageResponseSchema, redactChatMessageForViewer } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { respond } from '@server/utils/respond';
@@ -63,6 +64,7 @@ const handler = baseApi({ recordsActivity: false }).post(async (req: Request<{},
     // sweep rarely gets the chance to log it.
     req.logger.error(STUCK_QUEST_RECOVERED_LOG, { questId: quest.id, via: 'check-timeout' });
     await dispatchQuestCallback(quest.id, req.logger);
+    await settleFeatureOperationFromQuest(quest.id, req.logger);
   }
   return respond(res, chatMessageResponseSchema, redactChatMessageForViewer(updatedQuest, isOwner));
 });

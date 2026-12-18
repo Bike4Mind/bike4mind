@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
-const { mockFind, mockCount } = vi.hoisted(() => ({
+const { mockFind, mockCount, mockSelect, mockLean } = vi.hoisted(() => ({
   mockFind: vi.fn(),
   mockCount: vi.fn(),
+  mockSelect: vi.fn(),
+  mockLean: vi.fn(() => Promise.resolve([] as unknown[])),
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -30,11 +32,11 @@ vi.mock('@bike4mind/database', () => ({
     find: (...a: unknown[]) => {
       mockFind(...a);
       const q = {
-        select: () => q,
+        select: (...s: unknown[]) => (mockSelect(...s), q),
         sort: () => q,
         skip: () => q,
         limit: () => q,
-        lean: () => Promise.resolve([]),
+        lean: () => mockLean(),
       };
       return q;
     },
@@ -58,6 +60,8 @@ const ADMIN = { id: 'admin1', isAdmin: true };
 beforeEach(() => {
   mockFind.mockReset();
   mockCount.mockReset().mockResolvedValue(0);
+  mockSelect.mockReset();
+  mockLean.mockReset().mockResolvedValue([]);
 });
 
 describe('GET /api/admin/published-artifacts', () => {
@@ -105,5 +109,19 @@ describe('GET /api/admin/published-artifacts', () => {
     await promise;
     expect(res._getStatusCode()).toBe(400);
     expect(mockFind).not.toHaveBeenCalled();
+  });
+
+  it('returns view and event counts with only the top five searched places', async () => {
+    const terms = Array.from({ length: 8 }, (_, i) => ({ term: `t${i}`, count: i }));
+    mockLean.mockResolvedValue([
+      { publicId: 'p1', viewCount: 9, saveImageCount: 2, searchCount: 28, searchTerms: terms },
+    ]);
+    const { res, promise } = run({ user: ADMIN });
+    await promise;
+    expect(String(mockSelect.mock.calls[0][0])).toMatch(/viewCount saveImageCount searchCount \+searchTerms/);
+    const [row] = res._getJSONData().artifacts;
+    expect(row.searchTerms).toBeUndefined();
+    expect(row.saveImageCount).toBe(2);
+    expect(row.topSearchTerms.map((t: { term: string }) => t.term)).toEqual(['t7', 't6', 't5', 't4', 't3']);
   });
 });

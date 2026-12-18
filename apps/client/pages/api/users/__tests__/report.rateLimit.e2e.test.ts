@@ -58,10 +58,7 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 // `cacheRepository` stays real against the in-memory server - it is the limiter's counter and the
 // whole point of the file. The report generation is stubbed: filling a window means running the
 // allowed request count for real, and generateDailyReport has its own tests.
-vi.mock('@bike4mind/database', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/database')>()),
-  connectDB: vi.fn().mockResolvedValue(undefined),
-}));
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
   return {

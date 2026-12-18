@@ -15,3 +15,4 @@ export * from './refuseWholeInvite';
 export * from './revoke';
 export * from './updateDocumentSharing';
 export * from './resolveRedeemableInvite';
+export * from './setSessionMemberPermissions';

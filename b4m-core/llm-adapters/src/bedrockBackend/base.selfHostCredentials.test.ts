@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 /**
  * Self-host signs Bedrock with the dedicated BEDROCK_AWS_* pair, never the default chain (which
  * would pick up the MinIO AWS_* pair first), and without that pair rejects instead of signing;
- * hosted keeps the default chain. Both client
- * construction sites are covered, since updateClientForModel rebuilds the client per model.
+ * hosted keeps the default chain. All client construction sites are covered, including
+ * the isolated abort-aware client and the per-model rebuild.
  */
 
 const clientConfigs: Record<string, unknown>[] = [];
@@ -31,11 +31,12 @@ async function buildClients() {
     getModelInfo = async () => [];
     public rebuildFor(model: string) {
       this.updateClientForModel(model);
+      this.createAbortAwareClient(model);
     }
   }
   clientConfigs.length = 0;
   new TestBackend().rebuildFor('anthropic.claude-3-haiku-20240307-v1:0');
-  expect(clientConfigs).toHaveLength(2);
+  expect(clientConfigs).toHaveLength(3);
   return clientConfigs;
 }
 

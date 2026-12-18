@@ -7,7 +7,8 @@ import { parseRemoteLocation, type RemoteLocation, type RepositoryName } from '.
  * `writesOwnRepository` then asks git whether that target is the folder's own `origin`.
  */
 export type RepositoryWrite =
-  | { kind: 'push'; cwd: string; remote?: string; destinations: string[]; force: boolean }
+  /** `tags` is set when the push also sends tags (`--tags`, `--follow-tags`). */
+  | { kind: 'push'; cwd: string; remote?: string; destinations: string[]; force: boolean; tags?: true }
   /** `repository` is unset when gh picks the repository from the folder's remotes. */
   | { kind: 'github'; cwd: string; repository?: RepositoryName };
 
@@ -84,11 +85,13 @@ function sameRepository(a: RepositoryName, b: RepositoryName): boolean {
 
 function pushWrite(args: readonly string[], cwd: string): RepositoryWrite | null {
   let force = false;
+  let tags = false;
   const positionals: string[] = [];
   let optionsEnded = false;
   for (const arg of args) {
     if (optionsEnded || !arg.startsWith('-')) positionals.push(arg);
     else if (arg === '--') optionsEnded = true;
+    else if (arg === '--tags' || arg === '--follow-tags') tags = true;
     else if (FORCE_OPTION.test(arg)) force = true;
     else if (SHORT_PUSH_CLUSTER.test(arg)) force ||= arg.includes('f');
     else if (!PUSH_OPTIONS.has(arg)) return null;
@@ -106,7 +109,14 @@ function pushWrite(args: readonly string[], cwd: string): RepositoryWrite | null
     const destination = colon > 0 ? spec.slice(colon + 1) : spec;
     destinations.push(destination === 'HEAD' ? '' : destination.replace(/^refs\/heads\//, ''));
   }
-  return { kind: 'push', cwd, ...(remote ? { remote } : {}), destinations, force };
+  return {
+    kind: 'push',
+    cwd,
+    ...(remote ? { remote } : {}),
+    destinations,
+    force,
+    ...(tags ? { tags: true as const } : {}),
+  };
 }
 
 function githubWrite(args: readonly string[], cwd: string): RepositoryWrite | null {
@@ -186,23 +196,121 @@ export function repositoryWrite(tokens: readonly string[], cwd: string): Reposit
 }
 
 /**
- * Files a gh call reads and sends: a `--body-file`, an API `--input`, or an `@file` field. The
- * scan checks them like any path argument, so a body read from outside the project still asks.
+ * Each value of the given gh options, however written: `-D dir`, `-Ddir`, `--dir dir` or `--dir=dir`. A short
+ * flag may carry its value glued on, which a plain next-word read would miss.
  */
-export function ghReadFiles(tokens: readonly string[]): string[] {
-  const [program, sub, ...args] = tokens;
-  if (program !== 'gh') return [];
-  const files =
-    sub === 'api'
-      ? [
-          ...optionValues(args, ['--input']),
-          ...optionValues(args, ['-F', '--field'])
-            .map(field => field.slice(field.indexOf('=') + 1))
-            .filter(value => value.startsWith('@'))
-            .map(value => value.slice(1)),
-        ]
-      : optionValues(args, ['-F', '--body-file']);
-  return files.filter(file => file && file !== '-');
+function ghOptionValues(args: readonly string[], shorts: readonly string[], longs: readonly string[]): string[] {
+  const values: string[] = [];
+  args.forEach((word, index) => {
+    if (shorts.includes(word) || longs.includes(word)) {
+      const next = args[index + 1];
+      if (next !== undefined) values.push(next);
+      return;
+    }
+    const long = longs.find(flag => word.startsWith(`${flag}=`));
+    if (long) return void values.push(word.slice(long.length + 1));
+    if (word.startsWith('--') || !/^-[A-Za-z]/.test(word)) return;
+    // A single-dash cluster (`-dF file`, `-Dout`): the first listed letter takes the rest of the word, or the next word.
+    const letters = /^-[A-Za-z]+/.exec(word)?.[0].length ?? 0;
+    for (let at = 1; at < letters; at += 1) {
+      if (!shorts.includes(`-${word[at]}`)) continue;
+      const attached = word.slice(at + 1).replace(/^=/, '');
+      const value = attached || args[index + 1];
+      if (value !== undefined) values.push(value);
+      break;
+    }
+  });
+  return values;
+}
+
+/**
+ * Every word that is not an option, option values included. The gh options that take a value cannot be told
+ * apart from booleans without a table per subcommand (`-p` is a path argument in one and a flag in another),
+ * so a tag or a title is read as a path too: it resolves inside the shared folder and costs nothing.
+ */
+function ghWords(args: readonly string[]): string[] {
+  return args.filter(word => word !== '-' && !word.startsWith('-'));
+}
+
+/**
+ * The command group and action of a gh call: the first two words that are not options. Before the action an
+ * `--long` or two-character option without `=` takes the next word as its value (`gh gist -f n.txt create`,
+ * `gh -R o/r release upload`), as cobra reads it; `-Rcli/cli` and `-fn` carry their own. `rest` is every other word, in order.
+ */
+function ghGroupAndAction(tokens: readonly string[]): { sub: string; action: string; rest: string[] } {
+  const found: number[] = [];
+  for (let index = 0; index < tokens.length && found.length < 2; index += 1) {
+    const word = tokens[index] as string;
+    if (word.startsWith('-')) {
+      const takesValue = word.startsWith('--') || word.length === 2;
+      if (takesValue && !word.includes('=') && !['-h', '--help', '--version'].includes(word)) index += 1;
+    } else found.push(index);
+    // `gh api` has no action: its next word is an endpoint, and an option may come before it.
+    if (found.length === 1 && tokens[found[0] as number] === 'api') break;
+  }
+  return {
+    sub: tokens[found[0] ?? -1] ?? '',
+    action: tokens[found[1] ?? -1] ?? '',
+    rest: tokens.filter((_, index) => !found.includes(index)),
+  };
+}
+
+const withoutLabel = (file: string): string => file.replace(/#.*$/, '');
+
+/** `key=@file` names the file after the `@`; any other value is a file name itself. */
+const fieldFile = (value: string): string => (value.includes('=@') ? value.slice(value.indexOf('=@') + 2) : value);
+
+/**
+ * The files a gh call reads and sends and the paths it writes, as the scan checks them like any path argument
+ * (so a body read from outside the project, or a download landing outside it, still asks).
+ *
+ * Reads: `-F`/`--body-file`/`--notes-file` (and a `key=@file` value of any subcommand), an API `--input` or
+ * `@file` field, the files of `gist create`/`edit`, `release create`/`upload`, `secret`/`variable set --env-file`,
+ * the key adds, `alias import`, `repo create --source` and the local side of `codespace cp`.
+ * Writes: a download's `-D`/`--dir` and `-O`/`--output`, and the local destination of `codespace cp`.
+ */
+export function ghFileOperands(tokens: readonly string[]): { reads: string[]; writes: string[] } {
+  const [program, ...afterProgram] = tokens;
+  if (program !== 'gh') return { reads: [], writes: [] };
+  const { sub, action, rest } = ghGroupAndAction(afterProgram);
+  const isApi = sub === 'api';
+  const args = rest;
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const bodyFiles = ghOptionValues(args, ['-F'], ['--field', '--body-file', '--notes-file']);
+  if (isApi) {
+    reads.push(...ghOptionValues(args, [], ['--input']));
+    reads.push(
+      ...ghOptionValues(args, ['-F'], ['--field'])
+        .filter(value => value.includes('=@'))
+        .map(fieldFile)
+    );
+  } else {
+    reads.push(...bodyFiles.map(fieldFile));
+  }
+  const creates = action === 'create' || action === 'new';
+  if (!isApi) reads.push(...ghOptionValues(args, ['-T'], ['--template', '--recover']));
+  if (sub === 'gist' && (creates || action === 'edit')) {
+    reads.push(...ghWords(args), ...ghOptionValues(args, ['-a'], ['--add']));
+  }
+  if (sub === 'release' && (creates || action === 'upload')) reads.push(...ghWords(args).map(withoutLabel));
+  if ((sub === 'secret' || sub === 'variable') && action === 'set') {
+    reads.push(...ghOptionValues(args, ['-f'], ['--env-file']));
+  }
+  const keyAdd = (sub === 'ssh-key' || sub === 'gpg-key') && action === 'add';
+  if (keyAdd || (sub === 'repo' && action === 'deploy-key' && rest.includes('add'))) reads.push(...ghWords(args));
+  if (sub === 'alias' && action === 'import') reads.push(...ghWords(args));
+  if (sub === 'repo' && creates) reads.push(...ghOptionValues(args, ['-s'], ['--source']));
+  if ((sub === 'codespace' || sub === 'cs') && action === 'cp') {
+    const local = ghWords(args).filter(word => !word.startsWith('remote:'));
+    reads.push(...local);
+    if (local.length > 0 && !(ghWords(args).at(-1) ?? '').startsWith('remote:')) writes.push(local.at(-1) as string);
+  }
+  if ((sub === 'release' || sub === 'run') && action === 'download') {
+    writes.push(...ghOptionValues(args, ['-D', '-O'], ['--dir', '--output']));
+  }
+  const clean = (files: string[]): string[] => files.filter(file => file && file !== '-');
+  return { reads: clean(reads), writes: clean(writes) };
 }
 
 const runGit: GitReader = async (cwd, args) => {
@@ -288,6 +396,38 @@ async function githubTargetsOrigin(
   }
   const remotes = (await git(write.cwd, ['remote']))?.split('\n').map(line => line.trim()) ?? [];
   return remotes.length === 1 && remotes[0] === 'origin';
+}
+
+// push.default values under which a push with no refspec sends the current branch alone, to `@{push}`.
+const SINGLE_BRANCH_PUSH_DEFAULTS = new Set(['simple', 'current', 'upstream', 'tracking']);
+
+/**
+ * The branch a push that names no refspec sends, read from the repository as it is now: the
+ * current branch's `@{push}`. Null whenever git could send anything else or more: a push.default
+ * such as `matching`, push refspecs or mirroring set on the remote, tags, another remote than
+ * `@{push}`'s, or a branch that is the remote's default. The caller rules out earlier parts of the
+ * script that could switch branches or change this config before the push runs.
+ */
+export async function impliedPushBranch(
+  write: Extract<RepositoryWrite, { kind: 'push' }>,
+  git: GitReader = runGit
+): Promise<string | null> {
+  if (write.destinations.length > 0 || write.tags) return null;
+  const { cwd } = write;
+  const pushDefault = await git(cwd, ['config', '--get', 'push.default']);
+  if (pushDefault !== null && !SINGLE_BRANCH_PUSH_DEFAULTS.has(pushDefault)) return null;
+  // `origin/feat/x`; git fails when the branch has no single push destination.
+  const target = await git(cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{push}']);
+  const slash = target?.indexOf('/') ?? -1;
+  if (!target || slash <= 0) return null;
+  const remote = target.slice(0, slash);
+  const branch = target.slice(slash + 1);
+  if (!branch || (write.remote !== undefined && write.remote !== remote)) return null;
+  if ((await git(cwd, ['config', '--get-all', `remote.${remote}.push`])) !== null) return null;
+  if ((await git(cwd, ['config', '--get', `remote.${remote}.mirror`])) !== null) return null;
+  const remoteHead = await git(cwd, ['symbolic-ref', '--short', `refs/remotes/${remote}/HEAD`]);
+  if (remoteHead === `${remote}/${branch}`) return null;
+  return branch;
 }
 
 /**

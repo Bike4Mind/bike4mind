@@ -9,11 +9,14 @@ import { ImageModels, LEGACY_DALL_E_3_MODEL_ID } from '@bike4mind/common';
 // method is invoked, which is well after this module has finished initialising.
 const imagesEdit = vi.fn();
 const imagesGenerate = vi.fn();
+const imagesVariation = vi.fn();
 vi.mock('openai', () => {
   class MockAPIError extends Error {}
   class MockOpenAI {
+    baseURL = process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1';
     images = {
       edit: (...args: unknown[]) => imagesEdit(...args),
+      createVariation: (...args: unknown[]) => imagesVariation(...args),
       generate: (...args: unknown[]) => imagesGenerate(...args),
     };
     static APIError = MockAPIError;
@@ -29,6 +32,7 @@ vi.mock('./imageProcessorUtils', () => ({
 }));
 
 import {
+  buildInputRejectedError,
   buildModerationBlockedError,
   ImageModerationBlockedError,
   OpenAIImageService,
@@ -36,6 +40,7 @@ import {
 } from './OpenAIImageService';
 import { downloadImageAsBuffer, invokeImageProcessor } from './imageProcessorUtils';
 import { classifyImageProviderError } from '../imageProviders/shared';
+import { ImageInputRejectedError } from './imageGenerationErrors';
 
 // The helper only reads `code`, `status`, and `requestID` off the error, so a
 // minimal object cast to the APIError instance type is sufficient and avoids
@@ -1069,5 +1074,212 @@ describe('OpenAIImageService source images over the ImageProcessor payload cap',
     await makeService().edit(dataUrl, 'make it blue', { model: ImageModels.DALL_E_2 });
 
     expect(invokeImageProcessor).toHaveBeenCalledWith(expect.any(Buffer), 'image-processor-lambda', 4);
+  });
+});
+
+describe('native image usage capture', () => {
+  const logger = new Logger({ metadata: { suite: 'usage' } });
+  const usage = {
+    input_tokens: 10,
+    output_tokens: 20,
+    total_tokens: 30,
+    input_tokens_details: { text_tokens: 4, image_tokens: 6 },
+  };
+  beforeEach(() => {
+    vi.mocked(downloadImageAsBuffer).mockResolvedValue(Buffer.from('image'));
+    imagesGenerate.mockResolvedValue({ data: [{ b64_json: 'AAAA' }, { b64_json: 'BBBB' }], usage });
+    imagesEdit.mockResolvedValue({ data: [{ b64_json: 'AAAA' }], usage });
+    imagesVariation.mockResolvedValue({ data: [{ b64_json: 'AAAA' }], usage });
+  });
+  it('captures aggregate batch usage once without changing the SDK request or image return', async () => {
+    const observer = vi.fn();
+    const result = await new OpenAIImageService('key', logger, undefined, observer).generate('private prompt', {
+      model: ImageModels.GPT_IMAGE_2,
+      n: 2,
+    });
+    expect(result).toHaveLength(2);
+    expect(observer).toHaveBeenCalledTimes(1);
+    expect(observer.mock.calls[0][0]).toMatchObject({
+      method: 'generate',
+      input: { status: 'reported', value: 10 },
+      output: { status: 'reported', value: 20 },
+      requestedModel: ImageModels.GPT_IMAGE_2,
+    });
+    expect(imagesGenerate.mock.lastCall?.[0]).not.toHaveProperty('usageObserver');
+    expect(JSON.stringify(observer.mock.calls)).not.toMatch(/private prompt|AAAA|BBBB/);
+  });
+  it('observes edits and variations as their native endpoint', async () => {
+    const observer = vi.fn();
+    const service = new OpenAIImageService('key', logger, 'image-processor', observer);
+    await service.edit('data:image/png;base64,AAAA', 'prompt', { model: ImageModels.GPT_IMAGE_2 });
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ method: 'edit', requestedModel: ImageModels.GPT_IMAGE_2 });
+    await service.generate('prompt', { model: 'dall-e-2', imagePrompt: 'data:image/png;base64,AAAA' });
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ method: 'variation' });
+    expect(observer.mock.lastCall?.[0]).not.toHaveProperty('requestedModel');
+  });
+  it('marks a custom SDK-compatible endpoint as unverified without retaining its URL', async () => {
+    const observer = vi.fn();
+    vi.stubEnv('OPENAI_BASE_URL', 'https://private.example/v1?key=secret');
+    try {
+      await new OpenAIImageService('key', logger, undefined, observer).generate('prompt', {
+        model: ImageModels.GPT_IMAGE_2,
+      });
+      expect(observer.mock.lastCall?.[0]).toMatchObject({
+        providerSource: 'adapter',
+        endpointProvenance: 'unverified',
+      });
+      expect(JSON.stringify(observer.mock.calls)).not.toMatch(/private.example|secret/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await new OpenAIImageService('key', logger, undefined, observer).generate('prompt', {
+      model: ImageModels.GPT_IMAGE_2,
+    });
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ endpointProvenance: 'native_openai' });
+  });
+
+  it('keeps image success and records an invalid capture when reading provider usage throws', async () => {
+    imagesGenerate.mockResolvedValue({
+      data: [{ b64_json: 'AAAA' }],
+      get usage() {
+        throw new Error('bad usage getter');
+      },
+    });
+    const observer = vi.fn();
+    await expect(
+      new OpenAIImageService('key', logger, undefined, observer).generate('prompt', { model: ImageModels.GPT_IMAGE_2 })
+    ).resolves.toEqual(['data:image/png;base64,AAAA']);
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ method: 'unknown', issues: ['capture_invalid'] });
+  });
+
+  it('keeps image success when usage is malformed or an observer throws', async () => {
+    imagesGenerate.mockResolvedValue({ data: [{ b64_json: 'AAAA' }], usage: { input_tokens: 'private' } });
+    const observer = vi.fn(() => {
+      throw new Error('sink');
+    });
+    await expect(
+      new OpenAIImageService('key', logger, undefined, observer).generate('prompt', { model: ImageModels.GPT_IMAGE_2 })
+    ).resolves.toEqual(['data:image/png;base64,AAAA']);
+    expect(observer.mock.lastCall?.[0]).toMatchObject({ input: { status: 'invalid' } });
+  });
+});
+
+describe('OpenAI API error logging and input rejection', () => {
+  const apiError = (props: { status: number; code?: string; param?: string; type?: string; message: string }) =>
+    Object.assign(Object.create(OpenAI.APIError.prototype) as APIErrorLike, { requestID: 'req_err', ...props });
+  // The shape OpenAI returns for a model it no longer serves on the images endpoints.
+  const retiredModelError = () =>
+    apiError({
+      status: 400,
+      code: 'invalid_value',
+      param: 'model',
+      type: 'image_generation_user_error',
+      message: "400 The model 'gpt-image-1.5' does not exist.",
+    });
+  const unreadableImageError = (param = 'image') =>
+    apiError({
+      status: 400,
+      code: 'invalid_image_file',
+      param,
+      type: 'image_generation_user_error',
+      message: '400 Invalid image data.',
+    });
+
+  let logger: Logger;
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    imagesGenerate.mockReset();
+    imagesEdit.mockReset();
+    logger = new Logger();
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(Logger.globalInstance, 'error').mockImplementation(() => undefined);
+  });
+
+  const detailsLog = () =>
+    vi
+      .mocked(Logger.globalInstance.error)
+      .mock.calls.find(([label]) => label === '[DEBUG] OpenAI API error details:')?.[1];
+
+  // The structured logger writes its own `message` key over a `message` field, which left prod logs with only
+  // status and code; the provider's text and param must survive under other keys.
+  it("edit() keeps OpenAI's message and param in the error-level details log", async () => {
+    imagesEdit.mockRejectedValue(retiredModelError());
+
+    await expect(
+      new OpenAIImageService('test-key', logger, 'image-processor-lambda').edit(PNG_DATA_URL, 'cut it out', {
+        model: ImageModels.GPT_IMAGE_1_5,
+      })
+    ).rejects.toBeDefined();
+
+    expect(detailsLog()).toEqual({
+      model: ImageModels.GPT_IMAGE_1_5,
+      status: 400,
+      code: 'invalid_value',
+      type: 'image_generation_user_error',
+      param: 'model',
+      errorMessage: "400 The model 'gpt-image-1.5' does not exist.",
+      requestId: 'req_err',
+    });
+    expect(detailsLog()).not.toHaveProperty('message');
+  });
+
+  it("generate() keeps OpenAI's message and param in the error-level details log", async () => {
+    imagesGenerate.mockRejectedValue(retiredModelError());
+
+    await expect(
+      new OpenAIImageService('test-key', logger).generate('a fox', { model: ImageModels.GPT_IMAGE_2 })
+    ).rejects.toBeDefined();
+
+    expect(detailsLog()).toMatchObject({
+      param: 'model',
+      errorMessage: "400 The model 'gpt-image-1.5' does not exist.",
+    });
+    expect(detailsLog()).not.toHaveProperty('message');
+  });
+
+  it.each(['image', 'image[0]', 'image[2]', 'mask'])(
+    'edit() turns a 400 on the caller image `%s` into a warn-level input rejection',
+    async param => {
+      imagesEdit.mockRejectedValue(unreadableImageError(param));
+
+      const thrown = await new OpenAIImageService('test-key', logger, 'image-processor-lambda')
+        .edit(PNG_DATA_URL, 'make it blue', { model: ImageModels.GPT_IMAGE_2 })
+        .catch((error: unknown) => error);
+
+      expect(thrown).toBeInstanceOf(ImageInputRejectedError);
+      expect((thrown as Error).message).toContain('(Invalid image data.)');
+      expect(Logger.globalInstance.error).not.toHaveBeenCalled();
+      // Nothing was made and the same file fails again, so the job fails without a retry.
+      expect(classifyImageProviderError(thrown)).toMatchObject({ status: 'failed', retryable: false });
+    }
+  );
+
+  it('generate() treats a refused reference image as an input rejection, not an incident', async () => {
+    imagesGenerate.mockRejectedValue(unreadableImageError('image[1]'));
+
+    await expect(
+      new OpenAIImageService('test-key', logger).generate('a fox', { model: ImageModels.GPT_IMAGE_2 })
+    ).rejects.toBeInstanceOf(ImageInputRejectedError);
+    expect(Logger.globalInstance.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('buildInputRejectedError', () => {
+  const error = (props: { status: number; param?: string | null; message?: string }) =>
+    ({ message: '400 Invalid image data.', ...props }) as unknown as APIErrorLike;
+
+  it('names the mask when the mask was refused', () => {
+    expect(buildInputRejectedError(error({ status: 400, param: 'mask' }))?.message).toMatch(
+      /^OpenAI could not use the mask/
+    );
+  });
+
+  it.each([
+    ['a request parameter we set', { status: 400, param: 'model' }],
+    ['a size we resolved', { status: 400, param: 'size' }],
+    ['no param', { status: 400, param: null }],
+    ['a server error naming the image', { status: 500, param: 'image' }],
+  ])('returns null for %s', (_label, props) => {
+    expect(buildInputRejectedError(error(props))).toBeNull();
   });
 });

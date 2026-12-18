@@ -1,27 +1,24 @@
-import { useRef, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
-import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useMemo, useState } from 'react';
 import { Button, FormControl, FormLabel, Modal, ModalDialog, Stack, Textarea, Tooltip, Typography } from '@mui/joy';
+import MovieCreationOutlinedIcon from '@mui/icons-material/MovieCreationOutlined';
 import { toast } from 'sonner';
 import {
-  DIRECTOR_TOOLS,
-  buildDirectorSystemContext,
+  normalizeDirectorSteps,
+  sameDirectorSteps,
   studioDirectorBriefing,
-  type IFabFileDocument,
-  type IResolvedPromptDispatch,
+  type DirectorSteps,
   type StudioCompositionResponse,
-  randomUuid,
 } from '@bike4mind/common';
-import EmbeddedFileBrowser, { type EmbeddedFileBrowserHandle } from '@client/app/components/Files/EmbeddedFileBrowser';
-import { updateSessionsQueryData } from '@client/app/hooks/data/sessions';
-import { useChatInput } from '@client/app/hooks/useChatInput';
+import { compositionErrorMessage, useUpdateStudioComposition } from '@client/app/hooks/data/studioCompositions';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
-import { generateNewSession } from '@client/app/utils/sessionsAPICalls';
+import { directShotPlan } from './directEstimate';
+import DirectStepsPicker from './DirectStepsPicker';
+import ProductPhotoField, { type ProductPhoto } from './ProductPhotoField';
+import { useDirectLaunch } from './useDirectLaunch';
 
 const BRIEF_MAX_LENGTH = 1000;
-const SESSION_NAME_BRIEF_LENGTH = 40;
 
-const productLines = (picked: IFabFileDocument | null, brandProducts: readonly string[]): string[] => {
+const productLines = (picked: Pick<ProductPhoto, 'id'> | null, brandProducts: readonly string[]): string[] => {
   if (picked) return [`Product photo (Files id): ${picked.id}`];
   const [onFile] = brandProducts;
   // The shots already take the brand kit's product as their reference; saying so keeps a re-direct from stalling
@@ -57,7 +54,7 @@ type DirectedShot = NonNullable<StudioCompositionResponse['shots']>[number];
 
 // A template's starter shots have only a title and intent; a shot is part of an earlier ad once it has a prompt, a
 // voice line or takes.
-const isAuthoredShot = (shot: DirectedShot): boolean =>
+export const isAuthoredShot = (shot: DirectedShot): boolean =>
   Boolean(shot.prompt?.trim() || shot.voiceLine?.trim() || (shot.fileIds?.length ?? 0) > 0);
 
 // A Direct launch on a production that already has shots is the user asking for a new ad; without saying so the
@@ -80,172 +77,194 @@ const redirectLines = (
     : [];
 };
 
+export const DIRECT_LABEL = 'Direct with AI';
+
+/**
+ * Why Direct cannot start, or undefined when it can. Directing runs on the agent executor, which only the org-wide
+ * Agent Mode switch turns off; the personal Agent Mode toggle does not apply. Empty while settings load.
+ */
+export const useDirectUnavailableReason = (): string | undefined => {
+  const { isAdminFeatureEnabled, isLoading } = useFeatureEnabled();
+  if (isAdminFeatureEnabled('EnableAgentMode')) return undefined;
+  return isLoading ? '' : 'Agent Mode is turned off for your organization';
+};
+
+type DirectComposition = Pick<StudioCompositionResponse, 'id' | 'brief' | 'brandKit' | 'shots'> &
+  Partial<Pick<StudioCompositionResponse, 'template' | 'timeline' | 'directorSteps'>>;
+
+/**
+ * Starts Direct on an existing production through useDirectLaunch, adding the product photo, character and re-direct
+ * lines. Resolves false (after a toast) when it could not start.
+ */
+export const useStartDirect = () => {
+  const launchDirect = useDirectLaunch();
+
+  return useCallback(
+    async (
+      composition: DirectComposition,
+      brief: string,
+      product: Pick<ProductPhoto, 'id'> | null = null,
+      steps: DirectorSteps | undefined = composition.directorSteps
+    ) => {
+      const trimmedBrief = brief.trim();
+      const copy = composition.template === 'short_film' ? FILM_COPY : AD_COPY;
+      const { template, timeline } = composition;
+      const briefing =
+        template && timeline
+          ? studioDirectorBriefing({ template, brief: composition.brief, timeline, directorSteps: steps })
+          : steps && { template: 'ad_campaign' as const, steps };
+      try {
+        await launchDirect({
+          compositionId: composition.id,
+          brief: trimmedBrief,
+          briefing,
+          extraLines: [
+            ...(copy.productPhoto ? productLines(product, composition.brandKit?.productFileIds ?? []) : []),
+            ...characterLines(composition.brandKit?.characters ?? []),
+            ...redirectLines(composition.shots ?? [], trimmedBrief, composition.brief?.summary, copy.piece),
+          ],
+        });
+        return true;
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Could not start directing. Please try again.');
+        return false;
+      }
+    },
+    [launchDirect]
+  );
+};
+
 type DirectDialogProps = {
-  composition: Pick<StudioCompositionResponse, 'id' | 'brief' | 'brandKit' | 'shots'> &
-    Partial<Pick<StudioCompositionResponse, 'template' | 'timeline'>>;
+  composition: DirectComposition;
   open: boolean;
   onClose: () => void;
 };
 
 export const DirectDialog = ({ composition, open, onClose }: DirectDialogProps) => {
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const setProgrammaticLaunch = useChatInput(state => state.setProgrammaticLaunch);
-  const pickerRef = useRef<EmbeddedFileBrowserHandle>(null);
+  const startDirect = useStartDirect();
   const [brief, setBrief] = useState(composition.brief?.summary ?? '');
-  const [product, setProduct] = useState<IFabFileDocument | null>(null);
+  const [product, setProduct] = useState<ProductPhoto | null>(null);
   const [creating, setCreating] = useState(false);
+  // Starting or closing mid-upload would drop the photo, or set it into a dialog already gone.
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [steps, setSteps] = useState<DirectorSteps>(composition.directorSteps ?? {});
+  const updateComposition = useUpdateStudioComposition(composition.id);
 
   const trimmedBrief = brief.trim();
   const copy = composition.template === 'short_film' ? FILM_COPY : AD_COPY;
   const { template, timeline } = composition;
-  const briefing =
-    template && timeline ? studioDirectorBriefing({ template, brief: composition.brief, timeline }) : undefined;
+  const plan = useMemo(() => directShotPlan(template, timeline?.durationMs), [template, timeline?.durationMs]);
 
   const submit = async () => {
-    if (!trimmedBrief || creating) return;
+    if (!trimmedBrief || creating || photoBusy) return;
     setCreating(true);
-    try {
-      const session = await generateNewSession(`Direct: ${trimmedBrief.slice(0, SESSION_NAME_BRIEF_LENGTH)}`);
-      updateSessionsQueryData(queryClient, 'write', session);
-      const promptContent = [
-        `Direct this production: ${trimmedBrief}`,
-        // The executor re-injects the director context on every turn of the marked session; the visible id is a
-        // second anchor the model can quote back.
-        `Production id: ${composition.id}`,
-        'On every turn, change it only through the production tools, and report only what their results show.',
-        ...(copy.productPhoto ? productLines(product, composition.brandKit?.productFileIds ?? []) : []),
-        ...characterLines(composition.brandKit?.characters ?? []),
-        ...redirectLines(composition.shots ?? [], trimmedBrief, composition.brief?.summary, copy.piece),
-      ].join('\n');
-      const dispatch: IResolvedPromptDispatch = {
-        promptId: 'production-direct',
-        dispatchNonce: randomUuid(),
-        promptContent,
-        promptName: 'Direct production',
-        isHidden: false,
-        requiredTools: [...DIRECTOR_TOOLS],
-        systemContext: buildDirectorSystemContext(composition.id, briefing),
-        forceAgent: true,
-        sessionId: session.id,
-        // Marks the notebook as directed, so a follow-up turn stays in agent mode with the production tools.
-        productionCompositionId: composition.id,
-      };
-      setProgrammaticLaunch(dispatch);
-      // Leaving the editor is intentional: it autosaves its local timeline draft, which would overwrite the
-      // agent's writes if it stayed open.
-      await navigate({ to: '/notebooks/$id', params: { id: session.id } });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not start directing. Please try again.');
-      setCreating(false);
+    const directorSteps = normalizeDirectorSteps(steps);
+    // The tools read the choices from the production on every call, so they must be saved before the run starts.
+    if (!sameDirectorSteps(steps, composition.directorSteps)) {
+      try {
+        await updateComposition.mutateAsync({ directorSteps });
+      } catch (error) {
+        toast.error(compositionErrorMessage(error));
+        setCreating(false);
+        return;
+      }
     }
+    if (await startDirect(composition, trimmedBrief, product, directorSteps)) onClose();
+    else setCreating(false);
   };
 
   return (
-    <>
-      <Modal open={open} onClose={creating ? undefined : onClose}>
-        <ModalDialog data-testid="production-direct-dialog" sx={{ width: 480, maxWidth: '100%' }}>
-          <Typography level="title-md">Direct this production</Typography>
-          <Stack spacing={2}>
-            <FormControl required>
-              <FormLabel>Brief</FormLabel>
-              <Textarea
-                minRows={3}
-                value={brief}
-                onChange={event => setBrief(event.target.value.slice(0, BRIEF_MAX_LENGTH))}
-                placeholder={copy.placeholder}
-                slotProps={{ textarea: { 'data-testid': 'production-direct-brief-input' } }}
+    <Modal open={open} onClose={creating || photoBusy ? undefined : onClose}>
+      <ModalDialog
+        data-testid="production-direct-dialog"
+        sx={{ width: 480, maxWidth: '100%', maxHeight: '90vh', overflowY: 'auto' }}
+      >
+        <Typography level="title-md">Direct this production</Typography>
+        <Stack spacing={2}>
+          <FormControl required>
+            <FormLabel>Brief</FormLabel>
+            <Textarea
+              minRows={3}
+              value={brief}
+              onChange={event => setBrief(event.target.value.slice(0, BRIEF_MAX_LENGTH))}
+              placeholder={copy.placeholder}
+              slotProps={{ textarea: { 'data-testid': 'production-direct-brief-input' } }}
+            />
+          </FormControl>
+          <DirectStepsPicker steps={steps} onChange={setSteps} plan={plan} disabled={creating} />
+          {copy.productPhoto && (
+            <FormControl>
+              <FormLabel>Product photo (optional)</FormLabel>
+              <ProductPhotoField
+                fileId={product?.id ?? null}
+                thumbSize={56}
+                disabled={creating}
+                pickLabels={{ empty: 'Choose photo', set: 'Change photo' }}
+                onChange={setProduct}
+                onBusyChange={setPhotoBusy}
+                testIdPrefix="production-direct-product"
+                pickTestId="production-direct-product-pick-btn"
               />
             </FormControl>
-            {copy.productPhoto && (
-              <FormControl>
-                <FormLabel>Product photo (optional)</FormLabel>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Button
-                    variant="outlined"
-                    color="neutral"
-                    size="sm"
-                    onClick={() => pickerRef.current?.handleOpen()}
-                    data-testid="production-direct-product-pick-btn"
-                  >
-                    {product ? 'Change photo' : 'Choose photo'}
-                  </Button>
-                  {product && (
-                    <>
-                      <Typography level="body-sm" data-testid="production-direct-product-name">
-                        {product.fileName}
-                      </Typography>
-                      <Button
-                        variant="plain"
-                        color="neutral"
-                        size="sm"
-                        onClick={() => setProduct(null)}
-                        data-testid="production-direct-product-clear-btn"
-                      >
-                        Clear
-                      </Button>
-                    </>
-                  )}
-                </Stack>
-              </FormControl>
-            )}
-            <Stack direction="row" spacing={1} justifyContent="flex-end">
-              <Button
-                variant="plain"
-                color="neutral"
-                onClick={onClose}
-                disabled={creating}
-                data-testid="production-direct-cancel-btn"
-              >
-                Cancel
-              </Button>
-              <Button
-                onClick={() => void submit()}
-                disabled={!trimmedBrief}
-                loading={creating}
-                data-testid="production-direct-submit-btn"
-              >
-                Direct
-              </Button>
-            </Stack>
+          )}
+          <Stack direction="row" spacing={1} justifyContent="flex-end">
+            <Button
+              variant="plain"
+              color="neutral"
+              onClick={onClose}
+              disabled={creating || photoBusy}
+              data-testid="production-direct-cancel-btn"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void submit()}
+              disabled={!trimmedBrief || photoBusy}
+              loading={creating}
+              data-testid="production-direct-submit-btn"
+            >
+              Direct
+            </Button>
           </Stack>
-        </ModalDialog>
-      </Modal>
-      <EmbeddedFileBrowser
-        ref={pickerRef}
-        lockedFilters={{ type: 'image' }}
-        addButtonLabelKey="file_browser.add_files_to_production"
-        onAdd={picked => setProduct(picked[0] ?? null)}
-      />
-    </>
+        </Stack>
+      </ModalDialog>
+    </Modal>
   );
 };
 
 type DirectButtonProps = Pick<DirectDialogProps, 'composition'> & {
   /** The editor holds edits it cannot save on the way out, so leaving it would ask first. */
   blocked: boolean;
+  label?: string;
+  testId?: string;
 };
 
 /**
- * Directing runs in agent mode; without it the launch would fall back to a plain chat with none of the tools, so
- * the button is not offered. While the editor's draft cannot be saved, leaving is blocked, so it is disabled.
+ * Opens Direct. Shown whenever Productions is; disabled with the reason while the org-wide Agent Mode switch is off
+ * or while the editor's draft cannot be saved (leaving is blocked).
  */
-const DirectButton = ({ composition, blocked }: DirectButtonProps) => {
-  const { isFeatureEnabled } = useFeatureEnabled();
+const DirectButton = ({
+  composition,
+  blocked,
+  label = DIRECT_LABEL,
+  testId = 'production-direct-btn',
+}: DirectButtonProps) => {
+  const unavailableReason = useDirectUnavailableReason();
   const [open, setOpen] = useState(false);
-  if (!isFeatureEnabled('agentMode')) return null;
   return (
     <>
-      <Tooltip title={blocked ? 'Fix the issues in the editor before directing' : ''}>
+      <Tooltip title={blocked ? 'Fix the issues in the editor before directing' : (unavailableReason ?? '')}>
         <span>
           <Button
-            variant="soft"
+            variant="solid"
+            color="primary"
             size="sm"
-            disabled={blocked}
+            disabled={blocked || unavailableReason !== undefined}
+            startDecorator={<MovieCreationOutlinedIcon fontSize="small" />}
             onClick={() => setOpen(true)}
-            data-testid="production-direct-btn"
+            data-testid={testId}
           >
-            Direct
+            {label}
           </Button>
         </span>
       </Tooltip>

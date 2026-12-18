@@ -1,31 +1,21 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import { useCallback } from 'react';
 import { useLocation } from '@tanstack/react-router';
-import {
-  getWorkspaceSurface,
-  isSurfaceHidden,
-  VIEW_REGISTRY,
-  WORKSPACE_SURFACES,
-  type NavigationIntent,
-} from '@bike4mind/common';
+import { getWorkspaceSurface, isSurfaceHidden, type NavigationIntent } from '@bike4mind/common';
 import { useHiddenSurfaceIds } from '@client/app/hooks/useHiddenSurfaces';
 import { useOptiNavigation } from '@client/app/hooks/useOptiNavigation';
 
-// Action targets the view registry files under a workspace surface. Any other action (file_browser, or
-// one this build does not know) maps to no workspace, so it is never hidden.
-const ACTION_TARGET_SURFACES: ReadonlyMap<string, string> = new Map(
-  VIEW_REGISTRY.flatMap(view =>
-    view.navigationType === 'action' && view.surface ? ([[view.target, view.surface]] as const) : []
-  )
-);
-
 const isUnderPrefix = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
 
-/** The registered workspace a suggested navigation leads into, or null for the main app. */
+/**
+ * The registered workspace a suggested navigation leads into, or null for the main app. An action
+ * leads where the surface the server resolved onto it says; one stored without a surface leads nowhere.
+ */
 export function intentSurface(intent: NavigationIntent): string | null {
-  if (intent.navigationType === 'action') return ACTION_TARGET_SURFACES.get(intent.target) ?? null;
+  if (intent.navigationType === 'action') return intent.surface ?? null;
   if (intent.navigationType !== 'route') return null;
   const path = intent.target.split(/[?#]/)[0];
-  const surface = WORKSPACE_SURFACES.find(entry => entry.id !== null && isUnderPrefix(path, entry.routePrefix));
+  const surface = premiumWorkspaceSurfaces.find(entry => entry.id !== null && isUnderPrefix(path, entry.routePrefix));
   return surface?.id ?? null;
 }
 
@@ -42,8 +32,8 @@ export interface IntentContext {
  */
 export function leadsIntoHiddenSurface(intent: NavigationIntent, context: IntentContext): boolean {
   const target = intentSurface(intent);
-  if (!target || !isSurfaceHidden(context.hiddenSurfaces, target)) return false;
-  const prefix = getWorkspaceSurface(target)?.routePrefix;
+  if (!target || !isSurfaceHidden(context.hiddenSurfaces, target, premiumWorkspaceSurfaces)) return false;
+  const prefix = getWorkspaceSurface(target, premiumWorkspaceSurfaces)?.routePrefix;
   const alreadyThere =
     (!!prefix && isUnderPrefix(context.pathname, prefix)) ||
     (intent.navigationType === 'action' && context.hostHandlesFamilyInPlace);

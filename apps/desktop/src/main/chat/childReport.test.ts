@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage, ChatSession } from '@shared/chat';
-import { CHILD_REPLY_CAP, cappedReply, childReplyBlock, childReportDetails, cutReply } from './childReport';
+import {
+  CHILD_REPLY_CAP,
+  archivedChildNotice,
+  cappedReply,
+  childReplyBlock,
+  childReportDetails,
+  cutReply,
+} from './childReport';
 
 function assistant(content: string, extra: Partial<ChatMessage> = {}): ChatMessage {
   return { id: 'a1', role: 'assistant', content, createdAt: '2026-01-01T00:01:00.000Z', ...extra };
@@ -97,5 +104,46 @@ describe('childReportDetails', () => {
       } as ChatSession['project'])
     );
     expect(details).toEqual({ branch: 'agent/xp' });
+  });
+});
+
+describe('archivedChildNotice', () => {
+  const base = { id: 'c1', title: 'Fix login', lastState: 'finished' as const, withheld: false };
+
+  it('states the branch, the pull request and whether the child was waiting on the user', () => {
+    const { content, display } = archivedChildNotice({
+      ...base,
+      name: 'Elowen',
+      branch: 'fix/login',
+      pullRequest: { url: 'https://github.com/o/r/pull/7', state: 'MERGED' },
+      lastState: 'waiting',
+    });
+    expect(content).toContain('Elowen - "Fix login" (c1)');
+    expect(content).toContain(
+      'branch "fix/login"; pull request https://github.com/o/r/pull/7, merged; it was waiting on the user when archived'
+    );
+    expect(display).toBe('The user archived "Fix login", a session you started.');
+  });
+
+  it('says so when the child had no branch or pull request of its own, and marks a reviewed one', () => {
+    expect(archivedChildNotice(base).content).toContain('no branch of its own; no pull request');
+    expect(
+      archivedChildNotice({ ...base, pullRequest: { url: 'https://github.com/o/r/pull/8', reviewer: true } }).content
+    ).toContain('pull request https://github.com/o/r/pull/8 (reviewed, not authored);');
+  });
+
+  it('says a child archived mid-turn may still report that turn', () => {
+    const { content } = archivedChildNotice({ ...base, lastState: 'running' });
+    expect(content).toContain('it was still running when archived');
+    expect(content).toContain('may still report here when it ends');
+    expect(content).not.toContain('It will not report again');
+  });
+
+  it("keeps a device-local child's title and refs from a hosted parent", () => {
+    const { content, display } = archivedChildNotice({ ...base, branch: 'fix/login', withheld: true });
+    expect(content).not.toContain('Fix login');
+    expect(content).not.toContain('fix/login');
+    expect(content).toContain('(c1)');
+    expect(display).toBe('The user archived a device-local session you started.');
   });
 });

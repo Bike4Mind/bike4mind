@@ -24,9 +24,16 @@ vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   requireFeatureEnabled: (name: string) => ({ flag: name }),
 }));
 
-const mocks = vi.hoisted(() => ({ findInvite: vi.fn(), markRevoked: vi.fn(), loadManagedSpace: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  findInvite: vi.fn(),
+  markRevoked: vi.fn(),
+  loadManagedSpace: vi.fn(),
+  record: vi.fn(),
+}));
 vi.mock('@bike4mind/database', () => ({
   inviteRepository: { findById: mocks.findInvite, markRevoked: mocks.markRevoked },
+  spaceAuditRepository: { record: mocks.record },
+  withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 vi.mock('@server/spaces/spaceAccess', () => ({
   loadManagedSpace: mocks.loadManagedSpace,
@@ -85,5 +92,18 @@ describe('DELETE /api/spaces/[id]/invite-links/[inviteId]', () => {
     const res = await revoke();
     expect(mocks.markRevoked).toHaveBeenCalledWith('link-1');
     expect(res._getJSONData()).toEqual({ id: 'link-1' });
+    expect(mocks.record).toHaveBeenCalledWith({
+      spaceId: SPACE_ID,
+      actorUserId: 'u-owner',
+      action: 'invite_link.revoked',
+      targetLinkId: 'link-1',
+    });
+  });
+
+  it('writes no audit row when the revoke finds nothing', async () => {
+    mocks.findInvite.mockResolvedValue(LINK);
+    mocks.markRevoked.mockResolvedValue(null);
+    await expect(revoke()).rejects.toBeInstanceOf(NotFoundError);
+    expect(mocks.record).not.toHaveBeenCalled();
   });
 });

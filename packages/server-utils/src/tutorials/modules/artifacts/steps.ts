@@ -35,7 +35,7 @@ export const ARTIFACTS_STEPS: TutorialStep[] = [
     id: 'artifacts-done',
     type: 'bridge',
     title: 'Keep what you make',
-    body: 'Every artifact is saved under Artifacts in the sidebar. Ask the same way for a diagram, a chart or code. Next, try one of your own.',
+    body: 'Every artifact is saved under Artifacts in the side menu, or under More if it is not listed. Ask the same way for a diagram, a chart or code. Next, try one of your own.',
     action: 'Done',
   },
 ];

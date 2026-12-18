@@ -1,19 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const getSettingsValue = vi.fn();
-vi.mock('@bike4mind/database', () => ({
-  apiKeyRepository: { name: 'apiKeys' },
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: { name: 'apiKeys' } }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { name: 'adminSettings', getSettingsValue: (...a: unknown[]) => getSettingsValue(...a) },
 }));
 
 const getEffectiveLLMApiKeys = vi.fn();
-vi.mock('@bike4mind/services', () => ({
-  apiKeyService: { getEffectiveLLMApiKeys: (...a: unknown[]) => getEffectiveLLMApiKeys(...a) },
+vi.mock('@bike4mind/auth/apiKeyService', () => ({
+  getEffectiveLLMApiKeys: (...a: unknown[]) => getEffectiveLLMApiKeys(...a),
 }));
 
 const resolveEmbeddingWithKeylessFallback = vi.fn();
-vi.mock('@bike4mind/utils', () => ({
-  getSettingsByNames: { name: 'getSettingsByNames' },
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingsByNames: { name: 'getSettingsByNames' } }));
+vi.mock('@bike4mind/utils/embeddingCredentials', () => ({
   resolveEmbeddingWithKeylessFallback: (...a: unknown[]) => resolveEmbeddingWithKeylessFallback(...a),
 }));
 

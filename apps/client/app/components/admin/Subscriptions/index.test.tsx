@@ -311,12 +311,21 @@ describe('AdminSubscriptions', () => {
       ...SUMMARY,
       views: { ...SUMMARY.views, mismatched: 2 },
       mismatches: {
-        open: 2,
-        orphanStripe: 1,
+        open: 3,
+        orphanStripe: 2,
         lastSeenAt: '2026-10-01T06:30:00.000Z',
         orphans: [
           {
             stripeSubscriptionId: 'sub_orphan',
+            kind: 'orphan_stripe',
+            ownerType: null,
+            ownerId: null,
+            stripeStatus: 'active',
+            firstSeenAt: '2026-10-01T06:30:00.000Z',
+          },
+          {
+            stripeSubscriptionId: 'sub_second',
+            kind: 'duplicate_live',
             ownerType: null,
             ownerId: null,
             stripeStatus: 'active',
@@ -330,12 +339,17 @@ describe('AdminSubscriptions', () => {
     }));
     renderTab();
 
+    expect(await screen.findByTestId('admin-subscriptions-views-mismatched-count')).toHaveTextContent('4');
     fireEvent.click(await screen.findByTestId('subscriptions-mismatch-review-btn'));
 
     await waitFor(() => expect(lastListParams()).toEqual(expect.objectContaining({ mismatch: 'yes' })));
     expect(screen.queryByTestId('subscriptions-mismatch-banner')).toBeNull();
     expect(screen.getByTestId('subscriptions-orphan-sub_orphan').getAttribute('href')).toBe(
       'https://dashboard.stripe.com/subscriptions/sub_orphan'
+    );
+    expect(screen.getByTestId('subscriptions-orphan-sub_orphan')).toHaveTextContent('sub_orphan (open in Stripe)');
+    expect(screen.getByTestId('subscriptions-orphan-sub_second')).toHaveTextContent(
+      'sub_second (duplicate, open in Stripe)'
     );
   });
 
@@ -399,7 +413,7 @@ describe('AdminSubscriptions', () => {
     await waitFor(() => expect(screen.getAllByTestId('admin-stat-sparkline')).toHaveLength(3));
   });
 
-  it('never asks a credits-only delegate for the support:read revenue trend', async () => {
+  it('never asks a credits-only delegate for the analytics:read revenue trend', async () => {
     user.currentUser = { isAdmin: false, adminPermissions: ['credits:adjust'] };
     mockTrend([trendPoint('2026-10-28', 3_600), trendPoint('2026-10-29', 3_800)]);
     renderTab();
@@ -532,6 +546,46 @@ describe('AdminSubscriptions', () => {
         expect(lastListParams()).toEqual({ page: 1, limit: 25, sortField: 'createdAt', sortOrder: 'desc' })
       );
       expect(screen.getByTestId('admin-subscriptions-search-input')).toHaveValue('');
+    });
+
+    const orphanOnlySummary: AdminSubscriptionsSummary = {
+      ...SUMMARY,
+      mismatches: {
+        open: 1,
+        orphanStripe: 1,
+        lastSeenAt: '2026-10-01T06:30:00.000Z',
+        orphans: [
+          {
+            stripeSubscriptionId: 'sub_orphan',
+            ownerType: null,
+            ownerId: null,
+            stripeStatus: 'active',
+            firstSeenAt: '2026-10-01T06:30:00.000Z',
+          },
+        ],
+      },
+    };
+
+    it('counts Stripe orphans in the Mismatched view and never says nothing is out of sync', async () => {
+      apiGet.mockImplementation(async (url: string) => ({
+        data: url === SUMMARY_PATH ? orphanOnlySummary : listResponse(),
+      }));
+      renderTab();
+
+      expect(await screen.findByTestId('admin-subscriptions-views-mismatched-count')).toHaveTextContent('1');
+      fireEvent.click(screen.getByTestId('admin-subscriptions-views-mismatched-btn'));
+
+      expect(await screen.findByText('No subscription rows differ from Stripe')).toBeTruthy();
+      expect(screen.getByText('1 Stripe subscription has no record here; see the list above.')).toBeTruthy();
+      expect(screen.getByTestId('subscriptions-orphans')).toBeTruthy();
+      expect(screen.queryByText('Nothing is out of sync')).toBeNull();
+    });
+
+    it('says nothing is out of sync when the Mismatched view has no rows and no orphans', async () => {
+      renderTab();
+      expect(await screen.findByTestId('admin-subscriptions-views-mismatched-count')).toHaveTextContent('0');
+      fireEvent.click(screen.getByTestId('admin-subscriptions-views-mismatched-btn'));
+      expect(await screen.findByText('Nothing is out of sync')).toBeTruthy();
     });
 
     it('offers to clear filters that match nothing', async () => {

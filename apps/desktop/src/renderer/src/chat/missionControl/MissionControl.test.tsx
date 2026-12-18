@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ChatSessionStatus } from '@shared/chat';
+import type { ChatSessionStatus, SessionBackgroundJobs } from '@shared/chat';
 import { sessionFixture } from '../orchestrator/sessionFixture';
 import { createThemedMount, el, query } from '../orchestrator/testUtils';
 import { MissionControl } from './MissionControl';
@@ -24,12 +24,14 @@ const SESSIONS = [
   sessionFixture('plain', undefined, { title: 'Plain chat' }),
 ];
 const STATUSES = new Map<string, ChatSessionStatus>([['beta-a', 'needs-action']]);
+const NO_BACKGROUND = new Map<string, SessionBackgroundJobs>();
 
-const renderMissionControl = (sessions = SESSIONS, presenting = false) =>
+const renderMissionControl = (sessions = SESSIONS, presenting = false, background = NO_BACKGROUND) =>
   themed.render(
     <MissionControl
       sessions={sessions}
       statuses={STATUSES}
+      background={background}
       presenting={presenting}
       onOpen={onOpen}
       onOpenBeside={onOpenBeside}
@@ -57,6 +59,12 @@ describe('MissionControl', () => {
     expect(el('mission-control-tile-beta').querySelector('[data-testid="mission-control-needs-you"]')).not.toBeNull();
     expect(el('mission-control-tile-alpha').querySelector('[data-testid="mission-control-needs-you"]')).toBeNull();
     expect(el('mission-control-tile-beta').textContent).toContain('1 needs you');
+  });
+
+  it('lists an agent waiting on its own background job as waiting', async () => {
+    await renderMissionControl(SESSIONS, false, new Map([['alpha-a', { running: 1, label: 'pnpm verify' }]]));
+    expect(el('mission-control-tile-alpha').textContent).toContain('1 waiting');
+    expect(el('mission-control-tile-alpha').textContent).not.toContain('done');
   });
 
   it('opens a tile on click, and beside the active one on Shift+click or its button', async () => {

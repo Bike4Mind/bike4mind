@@ -3,6 +3,7 @@ import {
   IAdminSettings,
   IAdminSettingsRepository,
   IApiKeyDocument,
+  isPlaceholderApiKey,
   type UsageKeySource,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
@@ -76,6 +77,16 @@ export const envKey = (name: string): string | null =>
 
 /** What getEffectiveLLMApiKeys returns in place of a user's own key once it has expired. */
 export const EXPIRED_API_KEY = 'expired';
+
+/**
+ * The trimmed key when `value` is a usable credential, else null: absent, blank, the expired marker
+ * and any recognized placeholder are not credentials. The one predicate for "can this go upstream".
+ */
+export const usableApiKey = (value: string | null | undefined): string | null => {
+  const trimmed = value?.trim();
+  if (!trimmed || trimmed === EXPIRED_API_KEY || isPlaceholderApiKey(trimmed)) return null;
+  return trimmed;
+};
 
 export const getSerperKey = async (adapters: GetEffectiveApiKeyAdapters) => {
   const { db } = adapters;

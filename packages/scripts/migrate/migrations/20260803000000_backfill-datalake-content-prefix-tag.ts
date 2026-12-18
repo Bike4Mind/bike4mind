@@ -38,7 +38,7 @@ const LOG = '[backfill-datalake-content-prefix-tag]';
 // `status` field at all. `status` carries a schema default, so only rows written before it existed
 // lack one - and those are the oldest lakes in the database, exactly the population this backfill
 // is for. An allow-list would skip them silently.
-const TEARDOWN_STATUSES = ['deleting', 'deleted'];
+const TEARDOWN_STATUSES = ['deleting', 'deleted'] as const;
 
 const migration: MigrationFile = {
   id: 20260803000000,

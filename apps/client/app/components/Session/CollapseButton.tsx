@@ -1,4 +1,5 @@
 import { Box, IconButton } from '@mui/joy';
+import { useTranslation } from 'react-i18next';
 
 interface CollapseButtonProps {
   isOpenedSideNav: boolean;
@@ -6,9 +7,14 @@ interface CollapseButtonProps {
 }
 
 const CollapseButton = ({ onClick, isOpenedSideNav }: CollapseButtonProps) => {
+  const { t } = useTranslation();
   return (
     <IconButton
       onClick={onClick}
+      aria-label={
+        isOpenedSideNav ? t('a11y.collapse_sidebar', 'Collapse sidebar') : t('a11y.expand_sidebar', 'Expand sidebar')
+      }
+      data-testid="sidebar-toggle-btn"
       sx={{
         position: 'absolute',
         px: 1,

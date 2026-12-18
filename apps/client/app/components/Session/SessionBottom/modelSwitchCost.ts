@@ -28,7 +28,7 @@ export function modelSwitchCacheCredits(
 ): number | null {
   if (model.freeToRun || !model.pricing) return null;
   const promptTokens = estimateNextInputTokens(previousInputTokens, '', model.id, previousModelId);
-  const rates = resolveAppliedRates(model, promptTokens);
+  const rates = resolveAppliedRates(model, promptTokens, new Date());
   if (!rates) return null;
   const billsCacheWrite =
     CACHE_WRITE_BACKENDS.has(model.backend) || model.pricing[rates.tierKey]?.cache_write !== undefined;

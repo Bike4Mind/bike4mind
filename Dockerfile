@@ -56,7 +56,7 @@ COPY catalog ./catalog
 # Build every workspace package except the client (incl. @bike4mind/resource).
 RUN pnpm turbo:build
 # The client `prebuild` regenerates the help index and bundles the help markdown from
-# docs-site/docs; .dockerignore admits only the two help categories, so this stays small.
+# docs-site/docs; .dockerignore admits only the three help categories, so this stays small.
 # Copied after turbo:build so a docs edit doesn't invalidate the package build layer.
 COPY docs-site/docs ./docs-site/docs
 # Build the Next.js client in standalone mode; B4M_SELF_HOST (base ENV) turns on
@@ -82,6 +82,9 @@ RUN node apps/client/scripts/check-standalone-tree.mjs apps/client/.next/standal
 # package and route) instead of 500ing at module load. Runs after the prune; the template env and
 # the standalone copy that keeps the builder's node_modules out of resolution are in the header.
 COPY .env.selfhost.example ./
+# Unset, the script loads routes in batches. selfhost-image.yml passes 1 (one child per route) on
+# the builds that publish.
+ARG API_ROUTE_PROBE_BATCH_SIZE
 RUN NODE_ENV=production node --env-file=.env.selfhost.example apps/client/scripts/check-api-routes-cjs-require.mjs apps/client/.next/standalone apps/client/.next
 
 # ── Runner: minimal image, standalone output only ───────────────────────────

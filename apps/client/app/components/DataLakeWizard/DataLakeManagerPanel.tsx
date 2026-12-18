@@ -14,13 +14,15 @@ import DataLakeArticlePanel from './DataLakeArticlePanel';
 import { useUser } from '@client/app/contexts/UserContext';
 import DataLakeDiscoverPanel from './DataLakeDiscoverPanel';
 import { DataLakeSettingsModal } from './DataLakeSettingsModal';
+import { toEditableLake } from './lakePage/toEditableLake';
 import type { DataLakeSettingsTab, EditableLake } from './DataLakeSettingsModal';
 import { DataLakeAccessModal } from './DataLakeAccessModal';
 import LakeOwnershipOffersBanner from './LakeOwnershipOffersBanner';
+import LakeGrantOffersBanner from './LakeGrantOffersBanner';
 import { FallbackLakeSettingsModal } from './FallbackLakeSettingsModal';
 import type { EditableFallbackLake } from './FallbackLakeSettingsModal';
 import TaxonomyReviewPanel from './TaxonomyReviewPanel';
-import { DEFAULT_DATA_LAKE_GROUNDING_MODE, DEFAULT_DATA_LAKE_ORIGIN } from '@bike4mind/common';
+import { DEFAULT_DATA_LAKE_GROUNDING_MODE } from '@bike4mind/common';
 import type { ManagerLake } from './manager/shared';
 import { prefixSegments } from './manager/shared';
 import { selectTaxonomyBatchByLakeId } from './manager/taxonomySlot';
@@ -123,37 +125,7 @@ export default function DataLakeManagerPanel() {
   // Visibility control showing stale pre-mutation state.
   const editingLake = useMemo<EditableLake | null>(() => {
     const l = dataLakes?.find(d => d.id === editingLakeId);
-    return l
-      ? {
-          id: l.id,
-          name: l.name,
-          description: l.description ?? '',
-          requiredUserTag: l.requiredUserTag ?? '',
-          requiredEntitlement: l.requiredEntitlement ?? '',
-          organizationId: l.organizationId ?? '',
-          isPublic: l.isPublic ?? false,
-          // '' both when unset and when the server withheld it (non-editors never receive
-          // the text); the modal renders the field off canManage, never off this value.
-          systemPrompt: l.systemPrompt ?? '',
-          // Same as systemPrompt: '' when unset OR withheld from a non-editor; rendered off canManage.
-          preferredSystemPromptId: l.preferredSystemPromptId ?? '',
-          // Absent when withheld from a non-editor OR the lake predates the field; seed the default
-          // so the picker always shows a concrete mode (matching how the resolver treats absence).
-          groundingMode: l.groundingMode ?? DEFAULT_DATA_LAKE_GROUNDING_MODE,
-          // Absent means a lake that predates this field - reads as curated, the same default
-          // the schema gives every new lake (see IDataLake.origin).
-          origin: l.origin ?? DEFAULT_DATA_LAKE_ORIGIN,
-          // Absent (predates the field) reads the same as an explicit false: never built.
-          lakeMemoryEnabled: l.lakeMemoryEnabled ?? false,
-          injectPromptForReaders: l.injectPromptForReaders ?? false,
-          // null/undefined both mean "no explicit policy" (the lake inherits), which is the state
-          // the field renders as blank - and the state in which this lake never converges.
-          requiredPassageTokenTarget: l.requiredPassageTokenTarget ?? null,
-          canManage: !!l.canManage,
-          isOwn: !!l.isOwn,
-          embeddingSpendMicroUsd: l.embeddingSpendMicroUsd,
-        }
-      : null;
+    return l ? toEditableLake(l) : null;
   }, [dataLakes, editingLakeId]);
 
   // Same live-list derivation as editingLake: the access modal only needs the lake's id + name,
@@ -217,7 +189,17 @@ export default function DataLakeManagerPanel() {
       sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, overflow: 'hidden', p: '12px' }}
     >
       <LakeOwnershipOffersBanner />
-      <Box sx={{ display: 'flex', flex: 1, minHeight: 0, gap: '12px', overflow: 'hidden' }}>
+      <LakeGrantOffersBanner />
+      <Box
+        sx={{
+          display: 'flex',
+          flexDirection: { xs: 'column', md: 'row' },
+          flex: 1,
+          minHeight: 0,
+          gap: '12px',
+          overflow: 'hidden',
+        }}
+      >
         <ManagerNav
           lakes={dataLakes}
           lakesLoading={isLoading}
@@ -248,6 +230,7 @@ export default function DataLakeManagerPanel() {
               file={selectedFile}
               dataLakeId={activeLake.id}
               lakeName={activeLake.name}
+              tagPrefix={activeLake.fileTagPrefix}
               canManage={activeLake.canManage}
               // WIDER than canManage on purpose - see DataLakeArticlePanel's canRebuild. The same
               // flag LakeInfoPanel lights the whole-lake "Rebuild passages" button with, so the

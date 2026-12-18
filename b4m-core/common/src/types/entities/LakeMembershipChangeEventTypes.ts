@@ -122,6 +122,14 @@ export interface ILakeMembershipChangeEventRepository extends Pick<
    * answered with a membership set - only with the events that happen to survive.
    */
   oldestEventAt(lakeId: string): Promise<Date | undefined>;
+  /** The lake's 'added' rows strictly older than `before` on `(createdAt, _id)`, newest first. */
+  listAddsBefore(lakeId: string, page: LakeEventPageBefore): Promise<ILakeMembershipChangeEventDocument[]>;
+}
+
+/** A keyset page read backwards: `before` is the last row of the previous page, exclusive. */
+export interface LakeEventPageBefore {
+  before?: { createdAt: Date; id: string };
+  limit: number;
 }
 
 type AssertTrue<T extends true> = T;
@@ -135,7 +143,15 @@ type AssertTrue<T extends true> = T;
 export type LakeMembershipChangeEventRepositoryIsAppendOnly = AssertTrue<
   Exclude<
     keyof ILakeMembershipChangeEventRepository,
-    'record' | 'listByLake' | 'listByLakeSince' | 'oldestEventAt' | 'find' | 'findOne' | 'findById' | 'count'
+    | 'record'
+    | 'listByLake'
+    | 'listByLakeSince'
+    | 'oldestEventAt'
+    | 'listAddsBefore'
+    | 'find'
+    | 'findOne'
+    | 'findById'
+    | 'count'
   > extends never
     ? true
     : false

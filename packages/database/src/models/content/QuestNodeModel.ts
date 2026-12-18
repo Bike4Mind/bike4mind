@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import {
   GRAPH_STATE_VALUES,
   IQuestGraphDocument,
@@ -183,7 +184,11 @@ class QuestGraphRepository extends BaseRepository<IQuestGraphDocument> implement
   }
 
   async addRootNode(graphId: string, nodeId: string): Promise<IQuestGraphDocument | null> {
-    return this.questGraphModel.findByIdAndUpdate(graphId, { $addToSet: { rootNodeIds: nodeId } }, { new: true });
+    return this.questGraphModel.findByIdAndUpdate(
+      graphId,
+      { $addToSet: { rootNodeIds: nodeId } },
+      { returnDocument: 'after' }
+    );
   }
 
   async softDelete(id: string): Promise<void> {
@@ -280,7 +285,11 @@ class QuestNodeRepository extends BaseRepository<IQuestNodeDocument> implements 
     edges.set(key, [...(edges.get(key) ?? []), depId]);
     if (hasCycle(edges)) throw new Error('dependency cycle detected');
 
-    return this.questNodeModel.findByIdAndUpdate(nodeId, { $addToSet: { dependsOn: depId } }, { new: true });
+    return this.questNodeModel.findByIdAndUpdate(
+      nodeId,
+      { $addToSet: { dependsOn: depId } },
+      { returnDocument: 'after' }
+    );
   }
 
   async getNodes(graphId: string): Promise<IQuestNodeDocument[]> {
@@ -297,7 +306,7 @@ class QuestNodeRepository extends BaseRepository<IQuestNodeDocument> implements 
     if (extra?.reviewVerdict !== undefined) set.reviewVerdict = extra.reviewVerdict;
     if (extra?.startedAt !== undefined) set.startedAt = extra.startedAt;
     if (extra?.completedAt !== undefined) set.completedAt = extra.completedAt;
-    return this.questNodeModel.findByIdAndUpdate(id, { $set: set }, { new: true });
+    return this.questNodeModel.findByIdAndUpdate(id, { $set: set }, { returnDocument: 'after' });
   }
 
   async claimForRun(id: string): Promise<IQuestNodeDocument | null> {
@@ -309,7 +318,7 @@ class QuestNodeRepository extends BaseRepository<IQuestNodeDocument> implements 
     return this.questNodeModel.findOneAndUpdate(
       { _id: convertId(id), status: { $in: RUNNABLE_NODE_STATUS_VALUES }, deletedAt: null },
       { $set: { status: 'in_progress', startedAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
@@ -317,12 +326,12 @@ class QuestNodeRepository extends BaseRepository<IQuestNodeDocument> implements 
     return this.questNodeModel.findByIdAndUpdate(
       id,
       { $addToSet: { artifactIds: { $each: artifactIds } } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
   async setExecution(id: string, ref: NodeExecutionRef): Promise<IQuestNodeDocument | null> {
-    return this.questNodeModel.findByIdAndUpdate(id, { $set: { execution: ref } }, { new: true });
+    return this.questNodeModel.findByIdAndUpdate(id, { $set: { execution: ref } }, { returnDocument: 'after' });
   }
 
   async computeReadyNodes(graphId: string): Promise<IQuestNodeDocument[]> {

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import { ApiKeyStatus } from '@bike4mind/common';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { realtimeConnectionRepository } from '../social/realtimeConnectionRepository';

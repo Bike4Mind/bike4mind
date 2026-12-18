@@ -1,5 +1,5 @@
 import type { SignupAnomalySnapshot } from '@bike4mind/server-utils/app/utils/signupAnomaly';
-import { AnomalyBanner as SharedAnomalyBanner } from '../shared/AnomalyBanner';
+import { AnomalyBanner as SharedAnomalyBanner, type AnomalyBannerProps } from '../shared/AnomalyBanner';
 
 function headline(snapshot: SignupAnomalySnapshot): string {
   if (snapshot.signupSpike) {
@@ -14,7 +14,15 @@ function headline(snapshot: SignupAnomalySnapshot): string {
  * Shown only while the last hour looks abnormal. Dismissing hides it for this snapshot window only:
  * the next scan that still flags a spike shows it again.
  */
-export function AnomalyBanner({ snapshot, onReview }: { snapshot?: SignupAnomalySnapshot; onReview: () => void }) {
+export function AnomalyBanner({
+  snapshot,
+  onReview,
+  wrapReview,
+}: {
+  snapshot?: SignupAnomalySnapshot;
+  onReview: () => void;
+  wrapReview?: AnomalyBannerProps['wrapAction'];
+}) {
   if (!snapshot || (!snapshot.signupSpike && !snapshot.apiKeySpike && !snapshot.truncated)) return null;
   return (
     <SharedAnomalyBanner
@@ -25,6 +33,7 @@ export function AnomalyBanner({ snapshot, onReview }: { snapshot?: SignupAnomaly
       }
       actionLabel="Review cluster"
       onAction={onReview}
+      wrapAction={wrapReview}
       dismissKey={snapshot.since}
       testId="users-anomaly-banner"
       actionTestId="users-review-cluster-btn"

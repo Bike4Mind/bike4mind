@@ -55,9 +55,13 @@ public enum BrandTokens {
     public static let composerPlaceholder = BrandColorPair(
       light: BrandRGBA(0x0A3D50), dark: BrandRGBA(0xD3DFE8))
 
-    /// Send button fill (web primary solidBg: blue[600] light, the Joy default primary 500 dark).
+    /// Send button fill (web primary solidBg; dark keeps the brand blue, not the reading accent).
     public static let sendButton = BrandColorPair(
       light: BrandRGBA(0x0066C1), dark: BrandRGBA(0x0B6BCB))
+
+    /// Glyph on the send button fill (web Joy solid white in both modes).
+    public static let sendButtonGlyph = BrandColorPair(
+      light: BrandRGBA(0xFFFFFF), dark: BrandRGBA(0xFFFFFF))
 
     /// Code panel fill inside a reply (web reading.surface).
     public static let codeSurface = BrandColorPair(

@@ -228,6 +228,20 @@ describe('AI advisory link', () => {
   });
 });
 
+describe('plan filter', () => {
+  it('accepts the subscription plans', () => {
+    expect(USERS_SEARCH_PARSERS.plan('paid')).toBe('paid');
+    expect(USERS_SEARCH_PARSERS.plan('comped')).toBe('comped');
+    expect(USERS_SEARCH_PARSERS.plan('free')).toBe('free');
+  });
+
+  it('opens an old level link or stored view as the matching plan, and drops the levels with none', () => {
+    expect(usersViewFromSearch({ plan: 'PaidUser' })).toMatchObject({ plan: 'paid' });
+    expect(migrateStoredUsersParams({ plan: 'DemoUser' }).plan).toBe('free');
+    expect(USERS_SEARCH_PARSERS.plan('VIPUser')).toBeUndefined();
+  });
+});
+
 describe('admin role filter', () => {
   const ROLE_ID = '0123456789ABCDEF01234567';
 
@@ -352,5 +366,25 @@ describe('combined acquisition and admin-role views', () => {
         })
       )
     ).toMatchObject({ adminRole: role.toLowerCase(), acqSource: undefined });
+  });
+});
+
+describe('country filter', () => {
+  it('accepts an alpha-2 code in any case, or unknown, and drops the rest', () => {
+    expect(USERS_SEARCH_PARSERS.country('JP')).toBe('JP');
+    expect(USERS_SEARCH_PARSERS.country(' jp ')).toBe('JP');
+    expect(USERS_SEARCH_PARSERS.country('unknown')).toBe('unknown');
+    for (const value of ['XX', 'zz', 'USA', 'Unknown', '', 5, null, undefined]) {
+      expect(USERS_SEARCH_PARSERS.country(value)).toBeUndefined();
+    }
+  });
+
+  it('round-trips through the URL, counts as one filter and clears with the rest', () => {
+    const view = usersViewFromSearch({ country: 'jp' });
+    expect(view.country).toBe('JP');
+    expect(usersViewToSearch({ ...DEFAULT_USERS_PARAMS, ...view })).toMatchObject({ country: 'JP' });
+    expect(countActiveFilters({ ...DEFAULT_USERS_PARAMS, ...view })).toBe(1);
+    expect(countActiveFilters({ ...DEFAULT_USERS_PARAMS, ...view, ...CLEARED_FILTER_PARAMS })).toBe(0);
+    expect(migrateStoredUsersParams({ ...DEFAULT_USERS_PARAMS, country: 'JP' }).country).toBe('JP');
   });
 });

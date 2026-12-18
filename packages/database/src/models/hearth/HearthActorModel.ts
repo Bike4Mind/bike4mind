@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Model, model, Types } from 'mongoose';
 import { actorKindSchema, type ActorKind } from '@bike4mind/hearth';
 

@@ -29,7 +29,7 @@ const location = { href: '', search: '' };
 
 beforeEach(() => {
   vi.resetAllMocks();
-  getMock.mockResolvedValue({ data: { turnstileSiteKey: '' } });
+  getMock.mockResolvedValue({ data: { turnstile_site_key: '' } });
   postMock.mockResolvedValue({ data: undefined });
   location.href = '';
   location.search = '';
@@ -71,7 +71,7 @@ describe('useStartOAuthSignIn', () => {
   });
 
   it.each(['google', 'github'])('solves the oauth-start challenge for %s and carries the token', async provider => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockResolvedValue('tok');
     location.search = '?redirectTo=%2Fchat';
     await start(`/api/auth/${provider}`);
@@ -80,14 +80,14 @@ describe('useStartOAuthSignIn', () => {
   });
 
   it('never challenges enterprise SSO even while the policy is on', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     await start('/api/auth/okta?idp=abc');
     expect(solveMock).not.toHaveBeenCalled();
     expect(location.href).toBe('/api/auth/okta?idp=abc');
   });
 
   it('rejects without navigating when the challenge cannot be completed', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValue(new Error('turnstile-unavailable'));
     await expect(start('/api/auth/google')).rejects.toThrow(/verification check/i);
     expect(location.href).toBe('');
@@ -95,7 +95,7 @@ describe('useStartOAuthSignIn', () => {
   });
 
   it('points a browser Cloudflare keeps rejecting at a regular browser without navigating', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValue(new TurnstileError('error', 3, '600010'));
     const rejection = await start('/api/auth/google').catch((error: Error) => error);
     expect(rejection.message).toContain('regular browser');
@@ -105,7 +105,7 @@ describe('useStartOAuthSignIn', () => {
   });
 
   it('ignores a second start while the first challenge is still open', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     let solve: (token: string) => void = () => {};
     solveMock.mockReturnValueOnce(new Promise(resolve => (solve = resolve))).mockResolvedValueOnce('tok-2');
     const { result } = renderHook(() => useStartOAuthSignIn(), { wrapper });
@@ -122,7 +122,7 @@ describe('useStartOAuthSignIn', () => {
   });
 
   it('allows another start once a challenge has failed', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValueOnce(new TurnstileCancelledError()).mockResolvedValueOnce('tok');
     const { result } = renderHook(() => useStartOAuthSignIn(), { wrapper });
     await expect(result.current('/api/auth/google')).rejects.toThrow(/cancelled/i);
@@ -144,7 +144,7 @@ describe('useStartOAuthSignIn', () => {
   });
 
   it('rejects a cancelled challenge without reporting it or navigating', async () => {
-    getMock.mockResolvedValue({ data: { turnstileSiteKey: 'site' } });
+    getMock.mockResolvedValue({ data: { turnstile_site_key: 'site' } });
     solveMock.mockRejectedValue(new TurnstileCancelledError());
     const rejection = await start('/api/auth/google').catch((error: Error) => error);
     expect(rejection.message).toContain('Verification cancelled');

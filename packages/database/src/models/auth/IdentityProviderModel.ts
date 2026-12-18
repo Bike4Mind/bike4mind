@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { decryptAtRest, encryptAtRest } from '@bike4mind/utils/security';
@@ -331,7 +332,7 @@ class IdentityProviderRepository
       };
     }
 
-    const result = await this.model.findByIdAndUpdate(id, next, { new: true });
+    const result = await this.model.findByIdAndUpdate(id, next, { returnDocument: 'after' });
     return result ? stripSecrets(result.toJSON() as unknown as IIdentityProviderDocument) : null;
   }
 

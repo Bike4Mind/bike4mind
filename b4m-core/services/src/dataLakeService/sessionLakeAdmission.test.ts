@@ -100,3 +100,57 @@ describe('resolveSessionLakeAdmission', () => {
     expect(tagsOf(searched)).toEqual(['datalake:alpha', 'datalake:beta']);
   });
 });
+
+describe('resolveSessionLakeAdmission follow filter', () => {
+  const withPublic = (): ResolvedLakeAccessSet => {
+    const base = access();
+    return {
+      ...base,
+      dataLakeTags: [...base.dataLakeTags, 'datalake:pub'],
+      scopedTagPrefixes: [...base.scopedTagPrefixes, 'pub:'],
+      lakes: [...base.lakes, { ...lakeEntry('pub'), publicOnlyReach: true }] as ResolvedLakeAccessSet['lakes'],
+    };
+  };
+
+  it('searches without an unfollowed public lake when the session names no lake', async () => {
+    const { admitted, searched } = await resolveSessionLakeAdmission(
+      withPublic(),
+      { followedLakeIds: [] },
+      ACTOR,
+      db()
+    );
+    expect(tagsOf(admitted)).toEqual(['datalake:alpha', 'datalake:beta', 'datalake:pub']);
+    expect(tagsOf(searched)).toEqual(['datalake:alpha', 'datalake:beta']);
+  });
+
+  it('keeps a followed public lake', async () => {
+    const { searched } = await resolveSessionLakeAdmission(withPublic(), { followedLakeIds: ['pub'] }, ACTOR, db());
+    expect(tagsOf(searched)).toEqual(['datalake:alpha', 'datalake:beta', 'datalake:pub']);
+  });
+
+  it('keeps every lake when the follow set is absent (gate off)', async () => {
+    const { searched } = await resolveSessionLakeAdmission(withPublic(), {}, ACTOR, db());
+    expect(tagsOf(searched)).toEqual(['datalake:alpha', 'datalake:beta', 'datalake:pub']);
+  });
+
+  it('keeps an unfollowed public lake the session names', async () => {
+    const { searched } = await resolveSessionLakeAdmission(
+      withPublic(),
+      { retrievalTags: ['datalake:pub'], followedLakeIds: [] },
+      ACTOR,
+      db()
+    );
+    expect(tagsOf(searched)).toEqual(['datalake:pub']);
+  });
+
+  it('never labels a preauthorized entry, so an unscoped follow filter cannot drop it', async () => {
+    const { admitted, searched } = await resolveSessionLakeAdmission(
+      access(),
+      { retrievalTags: ['datalake:managed'], preauthorizedLakeIds: ['managed'], followedLakeIds: [] },
+      ACTOR,
+      db()
+    );
+    expect(admitted.lakes.find(l => l.id === 'managed')?.publicOnlyReach).toBeUndefined();
+    expect(tagsOf(searched)).toEqual(['datalake:managed']);
+  });
+});

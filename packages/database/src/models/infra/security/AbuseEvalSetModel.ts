@@ -1,3 +1,4 @@
+import '../../../registerMongoosePlugins';
 import mongoose, { Document, Model, model, Schema, Types } from 'mongoose';
 import { SHADOW_DETECTION_VERDICTS, type ShadowDetectionVerdict } from '@bike4mind/common';
 
@@ -367,7 +368,7 @@ class AbuseEvalSetRepository {
           runs: { $each: [{ ...run, ranBy: new Types.ObjectId(run.ranBy) }], $slice: -ABUSE_EVAL_MAX_RUNS },
         },
       },
-      { new: true, projection: { runs: { $slice: -2 } } }
+      { returnDocument: 'after', projection: { runs: { $slice: -2 } } }
     )
       .lean<LeanAbuseEvalSet>()
       .exec();

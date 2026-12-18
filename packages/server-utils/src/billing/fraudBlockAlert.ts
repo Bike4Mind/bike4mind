@@ -1,4 +1,5 @@
-import { paymentRiskActionRepository, userRepository } from '@bike4mind/database';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { paymentRiskActionRepository } from '@bike4mind/database/models/billing/PaymentRiskActionModel';
 import { escapeSlackText } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { postMessageToSlack } from '../integrations/slack/slack';

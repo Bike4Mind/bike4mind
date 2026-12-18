@@ -15,6 +15,8 @@ import {
   classifyLoadResult,
   summarizeWarnings,
   parseChildReport,
+  parseBatchSize,
+  toBatches,
 } from './check-api-routes-cjs-require.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./check-api-routes-cjs-require.mjs', import.meta.url));
@@ -262,6 +264,24 @@ describe('parseChildReport', () => {
   });
 });
 
+describe('parseBatchSize', () => {
+  it('accepts a positive integer, including 1 for one child per route', () => {
+    expect(parseBatchSize('1', 25)).toBe(1);
+    expect(parseBatchSize('50', 25)).toBe(50);
+  });
+
+  it.each([undefined, '', '0', '-3', '2.5', 'many'])('falls back to the default for %s', value => {
+    expect(parseBatchSize(value, 25)).toBe(25);
+  });
+});
+
+describe('toBatches', () => {
+  it('keeps order and puts the remainder in a short last batch', () => {
+    expect(toBatches(['a', 'b', 'c', 'd', 'e'], 2)).toEqual([['a', 'b'], ['c', 'd'], ['e']]);
+    expect(toBatches([], 2)).toEqual([]);
+  });
+});
+
 describe('CLI', () => {
   // The standalone root mirrors the monorepo root: traced deps live in <root>/node_modules,
   // route modules in <root>/apps/client/.next/server/pages/api. The probe copies <root> outside
@@ -435,6 +455,83 @@ describe('CLI', () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('/api/hang');
     expect(result.stderr).toContain('timed out after 1000ms');
+  });
+
+  it('re-probes alone the routes a batch did not pass, and reports only the broken one', () => {
+    const dir = makeTempDir();
+    writeCjsPackage(dir, 'cjs-helper');
+    writeRoute(dir, 'server/pages/api/a.js', "module.exports = require('cjs-helper');\n");
+    writeRoute(dir, 'server/pages/api/b.js', "module.exports = require('not-installed-pkg');\n");
+    writeRoute(dir, 'server/pages/api/c.js', "module.exports = require('cjs-helper');\n");
+    writeRoute(dir, 'server/pages/api/d.js', 'module.exports = {};\n');
+
+    const result = run(dir, NEXT, { API_ROUTE_PROBE_BATCH_SIZE: '10' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('/api/b (module not-installed-pkg');
+    expect(result.stderr).not.toMatch(/\/api\/[acd]\b/);
+    // The batch stops at b, so b, c and d are re-probed one per child; a keeps its batch pass.
+    expect(result.stdout).toContain('1 batch(es) of up to 10 routes, 1 fell back, 3 route(s) re-probed');
+    expect(result.stdout).toContain('4 routes probed, 1 failed to load');
+  });
+
+  it('fails every route that reaches the same broken module, not just the first in the batch', () => {
+    const dir = makeTempDir();
+    write(dir, 'apps/client/.next/server/chunks/shared.js', "module.exports = require('not-installed-pkg');\n");
+    writeRoute(dir, 'server/pages/api/first.js', "module.exports = require('../../chunks/shared.js');\n");
+    writeRoute(dir, 'server/pages/api/second.js', "module.exports = require('../../chunks/shared.js');\n");
+
+    const result = run(dir, NEXT, { API_ROUTE_PROBE_BATCH_SIZE: '10' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('/api/first');
+    expect(result.stderr).toContain('/api/second');
+    expect(result.stdout).toContain('2 routes probed, 2 failed to load');
+  });
+
+  it.each([
+    ['first in the batch', false],
+    ['mid-batch', true],
+  ])('does not let an env write by an earlier route (%s) hide a later route failure', (_label, leadingRoute) => {
+    const dir = makeTempDir();
+    if (leadingRoute) writeRoute(dir, 'server/pages/api/a.js', 'module.exports = {};\n');
+    writeRoute(dir, 'server/pages/api/b.js', "process.env.PROBE_FIXTURE_FLAG = '1';\nmodule.exports = {};\n");
+    writeRoute(
+      dir,
+      'server/pages/api/c.js',
+      "if (!process.env.PROBE_FIXTURE_FLAG) require('not-installed-pkg');\nmodule.exports = {};\n"
+    );
+
+    const result = run(dir, NEXT, { API_ROUTE_PROBE_BATCH_SIZE: '10' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('/api/c (module not-installed-pkg');
+    expect(result.stdout).toContain('1 fell back, 1 route(s) re-probed');
+  });
+
+  it('times out a route that hangs mid-batch without holding up the routes around it', () => {
+    const dir = makeTempDir();
+    writeRoute(dir, 'server/pages/api/before.js', 'module.exports = {};\n');
+    writeRoute(
+      dir,
+      'server/pages/api/hang.js',
+      'setInterval(() => {}, 1000);\nmodule.exports = new Promise(() => {});\n'
+    );
+    writeRoute(dir, 'server/pages/api/later.js', 'module.exports = {};\n');
+
+    const result = run(dir, NEXT, { API_ROUTE_PROBE_BATCH_SIZE: '10', API_ROUTE_PROBE_TIMEOUT_MS: '1000' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('/api/hang (timed out after 1000ms)');
+    expect(result.stderr).not.toContain('/api/later');
+    expect(result.stdout).toContain('3 routes probed, 1 failed to load');
+  });
+
+  it('probes one route per child when the batch size is 1', () => {
+    const dir = makeTempDir();
+    writeRoute(dir, 'server/pages/api/a.js', 'module.exports = {};\n');
+    writeRoute(dir, 'server/pages/api/b.js', 'module.exports = {};\n');
+
+    const result = run(dir, NEXT, { API_ROUTE_PROBE_BATCH_SIZE: '1' });
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain('batch(es)');
+    expect(result.stdout).toContain('2 routes probed, 0 failed to load');
   });
 
   it('fails a tree with no routes, so a moved build root cannot read as all clear', () => {

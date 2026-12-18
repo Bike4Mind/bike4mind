@@ -295,3 +295,47 @@ describe('a symbol that moved to a subpath', () => {
     expect([...undeclared, ...findings]).toEqual([]);
   });
 });
+
+describe('a pattern export subpath', () => {
+  let packageDir: string;
+
+  beforeAll(() => {
+    packageDir = mkdtempSync(path.join(tmpdir(), 'vi-mock-pattern-'));
+    const write = (rel: string, body: string) => {
+      mkdirSync(path.dirname(path.join(packageDir, rel)), { recursive: true });
+      writeFileSync(path.join(packageDir, rel), body);
+    };
+    write(
+      'package.json',
+      JSON.stringify({
+        name: '@fixture/db',
+        exports: { './models/*': { types: './dist/models/*.d.mts', default: './dist/models/*.mjs' } },
+      })
+    );
+    write('dist/models/auth/UserModel.mjs', 'const User = {};\nexport { User, userRepository };\n');
+    write('dist/models/auth/UserModel.mjs.map', '{}');
+    write('dist/models/auth/UserModel.d.mts', 'export { type IUser };\n');
+  });
+
+  afterAll(() => rmSync(packageDir, { recursive: true, force: true }));
+
+  it('reads one entry per built file, keyed by the specifier a consumer writes', () => {
+    expect([...readPackageEntries(packageDir).keys()]).toEqual(['@fixture/db/models/auth/UserModel']);
+  });
+
+  it('still fails a dead key on a matched file and a specifier with nothing built behind it', () => {
+    const { findings, undeclared } = analyzeMockDrift(
+      [
+        {
+          path: 'dead.test.ts',
+          text:
+            `vi.mock('@fixture/db/models/auth/UserModel', () => ({ User: {}, IUser: {}, adminRoleRepository: {} }));\n` +
+            `vi.mock('@fixture/db/models/auth/RenamedModel', () => ({ User: {} }));`,
+        },
+      ],
+      readPackageEntries(packageDir)
+    );
+    expect(findings.map(f => f.key)).toEqual(['adminRoleRepository']);
+    expect(undeclared).toEqual(['dead.test.ts:2 @fixture/db/models/auth/RenamedModel']);
+  });
+});

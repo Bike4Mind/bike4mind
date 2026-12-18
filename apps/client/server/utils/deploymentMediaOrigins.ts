@@ -38,6 +38,11 @@ export function resolveWhatsNewUpstreamOrigin(raw: string | undefined): string {
   return cspSafeOrigin(raw, 'WHATS_NEW_FEED_URL', ['https:']);
 }
 
+/** The hosted status site, whose published files the in-app status page and banner read; '' when unset. */
+export function resolveStatusSiteOrigin(raw: string | undefined): string {
+  return cspSafeOrigin(raw, 'NEXT_PUBLIC_STATUS_PAGE_URL', ['https:']);
+}
+
 /** The deployment's own files subdomain, derived from SERVER_DOMAIN; '' when unconfigured. */
 export function resolveFilesOrigin(serverDomain: string | undefined): string {
   return serverDomain ? `https://files.dev.${serverDomain}` : '';

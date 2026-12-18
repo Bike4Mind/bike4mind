@@ -6,11 +6,12 @@
  */
 
 import { CreditHolderType, getMeContract, pendingCreditExpiries } from '@bike4mind/common';
-import { creditLotRepository } from '@bike4mind/database';
+import { creditLotRepository } from '@bike4mind/database/models/billing/CreditLotModel';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { getUserEntitlements, toEntitlementUser } from '@bike4mind/server-utils/entitlements/index';
 import { getRequestActiveSubscriptions } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
 import { resolveCallerPlan } from '@server/me/resolveCallerPlan';
+import { holdsAdminAccess } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 
 const handler = nextRouteForContract(getMeContract, {
   // A client polling its own balance between calls should cost one daily slot,
@@ -42,6 +43,8 @@ const handler = nextRouteForContract(getMeContract, {
     subscription,
     credits: { balance: user.currentCredits, monthly_allowance: personalMonthlyCreditAllowance, expiring },
     entitlements,
+    // A stored login only: the CLI's MCP server narrows an admin's session to read tools. A key never sees it.
+    ...(req.apiKeyInfo ? {} : { is_admin: holdsAdminAccess(user) }),
   });
 });
 

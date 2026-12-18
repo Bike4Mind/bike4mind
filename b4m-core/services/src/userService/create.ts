@@ -1,5 +1,6 @@
 import {
   AdminPermissionId,
+  BadRequestError,
   isReservedUsername,
   resolveUserStorageLimit,
   IUser,
@@ -7,7 +8,6 @@ import {
   RESERVED_USERNAME_MESSAGE,
   UserLevelType,
 } from '@bike4mind/common';
-import { BadRequestError } from '@bike4mind/utils';
 import bcrypt from 'bcryptjs';
 
 export async function hashPassword(password: string): Promise<string> {

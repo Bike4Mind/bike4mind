@@ -4,6 +4,8 @@ import {
   CONTRIBUTED_VIEW_ID_PREFIX,
   FEATURE_PATH_PREFIXES,
   MAX_CONTRIBUTED_VIEWS,
+  MAX_CONTRIBUTED_WORKSPACE_VIEWS,
+  MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS,
   MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH,
   MAX_CONTRIBUTED_VIEW_ID_LENGTH,
   MAX_CONTRIBUTED_VIEW_KEYWORDS,
@@ -21,12 +23,13 @@ import {
   getAdminViewSummaryForLLM,
   type NavigableView,
 } from './viewRegistry';
+import { buildWorkspaceSurfaces, type ContributedWorkspaceSurface } from '../surfaces';
 
 describe('FEATURE_PATH_PREFIXES', () => {
   it('is derived from the registry, not hardcoded', () => {
     const expected = new Set(
       VIEW_REGISTRY.filter(v => v.navigationType === 'route' && v.target.startsWith('/') && v.target !== '/').map(
-        v => `/${v.target.split('/')[1]}`
+        v => `/${v.target.split(/[/?]/)[1]}`
       )
     );
     expect(new Set(FEATURE_PATH_PREFIXES)).toEqual(expected);
@@ -42,7 +45,8 @@ describe('VIEW_REGISTRY descriptions', () => {
   // getViewSummaryForLLM, so a stale one misinforms the model with nothing to catch it.
   // Counts of things this repo cannot count are the drift-prone case: the catalogues they
   // quantify live in packages this one does not import, so no build error ever fires.
-  // opti.root carried such a count until it had gone badly stale. Describe, do not tally.
+  // A workspace landing view once carried such a count until it had gone badly stale. Describe, do
+  // not tally.
   const INVENTORY_COUNT = /\b\d+\b[^.]*\b(famil|pattern|solver|card)/i;
 
   it('quantify no catalogue this package cannot count', () => {
@@ -59,47 +63,15 @@ describe('VIEW_REGISTRY admin waitlist', () => {
   });
 });
 
-describe('VIEW_REGISTRY opti family consoles', () => {
-  const optiActions = VIEW_REGISTRY.filter(v => v.section === 'opti' && v.navigationType === 'action');
-  // Derived from the registry so a new family console cannot be added without its sub-tabs.
-  const families = optiActions.filter(v => v.id.split('.').length === 2).map(v => v.id.slice('opti.'.length));
-
-  it('names its workspace surface on every action view, and only on views that lead into one', () => {
-    expect(optiActions.filter(v => !v.surface)).toEqual([]);
-    const adminOrGlobal = VIEW_REGISTRY.filter(v => v.section !== 'opti');
-    expect(adminOrGlobal.filter(v => v.surface)).toEqual([]);
-  });
-
+describe('VIEW_REGISTRY static rows', () => {
   it('has unique view ids', () => {
     const ids = VIEW_REGISTRY.map(v => v.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('registers Problem and Solvers sub-tabs for every family console', () => {
-    expect(families.length).toBeGreaterThan(1);
-    const missing = families.flatMap(f =>
-      ['problem', 'solvers'].map(tab => `opti.${f}.${tab}`).filter(id => !getViewById(id))
-    );
-    expect(missing).toEqual([]);
-  });
-
-  it('registers gantt and qwork sub-tabs only for scheduling', () => {
-    const offenders = optiActions
-      .filter(v => /\.(gantt|qwork)$/.test(v.id) && !v.id.startsWith('opti.scheduling.'))
-      .map(v => v.id);
-    expect(offenders).toEqual([]);
-  });
-
-  // useNavigationExecutor splits an action target on its first '.' into family and sub-tab.
-  it('targets each action by its id minus the opti. prefix', () => {
-    const offenders = optiActions.filter(v => v.target !== v.id.slice('opti.'.length)).map(v => v.id);
-    expect(offenders).toEqual([]);
-  });
-
-  it('resolves a non-scheduling family sub-tab to an action intent', () => {
-    expect(resolveNavigationIntents([{ viewId: 'opti.routing.problem', reason: 'edit the routes' }])).toEqual([
-      expect.objectContaining({ viewId: 'opti.routing.problem', navigationType: 'action', target: 'routing.problem' }),
-    ]);
+  // Workspace views are contributed at startup (registerContributedViews), never declared here.
+  it('declares no workspace view', () => {
+    expect(VIEW_REGISTRY.filter(v => v.surface || v.section === 'opti' || v.id.startsWith('opti.'))).toEqual([]);
   });
 });
 
@@ -114,7 +86,7 @@ describe('getCurrentPathFromContext', () => {
   });
 
   it('extracts the path from the canonical client-injected format', () => {
-    const ctx = [{ content: '[Current View Context] OptiHashi Optimizer Path: /opti' }];
+    const ctx = [{ content: '[Current View Context] Workspace Path: /opti' }];
     expect(getCurrentPathFromContext(ctx)).toBe('/opti');
   });
 
@@ -136,7 +108,6 @@ describe('isNavigableFeaturePath', () => {
   });
 
   it('matches registered top-level routes exactly', () => {
-    expect(isNavigableFeaturePath('/opti')).toBe(true);
     expect(isNavigableFeaturePath('/admin')).toBe(true);
     expect(isNavigableFeaturePath('/profile')).toBe(true);
   });
@@ -495,5 +466,206 @@ describe('contributed views', () => {
       1;
     expect(added).toBe(MAX_CONTRIBUTED_VIEWS * lineChars);
     expect(added).toBeLessThanOrEqual(4_000);
+  });
+});
+
+describe('contributed workspace views', () => {
+  afterEach(resetContributedViews);
+
+  const surfaceEntry = (id: string, routePrefix: string): ContributedWorkspaceSurface => ({
+    id,
+    label: id,
+    iconKey: id,
+    requiredEntitlement: null,
+    movable: false,
+    routePrefix,
+    sessionHref: `${routePrefix}/{sessionId}`,
+    hideable: true,
+  });
+  const surfaces = buildWorkspaceSurfaces([
+    surfaceEntry('lab', '/lab'),
+    surfaceEntry('opti', '/opti'),
+    surfaceEntry('admin', '/admin-ws'),
+    surfaceEntry('global', '/global'),
+  ]);
+
+  const workspaceView = (overrides: Record<string, unknown> = {}): NavigableView =>
+    ({
+      id: 'lab.bench',
+      section: 'lab',
+      surface: 'lab',
+      label: 'Bench',
+      description: 'Run experiments on the lab bench',
+      navigationType: 'route',
+      target: '/lab/bench',
+      keywords: ['bench', 'experiments'],
+      ...overrides,
+    }) as NavigableView;
+
+  it('pins the workspace limits', () => {
+    expect([MAX_CONTRIBUTED_WORKSPACE_VIEWS, MAX_CONTRIBUTED_WORKSPACE_VIEW_KEYWORDS]).toEqual([32, 8]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a route under the surface prefix', {}],
+    ['a route at the surface prefix itself', { id: 'lab.root', target: '/lab' }],
+    [
+      'an opti action',
+      { id: 'opti.bench', section: 'opti', surface: 'opti', navigationType: 'action', target: 'bench' },
+    ],
+    ['requiresAdmin false', { requiresAdmin: false }],
+    ['keywords at the workspace limit', { keywords: Array.from({ length: 8 }, (_, i) => `k${i}`) }],
+  ])('accepts %s', (_, overrides) => {
+    const view = workspaceView(overrides);
+    expect(registerContributedViews([view], surfaces)).toEqual({ registered: [view.id], duplicates: [], rejected: [] });
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['an unregistered surface', { id: 'moon.bench', section: 'moon', surface: 'moon' }],
+    ['no surface', { surface: undefined }],
+    ['the main list surface', { surface: null }],
+    ['a section other than the surface', { section: 'global' }],
+    ['requiresAdmin true', { requiresAdmin: true }],
+    ['a truthy non-boolean requiresAdmin', { requiresAdmin: 'yes' }],
+    ['a route outside the surface prefix', { target: '/notebooks/bench' }],
+    ['a route on a prefix lookalike', { target: '/labs/bench' }],
+    ['a route with a dot segment', { target: '/lab/../admin' }],
+    ['a route with a query', { target: '/lab/bench?x=1' }],
+    ['a tab', { navigationType: 'tab', target: '1' }],
+    ['an action target that is not a dotted name', { navigationType: 'action', target: '/lab/bench' }],
+    ['an action of a workspace other than opti', { navigationType: 'action', target: 'bench.setup' }],
+    [
+      'an opti action onto a static action of another surface',
+      { id: 'opti.files', section: 'opti', surface: 'opti', navigationType: 'action', target: 'file_browser' },
+    ],
+    ['a workspace named admin', { id: 'admin.bench', section: 'admin', surface: 'admin', target: '/admin-ws/bench' }],
+    ['a workspace named global', { id: 'global.bench', section: 'global', surface: 'global', target: '/global/bench' }],
+    ['an id under another surface', { id: 'opti.bench' }],
+    ['an id that is only the surface', { id: 'lab' }],
+    ['an id in the admin extension namespace', { id: 'admin.ext.bench' }],
+    ['keywords past the workspace limit', { keywords: Array.from({ length: 9 }, (_, i) => `k${i}`) }],
+  ])('rejects %s', (_, overrides) => {
+    const view = workspaceView(overrides);
+    expect(registerContributedViews([view], surfaces).rejected).toEqual([view.id]);
+    expect(getFilteredViews({ isAdmin: true }).some(v => v === view)).toBe(false);
+  });
+
+  it('rejects every workspace view against the default table', () => {
+    expect(registerContributedViews([workspaceView()]).rejected).toEqual(['lab.bench']);
+  });
+
+  it('caps workspace views independently of admin views', () => {
+    const admin = Array.from({ length: MAX_CONTRIBUTED_VIEWS }, (_, i) => ({
+      id: `admin.ext.v${i}`,
+      section: 'admin',
+      label: 'Admin page',
+      description: 'An admin page',
+      navigationType: 'route',
+      target: `/admin/ext/v${i}`,
+      keywords: [],
+      requiresAdmin: true,
+    })) as NavigableView[];
+    const workspace = Array.from({ length: MAX_CONTRIBUTED_WORKSPACE_VIEWS + 1 }, (_, i) =>
+      workspaceView({ id: `lab.v${i}`, target: `/lab/v${i}` })
+    );
+    const result = registerContributedViews([...admin, ...workspace], surfaces);
+    expect(result.registered).toHaveLength(MAX_CONTRIBUTED_VIEWS + MAX_CONTRIBUTED_WORKSPACE_VIEWS);
+    expect(result.rejected).toEqual([`lab.v${MAX_CONTRIBUTED_WORKSPACE_VIEWS}`]);
+  });
+
+  describe('once registered', () => {
+    it('is found and listed for a non-admin', () => {
+      registerContributedViews([workspaceView()], surfaces);
+      expect(getViewById('lab.bench')?.target).toBe('/lab/bench');
+      expect(getFilteredViews({ isAdmin: false }).map(v => v.id)).toContain('lab.bench');
+      expect(getFilteredViews({ section: 'lab' }).map(v => v.id)).toEqual(['lab.bench']);
+    });
+
+    it('is in the base summary under its section and never in the admin appendix', () => {
+      const adminBefore = getAdminViewSummaryForLLM();
+      registerContributedViews([workspaceView()], surfaces);
+      expect(getViewSummaryForLLM({ isAdmin: false })).toContain(
+        '[LAB]\n- lab.bench: Bench \u2014 Run experiments on the lab bench'
+      );
+      expect(getAdminViewSummaryForLLM()).toBe(adminBefore);
+    });
+
+    it('makes its route a feature path, with a strict boundary', () => {
+      expect(isNavigableFeaturePath('/lab/bench')).toBe(false);
+      registerContributedViews([workspaceView()], surfaces);
+      expect(isNavigableFeaturePath('/lab/bench')).toBe(true);
+      expect(isNavigableFeaturePath('/lab')).toBe(true);
+      expect(isNavigableFeaturePath('/labs')).toBe(false);
+    });
+
+    it('resolves to an intent for a non-admin', () => {
+      registerContributedViews([workspaceView()], surfaces);
+      expect(resolveNavigationIntents([{ viewId: 'lab.bench', reason: 'Open it' }], false)).toEqual([
+        expect.objectContaining({ viewId: 'lab.bench', navigationType: 'route', target: '/lab/bench' }),
+      ]);
+    });
+
+    it('carries the workspace surface on the intent of a contributed action', () => {
+      const action = { id: 'opti.bench', section: 'opti', surface: 'opti', navigationType: 'action', target: 'bench' };
+      expect(registerContributedViews([workspaceView(action)], surfaces).registered).toEqual(['opti.bench']);
+      expect(resolveNavigationIntents([{ viewId: 'opti.bench', reason: 'Open it' }], false)).toEqual([
+        expect.objectContaining({ viewId: 'opti.bench', navigationType: 'action', target: 'bench', surface: 'opti' }),
+      ]);
+    });
+
+    it('registers workspace views under ids core once declared statically', () => {
+      const contributed = [
+        workspaceView({ id: 'opti.root', section: 'opti', surface: 'opti', target: '/opti' }),
+        workspaceView({
+          id: 'opti.scheduling',
+          section: 'opti',
+          surface: 'opti',
+          navigationType: 'action',
+          target: 'scheduling',
+        }),
+        workspaceView({
+          id: 'opti.scheduling.solvers',
+          section: 'opti',
+          surface: 'opti',
+          navigationType: 'action',
+          target: 'scheduling.solvers',
+        }),
+      ];
+      const ids = contributed.map(v => v.id);
+      expect(isNavigableFeaturePath('/opti')).toBe(false);
+      expect(ids.filter(id => getViewById(id))).toEqual([]);
+
+      expect(registerContributedViews(contributed, surfaces)).toEqual({
+        registered: ids,
+        duplicates: [],
+        rejected: [],
+      });
+      expect(ids.filter(id => !getViewById(id))).toEqual([]);
+      expect(isNavigableFeaturePath('/opti')).toBe(true);
+      const summary = getViewSummaryForLLM({ isAdmin: false });
+      for (const view of contributed) expect(summary).toContain(`- ${view.id}: ${view.label}`);
+      expect(resolveNavigationIntents([{ viewId: 'opti.scheduling.solvers', reason: 'Pick solvers' }], false)).toEqual([
+        expect.objectContaining({ navigationType: 'action', target: 'scheduling.solvers', surface: 'opti' }),
+      ]);
+    });
+  });
+
+  it('leaves the surface off the intent of a view without one', () => {
+    const [resolved] = resolveNavigationIntents([{ viewId: 'global.profile', reason: 'Edit it' }]);
+    expect(resolved).not.toHaveProperty('surface');
+  });
+
+  it('points the profile API keys and security views at their tab URLs', () => {
+    expect(getViewById('global.profile_api_keys')?.target).toBe('/profile?tab=api-keys');
+    expect(getViewById('global.profile_security')?.target).toBe('/profile?tab=security');
+    expect(FEATURE_PATH_PREFIXES).toContain('/profile');
+    expect(FEATURE_PATH_PREFIXES.some(prefix => prefix.includes('?'))).toBe(false);
+  });
+
+  it('uses a view every deployment has as the summary example', () => {
+    const summary = getViewSummaryForLLM();
+    expect(summary).toContain('viewId: "global.profile_api_keys"');
+    expect(summary).not.toContain('"opti.routing.solvers"');
+    expect(getViewById('global.profile_api_keys')).toBeDefined();
   });
 });

@@ -34,7 +34,15 @@ vi.mock('@server/middlewares/baseApi', () => {
 });
 
 vi.mock('@bike4mind/database', () => ({
-  CounterLog: { collection: { name: 'counterlogs' }, aggregate: vi.fn().mockResolvedValue([]) },
+  CounterLog: {
+    collection: { name: 'counterlogs' },
+    aggregate: (pipeline: any[]) => {
+      mockRefs.facetStages = pipeline.at(-1).$facet;
+      return Promise.resolve([
+        mockRefs.facetResult ?? { rows: [{ date: '2026-07-28', counterName: 'Login' }], total: [{ value: 42 }] },
+      ]);
+    },
+  },
   User: { collection: { name: 'users' } },
   counterLogRepository: {},
   cacheRepository: {
@@ -45,13 +53,6 @@ vi.mock('@bike4mind/database', () => ({
     createOrUpdate: vi.fn(async () => {
       if (mockRefs.cacheWriteError) throw mockRefs.cacheWriteError;
     }),
-  },
-  convertPipelineForDocumentDB: (p: any) => p,
-  executeFacetCompatible: (_model: any, _pipeline: any, facetStages: any) => {
-    mockRefs.facetStages = facetStages;
-    return Promise.resolve([
-      mockRefs.facetResult ?? { rows: [{ date: '2026-07-28', counterName: 'Login' }], total: [{ value: 42 }] },
-    ]);
   },
 }));
 

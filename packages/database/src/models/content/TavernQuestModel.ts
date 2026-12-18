@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 
 const ModelName = 'TavernQuest';
@@ -103,7 +104,7 @@ export const tavernQuestRepository = {
           claimedAt: new Date(),
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
   },
 
@@ -118,7 +119,7 @@ export const tavernQuestRepository = {
           completionNote,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
   },
 
@@ -131,7 +132,7 @@ export const tavernQuestRepository = {
     return TavernQuest.findOneAndUpdate(
       { _id: questId, userId, status: 'open' },
       { $set: updates },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
   },
 
@@ -140,7 +141,7 @@ export const tavernQuestRepository = {
     return TavernQuest.findOneAndUpdate(
       { _id: questId, userId, status: 'claimed' },
       { $set: { status: 'open' }, $unset: { claimedByAgentId: 1, claimedByAgentName: 1, claimedAt: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
   },
 

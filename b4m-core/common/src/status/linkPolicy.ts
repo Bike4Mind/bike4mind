@@ -32,6 +32,17 @@ export function isHttpsUrl(value: string): boolean {
   return parseHttpsUrl(value) !== null;
 }
 
+/** For a deployment's own address only: a self-hosted app may be served over plain http. */
+export function isHttpOrHttpsUrl(value: string): boolean {
+  if (value.length === 0 || value.length > MAX_HREF_LENGTH) return false;
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'https:' || protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 /** Sorted, de-duplicated hosts of the given https URLs; anything else is ignored. */
 export function buildLinkHosts(urls: readonly (string | null | undefined)[]): string[] {
   const hosts = new Set<string>();

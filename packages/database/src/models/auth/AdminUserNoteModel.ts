@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Types } from 'mongoose';
 import { ADMIN_NOTE_MAX_LENGTH, type AdminUserNote, type AdminUserNoteRevision } from '@bike4mind/common';
 

@@ -51,6 +51,7 @@ function barState(state: PrState, isDraft: boolean, queued: boolean, overrides: 
     refreshing: false,
     autoMerge: queued ? { mode: null, queued: { position: 1 } } : { mode: null },
     autoFix: { status: 'off', attempts: 0, max: 5 },
+    autoReview: { status: 'off', attempts: 0, max: 5 },
   };
 }
 
@@ -94,16 +95,23 @@ export function renderSidebar(
         onToggleCollapsed={() => {}}
         onSelect={() => {}}
         onCreate={() => {}}
-        onOpenArtifacts={() => {}}
         onCreateInProject={() => {}}
         onCreateInSection={() => {}}
         onDelete={() => {}}
         onTogglePin={() => {}}
         onToggleArchived={() => {}}
+        onSetOrchestratorLabel={() => {}}
         onRename={() => {}}
-        onDownload={() => {}}
+        onExport={() => {}}
         userSections={EMPTY_SIDEBAR_SECTIONS}
-        sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
+        sectionActions={{
+          create: () => {},
+          rename: () => {},
+          remove: () => {},
+          move: () => {},
+          moveMany: async () => [],
+          createWith: async () => [],
+        }}
       />
     </CssVarsProvider>
   );

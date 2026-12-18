@@ -8,6 +8,14 @@ const { routeHandlers, baseApiOptions } = vi.hoisted(() => ({
   baseApiOptions: [] as unknown[],
 }));
 
+const mockFenceWorkspace = vi.fn();
+vi.mock('@bike4mind/server-utils/integrations/slack/fenceOrgSlackWorkspace', () => ({
+  fenceOrgSlackWorkspace: (...args: unknown[]) => mockFenceWorkspace(...args),
+}));
+vi.mock('@bike4mind/db-core', () => ({
+  withTransaction: async (work: () => Promise<unknown>) => work(),
+}));
+
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: (options: unknown) => {
     baseApiOptions.push(options);
@@ -46,7 +54,9 @@ vi.mock('@bike4mind/database/infra', () => ({
     disableApiPostingByChannelId: (...a: unknown[]) => mockDisableApiPosting(...a),
   },
 }));
-vi.mock('@bike4mind/database', () => ({ organizationRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: (...a: unknown[]) => mockOrgFindById(...a) },
+}));
 
 vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({
   decryptToken: (value: string | null | undefined) => (value ? `decrypted:${value}` : null),
@@ -99,6 +109,7 @@ function makeReq(user: { id: string; isAdmin: boolean }, body?: unknown, method:
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockFenceWorkspace.mockReset().mockResolvedValue(undefined);
   webClientTokens.length = 0;
   mockOrgFindById.mockResolvedValue({ id: ORG, name: 'Acme', userId: OWNER });
   mockFindWorkspace.mockResolvedValue({ id: 'ws_1', organizationId: ORG, slackTeamId: TEAM });
@@ -128,6 +139,8 @@ describe('PUT /api/organizations/[id]/integrations/slack/channels', () => {
 
     await routeHandlers.PUT(req, res);
 
+    expect(mockFenceWorkspace).toHaveBeenCalledOnce();
+    expect(mockFenceWorkspace.mock.invocationCallOrder[0]).toBeLessThan(mockSetApiPosting.mock.invocationCallOrder[0]);
     expect(webClientTokens).toEqual(['decrypted:enc-token']);
     expect(mockConversationsInfo).toHaveBeenCalledWith({ channel: CHANNEL });
     expect(mockSetApiPosting).toHaveBeenCalledWith(CHANNEL, {
@@ -145,7 +158,8 @@ describe('PUT /api/organizations/[id]/integrations/slack/channels', () => {
     });
     expect(mockRecordAdminAction).toHaveBeenCalledWith(
       req,
-      expect.objectContaining({ action: 'org.slack_channel_api_posting.updated' })
+      expect.objectContaining({ action: 'org.slack_channel_api_posting.updated' }),
+      { strictOrganizationEvent: true }
     );
   });
 
@@ -180,7 +194,11 @@ describe('PUT /api/organizations/[id]/integrations/slack/channels', () => {
           { field: 'apiPostEnabled', before: true, after: false },
           { field: 'apiPostAllowedKeyIds', before: [KEY_ID], after: [] },
         ],
-      })
+      }),
+      { strictOrganizationEvent: true }
+    );
+    expect(mockFenceWorkspace.mock.invocationCallOrder[0]).toBeLessThan(
+      mockDisableApiPosting.mock.invocationCallOrder[0]
     );
   });
 
@@ -278,5 +296,20 @@ describe('GET /api/organizations/[id]/integrations/slack/channels', () => {
     await expect(routeHandlers.GET(req, res)).rejects.toBeInstanceOf(NotFoundError);
     expect(mockFindWorkspace).not.toHaveBeenCalled();
     expect(mockFindEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe('connection admission', () => {
+  it.each([
+    ['enable', true],
+    ['disable', false],
+  ])('does not write or audit a %s after admission fails', async (_label, apiPostEnabled) => {
+    const failure = new ConflictError('test connection changed');
+    mockFenceWorkspace.mockRejectedValueOnce(failure);
+    const { req, res } = makeReq(owner, { channelId: CHANNEL, apiPostEnabled });
+    await expect(routeHandlers.PUT(req, res)).rejects.toBe(failure);
+    expect(mockSetApiPosting).not.toHaveBeenCalled();
+    expect(mockDisableApiPosting).not.toHaveBeenCalled();
+    expect(mockRecordAdminAction).not.toHaveBeenCalled();
   });
 });

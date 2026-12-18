@@ -10,6 +10,7 @@ import CollapseButton from '../../Session/CollapseButton';
 import { useMediaQuery } from '@mui/system';
 import { useTheme as useJoyTheme } from '@mui/joy';
 import KnowledgeModal from '../../Knowledge/KnowledgeModal';
+import { RealtimeVoiceDock } from '@client/app/components/Session/RealtimeVoice/RealtimeVoiceDock';
 import { HelpPanel, HelpSuggestionBanner } from '../../help';
 import DataLakeUploadIndicator from '../../DataLakeWizard/DataLakeUploadIndicator';
 import GearsDiscovery from '@client/app/components/gears/GearsDiscoveryModal';
@@ -28,8 +29,11 @@ import { premiumRoutes } from '@client/app/premium-generated/premiumRoutes.gener
 import { edgeToEdgePaths, isEdgeToEdgePath } from '@client/app/utils/premiumEdgeToEdge';
 import { visuallyHidden } from '@client/app/utils/a11yStyles';
 import { COOKIE_BANNER_SPACE, VIEWPORT_ABOVE_COOKIE_BANNER } from '@client/app/utils/cookieBannerSpace';
+import { NAV_DRAWER_Z_INDEX } from '@client/app/utils/navDrawerZIndex';
 import { routeHeading } from './routeHeading';
 import { useSignupGrantHeartbeat } from '@client/app/hooks/useSignupGrantHeartbeat';
+import { useTemporaryChatLifecycle } from '@client/app/hooks/useTemporaryChatLifecycle';
+import { useCloseTemporaryChat } from '@client/app/hooks/useCloseTemporaryChat';
 
 // Empty in the open-core build, where premiumRoutes is empty.
 const EDGE_TO_EDGE_PATHS = edgeToEdgePaths(premiumRoutes);
@@ -97,6 +101,8 @@ const NotebookLayout: FC<PropsWithChildren<NotebookLayoutProps>> = ({ children }
   // Global keyboard shortcuts
   useHelpKeyboardShortcut();
   useCommandPaletteShortcut();
+  useTemporaryChatLifecycle();
+  useCloseTemporaryChat();
 
   // Mirrors useOptiAccess's route check: '/opti' only exists in overlay builds.
   const { pathname } = useLocation();
@@ -196,6 +202,7 @@ const NotebookLayout: FC<PropsWithChildren<NotebookLayoutProps>> = ({ children }
         </Grid>
       </Grid>
       <KnowledgeModal />
+      <RealtimeVoiceDock />
       <HelpPanel />
       <HelpSuggestionBanner />
       <DataLakeUploadIndicator />
@@ -245,7 +252,7 @@ const SideNavWrapper: FC<{ children: ReactNode }> = ({ children }) => {
                 top: 0,
                 left: 0,
                 height: VIEWPORT_ABOVE_COOKIE_BANNER,
-                zIndex: 'var(--joy-zIndex-drawer, 1200)',
+                zIndex: NAV_DRAWER_Z_INDEX,
               }),
           })}
           xs={openSideNav ? 12 : 0}

@@ -7,9 +7,10 @@ const { mockLoadSettings, mockFallback, mockActiveSubscriptions, mockFindUser } 
   mockFindUser: vi.fn(),
 }));
 
-vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {}, userRepository: { findById: mockFindUser } }));
-vi.mock('@bike4mind/services', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/services')>()),
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: mockFindUser } }));
+vi.mock('@bike4mind/services/thinkingVisibility', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/services/thinkingVisibility')>()),
   loadThinkingVisibilitySettings: mockLoadSettings,
   fallbackThinkingVisibility: mockFallback,
 }));

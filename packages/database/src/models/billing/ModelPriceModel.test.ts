@@ -100,6 +100,27 @@ describe('ModelPriceRepository', () => {
     expect(row.id).toBe(String(appended!._id));
   });
 
+  it('newestRowsWithNote returns the newest row carrying the note, skipping newer rows with other notes', async () => {
+    const base = { modelId: 'gpt-x', unit: 'per_token' as const, pricing: { '200000': tier } };
+    await modelPriceRepository.append({ ...base, effectiveFrom: new Date('2026-06-01T00:00:00Z'), note: SEED_NOTE });
+    await modelPriceRepository.append({
+      ...base,
+      pricing: { '200000': { input: 1e-6, output: 4e-6 } },
+      effectiveFrom: new Date('2026-07-01T00:00:00Z'),
+      note: SEED_NOTE,
+    });
+    await modelPriceRepository.append({
+      ...base,
+      effectiveFrom: new Date('2026-08-01T00:00:00Z'),
+      note: 'discovery:x',
+    });
+
+    const rows = await modelPriceRepository.newestRowsWithNote(SEED_NOTE);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].effectiveFrom.toISOString()).toBe('2026-07-01T00:00:00.000Z');
+    expect(rows[0].pricing['200000'].input).toBe(1e-6);
+  });
+
   it('historyForModel returns all rows newest first', async () => {
     const base = { modelId: 'gpt-x', unit: 'per_token' as const, pricing: { '200000': tier } };
     await modelPriceRepository.append({ ...base, effectiveFrom: new Date('2026-06-01T00:00:00Z') });

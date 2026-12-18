@@ -190,6 +190,7 @@ describe('isPersonalMailStage', () => {
     expect(isPersonalMailStage('dev', {})).toBe(false);
     expect(isPersonalMailStage('shared-dev', {})).toBe(false);
     expect(isPersonalMailStage('pr42', {})).toBe(false);
+    expect(isPersonalMailStage('pr-demo-123', {})).toBe(false);
     expect(isPersonalMailStage('alice', { IS_PREVIEW: 'true' })).toBe(false);
   });
 });

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Schema, Model, model } from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
 import { IMongoDocument } from '@bike4mind/common';
@@ -80,7 +81,7 @@ class OverwatchSocialConnectionRepository extends BaseRepository<IOverwatchSocia
 
   async getByProductAndPlatform(
     productId: string,
-    platform: string
+    platform: SocialPlatform
   ): Promise<(IOverwatchSocialConnectionDocument & IMongoDocument) | null> {
     const result = await this.model.findOne({ productId, platform });
     return result?.toJSON() ?? null;
@@ -89,7 +90,7 @@ class OverwatchSocialConnectionRepository extends BaseRepository<IOverwatchSocia
   /** Like getByProductAndPlatform but includes the encrypted accessToken field. */
   async getByProductAndPlatformWithAccessToken(
     productId: string,
-    platform: string
+    platform: SocialPlatform
   ): Promise<(IOverwatchSocialConnectionDocument & IMongoDocument) | null> {
     const result = await this.model.findOne({ productId, platform }).select('+accessToken');
     return result?.toJSON() ?? null;
@@ -102,7 +103,7 @@ class OverwatchSocialConnectionRepository extends BaseRepository<IOverwatchSocia
    */
   async listByProductsAndPlatform(
     productIds: string[],
-    platform: string
+    platform: SocialPlatform
   ): Promise<(IOverwatchSocialConnectionDocument & IMongoDocument)[]> {
     if (!productIds.length) return [];
     const results = await this.model.find({ productId: { $in: productIds }, platform });
@@ -203,7 +204,7 @@ class OverwatchSocialConnectionRepository extends BaseRepository<IOverwatchSocia
           $or: [{ refreshingUntil: { $exists: false } }, { refreshingUntil: null }, { refreshingUntil: { $lte: now } }],
         },
         { $set: { refreshingUntil: lockUntil } },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .select('+accessToken +refreshToken');
     return result?.toJSON() ?? null;

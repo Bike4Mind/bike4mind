@@ -1,6 +1,7 @@
 import type { ChatStreamEvent, EventCursor } from '@shared/chat';
 import { HOST_ERROR_CODES, HostRequestError, type HostNotificationParams } from '@shared/hostProtocol';
 import { hostClient, type HostClient, type HostSessionRef } from './HostClient';
+import { hostRegistry, type HostRegistry } from './hostRegistry';
 
 export type SessionEventHandlers = {
   /** Each of the session's events once, in seq order. */
@@ -16,19 +17,21 @@ export type SessionEventHub = {
   /** Holds the window's subscription to the session while any caller holds one; returns the release. */
   subscribe(ref: HostSessionRef, handlers: SessionEventHandlers): () => void;
   /**
-   * Picks every subscription on `hostId` up again from its cursor, for a connection that was cut
-   * and came back. A session whose missed events the host no longer holds is resynced.
-   */
-  resumeHost(hostId: string): void;
-  /**
-   * `listener` hears of every resync on a host, and of every resume: the moment to re-read
-   * host-wide state that arrives only as whole-state broadcasts (queue/list, taskDecision/list,
-   * the session list), since one may have been missed.
+   * `listener` hears of every resync on a host: the moment to re-read host-wide state that arrives
+   * only as whole-state broadcasts (queue/list, taskDecision/list, the session list), since one may
+   * have been missed. A host connecting again is not announced here: host-wide state follows the
+   * host registry's serving set, which already says so.
    */
   onResync(listener: (hostId: string) => void): () => void;
 };
 
 type SessionEvent = HostNotificationParams<'session/event'>;
+
+/** Where the hub learns that a host connected again: the host registry. */
+type HostStates = Pick<HostRegistry, 'entries' | 'subscribe'>;
+
+/** For a hub with no hosts that come and go. */
+const NO_HOST_STATES: HostStates = { entries: () => [], subscribe: () => () => undefined };
 
 type Subscription = {
   readonly ref: HostSessionRef;
@@ -50,15 +53,20 @@ const isSnapshotRequired = (error: unknown): boolean =>
  * The window's one subscription per (host, session), shared by every hook that wants the session's
  * events. It applies each event once and in order: it drops one at or below the last seq applied,
  * and on a seq gap or an epoch change resubscribes from its cursor, falling back to a resync when
- * the host answers snapshotRequired. Nothing here is specific to the local host.
+ * the host answers snapshotRequired. While it holds subscriptions it follows `hosts`, so an open
+ * session refreshes when its host connects again, without the user doing anything. Nothing here is
+ * specific to the local host.
  */
 export function createSessionEventHub(
   client: Pick<HostClient, 'request' | 'onNotification'>,
-  reportError: (message: string, detail: unknown) => void = (message, detail) => console.warn(message, detail)
+  reportError: (message: string, detail: unknown) => void = (message, detail) => console.warn(message, detail),
+  hosts: HostStates = NO_HOST_STATES
 ): SessionEventHub {
   const subscriptions = new Map<string, Subscription>();
   const resyncListeners = new Set<(hostId: string) => void>();
   let stopListening: (() => void) | null = null;
+  // Whether each host was connected when last seen; a host not in here has not been seen yet.
+  let connected = new Map<string, boolean>();
 
   const each = (subscription: Subscription, call: (handlers: SessionEventHandlers) => void): void => {
     for (const handlers of [...subscription.handlers]) {
@@ -114,7 +122,8 @@ export function createSessionEventHub(
       .catch((error: unknown) => {
         if (!isCurrent(subscription) || attempt !== subscription.attempt) return;
         if (after && isSnapshotRequired(error)) return resync(subscription);
-        // Without a cursor this leaves the entry unopened; the next subscribe() or resumeHost retries it.
+        // Without a cursor this leaves the entry unopened; the next subscribe(), or its host
+        // connecting again, retries it.
         subscription.pending = null;
         reportError(`Could not subscribe to ${sessionId} on host ${hostId}`, error);
       });
@@ -145,10 +154,50 @@ export function createSessionEventHub(
   };
 
   const listen = (): void => {
-    stopListening ??= client.onNotification('session/event', (params, hostId) => {
+    if (stopListening) return;
+    const stopEvents = client.onNotification('session/event', (params, hostId) => {
       const subscription = subscriptions.get(keyOf({ hostId, sessionId: params.sessionId }));
       if (subscription) accept(subscription, params);
     });
+    // Main dropped the session after failing to resume it; it is ours to open and read again.
+    const stopResyncs = client.onNotification('session/resyncRequired', ({ sessionId }, hostId) => {
+      const subscription = subscriptions.get(keyOf({ hostId, sessionId }));
+      if (subscription) resync(subscription);
+    });
+    connected = new Map();
+    const stopFollowing = hosts.subscribe(followHosts);
+    stopListening = () => {
+      stopEvents();
+      stopResyncs();
+      stopFollowing();
+    };
+    followHosts();
+  };
+
+  const isUnopened = (subscription: Subscription): boolean => !subscription.cursor && !subscription.pending;
+
+  // A host seen away and back may have changed what a session's events do not carry (held notices,
+  // the queue), and a read that failed meanwhile left the session on an error, so each of its
+  // sessions is read again. Events need nothing: main's WindowConnection resumes each subscription
+  // that had opened from its cursor, and sends session/resyncRequired for one it cannot. A host
+  // first seen connected is taken as it is. Either way a subscription that failed to open is
+  // opened, before its handlers read, as resync orders them.
+  const hostConnected = (hostId: string, cameBack: boolean): void => {
+    for (const subscription of [...subscriptions.values()]) {
+      if (subscription.ref.hostId !== hostId) continue;
+      const unopened = isUnopened(subscription);
+      if (unopened) open(subscription);
+      if (unopened || cameBack) each(subscription, handlers => handlers.resync?.());
+    }
+  };
+
+  const followHosts = (): void => {
+    const previous = connected;
+    connected = new Map(hosts.entries().map(({ hostId, state }) => [hostId, state.status === 'connected']));
+    for (const [hostId, now] of connected) {
+      const before = previous.get(hostId);
+      if (now && before !== true) hostConnected(hostId, before === false);
+    }
   };
 
   return {
@@ -160,7 +209,7 @@ export function createSessionEventHub(
         subscription = { ref: { ...ref }, handlers: new Set(), attempt: 0, pending: null, cursor: null };
         subscriptions.set(key, subscription);
         open(subscription);
-      } else if (!subscription.cursor && !subscription.pending) {
+      } else if (isUnopened(subscription)) {
         open(subscription);
       }
       const held = subscription;
@@ -180,14 +229,6 @@ export function createSessionEventHub(
         });
       };
     },
-    resumeHost(hostId) {
-      for (const subscription of subscriptions.values()) {
-        if (subscription.ref.hostId !== hostId) continue;
-        if (subscription.cursor) open(subscription, subscription.cursor);
-        else resync(subscription);
-      }
-      announceResync(hostId);
-    },
     onResync(listener) {
       resyncListeners.add(listener);
       return () => resyncListeners.delete(listener);
@@ -195,4 +236,4 @@ export function createSessionEventHub(
   };
 }
 
-export const sessionEvents: SessionEventHub = createSessionEventHub(hostClient);
+export const sessionEvents: SessionEventHub = createSessionEventHub(hostClient, undefined, hostRegistry);

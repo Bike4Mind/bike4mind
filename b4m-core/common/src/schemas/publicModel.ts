@@ -159,8 +159,9 @@ export const PublicModelSchema = z.object({
     'Size rules and supported parameters. Present on image models only; null for every other type.'
   ),
   credits_per_1m_tokens: PublicModelCreditsPer1MTokensSchema.nullable().describe(
-    'What a call is billed, in credits per 1M tokens, at the base context tier. Use it to compare models by ' +
-      'cost. Null on non-text models and on any model with no published price; never 0 for an unpriced model.'
+    'What a call is billed, in credits per 1M tokens, at the base context tier and the list rate. Use it to ' +
+      'compare models by cost. A model with off-peak pricing lists its peak rate here and bills less outside its ' +
+      'peak hours. Null on non-text models and on any model with no published price; never 0 for an unpriced model.'
   ),
 });
 

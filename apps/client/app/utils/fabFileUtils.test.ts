@@ -37,7 +37,7 @@ describe('fabFileUtils / unpdf lazy load', () => {
     const { extractTextFromFile } = await import('./fabFileUtils');
 
     getDocumentProxy.mockResolvedValue({ numPages: 1 });
-    extractText.mockResolvedValue({ text: 'merged pdf text' });
+    extractText.mockResolvedValue({ totalPages: 1, text: ['pdf text'] });
 
     const buffer = new TextEncoder().encode('%PDF-1.4 fake pdf bytes').buffer;
     const result = await extractTextFromFile(SupportedFabFileMimeTypes.PDF, buffer);
@@ -45,8 +45,20 @@ describe('fabFileUtils / unpdf lazy load', () => {
     expect(unpdfLoadedSpy).toHaveBeenCalledTimes(1);
     expect(getDocumentProxy).toHaveBeenCalledTimes(1);
     expect(getDocumentProxy.mock.calls[0][0]).toBeInstanceOf(Uint8Array);
-    expect(extractText).toHaveBeenCalledWith({ numPages: 1 }, { mergePages: true });
-    expect(result).toBe('merged pdf text');
+    expect(extractText).toHaveBeenCalledWith({ numPages: 1 });
+    expect(result).toBe('pdf text');
+  });
+
+  it('keeps line breaks within a page and separates pages with a blank line', async () => {
+    const { extractTextFromFile } = await import('./fabFileUtils');
+
+    getDocumentProxy.mockResolvedValue({ numPages: 2 });
+    extractText.mockResolvedValue({ totalPages: 2, text: ['line one\nline two', 'line three\nline four'] });
+
+    const buffer = new TextEncoder().encode('%PDF-1.4 fake pdf bytes').buffer;
+    const result = await extractTextFromFile(SupportedFabFileMimeTypes.PDF, buffer);
+
+    expect(result).toBe('line one\nline two\n\nline three\nline four');
   });
 
   it('never loads unpdf for a non-PDF type', async () => {

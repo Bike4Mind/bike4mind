@@ -4,6 +4,7 @@ import {
   IFileTagRepository,
   IAdminSettingsRepository,
   IScopedSettingsRepository,
+  IDataLakeAccessGrantRepository,
   IDataLakeRepository,
   IResearchDataRepository,
   IResearchTaskRepository,
@@ -47,6 +48,8 @@ interface IResearchTaskDownloadRelevantLinksAdapters {
     scopedSettings?: Pick<IScopedSettingsRepository, 'findOverrides'>;
     // 'find' is forwarded straight to createFabFile, for its fallback tagger's prefix-overlap check.
     dataLakes: Pick<IDataLakeRepository, 'findByDatalakeTag' | 'find'>;
+    // Forwarded to createFabFile: a research tag under a lake's prefix is refused without it.
+    dataLakeAccessGrants?: Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'listActiveByLakes'>;
   };
   storage: CreateFabFileAdapters['storage'];
   logger?: {
@@ -230,6 +233,7 @@ export const downloadRelevantLinks = async (
             downloadedFile = await fabFilesService.createFabFile(user.id, downloadedFileData, {
               db: adapters.db,
               storage: adapters.storage,
+              dropRefusedPrefixArmJoins: true,
             });
             if (existingDownloadResult) {
               await db.researchDatas.update({

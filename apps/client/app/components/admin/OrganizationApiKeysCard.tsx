@@ -1,14 +1,18 @@
 import React from 'react';
 import { Link } from '@tanstack/react-router';
 import { Typography } from '@mui/joy';
+import { useMissingAdminPermission } from './shared/MissingPermission';
 import { useAdminOrgServiceAccountId } from '@client/app/hooks/data/organizations';
 import { Fact, SectionCard } from './shared';
 
 /** Where an org's API keys are managed: they belong to its service account, whose profile has the Keys tab. */
 const OrganizationApiKeysCard: React.FC<{ orgId: string }> = ({ orgId }) => {
-  const account = useAdminOrgServiceAccountId(orgId);
+  const missingPermission = useMissingAdminPermission('support:read');
+  const account = useAdminOrgServiceAccountId(orgId, { enabled: !missingPermission });
 
-  const value = account.isError ? (
+  const value = missingPermission ? (
+    missingPermission
+  ) : account.isError ? (
     'API keys could not be loaded.'
   ) : account.isPending ? (
     'Loading'

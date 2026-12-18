@@ -45,7 +45,7 @@ vi.mock('@server/organizations/orgMemberApiKeys', () => ({
 }));
 vi.mock('@bike4mind/database', () => ({ agentRepository: {}, organizationRepository: {}, withTransaction: vi.fn() }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: {} }));
-vi.mock('@bike4mind/services', () => ({ userApiKeyService: {} }));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({}));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', () => ({ assertApiKeyAccessAllowed: vi.fn() }));
 

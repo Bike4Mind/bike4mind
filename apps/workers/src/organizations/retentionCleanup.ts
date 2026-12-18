@@ -102,7 +102,7 @@ async function hasHeldMediaNotebook(key: string): Promise<boolean> {
     if (
       sessionIds.length > 0 &&
       (await Session.exists({ _id: { $in: sessionIds }, legalHold: true })
-        .setOptions({ includeDeleted: true })
+        .setOptions({ includeDeleted: true, includeTemporary: true })
         .maxTimeMS(Math.max(1, deadline - Date.now())))
     )
       return true;

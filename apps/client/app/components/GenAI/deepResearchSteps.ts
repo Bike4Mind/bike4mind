@@ -2,7 +2,7 @@ import type { IChatHistoryItem } from '@bike4mind/common';
 
 type DeepResearchState = NonNullable<IChatHistoryItem['deepResearchState']>;
 export type DeepResearchActivity = DeepResearchState['activities'][number];
-export type DeepResearchSource = DeepResearchState['sources'][number] & { type?: string };
+export type DeepResearchSource = DeepResearchState['sources'][number];
 
 export type StepStatus = 'pending' | 'complete' | 'error';
 
@@ -45,10 +45,7 @@ export function buildResearchSteps(
   });
   const elapsedOf = (a: DeepResearchActivity) =>
     Math.max(0, Math.floor((Date.parse(a.timestamp) - startMs) / 1000)) || 0;
-  const lastOpen = <K extends ResearchStep['kind']>(
-    kind: K,
-    match?: (s: ResearchStep & { kind: K }) => boolean
-  ) => {
+  const lastOpen = <K extends ResearchStep['kind']>(kind: K, match?: (s: ResearchStep & { kind: K }) => boolean) => {
     for (let i = steps.length - 1; i >= 0; i--) {
       const s = steps[i];
       if (s.kind === kind && s.status === 'pending' && (!match || match(s as ResearchStep & { kind: K }))) {

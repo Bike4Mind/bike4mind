@@ -25,6 +25,20 @@ const m = vi.hoisted(() => ({
   findFreeze: vi.fn(async (..._args: unknown[]): Promise<unknown> => null),
 }));
 
+vi.mock('./keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@bike4mind/database', async () => ({
   ...(await import('../__tests__/pendingCreditHoldFake')).pendingCreditHoldFake,
   adminSettingsRepository: { findOne: m.findBySettingName },
@@ -39,6 +53,17 @@ vi.mock('@bike4mind/database', async () => ({
     adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
     personalSpendSince: async () => [],
   },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/ops/AdminSettingsModel')>()),
+  adminSettingsRepository: { findOne: m.findBySettingName },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/admin/OrganizationModel')>()),
+  organizationRepository: { findById: m.orgFindById, incrementCredits: m.orgIncrement },
+}));
+vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
+  userLimitEventRepository: { record: vi.fn() },
 }));
 vi.mock('@bike4mind/services/llm/shadowTier', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services/llm/shadowTier')>()),
@@ -58,6 +83,11 @@ vi.mock('@bike4mind/services', async () => {
 });
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
+  getSettingsMap: (...args: unknown[]) => m.getSettingsMap(...args),
+  getSettingsValue: () => m.enforceCredits,
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: (...args: unknown[]) => m.getSettingsMap(...args),
   getSettingsValue: () => m.enforceCredits,
 }));
@@ -360,6 +390,114 @@ describe('meterPlatformCompletion credits', () => {
       );
     }
   );
+
+  describe('record-only mode', () => {
+    const principal = { id: 'platform-principal', organizationId: null, tags: [], isAdmin: false };
+    const metered = () =>
+      createCompletionMeter(principal as never, logger as never, 'data lake memory extraction', {
+        systemModel: true,
+        recordOnly: { dataLakeId: 'lake-1' },
+      })(model, [], 1000, [model]);
+
+    it('places no hold and never reads a balance, even at zero credits', async () => {
+      m.findBySettingName.mockResolvedValue(null);
+      balance = 0;
+      const entry = await metered();
+      await entry.settle({ inputTokens: 1000, outputTokens: 500 });
+      await entry.refund();
+      expect(m.userIncrement).not.toHaveBeenCalled();
+      expect(m.orgIncrement).not.toHaveBeenCalled();
+      expect(m.deductCredits).not.toHaveBeenCalled();
+      expect(m.findFreeze).not.toHaveBeenCalled();
+    });
+
+    it('records one turn ceiling as the cost when the adapter reports no usage', async () => {
+      m.findBySettingName.mockResolvedValue(null);
+      const messages = [{ role: 'user' as const, content: 'x'.repeat(250) }];
+      const entry = await createCompletionMeter(principal as never, logger as never, 'data lake memory extraction', {
+        systemModel: true,
+        recordOnly: { dataLakeId: 'lake-1' },
+      })(model, messages, 1000, [model]);
+      await entry.settle({});
+      expect(m.recordUsageEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ costUsd: completionCeilingUsd(model, messages, 1000) })
+      );
+    });
+
+    it('still refuses a catalog-disabled model', async () => {
+      const off = { ...model, id: 'off', disabled: true } as unknown as ModelInfo;
+      await expect(
+        createCompletionMeter(principal as never, logger as never, 'data lake memory extraction', {
+          systemModel: true,
+          recordOnly: { dataLakeId: 'lake-1' },
+        })(off, [], 1000, [off])
+      ).rejects.toBeTruthy();
+      expect(m.recordUsageEvent).not.toHaveBeenCalled();
+    });
+
+    it('records one zero-credit usage event under the passed subject with the lake', async () => {
+      m.findBySettingName.mockResolvedValue(null);
+      const entry = await metered();
+      const charged = await entry.settle({ inputTokens: 1000, outputTokens: 500 });
+      expect(charged).toBe(0);
+      expect(m.recordUsageEvent).toHaveBeenCalledTimes(1);
+      expect(m.recordUsageEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'platform-principal',
+          ownerId: 'platform-principal',
+          ownerType: CreditHolderType.User,
+          dataLakeId: 'lake-1',
+          creditsCharged: 0,
+          source: 'system',
+          inputTokens: 1000,
+          outputTokens: 500,
+        })
+      );
+    });
+  });
+
+  describe('operation label', () => {
+    const usage = { inputTokens: 1000, outputTokens: 500 };
+
+    const settleOnce = async (operation?: 'lake_inconsistency_detection') => {
+      m.findBySettingName.mockResolvedValue(null);
+      m.deductCredits.mockClear();
+      m.recordUsageEvent.mockClear();
+      balance = 1000;
+      const metered = await createRequestCompletionMeter(req(), 'data lake inconsistency detection', {
+        systemModel: true,
+        ...(operation ? { operation } : {}),
+      })(model, [], 1000, [model]);
+      const charged = await metered.settle(usage);
+      return { charged, deduct: m.deductCredits.mock.calls[0][0], event: m.recordUsageEvent.mock.calls[0][0] };
+    };
+
+    it('stamps the label on the usage event requestMeta', async () => {
+      const { event } = await settleOnce('lake_inconsistency_detection');
+      expect(event.requestMeta).toEqual({ operation: 'lake_inconsistency_detection' });
+    });
+
+    it('leaves requestMeta off an unlabelled settlement', async () => {
+      const { event } = await settleOnce();
+      expect(event).not.toHaveProperty('requestMeta');
+    });
+
+    it('leaves tokens, credits and cost identical to an unlabelled settlement', async () => {
+      const plain = await settleOnce();
+      const labelled = await settleOnce('lake_inconsistency_detection');
+
+      expect(labelled.charged).toBeGreaterThan(0);
+      expect(labelled.event).toMatchObject({ inputTokens: 1000, outputTokens: 500, feature: 'completion_api' });
+      expect(labelled.deduct).toMatchObject({ inputTokens: 1000, outputTokens: 500 });
+      const { requestMeta: _meta, creditsCharged: labelledCredits, requestId: _a, ...labelledRest } = labelled.event;
+      const { creditsCharged: plainCredits, requestId: _b, ...plainRest } = plain.event;
+      expect(labelledRest).toEqual(plainRest);
+      // Credits round stochastically, so only the two adjacent integers are acceptable for the same usd.
+      const raw = completionUsd(model, usage) * CREDITS_PER_USD_COST;
+      expect([Math.floor(raw), Math.ceil(raw)]).toContain(labelledCredits);
+      expect([Math.floor(raw), Math.ceil(raw)]).toContain(plainCredits);
+    });
+  });
 
   it("stamps a queued turn's API key on the ledger row and usage event without changing the billing owner", async () => {
     m.findBySettingName.mockResolvedValue(null);

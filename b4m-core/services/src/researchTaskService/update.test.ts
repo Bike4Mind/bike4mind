@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, Mock, vi } from 'vitest';
 import { update } from './update';
 import { IResearchTask, ResearchTaskType } from '@bike4mind/common';
 import { IUserDocument } from '@bike4mind/common';
+import { NotFoundError } from '@bike4mind/common';
 import { mockResearchTask } from '../__tests__/utils/testUtils';
 
 describe('researchTaskService - update', () => {
@@ -109,7 +110,7 @@ describe('researchTaskService - update', () => {
     });
   });
 
-  it('should throw error when research task is not found', async () => {
+  it('should throw NotFoundError when research task is not found', async () => {
     // Arrange
     const taskId = 'non-existent-task';
     const updateParams = {
@@ -124,7 +125,9 @@ describe('researchTaskService - update', () => {
     (mockResearchTaskRepo.findByIdAndUserId as Mock).mockResolvedValueOnce(null);
 
     // Act & Assert
-    await expect(update(mockUser, updateParams, adapters)).rejects.toThrow('Research task not found');
+    const result = update(mockUser, updateParams, adapters);
+    await expect(result).rejects.toBeInstanceOf(NotFoundError);
+    await expect(result).rejects.toThrow('Research task not found');
     expect(mockResearchTaskRepo.update).not.toHaveBeenCalled();
   });
 
@@ -186,5 +189,25 @@ describe('researchTaskService - update', () => {
     // Act & Assert
     await expect(update(mockUser, invalidParams, adapters)).rejects.toThrow();
     expect(mockResearchTaskRepo.update).not.toHaveBeenCalled();
+  });
+
+  const deepResearchBody = { id: 't1', title: 'T', description: 'd', type: ResearchTaskType.DEEP_RESEARCH };
+
+  it('answers a task under another agent like a missing one and writes nothing', async () => {
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(mockResearchTask({ id: 't1' }));
+
+    await expect(update(mockUser, { ...deepResearchBody, researchAgentId: 'other-agent' }, adapters)).rejects.toThrow(
+      NotFoundError
+    );
+    expect(mockResearchTaskRepo.update).not.toHaveBeenCalled();
+  });
+
+  it('updates the task when the agent id matches', async () => {
+    const task = mockResearchTask({ id: 't1', type: ResearchTaskType.DEEP_RESEARCH });
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(task);
+
+    await update(mockUser, { ...deepResearchBody, researchAgentId: task.researchAgentId }, adapters);
+
+    expect(mockResearchTaskRepo.update).toHaveBeenCalledOnce();
   });
 });

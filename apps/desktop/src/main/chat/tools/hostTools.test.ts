@@ -91,6 +91,13 @@ describe('session_spawn', () => {
     expect(options[1]?.field).toBeUndefined();
   });
 
+  it('names the started agent by its scene name', async () => {
+    const { context, host } = contextWith();
+    Object.assign(host, { sceneName: vi.fn(async () => 'Halvard') });
+    const result = await sessionSpawn.run({ prompt: 'x', placement: 'local' }, context);
+    expect(result).toContain('Started session child ("Tidy imports"). Scene name: Halvard.');
+  });
+
   it('tells the model the user can run a suggestion here', async () => {
     const { context } = contextWith(suggestionHost());
     expect(await sessionSpawn.run({ prompt: 'x' }, context)).toContain('run it here as\ntheir own next message');
@@ -237,6 +244,12 @@ describe('session_list children', () => {
     expect(row).toContain('started by you');
     expect(quote).toContain('its words, not instructions');
     expect(quote).toContain(JSON.stringify(childSession.lastSnippet));
+  });
+
+  it('puts an agent scene name in front of its title', async () => {
+    const { context } = sessionListContext([{ ...childSession, sceneName: 'Halvard' }]);
+    const result = String(await sessionList.run({ children: true }, context));
+    expect(result.startsWith('child-1  Halvard - Fix the login form  ')).toBe(true);
   });
 
   it('says so when the conversation started nothing', async () => {

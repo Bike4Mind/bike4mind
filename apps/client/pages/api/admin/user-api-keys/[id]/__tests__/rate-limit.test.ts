@@ -73,7 +73,7 @@ const updateApiKeyRateLimit = vi.hoisted(() =>
     rateLimit: { requestsPerMinute: 600, requestsPerDay: 1000 },
   })
 );
-vi.mock('@bike4mind/services', () => ({ userApiKeyService: { updateApiKeyRateLimit } }));
+vi.mock('@bike4mind/services/userApiKeyService', () => ({ updateApiKeyRateLimit }));
 
 // The real failure path (logEventSafe swallowing a thrown write) is covered by
 // analytics-failure.test.ts, which leaves analyticsLog unmocked.

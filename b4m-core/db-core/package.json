@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/db-core",
-  "version": "0.10.3",
+  "version": "1.1.16",
   "publishConfig": {
     "access": "restricted"
   },
@@ -29,7 +29,7 @@
     "incremental": "tsdown",
     "dev": "tsdown --watch",
     "typecheck:tsc": "tsc --noEmit",
-    "typecheck":"tsgo --noEmit --types node",
+    "typecheck": "tsgo --noEmit --types node",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -38,12 +38,12 @@
     "@bike4mind/observability": "workspace:*"
   },
   "peerDependencies": {
-    "mongoose": "^8.22.1"
+    "mongoose": "^9.13.6"
   },
   "devDependencies": {
-    "mongoose": "^8.24.7",
+    "mongoose": "^9.13.6",
     "tsdown": "^0.22.3",
-    "typescript": "^5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
 }

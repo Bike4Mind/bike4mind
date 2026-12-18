@@ -2,6 +2,7 @@
 title: Data Lakes
 description: Curated knowledge collections for AI-powered retrieval
 sidebar_position: 17
+last_reviewed: 2026-12-16
 ---
 
 # Data Lakes
@@ -14,134 +15,120 @@ A Data Lake groups files under a common tag prefix and makes them available to A
 
 - **Name and slug** -- a human-readable identifier
 - **File tag prefix** -- scopes which uploaded files belong to the lake
-- **Access controls** -- user tags and entitlement gates determine who can query the lake
+- **Access controls** -- an optional required user tag and required entitlement key, plus the lake's visibility, determine who can query the lake
 - **Organization scoping** -- lakes can be scoped to a specific organization
 
 ## Access Control
 
-Data Lakes support two layers of access control:
+A lake can declare a required user tag, a required entitlement key, or both. The two are independent: a user who satisfies either requirement is granted access. A lake that is scoped to an organization also requires the user to belong to that organization, so a tag holder outside the organization is refused. A lake that declares neither a requirement nor an organization, and is not public, is private: only the people who manage it and the people it is shared with can read it. A public lake still honors any requirement it declares.
 
-1. **User tags** -- users with the required tag can access the lake's content
-2. **Entitlements** -- subscription-level or role-based entitlement keys provide an additional gate
-
-When an AI tool performs a knowledge base search, it automatically resolves which Data Lakes the current user can access based on their tags and entitlements.
+When an AI tool performs a knowledge base search, it automatically resolves which Data Lakes the current user can access.
 
 ## Lifecycle
 
-Data Lakes follow a lifecycle with these statuses:
+Data Lakes follow a lifecycle with these statuses. The product shows **Live** for the `active` status:
 
 | Status | Description |
 |--------|-------------|
-| Draft | Being configured, not yet active |
-| Active | Available for AI retrieval |
-| Archiving | Being moved to cold storage |
-| Archived | In cold storage, not searchable |
+| Draft | Not yet live, excluded from AI retrieval |
+| Live | Available for AI retrieval (stored as `active`) |
+| Archiving | Being archived |
+| Archived | Archived, not searchable |
 | Unarchiving | Being brought back from archive |
 | Restoring | Being recovered from a delete |
 | Deleting | Removal in progress |
+| Deleted | Deleted, can be restored |
+| Purging | Being permanently erased, cannot be recovered |
 
 Archiving and deleting are two separate reversal paths, and each has its own in-progress status --
 `Unarchiving` comes back from `Archived`, `Restoring` comes back from `Deleted`. Only one lifecycle
 action can hold a lake at a time.
 
 **A new Data Lake starts as `Draft`, and a draft lake is excluded from AI retrieval.** The assistant
-cannot find its files even after they finish uploading and indexing. Adding files does not publish a
-lake -- publishing is a deliberate step, so that no lake starts grounding answers without someone
-choosing it. Use **Publish** in the Data Lakes list once the lake is ready.
+cannot find its files even after they finish uploading and indexing. Adding files does not take a
+lake live -- going live is a deliberate step, so that no lake starts grounding answers without someone
+choosing it. Once the lake is ready, open it in the Data Lakes list and choose **More > Go live**.
 
 This holds for a lake the assistant creates from chat with the **Save to Data Lake** tool (see
-[Smart Tools](./smart-tools.md)) too: it starts as `Draft`, and saving files into it does not publish it.
+[Smart Tools](./smart-tools.md)) too: it starts as `Draft`, and saving files into it does not take it live.
 
-## Use Cases
+## Lake page
 
-- **Domain-specific knowledge** -- upload medical literature, legal documents, or technical manuals and scope retrieval to authorized users
-- **Organization knowledge bases** -- each org can maintain its own curated content
-- **Product documentation** -- give AI access to internal docs for support workflows
+Each lake has its own page at `/lakes/<lake-id>`. You open it with **Open page** on a lake's details in the Data Lakes manager, in the lake settings dialog, or on a lake card in Discover. A followed or public lake in the manager's list, other than a built-in lake, also opens its page directly.
+
+The header shows the lake's name, description, status and visibility. **Start chat** starts a conversation grounded on the lake. You see **Follow** on a public lake you do not manage, when lake following is enabled. You see **Settings** on a lake you manage, and it opens the lake settings in a side sheet.
+
+The page has up to three tabs:
+
+- **Needs a decision** lists the sources proposed for the lake, for you to add (**Add to lake**) or decline (**Skip**). Only people who manage the lake see this tab, and it shows the number of waiting proposals. When proposals are waiting, the page opens on it.
+- **What is new** lists the files that recently joined the lake. Built-in lakes do not have this tab.
+- **What the lake knows** lists the files in the lake.
+
+You can link to a tab with `?tab=decisions`, `?tab=new` or `?tab=knows`. If you cannot read a lake, its page shows "Page not found".
+
+### Daily digest
+
+The daily digest is one email that lists the new files added to the lakes you subscribed to. It has a section for each lake with new files. On a day when none of your lakes has anything new, you get no email.
+
+To turn it on, open the lake's page, open the more options menu (the three-dot button) in the header and choose **Email me a daily digest**. You can subscribe to any live lake you can read, except a built-in lake, and only while the digest feature is turned on for your deployment. Choose the item again to turn it off. You can also remove a lake under **Lake digests** on the Settings tab of your profile (see [Profile & Settings](./profile-settings.md#lake-digests)), or use the links in the email. They open a page that lists your lake digests, where you can stop one lake or all of them without signing in. The page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
+
+Subscribing is separate from following. Unfollowing a lake does not turn its digest off. If you lose access to a lake, its section stops appearing, and you can still remove the subscription.
 
 ## FAQ
 
 **How do I create a Data Lake?**
-Data Lakes are created and managed by administrators. Contact your admin to set up a new lake with the appropriate tag prefix and access controls.
+You create one in the Data Lake wizard. Its final button reads **Create lake**, **Create and sync** or **Start Upload**. Your deployment can require a paid plan to create a lake: the message is "Data lakes need a paid plan: creating a lake and connecting Google Drive or GitHub to one are available with an active paid subscription, a seat in an organization on a paid plan, or a credit purchase. Upgrade or buy credits, then try again."
 
 **Can I query multiple Data Lakes at once?**
-Yes. The AI retrieval tools automatically search across all Data Lakes you have access to based on your user tags and entitlements.
+Yes. The AI retrieval tools search across the Data Lakes you have access to. A draft lake is excluded.
 
 **How are files added to a Data Lake?**
-Files are tagged with the lake's file tag prefix when uploaded. The lake tracks file count and total size automatically.
+Choose **Add files** on the lake to upload them, or **Add existing files** in its **More** menu to add files you already have. Files carry the lake's file tag prefix, and the lake tracks its file count and total size.
 
 **Can an API key ground a session on a lake its owner is not a member of?**
 Only if the key was *bound* to that lake when it was minted. Creating a session can name
 `preauthorizedLakeIds` to admit a lake the creator manages but is not a member of; for an API-key
 caller that admission additionally requires the key itself to carry the lake in its binding list.
-Bindings are set at mint time by an administrator (Admin -> Users -> Generate API Key), can only
+Bindings are set at mint time by an administrator (**Generate API Key** on a user under **Admin > Users**), can only
 name lakes the key's owner already manages, and cannot be added to an existing key -- which is what
 stops a leaked key from reaching every lake its owner manages. A caller whose key lacks the binding
-gets `403 This API key is not bound to data lake <id>`; the fix is a newly minted key, not a
+gets a 403 that starts `This API key is not bound to data lake <id>`; the fix is a newly minted key, not a
 permission change.
 
-**Why does a reply say "Only part of your library was searched"?**
+**Why does a reply say "Searched part of your library, so this answer may be incomplete."?**
 Grounded answers scan the library under per-turn bounds -- a candidate-document cap and a chunk
 budget -- and they skip documents whose embeddings came from a different model than the one running
-the query. When any of that applies, the reply carries a warning banner, and expanding it lists the
-specific reasons. The important consequence is what the answer does *not* prove: a "nothing found"
+the query, and documents that are still being indexed. When any of that applies, the reply carries a
+note, and **Details** lists the specific reasons. The important consequence is what the answer does *not* prove: a "nothing found"
 on a partial scan is not evidence that the library holds nothing relevant. Narrow the question, or
 wait if the banner says documents are still being indexed.
 
-**I got "this data lake moved to '...' while it was being archived/deleted/restored". What happened?**
-Two lifecycle actions ran on the same lake at once -- for example Archive and Delete were both
-started from the lake's panel before the first finished. Only one of them can complete, and the
-other reports this instead of overwriting it. The message names the status that won; the lake is in
-that state and is safe to act on from there. Re-run the action you wanted if it is still available.
+**I got "This data lake moved to '...' while it was being archived" (or deleted, restored, promoted or demoted). What happened?**
+Two lifecycle actions ran on the same lake at once, for example an archive and a delete started
+before the first one finished. Only one of them completes, and the other reports this instead of
+overwriting it. The message names the status the lake moved to. Re-run the action you wanted if it
+is still available.
 
 **I saved a research configuration and nothing new appeared in the lake's History tab. Why?**
-The History tab records a research-configuration edit only when a setting meaningfully changes.
-Saving the same values again, or reordering the same entries in **Sites to review**, **Never these
-sites** or **Tags to propose**, does not add a row.
+History records a research-configuration edit only when a setting meaningfully changes. Saving the same values again, or reordering the same list entries, adds no row. See [History and Undo](./data-lake-research.md#history-and-undo).
 
 **Can research read a feed instead of searching the web?**
-Yes. Set **Source** to **Feed** on a research configuration and enter the address of an RSS or Atom
-feed. The **Topic** field then holds the question each feed item is judged against. Each run
-considers only items it has not seen before. Passing items go to the review queue like any other
-result. Changing the topic, the model, the relevance threshold or any site list
-re-checks the newest items under the new settings and keeps the items still waiting.
-Changing the feed address starts fresh from the newest items. A feed that publishes more items
-than **Feed items per run** allows falls behind. The run card shows how many items are waiting.
+Yes. Set **Source** to **Feed** on a research configuration. See [Reading a feed](./data-lake-research.md#reading-a-feed).
 
 **Can research add sources to a lake without my approval?**
-Only from sites you list as trusted. Add a site to **Trusted sites** on a research configuration and
-turn on automatic adding. A new source from that site, or one of its subdomains, is then added to the
-lake without waiting in the review queue. Everything else still waits for your approval. A relevance
-score never adds anything on its own, and a source you declined before is never added again. List only
-sites whose content you control or vouch for. Never list a host where anyone can publish, such as a
-blogging platform, a code-hosting site or a shared file host, because anyone could then put content
-into your lake. Broad entries such as a bare top-level domain are rejected. Each automatic addition
-is marked in the lake's History tab and on the source itself.
+Only from sites you list as trusted, and only when you turn on automatic adding. Everything else waits for your approval, and a relevance score never adds anything. See [Which sites to use](./data-lake-research.md#which-sites-to-use).
 
 **Can I stop research from proposing items I do not want, such as press releases?**
-Yes. Add **Item rules** to a research configuration. A rule is a short plain-language condition, for
-example "the author works for a named company". Each rule either blocks the item or sends it to review.
-A model checks every rule against the item's feed fields and the text of its page. A blocked item is
-dropped and counted on the run card as blocked by an item rule. A review item waits in the review
-queue, and the proposal says which rule sent it there.
+Yes. Add **Item rules** to the configuration. See [Item rules](./data-lake-research.md#item-rules).
 
-A rule can never add anything. It also never removes content that is already in the lake. If a rule
-(block or review) cannot be checked against a trusted item that would otherwise be added
-automatically, for example because the page has no text that answers it, the item goes to review.
-A failed check does the same. A rule that cannot be checked never blocks an item and never adds one.
-
-Review rules are a convenience for ordinary content. They are not a control against an author who
-writes a page to fool the checker. If anyone can post on a site, turn off automatic adding for it.
-You can have up to 10 rules, each up to 300 characters.
-
-Rule checks use the model you chose for the run, so they count toward the cost ceiling. A blocked
-search result is checked again on each run that finds it. Rules apply from the next run. Changing them
-re-checks a feed's newest items once.
+**Can I undo a research change or an approval?**
+Often, from the lake's **History** tab. See [History and Undo](./data-lake-research.md#history-and-undo).
 
 **Who can connect a Google Drive folder to a Data Lake?**
 On an organization Data Lake, an organization owner or manager (or a platform admin). On a
 personal Data Lake, only the person who created it: the folder syncs using their own linked Google
 Drive, so unlinking Google Drive from their profile stops that sync until they link it again and
-reconnect the folder. Either way the Data Lake must be connector-fed and not archived. A curated
+reconnect the folder. Either way the Data Lake must be connector-fed and in the Draft or Live status. A curated
 Data Lake must be switched to connector-fed in its settings first. A Drive folder can feed only one
 Data Lake, personal or organization. To move a Drive-fed Data Lake into or out of an organization,
 disconnect its folder first and reconnect it afterwards.
@@ -149,7 +136,7 @@ disconnect its folder first and reconnect it afterwards.
 **Who can connect a GitHub repository to a Data Lake, and what if the lake is curated?**
 On an organization Data Lake, an organization owner or manager (or a platform admin). On a personal
 Data Lake, only the person who created it, who is also the only one who can re-sync or disconnect it.
-The Data Lake must be connector-fed and not archived. A repository can feed only one Data Lake,
+The Data Lake must be connector-fed and in the Draft or Live status. A repository can feed only one Data Lake,
 personal or organization. To move a GitHub-fed Data Lake into or out of an organization, disconnect
 its repository first and reconnect it afterwards.
 On a curated Data Lake, **Connect GitHub** offers to switch it to connector-fed for you. The switch
@@ -176,7 +163,7 @@ be undone. The confirmation dialog shows how many files will be deleted before y
 you uploaded by hand are kept.
 
 **Why does my Drive connection say "Disconnecting"?**
-The files are removed in the background, so a large folder can take a few minutes. Until that
+The files are removed in the background. Until that
 finishes the connection shows **Disconnecting** and cannot be synced. If it stops making progress,
 a **Retry disconnect** button appears.
 
@@ -186,12 +173,11 @@ Google Drive access for the connection was revoked or has expired, so syncing ha
 
 **Why is a file from my Drive folder or GitHub repository missing from the Data Lake?**
 Sync skips files it cannot ingest, for example a file over the size limit, a file type that cannot
-be imported (such as a Google Form), or a GitHub file that is not text. When files were skipped,
+be imported, or a GitHub file that is not text. When files were skipped,
 the Data Lake manager shows a chip such as **3 files not ingested** to anyone who can manage the
 lake. Click it to see each file by name with the reason it was skipped. A file leaves the list once
-it ingests or is removed from the folder or repository. Files skipped because they could not be
-downloaded, or because the lake owner's storage was full, are retried on a later sync (for Drive,
-at the latest on its daily full re-sync).
+it ingests or is removed from the folder or repository. Files skipped because the lake owner's
+storage was full are retried on a later sync.
 
 ## Related
 

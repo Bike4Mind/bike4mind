@@ -146,19 +146,19 @@ describe('GET /api/admin/api-keys/scope-preflight', () => {
   });
 
   it('marks a key as surviving only on staging when the scope is staged', async () => {
-    process.env.API_KEY_SCOPE_STAGING = 'optihashi:read';
+    process.env.API_KEY_SCOPE_STAGING = 'hearth:read';
     findKeyTrafficByEndpointPrefix.mockResolvedValue([
       { keyId: GRANDFATHERED, userId: 'u1', requests: 7, lastUsed: new Date() },
     ]);
     find.mockResolvedValue([{ id: GRANDFATHERED, scopes: [] }]);
 
-    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'optihashi:read' }))._getJSONData();
+    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'hearth:read' }))._getJSONData();
     expect(body.rows[0].outcome).toBe('stagedAllow');
-    expect(body.stagedScopes).toEqual(['optihashi:read']);
+    expect(body.stagedScopes).toEqual(['hearth:read']);
   });
 
   it('predicts a deny for an exchange key where a personal key rides the staging window', async () => {
-    process.env.API_KEY_SCOPE_STAGING = 'optihashi:read';
+    process.env.API_KEY_SCOPE_STAGING = 'hearth:read';
     findKeyTrafficByEndpointPrefix.mockResolvedValue([
       { keyId: PASSES, userId: 'u1', requests: 7, lastUsed: new Date() },
       { keyId: BREAKS, userId: 'u2', requests: 7, lastUsed: new Date() },
@@ -168,7 +168,25 @@ describe('GET /api/admin/api-keys/scope-preflight', () => {
       { id: BREAKS, scopes: ['ai:generate'], metadata: { createdFrom: 'oauth-exchange', oauthClientId: 'client-1' } },
     ]);
 
-    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'optihashi:read' }))._getJSONData();
+    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'hearth:read' }))._getJSONData();
+    const outcomeOf = (id: string) =>
+      (body.rows as { keyId: string; outcome: string }[]).find(r => r.keyId === id)?.outcome;
+    expect(outcomeOf(PASSES)).toBe('stagedAllow');
+    expect(outcomeOf(BREAKS)).toBe('deny');
+  });
+
+  it('predicts a deny for an explicit-scope-only key where an ordinary key rides the staging window', async () => {
+    process.env.API_KEY_SCOPE_STAGING = 'hearth:read';
+    findKeyTrafficByEndpointPrefix.mockResolvedValue([
+      { keyId: PASSES, userId: 'u1', requests: 7, lastUsed: new Date() },
+      { keyId: BREAKS, userId: 'u2', requests: 7, lastUsed: new Date() },
+    ]);
+    find.mockResolvedValue([
+      { id: PASSES, scopes: ['me:read'] },
+      { id: BREAKS, scopes: ['me:read'], explicitScopeOnly: true },
+    ]);
+
+    const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'hearth:read' }))._getJSONData();
     const outcomeOf = (id: string) =>
       (body.rows as { keyId: string; outcome: string }[]).find(r => r.keyId === id)?.outcome;
     expect(outcomeOf(PASSES)).toBe('stagedAllow');
@@ -187,7 +205,10 @@ describe('GET /api/admin/api-keys/scope-preflight', () => {
     const body = (await invoke({ endpointPrefix: '/api/x', scopes: 'admin:*' }))._getJSONData();
 
     // Only the castable id reaches the query, projected to the one field read.
-    expect(find).toHaveBeenCalledWith({ _id: { $in: ['507f1f77bcf86cd799439011'] } }, { scopes: 1, metadata: 1 });
+    expect(find).toHaveBeenCalledWith(
+      { _id: { $in: ['507f1f77bcf86cd799439011'] } },
+      { scopes: 1, metadata: 1, explicitScopeOnly: 1 }
+    );
     // ...and the malformed row is still reported rather than dropped.
     expect(body.rows).toHaveLength(2);
     expect(body.rows.find((r: any) => r.keyId === 'not-an-objectid').outcome).toBe('deny');

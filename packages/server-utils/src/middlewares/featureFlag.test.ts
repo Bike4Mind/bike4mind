@@ -3,8 +3,8 @@ import type { Request, Response } from 'express';
 
 const { getSettingByNameMock } = vi.hoisted(() => ({ getSettingByNameMock: vi.fn() }));
 
-vi.mock('@bike4mind/utils', () => ({ getSettingByName: getSettingByNameMock }));
-vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/utils/settings', () => ({ getSettingByName: getSettingByNameMock }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 // EnableMementos is a defaultValue:true boolean flag - the case where an admin-disabled
 // value must NOT fall back to the (enabled) default.
 // ContributedDefaultOn stands in for a registered extension setting: resolvable, but absent from settingsMap.
@@ -68,6 +68,14 @@ describe('isFeatureEnabled', () => {
   it('falls back to a contributed setting default when the setting is absent', async () => {
     getSettingByNameMock.mockResolvedValue(null);
     await expect(isFeatureEnabled('ContributedDefaultOn' as SettingKeyArg)).resolves.toBe(true);
+  });
+
+  it('reads through the cache by default and bypasses it when skipCache is set', async () => {
+    getSettingByNameMock.mockResolvedValue(true);
+    await isFeatureEnabled('EnableMementos');
+    expect(getSettingByNameMock).toHaveBeenLastCalledWith('EnableMementos', expect.anything(), undefined);
+    await isFeatureEnabled('EnableMementos', { skipCache: true });
+    expect(getSettingByNameMock).toHaveBeenLastCalledWith('EnableMementos', expect.anything(), { skipCache: true });
   });
 
   // `Once`: under vitest 4.1 a persistent rejected mock after a beforeEach reset is reported as a

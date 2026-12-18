@@ -35,6 +35,7 @@ enum Tokens {
     static let borderSolid = BrandTheme.borderSolid
     static let composerPlaceholder = BrandTheme.composerPlaceholder
     static let sendButton = BrandTheme.sendButton
+    static let sendButtonGlyph = BrandTheme.sendButtonGlyph
     static let codeSurface = BrandTheme.codeSurface
     static let codeFrame = BrandTheme.codeFrame
     static let sidebar = BrandTheme.sidebar
@@ -91,6 +92,10 @@ enum Tokens {
   enum Layout {
     /// Keeps the sign-in column readable on iPad and in landscape.
     static let readableWidth: CGFloat = 420
+    /// Caps the content column of list and grid screens (Settings, Brief, Studio) on iPad and in landscape.
+    static let pageMaxWidth: CGFloat = 720
+    /// The persistent notebook sidebar at regular width on iPad.
+    static let sidebarWidth: CGFloat = 320
     /// Keeps the transcript column from stretching edge to edge on iPad and in landscape.
     static let transcriptMaxWidth: CGFloat = 760
     /// The web prompt bubble's share of the column (UserPrompt maxWidth 78%).
@@ -104,5 +109,27 @@ extension View {
   /// forms, clear for plain lists).
   func brandedListChrome() -> some View {
     scrollContentBackground(.hidden).background(Tokens.Palette.background)
+  }
+
+  /// Centers the scroll views under this view in a column no wider than `Tokens.Layout.pageMaxWidth`.
+  /// Margins rather than a frame, so the scroll indicator and drag area stay at the screen edges.
+  func readablePageWidth() -> some View {
+    modifier(ReadablePageWidth())
+  }
+}
+
+private struct ReadablePageWidth: ViewModifier {
+  @State private var width: CGFloat = 0
+
+  func body(content: Content) -> some View {
+    content
+      .contentMargins(
+        .horizontal, max(0, (width - Tokens.Layout.pageMaxWidth) / 2), for: .scrollContent
+      )
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.width
+      } action: {
+        width = $0
+      }
   }
 }

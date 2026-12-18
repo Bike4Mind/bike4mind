@@ -41,6 +41,7 @@ vi.mock('@bike4mind/database', async orig => {
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindById(...a) }),
   };
 });
+vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedValue(undefined) }));
 
 import previewHandler from '../bedrocknews/claims/preview';
 import redeemHandler from '../bedrocknews/claims/redeem';

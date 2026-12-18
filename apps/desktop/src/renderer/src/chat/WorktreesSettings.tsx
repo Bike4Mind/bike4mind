@@ -116,8 +116,9 @@ export function WorktreesView({ state }: { state: WorktreesState }) {
   const skipped = problems.filter(item => item.status === 'skipped').length;
   const failed = problems.length - skipped;
 
+  // data-agent-no-drive: Remove runs `git worktree remove` with no card, so app_* tools refuse the page.
   return (
-    <Stack spacing={2} data-testid="worktrees-panel">
+    <Stack spacing={2} data-testid="worktrees-panel" data-agent-no-drive="the worktree settings">
       {loading && (
         <Typography level="body-sm" data-testid="worktrees-loading-label">
           Looking for worktrees...

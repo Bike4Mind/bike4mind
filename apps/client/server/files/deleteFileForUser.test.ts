@@ -28,8 +28,6 @@ const {
 
 vi.mock('@bike4mind/database', () => ({
   memoryLedgerRepository: { markSourceShredded: vi.fn().mockResolvedValue(0) },
-  organizationRepository: { incrementCurrentStorage: mockIncrementCurrentStorage },
-  changeStorageSize: mockChangeStorageSize,
   dataLakeRepository: {},
   fabFileChunkRepository: {},
   fabFileRepository: { findById: mockFindById },
@@ -45,8 +43,17 @@ vi.mock('@bike4mind/database', () => ({
       txn.open = false;
     }
   },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { incrementCurrentStorage: mockIncrementCurrentStorage },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
+  changeStorageSize: mockChangeStorageSize,
   User: { findById: (id: string) => ({ session: () => mockFindUser(id) }) },
 }));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {} }));
+vi.mock('@bike4mind/database/models/content/QuestModel', () => ({ questRepository: {} }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: {} }));
 vi.mock('@bike4mind/services', () => ({
   fabFilesService: {
     deleteFabFile: mockDeleteFabFile,

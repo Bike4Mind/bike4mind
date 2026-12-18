@@ -12,6 +12,7 @@ import {
   ListProposalsResponseSchema,
   ListResearchConfigsResponseSchema,
   ListResearchRunsResponseSchema,
+  MoveResearchSiteRequestSchema,
   ProposalParamSchema,
   ResearchConfigParamSchema,
   ResearchConfigResponseSchema,
@@ -116,7 +117,7 @@ export const createDataLakeResearchConfigContract = defineEndpoint({
     'Saves a research configuration: what a run searches for and the rules that decide what it ' +
     'proposes. Nothing a run finds is written into the lake directly. Each candidate lands in the ' +
     'proposal queue for a person to approve, unless a trusted-site rule admits it. Numeric levers ' +
-    'outside their documented range are clamped, not rejected. A `cadence` other than `off` schedules ' +
+    'outside their documented range are rejected with 422. A `cadence` other than `off` schedules ' +
     'recurring runs.',
   tags: ['Data Lake Research'],
   auth: 'apiKeyOrJwt',
@@ -193,6 +194,46 @@ export const updateDataLakeResearchConfigContract = defineEndpoint({
   codeSample: { ...codeSample, body: UPDATE_CONFIG_EXAMPLE },
 });
 
+const MOVE_SITE_EXAMPLE = { domain: 'example.com', list: 'blocked' };
+
+export const moveDataLakeResearchSiteContract = defineEndpoint({
+  method: 'post',
+  path: '/api/v1/data-lakes/{id}/research/configs/{config_id}/sites',
+  operationId: 'moveDataLakeResearchSite',
+  summary: 'Move a site between research lists',
+  description:
+    "Puts one site on a config's Always use (`trusted`), Ask me first (`review`) or Never use (`blocked`) " +
+    'list, taking it off the other two, or takes it off all three (`none`). Only the three lists change, so ' +
+    'one site can be moved without resending the rest of the config. A move that changes nothing succeeds ' +
+    "and records nothing. Each move appears in the lake's History and can usually be undone there.",
+  tags: ['Data Lake Research'],
+  auth: 'apiKeyOrJwt',
+  scopes: DATA_LAKE_WRITE_API_KEY_SCOPES,
+  pathParams: ResearchConfigParamSchema,
+  request: MoveResearchSiteRequestSchema,
+  requestExample: MOVE_SITE_EXAMPLE,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: { description: 'The config with its updated lists.', schema: ResearchConfigResponseSchema },
+    400: {
+      description:
+        'The move is refused and nothing changed. The message says why: `domain` is not a site address, the ' +
+        'target list already holds its maximum, a parent domain is on Never use and already covers the site, ' +
+        'the move would leave the config with no site it may search, or it would let unreviewed results in ' +
+        'from a site that is not safe to admit automatically.',
+      schema: ApiErrorSchema,
+    },
+    403: { description: WRITE_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
+    404: {
+      description: `${NOT_VISIBLE_LAKE} The same 404 answers a config that does not exist in this lake.`,
+      schema: ApiErrorSchema,
+    },
+    422: { description: BODY_422, schema: ApiErrorSchema },
+    429: { description: RATE_LIMITED, schema: ApiErrorSchema },
+  },
+  codeSample: { ...codeSample, body: MOVE_SITE_EXAMPLE },
+});
+
 export const deleteDataLakeResearchConfigContract = defineEndpoint({
   method: 'delete',
   path: '/api/v1/data-lakes/{id}/research/configs/{config_id}',
@@ -258,7 +299,8 @@ export const startDataLakeResearchRunContract = defineEndpoint({
     422: {
       description:
         `${BODY_422} Also returned, tagged \`errorCode: "insufficient_credits"\`, when the lake owner's ` +
-        'credits cannot cover the run cost ceiling. Nothing is started.',
+        'credits cannot cover the run cost ceiling, or tagged `errorCode: "spend_cap_exceeded"` when the ' +
+        'API key, or the connected app behind it, has reached its monthly spend cap. Nothing is started.',
       schema: InsufficientCreditsErrorSchema,
     },
     429: {

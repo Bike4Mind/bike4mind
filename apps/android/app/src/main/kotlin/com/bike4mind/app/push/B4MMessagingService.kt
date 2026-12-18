@@ -1,6 +1,7 @@
 package com.bike4mind.app.push
 
 import com.bike4mind.app.B4MApplication
+import com.bike4mind.kit.push.DrawnPush
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
@@ -17,9 +18,22 @@ class B4MMessagingService : FirebaseMessagingService() {
         scope.launch { graph.push.onDeviceToken(token) }
     }
 
-    /** Only reached for a foreground app; a backgrounded one gets the notification from the system tray. */
+    /**
+     * Reached for every data-only push, which the app draws with its buttons, and for a notification message only
+     * while the app is in the foreground; a backgrounded app gets those from the system tray.
+     */
     override fun onMessageReceived(message: RemoteMessage) {
-        val notification = message.notification ?: return
+        val notification = message.notification
+        if (notification == null) {
+            val drawn = DrawnPush.from(message.data::get) ?: return
+            val tag = drawn.tag ?: message.collapseKey
+            if (drawn.resolved) {
+                PushNotifications.showResolved(this, drawn.title, drawn.body, tag, message.data)
+            } else {
+                PushNotifications.show(this, drawn.title, drawn.body, tag, message.data, drawn.actions)
+            }
+            return
+        }
         PushNotifications.show(
             this,
             notification.title,

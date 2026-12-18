@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { defineEndpoint } from '../defineEndpoint';
 import { EXAMPLE_RESOURCE_ID } from '../exampleIds';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
+import { FREE_TIER_DAILY_CREDIT_HEADERS } from '../../freeTierDailyCreditHeaders';
 import {
   SimplifiedChatRequestSchema,
   ChatAckSchema,
@@ -14,6 +15,12 @@ import {
   ChatForbiddenErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
+
+export const CHAT_ROUTE_DEPRECATION = {
+  since: '2026-12-11',
+  sunset: '2027-06-30',
+  successor: '/api/v1/turns',
+} as const;
 
 /**
  * Contract for POST /api/chat. Single source of truth: the Next.js handler
@@ -49,9 +56,9 @@ export const chatContract = defineEndpoint({
     'spending pause in force when the request arrives is refused synchronously with a 403, and one ' +
     'that lands after the ACK reaches the quest. `free_quest_limit_reached` is no longer raised: ' +
     'it survives only on quests that settled with it before the in-chat QuestMaster plan was retired. ' +
-    "`spend_cap_exceeded` is thrown only by the embed chat route's pre-flight, which " +
-    'fires outside the process try/catch that would classify it onto a quest, and ' +
-    '`run_budget_exhausted` only by image generation. A turn that ' +
+    '`spend_cap_exceeded`: an API key (or the connected app behind an OAuth key) at its monthly ' +
+    'spend cap is refused synchronously with a 422, and one that reaches the cap after the ACK ' +
+    'reaches the quest. `run_budget_exhausted` is raised only by image generation. A turn that ' +
     'prompt moderation refuses settles as `type: "error"` with `errorCode: "content_blocked"` ' +
     'and the refusal text in `reply`, on the 200 `wait: true` body and on the polled quest alike; ' +
     'do not resend it unchanged. A ' +
@@ -69,6 +76,7 @@ export const chatContract = defineEndpoint({
     'first-party JWT caller that omits `sessionId` keeps the last-opened-notebook fallback. ' +
     'Sending `sessionId` and `newConversation` together is a 422.',
   tags: ['AI'],
+  deprecated: CHAT_ROUTE_DEPRECATION,
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
   request: SimplifiedChatRequestSchema,
@@ -78,6 +86,7 @@ export const chatContract = defineEndpoint({
   emitsRateLimitHeaders: true,
   responses: {
     200: {
+      headers: FREE_TIER_DAILY_CREDIT_HEADERS,
       description:
         'Message accepted - NOT a completed turn. The default (async) path returns this queued ' +
         'ACK; the outcome arrives on `GET /api/v1/quests/{id}` (see the `sendChatMessage200PollResult` ' +
@@ -119,10 +128,8 @@ export const chatContract = defineEndpoint({
           'spending pause that lands after the ACK arrives as `spend_frozen`. ' +
           'A quest that settled before the in-chat QuestMaster plan was retired can still carry ' +
           '`free_quest_limit_reached`; no current turn raises it. ' +
-          '`QUEST_ERROR_CODES` also publishes `spend_cap_exceeded`, but no current ' +
-          'throw site on this endpoint raises it as a quest errorCode: its only one, the embed ' +
-          "chat route's pre-flight 422, fires outside the process try/catch that would classify " +
-          'it onto the quest; `run_budget_exhausted` is raised only by image generation. A turn that ' +
+          'An API key that reaches its monthly spend cap after the ACK settles as ' +
+          '`spend_cap_exceeded`; `run_budget_exhausted` is raised only by image generation. A turn that ' +
           'prompt moderation refuses arrives as `content_blocked`; ' +
           'do not resend it unchanged. Most `type: "error"` turns - an abort, a provider timeout or ' +
           'overload - have NO `errorCode`; its absence does not mean success, only that the ' +
@@ -154,7 +161,9 @@ export const chatContract = defineEndpoint({
         'The API key does not hold any of the required scopes, the account is suspended (`errorCode: "account_suspended"`), ' +
         'a free-tier account named a model outside the free-tier allowlist (`errorCode: "model_requires_subscription"`), ' +
         'organization-policy preflight refuses the model (`errorCode: "org_model_not_allowed"`), or an API-key ' +
-        `caller named a built-in tool the organization does not allow (\`errorCode: "org_tool_not_allowed"\`). ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
+        `caller named a built-in tool the organization does not allow (\`errorCode: "org_tool_not_allowed"\`), or a ` +
+        'call made with an MCP key named a `sessionId` the caller does not own (`errorCode: "notebook_not_owned"`). ' +
+        SPEND_FROZEN_FORBIDDEN_NOTE,
       schema: ChatForbiddenErrorSchema,
     },
     404: { description: 'No notebook/session exists to attach the message to.', schema: ApiErrorSchema },
@@ -169,8 +178,12 @@ export const chatContract = defineEndpoint({
     429: {
       description:
         'Per-user rate limit exceeded. A free-tier daily credit cap hit is distinguished by ' +
-        '`errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight.',
+        '`errorCode: daily_free_limit_reached` and a `Retry-After` header until the next UTC midnight. ' +
+        'Free-tier turns also carry `X-Daily-Credits-Limit`, `X-Daily-Credits-Remaining` and ' +
+        '`X-Daily-Credits-Reset` (Unix epoch seconds) on the accepted response, and on this refusal ' +
+        'with nothing remaining.',
       schema: ApiErrorSchema,
+      headers: FREE_TIER_DAILY_CREDIT_HEADERS,
     },
     502: {
       description:

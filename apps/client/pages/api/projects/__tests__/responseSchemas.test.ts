@@ -94,11 +94,12 @@ const projectService = vi.hoisted(() => ({
   removeNonExistentFiles: vi.fn(),
 }));
 vi.mock('@bike4mind/services', () => ({ projectService }));
+vi.mock('@bike4mind/services/projectService', () => projectService);
 vi.mock('@server/sharing/revokedFileReferences', () => ({
   projectRevokeCleanupTargets: vi.fn(async () => []),
   cleanUpRevokedFileReferences: vi.fn(async () => {}),
 }));
-vi.mock('@bike4mind/database', () => ({
+const db = vi.hoisted(() => ({
   Project: class Project {},
   projectRepository: { find: vi.fn(async () => [{ id: 'p1', name: 'Project' }]) },
   fabFileRepository: {},
@@ -108,6 +109,14 @@ vi.mock('@bike4mind/database', () => ({
   activityRepository: { createActivity: vi.fn(async () => {}) },
   withTransaction: (fn: () => unknown) => fn(),
 }));
+vi.mock('@bike4mind/database', () => db);
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({
+  Project: db.Project,
+  projectRepository: db.projectRepository,
+}));
+vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: db.fabFileRepository }));
+vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: db.inviteRepository }));
+vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: db.sessionRepository }));
 
 interface Case {
   route: string;

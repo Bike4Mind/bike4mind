@@ -264,4 +264,9 @@ describe('POST /api/v1/projects', () => {
     expect((await errorOf({ method: 'POST', body: { name: '', description: 'y' } })).name).toBe('ZodError');
     expect((await errorOf({ method: 'POST', body: { name: 'x', description: '' } })).name).toBe('ZodError');
   });
+
+  it.each([['  '], ['\t\n']])('rejects the whitespace-only name %j and creates nothing', async name => {
+    expect((await errorOf({ method: 'POST', body: { name, description: 'y' } })).name).toBe('ZodError');
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
 });

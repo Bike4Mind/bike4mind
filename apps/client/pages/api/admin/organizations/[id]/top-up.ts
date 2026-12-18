@@ -35,7 +35,7 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
         {
           action: 'org.credits.top_up',
           params,
-          summary: `${kind === 'refund' ? 'Refund' : 'Top up'} ${credits} credits to org ${organization.name}`,
+          summary: `${kind === 'refund' ? 'Refund' : 'Top up'} ${credits.toLocaleString('en-US')} credits to org ${organization.name}`,
           reason,
           ...(heldSelfGrant ? SELF_GRANT_APPROVAL : { requiredPermission: 'credits:adjust', requiresFullAdmin: false }),
         },

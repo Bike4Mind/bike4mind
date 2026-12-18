@@ -34,13 +34,16 @@ vi.mock('@aws-sdk/client-sqs', () => ({
   }),
 }));
 
-vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
-  getSourceQueueUrl: vi.fn().mockReturnValue('https://sqs.us-east-1.amazonaws.com/123456789/secopsTriageQueue'),
+const QUEUE_URL = 'https://sqs.us-east-1.amazonaws.com/123456789/scanFindingsQueue';
+const mockScanFindingsQueueUrl = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/security/scanFindingsQueue', () => ({
+  scanFindingsQueueUrl: mockScanFindingsQueueUrl,
 }));
 
+const mockLogger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('@bike4mind/observability', () => ({
   Logger: vi.fn(function () {
-    return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+    return mockLogger;
   }),
 }));
 
@@ -91,6 +94,7 @@ describe('web-owasp-ingest API', () => {
   const publishedBody = () => {
     expect(mockSqsSend).toHaveBeenCalledTimes(1);
     const [sentCommand] = mockSqsSend.mock.calls[0];
+    expect((sentCommand as { QueueUrl: string }).QueueUrl).toBe(QUEUE_URL);
     return JSON.parse((sentCommand as { MessageBody: string }).MessageBody);
   };
 
@@ -98,6 +102,7 @@ describe('web-owasp-ingest API', () => {
     process.env.SECOPS_ZAP_INGEST_TOKEN = 'test-ingest-token';
     vi.clearAllMocks();
     mockSqsSend.mockResolvedValue({});
+    mockScanFindingsQueueUrl.mockReturnValue(QUEUE_URL);
   });
 
   it('refuses a placeholder ingest token even when the request presents it', async () => {
@@ -174,5 +179,20 @@ describe('web-owasp-ingest API', () => {
     await handler(req, res);
 
     expect(publishedBody().findingsComplete).toBe(false);
+  });
+
+  it('skips the publish quietly, and still returns 201, when no scan findings queue is contributed', async () => {
+    mockScanFindingsQueueUrl.mockReturnValue(undefined);
+    const { req, res } = createMockReqRes({
+      counts: { critical: 0, high: 1, medium: 0, low: 1 },
+      alerts: [HIGH_ALERT, LOW_ALERT],
+    });
+
+    await handler(req, res);
+
+    expect(mockSqsSend).not.toHaveBeenCalled();
+    expect(mockLogger.debug).toHaveBeenCalledTimes(1);
+    expect(mockLogger.error).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(201);
   });
 });

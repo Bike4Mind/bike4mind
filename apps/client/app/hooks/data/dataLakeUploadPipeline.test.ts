@@ -67,7 +67,7 @@ describe('classifyUploadError', () => {
   it('re-derives a 422 culprit from the snapshot in create mode - short name', () => {
     const res = classifyUploadError(axiosError(422), { config: { name: '!', tagPrefix: 'legal:' }, isAppend: false });
     expect(res.kind).toBe('validation');
-    expect(res.message).toContain('name is too short');
+    expect(res.message).toContain('Latin letters (a-z) or digits');
   });
 
   it('re-derives a 422 culprit - short prefix', () => {
@@ -144,33 +144,49 @@ describe('runWithConcurrency', () => {
 // this retry asks for the exact claim - prefix AND scope - that lake still holds.
 describe('canReuseRecoverableLake', () => {
   it('reuses when the tag prefix matches exactly in the same personal scope', () => {
-    expect(canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:' }, 'legal:', undefined)).toBe(true);
+    expect(canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:' }, 'legal:', undefined, false)).toBe(true);
   });
 
   it('reuses when the tag prefix matches exactly in the same org scope', () => {
     expect(
-      canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:', organizationId: 'org1' }, 'legal:', 'org1')
+      canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:', organizationId: 'org1' }, 'legal:', 'org1', false)
     ).toBe(true);
   });
 
   it('does not reuse when there is nothing remembered', () => {
-    expect(canReuseRecoverableLake(null, 'legal:', undefined)).toBe(false);
+    expect(canReuseRecoverableLake(null, 'legal:', undefined, false)).toBe(false);
   });
 
   it('does not reuse when the retry changed the tag prefix - nothing claims the new one', () => {
-    expect(canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:' }, 'medical:', undefined)).toBe(false);
+    expect(canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:' }, 'medical:', undefined, false)).toBe(false);
   });
 
   // Prefix claims are scoped per owner, so the same prefix in another scope is unclaimed - and
   // reusing across the switch would drop the retry's files into the wrong account entirely.
   it('does not reuse when the account switcher moved to an org between attempts', () => {
-    expect(canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:' }, 'legal:', 'org1')).toBe(false);
+    expect(canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:' }, 'legal:', 'org1', false)).toBe(false);
   });
 
   it('does not reuse when the account switcher moved back to personal between attempts', () => {
     expect(
-      canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:', organizationId: 'org1' }, 'legal:', undefined)
+      canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:', organizationId: 'org1' }, 'legal:', undefined, false)
     ).toBe(false);
+  });
+
+  it('does not reuse a personal lake when the retry ticked Platform lake', () => {
+    expect(canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:' }, 'legal:', undefined, true)).toBe(false);
+  });
+
+  it('does not reuse a platform lake when the retry unticked Platform lake', () => {
+    expect(
+      canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:', platformLake: true }, 'legal:', undefined, false)
+    ).toBe(false);
+  });
+
+  it('reuses a platform lake when the retry is still a platform lake', () => {
+    expect(
+      canReuseRecoverableLake({ id: 'lake1', tagPrefix: 'legal:', platformLake: true }, 'legal:', undefined, true)
+    ).toBe(true);
   });
 });
 

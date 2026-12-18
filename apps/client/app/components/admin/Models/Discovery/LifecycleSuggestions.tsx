@@ -53,7 +53,7 @@ import {
   type LifecycleQueue,
   type LifecycleQueueItem,
 } from './discoveryApi';
-import { lifecycleWord } from './discoveryCopy';
+import { lifecycleWord, suggestedStatusLabel } from './discoveryCopy';
 import { replacementBlockers, runBulkResolution, type BulkAction, type BulkRowResult } from './modelLifecycleBulk';
 import { buildBulkLifecycleNote, buildLifecycleNote, type NoteSubject } from './modelLifecycleNotes';
 import { modelName, useModelIndex } from './useModelIndex';
@@ -123,7 +123,9 @@ function suggestionColumns(index: ModelIndex, rates: Record<string, PerMTokRate>
       wrap: true,
       render: item => (
         <Stack>
-          <Typography level="body-sm">{lifecycleWord(item.suggestion?.status)}</Typography>
+          <Typography level="body-sm">
+            {suggestedStatusLabel(item.suggestion?.status, index?.get(item.modelId)?.lifecycle?.status)}
+          </Typography>
           {suggestedDates(item) && (
             <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
               {suggestedDates(item)}

@@ -4,6 +4,7 @@ import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { emitModalGenerationMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { WhatsNewQueueMessageSchema } from '@bike4mind/server-utils/whatsNew/whatsNewJob.types';
+import { Config } from '@bike4mind/server-utils/utils/config';
 import { runReleaseNotesJob } from './releaseNotes';
 import { runHighlightsJob } from './whatsNewHighlights';
 
@@ -11,7 +12,7 @@ import { runHighlightsJob } from './whatsNewHighlights';
 const isLegacyPayload = (body: unknown): boolean =>
   typeof body === 'object' && body !== null && 'generatedDate' in body;
 
-export const dispatch = dispatchWithLogger(async (event, _context, logger) => {
+export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   logger.updateMetadata({ handler: 'whatsNewJob' });
 
   for (const record of event.Records) {
@@ -33,10 +34,16 @@ export const dispatch = dispatchWithLogger(async (event, _context, logger) => {
 
     switch (message.kind) {
       case 'release-notes':
-        await runReleaseNotesJob(message, logger);
+        await runReleaseNotesJob(message, logger, {
+          stage: Config.STAGE,
+          deadlineAt: Date.now() + context.getRemainingTimeInMillis(),
+        });
         break;
       case 'highlights':
-        await runHighlightsJob(message, logger);
+        await runHighlightsJob(message, logger, {
+          stage: Config.STAGE,
+          deadlineAt: Date.now() + context.getRemainingTimeInMillis(),
+        });
         break;
       default: {
         // Exhaustiveness guard - a new kind must be wired here explicitly.

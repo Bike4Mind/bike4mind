@@ -40,7 +40,7 @@ vi.mock('@bike4mind/database', () => ({
     findActiveSamlIdpIdsByIssuer: vi.fn().mockResolvedValue([]),
   },
 }));
-vi.mock('@server/auth/auth', () => ({ setupSamlStrategy: () => 'saml-idp-1' }));
+vi.mock('@server/auth/passportProviders', () => ({ setupSamlStrategy: () => 'saml-idp-1' }));
 vi.mock('@server/auth/issueSession', () => ({
   issueBrowserSession: vi.fn().mockResolvedValue({ accessToken: 'access-token-canary' }),
 }));

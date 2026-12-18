@@ -5,6 +5,7 @@ import { assignPersonas } from '@shared/agentPersona';
 import { chatBackedHostBridge } from '../../../__fixtures__/chatBackedHostBridge';
 import type { OrchestratorViewProps } from '../OrchestratorStage';
 import type { AgentView } from '../roster';
+import { hostChat } from '../../../host/hostChat';
 import { stateLampColor } from '../statePalette';
 import { agentFixture, createThemedMount, el, query } from '../testUtils';
 import { ANNOUNCE_DEBOUNCE_MS } from './announcements';
@@ -79,6 +80,15 @@ describe('SceneStage', () => {
     expect(sprite('a').getAttribute('aria-pressed')).toBe('false');
     expect(sprite('b').getAttribute('aria-pressed')).toBe('true');
     expect(sprite('b').dataset.agentAvatar).toBe('b');
+  });
+
+  it('ends the sprite hover with the model display name, and omits it when the agent has no model', async () => {
+    vi.spyOn(hostChat, 'listModels').mockResolvedValue({ models: [{ id: 'gpt-5.2', name: 'GPT-5.2' }] } as never);
+    await render(
+      props([agentFixture('a', 'working', { model: 'gpt-5.2' }), agentFixture('b', 'working', { model: '' })])
+    );
+    expect(sprite('a').getAttribute('title')?.split('\n').at(-1)).toBe('Model: GPT-5.2');
+    expect(sprite('b').getAttribute('title')).not.toContain('Model:');
   });
 
   it('selects a sprite on click, Enter and Space, and ignores other keys', async () => {
@@ -280,6 +290,40 @@ describe('SceneStage features on any definition', () => {
     expect(view.onSelect).not.toHaveBeenCalled();
   });
 
+  it("leaves the drawer's agent's request to the drawer and asks it again once the drawer closes", async () => {
+    getSession().mockImplementation(async (id: string) => parked(id));
+    const agents = [agentFixture('n1', 'needs-you')];
+    await render(props(agents, { inSceneDecisions: true, selectedId: 'n1' }));
+    await act(async () => undefined);
+    expect(query('scene-dialogue')).toBeNull();
+    await render(props(agents, { inSceneDecisions: true, selectedId: null }));
+    await act(async () => undefined);
+    expect(query('scene-dialogue')).not.toBeNull();
+  });
+
+  it("still asks another agent's request while the drawer is open", async () => {
+    getSession().mockImplementation(async (id: string) => parked(id));
+    const agents = [agentFixture('n1', 'needs-you'), agentFixture('n2', 'needs-you')];
+    await render(props(agents, { inSceneDecisions: true, selectedId: 'n1' }));
+    await act(async () => undefined);
+    expect(query('scene-dialogue')).not.toBeNull();
+    expect(getSession()).toHaveBeenCalledWith('n2');
+    expect(getSession()).not.toHaveBeenCalledWith('n1');
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])('with hideDoneBubbles %s, a done agent shows its bubble: %s', async (hideDoneBubbles, shown) => {
+    const agents = [agentFixture('d', 'done', { lastSnippet: 'I opened the PR' }), agentFixture('w', 'working')];
+    const view = props(agents, { hideDoneBubbles });
+    await render(view);
+    expect(query('orchestrator-test-yard-bubble-d') !== null).toBe(shown);
+    expect(sprite('d')).not.toBeNull();
+    await act(async () => sprite('d').click());
+    expect(view.onSelect).toHaveBeenCalledWith('d');
+  });
+
   it('keeps answers out of the bubbles where another card answers', async () => {
     await mount.render(
       <SceneStage {...props([agentFixture('n1', 'needs-you')])} scene={TEST_SCENE} answerFromBubble={false} />
@@ -294,8 +338,10 @@ describe('SceneStage features on any definition', () => {
       props([], { desk: { reply: { id: 'r1', snippet: 'All done.' }, onReadReply, conversationHidden: true } })
     );
     const reply = el('orchestrator-test-yard-reply-bubble');
-    expect(reply.textContent).toContain('All done.');
-    await act(async () => el('orchestrator-test-yard-reply-read-btn').click());
+    const snippet = el('orchestrator-test-yard-reply-text');
+    expect(snippet.textContent).toBe('All done.');
+    expect(reply.querySelector('[aria-label="Open conversation"]')?.getAttribute('aria-describedby')).toBe(snippet.id);
+    await act(async () => snippet.click());
     expect(onReadReply).toHaveBeenCalledWith('r1');
     expect(query('orchestrator-test-yard-reply-bubble')).toBeNull();
     expect(el('orchestrator-test-yard-host-greeting').textContent).toBe('Anything for me?');
@@ -375,7 +421,7 @@ describe.each([TEST_SCENE, TAVERN_SCENE, OFFICE_SCENE, AQUARIUM_SCENE] as SceneD
       chat().getSession.mockImplementation(async (id: string) => bash(id));
       await renderScene(props([agentFixture('n1', 'needs-you')], { inSceneDecisions: true }));
       expect(bubble().dataset.askState).toBe('waiting');
-      expect(el(`orchestrator-${scene.id}-bubble-n1-ask`).textContent).toBe('bash_execute pnpm test --filter api');
+      expect(el(`orchestrator-${scene.id}-bubble-n1-ask`).textContent).toBe('Run pnpm test --filter api');
       expect(el(`orchestrator-${scene.id}-bubble-n1-state`).textContent).toBe('Waiting');
     });
 

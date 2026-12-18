@@ -1,4 +1,6 @@
+import { CREDITS_PAGE_READ, ForbiddenError, meetsAdminPermissionRequirement } from '@bike4mind/common';
 import { z } from 'zod';
+import { isCountryCode } from '../../analytics/countryCode';
 import { ACQUISITION_FOLDED_FIELD_LIMIT } from '../../lib/subscriptions/acquisitionLimits';
 import type { AdminUserListItem } from './adminUserProjection';
 import type { EmailDomainGroup } from './signupAnomaly';
@@ -11,7 +13,29 @@ import { USER_AI_VERDICT_FILTERS } from './aiAdvisory';
  */
 
 export const USER_STATUS_FILTERS = ['active', 'suspended', 'restricted'] as const;
-export const USER_PLAN_FILTERS = ['DemoUser', 'PaidUser', 'VIPUser', 'ManagerUser', 'AdminUser'] as const;
+/** A user's plan from live subscriptions, their own or an organization's (adminUserPlans.ts); never `level`. */
+export const USER_PLAN_FILTERS = ['paid', 'comped', 'free'] as const;
+export type AdminUserPlan = (typeof USER_PLAN_FILTERS)[number];
+// The Plan filter matched the legacy `level` field before it read subscriptions; old links and saved
+// views still carry those values. The other levels have no plan meaning: a request or saved-view write
+// carrying one fails validation, and an already stored view drops it (readStoredSavedView in
+// apps/client adminSavedViews.ts).
+const LEGACY_PLAN_FILTERS = new Map<unknown, AdminUserPlan>([
+  ['PaidUser', 'paid'],
+  ['DemoUser', 'free'],
+]);
+export const fromLegacyPlanFilter = (value: unknown): unknown => LEGACY_PLAN_FILTERS.get(value) ?? value;
+export const RETIRED_PLAN_FILTERS: ReadonlySet<unknown> = new Set(['VIPUser', 'ManagerUser', 'AdminUser']);
+
+/** Plans are read from subscriptions, so they need the same permission as the other subscription reads. */
+export const canReadUserPlans = (viewer: Parameters<typeof meetsAdminPermissionRequirement>[0]): boolean =>
+  meetsAdminPermissionRequirement(viewer, CREDITS_PAGE_READ);
+
+export function assertCanFilterByPlan(filter: { plan?: AdminUserPlan }, canReadPlans: boolean): void {
+  if (filter.plan && !canReadPlans) {
+    throw new ForbiddenError('Filtering by plan needs permission to read subscriptions.');
+  }
+}
 /** `email` means no external identity provider. */
 export const USER_SIGNUP_METHOD_FILTERS = ['email', 'google', 'github', 'facebook', 'apple', 'okta', 'saml'] as const;
 export const USER_SIGNED_UP_FILTERS = ['hour', 'day', 'week', 'month'] as const;
@@ -25,6 +49,9 @@ export type UserFunnelStep = (typeof USER_FUNNEL_STEP_FILTERS)[number];
 export const USER_ACQUISITION_TOUCH_FILTERS = ['first', 'last'] as const;
 export const USER_ACQUISITION_WINDOW_FILTERS = ['7', '30', '90'] as const;
 const acquisitionPart = z.string().trim().min(1).max(ACQUISITION_FOLDED_FIELD_LIMIT);
+
+/** The Country filter's value for users with no usable sign-in or signup country (ANALYTICS_UNKNOWN_COUNTRY). */
+export const COUNTRY_FILTER_UNKNOWN = 'unknown';
 
 export const SIGNUP_CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 
@@ -85,7 +112,7 @@ export const AdminUsersFilterFieldsSchema = z.object({
   orgSearch: stringList.optional(),
   tags: stringList.optional(),
   status: z.enum(USER_STATUS_FILTERS).optional(),
-  plan: z.enum(USER_PLAN_FILTERS).optional(),
+  plan: z.preprocess(fromLegacyPlanFilter, z.enum(USER_PLAN_FILTERS)).optional(),
   emailDomain: z
     .string()
     .trim()
@@ -122,6 +149,11 @@ export const AdminUsersFilterFieldsSchema = z.object({
     .optional(),
   // Accounts that signed up through one OAuth client (its client id, b4m_<slug>_<8 hex>).
   signupClient: z.string().trim().regex(SIGNUP_CLIENT_ID_PATTERN, 'Not a valid client id').optional(),
+  // Where the user last signed in (last 90 days), else where they signed up: an ISO alpha-2 code or `unknown`.
+  country: z
+    .string()
+    .refine(value => value === COUNTRY_FILTER_UNKNOWN || isCountryCode(value), 'Not a country code')
+    .optional(),
   // UTC days with AI activity, both ends inclusive; set together.
   activeFrom: utcDay.optional(),
   activeTo: utcDay.optional(),
@@ -216,6 +248,8 @@ export type AdminUsersListRow = AdminUserListItem & {
   apiKeyCount: number;
   /** Credits used in the last 30 days (usage ledger rows), or null when the ledger read failed. */
   spend30d: number | null;
+  /** Null when the subscription read failed. */
+  plan: AdminUserPlan | null;
 };
 
 export type AdminUsersListResponse = {

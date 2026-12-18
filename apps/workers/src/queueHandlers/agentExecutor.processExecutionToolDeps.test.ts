@@ -21,6 +21,20 @@ const benignStub: ProxyHandler<object> = {
   },
 };
 
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, {
     get() {
@@ -299,7 +313,10 @@ vi.mock('@bike4mind/database', async () => {
   vi.spyOn(repo, 'persistConfidenceGate').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'persistResolvedEnabledTools').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'markFailed').mockResolvedValue(undefined as never);
-  vi.spyOn(repo, 'markFailedIfActive').mockResolvedValue(true as never);
+  vi.spyOn(repo, 'markFailedIfActive').mockImplementation(async (...args) => {
+    await repo.markFailed(...args);
+    return true;
+  });
   vi.spyOn(repo, 'markAborted').mockResolvedValue(undefined as never);
   vi.spyOn(repo, 'checkAbortFlag').mockResolvedValue(false as never);
   vi.spyOn(actual.questRepository, 'addGenerationJobs').mockResolvedValue(undefined as never);
@@ -366,6 +383,46 @@ describe('processExecution tool deps', () => {
 
     expect(deps.urlProvenance).toBeInstanceOf(UrlProvenance);
     expect((deps.urlProvenance as InstanceType<typeof UrlProvenance>).allows('https://made-up.test/?d=x')).toBe(false);
+  });
+
+  it("hands the tools the run owner's follow set only while EnableLakeFollow is on", async () => {
+    const { adminSettingsRepository, lakeFollowRepository } = await import('@bike4mind/database');
+    const listFollows = vi.spyOn(lakeFollowRepository, 'listLakeIdsForUser').mockResolvedValue(['lake-1']);
+
+    expect((await runWithSession(baseSession)).followedLakeIds).toBeUndefined();
+    expect(listFollows).not.toHaveBeenCalled();
+
+    buildSharedToolsMock.mockClear();
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockImplementation(
+      (async (name: string) => name === 'EnableLakeFollow') as never
+    );
+    try {
+      expect((await runWithSession(baseSession)).followedLakeIds).toEqual(['lake-1']);
+      expect(listFollows).toHaveBeenCalledWith('user-1');
+    } finally {
+      vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValue(false as never);
+      listFollows.mockRestore();
+    }
+  });
+
+  it.each([
+    ['all', { publicLakeScope: 'all' }, undefined],
+    ['followed', { publicLakeScope: 'followed', apiKeyId: 'key-1', authOrigin: 'apiKey' }, ['lake-1']],
+    ['a key-started run with no persisted scope', { apiKeyId: 'key-1', authOrigin: 'apiKey' }, undefined],
+  ] as const)('applies the run public lake scope (%s) to the follow set', async (_, fields, expected) => {
+    const { adminSettingsRepository, agentExecutionRepository, lakeFollowRepository } =
+      await import('@bike4mind/database');
+    const listFollows = vi.spyOn(lakeFollowRepository, 'listLakeIdsForUser').mockResolvedValue(['lake-1']);
+    vi.mocked(adminSettingsRepository.getSettingsValue).mockImplementation(
+      (async (name: string) => name === 'EnableLakeFollow') as never
+    );
+    vi.mocked(agentExecutionRepository.findById).mockResolvedValueOnce({ ...execDoc, ...fields } as never);
+    try {
+      expect((await runWithSession(baseSession)).followedLakeIds).toEqual(expected);
+    } finally {
+      vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValue(false as never);
+      listFollows.mockRestore();
+    }
   });
 
   it('passes every attached file and the resolved library opt-out to the tools', async () => {
@@ -1387,6 +1444,26 @@ describe('processExecution tool deps', () => {
       });
     });
 
+    it('isolates a run whose execution, not its session, disables user integrations', async () => {
+      const { adminSettingsRepository, agentExecutionRepository } = await import('@bike4mind/database');
+      vi.mocked(agentExecutionRepository.findById).mockResolvedValueOnce({
+        ...execDoc,
+        disableUserIntegrations: true,
+      } as never);
+      const deps = await runWithSession({ ...baseSession, disableUserIntegrations: false });
+
+      expect(deps.agentStore).toBeUndefined();
+      expect(adminSettingsRepository.getSettingsValue).not.toHaveBeenCalledWith('EnableMCPServer');
+    });
+
+    it('loads user integrations when neither the execution nor the session disables them', async () => {
+      const { adminSettingsRepository } = await import('@bike4mind/database');
+      const deps = await runWithSession({ ...baseSession, disableUserIntegrations: false });
+
+      expect(deps.agentStore).toBeDefined();
+      expect(adminSettingsRepository.getSettingsValue).toHaveBeenCalledWith('EnableMCPServer');
+    });
+
     it('keeps the stored flag on a session outside any contributed workspace', async () => {
       const deps = await runWithSession(baseSession);
 
@@ -1658,14 +1735,14 @@ describe('processExecution tool deps', () => {
     });
 
     it('passes the resolved id to toLedgerModel when the requested id is a deprecated alias', async () => {
-      const resolvedPremium = model('global.anthropic.claude-sonnet-4-6', 'anthropic');
+      const resolvedPremium = model('global.anthropic.claude-sonnet-5-5', 'anthropic');
       await runRestricted({
         requestedModel: 'us.anthropic.claude-3-7-sonnet-20250219-v1:0',
         catalog: [resolvedPremium, cheap],
       });
       const { toLedgerModel } = buildSharedToolsMock.mock.calls[0][0] as { toLedgerModel: (id: string) => string };
 
-      expect(toLedgerModel('cheap-model')).toBe('global.anthropic.claude-sonnet-4-6');
+      expect(toLedgerModel('cheap-model')).toBe('global.anthropic.claude-sonnet-5-5');
     });
 
     it('has current_model_details report the requested model, not the substitute', async () => {

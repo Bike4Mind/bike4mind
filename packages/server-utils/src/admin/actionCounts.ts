@@ -24,6 +24,7 @@ import {
 import { Logger } from '@bike4mind/observability';
 import { getDlqRegistry, getDlqUrl } from '../utils/dlqRegistry';
 import { getQueueAttributes } from '../utils/sqs';
+import { isLikelyAbuse, loadUnreviewedCaseBriefs } from '../security/detectionCaseBrief/unreviewedCaseBriefs';
 import {
   ADMIN_ACTION_COUNT_CAP,
   ADMIN_ACTION_COUNT_KEYS,
@@ -50,7 +51,8 @@ export type AdminActionCountContext = {
 export type AdminActionCounter = {
   /** The access needed to read the queue. */
   access: AdminActionCountAccess;
-  count: (context: AdminActionCountContext) => Promise<number>;
+  /** null: the count is unknown right now (the badge hides), without it being an error. */
+  count: (context: AdminActionCountContext) => Promise<number | null>;
   oldestAt?: () => Promise<Date | null>;
 };
 
@@ -83,6 +85,78 @@ const countDeadLetters = async ({ now, cap }: AdminActionCountContext): Promise<
     deadLetterCache = { total: await sumDeadLetters(), expiresAt: now.getTime() + DEAD_LETTER_CACHE_MS };
   }
   return Math.min(deadLetterCache.total, cap);
+};
+
+const LIKELY_ABUSE_CACHE_MS = 60_000;
+/** Bounds how long one cold build can hold up the whole action-counts response (ms). */
+const LIKELY_ABUSE_BUILD_TIMEOUT_MS = 8_000;
+
+/** `total: null` caches a failed or degraded build too, so a struggling DB is retried once a minute. */
+let likelyAbuseCache: { total: number | null; expiresAt: number } | null = null;
+let likelyAbuseBuild: Promise<number | null> | null = null;
+
+export const resetLikelyAbuseCountCacheForTests = (): void => {
+  likelyAbuseCache = null;
+  likelyAbuseBuild = null;
+};
+
+async function buildLikelyAbuseTotal(): Promise<number | null> {
+  const { cases, deviceBaselineFailed } = await loadUnreviewedCaseBriefs({
+    onDeviceSpreadError: error =>
+      Logger.warn('[Admin] Detection device baseline unreadable; likely-abuse count unknown', {
+        errorName: error instanceof Error ? error.name : typeof error,
+      }),
+  });
+  // Without the baseline no brief can conclude likely_abuse, so a 0 here would be a false all-clear.
+  return deviceBaselineFailed ? null : cases.filter(isLikelyAbuse).length;
+}
+
+class CountTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`Timed out after ${ms}ms`);
+    this.name = 'CountTimeoutError';
+  }
+}
+
+const MONGO_MAX_TIME_MS_EXPIRED_CODE = 50;
+
+/** A slow count that ran out of budget, on our timer or on Mongo's maxTimeMS; the badge already degrades to null. */
+const isTimeBudgetExceeded = (error: unknown): boolean => {
+  if (error instanceof CountTimeoutError) return true;
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, codeName } = error as { code?: unknown; codeName?: unknown };
+  return codeName === 'MaxTimeMSExpired' || code === MONGO_MAX_TIME_MS_EXPIRED_CODE;
+};
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new CountTimeoutError(ms)), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Ungraded detections whose case brief concludes likely_abuse. A brief takes a handful of batched reads
+ * over the whole Detections window, so one result per instance (or one failure) serves every admin's
+ * poll for a minute, and a slow build gives up rather than delay every other badge.
+ */
+const countLikelyAbuseDetections = async ({ now, cap }: AdminActionCountContext): Promise<number | null> => {
+  if (!likelyAbuseCache || likelyAbuseCache.expiresAt <= now.getTime()) {
+    const expiresAt = now.getTime() + LIKELY_ABUSE_CACHE_MS;
+    // Concurrent polls share one build; a timed-out build is dropped here and not restarted until expiry.
+    const build = (likelyAbuseBuild ??= withTimeout(buildLikelyAbuseTotal(), LIKELY_ABUSE_BUILD_TIMEOUT_MS));
+    try {
+      const total = await build;
+      likelyAbuseCache = { total, expiresAt };
+    } catch (error) {
+      likelyAbuseCache = { total: null, expiresAt };
+      throw error;
+    } finally {
+      if (likelyAbuseBuild === build) likelyAbuseBuild = null;
+    }
+  }
+  return likelyAbuseCache.total === null ? null : Math.min(likelyAbuseCache.total, cap);
 };
 
 /** The permissions a viewer could decide an approval under; see canDecideAs in approvals/service.ts. */
@@ -119,6 +193,11 @@ export const ADMIN_ACTION_COUNTERS: Record<AdminActionCountKey, AdminActionCount
   signupRiskReview: {
     access: MODERATION_PAGE_READ,
     count: ({ cap }) => userRepository.countPendingRiskReviews({ limit: cap }),
+  },
+  likelyAbuseDetections: {
+    // Grading a detection takes users:moderate (pages/api/admin/shadow-detections/verdict.ts).
+    access: 'users:moderate',
+    count: countLikelyAbuseDetections,
   },
   approvals: {
     access: 'support:read',
@@ -195,7 +274,9 @@ export async function computeAdminActionCounts(
 ): Promise<AdminActionCounts> {
   const keys = ADMIN_ACTION_COUNT_KEYS.filter(key => canSee(viewer, ADMIN_ACTION_COUNTERS[key].access));
   const context: AdminActionCountContext = { viewer, viewerUserId, now, cap: ADMIN_ACTION_COUNT_CAP };
+  const startedAt = Date.now();
   const results = await Promise.allSettled(keys.map(key => ADMIN_ACTION_COUNTERS[key].count(context)));
+  const durationMs = Date.now() - startedAt;
 
   const counts: AdminActionCounts = {};
   results.forEach((result, index) => {
@@ -204,10 +285,15 @@ export async function computeAdminActionCounts(
       counts[key] = result.value;
       return;
     }
-    Logger.error('[Admin] Action count failed', {
+    const details = {
       key,
       error: result.reason instanceof Error ? result.reason.message : String(result.reason),
-    });
+    };
+    if (isTimeBudgetExceeded(result.reason)) {
+      Logger.warn('[Admin] Action count timed out', { ...details, durationMs });
+    } else {
+      Logger.error('[Admin] Action count failed', details);
+    }
     counts[key] = null;
   });
   return counts;

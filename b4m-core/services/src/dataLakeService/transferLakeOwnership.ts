@@ -2,18 +2,20 @@ import type {
   DataLakeOwnershipOfferRung,
   IDataLakeAccessGrantRepository,
   IDataLakeDocument,
+  IDataLakeGrantOfferRepository,
   IDataLakeRepository,
   IOrganizationRepository,
   IUserRepository,
 } from '@bike4mind/common';
 import { BadRequestError, normalizeId } from '@bike4mind/utils';
 import { resolveEffectiveOwnerIds, type LakeGrant, type ManageActor } from './manageRule';
-import { assertLakeGrantable } from './assertLakeAccess';
+import { assertLakeGrantable, isPlatformLake } from './assertLakeAccess';
 import {
   isOrgOwnershipCandidate,
   resolveLakeTransferAuthority,
   type LakeTransferActor,
 } from './lakeOwnershipCandidates';
+import { cancelPendingOffer } from './cancelPendingOffer';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { ownershipChange } from './diffLakeConfig';
 import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLakeConfigChange';
@@ -57,6 +59,7 @@ export interface ApplyLakeOwnershipTransferAdapters extends LakeConfigAuditAdapt
     lakeConfigChangeEvents: NonNullable<LakeConfigAuditAdapters['db']['lakeConfigChangeEvents']>;
     dataLakes: Pick<IDataLakeRepository, 'update'>;
     dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'upsertGrant'>;
+    grantOffers: Pick<IDataLakeGrantOfferRepository, 'findPendingFor' | 'resolve'>;
   };
   logger?: { warn: (msg: string, ...args: unknown[]) => void };
 }
@@ -69,6 +72,39 @@ export interface TransferLakeOwnershipResult {
   newOwnerUserId: string;
   /** Prior effective owners demoted to curator by this transfer (empty when it was a no-op). */
   demotedUserIds: string[];
+}
+
+/**
+ * Demote each of `priorOwners` (except `keepUserId`) to a non-expiring `curator` grant and cancel
+ * any reader offer addressed to them. Idempotent: re-running rewrites the same rows.
+ */
+export async function demotePriorOwnersToCurator(
+  actor: Pick<ManageActor, 'userId'>,
+  dataLakeId: string,
+  priorOwners: readonly string[],
+  keepUserId: string,
+  db: {
+    dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'upsertGrant'>;
+    grantOffers: Pick<IDataLakeGrantOfferRepository, 'findPendingFor' | 'resolve'>;
+  }
+): Promise<string[]> {
+  const demotedUserIds: string[] = [];
+  for (const priorOwnerUserId of priorOwners) {
+    if (priorOwnerUserId === keepUserId) continue;
+    await cancelPendingOffer(dataLakeId, 'user', priorOwnerUserId, db);
+    await db.dataLakeAccessGrants.upsertGrant({
+      dataLakeId,
+      principalType: 'user',
+      principalId: priorOwnerUserId,
+      role: 'curator',
+      grantedByUserId: actor.userId,
+      expiresAt: null,
+      // Their own lake until now: no keep-or-leave notice for access they already had.
+      recipientAcknowledgedAt: new Date(),
+    });
+    demotedUserIds.push(priorOwnerUserId);
+  }
+  return demotedUserIds;
 }
 
 /**
@@ -120,6 +156,9 @@ export async function authorizeLakeTransfer(
 ): Promise<LakeTransferAuthorization> {
   // Fallback lakes have no document and no createdByUserId to seed from - grants are refused.
   assertLakeGrantable(lake);
+  if (isPlatformLake(lake)) {
+    throw new BadRequestError('A platform data lake cannot be transferred');
+  }
 
   const lakeOrg = normalizeId(lake.organizationId);
   // Shared with the candidate listing behind the transfer picker, so the option set a manager is
@@ -218,6 +257,7 @@ export async function applyLakeOwnershipTransfer(
 ): Promise<TransferLakeOwnershipResult> {
   const priorOwners = resolveEffectiveOwnerIds(lake, grants);
 
+  await cancelPendingOffer(lake.id, 'user', newOwnerUserId, db);
   await db.dataLakeAccessGrants.upsertGrant({
     dataLakeId: lake.id,
     principalType: 'user',
@@ -228,19 +268,7 @@ export async function applyLakeOwnershipTransfer(
     expiresAt: null,
   });
 
-  const demotedUserIds: string[] = [];
-  for (const priorOwnerUserId of priorOwners) {
-    if (priorOwnerUserId === newOwnerUserId) continue;
-    await db.dataLakeAccessGrants.upsertGrant({
-      dataLakeId: lake.id,
-      principalType: 'user',
-      principalId: priorOwnerUserId,
-      role: 'curator',
-      grantedByUserId: actor.userId,
-      expiresAt: null,
-    });
-    demotedUserIds.push(priorOwnerUserId);
-  }
+  const demotedUserIds = await demotePriorOwnersToCurator(actor, lake.id, priorOwners, newOwnerUserId, db);
 
   // Ownership lives in the grants, not on the document, so this is the one config write that would
   // otherwise leave the lake itself untouched - and a transfer is the change most worth attributing.

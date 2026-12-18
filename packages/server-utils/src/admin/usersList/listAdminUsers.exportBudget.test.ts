@@ -11,6 +11,7 @@ vi.mock('../../analytics/acquisitionConversion', async importOriginal => ({
 import { exportAdminUsers } from './listAdminUsers';
 
 const NOW = new Date('2026-11-16T12:00:00Z');
+const VIEWER = { canReadPlans: true };
 const filter: AdminUsersFilter = {
   createdFrom: '2026-05-01T00:00:00Z',
   createdTo: '2026-06-01T00:00:00Z',
@@ -53,7 +54,7 @@ describe('the Users export request budget', () => {
       return [];
     });
 
-    await exportAdminUsers(filter, NOW);
+    await exportAdminUsers(filter, VIEWER, NOW);
 
     expect(option).toHaveBeenCalledOnce();
     expect(option.mock.calls[0][0].maxTimeMS).toBeGreaterThan(0);
@@ -66,13 +67,13 @@ describe('the Users export request budget', () => {
       return [];
     });
 
-    await expect(exportAdminUsers(filter, NOW)).rejects.toMatchObject({ statusCode: 504 });
+    await expect(exportAdminUsers(filter, VIEWER, NOW)).rejects.toMatchObject({ statusCode: 504 });
     expect(User.aggregate).not.toHaveBeenCalled();
   });
 
   it('returns a handled timeout before the Lambda deadline when a terminal query never answers', async () => {
     option.mockReturnValueOnce(new Promise<never>(() => undefined));
-    const failure = expect(exportAdminUsers(filter, NOW)).rejects.toMatchObject({ statusCode: 504 });
+    const failure = expect(exportAdminUsers(filter, VIEWER, NOW)).rejects.toMatchObject({ statusCode: 504 });
 
     await vi.advanceTimersByTimeAsync(50_000);
     await failure;
@@ -89,7 +90,7 @@ describe('the Users export request budget', () => {
     });
     organizations.mockResolvedValueOnce([{ _id: 'a'.repeat(24), name: 'Acme' }]);
 
-    const result = await exportAdminUsers(filter, NOW);
+    const result = await exportAdminUsers(filter, VIEWER, NOW);
 
     expect(organizationMaxTimeMS).toHaveBeenCalledOnce();
     expect(organizationMaxTimeMS.mock.calls[0][0]).toBeLessThanOrEqual(5_000);
@@ -98,7 +99,7 @@ describe('the Users export request budget', () => {
   it('starts no export read when a held cohort resolves after the response deadline', async () => {
     const pending = Promise.withResolvers<string[]>();
     cohort.mockReturnValueOnce(pending.promise);
-    const failure = expect(exportAdminUsers(filter, NOW)).rejects.toMatchObject({ statusCode: 504 });
+    const failure = expect(exportAdminUsers(filter, VIEWER, NOW)).rejects.toMatchObject({ statusCode: 504 });
     await vi.advanceTimersByTimeAsync(50_000);
     await failure;
 
@@ -112,7 +113,9 @@ describe('the Users export request budget', () => {
       Promise.withResolvers<Awaited<ReturnType<typeof platformEndUserRepository.findByProviderEndUserId>>>();
     const lookup = vi.spyOn(platformEndUserRepository, 'findByProviderEndUserId').mockReturnValueOnce(pending.promise);
     const digest = 'ab'.repeat(32);
-    const failure = expect(exportAdminUsers({ ...filter, search: digest.toUpperCase() }, NOW)).rejects.toMatchObject({
+    const failure = expect(
+      exportAdminUsers({ ...filter, search: digest.toUpperCase() }, VIEWER, NOW)
+    ).rejects.toMatchObject({
       statusCode: 504,
     });
     await vi.advanceTimersByTimeAsync(50_000);
@@ -135,7 +138,7 @@ describe('the Users export request budget', () => {
       vi.setSystemTime(NOW.getTime() + 35_000);
       return null;
     });
-    await exportAdminUsers({ ...filter, search: 'ab'.repeat(32) }, NOW);
+    await exportAdminUsers({ ...filter, search: 'ab'.repeat(32) }, VIEWER, NOW);
     expect(lookup).toHaveBeenCalledOnce();
     expect(cohort).toHaveBeenCalledOnce();
     expect(option).toHaveBeenCalledOnce();
@@ -146,7 +149,7 @@ describe('the Users export request budget', () => {
   it('starts no organization lookup when a held user read resolves after the response deadline', async () => {
     const pending = Promise.withResolvers<ExportRow[]>();
     option.mockReturnValueOnce(pending.promise);
-    const failure = expect(exportAdminUsers(filter, NOW)).rejects.toMatchObject({ statusCode: 504 });
+    const failure = expect(exportAdminUsers(filter, VIEWER, NOW)).rejects.toMatchObject({ statusCode: 504 });
     await vi.advanceTimersByTimeAsync(50_000);
     await failure;
 

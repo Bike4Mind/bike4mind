@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   findQuestById: vi.fn(),
   findAllByIds: vi.fn(),
   saveGeneratedAssetToFiles: vi.fn(),
+  recordUsage: vi.fn(),
 }));
 
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'https://ws.example.test' } } }));
@@ -37,6 +38,7 @@ vi.mock('@bike4mind/database', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/database')>();
   return {
     ...actual,
+    usageEventRepository: { record: mocks.recordUsage },
     fabFileRepository: { findByIdAndUserId: mocks.findByIdAndUserId, findOne: mocks.findOne },
     questRepository: { findSessionIdsByImage: mocks.findSessionIdsByImage, findById: mocks.findQuestById },
     sessionRepository: { findAllByIds: mocks.findAllByIds },
@@ -50,7 +52,14 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { SceneInputError } from '@bike4mind/services/sceneJobs';
-import { downloadSceneInputFile, loadInputImage, loadSceneInputFile, saveToFiles } from './wiring';
+import {
+  downloadSceneInputFile,
+  loadInputImage,
+  loadSceneInputFile,
+  saveToFiles,
+  recordImageUsage,
+  toJobUpdate,
+} from './wiring';
 
 const FILE_ID = '64b7f1c2a1b2c3d4e5f60718';
 const image = { id: FILE_ID, filePath: 'uploads/a.png', mimeType: 'image/png', moderationStatus: 'clean' };
@@ -240,5 +249,46 @@ describe('downloadSceneInputFile', () => {
     const error = await download(10).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(SceneInputError);
     expect(error).toMatchObject({ code: 'unsupported_input' });
+  });
+});
+
+describe('private image usage projection', () => {
+  it('records private observations without exposing them in either public job DTO', async () => {
+    const { observeImageProviderUsage } = await import('@bike4mind/common');
+    const { toStudioImageJob } = await import('./studioImageJobResponse');
+    const imageProviderUsage = observeImageProviderUsage(
+      { usage: { input_tokens: 2, output_tokens: 3, total_tokens: 5 } },
+      'generate',
+      'attempt-1',
+      'gpt-image-2'
+    );
+    const job = {
+      id: 'job-1',
+      kind: 'image',
+      state: 'succeeded',
+      requestedBy: 'user-1',
+      ownerId: 'user-1',
+      ownerType: 'User',
+      createdAt: new Date(),
+      payload: {
+        request: { mode: 'generate', model: 'gpt-image-2', prompt: 'a bicycle' },
+        providerId: 'openai',
+        imageProviderUsage,
+      },
+    } as never;
+    mocks.recordUsage.mockResolvedValue(null);
+    await recordImageUsage({ job, creditsCharged: 40, costUsd: 0.02, status: 'ok' });
+    expect(mocks.recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        imageProviderUsage,
+        inputTokens: 0,
+        outputTokens: 0,
+        units: 1,
+        creditsCharged: 40,
+        costUsd: 0.02,
+      })
+    );
+    expect(JSON.stringify(toStudioImageJob(job))).not.toContain('imageProviderUsage');
+    expect(JSON.stringify(toJobUpdate(job))).not.toContain('imageProviderUsage');
   });
 });

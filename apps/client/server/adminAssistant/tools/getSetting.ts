@@ -1,4 +1,5 @@
 import {
+  adminSettingPath,
   allSettingDefinitions,
   redactSettingSecrets,
   resolveSettingDefinition,
@@ -63,6 +64,7 @@ const searchSettings = (search: string) => {
         name,
         category: category ?? null,
         description,
+        link: adminSettingPath(key),
       })),
       truncated: matches.length > MAX_SEARCH_RESULTS,
     },
@@ -81,6 +83,7 @@ const readSetting = async (definition: SettingDefinition<string>) => {
       name: definition.name,
       category: definition.category ?? null,
       description: definition.description,
+      link: adminSettingPath(key),
       type: definition.type,
       isSensitive: definition.isSensitive === true,
       ...bounded(redacted(key, value)),
@@ -93,7 +96,7 @@ const readSetting = async (definition: SettingDefinition<string>) => {
 export const getSettingTool = defineAdminTool({
   name: 'admin_get_setting',
   description:
-    "Read an admin setting from the Admin Settings tab. With key: its name, category, description, type, the platform-level value (a truncated JSON preview when very large), its source: 'stored', 'default' (nothing valid stored), or 'locked' (forced by the platform whatever is stored), and overridableAt: the scopes (organization, owner, lake) that can override it, so for a non-empty list the value for a given org, user or lake may differ. Sensitive values (API keys, secrets) come back masked. With search: up to 20 matching setting keys and descriptions, without values, to find the key to read.",
+    "Read an admin setting from the Admin Settings tab. With key: its name, category, description, link (an admin console path that opens the setting, highlighted, to edit it), type, the platform-level value (a truncated JSON preview when very large), its source: 'stored', 'default' (nothing valid stored), or 'locked' (forced by the platform whatever is stored), and overridableAt: the scopes (organization, owner, lake) that can override it, so for a non-empty list the value for a given org, user or lake may differ. Sensitive values (API keys, secrets) come back masked. With search: up to 20 matching setting keys, descriptions and links, without values, to find the key to read.",
   input: GetSettingInput,
   run: async ({ key, search }) => {
     if (isGiven(search)) return searchSettings(search);

@@ -51,6 +51,7 @@ public enum BrandTheme {
   public static let readingInk = color(BrandTokens.Colors.readingInk)
   public static let composerPlaceholder = color(BrandTokens.Colors.composerPlaceholder)
   public static let sendButton = color(BrandTokens.Colors.sendButton)
+  public static let sendButtonGlyph = color(BrandTokens.Colors.sendButtonGlyph)
   public static let codeSurface = color(BrandTokens.Colors.codeSurface)
   public static let codeFrame = color(BrandTokens.Colors.codeFrame)
   public static let sidebar = color(BrandTokens.Colors.sidebar)

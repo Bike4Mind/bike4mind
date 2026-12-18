@@ -1,4 +1,6 @@
-import { cacheRepository, deviceAuthorizationRepository, userRepository } from '@bike4mind/database';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { deviceAuthorizationRepository } from '@bike4mind/database/models/auth/DeviceAuthorizationModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { issueSessionForRequest } from '@server/auth/issueSession';
 import { ACCESS_TOKEN_TTL_SECONDS } from '@server/auth/tokenGenerator';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -9,9 +11,8 @@ import {
   SUBSCRIPTION_REQUIRED_ERROR,
   isApiKeyAccessAllowed,
 } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
-import { BadRequestError } from '@bike4mind/utils';
 import { z } from 'zod';
-import { LEGACY_DEVICE_CLIENT_ID, OAUTH_DEVICE_CLIENT_IDS } from '@bike4mind/common';
+import { BadRequestError, LEGACY_DEVICE_CLIENT_ID, OAUTH_DEVICE_CLIENT_IDS } from '@bike4mind/common';
 
 const TokenRequestSchema = z.object({
   grant_type: z.literal('urn:ietf:params:oauth:grant-type:device_code'),

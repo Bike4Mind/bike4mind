@@ -78,16 +78,10 @@ vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -102,31 +96,42 @@ vi.mock('@bike4mind/services/llm/ChatCompletionInvoke', async orig => {
   };
 });
 
-vi.mock('@bike4mind/utils', async orig => ({
-  ...(await orig<Record<string, unknown>>()),
-  SQSService: class {},
-}));
+vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 
+vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({
+  spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
+}));
 // connectDB must not hit Mongo; User.findById backs apiKeyAuth's user lookup, and
 // cacheRepository backs the route's own in-memory rateLimit middleware.
-vi.mock('@bike4mind/database', async orig => {
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
   const RealUser = actual.User as Record<string, unknown>;
   return {
     ...actual,
-    connectDB: vi.fn().mockResolvedValue(undefined),
     User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockUserFindById(...a) }),
     userRepository: {
       ...(actual.userRepository as object),
       update: (...a: unknown[]) => mockUserUpdate(...a),
     },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     cacheRepository: {
       ...(actual.cacheRepository as object),
       tryIncrementWithinLimitFixedWindow: (...a: unknown[]) => mockTryIncrement(...a),
     },
-    spendFreezeRepository: { findActiveForSubject: (...a: unknown[]) => mockFindActiveFreeze(...a) },
-    // resolveBillingOrgId -> resolveActiveOrg run for real here; only the org-membership repo call
-    // is stubbed, so the billing wiring (route -> resolver -> gate) is exercised end to end.
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     organizationRepository: {
       ...(actual.organizationRepository as object),
       // The org-billed key path reads the key's org via organizationRepository.findById.
@@ -243,6 +248,20 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
       session: { id: 'sess-1', name: 'Test Session' },
     });
     mockInvoke.mockResolvedValue({ id: 'quest-1', status: 'pending' });
+  });
+
+  it('sets the daily credit headers from the cap gate on an accepted turn', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    mockCheckFreeTierDailySpendCap.mockResolvedValueOnce({
+      limitCredits: 2500,
+      remainingCredits: 640,
+      resetAt: new Date('2026-11-25T00:00:00.000Z'),
+    });
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res.getHeader('X-Daily-Credits-Limit')).toBe(2500);
+    expect(res.getHeader('X-Daily-Credits-Remaining')).toBe(640);
+    expect(res.getHeader('X-Daily-Credits-Reset')).toBe(Date.parse('2026-11-25T00:00:00.000Z') / 1000);
   });
 
   it('returns the daily cap response before creating a session or dispatching a quest', async () => {
@@ -541,6 +560,15 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
       await handler(req, res);
       expect(invoked().authOrigin).toBe('session');
       expect(invoked().apiKeyId).toBeUndefined();
+    });
+
+    it.each([
+      ['defaults an API key to all', VALID_KEY, 'all'],
+      ['leaves a browser caller unset', null, undefined],
+    ] as const)('%s public lake scope', async (_, apiKey, expected) => {
+      const { req, res } = fire({ apiKey });
+      await handler(req, res);
+      expect((mockInvoke.mock.calls[0][0] as { publicLakeScope?: string }).publicLakeScope).toBe(expected);
     });
 
     it.each([

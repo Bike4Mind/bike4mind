@@ -3,6 +3,20 @@ import { CreditHolderType } from '@bike4mind/common';
 
 const organizationRepository = vi.hoisted(() => ({ findById: vi.fn() }));
 const userRepository = vi.hoisted(() => ({ findById: vi.fn() }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    organizationRepository: root.organizationRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userRepository: root.userRepository,
+  };
+});
 vi.mock('@bike4mind/database', () => ({ organizationRepository, userRepository }));
 
 const getUserEntitlements = vi.hoisted(() => vi.fn());

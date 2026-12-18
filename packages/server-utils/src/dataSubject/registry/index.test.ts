@@ -22,6 +22,16 @@ describe('organization retention personal-data policy', () => {
   });
 });
 
+describe('lake research run personal-data policy', () => {
+  it('anonymizes the starter and redacts the key or grant that started the run', () => {
+    const holder = DATA_HOLDER_REGISTRY.DataLakeResearchRun;
+    if (holder.kind !== 'holder') throw new Error('Research run must be a holder');
+    expect(holder.references).toEqual([
+      { path: 'startedByUserId', matchBy: 'userId', action: 'anonymize', alsoRedact: ['apiKeyId'] },
+    ]);
+  });
+});
+
 describe('organization library personal-data policy', () => {
   it('keeps organization-owned snapshots independent of an individual author erasure', () => {
     expect(DATA_HOLDER_REGISTRY.OrganizationLibrary).toEqual({
@@ -145,7 +155,7 @@ describe('account purge reconciliation', () => {
   const matched = (model: string, document: Record<string, unknown>) => {
     const holder = DATA_HOLDER_REGISTRY[model];
     if (holder.kind !== 'holder') throw new Error(`${model} must be a holder`);
-    const matcher = new SubjectMatcher({ userId, email: null });
+    const matcher = new SubjectMatcher({ userId, emails: [] });
     return holder.references.filter(reference => matcher.matches(document, reference)).map(({ action }) => action);
   };
 
@@ -200,7 +210,7 @@ describe('account purge reconciliation', () => {
       apiKeyId: 'key-1',
       ownerUserId: userId,
     };
-    const matcher = new SubjectMatcher({ userId, email: null });
+    const matcher = new SubjectMatcher({ userId, emails: [] });
     const ownerMatches = holder.references
       .filter(reference => matcher.matches(recipientCall, reference))
       .map(reference => ({ reference, throughArray: false }));

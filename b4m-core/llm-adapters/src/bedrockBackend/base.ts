@@ -218,8 +218,6 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
 
   constructor(options?: Partial<BedrockOptions>) {
     this._usEast1Models = [
-      ChatModels.CLAUDE_3_5_SONNET_BEDROCK,
-      ChatModels.CLAUDE_3_HAIKU_BEDROCK,
       ChatModels.LLAMA3_INSTRUCT_8B_V1,
       ChatModels.LLAMA3_INSTRUCT_70B_V1,
       ChatModels.TITAN_TEXT_G1_EXPRESS,
@@ -336,7 +334,7 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo?: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options);
+    const retrySignal = getAbortAwareRetrySignal(options, true);
     this.currentModel = model;
     // Update client region if needed for this specific model
     if (!retrySignal) this.updateClientForModel(model);
@@ -978,6 +976,7 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
         try {
           response = retrySignal
             ? await retryAbortAware(() => this.invokeModel(input, retrySignal, requestClient), retrySignal, {
+                ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
                 isRetryable: isRetryableBedrockError,
               })
             : await this.invokeModel(input, options.abortSignal, requestClient);

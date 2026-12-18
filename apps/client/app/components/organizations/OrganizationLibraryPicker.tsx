@@ -14,6 +14,8 @@ export default function OrganizationLibraryPicker({
   const { data: items = [], isError } = useOrganizationLibrary(kind, organizationId);
   const reuse = useReuseLibraryItem();
   const [selected, setSelected] = useState<string | null>(null);
+  // Hidden while loading too, so users with no organization or nothing published never see it flash.
+  if (!isError && items.length === 0) return null;
   return (
     <Stack spacing={1} data-testid="organization-library-picker">
       <Typography level="title-sm">Organization library</Typography>

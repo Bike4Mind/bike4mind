@@ -2,7 +2,10 @@ import {
   DATA_LAKES,
   DataLakeConfig,
   getAccessibleDataLakes,
+  lakeMatchesAccess,
+  normalizeEntitlementKey,
   toDataLakeConfig,
+  isUnreleasedPlatformLake,
   type DataLakeMembershipScope,
   type IAdminSettingsRepository,
   type IDataLakeAccessGrantRepository,
@@ -19,8 +22,10 @@ import {
   resolveEnforceReadGrantsResult,
   supersededOwnLakeIdsForTurn,
   type LakeGrantReach,
+  type LakeSpaceMembership,
 } from './resolveLakeReadAccess';
 import { membershipOrgIdsForTurn } from './membershipOrgIdsForTurn';
+import { spaceIdsForTurn } from './spaceIdsForTurn';
 
 /**
  * The minimal context the data-lake access resolver needs. The knowledge tools
@@ -76,6 +81,8 @@ export interface DataLakeAccessContext {
      * own split).
      */
     adminSettings?: Pick<IAdminSettingsRepository, 'getSettingsValue'>;
+    /** Live Space membership for Space reader grants. Absent means no Space grant reaches. */
+    spaceMembership?: LakeSpaceMembership;
   };
   /**
    * The caller. Membership is resolved internally from `id` via `db.organizations` - there is
@@ -198,6 +205,14 @@ export interface ResolvedLakeAccess {
    */
   membership: DataLakeMembershipScope;
   source: 'registry' | 'dynamic';
+  /**
+   * Set only on a DB lake the caller reaches through the public arm alone: public, and not owned,
+   * granted, in a member org, or gated by a tag/entitlement the caller holds. A label, never a
+   * reach change; `dropUnfollowedPublic` (narrowLakeAccessToSession.ts) reads it to keep unfollowed
+   * public lakes out of unscoped retrieval. Preauthorized entries (unionPreauthorizedLakeAccess)
+   * never carry it.
+   */
+  publicOnlyReach?: true;
 }
 
 /**
@@ -433,6 +448,8 @@ export async function getDynamicDataLakeAccess(
   // hosts (ToolContext, the research-task context) never state it, and warning on every one of
   // their turns would bury the failures this warn exists to surface.
   let countPrerequisiteReadFailed = context.entitlementKeysResolved === false;
+  // Hoisted out of the branch below so the publicOnlyReach label can read it.
+  let organizationIds: string[] = [];
   if (context.db.dataLakes) {
     // Fail closed on the projected reader rather than a bare TypeError: an unwired host gets a
     // legible error naming the missing adapter. Resolved only on this branch - a static-registry-
@@ -458,7 +475,7 @@ export async function getDynamicDataLakeAccess(
     // Memoized per turn (this resolver runs per TOOL CALL), sharing one entry with the injection
     // resolver - see membershipOrgIdsForTurn. The propagate-not-swallow placement above still holds:
     // the memo evicts a rejection rather than caching it as "member of nothing".
-    const organizationIds = userId ? await membershipOrgIdsForTurn(context, userId, context.db.organizations) : [];
+    organizationIds = userId ? await membershipOrgIdsForTurn(context, userId, context.db.organizations) : [];
     // The grant rung, resolved on the SAME terms as browse (`grantedLakeReachFor`) so the two halves
     // of the access model cannot drift: owner/curator always, reader + org principals only under
     // the enforced cutover. Failing closed to no grants rather than propagating - a grant lookup
@@ -484,12 +501,17 @@ export async function getDynamicDataLakeAccess(
           excludedByAccessCountPrerequisitesComplete = false;
           countPrerequisiteReadFailed = true;
         }
+        const spaceIds =
+          includeReaders && context.db.spaceMembership
+            ? await spaceIdsForTurn(context, userId, context.db.spaceMembership)
+            : [];
         reach = await grantedLakeReachForTurn(
           context,
           userId,
           organizationIds,
           context.db.dataLakeAccessGrants,
-          includeReaders
+          includeReaders,
+          spaceIds
         );
       } catch (err) {
         // Same fail-closed contract as the dataLakes read below: a failed grants read narrows the
@@ -708,6 +730,17 @@ export async function getDynamicDataLakeAccess(
   // such a tag; this drops any row that predates that guard or was written around it.
   const reservedTags = new Set(DATA_LAKES.map(lake => lake.datalakeTag));
   const isShadowedRegistryTag = (dl: DataLakeConfig) => dynamicIds.has(dl.id) && reservedTags.has(dl.datalakeTag);
+  const memberOrgIds = new Set(organizationIds.map(String));
+  const normalizedUserTags = userTags.map(tag => tag.toLowerCase());
+  const normalizedKeys = entitlementKeys.map(normalizeEntitlementKey);
+  const isPublicOnlyReach = (dl: DataLakeConfig): boolean =>
+    dynamicIds.has(dl.id) &&
+    dl.isPublic === true &&
+    !isUnreleasedPlatformLake(dl) &&
+    !ownedDynamicIds.has(dl.id) &&
+    !grantedDynamicIds.has(dl.id) &&
+    !(dl.organizationId && memberOrgIds.has(String(dl.organizationId))) &&
+    !((dl.requiredUserTag || dl.requiredEntitlement) && lakeMatchesAccess(dl, normalizedUserTags, normalizedKeys));
   return {
     lakeViewComplete,
     excludedByAccessCount,
@@ -750,6 +783,7 @@ export async function getDynamicDataLakeAccess(
               })
             : registryMembershipScope(dl),
           source: isDynamic ? ('dynamic' as const) : ('registry' as const),
+          ...(isPublicOnlyReach(dl) ? { publicOnlyReach: true as const } : {}),
         };
       }),
   };
@@ -843,12 +877,17 @@ export async function measureIdentityNamedExclusion(
         context.logger?.warn('[dataLakes] scoped gate-excluded-lake count skipped; enforce-flag read failed this turn');
         return undefined;
       }
+      const spaceIds =
+        includeReaders && context.db.spaceMembership
+          ? await spaceIdsForTurn(context, userId, context.db.spaceMembership)
+          : [];
       reach = await grantedLakeReachForTurn(
         context,
         userId,
         organizationIds,
         context.db.dataLakeAccessGrants,
-        includeReaders
+        includeReaders,
+        spaceIds
       );
       supersededOwnLakeIds = new Set(
         await supersededOwnLakeIdsForTurn(

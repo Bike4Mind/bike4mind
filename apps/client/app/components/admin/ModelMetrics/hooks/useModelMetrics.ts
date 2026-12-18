@@ -1,6 +1,8 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
+import { AdminTab } from '../../adminSidebarConfig';
+import { canOpenAdminTab } from '../../adminTabPermissions';
 import { ModelMetric } from '../types';
 
 interface MetricsFilters {
@@ -28,14 +30,15 @@ export const fetchModelMetrics = async (filters?: MetricsFilters, recache = fals
 };
 
 export const useModelMetrics = (filters?: MetricsFilters) => {
-  const isAdmin = useUser(s => s.isAdmin);
+  // The tab gate, so a delegate the Model metrics tab opens to also loads its data.
+  const canRead = useUser(s => canOpenAdminTab(s.currentUser, AdminTab.ModelMetrics));
   const queryClient = useQueryClient();
 
   const query = useQuery({
     queryKey: ['model-metrics', filters],
     queryFn: () => fetchModelMetrics(filters),
     staleTime: 1000 * 60 * 60, // 1 hour
-    enabled: isAdmin,
+    enabled: canRead,
     // Keep the old rows on screen while a changed filter refetches.
     placeholderData: keepPreviousData,
   });

@@ -12,14 +12,44 @@ import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
 import { AccessStore } from './tools/AccessStore';
 import { bindEvaluationModel } from './completions';
+import { EvaluationAdmissionError, type LiveEvaluationOutcome } from './evaluationAdmission';
+import { DEFAULT_START_SET_MAX_TOKENS } from './DeferredToolsSetting';
 import { supportsDeferredTools } from './deferredTools';
-import { EvaluationBudget, EVALUATION_LIMITS, evaluationContext } from './evaluationBudget';
+import { EvaluationBudget, EVALUATION_LIMITS, ORCHESTRATION_MAX_WORKERS, evaluationContext } from './evaluationBudget';
+import { ORCHESTRATION_SUITE_V1 } from './orchestrationEvaluation/suite';
+
+const orchestrationConfigSchema = z.strictObject({
+  premiumModelId: z.string().min(1).max(128),
+  workerModelId: z.string().min(1).max(128),
+  orchestrationArms: z
+    .array(z.enum(['A', 'B', 'C']))
+    .min(1)
+    .max(3)
+    .default(['A', 'B', 'C']),
+  temperatures: z
+    .array(z.enum(['cold', 'warm']))
+    .min(1)
+    .max(2)
+    .default(['cold', 'warm']),
+  repeats: z.number().int().min(1).max(5).default(1),
+  // Omitted runs every suite task; a subset keeps a single-arm run inside the server's per-run token cap.
+  tasks: z
+    .array(z.enum(ORCHESTRATION_SUITE_V1.tasks.map(task => task.id) as [string, ...string[]]))
+    .min(1)
+    .optional(),
+  spendCapUsd: z.number().positive().max(EVALUATION_LIMITS.usd),
+  maxWorkers: z.number().int().min(1).max(ORCHESTRATION_MAX_WORKERS).default(2),
+  maxEscalationsPerTask: z.number().int().min(0).max(2).default(1),
+});
+export type OrchestrationConfig = z.infer<typeof orchestrationConfigSchema>;
 
 export const evaluationConfigSchema = z
   .object({
     version: z.literal(1),
+    suite: z.enum(['controlled-cost', 'orchestration']).default('controlled-cost'),
+    orchestration: orchestrationConfigSchema.optional(),
     arms: z
-      .array(z.enum(['reference', 'deferred-zero', 'ttl-only', 'compaction-only']))
+      .array(z.enum(['reference', 'deferred-zero', 'deferred-default', 'ttl-only', 'compaction-only']))
       .min(1)
       .default(['reference', 'deferred-zero', 'ttl-only', 'compaction-only']),
     warm: z.boolean().default(true),
@@ -31,8 +61,31 @@ export const evaluationConfigSchema = z
     workers: z.boolean().default(false),
     finalModelId: z.string().min(1).max(128).optional(),
   })
-  .strict();
-type EvaluationConfig = z.infer<typeof evaluationConfigSchema>;
+  .strict()
+  .refine(config => (config.suite === 'orchestration') === !!config.orchestration, {
+    message: 'The orchestration block is required for the orchestration suite and only allowed there.',
+    path: ['orchestration'],
+  })
+  .refine(
+    config =>
+      !config.orchestration ||
+      (new Set(config.orchestration.orchestrationArms).size === config.orchestration.orchestrationArms.length &&
+        new Set(config.orchestration.temperatures).size === config.orchestration.temperatures.length &&
+        new Set(config.orchestration.tasks).size === (config.orchestration.tasks?.length ?? 0)),
+    { message: 'Arms, temperatures and tasks must not repeat.', path: ['orchestration'] }
+  )
+  // Every cell gets an equal share of the request cap (orchestrationEvaluation/runner.ts), so it needs at least one.
+  .refine(
+    config =>
+      !config.orchestration ||
+      config.orchestration.orchestrationArms.length *
+        config.orchestration.temperatures.length *
+        config.orchestration.repeats *
+        (config.orchestration.tasks?.length ?? ORCHESTRATION_SUITE_V1.tasks.length) <=
+        EVALUATION_LIMITS.requests,
+    { message: 'The run has more cells than the request cap allows; lower the repeats.', path: ['orchestration'] }
+  );
+export type EvaluationConfig = z.infer<typeof evaluationConfigSchema>;
 const checkpointSchema = z.object({
   version: z.literal(1),
   config: evaluationConfigSchema,
@@ -55,25 +108,49 @@ const processIdentity = randomUUID();
 export function effectiveEvaluationArms(model: ChatModelOption) {
   const supported = supportsDeferredTools(model);
   return [
-    { name: 'reference', deferred: false, ttl: '5m' as const, compact: false, skip: false },
-    { name: 'deferred-zero', deferred: supported, ttl: '5m' as const, compact: false, skip: !supported },
+    { name: 'reference', deferred: false, startSetMaxTokens: 0, ttl: '5m' as const, compact: false, skip: false },
+    {
+      name: 'deferred-zero',
+      deferred: supported,
+      startSetMaxTokens: 0,
+      ttl: '5m' as const,
+      compact: false,
+      skip: !supported,
+    },
+    // The start set the EnableDeferredToolLoading rollout would use, so built-in tools stay in the head.
+    {
+      name: 'deferred-default',
+      deferred: supported,
+      startSetMaxTokens: DEFAULT_START_SET_MAX_TOKENS,
+      ttl: '5m' as const,
+      compact: false,
+      skip: !supported,
+    },
     {
       name: 'ttl-only',
       deferred: false,
+      startSetMaxTokens: 0,
       ttl: model.supportsOneHourCache ? ('1h' as const) : ('5m' as const),
       compact: false,
       skip: !model.supportsOneHourCache,
     },
-    { name: 'compaction-only', deferred: false, ttl: '5m' as const, compact: true, skip: false },
+    {
+      name: 'compaction-only',
+      deferred: false,
+      startSetMaxTokens: 0,
+      ttl: '5m' as const,
+      compact: true,
+      skip: false,
+    },
   ];
 }
 
-async function save(path: string, value: unknown): Promise<void> {
+export async function save(path: string, value: unknown): Promise<void> {
   await writeFile(`${path}.tmp`, JSON.stringify(value, null, 2), { mode: 0o600 });
   await rename(`${path}.tmp`, path);
 }
 
-async function load(path: string): Promise<unknown | undefined> {
+export async function load(path: string): Promise<unknown | undefined> {
   try {
     return JSON.parse(await readFile(path, 'utf8')) as unknown;
   } catch (error) {
@@ -82,7 +159,7 @@ async function load(path: string): Promise<unknown | undefined> {
   }
 }
 
-async function acquireLock(path: string): Promise<() => Promise<void>> {
+export async function acquireLock(path: string): Promise<() => Promise<void>> {
   try {
     const handle = await open(path, 'wx', 0o600);
     try {
@@ -127,17 +204,23 @@ export async function runLiveEvaluation(
   optedIn: boolean,
   configPath?: string,
   options: { finalPhase?: boolean; recoverRunId?: string; workerQuietMs?: number } = {}
-): Promise<void> {
-  if (!optedIn) return;
+): Promise<LiveEvaluationOutcome | undefined> {
+  if (!optedIn) return undefined;
   const suppliedConfig = configPath ? await load(configPath) : { version: 1 };
   if (!suppliedConfig) throw new Error('Evaluation config file does not exist.');
   const config = evaluationConfigSchema.parse(suppliedConfig);
+  if (config.suite === 'orchestration') {
+    // Loaded lazily: the runner imports this module's checkpoint helpers.
+    const { runOrchestrationEvaluation } = await import('./orchestrationEvaluation/runner');
+    return runOrchestrationEvaluation(auth, directory, config, { recoverRunId: options.recoverRunId });
+  }
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const releaseLock = await acquireLock(join(directory, 'active.lock'));
   const budget = new EvaluationBudget(join(directory, 'budget-v2.sqlite'));
   const checkpointPath = join(directory, options.finalPhase ? 'checkpoint-final.json' : 'checkpoint.json');
   let state: Checkpoint | undefined;
   let status = 'failed-before-dispatch';
+  let reason: string | undefined;
   let pinned: ChatModelOption | undefined;
   try {
     const api = auth.getSessionBoundApiClient();
@@ -269,7 +352,7 @@ export async function runLiveEvaluation(
           logger,
           queue: new MessageQueue(() => {}),
           userInstructionsRoot: join(fixture, 'instructions'),
-          deferredTools: arm.deferred ? { startSetMaxTokens: 0 } : undefined,
+          deferredTools: arm.deferred ? { startSetMaxTokens: arm.startSetMaxTokens } : undefined,
           turnLimits: { rounds: EVALUATION_LIMITS.rounds },
           getApiClient: () => api,
           getEnvironmentUrl: () => auth.getState().environment.url,
@@ -387,11 +470,17 @@ export async function runLiveEvaluation(
                 (stage === 'fresh' ? readLedger : chain ? followedChain : true);
               if (service.isSessionBusy(id)) service.stop(id);
             }
-            checkpoint.outcomes.push({ arm: arm.name, stage, accepted, status: accepted ? 'accepted' : 'rejected' });
+            checkpoint.outcomes.push(
+              // A refused stage never ran the model, so it must not count as a wrong answer.
+              budget.admissionRefusal
+                ? { arm: arm.name, stage, accepted: null, status: 'admission-refused' }
+                : { arm: arm.name, stage, accepted, status: accepted ? 'accepted' : 'rejected' }
+            );
             checkpoint.inFlight = false;
             // Save the next stage before admitting another paid turn.
             checkpoint.stageIndex++;
             await save(checkpointPath, checkpoint);
+            if (budget.admissionRefusal) throw budget.admissionRefusal;
             checkpoint.stageIndex--;
           }
         } finally {
@@ -409,8 +498,9 @@ export async function runLiveEvaluation(
       status = 'complete';
     });
   } catch (error) {
+    if (error instanceof EvaluationAdmissionError) reason = error.message;
     status =
-      isAxiosError(error) && error.response?.status === 403
+      error instanceof EvaluationAdmissionError || (isAxiosError(error) && error.response?.status === 403)
         ? 'server-administrative-authorization-required'
         : 'stopped-recovery-or-authorization-required';
   } finally {
@@ -434,6 +524,7 @@ export async function runLiveEvaluation(
     await save(join(directory, options.finalPhase ? 'report-final.json' : 'report.json'), {
       kind: 'desktop-live-evaluation-v2',
       status,
+      ...(reason ? { reason } : {}),
       model: pinned?.id ?? null,
       pricing: pinned?.pricing ?? null,
       config,
@@ -458,4 +549,5 @@ export async function runLiveEvaluation(
       await releaseLock();
     });
   }
+  return { status, ...(reason ? { reason } : {}) };
 }

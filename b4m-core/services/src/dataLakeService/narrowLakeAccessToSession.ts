@@ -163,3 +163,52 @@ export function narrowLakeAccessToSession(
     lakes: retainedLakes,
   };
 }
+
+/**
+ * Drop the public lakes the caller reaches only through the public arm (`publicOnlyReach`) and
+ * does not follow. Filters each bucket in place by value, like `narrowLakeAccessToSession`, so a
+ * retained lake keeps its prefixes and no bucket is rebuilt. `followedLakeIds` undefined means
+ * the follow gate is off (EnableLakeFollow) or unresolved, and returns `access` untouched.
+ *
+ * Contract: call it only AFTER the narrowing decision and only when the session names no lake
+ * (`scopeLakeAccessToSession` below). Run first, it would hide the prefix that lets a session name
+ * an unfollowed public lake, and a chat scoped to one must still answer from it.
+ */
+export function dropUnfollowedPublic<T extends ResolvedLakeAccessSet>(
+  access: T,
+  followedLakeIds: readonly string[] | undefined
+): T {
+  if (!followedLakeIds) return access;
+  const followed = new Set(followedLakeIds);
+  const dropped = access.lakes.filter(lake => lake.publicOnlyReach && !followed.has(lake.id));
+  if (dropped.length === 0) return access;
+  const retained = access.lakes.filter(lake => !dropped.includes(lake));
+  const retainedTags = new Set(retained.map(lake => lake.datalakeTag));
+  const retainedPrefixes = new Set(retained.map(lake => lake.fileTagPrefix));
+  const droppedTags = new Set(dropped.map(lake => lake.datalakeTag).filter(tag => !retainedTags.has(tag)));
+  const droppedPrefixes = new Set(
+    dropped.map(lake => lake.fileTagPrefix).filter(prefix => !retainedPrefixes.has(prefix))
+  );
+  return {
+    ...access,
+    dataLakeTags: access.dataLakeTags.filter(tag => !droppedTags.has(tag)),
+    dataLakeTagPrefixes: access.dataLakeTagPrefixes.filter(prefix => !droppedPrefixes.has(prefix)),
+    scopedTagPrefixes: access.scopedTagPrefixes.filter(prefix => !droppedPrefixes.has(prefix)),
+    lakes: retained,
+  };
+}
+
+/**
+ * The lakes an ambient surface searches for a session: narrowed to the lakes the session names,
+ * or, when it names none, the caller's access minus unfollowed public lakes. The one ordering every
+ * unscoped surface shares (knowledge tools, forced retrieval, the promptMeta seed).
+ */
+export function scopeLakeAccessToSession(
+  access: ResolvedLakeAccessSet,
+  sessionRetrievalTags: string[] | undefined,
+  followedLakeIds: readonly string[] | undefined
+): ResolvedLakeAccessSet {
+  return sessionNamesALake(access, sessionRetrievalTags)
+    ? narrowLakeAccessToSession(access, sessionRetrievalTags)
+    : dropUnfollowedPublic(access, followedLakeIds);
+}

@@ -1,9 +1,11 @@
-import { userApiKeyService, userService } from '@bike4mind/services';
-import { userApiKeyRepository } from '@bike4mind/database/auth';
-import { User } from '@bike4mind/database';
+import { validateUserApiKey } from '@bike4mind/services/userApiKeyService/validate';
+import { accountBlockReasons } from '@bike4mind/services/userService/accountState';
+import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import {
   ApiKeyScope,
   ApiKeyScopeValue,
+  API_KEY_EXPIRED_ERROR_CODE,
   resolveApiCompletionSource,
   type ScopeForbiddenErrorSchema,
 } from '@bike4mind/common';
@@ -16,6 +18,7 @@ import { Request, Response, NextFunction } from 'express';
 import { ApiKeyUsageManager } from '@bike4mind/server-utils/managers/apiKeyUsageManager';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import { flattenHeaders } from '@bike4mind/server-utils/utils/flattenHeaders';
+import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { exchangeAttribution, resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
 import { extractApiKeyFromHeaders } from '@bike4mind/server-utils/utils/apiKeyRateLimitCheck';
 import { createHash } from 'crypto';
@@ -29,10 +32,17 @@ import {
   SCOPE_STAGING_ENV_VAR,
 } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
-import { API_KEY_ACCESS_DENIED_MESSAGE, isApiKeyAccessAllowed } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import { API_KEY_ACCESS_DENIED_MESSAGE, resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
+import {
+  apiKeyUpgradeUrl,
+  billedRouteRefusal,
+  narrowKeyToNonSpending,
+  paidScopesRefusal,
+} from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRouteTemplate';
 import { recordSideAppRefusal } from '@bike4mind/server-utils/auth/sideAppRefusal';
 import { refuseIfSuspendedOwner } from '@bike4mind/server-utils/auth/suspendedApiKeyRefusal';
+import { refuseIfExpiredMcpKey } from '@bike4mind/server-utils/auth/expiredApiKeyRefusal';
 import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { resolveUntrustedKeyLimits } from '@bike4mind/server-utils/utils/apiKeyTrust';
@@ -84,11 +94,17 @@ const hashApiKeyForLogging = (apiKey: string): string => {
  *   counted. ApiKeyUsageLog still records the call, as it does every authenticated request.
  * @param options.grandfatherLegacyKeys - Admit legacy keys that miss `requiredScopes`
  *   (baseApi's `grandfatherLegacyKeys`); see LEGACY_API_KEY_WINDOW in apiKeyScopeGate.ts.
+ * @param options.spendsCredits - The route bills credits (baseApi's `spendsCredits`), so a key narrowed to its
+ *   non-spending scopes is refused here whatever scope it holds.
  */
 export const apiKeyAuth = (
   requiredScopes?: ApiKeyScopeValue[],
   alsoRequiredScopes?: ApiKeyScopeValue[],
-  { recordUse = true, grandfatherLegacyKeys = false }: { recordUse?: boolean; grandfatherLegacyKeys?: boolean } = {}
+  {
+    recordUse = true,
+    grandfatherLegacyKeys = false,
+    spendsCredits = false,
+  }: { recordUse?: boolean; grandfatherLegacyKeys?: boolean; spendsCredits?: boolean } = {}
 ) => {
   return async (req: Request, res: Response, next: NextFunction) => {
     // If already authenticated via JWT, skip API key auth
@@ -112,11 +128,7 @@ export const apiKeyAuth = (
       const startTime = Date.now();
       const endpointPath = resolveRouteTemplate(req);
 
-      const validation = await userApiKeyService.validateUserApiKey(
-        apiKey,
-        { db: { userApiKeys: userApiKeyRepository } },
-        { recordUse }
-      );
+      const validation = await validateUserApiKey(apiKey, { db: { userApiKeys: userApiKeyRepository } }, { recordUse });
 
       if (!validation.isValid) {
         const failIp = getClientIp(req);
@@ -128,6 +140,9 @@ export const apiKeyAuth = (
           userAgent: req.headers['user-agent'],
         });
         if (validation.reason === 'not_found') await refuseIfSuspendedOwner(apiKey, req.logger);
+        // The body stays generic; only the hosted MCP route words its refusal by reason (pages/api/mcp/index.ts).
+        req.apiKeyFailureReason = validation.reason;
+        if (validation.reason === 'not_found') await refuseIfExpiredMcpKey(apiKey, req.logger);
         throw new UnauthorizedError('Invalid API key');
       }
 
@@ -157,7 +172,7 @@ export const apiKeyAuth = (
       const grandfathered = grandfatherLegacyKeys && isLegacyApiKey(validation.createdAt);
       const gate = decideScopeGate(requiredScopes, validation.scopes, staged, alsoRequiredScopes, {
         grandfathered,
-        exchangeKey: !!validation.oauthExchangeClientId,
+        explicitScopeOnly: !!validation.oauthExchangeClientId || !!validation.explicitScopeOnly,
       });
       if (gate.outcome !== 'allow') {
         // A scope 403 fires before req.apiKeyInfo is set, so log from `validation`
@@ -200,7 +215,7 @@ export const apiKeyAuth = (
       }
 
       const user = await User.findById(validation.userId);
-      const blockReasons = user ? userService.accountBlockReasons(user) : ['ownerNotFound'];
+      const blockReasons = user ? accountBlockReasons(user) : ['ownerNotFound'];
       if (blockReasons.length > 0) {
         req.logger?.warn('API key rejected: owner account blocked', {
           keyHash: hashApiKeyForLogging(apiKey),
@@ -219,18 +234,18 @@ export const apiKeyAuth = (
       await resolveRoleAdminPermissions(user);
 
       // Must run before withholdAdminRole: admins bypass the paid-only switch.
-      if (
-        !(await isApiKeyAccessAllowed(
-          user,
-          {
-            billingOwnerType: validation.billingOwnerType,
-            organizationId: validation.organizationId,
-            createdByUserId: validation.createdByUserId,
-            oauthExchangeClientId: validation.oauthExchangeClientId,
-          },
-          req
-        ))
-      ) {
+      const accessTier = await resolveApiKeyAccessTier(
+        user,
+        {
+          billingOwnerType: validation.billingOwnerType,
+          organizationId: validation.organizationId,
+          createdByUserId: validation.createdByUserId,
+          oauthExchangeClientId: validation.oauthExchangeClientId,
+          explicitScopeOnly: validation.explicitScopeOnly,
+        },
+        req
+      );
+      if (accessTier === 'none') {
         req.logger?.warn('API key rejected: apiKeyAccess setting denies this owner', {
           keyId: validation.keyId,
           userId: validation.userId,
@@ -249,11 +264,46 @@ export const apiKeyAuth = (
             endpoint: endpointPath,
           });
         }
-        throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE);
+        throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE, { upgrade_url: apiKeyUpgradeUrl() });
       }
 
-      // Subscription trust uses the authenticated owner through the request memo.
-      req.user = user;
+      // Without paid standing an MCP key keeps only its non-spending scopes, at a private ceiling, so a key minted
+      // before a downgrade stops spending on its next request. Everything downstream (route handlers, MCP tools,
+      // publish ceilings) reads the narrowed grant from req.apiKeyInfo.
+      let keyScopes = validation.scopes ?? [];
+      let keyExposureCeiling = validation.exposureCeiling;
+      if (accessTier === 'nonSpending') {
+        const narrowed = narrowKeyToNonSpending(keyScopes);
+        res.setHeader(API_KEY_SCOPES_HEADER, narrowed.scopes.join(','));
+        if (
+          decideScopeGate(requiredScopes, narrowed.scopes, staged, alsoRequiredScopes, { explicitScopeOnly: true })
+            .outcome !== 'allow'
+        ) {
+          const routeScopes = [...(requiredScopes ?? []), ...(alsoRequiredScopes ?? [])];
+          const refusedScopes = narrowed.paidScopes.filter(scope => routeScopes.includes(scope));
+          req.logger?.warn('API key rejected: scope requires paid standing', {
+            keyId: validation.keyId,
+            userId: validation.userId,
+            endpoint: endpointPath,
+            paidScopes: narrowed.paidScopes,
+          });
+          throw paidScopesRefusal(refusedScopes.length > 0 ? refusedScopes : narrowed.paidScopes);
+        }
+        if (spendsCredits) {
+          req.logger?.warn('API key rejected: billed route requires paid standing', {
+            keyId: validation.keyId,
+            userId: validation.userId,
+            endpoint: endpointPath,
+          });
+          throw billedRouteRefusal();
+        }
+        keyScopes = narrowed.scopes;
+        keyExposureCeiling = narrowed.exposureCeiling;
+      }
+
+      // Subscription trust uses the authenticated owner through the request memo. An API key has no
+      // auth session, so no session client either (the exchange client lives on apiKeyInfo).
+      req.user = Object.assign(user, { clientId: null });
 
       // Judged before the admin role is withheld: trust is about the account, not the key's
       // authority, so an admin's key without the admin scope is still an admin-owned key.
@@ -268,7 +318,7 @@ export const apiKeyAuth = (
       );
 
       // Admin authority over an API key comes from the key's scope, not from who minted it.
-      if (!apiKeyGrantsAdmin(validation.scopes)) withholdAdminRole(user);
+      if (!apiKeyGrantsAdmin(keyScopes)) withholdAdminRole(user);
 
       // An org-owned key reads org-shared content only through its own grants, resolved live here
       // and attached before the ability below is built from this user (orgApiKeyReach.ts).
@@ -283,7 +333,7 @@ export const apiKeyAuth = (
       req.apiKeyInfo = {
         keyId: validation.keyId!,
         userId: validation.userId,
-        scopes: validation.scopes!,
+        scopes: keyScopes,
         rateLimit,
         ownerUntrusted,
         unpaidAccountLimits,
@@ -294,6 +344,8 @@ export const apiKeyAuth = (
         preauthorizedLakeIds: validation.preauthorizedLakeIds,
         createdAt: validation.createdAt,
         oauthExchangeClientId: validation.oauthExchangeClientId,
+        explicitScopeOnly: validation.explicitScopeOnly,
+        exposureCeiling: keyExposureCeiling,
         payerStanding: validation.payerStanding,
       };
 
@@ -350,6 +402,7 @@ export const apiKeyAuth = (
         // billing owner. Some routes stamp UsageEvent.source differently, so the
         // credit sections can disagree with this view.
         source: resolveApiCompletionSource(flattenHeaders(req.headers)),
+        mcpClient: resolveRequestMcpClient(req),
         ownerType: resolveApiKeyOwnerType(validation),
         ...exchangeAttribution(validation),
       };
@@ -379,9 +432,12 @@ export const apiKeyAuth = (
           responseTime: finalResponseTime,
           statusCode,
           source: usageInfo.source,
+          mcpClient: usageInfo.mcpClient,
           ownerType: usageInfo.ownerType,
           oauthClientId: usageInfo.oauthClientId,
           payerStanding: usageInfo.payerStanding,
+          // Read at finish: the hosted MCP route sets it while handling.
+          mcpTool: req.mcpTool,
           logger: req.logger,
         }).catch(err => {
           req.logger?.warn('Failed to log detailed API key usage', err);
@@ -390,13 +446,17 @@ export const apiKeyAuth = (
 
       req.logger?.info(`API key authenticated user: ${user.id}`, {
         keyId: validation.keyId,
-        scopes: validation.scopes,
+        scopes: keyScopes,
         endpoint: endpointPath,
       });
 
       next();
     } catch (error) {
       if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+        // Prefix validation misses expired keys; the full-secret fallback supplies the typed verdict.
+        if (error instanceof UnauthorizedError && error.additionalInfo?.errorCode === API_KEY_EXPIRED_ERROR_CODE) {
+          req.apiKeyFailureReason = 'expired';
+        }
         throw error;
       }
 

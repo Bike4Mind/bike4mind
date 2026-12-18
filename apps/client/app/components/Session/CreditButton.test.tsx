@@ -4,9 +4,41 @@ import { render, screen, fireEvent, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
-const { state, logEvent } = vi.hoisted(() => ({
-  state: { enforceCredits: true, credits: 9982.6, payerNote: null as string | null, model: 'model-a', compact: false },
+const { state, logEvent, estimateOptions, models } = vi.hoisted(() => ({
+  state: {
+    enforceCredits: true,
+    credits: 9982.6,
+    payerNote: null as string | null,
+    model: 'model-a',
+    compact: false,
+    hold: null as number | null,
+  },
   logEvent: vi.fn(),
+  estimateOptions: vi.fn(),
+  models: [
+    {
+      id: 'model-a',
+      name: 'Model A',
+      type: 'text',
+      backend: 'openai',
+      pricing: { 1000000: { input: 0.000001, output: 0.000004 } },
+    },
+    {
+      id: 'model-b',
+      name: 'Model B',
+      type: 'text',
+      backend: 'openai',
+      pricing: { 1000000: { input: 0.000002, output: 0.000008 } },
+    },
+    {
+      id: 'model-free',
+      name: 'Free Model',
+      type: 'text',
+      backend: 'openai',
+      freeToRun: true,
+      pricing: { 1000000: { input: 0.000001, output: 0.000004 } },
+    },
+  ],
 }));
 
 vi.mock('../subscription/BillingModal', () => ({
@@ -25,34 +57,17 @@ vi.mock('./SessionBottom/ComposerStatusLine', () => ({
   STATUS_ITEM_HEIGHT: 24,
   useStatusLineCompact: () => state.compact,
 }));
-vi.mock('@client/app/hooks/data/useModelInfo', () => ({
-  useModelInfo: () => ({
-    data: [
-      {
-        id: 'model-a',
-        name: 'Model A',
-        type: 'text',
-        backend: 'openai',
-        pricing: { 1000000: { input: 0.000001, output: 0.000004 } },
-      },
-      {
-        id: 'model-b',
-        name: 'Model B',
-        type: 'text',
-        backend: 'openai',
-        pricing: { 1000000: { input: 0.000002, output: 0.000008 } },
-      },
-      {
-        id: 'model-free',
-        name: 'Free Model',
-        type: 'text',
-        backend: 'openai',
-        freeToRun: true,
-        pricing: { 1000000: { input: 0.000001, output: 0.000004 } },
-      },
-    ],
-  }),
-}));
+vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: models }) }));
+vi.mock('@client/app/hooks/useSelectedModelCreditEstimate', async () => {
+  const { modelAnswerCost } = await import('@client/app/utils/creditEstimate');
+  return {
+    useSelectedModelCreditEstimate: (options?: { ignoreDraft?: boolean }) => {
+      estimateOptions(options);
+      const selected = models.find(candidate => candidate.id === state.model);
+      return selected ? { answer: modelAnswerCost(selected), admissionCredits: state.hold } : null;
+    },
+  };
+});
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: logEvent }) }));
 
 import CreditBalanceChip from './CreditButton';
@@ -72,7 +87,9 @@ describe('CreditBalanceChip', () => {
     state.payerNote = null;
     state.model = 'model-a';
     state.compact = false;
+    state.hold = null;
     logEvent.mockClear();
+    estimateOptions.mockClear();
   });
 
   it('shows answers as the primary unit and opens Billing directly with chip attribution', () => {
@@ -84,6 +101,31 @@ describe('CreditBalanceChip', () => {
     fireEvent.click(chip);
     expect(screen.getByTestId('billing-open')).toHaveAttribute('data-entry', 'credits_chip');
     expect(logEvent).toHaveBeenCalledWith({ type: 'credits_chip_clicked' });
+  });
+
+  it('prices the hint without the draft so it does not move while typing', () => {
+    renderChip();
+    expect(estimateOptions).toHaveBeenCalledWith({ ignoreDraft: true });
+  });
+
+  it('counts answers against the chat credit hold', () => {
+    state.credits = 1_000;
+    const { unmount } = renderChip();
+    const withoutHold = Number(screen.getByTestId('credit-balance-chip').textContent?.match(/[\d,]+/)?.[0]);
+    unmount();
+    state.hold = 700;
+    renderChip();
+    const withHold = Number(screen.getByTestId('credit-balance-chip').textContent?.match(/[\d,]+/)?.[0]);
+    expect(withHold).toBeLessThan(withoutHold);
+    expect(withHold).toBeGreaterThan(0);
+  });
+
+  it('does not promise answers when the balance is below the hold', () => {
+    state.credits = 500;
+    state.hold = 700;
+    renderChip();
+    expect(screen.getByTestId('credit-balance-chip')).toHaveTextContent(/^<1 answer$/);
+    expect(screen.getByTestId('credit-balance-chip')).toHaveAccessibleName(/less than 1 typical answer left/);
   });
 
   it('keeps credits secondary in the accessible explanation', () => {

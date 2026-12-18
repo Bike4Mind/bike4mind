@@ -110,6 +110,11 @@ dependencies {
     // Unbundled: the model comes from Play services, so the APK does not carry it.
     implementation(libs.mlkit.text.recognition)
 
+    // Home-screen widgets, drawn from the snapshot the app writes (widgets/).
+    implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.glance.preview)
+    implementation(libs.androidx.glance.appwidget.preview)
+
     // Firebase pulls an old fragment; the activity-result permission launcher needs 1.3.0 or later (lint-enforced).
     implementation(libs.androidx.fragment)
     implementation(platform(libs.firebase.bom))

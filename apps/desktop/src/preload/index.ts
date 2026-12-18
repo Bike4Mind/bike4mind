@@ -1,33 +1,34 @@
-import type { RolePolicy, TaskAction } from '@shared/orchestration';
+import type { RolePolicy } from '@shared/orchestration';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/attention';
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
+import type { BobRunChangedEvent } from '@shared/bob';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
-import type { PromptCacheTtl } from '@bike4mind/common';
+import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
-  ChatApprovalMode,
   ChatArtifactPublishProgress,
+  ChatArtifactCountsQuery,
+  ChatArtifactListQuery,
   ChatArtifactPublishRequest,
   ChatAttachmentInput,
   ChatFilePathAction,
   ChatImageAction,
   ChatImageRef,
-  ReasoningEffortSetting,
-  EditMessageRequest,
+  ChatSessionExportFormat,
+  OrchestratorLabel,
+  SandboxNetworkListScope,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
   UpdateProjectRequest,
 } from '@shared/chat';
-import type { CookieImportRequest, CookieImportState } from '@shared/browserCookies';
 import type { HostNotificationDelivery } from '@shared/hostBridge';
-import type { HostEntry, HostInstallProgressEvent } from '@shared/hostConnection';
+import type { HostEntry, HostInstallProgressEvent, ManualHostAddState } from '@shared/hostConnection';
 import type { ClaudeImportState } from '@shared/claudeImport';
 import type { DevLogRecord } from '@shared/devLog';
 import type { OrchestrateMiniPayload } from '@shared/orchestrateMini';
 import type { WatchPreferences, WatchPreferencesPatch } from '@shared/watch';
-import type { GenerationSettings } from '@shared/generation';
 import type { ModelSettings } from '@shared/modelSettings';
 import type { McpServerInput, McpServersState } from '@shared/mcp';
 import type {
@@ -52,10 +53,13 @@ import {
   type DesktopApi,
 } from '@shared/ipc';
 import type { PrBarState, PrOption, PrSummaryEvent } from '@shared/pullRequest';
+import type { PrDefaultKey } from '@shared/prAutomationDefaults';
+import type { ReviewRecordEvent } from '@shared/reviewStatus';
 import type { TerminalCreateRequest, TerminalDataEvent, TerminalsChangedEvent } from '@shared/terminal';
 import type { SkinSummary, SoundPackSummary } from '@shared/mods';
 import type { UpdateState } from '@shared/update';
 import type { UsageWindowId } from '@shared/usage';
+import type { AmbientGlowChoice } from '@shared/appearance';
 import type { FleetState } from '@shared/fleet';
 import type { ModelCaptureRequestEvent, ModelStateUpdate, ModelVersionsUpdate } from '@shared/model3d';
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewState } from '@shared/simulator';
@@ -83,14 +87,50 @@ const api: DesktopApi = {
     disconnect: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostDisconnect, hostId),
     remove: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostRemove, hostId),
     sshAliases: () => ipcRenderer.invoke(IPC_CHANNELS.hostSshAliases),
-    describeSshAlias: alias => ipcRenderer.invoke(IPC_CHANNELS.hostSshDescribe, alias),
+    describeSshAliases: () => ipcRenderer.invoke(IPC_CHANNELS.hostSshDescribeAll),
     addSshHost: alias => ipcRenderer.invoke(IPC_CHANNELS.hostSshAdd, alias),
+    sshHostRoutes: () => ipcRenderer.invoke(IPC_CHANNELS.hostSshRoutes),
+    addManualSshHost: input => ipcRenderer.invoke(IPC_CHANNELS.hostSshManualAdd, input),
+    cancelManualSshHost: () => ipcRenderer.invoke(IPC_CHANNELS.hostSshManualCancel),
+    confirmManualSshHostKey: fingerprint => ipcRenderer.invoke(IPC_CHANNELS.hostSshManualConfirmKey, fingerprint),
+    reviewSshHostKey: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostSshReviewKey, hostId),
+    trustSshHostKey: (hostId, fingerprint) => ipcRenderer.invoke(IPC_CHANNELS.hostSshTrustKey, hostId, fingerprint),
+    onManualSshHostAdd: listener => {
+      // Main sends whole states with a growing revision, so the snapshot and the events can arrive in either order.
+      let latest = -1;
+      const deliver = (state: ManualHostAddState) => {
+        if (state.revision <= latest) return;
+        latest = state.revision;
+        listener(state);
+      };
+      const handler = (_event: unknown, state: ManualHostAddState) => deliver(state);
+      let live = true;
+      ipcRenderer.on(IPC_CHANNELS.hostSshManualChanged, handler);
+      ipcRenderer
+        .invoke(IPC_CHANNELS.hostSshManualState)
+        .then((state: ManualHostAddState) => live && deliver(state))
+        .catch((error: unknown) => console.warn('Could not read the host being added', error));
+      return () => {
+        live = false;
+        ipcRenderer.removeListener(IPC_CHANNELS.hostSshManualChanged, handler);
+      };
+    },
     install: hostId => ipcRenderer.invoke(IPC_CHANNELS.hostInstall, hostId),
     update: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUpdate, hostId, options),
-    onInstallProgress: listener => {
+    uninstall: (hostId, options) => ipcRenderer.invoke(IPC_CHANNELS.hostUninstall, hostId, options),
+    onInstallProgress: (listener, onSnapshot) => {
       const handler = (_event: unknown, progress: HostInstallProgressEvent) => listener(progress);
+      let live = true;
       ipcRenderer.on(IPC_CHANNELS.hostInstallProgress, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.hostInstallProgress, handler);
+      // Main replies after every step it sent before computing the snapshot, and sends later steps after it.
+      ipcRenderer
+        .invoke(IPC_CHANNELS.hostInstallProgressReplay)
+        .then((unfinished: HostInstallProgressEvent[]) => live && onSnapshot(unfinished))
+        .catch((error: unknown) => console.warn('Could not read install progress', error));
+      return () => {
+        live = false;
+        ipcRenderer.removeListener(IPC_CHANNELS.hostInstallProgress, handler);
+      };
     },
   },
   library: {
@@ -98,14 +138,56 @@ const api: DesktopApi = {
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryMedia, ref),
     locate: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryLocate, ref),
   },
+  bob: {
+    availability: () => ipcRenderer.invoke(IPC_CHANNELS.bobAvailability),
+    start: request => ipcRenderer.invoke(IPC_CHANNELS.bobStart, request),
+    read: runId => ipcRenderer.invoke(IPC_CHANNELS.bobRead, runId),
+    quota: () => ipcRenderer.invoke(IPC_CHANNELS.bobQuota),
+    screenshot: request => ipcRenderer.invoke(IPC_CHANNELS.bobScreenshot, request),
+    watch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobWatch, runId),
+    unwatch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobUnwatch, runId),
+    onRunChanged: listener => {
+      const handler = (_event: unknown, event: BobRunChangedEvent) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.bobRunChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.bobRunChanged, handler);
+    },
+  },
   productions: {
     list: request => ipcRenderer.invoke(IPC_CHANNELS.productionsList, request),
     get: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsGet, ref),
+    create: request => ipcRenderer.invoke(IPC_CHANNELS.productionsCreate, request),
+    remove: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDelete, ref),
+    poster: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsPoster, ref),
     rename: request => ipcRenderer.invoke(IPC_CHANNELS.productionsRename, request),
     reorder: request => ipcRenderer.invoke(IPC_CHANNELS.productionsReorder, request),
     renders: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsRenders, ref),
     render: request => ipcRenderer.invoke(IPC_CHANNELS.productionsRender, request),
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsMedia, ref),
+    reveal: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsReveal, ref),
+    updateBrief: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrief, request),
+    updateBrandKit: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrandKit, request),
+    libraryImages: request => ipcRenderer.invoke(IPC_CHANNELS.productionsLibraryImages, request),
+    uploadImage: () => ipcRenderer.invoke(IPC_CHANNELS.productionsUploadImage),
+    addContext: request => ipcRenderer.invoke(IPC_CHANNELS.productionsAddContext, request),
+    clearLinkedFolder: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsClearLinkedFolder, ref),
+    linkedFolder: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsLinkedFolder, ref),
+    image: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsImage, ref),
+    editor: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsEditor, ref),
+    saveTimeline: request => ipcRenderer.invoke(IPC_CHANNELS.productionsSaveTimeline, request),
+    saveShots: request => ipcRenderer.invoke(IPC_CHANNELS.productionsSaveShots, request),
+    action: request => ipcRenderer.invoke(IPC_CHANNELS.productionsAction, request),
+    variation: request => ipcRenderer.invoke(IPC_CHANNELS.productionsVariation, request),
+    asset: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsAsset, ref),
+    speechScript: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsSpeechScript, ref),
+    onChanged: listener => {
+      const handler = (_event: unknown, event: Parameters<typeof listener>[0]) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.productionsChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.productionsChanged, handler);
+    },
+  },
+  productionDirect: {
+    state: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectState, ref),
+    start: request => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectStart, request),
   },
   studio: {
     get: sessionId => ipcRenderer.invoke(IPC_CHANNELS.studioGet, sessionId),
@@ -161,6 +243,10 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.updateStateChanged, handler);
     },
   },
+  whatsNew: {
+    getLaunchInfo: () => ipcRenderer.invoke(IPC_CHANNELS.whatsNewGetLaunchInfo),
+    markSeen: (version: string) => ipcRenderer.invoke(IPC_CHANNELS.whatsNewMarkSeen, version),
+  },
   models: {
     getStatus: (serverId?: string) => ipcRenderer.invoke(IPC_CHANNELS.modelsGetStatus, serverId),
     listInstalled: (serverId?: string) => ipcRenderer.invoke(IPC_CHANNELS.modelsListInstalled, serverId),
@@ -206,6 +292,17 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.modelsInstalledChanged, handler);
     },
   },
+  installedApps: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsList),
+    refresh: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsRefresh),
+    open: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsOpen, appId),
+    uninstall: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsUninstall, appId),
+    onChanged: listener => {
+      const handler = (_event: unknown, snapshot: InstalledAppsSnapshot) => listener(snapshot);
+      ipcRenderer.on(IPC_CHANNELS.installedAppsChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.installedAppsChanged, handler);
+    },
+  },
   auth: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.authGetState),
     signIn: () => ipcRenderer.invoke(IPC_CHANNELS.authSignIn),
@@ -244,6 +341,10 @@ const api: DesktopApi = {
     getLocal: (window: UsageWindowId, force?: boolean) =>
       ipcRenderer.invoke(IPC_CHANNELS.usageGetLocal, window, force ?? false),
   },
+  appearance: {
+    recordAmbientGlowChoice: (choice: AmbientGlowChoice) =>
+      ipcRenderer.invoke(IPC_CHANNELS.appearanceRecordAmbientGlowChoice, choice),
+  },
   fleet: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.fleetGetState),
     refresh: () => ipcRenderer.invoke(IPC_CHANNELS.fleetRefresh),
@@ -273,27 +374,17 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.chatSpawnLocation, handler);
     },
     listCreationTools: (model: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListCreationTools, model),
-    setSessionModel: (sessionId: string, model: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionModel, sessionId, model),
     settleLocalModel: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSettleLocalModel, sessionId),
-    setSessionHistory: (sessionId: string, enabled: boolean) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionHistory, sessionId, enabled),
-    searchHistory: (query: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSearchHistory, query),
-    clearHistory: () => ipcRenderer.invoke(IPC_CHANNELS.chatClearHistory),
-    historyState: () => ipcRenderer.invoke(IPC_CHANNELS.chatHistoryState),
-    onHistoryChanged: listener => {
-      const handler = () => listener();
-      ipcRenderer.on(IPC_CHANNELS.chatHistoryChanged, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.chatHistoryChanged, handler);
-    },
-    setSessionReasoningEffort: (sessionId: string, effort: ReasoningEffortSetting) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionReasoningEffort, sessionId, effort),
-    setSessionPromptCacheTtl: (sessionId: string, ttl: PromptCacheTtl) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionPromptCacheTtl, sessionId, ttl),
     getTurnExtensions: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetTurnExtensions),
     setTurnExtensions: (extensions: number) => ipcRenderer.invoke(IPC_CHANNELS.chatSetTurnExtensions, extensions),
-    setSessionGeneration: (sessionId: string, generation: GenerationSettings) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionGeneration, sessionId, generation),
+    getShellSandbox: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetShellSandbox),
+    setShellSandbox: (enabled: boolean | null) => ipcRenderer.invoke(IPC_CHANNELS.chatSetShellSandbox, enabled),
+    getSandboxNetwork: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetSandboxNetwork),
+    setSandboxNetwork: (enabled: boolean | null) => ipcRenderer.invoke(IPC_CHANNELS.chatSetSandboxNetwork, enabled),
+    addSandboxHost: (scope: SandboxNetworkListScope, host: string, project?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatAddSandboxHost, scope, host, project),
+    removeSandboxHost: (scope: SandboxNetworkListScope, host: string, project?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatRemoveSandboxHost, scope, host, project),
     getModelSettings: (modelId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetModelSettings, modelId),
     getUnsupportedModelSettings: (modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetUnsupportedModelSettings, modelId),
@@ -301,8 +392,8 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatSetModelSettings, modelId, settings),
     getModelLoadOffer: (modelId: string, draftTokens?: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetModelLoadOffer, modelId, draftTokens),
-    setSessionPinned: (sessionId: string, pinned: boolean) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionPinned, sessionId, pinned),
+    setSessionOrchestratorLabel: (sessionId: string, label: OrchestratorLabel) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionOrchestratorLabel, sessionId, label),
     setSessionOrchestrate: (sessionId: string, orchestrate: boolean, budgetCredits?: number) =>
       budgetCredits === undefined
         ? ipcRenderer.invoke(IPC_CHANNELS.chatSetSessionOrchestrate, sessionId, orchestrate)
@@ -311,15 +402,19 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatRaiseRunBudget, sessionId, budgetCredits),
     getRolePolicy: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetRolePolicy),
     setRolePolicy: (policy: RolePolicy) => ipcRenderer.invoke(IPC_CHANNELS.chatSetRolePolicy, policy),
-    taskAction: (sessionId: string, action: TaskAction) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatTaskAction, sessionId, action),
-    setApprovalMode: (sessionId: string, mode: ChatApprovalMode) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatSetApprovalMode, sessionId, mode),
     confirmArchive: (question: ArchiveQuestion) => ipcRenderer.invoke(IPC_CHANNELS.chatConfirmArchive, question),
-    exportSession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatExportSession, sessionId),
+    exportSession: (sessionId: string, format: ChatSessionExportFormat) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatExportSession, sessionId, format),
+    revealExport: (path: string) => ipcRenderer.invoke(IPC_CHANNELS.chatRevealExport, path),
+    sessionMarkdown: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSessionMarkdown, sessionId),
     exportLocalData: () => ipcRenderer.invoke(IPC_CHANNELS.chatExportLocalData),
     listSessions: () => ipcRenderer.invoke(IPC_CHANNELS.chatListSessions),
     createSession: (request?: CreateSessionRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatCreateSession, request),
+    leaveTemporarySession: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatTemporaryLeave, sessionId),
+    undoTemporaryLeave: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatTemporaryUndo, sessionId),
+    commitTemporaryDeletion: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatTemporaryCommit, sessionId),
+    continueAsLocalCopy: (sessionId: string, attachmentIds?: readonly string[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatContinueAsLocalCopy, sessionId, attachmentIds),
     updateProject: (request: UpdateProjectRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatUpdateProject, request),
     pickProjectDirectory: () => ipcRenderer.invoke(IPC_CHANNELS.chatPickProjectDirectory),
     launchSignals: () => ipcRenderer.invoke(IPC_CHANNELS.chatLaunchSignals),
@@ -335,19 +430,7 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatRemoveWorktrees, directory, paths),
     revealWorktree: (directory: string, path: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatRevealWorktree, directory, path),
-    loopCommand: (sessionId, args) => ipcRenderer.invoke(IPC_CHANNELS.chatLoopCommand, sessionId, args),
-    getLoop: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatGetLoop, sessionId),
-    onLoopChanged: listener => {
-      const handler = (_event: unknown, event: Parameters<typeof listener>[0]) => listener(event);
-      ipcRenderer.on(IPC_CHANNELS.chatLoopChanged, handler);
-      return () => ipcRenderer.removeListener(IPC_CHANNELS.chatLoopChanged, handler);
-    },
-    continueReply: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatContinueReply, sessionId),
-    editMessage: (request: EditMessageRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatEditMessage, request),
-    regenerateReply: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatRegenerateReply, sessionId),
-    clearContext: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatClearContext, sessionId),
-    compactContext: (sessionId: string, focus?: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatCompactContext, sessionId, focus),
+    revealSessionFolder: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatRevealSessionFolder, sessionId),
     suggestNextPrompt: (sessionId: string, model?: string | null) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatSuggestNextPrompt, sessionId, model ?? null),
     getRunSpend: (rootSessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetRunSpend, rootSessionId),
@@ -359,20 +442,19 @@ const api: DesktopApi = {
     startSideChat: (request: StartSideChatRequest) => ipcRenderer.invoke(IPC_CHANNELS.chatStartSideChat, request),
     dismissSpawnSuggestion: (sessionId: string, suggestionId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatDismissSpawnSuggestion, sessionId, suggestionId),
-    pickAttachments: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatPickAttachments, sessionId),
-    addAttachments: (sessionId: string, inputs: ChatAttachmentInput[]) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatAddAttachments, sessionId, inputs),
-    readAttachment: (sessionId: string, attachmentId: string, mediaType: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatReadAttachment, sessionId, attachmentId, mediaType),
-    discardAttachment: (sessionId: string, attachmentId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatDiscardAttachment, sessionId, attachmentId),
-    copyDraftAttachments: (draftId, sessionId, attachmentIds) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatCopyDraftAttachments, draftId, sessionId, attachmentIds),
-    discardDraftAttachments: draftId => ipcRenderer.invoke(IPC_CHANNELS.chatDiscardDraftAttachments, draftId),
+    pickAttachments: (hostId: string, sessionId: string, batchId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatPickAttachments, hostId, sessionId, batchId),
+    addAttachments: (hostId: string, sessionId: string, inputs: ChatAttachmentInput[], batchId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatAddAttachments, hostId, sessionId, inputs, batchId),
+    cancelAttachmentUpload: (batchId: string, fileIndex?: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatCancelAttachmentUpload, batchId, fileIndex),
+    onAttachmentUploadProgress: listener => {
+      const handler = (_event: unknown, progress: Parameters<typeof listener>[0]) => listener(progress);
+      ipcRenderer.on(IPC_CHANNELS.chatAttachmentUploadProgress, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.chatAttachmentUploadProgress, handler);
+    },
     imageAction: (image: ChatImageRef, action: ChatImageAction) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatImageAction, image, action),
-    attachImage: (sessionId: string, image: ChatImageRef) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatAttachImage, sessionId, image),
     checkFilePaths: (sessionId: string, paths: string[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatCheckFilePaths, sessionId, paths),
     openFilePath: (sessionId: string, path: string) =>
@@ -381,26 +463,30 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatReadFilePath, sessionId, path),
     filePathAction: (sessionId: string, path: string, action: ChatFilePathAction) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatFilePathAction, sessionId, path, action),
-    attachFilePath: (sessionId: string, path: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatAttachFilePath, sessionId, path),
-    listArtifacts: () => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifacts),
+    listArtifacts: (query?: ChatArtifactListQuery) => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifacts, query),
+    artifactCounts: (query?: ChatArtifactCountsQuery) => ipcRenderer.invoke(IPC_CHANNELS.chatArtifactCounts, query),
     readArtifact: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifact, artifactId),
+    listArtifactVersions: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListArtifactVersions, artifactId),
+    readArtifactVersion: (artifactId: string, version: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactVersion, artifactId, version),
+    readArtifactThumbnail: (artifactId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactThumbnail, artifactId),
     publishArtifact: (request: ChatArtifactPublishRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatPublishArtifact, request),
     readArtifactPublishState: (artifactId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatReadArtifactPublishState, artifactId),
+    renameArtifact: (artifactId: string, title: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatRenameArtifact, artifactId, title),
+    setArtifactAccess: change => ipcRenderer.invoke(IPC_CHANNELS.chatSetArtifactAccess, change),
+    deleteArtifact: (artifactId: string, unpublish: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatDeleteArtifact, artifactId, unpublish),
+    unpublishArtifact: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatUnpublishArtifact, artifactId),
+    downloadArtifact: (artifactId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatDownloadArtifact, artifactId),
     onArtifactPublishProgress: listener => {
       const handler = (_event: unknown, progress: ChatArtifactPublishProgress) => listener(progress);
       ipcRenderer.on(IPC_CHANNELS.chatArtifactPublishProgress, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.chatArtifactPublishProgress, handler);
     },
-    listBackgroundProcesses: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListBackground, sessionId),
-    readBackgroundOutput: (sessionId: string, processId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatReadBackground, sessionId, processId),
-    stopBackgroundProcess: (sessionId: string, processId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatStopBackground, sessionId, processId),
-    moveCommandToBackground: (sessionId: string, callId: string) =>
-      ipcRenderer.invoke(IPC_CHANNELS.chatMoveToBackground, sessionId, callId),
     listVideoJobs: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatListVideoJobs, sessionId),
     cancelVideoJob: (sessionId: string, jobId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatCancelVideoJob, sessionId, jobId),
@@ -480,6 +566,9 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.simulatorFrame, handler);
     },
   },
+  artifacts: {
+    compile: request => ipcRenderer.invoke(IPC_CHANNELS.artifactsCompile, request),
+  },
   browser: {
     setPane: (request: BrowserPaneRequest) => ipcRenderer.invoke(IPC_CHANNELS.browserSetPane, request),
     freezeFrame: (request: BrowserFreezeFrameRequest) => ipcRenderer.invoke(IPC_CHANNELS.browserFreezeFrame, request),
@@ -494,14 +583,16 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.browserPageState, handler);
     },
     cookies: {
-      getState: () => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesGetState),
-      listProfiles: () => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListProfiles),
-      listHosts: (profileDir: string) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListHosts, profileDir),
-      import: (request: CookieImportRequest) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesImport, request),
-      forget: (host: string) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesForget, host),
-      clear: () => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesClear),
+      getState: sessionId => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesGetState, sessionId),
+      setRetention: retention => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesSetRetention, retention),
+      listProfiles: sessionId => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListProfiles, sessionId),
+      listHosts: (sessionId, profileDir) =>
+        ipcRenderer.invoke(IPC_CHANNELS.browserCookiesListHosts, sessionId, profileDir),
+      import: (profile, request) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesImport, profile, request),
+      forget: (profile, host) => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesForget, profile, host),
+      clear: profile => ipcRenderer.invoke(IPC_CHANNELS.browserCookiesClear, profile),
       onChanged: listener => {
-        const handler = (_event: unknown, state: CookieImportState) => listener(state);
+        const handler = () => listener();
         ipcRenderer.on(IPC_CHANNELS.browserCookiesChanged, handler);
         return () => ipcRenderer.removeListener(IPC_CHANNELS.browserCookiesChanged, handler);
       },
@@ -573,7 +664,10 @@ const api: DesktopApi = {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.permissionsGetState),
     setRules: (scope, lists) => ipcRenderer.invoke(IPC_CHANNELS.permissionsSetRules, scope, lists),
     setSharing: (share: boolean) => ipcRenderer.invoke(IPC_CHANNELS.permissionsSetSharing, share),
+    forgetLaunch: launch => ipcRenderer.invoke(IPC_CHANNELS.permissionsForgetLaunch, launch),
     exportApprovalSummary: () => ipcRenderer.invoke(IPC_CHANNELS.permissionsExportApprovalSummary),
+    previewApprovalLogExport: options => ipcRenderer.invoke(IPC_CHANNELS.permissionsApprovalLogExportPreview, options),
+    saveApprovalLogExport: options => ipcRenderer.invoke(IPC_CHANNELS.permissionsApprovalLogExportSave, options),
   },
   capabilities: {
     getState: () => ipcRenderer.invoke(IPC_CHANNELS.capabilitiesGetState),
@@ -600,6 +694,16 @@ const api: DesktopApi = {
       ipcRenderer.on(IPC_CHANNELS.claudeImportedSessionsChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.claudeImportedSessionsChanged, handler);
     },
+    watchWebChat: (sessionId: string | null) => ipcRenderer.invoke(IPC_CHANNELS.claudeImportWatchWebChat, sessionId),
+    resolveWebParts: (sessionId: string, messageId: string, retry?: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.claudeImportResolveWebParts, sessionId, messageId, retry === true),
+    openWebPart: (sessionId: string, messageId: string, ref: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.claudeImportOpenWebPart, sessionId, messageId, ref),
+    onSessionUpdated: listener => {
+      const handler = (_event: unknown, sessionId: string) => listener(sessionId);
+      ipcRenderer.on(IPC_CHANNELS.claudeImportedSessionUpdated, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.claudeImportedSessionUpdated, handler);
+    },
   },
   pullRequests: {
     watch: (sessionId: string | null) => ipcRenderer.invoke(IPC_CHANNELS.prWatch, sessionId),
@@ -611,6 +715,9 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.prSetOption, sessionId, option, enabled),
     getAutoFixAttempts: () => ipcRenderer.invoke(IPC_CHANNELS.prGetAutoFixAttempts),
     setAutoFixAttempts: (attempts: number) => ipcRenderer.invoke(IPC_CHANNELS.prSetAutoFixAttempts, attempts),
+    getAutomationDefaults: () => ipcRenderer.invoke(IPC_CHANNELS.prGetAutomationDefaults),
+    setAutomationDefault: (option: PrDefaultKey, enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.prSetAutomationDefault, option, enabled),
     onStateChanged: listener => {
       const handler = (_event: unknown, state: PrBarState) => listener(state);
       ipcRenderer.on(IPC_CHANNELS.prStateChanged, handler);
@@ -621,6 +728,12 @@ const api: DesktopApi = {
       const handler = (_event: unknown, summary: PrSummaryEvent) => listener(summary);
       ipcRenderer.on(IPC_CHANNELS.prSummaryChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.prSummaryChanged, handler);
+    },
+    getReviews: () => ipcRenderer.invoke(IPC_CHANNELS.prGetReviews),
+    onReviewChanged: listener => {
+      const handler = (_event: unknown, event: ReviewRecordEvent) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.prReviewChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.prReviewChanged, handler);
     },
   },
   terminal: {

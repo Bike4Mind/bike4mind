@@ -1,6 +1,11 @@
-import { secureParameters } from '@bike4mind/utils';
-import { IProjectRepository, IUserDocument, IFavoriteRepository, FavoriteDocumentType } from '@bike4mind/common';
-import { NotFoundError } from '@bike4mind/utils';
+import {
+  secureParameters,
+  IProjectRepository,
+  IUserDocument,
+  IFavoriteRepository,
+  FavoriteDocumentType,
+  NotFoundError,
+} from '@bike4mind/common';
 import { z } from 'zod';
 import * as favoriteService from '../favoriteService';
 

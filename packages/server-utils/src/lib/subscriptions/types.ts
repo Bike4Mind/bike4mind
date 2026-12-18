@@ -1,5 +1,5 @@
 import { IMongoDocument } from '@bike4mind/common';
-import BaseRepository from '@bike4mind/database';
+import BaseRepository from '@bike4mind/db-core';
 import { StripeSubscriptionMetadataSchema } from './schema';
 import Stripe from 'stripe';
 import { z } from 'zod';

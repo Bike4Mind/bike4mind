@@ -18,6 +18,13 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_q: any, _s: any, next: any) => next(),
 }));
 vi.mock('@bike4mind/database', () => ({ userRepository: { findByIdWithMfaSecrets: mocks.findByIdWithMfaSecrets } }));
+vi.mock('@bike4mind/auth/mfaService/utils', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    userHasMFAConfigured: root.mfaService.userHasMFAConfigured,
+  };
+});
 vi.mock('@bike4mind/services', () => ({
   mfaService: {
     setupMFA: mocks.setupMFA,

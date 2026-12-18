@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  ABUSE_CONTROL_GROUPS,
+  abuseControlSettingKeys,
   allSettingDefinitions,
   makeContributedBooleanSetting,
   registerContributedSettings,
@@ -32,7 +34,6 @@ describe('hideFromSettingsList', () => {
         'prReportRepo',
         'prReportWebhookUrl',
         'releaseNotesConfig',
-        'secopsTriageConfig',
         'sreAgentConfig',
       ].sort()
     );
@@ -83,5 +84,173 @@ describe('modelReferences', () => {
     };
     registerContributedSettings([definition]);
     expect(resolveSettingDefinition('ExtensionPinnedModel')?.modelReferences?.(true)).toEqual({ model: 'model-c' });
+  });
+});
+
+describe('abuseControl', () => {
+  // Pinned, not derived: a setting joining or leaving the Abuse controls view has to be a deliberate edit here.
+  const pinned = {
+    signup: [
+      'allowOpenRegistration',
+      'autoConfirmDisposableAggregateHolds',
+      'blockDisposableEmails',
+      'blockedEmailDomains',
+      'enableDomainIntelligence',
+      'holdSignupsFromDomainsYoungerThanDays',
+      'maxSignupsPerAsnPerHour',
+      'maxSignupsPerIpPerDay',
+      'signupAnomaly',
+      'signupBotChecksEnabled',
+      'signupBurstAutoHold',
+      'signupBurstThreshold',
+      'signupBurstWindowHours',
+      'signupDomainHoldAssessmentConfig',
+      'signupDomainHoldAssessmentEnabled',
+      'signupDomainHoldsSettledVisibleDays',
+      'signupGrantRiskPolicy',
+      'signupGrantSignupPoolDaily',
+      'signupGrantTricklePoolDaily',
+      'signupGrantUnprotectedMaxCredits',
+      'signupMinSubmitMs',
+      'signupNetworkAlertMaxPerAsn',
+      'signupNetworkAlertMaxPerHostingAsn',
+      'signupNetworkAlertMaxPerIp',
+      'signupNetworkAlertMinUncorroboratedPerIp',
+      'signupNetworkAlertWindowMinutes',
+      'signupNetworkAlertsEnabled',
+      'signupRiskAutoApproval',
+      'signupRiskScoring',
+      'turnstileEnabled',
+      'turnstileFailClosed',
+      'turnstileSiteKey',
+    ],
+    spend: [
+      'freeTierDailySpendCapCredits',
+      'freeTierDailySystemCostCapUsd',
+      'freeTierDay1SpendCapCredits',
+      'freeTierDays2To7SpendCapCredits',
+      'newAccountDailySpendCapCredits',
+      'newAccountHourlySpendCapCredits',
+      'newAccountSpendCapDays',
+      'paidCompletionOverdraftCredits',
+      'providerSpendAnthropicUsdPerHour',
+      'providerSpendOpenaiUsdPerHour',
+      'spendMonitorAccountCeilingCredits',
+      'spendMonitorAccountSpikeFloorCredits',
+      'spendMonitorAccountSpikeRatio',
+      'spendMonitorAutoPauseMode',
+      'spendMonitorAutoPausePaidMinCredits',
+      'spendMonitorAutoPauseStandardMinCredits',
+      'spendMonitorAutoPauseTrustedMinCredits',
+      'spendMonitorEnabled',
+      'spendMonitorMarginCostFloorUsd',
+      'spendMonitorMarginEnabled',
+      'spendMonitorMarginMinRatio',
+      'spendMonitorMarginWindowHours',
+      'spendMonitorPaidAccountCeilingCredits',
+      'spendMonitorPaidAccountMinAgeDays',
+      'spendMonitorPaidAccountSpikeFloorCredits',
+      'spendMonitorPlatformCostFloorUsd',
+      'spendMonitorPlatformCriticalRatio',
+      'spendMonitorPlatformSpikeFloorCredits',
+      'spendMonitorPlatformSpikeRatio',
+      'spendMonitorSlackEnabled',
+      'spendMonitorTrustedAccountCeilingCredits',
+      'spendMonitorTrustedAccountIds',
+      'spendMonitorTrustedAccountSpikeFloorCredits',
+      'spendMonitorTrustedEmailDomains',
+      'youngAccountSpendPageUsdPerHour',
+      'youngAccountSpendWarnUsdPerHour',
+    ],
+    payments: [
+      'paymentRiskAlertsEnabled',
+      'paymentRiskAutoRefundEnabled',
+      'paymentRiskAutoRefundMinUnspentPercent',
+      'paymentRiskCardWindowMinutes',
+      'paymentRiskCheckoutBlockedWindowMinutes',
+      'paymentRiskCheckoutMaxBlockedAttempts',
+      'paymentRiskFlagHostingNetwork',
+      'paymentRiskLinkedAccountActions',
+      'paymentRiskMaxAccountsPerCard',
+      'paymentRiskMaxCardsPerWindow',
+      'paymentRiskYoungAccountMinutes',
+      'requireThreeDSecureOnFirstPurchase',
+      'threeDSecureNewAccountDays',
+    ],
+    traffic: [
+      'abuseAssessmentEnabled',
+      'apiKeyAccountAgeTrustsKeys',
+      'apiKeyMinAccountAgeDays',
+      'apiKeyTrustGateEnabled',
+      'apiKeyUntrustedMaxConcurrent',
+      'apiKeyUntrustedRateLimitPerMin',
+      'apiKeyUntrustedRequestsPerDay',
+      'apiKeyUntrustedTokensPerMin',
+      'apiRateLimitBasicPerMin',
+      'apiRateLimitCreditsPerMin',
+      'apiRateLimitDefaultWriteMode',
+      'apiRateLimitDefaultWritePerMin',
+      'apiRateLimitFreePerMin',
+      'apiRateLimitProPerMin',
+      'autoContainmentConfig',
+      'maxActiveKeysUntrusted',
+      'oauthAbuseAttemptThreshold',
+      'oauthAbuseAutoBlockEnabled',
+      'oauthAbuseBlockEscalationMinutes',
+      'oauthAbuseLookbackHours',
+      'oauthAbuseWindowMinutes',
+      'oauthRateLimitPerIp',
+      'oauthRateLimitWindowMinutes',
+      'otcLimitFormTokenPerIp',
+      'otcLimitRegisterPerDomainDaily',
+      'otcLimitRegisterPerDomainHourly',
+      'otcLimitSendGlobalHourly',
+      'otcLimitSendPerEmail',
+      'otcLimitSendPerEmailDaily',
+      'otcLimitSendPerEmailPerIp',
+      'otcLimitSendPerEmailPerIpDaily',
+      'otcLimitSendPerIpDaily',
+      'otcLimitSendPerIpDistinctEmails',
+      'otcLimitSendPerIpTotal',
+      'otcLimitVerifyPerEmailPerIp',
+      'otcLimitVerifyPerIp',
+      'subscriberLimitPerIp',
+      'subscriberLimitPerIpDaily',
+      'subscriberLimitSlackAlertsPerHour',
+    ],
+  } as const;
+
+  it.each(ABUSE_CONTROL_GROUPS)('tags exactly the %s settings', group => {
+    expect(abuseControlSettingKeys(group).sort()).toEqual([...pinned[group]]);
+  });
+
+  it('lists every tagged key once across the groups', () => {
+    const all = abuseControlSettingKeys();
+    expect(new Set(all).size).toBe(all.length);
+    expect(all.length).toBe(Object.values(pinned).flat().length);
+  });
+
+  // The abuse controls view hides a child while its parent is off, so an untagged parent
+  // leaves the child unreachable from that view.
+  it('tags the parent of every tagged child', () => {
+    const untaggedParents = abuseControlSettingKeys()
+      .map(key => settingsMap[key as keyof typeof settingsMap]?.dependsOn)
+      .filter((parent): parent is string => !!parent)
+      .filter(parent => !settingsMap[parent as keyof typeof settingsMap]?.abuseControl);
+    expect(untaggedParents).toEqual([]);
+  });
+
+  it('is carried by a contributed definition', () => {
+    registerContributedSettings([
+      makeContributedBooleanSetting({
+        key: 'ExtensionAbuseLever',
+        name: 'Extension abuse lever',
+        description: 'x',
+        defaultValue: false,
+        abuseControl: 'traffic',
+      }),
+    ]);
+    expect(resolveSettingDefinition('ExtensionAbuseLever')?.abuseControl).toBe('traffic');
+    expect(abuseControlSettingKeys('traffic')).toContain('ExtensionAbuseLever');
   });
 });

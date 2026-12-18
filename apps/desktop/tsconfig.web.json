@@ -26,5 +26,8 @@
     "src/renderer/src/**/*.tsx",
     "src/shared/**/*.ts",
     "src/preload/index.d.ts"
+  ],
+  "exclude": [
+    "src/shared/secureChannel/**"
   ]
 }

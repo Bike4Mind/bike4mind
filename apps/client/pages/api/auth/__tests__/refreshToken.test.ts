@@ -44,6 +44,52 @@ vi.mock('@server/auth/tokenGenerator', () => ({
     verifyRefreshToken: (...a: unknown[]) => mockVerifyRefreshToken(...a),
   },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    User: root.User,
+    userRepository: root.userRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/auth/AuthSessionModel', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    authSessionRepository: root.authSessionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/social/realtimeConnectionRepository', async importOriginal => {
+  const root = await import('@bike4mind/database');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    realtimeConnectionRepository: root.realtimeConnectionRepository,
+  };
+});
+vi.mock('@bike4mind/database/models/infra/security/SecretRotationModel', async importOriginal => {
+  const root = await import('@bike4mind/database/infra');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    secretRotationRepository: root.secretRotationRepository,
+  };
+});
+vi.mock('@bike4mind/auth/tokens', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    isTokenVersionCurrent: root.isTokenVersionCurrent,
+  };
+});
+vi.mock('@bike4mind/services/authSessionService', async importOriginal => {
+  const root = await import('@bike4mind/services');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    isOpaqueRefreshToken: root.authSessionService.isOpaqueRefreshToken,
+    rotateSession: root.authSessionService.rotateSession,
+    issueSession: root.authSessionService.issueSession,
+    revokeSession: root.authSessionService.revokeSession,
+  };
+});
 vi.mock('@bike4mind/database', () => ({
   User: {
     findById: (...a: unknown[]) =>
@@ -57,21 +103,15 @@ vi.mock('@bike4mind/server-utils/auth/impersonatorAccess', () => ({ isImpersonat
 vi.mock('@bike4mind/database/infra', () => ({
   secretRotationRepository: { findByKeyNameWithSecret: vi.fn().mockResolvedValue(null) },
 }));
-vi.mock('@bike4mind/services', async importOriginal => {
-  const actual = await importOriginal<typeof import('@bike4mind/services')>();
-  return {
-    isTokenVersionCurrent: () => true,
-    authSessionService: {
-      isOpaqueRefreshToken: (...a: unknown[]) => mockIsOpaque(...a),
-      rotateSession: (...a: unknown[]) => mockRotateSession(...a),
-      issueSession: (...a: unknown[]) => mockIssueSession(...a),
-      revokeSession: (...a: unknown[]) => mockRevokeSession(...a),
-    },
-    // The real account-state rule, so a state a stand-in copy could not express (a suspension)
-    // is actually exercised instead of silently passing.
-    userService: { accountBlockReasons: actual.userService.accountBlockReasons },
-  };
-});
+vi.mock('@bike4mind/services', () => ({
+  isTokenVersionCurrent: () => true,
+  authSessionService: {
+    isOpaqueRefreshToken: (...a: unknown[]) => mockIsOpaque(...a),
+    rotateSession: (...a: unknown[]) => mockRotateSession(...a),
+    issueSession: (...a: unknown[]) => mockIssueSession(...a),
+    revokeSession: (...a: unknown[]) => mockRevokeSession(...a),
+  },
+}));
 
 vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),

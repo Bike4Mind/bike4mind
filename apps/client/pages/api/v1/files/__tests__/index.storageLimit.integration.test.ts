@@ -55,17 +55,12 @@ vi.mock('@bike4mind/utils', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   getSettingsMap: vi.fn(async () => ({})),
 }));
+vi.mock('@bike4mind/utils/settings', () => import('@bike4mind/utils'));
 
-vi.mock('@bike4mind/services', async orig => {
-  const actual = await orig<Record<string, unknown>>();
-  return {
-    ...actual,
-    userApiKeyService: {
-      ...(actual.userApiKeyService as object),
-      validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
-    },
-  };
-});
+vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+}));
 
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -81,6 +76,32 @@ vi.mock('@bike4mind/database', async orig => {
     dataLakeRepository: { findByDatalakeTag: vi.fn().mockResolvedValue(null), find: vi.fn().mockResolvedValue([]) },
     dataLakeBatchRepository: { findById: vi.fn() },
     dataLakeAccessGrantRepository: { listByLake: vi.fn().mockResolvedValue([]) },
+    organizationRepository: { findById: vi.fn() },
+  };
+});
+vi.mock('@bike4mind/database/connect', () => ({
+  connectDB: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  const RealUser = actual.User as Record<string, unknown>;
+  return {
+    ...actual,
+    User: Object.assign(Object.create(RealUser), { findById: (...a: unknown[]) => mockFindUser(...a) }),
+    userRepository: { findById: (...a: unknown[]) => mockFindUser(...a) },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
+    adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(undefined) },
+  };
+});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig => {
+  const actual = await orig<Record<string, unknown>>();
+  return {
+    ...actual,
     organizationRepository: { findById: vi.fn() },
   };
 });

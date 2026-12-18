@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Box, CircularProgress, Typography } from '@mui/joy';
+import { realPx } from '@client/app/utils/pxToRem';
 import { type ReactArtifact, type HtmlArtifact, type SvgArtifact } from '@bike4mind/common';
 import ShowMoreButton from '@client/app/components/common/ShowMoreButton';
 import SafeSvgImage from '@client/app/components/common/SafeSvgImage';
@@ -224,7 +225,8 @@ const InlineArtifactPreview: React.FC<InlineArtifactPreviewProps> = ({
           // React grows to its rendered height (the sandbox reports it), bounded only by the
           // runaway ceiling. HTML is bounded by the caller's cap until the reader asks for
           // the rest, since a page can be arbitrarily long.
-          maxHeight: type === 'react' ? REACT_PREVIEW_MAX_HEIGHT : htmlFrameHeight,
+          // Real px, like the iframe inside: the sandbox reports its height in its own, unscaled px.
+          maxHeight: realPx(type === 'react' ? REACT_PREVIEW_MAX_HEIGHT : htmlFrameHeight),
           overflow: 'hidden',
           borderRadius: 'sm',
           // The canvas an artifact is drawn on, not a chrome surface. Neither a fragment

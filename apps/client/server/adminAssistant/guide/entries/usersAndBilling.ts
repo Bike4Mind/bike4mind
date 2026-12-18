@@ -10,7 +10,7 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     settings: [],
     howTo: [
       'Full admins click "Create role" and can start from a template (Support (read-only), Support agent, Billing, Trust & Safety, Platform settings). A template pre-fills the name and permissions, and the result is an ordinary role you can edit.',
-      'Click a role to edit its name, description and permissions. Changing permissions shows how many users it affects and asks for a reason. Adding delete, impersonate or export user data asks for one more confirmation.',
+      'Click a role to edit its name, description and permissions. Changing permissions shows how many users it affects and asks for a reason. Adding delete, impersonate, export user data or manage organizations asks for one more confirmation.',
       'A role can only be deleted once nobody holds it. Remove it from its members first.',
       'Delegated admins with support:read see the list read-only. Only full admins can create, edit or delete roles.',
     ],
@@ -226,7 +226,7 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     settings: [],
     howTo: [
       'Open Models, then Prices. Use the filter box to find a model id; each row shows input, output and audio rates, the date effective and the source.',
-      'Click Reprice on a row to add a new price taking effect now, with a note saying where it came from. Add price adds the first price for a model that has none.',
+      'Click Reprice on a row to add a new price taking effect now, with a note saying where it came from. Add price adds a price for a model that has none, or corrects a row whose tiers were keyed as lower bounds; enter a base rate and tiers as Above N tokens.',
       'Click History to see every past price for the model; Revert returns a row set by an admin or by discovery to the built-in rates.',
     ],
     keywords: ['model prices', 'reprice', 'token rates', 'provider cost', 'price history', 'seed pricing'],
@@ -249,7 +249,7 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     id: 'organizations-list',
     title: 'Organizations list',
     summary:
-      'List, search, create and edit organizations and personal workspaces. Each row shows type, users, billing contact and credits, with Edit, Members and a menu of billing actions.',
+      'List, search, create and edit organizations and personal workspaces. Each row shows type, users, billing contact and credits, with Edit, Members and a menu of billing actions. Opens with the orgs:manage permission; the billing, credit and profile edit actions need their own permissions or a full admin.',
     views: ['admin.organizations'],
     settings: [],
     howTo: [
@@ -258,6 +258,20 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
       'Click "Create Organization" to add one; the row menu holds Top up credits, View subscription, Adjust seats, Sync from Stripe, Convert to paid and Revoke grant where they apply.',
     ],
     keywords: ['teams', 'tenants', 'companies', 'create organization', 'org members', 'edit organization', 'seats'],
+  },
+  {
+    id: 'spaces-list',
+    title: 'Spaces list',
+    summary:
+      'Find any Space across every owner. Each row shows owner, member count, domains and created date. Open one to see members with email and role, and its domains. Needs the orgs:manage permission.',
+    views: ['admin.spaces'],
+    settings: [],
+    howTo: [
+      'Use "Search by name, exact owner email or username" to find a Space; sort by name or created date.',
+      'Click a row to open it. The members table has a row menu with "Remove from Space"; the header menu has "Delete Space".',
+      'Both actions need a reason. Deleting also needs the Space name typed, revokes its invites and links, releases its verified domains and tells the owner. The owner cannot be removed.',
+    ],
+    keywords: ['spaces', 'delete space', 'remove space member', 'space owner', 'space domains'],
   },
   {
     id: 'organization-credit-top-up',

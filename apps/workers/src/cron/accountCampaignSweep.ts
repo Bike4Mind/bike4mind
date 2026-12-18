@@ -27,6 +27,10 @@ import {
 import { userService } from '@bike4mind/services';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { truncateIp } from '@bike4mind/server-utils/utils/ip';
+import {
+  COMMON_FINGERPRINT_BASELINE_DAYS,
+  COMMON_FINGERPRINT_MIN_SIGNUPS,
+} from '@bike4mind/server-utils/auth/commonFingerprint';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { Resource } from 'sst';
 import {
@@ -36,6 +40,7 @@ import {
 } from '@workers/security/autoContainment/deviceLink';
 import { gradeStaleSignupBursts, liveStaleDetectionGradeDeps } from '@workers/security/shadowDetectionAutoGrade';
 import { systemAuditWriter } from '@workers/utils/systemAuditWriter';
+import { liveFastKeyFarmingDeps, sweepFastKeyFarming } from '@workers/security/fastKeyFarming';
 
 const AUTO_GRADE_ACTOR = 'shadow-detection-auto-grade';
 const AUTO_GRADE_DEFAULT_DAYS = 7;
@@ -43,9 +48,6 @@ const AUTO_GRADE_DEFAULT_DAYS = 7;
 export const ACCOUNT_CAMPAIGN_WINDOW_HOURS = 72;
 /** Newest signups scanned per run; a busier window is cut and reported as truncated. */
 export const ACCOUNT_CAMPAIGN_SCAN_LIMIT = 2_000;
-const COMMON_FINGERPRINT_BASELINE_DAYS = 30;
-/** A JA4 seen on this many signups over the baseline is a mainstream client, never evidence. */
-const COMMON_FINGERPRINT_MIN_SIGNUPS = 50;
 const COMMON_FINGERPRINT_LIMIT = 1_000;
 
 const STOP_MARGIN_MS = 60_000;
@@ -187,9 +189,19 @@ export async function handler(_event: unknown, context: Context) {
     logger.warn('Device-link sweep stopped before recording all linked accounts', { skipped: deviceLinks.skipped });
   }
 
+  // Shadow-only single-account signal (security/fastKeyFarming.ts): records detections, acts on no account.
+  const fastKeys = await sweepFastKeyFarming({
+    now: new Date(),
+    deps: liveFastKeyFarmingDeps(),
+    shouldStop: () => context.getRemainingTimeInMillis() < STOP_MARGIN_MS,
+    onError: (userId, error) => logger.error('Fast-key farming detection failed', { userId, error: String(error) }),
+  });
+  logger.log('Fast-key farming sweep finished', fastKeys);
+
   // Thrown after the whole run so one bad group cannot starve the rest, but the invocation still fails.
   if (report.failed > 0) throw new Error(`Account campaign sweep failed to record ${report.failed} group(s)`);
   if (deviceLinks.failed > 0) throw new Error(`Device-link sweep failed to record ${deviceLinks.failed} account(s)`);
+  if (fastKeys.failed > 0) throw new Error(`Fast-key farming sweep failed for ${fastKeys.failed} account(s)`);
   if (deviceLinks.assessFailed > 0) {
     throw new Error(`Device-link sweep recorded but failed to assess ${deviceLinks.assessFailed} account(s)`);
   }

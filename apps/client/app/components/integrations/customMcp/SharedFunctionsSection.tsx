@@ -56,6 +56,8 @@ export function SharedFunctionCard({
   const update = useUpdateSharedCallableFunctionReview();
   const approval = pending ? draftApproval : (fn.review?.approval ?? 'default');
   const status = STATUS[fn.status];
+  // A response from a server older than the field has none.
+  const mcp = fn.mcp ?? [];
 
   const onReview = () => {
     setError(null);
@@ -95,7 +97,7 @@ export function SharedFunctionCard({
         {VIA[fn.sharedVia]} by {fn.ownerName}, promotion {fn.pin.seq ?? ''}.{' '}
         {pending
           ? fn.review
-            ? 'Its name, description, or schemas changed since your review, so it cannot be called until you review it again.'
+            ? 'Its name, description, schemas, or MCP tools changed since your review, so it cannot be called until you review it again.'
             : 'It cannot be called until you review it.'
           : fn.status === 'disabled'
             ? 'You turned it off.'
@@ -173,9 +175,27 @@ export function SharedFunctionCard({
               </Box>
             )}
           </Stack>
+          <Stack gap="4px" data-testid="shared-function-mcp">
+            <Typography level="title-sm">MCP tools it calls on your connections</Typography>
+            {mcp.length === 0 ? (
+              <Typography level="body-sm" sx={{ color: 'text.secondary' }}>
+                None.
+              </Typography>
+            ) : (
+              <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                {mcp.map(({ server, tools }) => (
+                  <li key={server} data-testid="shared-function-mcp-item">
+                    <Typography level="body-sm">
+                      <code>{server}</code>: {tools.join(', ')}
+                    </Typography>
+                  </li>
+                ))}
+              </Box>
+            )}
+          </Stack>
           <Typography level="body-xs" sx={{ color: 'text.secondary' }}>
-            A review covers the name, description, and schemas, not the code. The owner can change the code and keep
-            your review; a change to any of those asks you to review again.
+            A review covers the name, description, schemas, and the MCP tools it may call, not the code. The owner can
+            change the code and keep your review; a change to any of those asks you to review again.
           </Typography>
           <Stack direction="row" gap="12px" alignItems="center" flexWrap="wrap">
             <Typography level="body-sm">Before a call in chat</Typography>

@@ -52,3 +52,70 @@ describe('the Orchestrate mini window preload', () => {
     ]);
   });
 });
+
+describe('the main preload Bob bridge', () => {
+  it('sends each Bob method on its own channel and unsubscribes run changes', async () => {
+    await import('./index');
+    const { ipcRenderer } = await import('electron');
+    const bob = (exposed.get('b4m') as { bob: Record<string, (...args: unknown[]) => unknown> }).bob;
+    expect(Object.keys(bob).sort()).toEqual([
+      'availability',
+      'onRunChanged',
+      'quota',
+      'read',
+      'screenshot',
+      'start',
+      'unwatch',
+      'watch',
+    ]);
+
+    const invoke = vi.mocked(ipcRenderer.invoke);
+    invoke.mockClear();
+    const request = { url: 'acme.io' };
+    const shot = { runId: 'r', view: 'phone' };
+    await bob.availability();
+    await bob.start(request);
+    await bob.read('r');
+    await bob.quota();
+    await bob.screenshot(shot);
+    await bob.watch('r');
+    await bob.unwatch('r');
+    expect(invoke.mock.calls).toEqual([
+      [IPC_CHANNELS.bobAvailability],
+      [IPC_CHANNELS.bobStart, request],
+      [IPC_CHANNELS.bobRead, 'r'],
+      [IPC_CHANNELS.bobQuota],
+      [IPC_CHANNELS.bobScreenshot, shot],
+      [IPC_CHANNELS.bobWatch, 'r'],
+      [IPC_CHANNELS.bobUnwatch, 'r'],
+    ]);
+
+    const listener = vi.fn();
+    const unsubscribe = bob.onRunChanged(listener) as () => void;
+    const on = vi.mocked(ipcRenderer.on);
+    const [channel, handler] = on.mock.calls.at(-1)!;
+    expect(channel).toBe(IPC_CHANNELS.bobRunChanged);
+    const event = { runId: 'r', stopped: { reason: 'settled' } };
+    (handler as (sender: unknown, payload: unknown) => void)({ sender: 'x' }, event);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(event);
+    unsubscribe();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(IPC_CHANNELS.bobRunChanged, handler);
+  });
+});
+
+describe('the installed-app preload', () => {
+  it('spells its channel exactly as IPC_CHANNELS does', async () => {
+    const { INSTALLED_APP_CHANNELS } = await import('./installedApp');
+    for (const [name, channel] of Object.entries(INSTALLED_APP_CHANNELS)) {
+      expect(IPC_CHANNELS[name as keyof typeof IPC_CHANNELS]).toBe(channel);
+    }
+  });
+
+  it('exposes only window.b4m.request, frozen', async () => {
+    await import('./installedApp');
+    expect([...exposed.keys()]).toEqual(['b4m']);
+    const api = exposed.get('b4m') as object;
+    expect(Object.keys(api)).toEqual(['request']);
+    expect(Object.isFrozen(api)).toBe(true);
+  });
+});

@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import {
   DAILY_ACTIVITY_REPORT_VERSION,
@@ -23,7 +24,7 @@ class DailyReportRepository extends BaseRepository<IDailyReportDocument> impleme
     return this.model.findOneAndUpdate(
       { date },
       { date, report, aiInsights, reportVersion: DAILY_ACTIVITY_REPORT_VERSION, updatedAt: new Date() },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 }
@@ -55,7 +56,7 @@ class WeeklyReportRepository extends BaseRepository<IWeeklyReportDocument> imple
     return this.model.findOneAndUpdate(
       { startDate, endDate },
       { startDate, endDate, report, aiInsights, reportVersion: WEEKLY_ACTIVITY_REPORT_VERSION, updatedAt: new Date() },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 }

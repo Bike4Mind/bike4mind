@@ -1,3 +1,4 @@
+import '../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
 import {
   ISubscriberDocument,
@@ -63,7 +64,7 @@ export class SubscriberRepository extends BaseRepository<ISubscriberDocument> im
           startingStorage: storage,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     if (!subscriber) {

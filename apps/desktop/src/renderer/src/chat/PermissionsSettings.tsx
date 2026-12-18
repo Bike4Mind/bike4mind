@@ -26,15 +26,16 @@ import {
   type ClaudeCodeSourceView,
   PERMISSION_LISTS,
   type PermissionList,
-  type PermissionRuleLists,
   type PermissionRuleView,
   type PermissionScope,
   type PermissionsState,
+  ruleListsOf,
 } from '@shared/permissions';
 import { hostChat } from '../host/hostChat';
 import { ChevronIcon } from './icons';
 import { thinScrollbarSx } from './layout';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import { signedInSiteOf } from '@shared/signedInSite';
 
 const LIST_LABEL: Record<PermissionList, string> = { allow: 'Allow', ask: 'Ask', deny: 'Deny' };
 const LIST_COLOR: Record<PermissionList, 'success' | 'warning' | 'danger'> = {
@@ -52,12 +53,6 @@ export function permissionsSummary(state: PermissionsState | null): string {
     ? state.claudeCode.reduce((total, source) => total + source.rules.filter(rule => !rule.problem).length, 0)
     : 0;
   return `${own} desktop rule${own === 1 ? '' : 's'}${state.shareClaudeCode ? `, ${shared} shared from Claude Code` : ''}`;
-}
-
-function toLists(rules: readonly PermissionRuleView[]): PermissionRuleLists {
-  const lists: PermissionRuleLists = { allow: [], ask: [], deny: [] };
-  for (const { rule, list } of rules) if (!lists[list].includes(rule)) lists[list].push(rule);
-  return lists;
 }
 
 function shortPath(path: string): string {
@@ -167,9 +162,20 @@ function RuleRow({
       />
       {draft === null ? (
         <Stack sx={{ flex: 1, minWidth: 0 }}>
-          <Typography level="body-sm" fontFamily="monospace" sx={{ overflowWrap: 'anywhere' }}>
-            {view.rule}
-          </Typography>
+          {signedInSiteOf(view.rule) ? (
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Typography level="body-sm" fontFamily="monospace" sx={{ overflowWrap: 'anywhere' }}>
+                {signedInSiteOf(view.rule)}
+              </Typography>
+              <Chip size="sm" variant="soft" color="neutral" data-testid="permissions-rule-signed-in-site">
+                Signed-in site
+              </Chip>
+            </Stack>
+          ) : (
+            <Typography level="body-sm" fontFamily="monospace" sx={{ overflowWrap: 'anywhere' }}>
+              {view.rule}
+            </Typography>
+          )}
           {view.problem && (
             <Typography level="body-xs" color="danger" data-testid="permissions-rule-problem">
               Not applied: {view.problem}
@@ -316,7 +322,7 @@ export function PermissionsSettings({
   const save = useCallback(
     async (next: PermissionRuleView[], target: PermissionScope = scope) =>
       mutate(async () => {
-        const result = await window.b4m.permissions.setRules(target, toLists(next));
+        const result = await window.b4m.permissions.setRules(target, ruleListsOf(next));
         if (result.ok) {
           setError(null);
           onState(result.state);
@@ -547,9 +553,54 @@ export function PermissionsSettings({
                 </Button>
               </Stack>
               <Typography level="body-xs" textColor="text.tertiary">
-                Use Claude Code syntax: Bash(git status:*), Read(~/notes/**), WebFetch(domain:example.com), or
-                mcp__server__tool.
+                Use Claude Code syntax: Bash(git status:*), Read(~/notes/**), WebFetch(domain:example.com),
+                BrowserSite(domain:example.com) (Desktop's own), or mcp__server__tool.
               </Typography>
+
+              <Typography level="title-sm" sx={{ pt: 1 }}>
+                Remembered launches
+              </Typography>
+              {state.launches.length === 0 ? (
+                <Typography level="body-sm" textColor="text.tertiary" data-testid="permissions-launches-empty">
+                  No remembered launches.
+                </Typography>
+              ) : (
+                <Stack spacing={0.75} data-testid="permissions-launches">
+                  {state.launches.map(launch => (
+                    <Stack
+                      key={`${launch.directory} ${launch.command}`}
+                      direction="row"
+                      spacing={1}
+                      alignItems="center"
+                      data-testid="permissions-launch-row"
+                    >
+                      <Box sx={{ flex: 1, minWidth: 0 }}>
+                        <Typography level="body-sm" fontFamily="monospace" sx={{ overflowWrap: 'anywhere' }}>
+                          {launch.command}
+                        </Typography>
+                        <Typography level="body-xs" textColor="text.tertiary" title={launch.directory}>
+                          {shortPath(launch.directory)}
+                        </Typography>
+                      </Box>
+                      <Button
+                        size="sm"
+                        variant="outlined"
+                        color="danger"
+                        onClick={() =>
+                          void mutate(async () => {
+                            setError(null);
+                            onState(await window.b4m.permissions.forgetLaunch(launch));
+                            return true;
+                          })
+                        }
+                        data-testid="permissions-launch-remove-btn"
+                      >
+                        Remove
+                      </Button>
+                    </Stack>
+                  ))}
+                </Stack>
+              )}
             </Stack>
           </Box>
 

@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import { FirecrawlApp } from './firecrawlApp';
 
-// firecrawl-js 1.x (and the zod-to-json-schema it uses) declare zod ^3, which has no release
-// patched for GHSA-mrhx-c7xc-m3w5. The `zod@<4.0.0` override in pnpm-workspace.yaml moves them
-// onto the patched zod 4; these tests fail if that override is dropped or stops applying.
+// firecrawl-js 4.x and the zod-to-json-schema it uses still accept zod 3, which has no release
+// patched for GHSA-mrhx-c7xc-m3w5. The `zod@<4.0.0` override in pnpm-workspace.yaml keeps them
+// on the patched zod 4; these tests fail if that override is dropped or stops applying.
 const PATCHED_ZOD = [4, 6, 6] as const;
 
 type PackageJson = { name: string; version: string };

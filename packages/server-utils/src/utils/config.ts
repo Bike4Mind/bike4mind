@@ -97,7 +97,8 @@ const Config = {
   MAIL_PORT: Resource.MAIL_PORT.value,
   MAIL_USERNAME: Resource.MAIL_USERNAME.value,
   MAIL_PASSWORD: Resource.MAIL_PASSWORD.value,
-  ANTHROPIC_API_KEY: Resource.ANTHROPIC_API_KEY.value,
+  // Read only to drain in-flight batches (batchAnthropicKeys); platform completions use the admin-setting key.
+  ANTHROPIC_API_KEY: readOptionalSecret('ANTHROPIC_API_KEY', () => Resource.ANTHROPIC_API_KEY.value),
   ANTHROPIC_ADMIN_API_KEY: readOptionalSecret('ANTHROPIC_ADMIN_API_KEY', () => Resource.ANTHROPIC_ADMIN_API_KEY.value),
   TURNSTILE_SECRET_KEY: readOptionalSecret('TURNSTILE_SECRET_KEY', () => Resource.TURNSTILE_SECRET_KEY.value),
   OPENAI_ADMIN_API_KEY: readOptionalSecret('OPENAI_ADMIN_API_KEY', () => Resource.OPENAI_ADMIN_API_KEY.value),
@@ -115,20 +116,13 @@ const Config = {
   // RSA private key for OIDC ID token signing (RS256). Base64-encoded PEM.
   // If not set, an ephemeral key is generated at startup (dev only).
   OAUTH_RSA_PRIVATE_KEY: readOptionalSecret('OAUTH_RSA_PRIVATE_KEY', () => Resource.OAUTH_RSA_PRIVATE_KEY.value),
+  // P-256 PEM signing relay tickets; parsed and validated in apps/client/server/remoteHosts/issueRelayTicket.ts.
+  RELAY_TICKET_SIGNING_KEY: unlessUnconfigured(
+    readOptionalSecret('RELAY_TICKET_SIGNING_KEY', () => Resource.RELAY_TICKET_SIGNING_KEY.value)
+  ),
   SECRET_ENCRYPTION_KEY_PREVIOUS: readOptionalSecret(
     'SECRET_ENCRYPTION_KEY_PREVIOUS',
     () => Resource.SECRET_ENCRYPTION_KEY_PREVIOUS.value
-  ),
-  // OptiHashi external-compute integration
-  OPTIHASHI_API_URL: readOptionalSecret('OPTIHASHI_API_URL', () => Resource.OPTIHASHI_API_URL.value),
-  OPTIHASHI_API_TOKEN: readOptionalSecret('OPTIHASHI_API_TOKEN', () => Resource.OPTIHASHI_API_TOKEN.value),
-  OPTIHASHI_WEBHOOK_SECRET: readOptionalSecret(
-    'OPTIHASHI_WEBHOOK_SECRET',
-    () => Resource.OPTIHASHI_WEBHOOK_SECRET.value
-  ),
-  OPTIHASHI_WEBHOOK_SECRET_PREVIOUS: readOptionalSecret(
-    'OPTIHASHI_WEBHOOK_SECRET_PREVIOUS',
-    () => Resource.OPTIHASHI_WEBHOOK_SECRET_PREVIOUS.value
   ),
   // Overwatch analytics integration
   OVERWATCH_INGEST_ENABLED: readOptionalSecret(
@@ -149,6 +143,14 @@ const Config = {
   ),
   // JSON map of product slug -> Slack webhook for the QA status alarm (server/qa/evaluateAlarm.ts).
   QA_ALARM_SLACK_WEBHOOKS: readOptionalSecret('QA_ALARM_SLACK_WEBHOOKS', () => Resource.QA_ALARM_SLACK_WEBHOOKS.value),
+  // Optional Atlas Administration API service account for the status page database view
+  // (apps/client/server/admin/statusPage/atlasReader.ts). All three unset or placeholder disables it.
+  STATUS_ATLAS_CLIENT_ID: readOptionalSecret('STATUS_ATLAS_CLIENT_ID', () => Resource.STATUS_ATLAS_CLIENT_ID.value),
+  STATUS_ATLAS_CLIENT_SECRET: readOptionalSecret(
+    'STATUS_ATLAS_CLIENT_SECRET',
+    () => Resource.STATUS_ATLAS_CLIENT_SECRET.value
+  ),
+  STATUS_ATLAS_PROJECT_ID: readOptionalSecret('STATUS_ATLAS_PROJECT_ID', () => Resource.STATUS_ATLAS_PROJECT_ID.value),
   STAGE: Resource.App.stage,
 } as const;
 

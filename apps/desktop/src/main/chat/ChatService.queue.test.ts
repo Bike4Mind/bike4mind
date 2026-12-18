@@ -274,6 +274,7 @@ describe('ChatService queued messages', () => {
 
     await finishReply(0);
     await waitForEvent('start', 1);
+    await waitForPost(2);
 
     expect(service.queuedMessages(id)).toEqual([]);
     const session = await service.getSession(id);
@@ -523,6 +524,7 @@ describe('ChatService queued messages', () => {
       // the ordinary way. The click that follows must not send a second copy.
       await finishReply(0);
       await waitForEvent('start', 1);
+      await waitForPost(2);
       service.sendQueuedNow(id, queuedId(queued));
 
       await new Promise(resolve => setTimeout(resolve, 100));

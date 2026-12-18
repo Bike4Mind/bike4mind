@@ -38,12 +38,14 @@ import {
   slackDevWorkspaceRepository,
   usageEventRepository,
   lakeAccessEventRepository,
+  lakeFollowRepository,
   scopedSettingsRepository,
 } from '@bike4mind/database';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '@bike4mind/server-utils/billing/userLimitEvents';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
 import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteToolDb';
+import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 import { NotFoundError, registerLambdaErrorHandlers } from '@bike4mind/utils';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { Logger } from '@bike4mind/observability';
@@ -67,7 +69,13 @@ import { getFilesStorage, getGeneratedImageStorage } from '@bike4mind/server-uti
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { summarizeSession, contextSummarizeSession } from '@bike4mind/server-utils/managers/sessionManager';
 import { accessibleBy } from '@casl/mongoose';
-import { isTerminalCreditRefusal, IUserDocument, Permission, stripSearchResultCardFences } from '@bike4mind/common';
+import {
+  isTerminalCreditRefusal,
+  IUserDocument,
+  ModerationThrottleError,
+  Permission,
+  stripSearchResultCardFences,
+} from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { getMcpClientAdapter } from '@bike4mind/server-utils/utils/getMcpClientAdapter';
 import { LLMEvents, SessionEvents } from '@bike4mind/server-utils/utils/eventBus';
@@ -129,6 +137,7 @@ export const getStaticOptions = () => {
       fabfilechunks: fabFileChunkRepository,
       dataLakes: dataLakeRepository,
       dataLakeAccessGrants: dataLakeAccessGrantRepository,
+      spaceMembership: lakeSpaceMembership,
       fallbackLakeSettings: fallbackLakeSettingsRepository,
       mementos: mementoRepository,
       projects: projectRepository,
@@ -182,6 +191,7 @@ export const getStaticOptions = () => {
       // in the tool) - this only wires the incident record, not the block.
       imageModerationIncidents,
       lakeAccessEvents: lakeAccessEventRepository,
+      lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
       ...lakeWriteToolDb,
     },
@@ -493,8 +503,11 @@ export const handler = withEventContext(async (event, logger) => {
       callableFunctionsResolver: () => resolveCallableFunctionsEnabled(user),
     });
   } catch (processError) {
-    // A credit or AI-access refusal fails identically on every retry, so it is an expected outcome, not a fault.
-    const isExpectedRefusal = isTerminalCreditRefusal(processError) || isAiAccessRefusal(processError);
+    // A credit, AI-access or moderation-throttle refusal fails identically on every retry, so it is an expected outcome, not a fault.
+    const isExpectedRefusal =
+      isTerminalCreditRefusal(processError) ||
+      isAiAccessRefusal(processError) ||
+      processError instanceof ModerationThrottleError;
     const failureLog = { questId: params.questId, error: processError };
     if (isExpectedRefusal) {
       logger.warn('[SLACK-NOTIFY] Chat processing refused before a reply was delivered', failureLog);

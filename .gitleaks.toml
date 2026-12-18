@@ -80,7 +80,7 @@ regexes = [
   # Literal ellipsis placeholder - used in console.log usage examples
   "mongodb(\\+srv)?://\\.\\.\\.",
   # Documentation example in echo statements - user:pass with known placeholder hostnames only
-  "mongodb(\\+srv)?://user:pass@(localhost|127\\.0\\.0\\.1|example\\.com|cluster\\.|docdb\\.|your-cluster)",
+  "mongodb(\\+srv)?://user:pass@(localhost|127\\.0\\.0\\.1|example\\.com|cluster\\.|your-cluster)",
   # Test-fixture placeholder host with no credentials (RFC 2606 reserved domain)
   "mongodb(\\+srv)?://db\\.example\\.org/"
 ]

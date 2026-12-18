@@ -69,6 +69,20 @@ describe('skinTokensSchema', () => {
     }
   );
 
+  it('accepts a partial dialogue override in a scene block', () => {
+    const tokens = { scenes: { office: { look: { dialogue: { light: { name: '#112233' }, radius: 6 } } } } };
+    expect(skinTokensSchema.safeParse(tokens).success).toBe(true);
+  });
+
+  it.each([
+    ['a url() paint', { light: { panel: 'url(https://example.test/a.png)' } }],
+    ['a free-form font', { font: 'Georgia; } body { display:none' }],
+    ['an unknown token', { light: { glow: '#112233' } }],
+    ['a radius out of range', { radius: 80 }],
+  ])('rejects a dialogue override with %s', (_label, dialogue) => {
+    expect(skinTokensSchema.safeParse({ scenes: { office: { look: { dialogue } } } }).success).toBe(false);
+  });
+
   it.each([
     'sprites/a.svg',
     'sprites/a.gif',

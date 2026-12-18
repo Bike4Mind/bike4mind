@@ -3,7 +3,6 @@ import type { IRevenueSnapshotDocument } from '@bike4mind/database';
 import type { PlanCatalog } from '../subscriptionsList/adminSubscriptionsQuery';
 
 vi.mock('@bike4mind/database', () => ({
-  convertPipelineForDocumentDB: vi.fn(),
   mongoose: {},
   revenueSnapshotRepository: {},
 }));

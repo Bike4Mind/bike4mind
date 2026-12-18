@@ -1,4 +1,5 @@
-import { userRepository, mcpServerRepository } from '@bike4mind/database';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { mcpServerRepository } from '@bike4mind/database/models/ai/McpServerModel';
 import { McpServerName } from '@bike4mind/common';
 import { getAtlassianOAuthConfig } from './atlassianConfig';
 import { encryptToken, decryptToken, encryptEnvVariables } from '../../security/tokenEncryption';

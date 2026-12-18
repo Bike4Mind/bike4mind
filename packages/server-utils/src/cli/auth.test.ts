@@ -12,8 +12,18 @@ vi.mock('../auth/sideAppRefusal', () => ({ recordSideAppRefusal: recordSideAppRe
 const mockIsMfaEnrollmentOwed = vi.fn(async (_user: unknown, _opts?: unknown) => false);
 const isApiKeyAccessAllowedMock = vi.hoisted(() => vi.fn(async (_user: unknown, _billing?: unknown) => true));
 const assertCliSessionAllowedMock = vi.hoisted(() =>
-  vi.fn(async (_user: unknown, _sid?: string, _options?: { requireApiAccess?: boolean }) => undefined)
+  vi.fn(async (_user: unknown, _session: unknown, _options?: { requireApiAccess?: boolean }) => undefined)
 );
+const liveSession = (over: Record<string, unknown> = {}) => ({
+  sid: 'sid-1',
+  userId: 'u1',
+  createdVia: 'password',
+  clientId: null,
+  revokedAt: null,
+  expiresAt: new Date(Date.now() + 60_000),
+  ...over,
+});
+const mockFindBySid = vi.hoisted(() => vi.fn());
 vi.mock('../utils/apiKeyAccessGate', async () => {
   const { ForbiddenError } = await import('../utils/errors');
   const message = 'API keys require an active paid subscription';
@@ -42,6 +52,9 @@ vi.mock('@bike4mind/database', () => ({
   User: { findById: vi.fn() },
   userApiKeyRepository: { findById: vi.fn() },
   cacheRepository: {},
+  authSessionRepository: { findBySid: (...args: unknown[]) => mockFindBySid(...args) },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/AdminRoleModel', () => ({
   adminRoleRepository: { findByIds: (...args: unknown[]) => mockFindAdminRoles(...args) },
 }));
 
@@ -553,6 +566,11 @@ describe('verifyEmbedApiKey (embed credential-class gates)', () => {
     expect(info.organizationId).toBe('org-1');
   });
 
+  it('carries identifiedOnly through, since the session and chat routes refuse anonymous use on it', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...validEmbed, identifiedOnly: true });
+    expect((await verifyEmbedApiKey({})).identifiedOnly).toBe(true);
+  });
+
   it('rejects a key without the embed:chat scope', async () => {
     vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
       ...validEmbed,
@@ -613,6 +631,11 @@ describe('verifyEmbedKeyById (session-token path re-validation)', () => {
     vi.mocked(userApiKeyService.validateUserApiKeyById).mockResolvedValue(validResult);
     const info = await verifyEmbedKeyById('key-1');
     expect(info).toMatchObject({ keyId: 'key-1', agentId: 'agent-1', organizationId: 'org-1' });
+  });
+
+  it('carries identifiedOnly through on the session-token path', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKeyById).mockResolvedValue({ ...validResult, identifiedOnly: true });
+    expect((await verifyEmbedKeyById('key-1')).identifiedOnly).toBe(true);
   });
 
   it('rejects a revoked/disabled key (revocation caught within the token TTL)', async () => {
@@ -745,6 +768,67 @@ describe('verifyApiKey scope gate', () => {
       additionalInfo: { required_scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE] },
     });
     await expect(rejection).rejects.toThrow('requires ai:chat or ai:generate');
+  });
+});
+
+describe('verifyApiKey MCP keys', () => {
+  beforeEach(() => {
+    vi.mocked(extractApiKeyFromHeaders).mockReturnValue('b4m_live_somekey');
+    vi.mocked(userApiKeyService.validateUserApiKey).mockReset();
+    vi.mocked(User.findById).mockReset();
+    vi.mocked(User.findById).mockResolvedValue({ id: 'u1', isBanned: false });
+  });
+
+  it('refuses an MCP key with a 403', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
+      isValid: true,
+      userId: 'u1',
+      keyId: 'k1',
+      scopes: [ApiKeyScope.ME_READ],
+      rateLimit: { requestsPerMinute: 10, requestsPerDay: 100 },
+      explicitScopeOnly: true,
+    });
+    const rejection = verifyApiKey({});
+    await expect(rejection).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(rejection).rejects.toMatchObject({ statusCode: 403 });
+    expect(vi.mocked(userApiKeyService.validateUserApiKey).mock.calls[0][2]).toMatchObject({ recordUse: false });
+  });
+
+  const mcpKey = {
+    isValid: true,
+    userId: 'u1',
+    keyId: 'k1',
+    scopes: [ApiKeyScope.AI_CHAT],
+    rateLimit: { requestsPerMinute: 10, requestsPerDay: 100 },
+    explicitScopeOnly: true,
+  };
+
+  it('admits an MCP key when the caller allows them, with the key flagged explicitScopeOnly', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue(mcpKey);
+    await expect(
+      verifyApiKey({}, { allowMcpKeys: true, requiredScopes: [ApiKeyScope.AI_CHAT] })
+    ).resolves.toMatchObject({ keyId: 'k1', explicitScopeOnly: true });
+  });
+
+  it('still checks the required scopes of an admitted MCP key', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...mcpKey, scopes: [ApiKeyScope.ME_READ] });
+    const rejection = verifyApiKey(
+      {},
+      { allowMcpKeys: true, requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE] }
+    );
+    await expect(rejection).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(rejection).rejects.toThrow('requires ai:chat or ai:generate');
+  });
+
+  it('does not admit an exchange key through allowMcpKeys', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...mcpKey, oauthExchangeClientId: 'client-1' });
+    await expect(verifyApiKey({}, { allowMcpKeys: true })).rejects.toBeInstanceOf(ForbiddenError);
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
+      ...mcpKey,
+      explicitScopeOnly: false,
+      oauthExchangeClientId: 'client-1',
+    });
+    await expect(verifyApiKey({}, { allowMcpKeys: true })).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
 
@@ -1091,18 +1175,26 @@ describe('verifyJwtToken paid-only switch for CLI sessions', () => {
     vi.mocked(User.findById).mockResolvedValue({ id: 'u1', aupAcceptedVersion: 'v1' });
     mockIsMfaEnrollmentOwed.mockReset().mockResolvedValue(false);
     assertCliSessionAllowedMock.mockReset().mockResolvedValue(undefined);
+    mockFindBySid.mockReset().mockResolvedValue(liveSession());
   });
 
-  it('checks the session the token names, so pre-existing CLI sessions are covered', async () => {
+  it('hands the gate the session row it already loaded, without a second read', async () => {
     await verifyJwtToken(jwt.sign({ id: 'u1', sid: 'sid-1' }, 'test-secret'));
-    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), 'sid-1', {});
+    expect(mockFindBySid).toHaveBeenCalledTimes(1);
+    expect(mockFindBySid).toHaveBeenCalledWith('sid-1');
+    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'u1' }),
+      expect.objectContaining({ sid: 'sid-1' }),
+      {}
+    );
   });
 
   it('requires access for dedicated CLI surfaces even for a legacy JWT without a session id', async () => {
     await verifyJwtToken(jwt.sign({ id: 'u1' }, 'test-secret'), { requireApiAccess: true });
-    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), undefined, {
+    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), null, {
       requireApiAccess: true,
     });
+    expect(mockFindBySid).not.toHaveBeenCalled();
   });
 
   it('maps session and subscription lookup failures to server errors', async () => {
@@ -1121,6 +1213,55 @@ describe('verifyJwtToken paid-only switch for CLI sessions', () => {
       statusCode: 403,
       message: 'The CLI and desktop app require an active paid subscription',
     });
+  });
+});
+
+describe('verifyJwtToken session liveness', () => {
+  const signWithSid = () => jwt.sign({ id: 'u1', sid: 'sid-1' }, 'test-secret');
+
+  beforeEach(() => {
+    vi.mocked(User.findById).mockReset();
+    vi.mocked(User.findById).mockResolvedValue({ id: 'u1', aupAcceptedVersion: 'v1' });
+    mockIsMfaEnrollmentOwed.mockReset().mockResolvedValue(false);
+    assertCliSessionAllowedMock.mockReset().mockResolvedValue(undefined);
+    mockFindBySid.mockReset().mockResolvedValue(liveSession());
+  });
+
+  it.each([
+    ['revoked', liveSession({ revokedAt: new Date() })],
+    ['expired', liveSession({ expiresAt: new Date(Date.now() - 1000) })],
+    ['owned by another user', liveSession({ userId: 'u2' })],
+    ['missing', null],
+  ])('rejects a token whose session is %s with a 401', async (_label, session) => {
+    mockFindBySid.mockResolvedValue(session);
+    await expect(verifyJwtToken(signWithSid())).rejects.toMatchObject({
+      statusCode: 401,
+      message: 'Session expired',
+    });
+    expect(assertCliSessionAllowedMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an admin', { isAdmin: true }],
+    ['a developer-tagged user', { tags: ['developer'] }],
+  ])('rejects a revoked session for %s, ahead of the gate that exempts them', async (_label, over) => {
+    vi.mocked(User.findById).mockResolvedValue({ id: 'u1', aupAcceptedVersion: 'v1', ...over });
+    mockFindBySid.mockResolvedValue(liveSession({ revokedAt: new Date() }));
+    await expect(verifyJwtToken(signWithSid())).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  it('turns a session lookup failure into a 5xx, not a 401', async () => {
+    mockFindBySid.mockRejectedValue(new Error('database down'));
+    await expect(verifyJwtToken(signWithSid())).rejects.toMatchObject({ statusCode: 500 });
+  });
+
+  it('accepts a sid-less legacy token without reading a session', async () => {
+    await expect(verifyJwtToken(jwt.sign({ id: 'u1' }, 'test-secret'))).resolves.toMatchObject({ id: 'u1' });
+    expect(mockFindBySid).not.toHaveBeenCalled();
+  });
+
+  it('accepts a token whose session is live', async () => {
+    await expect(verifyJwtToken(signWithSid())).resolves.toMatchObject({ id: 'u1' });
   });
 });
 

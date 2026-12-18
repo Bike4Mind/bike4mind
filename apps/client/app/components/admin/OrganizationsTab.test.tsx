@@ -63,6 +63,13 @@ const usePendingMutation = (action: (...args: unknown[]) => Promise<unknown>) =>
 const ORG_A = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const ORG_B = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 
+const adminUser = vi.hoisted(() => ({
+  current: { id: 'admin-1', isAdmin: true, adminPermissions: [] as string[], roleAdminPermissions: [] as string[] },
+}));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: adminUser.current }) }));
+const FULL_ADMIN = adminUser.current;
+const DELEGATE = { id: 'delegate-1', isAdmin: false, adminPermissions: ['orgs:manage'], roleAdminPermissions: [] };
+
 const appTheme = extendTheme({ ...getThemeConfig() });
 
 const organization = (id: string, name: string) => ({
@@ -98,6 +105,7 @@ const renderTab = () =>
   );
 
 beforeEach(() => {
+  adminUser.current = FULL_ADMIN;
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.info).mockClear();
   vi.mocked(openInNewTab).mockClear();
@@ -429,5 +437,34 @@ describe('OrganizationsTab', () => {
         reason: 'Undo: Customer request',
       })
     );
+  });
+});
+
+describe('OrganizationsTab - orgs:manage delegate', () => {
+  it('skips the grants request and disables credit actions while keeping create enabled', () => {
+    adminUser.current = DELEGATE;
+    useAdminOrgGrantsMock.mockReturnValue({ data: [{ id: 'c'.repeat(24), ownerId: ORG_A }] });
+    renderTab();
+
+    expect(useAdminOrgGrantsMock).toHaveBeenCalledWith({ enabled: false });
+    expect(screen.getByTestId('admin-organizations-create-btn')).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId(`org-actions-${ORG_A}`));
+    for (const id of ['topup-credits', 'adjust-seats', 'convert-to-paid', 'revoke-grant']) {
+      expect(screen.getByTestId(`${id}-${ORG_A}`)).toHaveAttribute('aria-disabled', 'true');
+    }
+  });
+
+  it('disables Sync from Stripe, since the Subscriptions tab it opens needs a credits read', () => {
+    adminUser.current = DELEGATE;
+    useAdminOrgGrantsMock.mockReturnValue({ data: [{ id: 'c'.repeat(24), ownerId: ORG_A }] });
+    renderTab();
+
+    fireEvent.click(screen.getByTestId(`org-actions-${ORG_B}`));
+    expect(screen.getByTestId(`sync-from-stripe-${ORG_B}`)).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('loads grants for a full admin', () => {
+    renderTab();
+    expect(useAdminOrgGrantsMock).toHaveBeenCalledWith({ enabled: true });
   });
 });

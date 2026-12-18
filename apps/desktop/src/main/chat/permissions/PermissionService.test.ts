@@ -1,11 +1,18 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeFsWatch } from '../../../../test-utils/fakeFsWatch';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings';
 import { PermissionRuleStore } from './PermissionRuleStore';
 import { PermissionService } from './PermissionService';
 import type { PermissionSubject } from './rules';
+
+vi.mock('node:fs', async importOriginal => {
+  const { fakeFsWatch: fake } = await import('../../../../test-utils/fakeFsWatch');
+  return { ...(await importOriginal<typeof import('node:fs')>()), watch: fake.watch };
+});
 
 const bash = (command: string): PermissionSubject => ({
   tool: 'bash_execute',
@@ -18,9 +25,9 @@ async function writeSettings(path: string, permissions: Record<string, unknown>)
 }
 
 /**
- * Save until the watcher has picked the change up. macOS can drop an event that lands within
- * milliseconds of a watch starting, which a person editing the file never hits; saving again is
- * what an editor would do.
+ * Save, tell the watchers about it, and wait until the service has applied it. The events are
+ * delivered by hand because real ones are dropped under load; saving again is what an editor would
+ * do if the service had not caught up.
  */
 async function savedUntil(
   path: string,
@@ -33,6 +40,7 @@ async function savedUntil(
     // A dropped mkdir event is only seen again if the folder is made again.
     if (recreateFolder) await rm(join(path, '..'), { recursive: true, force: true });
     await writeSettings(path, permissions);
+    fakeFsWatch.emitChange(join(path, '..'), path);
     const until = Date.now() + 500;
     while (Date.now() < until) {
       if (await applied()) return;
@@ -43,6 +51,7 @@ async function savedUntil(
 }
 
 describe('PermissionService', () => {
+  beforeAll(requireOutsideSandbox);
   let home: string;
   let project: string;
   let userData: string;
@@ -78,6 +87,7 @@ describe('PermissionService', () => {
     (await service.rulesFor(scope)).evaluate(subject);
 
   beforeEach(async () => {
+    fakeFsWatch.reset();
     const root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-permissions-')));
     home = join(root, 'home');
     project = join(root, 'project');
@@ -273,6 +283,270 @@ describe('PermissionService', () => {
     const stored = await new PermissionRuleStore(join(userData, 'permission-rules.json')).read();
     expect(stored.projects[project]?.allow ?? []).toEqual([]);
   });
+
+  describe('remembered launches', () => {
+    const dev = () => ({ directory: project, command: 'pnpm dev', script: 'electron-vite dev' });
+
+    it('matches only the folder, command and script that were approved', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+
+      expect(await service.isLaunchRemembered(dev())).toBe(true);
+      expect(await service.isLaunchRemembered({ ...dev(), command: 'pnpm start' })).toBe(false);
+      expect(await service.isLaunchRemembered({ ...dev(), directory: join(project, 'other') })).toBe(false);
+      expect(await service.isLaunchRemembered({ ...dev(), script: 'electron-vite dev --host' })).toBe(false);
+      expect(await service.isLaunchRemembered({ directory: project, command: 'pnpm dev' })).toBe(false);
+    });
+
+    it('keeps one entry per folder and command, the newest script winning', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+      await service.rememberLaunch({ ...dev(), script: 'electron-vite dev --host' });
+
+      expect((await service.state()).launches).toEqual([{ directory: project, command: 'pnpm dev' }]);
+      expect(await service.isLaunchRemembered(dev())).toBe(false);
+      expect(await service.isLaunchRemembered({ ...dev(), script: 'electron-vite dev --host' })).toBe(true);
+    });
+
+    it('forgets a launch, so it asks again, and survives a restart until then', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+      build();
+      await service.start();
+      expect(await service.isLaunchRemembered(dev())).toBe(true);
+
+      const state = await service.forgetLaunch({ directory: project, command: 'pnpm dev' });
+
+      expect(state.launches).toEqual([]);
+      expect(await service.isLaunchRemembered(dev())).toBe(false);
+    });
+
+    it('leaves the other launches when one is forgotten', async () => {
+      await service.start();
+      await service.rememberLaunch(dev());
+      await service.rememberLaunch({ directory: project, command: 'pnpm storybook' });
+
+      const state = await service.forgetLaunch({ directory: project, command: 'pnpm dev' });
+
+      expect(state.launches).toEqual([{ directory: project, command: 'pnpm storybook' }]);
+    });
+  });
+});
+
+describe('PermissionService in a git worktree', () => {
+  beforeAll(requireOutsideSandbox);
+  let root: string;
+  let home: string;
+  let main: string;
+  let worktree: string;
+  let userData: string;
+  let trusted: Set<string>;
+  let warn: ReturnType<typeof vi.fn<(message: string) => void>>;
+  let claudeCode: ClaudeCodeSettings;
+  let service: PermissionService;
+  let changes: number;
+  const worktrees = new Map<string, string>();
+
+  const decide = async (subject: PermissionSubject, directory = worktree) =>
+    (await service.rulesFor({ project: directory, workingDirectory: directory })).evaluate(subject);
+  const mainLocal = () => join(main, '.claude', 'settings.local.json');
+  const mainShared = () => join(main, '.claude', 'settings.json');
+
+  beforeEach(async () => {
+    fakeFsWatch.reset();
+    root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-permissions-worktree-')));
+    home = join(root, 'home');
+    main = join(root, 'repo');
+    worktree = join(root, 'repo', '.b4m', 'worktrees', 'feature');
+    userData = join(root, 'userData');
+    await mkdir(home, { recursive: true });
+    await mkdir(worktree, { recursive: true });
+    worktrees.clear();
+    worktrees.set(worktree, main);
+    trusted = new Set([worktree]);
+    warn = vi.fn<(message: string) => void>();
+    changes = 0;
+    const mainCheckoutOf = vi.fn(async (directory: string) => worktrees.get(directory) ?? null);
+    claudeCode = new ClaudeCodeSettings({
+      home,
+      managedPath: join(root, 'managed', 'managed-settings.json'),
+      logger: { warn },
+      debounceMs: 20,
+      mainCheckoutOf,
+      onChange: () => {
+        changes++;
+        service.invalidate();
+      },
+    });
+    service = new PermissionService({
+      store: new PermissionRuleStore(join(userData, 'permission-rules.json')),
+      claudeCode,
+      isTrusted: async directory => trusted.has(directory),
+      home,
+      protectedRoots: [userData, join(home, '.claude')],
+      logger: { warn },
+    });
+  });
+
+  afterEach(async () => {
+    claudeCode.dispose();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("applies the main checkout's local allow, ask and deny rules under their own source label", async () => {
+    await writeSettings(mainLocal(), {
+      allow: ['Bash(make:*)'],
+      ask: ['Bash(git push:*)'],
+      deny: ['Bash(rm:*)'],
+    });
+    await service.start();
+
+    const source = {
+      id: `cc-project-local-main:${worktree}`,
+      label: 'Claude Code project (local, main checkout)',
+      path: mainLocal(),
+    };
+    expect(await decide(bash('make test'))).toMatchObject({ decision: 'allow', rule: { source } });
+    expect(await decide(bash('git push'))).toMatchObject({ decision: 'ask', rule: { source } });
+    expect(await decide(bash('rm x'))).toMatchObject({ decision: 'deny', rule: { source } });
+    expect((await service.state()).claudeCode.find(view => view.id === source.id)).toMatchObject({
+      label: `Claude Code project (local, main checkout): ${worktree}`,
+      path: mainLocal(),
+      status: 'loaded',
+    });
+  });
+
+  it("ignores the main checkout's allows until the project is trusted, keeping its asks and denies", async () => {
+    trusted.clear();
+    await writeSettings(mainLocal(), { allow: ['Bash(make:*)'], ask: ['Bash(git push:*)'], deny: ['Bash(rm:*)'] });
+    await service.start();
+
+    expect((await decide(bash('make test'))).decision).toBeNull();
+    expect((await decide(bash('git push'))).decision).toBe('ask');
+    expect((await decide(bash('rm x'))).decision).toBe('deny');
+    expect(
+      (await service.state()).claudeCode.find(view => view.id === `cc-project-local-main:${worktree}`)?.note
+    ).toMatch(/not trusted/);
+
+    trusted.add(worktree);
+    service.invalidate();
+    expect((await decide(bash('make test'))).decision).toBe('allow');
+  });
+
+  it("resolves the main checkout's path rules against the worktree", async () => {
+    await writeSettings(mainLocal(), { allow: ['Edit(/notes.md)'] });
+    await service.start();
+    const rules = await service.rulesFor({ project: worktree, workingDirectory: worktree });
+    expect(rules.evaluate({ tool: 'file_write', paths: [join(worktree, 'notes.md')] }).decision).toBe('allow');
+    expect(rules.evaluate({ tool: 'file_write', paths: [join(main, 'notes.md')] }).decision).toBeNull();
+  });
+
+  it("keeps the worktree's own file over the main checkout's, file by file", async () => {
+    await writeSettings(mainLocal(), { allow: ['Bash(make:*)'] });
+    await writeSettings(join(worktree, '.claude', 'settings.local.json'), { allow: ['Bash(npm test)'] });
+    await writeSettings(mainShared(), { deny: ['Bash(curl:*)'] });
+    await service.start();
+
+    expect((await decide(bash('make test'))).decision).toBeNull();
+    expect(await decide(bash('npm test'))).toMatchObject({
+      decision: 'allow',
+      rule: { source: { id: `cc-project-local:${worktree}` } },
+    });
+    // The worktree has no settings.json of its own, so the main checkout's applies.
+    expect(await decide(bash('curl x'))).toMatchObject({
+      decision: 'deny',
+      rule: { source: { id: `cc-project-main:${worktree}`, label: 'Claude Code project (main checkout)' } },
+    });
+    const ids = (await service.state()).claudeCode.map(view => view.id);
+    expect(ids).toContain(`cc-project-local:${worktree}`);
+    expect(ids).not.toContain(`cc-project-local-main:${worktree}`);
+    expect(ids).toContain(`cc-project-main:${worktree}`);
+    expect(ids).not.toContain(`cc-project:${worktree}`);
+  });
+
+  it("drops the main checkout's shared file once the worktree has its own", async () => {
+    await writeSettings(mainShared(), { deny: ['Bash(curl:*)'] });
+    await writeSettings(join(worktree, '.claude', 'settings.json'), { ask: ['Bash(curl:*)'] });
+    await service.start();
+    expect(await decide(bash('curl x'))).toMatchObject({
+      decision: 'ask',
+      rule: { source: { id: `cc-project:${worktree}` } },
+    });
+  });
+
+  it('reads nothing from elsewhere for a folder that is not a worktree', async () => {
+    await writeSettings(mainLocal(), { allow: ['Bash(make:*)'], deny: ['Bash(rm:*)'] });
+    const other = join(root, 'other');
+    await mkdir(other);
+    trusted.add(other);
+    await service.start();
+
+    expect((await decide(bash('rm x'), other)).decision).toBeNull();
+    expect((await service.state()).claudeCode.map(view => view.id)).toEqual([
+      'cc-managed',
+      'cc-user-local',
+      'cc-user',
+      `cc-project-local:${other}`,
+      `cc-project:${other}`,
+    ]);
+  });
+
+  it('gives each worktree of one repository the main checkout rules, under the main checkout too', async () => {
+    const second = join(root, 'repo', '.b4m', 'worktrees', 'second');
+    await mkdir(second, { recursive: true });
+    worktrees.set(second, main);
+    trusted.add(second).add(main);
+    await writeSettings(mainLocal(), { allow: ['Bash(make:*)'] });
+    await service.start();
+
+    expect((await decide(bash('make'))).decision).toBe('allow');
+    expect((await decide(bash('make'), second)).decision).toBe('allow');
+    expect(await decide(bash('make'), main)).toMatchObject({
+      decision: 'allow',
+      rule: { source: { id: `cc-project-local:${main}` } },
+    });
+    expect((await decide(bash('make'))).decision).toBe('allow');
+  });
+
+  it('carries on without the main checkout when it is gone or its file cannot be read', async () => {
+    await rm(main, { recursive: true, force: true });
+    await mkdir(worktree, { recursive: true });
+    await writeSettings(join(worktree, '.claude', 'settings.json'), { allow: ['Bash(make:*)'] });
+    worktrees.set(worktree, join(root, 'gone'));
+    await service.start();
+    expect((await decide(bash('make'))).decision).toBe('allow');
+
+    const unreadable = join(root, 'unreadable');
+    const unreadableWorktree = join(root, 'wt-unreadable');
+    await mkdir(unreadableWorktree);
+    worktrees.set(unreadableWorktree, unreadable);
+    trusted.add(unreadableWorktree);
+    await mkdir(join(unreadable, '.claude'), { recursive: true });
+    await writeFile(join(unreadable, '.claude', 'settings.local.json'), '{broken');
+    expect((await decide(bash('make'), unreadableWorktree)).decision).toBeNull();
+    expect(
+      (await service.state()).claudeCode.find(view => view.id === `cc-project-local-main:${unreadableWorktree}`)
+    ).toMatchObject({ status: 'unreadable', note: expect.stringMatching(/skipped/) });
+  });
+
+  it('still refuses a worktree whose own file cannot be read, whatever the main checkout holds', async () => {
+    await writeSettings(mainLocal(), { allow: ['Bash(make:*)'] });
+    await mkdir(join(worktree, '.claude'), { recursive: true });
+    await writeFile(join(worktree, '.claude', 'settings.local.json'), '{broken');
+    await service.start();
+    await expect(decide(bash('make'))).rejects.toThrow('Cannot read permission rules');
+  });
+
+  it("reloads the main checkout's file after an edit, with no restart", async () => {
+    await service.start();
+    expect((await decide(bash('make'))).decision).toBeNull();
+    await savedUntil(
+      mainLocal(),
+      { allow: ['Bash(make:*)'] },
+      async () => changes > 0 && (await decide(bash('make'))).decision === 'allow',
+      { recreateFolder: true }
+    );
+  });
 });
 
 describe('PermissionRuleStore', () => {
@@ -289,6 +563,7 @@ describe('PermissionRuleStore', () => {
       shareClaudeCode: false,
       user: { allow: ['Bash(ls:*)'], ask: ['WebSearch'], deny: [] },
       projects: { '/work/x': { allow: [], ask: [], deny: ['Bash(rm:*)'] } },
+      launches: [],
     });
     expect((await stat(path)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await readFile(path, 'utf8')).shareClaudeCode).toBe(false);
@@ -341,6 +616,7 @@ describe('PermissionRuleStore', () => {
         shareClaudeCode: true,
         user: { allow: [], ask: [], deny: [] },
         projects: {},
+        launches: [],
       });
     }
     await expect(new PermissionRuleStore(join(dir, 'bad.json')).read()).rejects.toThrow();

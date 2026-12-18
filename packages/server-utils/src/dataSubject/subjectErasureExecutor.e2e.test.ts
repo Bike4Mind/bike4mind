@@ -17,6 +17,8 @@ import {
 } from './placeholder';
 import { SubjectErasureExecutor } from './subjectErasureExecutor';
 import { SubjectErasurePlan, unerased } from './subjectErasurePlan';
+import { assertEntryStructure } from './registryStructure';
+import { SubjectRecordExport } from './subjectRecordExport';
 import type { DataHolderRegistry } from './types';
 
 vi.mock('sst', () => ({ Resource: new Proxy({}, { get: () => ({ value: 'test', name: 'test' }) }) }));
@@ -76,6 +78,12 @@ const Access = mongoose.model('DsxAccess', new Schema({ viewerId: ObjectId }));
 const AccessQuery = mongoose.model('DsxAccessQuery', new Schema({ accessId: ObjectId, text: String }));
 const Invoice = mongoose.model('DsxInvoice', new Schema({ ownerId: ObjectId }));
 const InvoiceLine = mongoose.model('DsxInvoiceLine', new Schema({ invoiceId: ObjectId }));
+const NotebookAlias = mongoose.model('DsxNotebookAlias', new Schema({ ownerId: ObjectId }), Notebook.collection.name);
+const Discussion = mongoose.model(
+  'DsxDiscussion',
+  new Schema({ ownerId: ObjectId, rootId: String, body: { type: String, required: true }, section: String })
+);
+const Board = mongoose.model('DsxBoard', new Schema({ ownerId: ObjectId, shared: Boolean, title: String }));
 
 const childRegistry: DataHolderRegistry = {
   DsxNotebook: { kind: 'holder', references: [{ path: 'ownerId', matchBy: 'userId', action: 'deleteDocument' }] },
@@ -182,7 +190,7 @@ const raw = (model: { collection: mongoose.Collection }) => model.collection.fin
 async function seedPerson() {
   const me = await Person.create({ email: 'Me@Example.com' });
   const other = await Person.create({ email: 'them@example.com', invitedBy: me._id });
-  return { me, other, subject: { userId: me.id as string, email: 'me@example.com' } };
+  return { me, other, subject: { userId: me.id as string, emails: ['me@example.com'] } };
 }
 
 describe('SubjectErasureExecutor', () => {
@@ -278,7 +286,7 @@ describe('SubjectErasureExecutor', () => {
 
     await new SubjectErasureExecutor(first.subject, noLease, registry).run();
     await new SubjectErasureExecutor(
-      { userId: second.id as string, email: 'second@example.com' },
+      { userId: second.id as string, emails: ['second@example.com'] },
       noLease,
       registry
     ).run();
@@ -453,7 +461,7 @@ describe('SubjectErasureExecutor', () => {
 describe('SubjectErasureExecutor with viaParent children', () => {
   const me = new mongoose.Types.ObjectId();
   const other = new mongoose.Types.ObjectId();
-  const subject = { userId: me.toString(), email: null };
+  const subject = { userId: me.toString(), emails: [] };
 
   it('deletes children with their parent, anonymizes attribution and keeps a retained parent whole', async () => {
     const mine = await Notebook.create({ ownerId: me });
@@ -520,5 +528,136 @@ describe('SubjectErasureExecutor with viaParent children', () => {
     expect(await Message.collection.countDocuments({ notebookId: notebook._id })).toBe(0);
     expect(await AccessQuery.collection.countDocuments({ accessId: access._id })).toBe(0);
     expect((await Access.collection.findOne({ _id: access._id }))?.viewerId).toEqual(DELETED_USER_OBJECT_ID);
+  });
+});
+
+describe('conditioned holder references', () => {
+  it("exports an owned root whole, redacts it in place and deletes only the subject's own replies", async () => {
+    const { me, other, subject } = await seedPerson();
+    const root = await Discussion.create({ ownerId: me._id, rootId: null, body: 'root text', section: 'shared' });
+    const oldRoot = await Discussion.create({ ownerId: me._id, body: 'older root' });
+    const theirReply = await Discussion.create({ ownerId: other._id, rootId: root.id, body: 'keep this' });
+    const myReply = await Discussion.create({ ownerId: me._id, rootId: root.id, body: 'remove this reply' });
+    const rules: DataHolderRegistry = {
+      DsxDiscussion: {
+        kind: 'holder',
+        references: [
+          {
+            path: 'ownerId',
+            matchBy: 'userId',
+            action: 'anonymize',
+            where: { rootId: null },
+            alsoRedact: ['body'],
+            exportScope: 'document',
+          },
+          { path: 'ownerId', matchBy: 'userId', action: 'deleteDocument', where: { rootId: { notNull: true } } },
+        ],
+      },
+    };
+    assertEntryStructure('DsxDiscussion', rules);
+    const exporter = new SubjectRecordExport(subject, rules);
+    const exported = [];
+    for await (const record of exporter.records('DsxDiscussion')) exported.push(record);
+    expect(exported).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ _id: root._id, ownerId: me._id, body: 'root text', section: 'shared' }),
+        expect.objectContaining({ _id: oldRoot._id, body: 'older root' }),
+        expect.objectContaining({ _id: myReply._id, body: 'remove this reply' }),
+      ])
+    );
+    expect(exported).toHaveLength(3);
+
+    await new SubjectErasureExecutor(subject, noLease, rules).run();
+    expect(await Discussion.findById(root._id).lean()).toMatchObject({
+      ownerId: DELETED_USER_OBJECT_ID,
+      body: REDACTED_VALUE,
+      section: 'shared',
+    });
+    expect(await Discussion.findById(oldRoot._id).lean()).toMatchObject({ body: REDACTED_VALUE });
+    expect(await Discussion.exists({ _id: myReply._id })).toBeNull();
+    expect(await Discussion.findById(theirReply._id).lean()).toMatchObject({
+      ownerId: other._id,
+      rootId: root.id,
+      body: 'keep this',
+    });
+  });
+
+  it('deletes a private row and anonymizes a shared row', async () => {
+    const { me, other, subject } = await seedPerson();
+    const shared = await Board.create({ ownerId: me._id, shared: true, title: 'team board' });
+    const personal = await Board.create({ ownerId: me._id, shared: false, title: 'private board' });
+    const theirBoard = await Board.create({ ownerId: other._id, shared: false, title: 'another account' });
+    const rules: DataHolderRegistry = {
+      DsxBoard: {
+        kind: 'holder',
+        references: [
+          { path: 'ownerId', matchBy: 'userId', action: 'deleteDocument', where: { shared: false } },
+          { path: 'ownerId', matchBy: 'userId', action: 'anonymize', where: { shared: true } },
+        ],
+      },
+    };
+    assertEntryStructure('DsxBoard', rules);
+    await new SubjectErasureExecutor(subject, noLease, rules).run();
+    expect(await Board.findById(shared._id).lean()).toMatchObject({
+      ownerId: DELETED_USER_OBJECT_ID,
+      shared: true,
+      title: 'team board',
+    });
+    expect(await Board.exists({ _id: personal._id })).toBeNull();
+    expect(await Board.exists({ _id: theirBoard._id, ownerId: other._id })).toBeTruthy();
+  });
+});
+
+describe('collection alias', () => {
+  const alias = {
+    kind: 'holder',
+    collectionAliasOf: 'DsxNotebook',
+    references: [{ path: 'ownerId', matchBy: 'userId', action: 'deleteDocument' }],
+  } as const;
+
+  it('exports only the canonical model and keeps its lookup key until child deletion succeeds', async () => {
+    const { me, other, subject } = await seedPerson();
+    const notebook = await Notebook.create({ ownerId: me._id });
+    const message = await Message.create({ notebookId: notebook._id, authorId: other._id });
+    const rules = { ...childRegistry, DsxNotebookAlias: alias };
+    assertEntryStructure('DsxNotebookAlias', rules);
+    const exporter = new SubjectRecordExport(subject, rules);
+    expect(exporter.models).toContain('DsxNotebook');
+    expect(exporter.models).not.toContain('DsxNotebookAlias');
+    expect(await exporter.records('DsxNotebookAlias').next()).toEqual({ value: undefined, done: true });
+
+    const writes = vi.spyOn(mongoose.mongo.Collection.prototype, 'bulkWrite');
+    writes.mockRejectedValueOnce(new Error('lost connection'));
+    try {
+      await expect(new SubjectErasureExecutor(subject, noLease, rules).run()).rejects.toThrow('lost connection');
+      expect(writes.mock.contexts[0]).toHaveProperty('collectionName', Message.collection.name);
+    } finally {
+      writes.mockRestore();
+    }
+    expect(await Notebook.exists({ _id: notebook._id })).toBeTruthy();
+    expect(await Message.exists({ _id: message._id })).toBeTruthy();
+
+    await new SubjectErasureExecutor(subject, noLease, rules).run();
+    expect(await Notebook.exists({ _id: notebook._id })).toBeNull();
+    expect(await Message.exists({ _id: message._id })).toBeNull();
+  });
+
+  it('walks the alias when the canonical model has no registry entry', async () => {
+    const { me, subject } = await seedPerson();
+    const notebook = await NotebookAlias.create({ ownerId: me._id });
+    const rules = { DsxNotebookAlias: alias };
+    assertEntryStructure('DsxNotebookAlias', rules);
+    expect(new SubjectRecordExport(subject, rules).models).toEqual(['DsxNotebookAlias']);
+    await new SubjectErasureExecutor(subject, noLease, rules).run();
+    expect(await NotebookAlias.exists({ _id: notebook._id })).toBeNull();
+  });
+
+  it('rejects a canonical holder that points at a different collection', () => {
+    expect(() =>
+      assertEntryStructure('DsxNotebookAlias', {
+        ...childRegistry,
+        DsxNotebookAlias: { ...alias, collectionAliasOf: 'DsxInvoice' },
+      })
+    ).toThrow('canonical holder of the same collection');
   });
 });

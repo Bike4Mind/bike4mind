@@ -18,32 +18,43 @@ describe('assertRealtimeSessionActive', () => {
   });
 
   it('resolves for an active session', async () => {
-    mockFindBySid.mockResolvedValue({ sid: 's1', expiresAt: new Date(Date.now() + HOUR_MS) });
+    mockFindBySid.mockResolvedValue({ sid: 's1', userId: 'u1', expiresAt: new Date(Date.now() + HOUR_MS) });
 
-    await expect(assertRealtimeSessionActive('s1')).resolves.toBeUndefined();
+    await expect(assertRealtimeSessionActive('s1', 'u1')).resolves.toBeUndefined();
     expect(mockFindBySid).toHaveBeenCalledWith('s1');
   });
 
   it('refuses a revoked session', async () => {
-    mockFindBySid.mockResolvedValue({ sid: 's1', revokedAt: new Date(), expiresAt: new Date(Date.now() + HOUR_MS) });
+    mockFindBySid.mockResolvedValue({
+      sid: 's1',
+      userId: 'u1',
+      revokedAt: new Date(),
+      expiresAt: new Date(Date.now() + HOUR_MS),
+    });
 
-    await expect(assertRealtimeSessionActive('s1')).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(assertRealtimeSessionActive('s1', 'u1')).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
   it('refuses an expired session', async () => {
-    mockFindBySid.mockResolvedValue({ sid: 's1', expiresAt: new Date(Date.now() - 1000) });
+    mockFindBySid.mockResolvedValue({ sid: 's1', userId: 'u1', expiresAt: new Date(Date.now() - 1000) });
 
-    await expect(assertRealtimeSessionActive('s1')).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(assertRealtimeSessionActive('s1', 'u1')).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+
+  it('refuses a live session owned by another user', async () => {
+    mockFindBySid.mockResolvedValue({ sid: 's1', userId: 'u2', expiresAt: new Date(Date.now() + HOUR_MS) });
+
+    await expect(assertRealtimeSessionActive('s1', 'u1')).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
   it('refuses a session that does not exist', async () => {
     mockFindBySid.mockResolvedValue(null);
 
-    await expect(assertRealtimeSessionActive('s1')).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(assertRealtimeSessionActive('s1', 'u1')).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
   it('resolves without a lookup for a sid-less (legacy) token', async () => {
-    await expect(assertRealtimeSessionActive(undefined)).resolves.toBeUndefined();
+    await expect(assertRealtimeSessionActive(undefined, 'u1')).resolves.toBeUndefined();
     expect(mockFindBySid).not.toHaveBeenCalled();
   });
 });

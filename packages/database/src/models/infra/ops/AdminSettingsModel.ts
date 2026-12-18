@@ -1,4 +1,5 @@
-import mongoose, { Model, RootFilterQuery, Schema } from 'mongoose';
+import '../../../registerMongoosePlugins';
+import mongoose, { Model, QueryFilter, Schema } from 'mongoose';
 import {
   AdminSettingDoc,
   IAdminSettings,
@@ -11,6 +12,7 @@ import {
 } from '@bike4mind/common';
 import { decryptAtRest } from '@bike4mind/utils/security';
 import { softDeletePlugin } from '../../../utils/mongo';
+import { assertUniqueIndexes } from '../../../utils/uniqueIndexes';
 import BaseRepository from '@bike4mind/db-core';
 
 /**
@@ -85,7 +87,7 @@ class AdminSettingsRepository extends BaseRepository<IAdminSettings> implements 
 
   async findBySettingName(settingName: IAdminSettings['settingName']) {
     // lean({ virtuals: true }) keeps the id virtual the prior hydrated toJSON produced
-    // (mongoose-lean-virtuals only fires with the flag - see packages/database/src/index.ts).
+    // (mongoose-lean-virtuals only fires with the flag - see packages/database/src/registerMongoosePlugins.ts).
     const setting = await this.model.findOne({ settingName }).lean({ virtuals: true });
     return decryptSettingInPlace(setting as (IAdminSettings & { settingName: string }) | null);
   }
@@ -121,12 +123,11 @@ class AdminSettingsRepository extends BaseRepository<IAdminSettings> implements 
    * releasing it cannot block the slot forever; the conditional update keeps one winner.
    */
   async claimOnce(settingName: string, claimId: string, staleAfterMs?: number): Promise<boolean> {
-    // autoIndex builds lazily; the unique settingName index must exist before two upserts can race.
-    await this.model.init();
+    await assertUniqueIndexes(this.model, [{ settingName: 1 }]);
     const now = new Date();
     try {
       const res = await this.model.updateOne(
-        { settingName } as RootFilterQuery<IAdminSettings>,
+        { settingName } as QueryFilter<IAdminSettings>,
         { $setOnInsert: { settingValue: { claimId, claimedAt: now } } },
         { upsert: true }
       );
@@ -139,7 +140,7 @@ class AdminSettingsRepository extends BaseRepository<IAdminSettings> implements 
       {
         settingName,
         'settingValue.claimedAt': { $lt: new Date(now.getTime() - staleAfterMs) },
-      } as RootFilterQuery<IAdminSettings>,
+      } as QueryFilter<IAdminSettings>,
       { $set: { settingValue: { claimId, claimedAt: now } } }
     );
     return takeover.modifiedCount === 1;
@@ -148,7 +149,7 @@ class AdminSettingsRepository extends BaseRepository<IAdminSettings> implements 
   // Keyed by claimId so a caller can only release the claim it took.
   async releaseClaim(settingName: string, claimId: string): Promise<boolean> {
     const res = await this.model.deleteOne(
-      { settingName, 'settingValue.claimId': claimId } as RootFilterQuery<IAdminSettings>,
+      { settingName, 'settingValue.claimId': claimId } as QueryFilter<IAdminSettings>,
       { hardDelete: true }
     );
     return (res?.deletedCount ?? 0) > 0;

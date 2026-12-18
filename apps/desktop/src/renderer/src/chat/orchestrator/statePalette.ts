@@ -1,5 +1,6 @@
 import type { ColorPaletteProp } from '@mui/joy/styles';
 import type { AgentState } from '@shared/agentState';
+import type { ReviewStatusKind } from '@shared/reviewStatus';
 import type { SceneSkin, SkinSummary, SkinTokens } from '@shared/mods';
 import { NEEDS_YOU_AMBER, contrastRatio, looksLikeNeedsYou } from '@shared/needsYouColor';
 
@@ -22,6 +23,20 @@ export const STATE_PALETTE: Readonly<Record<AgentState, StateColor>> = {
   paused: { joy: 'neutral', lamp: '#c9b27a' },
   stopped: { joy: 'neutral', lamp: '#a89a88' },
   idle: { joy: 'neutral', lamp: '#a89a88' },
+};
+
+/**
+ * A review sub-session's seal (ReviewSeal): its colour, whether it is drawn filled or as a ring, and
+ * its glyph. Borrowed from the state lamps so a skin-free scene keeps one palette; amber is the
+ * needs-you amber because an unposted verdict is something the user has to act on.
+ */
+export const REVIEW_SEAL: Readonly<Record<ReviewStatusKind, { color: string; hollow: boolean; glyph: string }>> = {
+  reviewing: { color: STATE_PALETTE.idle.lamp, hollow: true, glyph: '\u2026' },
+  unposted: { color: NEEDS_YOU_AMBER, hollow: true, glyph: '!' },
+  approved: { color: STATE_PALETTE.done.lamp, hollow: false, glyph: '\u2713' },
+  changes_requested: { color: STATE_PALETTE.failed.lamp, hollow: false, glyph: '\u2715' },
+  commented: { color: STATE_PALETTE.waiting.lamp, hollow: false, glyph: '"' },
+  failed: { color: STATE_PALETTE.failed.lamp, hollow: true, glyph: '!' },
 };
 
 /** "Needs you" is the one signal a user must never lose, so no skin can recolour it, its pulse or its sound. */

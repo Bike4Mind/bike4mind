@@ -251,7 +251,7 @@ export interface LakeSupersession {
 export interface IFabFile {
   userId: string;
   fileName: string;
-  /** DocumentDB compatibility: lowercase filename for case-insensitive sorting */
+  /** Lowercased fileName, kept by the addLowercaseField schema plugin */
   fileNameLower?: string;
 
   fileSize: number;
@@ -1340,6 +1340,16 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
     options: { afterId?: string; limit: number }
   ): Promise<{ data: IFabFileDocument[]; hasMore: boolean }>;
   /**
+   * One ascending-by-`_id` page of a lake's live members (not deleted, not archived), resuming
+   * strictly after `afterId`. Same membership, liveness and session-summary exclusion as the Data
+   * Lake viewer's browse, so pending uploads are listed. Projects the summary fields plus the per-file index state
+   * `classifyIngestionStatus` reads. A malformed `afterId` returns an empty page.
+   */
+  findLakeMemberPage(
+    scope: DataLakeMembershipScope,
+    options: { afterId?: string; limit: number }
+  ): Promise<{ data: IFabFileDocument[]; hasMore: boolean }>;
+  /**
    * Existence only: which of these ids still resolve to a file. Projects `_id` and nothing else -
    * the alternative, `findAllByIds`, hydrates a full mongoose document per id (`tags`, `versions`,
    * Mixed `sourceMetadata` included) to answer a question about existence.
@@ -1497,7 +1507,7 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
   /**
    * Count unique data-lake FILES (not tag occurrences) under the same scoping as
    * countDataLakeTagsByPrefix. Returns the combined unique total plus a per-prefix
-   * breakdown. Used to render truthful KB-article counts on the OptiHashi surfaces.
+   * breakdown. Used to render truthful KB-article counts on the /opti surfaces.
    */
   countDataLakeUniqueFilesByPrefix(
     userId: string,
@@ -2023,7 +2033,7 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
   >;
   /**
    * One page of a lake's LIVE members for the lake-memory extraction producer, ascending by `_id`,
-   * projecting only the three fields that producer reads. Live-only and bounded in the database, unlike
+   * projecting only lightweight identity and readiness fields. Live-only and bounded in the database, unlike
    * `findIdsByDataLakeTag` above, which reports every member the lake ever had.
    *
    * `after` is a keyset boundary, and an unparseable one is ignored rather than throwing. Ask for one
@@ -2033,7 +2043,9 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
   findLakeMemoryExtractionMembers(
     scope: DataLakeMembershipScope,
     options: { after?: string | null; limit: number }
-  ): Promise<Array<{ fabFileId: string; fileName?: string; tags: { name: string }[] }>>;
+  ): Promise<
+    Array<{ fabFileId: string; fileName?: string; tags: { name: string }[]; chunkCount?: number; isChunking?: boolean }>
+  >;
   /**
    * One page of file ids that have chunks but no `chunkedCharCount` (missing or nulled by a
    * content rewrite), ascending by `_id` - the char-length backfill's phase-2 cursor.
@@ -2290,6 +2302,21 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    * it twice. `false` means the row was already gone.
    */
   hardDeleteOneById(fabFileId: string): Promise<boolean>;
+  /**
+   * Live members of the lake (either arm) whose `userId` is not `ownerUserId`: the total, and up to
+   * `limit` of them by name. The transfer-to-platform eligibility check reads this.
+   */
+  findLiveDataLakeMembersNotOwnedBy(
+    scope: DataLakeMembershipScope,
+    ownerUserId: string,
+    limit: number
+  ): Promise<{ total: number; files: Array<{ id: string; fileName: string; userId: string }> }>;
+  /**
+   * Add the lake's meta-tag to every member that is in only through the `fileTagPrefix` arm
+   * (tombstones included). Idempotent: a member that already carries it is not matched. Returns the
+   * number of files stamped.
+   */
+  stampDataLakeTagOnPrefixOnlyMembers(scope: DataLakeMembershipScope, strength: number): Promise<number>;
   /** All member file ids (including soft-deleted), for chunk/index cleanup. */
   findIdsByDataLakeTag(scope: DataLakeMembershipScope): Promise<string[]>;
   /**

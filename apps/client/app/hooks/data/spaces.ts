@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
@@ -41,6 +41,7 @@ export interface SpaceSummary {
 export interface SpaceInviteLink {
   id: string;
   link: string;
+  createdAt: string | null;
   expiresAt: string | null;
   remaining: number;
   accepted: number;
@@ -64,6 +65,15 @@ const spaceKey = (id: string) => ['spaces', 'detail', id] as const;
 const inviteLinksKey = (id: string) => ['spaces', 'detail', id, 'invite-links'] as const;
 const invitesKey = (id: string) => ['spaces', 'detail', id, 'invites'] as const;
 const base = (id: string) => `/api/spaces/${encodeURIComponent(id)}`;
+
+/** Removes a space the viewer no longer has: the list stops showing it right away instead of waiting for the refetch. */
+function dropSpaceFromList(queryClient: QueryClient, id: string) {
+  queryClient.removeQueries({ queryKey: spaceKey(id) });
+  queryClient.setQueriesData<SpaceSummary[]>({ queryKey: [...spacesKey, 'mine'] }, spaces =>
+    spaces?.filter(space => space.id !== id)
+  );
+  queryClient.invalidateQueries({ queryKey: [...spacesKey, 'mine'] });
+}
 
 export function useSpaces(enabled = true) {
   return useQuery({
@@ -97,7 +107,10 @@ export function useUpdateSpace(id: string) {
   return useMutation({
     mutationFn: async (body: { name?: string; description?: string | null }) =>
       (await api.patch<SpaceDetail>(base(id), body)).data,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: spacesKey }),
+    onSuccess: () => {
+      toast.success('Space settings saved');
+      return queryClient.invalidateQueries({ queryKey: spacesKey });
+    },
     onError: error => toast.error(getErrorMessage(error)),
   });
 }
@@ -109,8 +122,8 @@ export function useDeleteSpace(id: string) {
       await api.delete(base(id));
     },
     onSuccess: () => {
-      queryClient.removeQueries({ queryKey: spaceKey(id) });
-      queryClient.invalidateQueries({ queryKey: [...spacesKey, 'mine'] });
+      toast.success('Space deleted');
+      dropSpaceFromList(queryClient, id);
     },
     onError: error => toast.error(getErrorMessage(error)),
   });
@@ -123,8 +136,7 @@ export function useLeaveSpace(id: string) {
       await api.post(`${base(id)}/leave`);
     },
     onSuccess: () => {
-      queryClient.removeQueries({ queryKey: spaceKey(id) });
-      queryClient.invalidateQueries({ queryKey: [...spacesKey, 'mine'] });
+      dropSpaceFromList(queryClient, id);
     },
     onError: error => toast.error(getErrorMessage(error)),
   });
@@ -211,7 +223,10 @@ export function useCreateSpaceInviteLink(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: CreateSpaceLinkBody) => (await api.post(`${base(id)}/invite-links`, body)).data,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: inviteLinksKey(id) }),
+    onSuccess: () => {
+      toast.success('Invite link created');
+      return queryClient.invalidateQueries({ queryKey: inviteLinksKey(id) });
+    },
     onError: error => toast.error(getErrorMessage(error)),
   });
 }
@@ -221,7 +236,10 @@ export function useRevokeSpaceInviteLink(id: string) {
   return useMutation({
     mutationFn: async (inviteId: string) =>
       (await api.delete<SpaceInviteLink>(`${base(id)}/invite-links/${encodeURIComponent(inviteId)}`)).data,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: inviteLinksKey(id) }),
+    onSuccess: () => {
+      toast.success('Invite link revoked');
+      return queryClient.invalidateQueries({ queryKey: inviteLinksKey(id) });
+    },
     onError: error => toast.error(getErrorMessage(error)),
   });
 }
@@ -232,7 +250,9 @@ export function useSpaceDomainSuggestions(enabled: boolean) {
     queryFn: async () =>
       (await api.get<{ suggestions: SpaceDomainSuggestion[] }>('/api/spaces/domain-suggestions')).data.suggestions,
     enabled,
-    staleTime: 5 * 60 * 1000,
+    // An owner can turn the join policy off at any time, so re-check on focus rather than show a stale offer.
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -243,5 +263,7 @@ export function useJoinSpaceViaDomain() {
       await api.post(`${base(id)}/domain-join`);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: spacesKey }),
+    // A failed join usually means the suggestion went stale (policy turned off, claim removed): refetch it.
+    onError: () => queryClient.invalidateQueries({ queryKey: [...spacesKey, 'domain-suggestions'] }),
   });
 }

@@ -10,11 +10,24 @@
 export type PermissionList = 'allow' | 'ask' | 'deny';
 
 export const PERMISSION_LISTS: readonly PermissionList[] = ['allow', 'ask', 'deny'];
+export const SANDBOX_ESCAPE_RULE = 'SandboxEscape';
+export const OUTBOUND_WRITE_RULE = 'OutboundWrite';
+
+export function isDesktopWideShellRule(rule: string): boolean {
+  return rule === SANDBOX_ESCAPE_RULE || rule === OUTBOUND_WRITE_RULE;
+}
 
 export interface PermissionRuleLists {
   allow: string[];
   ask: string[];
   deny: string[];
+}
+
+/** A scope's rule views as the lists `setRules` replaces, each rule once. */
+export function ruleListsOf(rules: readonly PermissionRuleView[]): PermissionRuleLists {
+  const lists: PermissionRuleLists = { allow: [], ask: [], deny: [] };
+  for (const { rule, list } of rules) if (!lists[list].includes(rule)) lists[list].push(rule);
+  return lists;
 }
 
 /** Whose desktop rules: everything the user does, or one project (keyed by the folder they picked). */
@@ -38,9 +51,16 @@ export interface ClaudeCodeSourceView {
   additionalDirectories: string[];
 }
 
+/** One app launch the user approved for a project: this command, run in this folder, no longer asks. */
+export interface RememberedLaunch {
+  directory: string;
+  command: string;
+}
+
 export interface PermissionsState {
   /** Whether Claude Code's own permission rules are read and applied here. */
   shareClaudeCode: boolean;
+  launches: RememberedLaunch[];
   user: PermissionRuleView[];
   projects: { directory: string; rules: PermissionRuleView[] }[];
   claudeCode: ClaudeCodeSourceView[];

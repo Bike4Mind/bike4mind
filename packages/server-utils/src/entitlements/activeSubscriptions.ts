@@ -1,5 +1,5 @@
 import type { IMongoDocument } from '@bike4mind/common';
-import { organizationRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { Logger } from '@bike4mind/observability';
 import type { ActivePlanResolver } from '@bike4mind/services';
 import { SubscriptionOwnerType, type ISubscription } from '../lib/subscriptions/types';

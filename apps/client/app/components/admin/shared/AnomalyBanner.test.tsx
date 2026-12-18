@@ -29,6 +29,19 @@ describe('shared AnomalyBanner', () => {
     expect(onAction).toHaveBeenCalledOnce();
   });
 
+  it('hands the action to wrapAction, which can disable it inside its own wrapper', () => {
+    const onAction = vi.fn();
+    renderBanner({
+      onAction,
+      wrapAction: action => <span data-testid="anomaly-banner-action-wrapper">{action(true)}</span>,
+    });
+    const button = screen.getByTestId('anomaly-banner-action-btn');
+    expect(screen.getByTestId('anomaly-banner-action-wrapper')).toContainElement(button);
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
   it('dismisses for this key and returns for the next one', () => {
     const { rerender } = renderBanner();
     fireEvent.click(screen.getByTestId('anomaly-banner-dismiss-btn'));

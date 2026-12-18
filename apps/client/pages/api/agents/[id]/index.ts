@@ -203,7 +203,8 @@ const updateBodySchema = z.object({
         id: z.string(),
         fromAgentId: z.string(),
         fromAgentName: z.string(),
-        text: z.string().max(100),
+        // Must stay in sync with pendingMessages text maxlength in packages/database/src/models/ai/AgentModel.ts.
+        text: z.string().max(2000),
         threadId: z.string(),
         exchangeNumber: z.number(),
         createdAt: dateParamSchema,
@@ -294,8 +295,8 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     // Make sure we're passing the ID correctly
     agentData.id = id as string;
 
-    // Update the agent with { new: true } to return the updated document
-    const updatedAgent = await agentRepository.update(agentData, { new: true });
+    // Return the updated document
+    const updatedAgent = await agentRepository.update(agentData, { returnDocument: 'after' });
 
     if (!updatedAgent) {
       // If the update didn't return a document, fetch the latest
