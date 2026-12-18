@@ -97,6 +97,11 @@ function StepsPicker({
             <FormHelperText sx={{ ml: 3.5, mt: 0 }}>
               {missing ? 'Not available on your account' : optional ? detail : `${detail} (always runs)`}
             </FormHelperText>
+            {key === 'images' && state.localImageBackend && (
+              <FormHelperText sx={{ ml: 3.5, mt: 0 }} data-testid="studio-production-direct-images-backend">
+                {`Locally: ${state.localImageBackend}`}
+              </FormHelperText>
+            )}
             {localStep && (
               <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: 3.5, mt: 0.5 }}>
                 <ToggleButtonGroup

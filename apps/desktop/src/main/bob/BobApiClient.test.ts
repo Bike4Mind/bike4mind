@@ -160,6 +160,85 @@ describe('BobApiClient', () => {
     expect(Object.keys(error.toFailure()).sort()).toEqual(['error', 'kind', 'ok']);
   });
 
+  it('reads the full run without a view', async () => {
+    const full = { _id: RUN_ID, url: 'https://acme.io', status: 'failed', error: 'The site did not answer.', extra: 1 };
+    const get = vi.fn().mockResolvedValue({ ok: true, run: full });
+    const read = await clientWith({ get }).getFullRun(RUN_ID);
+    expect(get.mock.calls[0][1].params).toEqual({ id: RUN_ID });
+    expect(read).toMatchObject({ _id: RUN_ID, status: 'failed' });
+    expect(read).not.toHaveProperty('extra');
+  });
+
+  it("lists a run's re-checks", async () => {
+    const recheck = { checkId: 't1.robots', at: 'now', was: 'fail', state: 'pass', value: 'ok', evidence: 'e' };
+    const get = vi.fn().mockResolvedValue({ ok: true, rechecks: [recheck] });
+    expect(await clientWith({ get }).getRechecks(RUN_ID)).toEqual([recheck]);
+    expect(get.mock.calls[0][0]).toBe('/api/premium-bob/bob-recheck');
+    expect(get.mock.calls[0][1].params).toEqual({ runId: RUN_ID });
+  });
+
+  it('posts a re-check, with the batch id only when one is given', async () => {
+    const recheck = { checkId: 't1.robots', at: 'now', was: 'fail', state: 'pass', value: 'ok', evidence: 'e' };
+    const post = vi.fn().mockResolvedValue({ ok: true, recheck });
+    const client = clientWith({ post });
+    expect(await client.recheck({ runId: RUN_ID, checkId: 't1.robots' })).toEqual(recheck);
+    await client.recheck({ runId: RUN_ID, checkId: 't1.robots', batchId: RUN_ID });
+    expect(post.mock.calls[0][0]).toBe('/api/premium-bob/bob-recheck');
+    expect(post.mock.calls[0][1]).toEqual({ runId: RUN_ID, checkId: 't1.robots' });
+    expect(post.mock.calls[1][1]).toEqual({ runId: RUN_ID, checkId: 't1.robots', batchId: RUN_ID });
+  });
+
+  it("keeps a re-check's 409 and 429 refusals in Bob's words, with their limit and wait", async () => {
+    const crawl = vi
+      .fn()
+      .mockRejectedValue(
+        httpError(409, {
+          ok: false,
+          error: 'This site asks Bob to wait 30 seconds.',
+          limit: 'crawl-delay',
+          retryAfterMs: 30_000,
+        })
+      );
+    expect((await failureOf(clientWith({ post: crawl }).recheck({ runId: RUN_ID, checkId: 'x' }))).toFailure()).toEqual(
+      {
+        ok: false,
+        kind: 'refused',
+        error: 'This site asks Bob to wait 30 seconds.',
+        retryAfterMs: 30_000,
+        limit: 'crawl-delay',
+      }
+    );
+    const notRecheckable = vi
+      .fn()
+      .mockRejectedValue(httpError(409, { ok: false, error: 'Security checks cannot be re-checked.' }));
+    expect(
+      (await failureOf(clientWith({ post: notRecheckable }).recheck({ runId: RUN_ID, checkId: 'x' }))).toFailure()
+    ).toEqual({ ok: false, kind: 'refused', error: 'Security checks cannot be re-checked.' });
+    const busy = vi
+      .fn()
+      .mockRejectedValue(
+        httpError(429, {
+          ok: false,
+          error: 'A re-check on this run is already running.',
+          limit: 'busy',
+          retryAfterMs: 2_000,
+        })
+      );
+    expect(await failureOf(clientWith({ post: busy }).recheck({ runId: RUN_ID, checkId: 'x' }))).toMatchObject({
+      kind: 'refused',
+      limit: 'busy',
+      retryAfterMs: 2_000,
+    });
+    const unknownLimit = vi.fn().mockRejectedValue(httpError(429, { ok: false, error: 'Slow down.', limit: 'other' }));
+    expect((await failureOf(clientWith({ post: unknownLimit }).recheck({ runId: RUN_ID, checkId: 'x' }))).limit).toBe(
+      undefined
+    );
+    const signedOut = vi.fn().mockRejectedValue(httpError(401, { ok: false, error: 'Authentication required.' }));
+    expect((await failureOf(clientWith({ post: signedOut }).recheck({ runId: RUN_ID, checkId: 'x' }))).kind).toBe(
+      'signed-out'
+    );
+  });
+
   it('probes availability without starting anything', async () => {
     const get = vi.fn().mockResolvedValue({ ok: true, reportCount: 0, fullReportCount: 0 });
     expect(await clientWith({ get }).probe()).toBe('available');
@@ -227,14 +306,6 @@ describe('BobApiClient', () => {
     it('fails a comparison answered in a shape it does not read', async () => {
       const get = vi.fn().mockResolvedValue({ ok: true, comparison: { nope: 1 } });
       expect((await failureOf(clientWith({ get }).getComparison(COMPARISON_ID))).kind).toBe('failed');
-    });
-
-    it('rechecks one check of a run and returns the new reading', async () => {
-      const post = vi.fn().mockResolvedValue({ ok: true, recheck: { passed: true } });
-      const result = await clientWith({ post }).recheck({ runId: RUN_ID, checkId: 'c1' });
-      expect(post.mock.calls[0][0]).toBe('/api/premium-bob/bob-recheck');
-      expect(post.mock.calls[0][1]).toEqual({ runId: RUN_ID, checkId: 'c1' });
-      expect(result).toEqual({ passed: true });
     });
 
     it('lists recent rows with the limit, dropping rows of an unknown kind', async () => {

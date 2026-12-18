@@ -84,6 +84,132 @@ export const bobRecentRowSchema = z.union([
 ]);
 export type BobRecentRow = z.infer<typeof bobRecentRowSchema>;
 
+const bobScreenAreaSchema = z.enum(['top', 'middle', 'bottom']);
+export type BobScreenArea = z.infer<typeof bobScreenAreaSchema>;
+
+export const bobVisualSchema = z.object({
+  screenshot: bobScreenshotViewSchema,
+  area: bobScreenAreaSchema,
+  what: z.string(),
+  text: z.string().nullish(),
+});
+export type BobVisual = z.infer<typeof bobVisualSchema>;
+
+export const bobVoteSchema = z.enum(['yes', 'no', 'conditional']);
+export type BobVote = z.infer<typeof bobVoteSchema>;
+
+const bobPersonaReadSchema = z.object({
+  understood_offer: z.string(),
+  liked: z.array(z.string()),
+  confused: z.array(z.object({ quote: z.string(), why: z.string() })),
+  would_act: bobVoteSchema,
+  action: z.string().nullish(),
+  missing: z.array(z.string()),
+});
+
+export const bobFindingSchema = z.object({
+  tag: z.string(),
+  title: z.string(),
+  whereItBroke: z.string(),
+  personas: z.array(z.string()),
+  evidence: z.string().nullish(),
+  quote: z.string().nullish(),
+  verified_absent: z.string().nullish(),
+  visual: bobVisualSchema.nullish(),
+});
+export type BobFinding = z.infer<typeof bobFindingSchema>;
+
+export const bobCheckSchema = z.object({
+  id: z.string(),
+  tier: z.string(),
+  status: z.string(),
+  value: z.string(),
+  evidence: z.string(),
+});
+export type BobCheck = z.infer<typeof bobCheckSchema>;
+
+export const bobMachineReadSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('scanned'),
+    row: z.object({
+      site: z.string(),
+      probed_at: z.string(),
+      unreachable: z.object({ reason: z.string() }).nullish(),
+      scores: z.object({ total: z.object({ pct: z.number().nullable() }) }),
+      checks: z.array(bobCheckSchema),
+    }),
+    requests: z.number(),
+  }),
+  z.object({ kind: z.literal('refused'), site: z.string(), reason: z.string() }),
+  z.object({ kind: z.literal('failed'), site: z.string(), reason: z.string() }),
+]);
+export type BobMachineRead = z.infer<typeof bobMachineReadSchema>;
+
+export const bobRunReportSchema = z.object({
+  header: z.object({
+    url: z.string(),
+    date: z.string(),
+    model: z.string(),
+    panel: z.object({ label: z.string(), readers: z.array(z.object({ id: z.string(), name: z.string() })) }).nullish(),
+  }),
+  wouldAct: z.object({ yes: z.number(), conditional: z.number(), no: z.number(), of: z.number() }),
+  personaCards: z.array(z.object({ personaId: z.string(), read: bobPersonaReadSchema })),
+  failedPersonas: z.array(z.string()),
+  merge: z.object({
+    verdict_summary: z.string(),
+    findings: z.array(bobFindingSchema),
+    splits: z.array(
+      z.object({
+        personas_a: z.array(z.string()),
+        personas_b: z.array(z.string()),
+        insight: z.string(),
+        receipt: z.string().nullish(),
+      })
+    ),
+  }),
+  limits: z.array(z.string()),
+  machineRead: bobMachineReadSchema.nullish(),
+  scanOnly: z.string().nullish(),
+});
+export type BobRunReport = z.infer<typeof bobRunReportSchema>;
+
+/**
+ * One run as `GET bob-run?id=` (no view) answers it: the report the web report view draws. Unknown fields are
+ * stripped. A shape this app does not read fails the parse, and the view falls back to `reportMarkdown`.
+ */
+export const bobFullRunSchema = z.object({
+  _id: z.string(),
+  url: z.string(),
+  status: bobRunStatusSchema,
+  error: z.string().nullish(),
+  report: bobRunReportSchema.nullish(),
+  machineRead: bobMachineReadSchema.nullish(),
+  screenshots: z.array(z.object({ screenshot: bobScreenshotViewSchema })).nullish(),
+});
+export type BobFullRun = z.infer<typeof bobFullRunSchema>;
+
+/** One re-check of one check, as `bob-recheck` stores it. It never replaces the scan's own reading. */
+export const bobRecheckSchema = z.object({
+  checkId: z.string(),
+  at: z.string(),
+  was: z.string(),
+  state: z.string(),
+  value: z.string(),
+  evidence: z.string(),
+  batchId: z.string().nullish(),
+  ruleChanged: z.boolean().nullish(),
+});
+export type BobRecheck = z.infer<typeof bobRecheckSchema>;
+
+export const bobRecheckRequestSchema = z
+  .object({ runId: bobRunIdSchema, checkId: z.string().min(1).max(200), batchId: bobRunIdSchema.optional() })
+  .strict();
+export type BobRecheckRequest = z.infer<typeof bobRecheckRequestSchema>;
+
+/** The limit a re-check refusal names: a 429's rate limit or `busy` lease, or the 409 `crawl-delay`. */
+export const bobRecheckLimitSchema = z.enum(['cooldown', 'window', 'per-run', 'busy', 'crawl-delay']);
+export type BobRecheckLimit = z.infer<typeof bobRecheckLimitSchema>;
+
 export type BobAvailability = 'available' | 'unavailable' | 'signed-out';
 
 /**
@@ -98,6 +224,8 @@ export interface BobFailure {
   error: string;
   /** How long the server asked to wait, in ms, when it said. */
   retryAfterMs?: number;
+  /** The re-check limit that refused the request, when it named one. */
+  limit?: BobRecheckLimit;
 }
 
 export type BobResult<T extends object> = ({ ok: true } & T) | BobFailure;
@@ -126,6 +254,12 @@ export interface BobApi {
   /** For the account a start would bill now. */
   quota(): Promise<BobResult<{ quota: BobQuota }>>;
   screenshot(request: BobScreenshotRequest): Promise<BobResult<{ screenshot: BobScreenshot }>>;
+  /** The full run behind the report view. */
+  report(runId: string): Promise<BobResult<{ run: BobFullRun }>>;
+  /** The run's re-checks, oldest first. */
+  rechecks(runId: string): Promise<BobResult<{ rechecks: BobRecheck[] }>>;
+  /** Re-check one check of a settled run. Free. */
+  recheck(request: BobRecheckRequest): Promise<BobResult<{ recheck: BobRecheck }>>;
   /** Poll a run until it settles, pushing each change on onRunChanged. Watching twice is one poll. */
   watch(runId: string): Promise<BobResult<object>>;
   unwatch(runId: string): Promise<void>;
