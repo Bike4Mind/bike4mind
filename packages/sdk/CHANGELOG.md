@@ -1,5 +1,15 @@
 # @bike4mind/sdk
 
+## 7.12.0
+
+### Minor Changes
+
+- [#10651](https://github.com/Bike4Mind/bike4mind/pull/10651) [`ab61841`](https://github.com/Bike4Mind/bike4mind/commit/ab61841a311ff097f09df4a33ca86fcca870efff) Thanks [@jebie](https://github.com/jebie)! - accept MCP keys, new_session and tool_mode on POST /api/v1/turns
+
+### Patch Changes
+
+- [#10652](https://github.com/Bike4Mind/bike4mind/pull/10652) [`81b9453`](https://github.com/Bike4Mind/bike4mind/commit/81b94538946afee759d28f5f63eae45f9015181a) Thanks [@jebie](https://github.com/jebie)! - start stdio send_message turns on POST /api/v1/turns
+
 ## 7.11.0
 
 ### Minor Changes
