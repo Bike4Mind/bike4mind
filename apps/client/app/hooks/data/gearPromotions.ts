@@ -133,13 +133,18 @@ export const useTransitionCampaignBonus = (ref: CampaignRef) => {
       id: string;
       transition: CampaignBonusTransition;
       confirmMaxSpend?: number;
-    }) =>
-      (
-        await api.post(
-          `${BASE}/${encodeURIComponent(id)}/${transition}`,
-          transition === 'activate' ? { confirmMaxSpend } : {}
-        )
-      ).data as { id: string; status: CampaignBonusStatus; maxSpend: number | null },
+    }) => {
+      const bonusId = encodeURIComponent(id);
+      // Spelled out per transition so the API route inventory can match each caller to its route.
+      const url = {
+        activate: `${BASE}/${bonusId}/activate`,
+        pause: `${BASE}/${bonusId}/pause`,
+        resume: `${BASE}/${bonusId}/resume`,
+        end: `${BASE}/${bonusId}/end`,
+      }[transition];
+      const response = await api.post(url, transition === 'activate' ? { confirmMaxSpend } : {});
+      return response.data as { id: string; status: CampaignBonusStatus; maxSpend: number | null };
+    },
     onSettled: invalidate,
   });
 };
