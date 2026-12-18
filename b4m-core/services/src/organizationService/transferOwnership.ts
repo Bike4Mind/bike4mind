@@ -90,6 +90,8 @@ export async function transferOwnership(
   const adminUserIds = (organization.adminUserIds ?? []).filter(id => String(id) !== newOwnerId);
   // The owner holds every permission; a leftover role entry would only outlive a later transfer away.
   const billingManagerUserIds = (organization.billingManagerUserIds ?? []).filter(id => String(id) !== newOwnerId);
+  // The new owner holds publishing implicitly; the old owner is not added, so they lose it with ownership.
+  const publisherUserIds = (organization.publisherUserIds ?? []).filter(id => String(id) !== newOwnerId);
 
   const previousOwnerEmail = previousOwner?.email?.trim().toLowerCase();
   const newOwnerEmail = newOwner.email?.trim().toLowerCase();
@@ -103,6 +105,7 @@ export async function transferOwnership(
     users,
     adminUserIds,
     billingManagerUserIds,
+    publisherUserIds,
     ...(billingContactChanged ? { billingContact } : {}),
   });
 

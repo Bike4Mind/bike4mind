@@ -52,6 +52,7 @@ export const ADMIN_REASON_PRESETS = {
   appFileDelete: ['Outdated or replaced file', 'Uploaded in error', 'No longer used on the site'],
   publishedPageRestore: ['Report reviewed, not a violation', 'Taken down in error', 'Appeal accepted'],
   accountTags: ['Account review', 'Support request', 'Internal testing'],
+  orgOfficialPublishing: ['Verified team', 'Brand or content concern', 'Requested by the team owner'],
   orgSegment: ['Pilot or partner access', 'Internal testing', 'Marked in error'],
   orgGroupTypes: ['Pilot or partner access', 'Plan change', 'Support request'],
   rateLimitReset: ['Support request', 'Key locked out', 'Counter correction'],
