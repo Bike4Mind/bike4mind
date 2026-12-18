@@ -580,7 +580,6 @@ export const usePreviewRecipients = () => {
   });
 };
 
-/** Live count of the internal staff segment, for the audience picker. */
 /** A segment's live eligible count, from the same resolver and unsubscribe filter the send uses. */
 export const useAudienceSegmentCount = (segment: EmailAudienceSegment, category?: string) => {
   return useQuery<RecipientPreviewResponse, Error>({
@@ -595,6 +594,8 @@ export const useAudienceSegmentCount = (segment: EmailAudienceSegment, category?
       return response.data;
     },
     retry: false,
+    // Each fetch scans the whole segment server-side, so remounts and refocuses reuse the count.
+    staleTime: 5 * 60 * 1000,
   });
 };
 
