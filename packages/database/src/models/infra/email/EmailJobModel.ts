@@ -213,20 +213,31 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     );
   }
 
-  /** Atomically move a SCHEDULED job to QUEUED. Returns the updated doc, or null if it is no longer scheduled. */
-  async claimScheduledForQueue(id: string): Promise<IEmailJobDocument | null> {
+  /**
+   * Atomically move a SCHEDULED job to QUEUED, only if it has not been written since `expectedUpdatedAt`
+   * was read. Returns the updated doc, or null if it was cancelled, edited or rescheduled meanwhile.
+   */
+  async claimScheduledForQueue(id: string, expectedUpdatedAt: Date): Promise<IEmailJobDocument | null> {
     const doc = await this.model.findOneAndUpdate(
-      { _id: id, status: EmailJobStatus.SCHEDULED },
+      { _id: id, status: EmailJobStatus.SCHEDULED, updatedAt: expectedUpdatedAt },
       { $set: { status: EmailJobStatus.QUEUED, startedBy: 'scheduler' } },
       { returnDocument: 'after', runValidators: true }
     );
     return doc ? doc.toJSON() : null;
   }
 
-  /** Moves a job from one status to another only while it is still in `from`; returns whether it matched. */
-  async transitionStatus(id: string, from: EmailJobStatus, to: EmailJobStatus): Promise<boolean> {
+  /**
+   * Moves a job from one status to another only while it is still in `from` (and, when given, unwritten
+   * since `expectedUpdatedAt`); returns whether it matched.
+   */
+  async transitionStatus(
+    id: string,
+    from: EmailJobStatus,
+    to: EmailJobStatus,
+    expectedUpdatedAt?: Date
+  ): Promise<boolean> {
     const result = await this.model.updateOne(
-      { _id: id, status: from },
+      { _id: id, status: from, ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }) },
       { $set: { status: to } },
       { runValidators: true }
     );

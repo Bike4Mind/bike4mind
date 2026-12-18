@@ -37,21 +37,7 @@ export async function handler(event: never, context: Context) {
 
   logger.info(`Found ${dueJobs.length} scheduled campaigns due for processing`);
 
-  for (const due of dueJobs) {
-    // Claim first so a concurrent cancel cannot be overwritten; QUEUED is audience-locked, so the
-    // checks below run against the audience that will actually be sent.
-    let job;
-    try {
-      job = await emailJobRepository.claimScheduledForQueue(due.id);
-    } catch (error) {
-      logger.error(`Failed to claim scheduled campaign ${due.id}:`, error);
-      continue;
-    }
-    if (!job) {
-      logger.info(`Scheduled campaign ${due.id} is no longer scheduled; skipping`);
-      continue;
-    }
-
+  for (const job of dueJobs) {
     try {
       const sendCheck = await assertScheduledCampaignSendAllowed(job);
       logger.info(`Scheduled campaign ${job.id} passed the send checks`, {
@@ -64,18 +50,37 @@ export async function handler(event: never, context: Context) {
         error instanceof BadRequestError ||
         error instanceof ConflictError ||
         error instanceof InternalStaffDomainsNotConfiguredError;
-      const next = refused ? EmailJobStatus.FAILED : EmailJobStatus.SCHEDULED;
-      logger.error(
-        refused
-          ? `Scheduled campaign ${job.id} refused by the send checks; marking it failed:`
-          : `Send checks errored for scheduled campaign ${job.id}; returning it to scheduled for the next run:`,
-        error
-      );
-      try {
-        await emailJobRepository.transitionStatus(job.id, EmailJobStatus.QUEUED, next);
-      } catch (updateError) {
-        logger.error(`Failed to move scheduled campaign ${job.id} to ${next}:`, updateError);
+      if (!refused) {
+        logger.error(
+          `Send checks errored for scheduled campaign ${job.id}; leaving it scheduled for the next run:`,
+          error
+        );
+        continue;
       }
+      logger.error(`Scheduled campaign ${job.id} refused by the send checks; marking it failed:`, error);
+      try {
+        await emailJobRepository.transitionStatus(
+          job.id,
+          EmailJobStatus.SCHEDULED,
+          EmailJobStatus.FAILED,
+          job.updatedAt
+        );
+      } catch (updateError) {
+        logger.error(`Failed to mark scheduled campaign ${job.id} failed:`, updateError);
+      }
+      continue;
+    }
+
+    // Claim only if unchanged since the read, so a concurrent cancel or edit is never overwritten.
+    let claimed;
+    try {
+      claimed = await emailJobRepository.claimScheduledForQueue(job.id, job.updatedAt);
+    } catch (error) {
+      logger.error(`Failed to claim scheduled campaign ${job.id}:`, error);
+      continue;
+    }
+    if (!claimed) {
+      logger.info(`Scheduled campaign ${job.id} changed since it was checked; skipping`);
       continue;
     }
 
@@ -86,8 +91,12 @@ export async function handler(event: never, context: Context) {
 
       logger.info(`Queued scheduled campaign: ${job.name} (${job.id})`);
     } catch (error) {
-      logger.error(`Failed to queue scheduled campaign ${job.id}:`, error);
-      // Don't throw - let other jobs continue processing
+      logger.error(`Failed to queue scheduled campaign ${job.id}; returning it to scheduled:`, error);
+      try {
+        await emailJobRepository.transitionStatus(job.id, EmailJobStatus.QUEUED, EmailJobStatus.SCHEDULED);
+      } catch (updateError) {
+        logger.error(`Failed to return scheduled campaign ${job.id} to scheduled:`, updateError);
+      }
     }
   }
 

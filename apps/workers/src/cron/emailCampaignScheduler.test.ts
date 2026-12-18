@@ -35,11 +35,13 @@ import { BadRequestError, ConflictError } from '@bike4mind/server-utils/utils/er
 import { handler } from './emailCampaignScheduler';
 
 const context = { awsRequestId: 'r1', functionName: 'emailCampaignScheduler' } as Parameters<typeof handler>[1];
+const updatedAt = new Date('2026-01-01T00:00:00Z');
 const job = (id: string) => ({
   id,
   name: `Campaign ${id}`,
   category: 'newsletter',
   recipientFilter: { allUsers: true },
+  updatedAt,
 });
 const claimed = (id: string) => ({ ...job(id), status: 'queued' });
 
@@ -52,53 +54,65 @@ beforeEach(() => {
 });
 
 describe('emailCampaignScheduler handler', () => {
-  it('claims a due campaign before running the send checks, then queues it', async () => {
+  it('runs the send checks before claiming a due campaign, then queues it', async () => {
     h.findDueScheduledJobs.mockResolvedValue([job('job-1')]);
 
     await handler(undefined as never, context);
 
-    expect(h.claimScheduledForQueue).toHaveBeenCalledWith('job-1');
-    expect(h.claimScheduledForQueue.mock.invocationCallOrder[0]).toBeLessThan(
-      h.assertScheduledCampaignSendAllowed.mock.invocationCallOrder[0]
-    );
     expect(h.assertScheduledCampaignSendAllowed).toHaveBeenCalledWith(expect.objectContaining({ id: 'job-1' }));
+    expect(h.assertScheduledCampaignSendAllowed.mock.invocationCallOrder[0]).toBeLessThan(
+      h.claimScheduledForQueue.mock.invocationCallOrder[0]
+    );
+    expect(h.claimScheduledForQueue).toHaveBeenCalledWith('job-1', updatedAt);
+    expect(h.claimScheduledForQueue.mock.invocationCallOrder[0]).toBeLessThan(
+      h.sendToQueue.mock.invocationCallOrder[0]
+    );
     expect(h.transitionStatus).not.toHaveBeenCalled();
     expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', { jobId: 'job-1' });
   });
 
-  it('skips a campaign whose claim fails without checking or queueing it', async () => {
-    h.findDueScheduledJobs.mockResolvedValue([job('cancelled'), job('ok')]);
+  it('skips a campaign whose claim returns null without queueing it', async () => {
+    h.findDueScheduledJobs.mockResolvedValue([job('edited'), job('ok')]);
     h.claimScheduledForQueue.mockResolvedValueOnce(null);
 
     await handler(undefined as never, context);
 
-    expect(h.assertScheduledCampaignSendAllowed).toHaveBeenCalledTimes(1);
     expect(h.sendToQueue).toHaveBeenCalledTimes(1);
     expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', { jobId: 'ok' });
   });
 
   it.each([new BadRequestError('no recipient count was confirmed'), new ConflictError('already sent')])(
-    'marks a refused campaign failed, queues nothing for it, and carries on with the rest',
+    'conditionally marks a refused campaign failed, never claims it, and carries on with the rest',
     async refusal => {
       h.findDueScheduledJobs.mockResolvedValue([job('refused'), job('ok')]);
       h.assertScheduledCampaignSendAllowed.mockRejectedValueOnce(refusal);
 
       await handler(undefined as never, context);
 
-      expect(h.transitionStatus).toHaveBeenCalledWith('refused', 'queued', 'failed');
+      expect(h.transitionStatus).toHaveBeenCalledWith('refused', 'scheduled', 'failed', updatedAt);
+      expect(h.claimScheduledForQueue).not.toHaveBeenCalledWith('refused', expect.anything());
       expect(h.sendToQueue).toHaveBeenCalledTimes(1);
       expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', { jobId: 'ok' });
     }
   );
 
-  it('returns a campaign to scheduled when the checks error for a non-refusal reason', async () => {
+  it('leaves a campaign scheduled, with no write and no claim, when the checks error for a non-refusal reason', async () => {
     h.findDueScheduledJobs.mockResolvedValue([job('flaky')]);
     h.assertScheduledCampaignSendAllowed.mockRejectedValueOnce(new Error('connection timed out'));
 
     await handler(undefined as never, context);
 
-    expect(h.transitionStatus).toHaveBeenCalledWith('flaky', 'queued', 'scheduled');
-    expect(h.transitionStatus).not.toHaveBeenCalledWith('flaky', 'queued', 'failed');
+    expect(h.transitionStatus).not.toHaveBeenCalled();
+    expect(h.claimScheduledForQueue).not.toHaveBeenCalled();
     expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it('returns a claimed campaign to scheduled when enqueueing throws', async () => {
+    h.findDueScheduledJobs.mockResolvedValue([job('unsent')]);
+    h.sendToQueue.mockRejectedValueOnce(new Error('sqs down'));
+
+    await handler(undefined as never, context);
+
+    expect(h.transitionStatus).toHaveBeenCalledWith('unsent', 'queued', 'scheduled');
   });
 });
