@@ -5,6 +5,7 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { appFileKeyToCdnPath } from '@bike4mind/server-utils/utils/appFileProxy';
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { getAppFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
+import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { detectEmailImageType, isEmailImageMime } from '@server/email/emailAssetImage';
 import type { Request, Response } from 'express';
 
@@ -72,6 +73,12 @@ const handler = adminApi({
     });
 
     req.logger.info('Email image uploaded', { key, bytes: body.length, userId: req.user.id });
+    await recordAdminActionFromRequest(req, {
+      action: 'email.asset.uploaded',
+      target: { kind: 'settings', id: key, displayName: key },
+      summary: `uploaded email image ${key}`,
+      details: { contentType: sniffed.mime, bytes: body.length },
+    });
     return res.status(200).json({ key, url: publicUrl(key) });
   })
 );

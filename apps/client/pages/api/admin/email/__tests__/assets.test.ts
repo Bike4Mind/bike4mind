@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 
 const h = vi.hoisted(() => ({
   upload: vi.fn(),
+  audit: vi.fn(),
   adminOptions: undefined as unknown,
   routes: {} as Record<string, unknown>,
 }));
@@ -14,6 +15,7 @@ vi.mock('@server/middlewares/adminApi', () => ({
     return { post: (fn: unknown) => ((h.routes.POST = fn), fn) };
   },
 }));
+vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: h.audit }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getAppFilesStorage: () => ({ upload: h.upload }) }));
 
 const { default: handler, MAX_EMAIL_IMAGE_BYTES } = await import('../assets');
@@ -74,6 +76,10 @@ describe('POST /api/admin/email/assets', () => {
       ContentLength: PNG.length,
       CacheControl: 'public, max-age=31536000, immutable',
     });
+    expect(h.audit).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ action: 'email.asset.uploaded', target: expect.objectContaining({ id: key }) })
+    );
   });
 
   it('accepts a declared type with parameters and returns an absolute URL for a relative CDN base', async () => {
