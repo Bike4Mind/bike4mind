@@ -33,9 +33,18 @@ describe('quest session status type index migration', () => {
   });
 
   it('answers the completed-answer query from the index', async () => {
-    const plan = await Quest.collection
-      .find({ sessionId: { $in: ['a', 'b'] }, status: 'done', type: { $ne: 'error' } })
-      .explain('queryPlanner');
-    expect(JSON.stringify(plan.queryPlanner.winningPlan)).toContain('sessionId_status_type');
+    // Explain the same distinct userIdsWithCompletedAnswer runs (emailRecipients.ts): the index
+    // must answer it alone, with no FETCH of quest documents.
+    const plan = await Quest.db.db!.command({
+      explain: {
+        distinct: Quest.collection.collectionName,
+        key: 'sessionId',
+        query: { sessionId: { $in: ['a', 'b'] }, status: 'done', type: { $ne: 'error' } },
+      },
+      verbosity: 'queryPlanner',
+    });
+    const winningPlan = JSON.stringify(plan.queryPlanner.winningPlan);
+    expect(winningPlan).toContain('sessionId_status_type');
+    expect(winningPlan).not.toContain('FETCH');
   });
 });
