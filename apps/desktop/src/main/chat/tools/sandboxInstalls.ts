@@ -16,7 +16,18 @@ import { protectedPlacePaths } from './sandbox';
  */
 
 /** Why an npm-family install keeps the outside route. Must stay in step with sandboxRouting.ts `ProxyDeferral`. */
-export type InstallDeferral = 'store-unsafe' | 'global-install' | 'install-outside-roots';
+export type InstallDeferral = 'store-unsafe' | 'global-install' | 'install-outside-roots' | 'install-deferred';
+
+/**
+ * Whether npm-family installs get a proxied attempt inside the sandbox. Off: measured installs did not finish inside,
+ * fell back and ran twice. Turning it back on is this one value; the rest of this file stays wired.
+ */
+export function installsRunInside(): boolean {
+  return false;
+}
+
+/** What a call's npm-family parts get while `installsRunInside` is off: the outside route, with no proxied attempt. */
+export const INSTALLS_DEFERRED: InstallDecision = { kind: 'deferred', reason: 'install-deferred' };
 
 /**
  * `stores`: the real paths of the user's pnpm stores the run may write, besides Desktop's caches (none when the store
