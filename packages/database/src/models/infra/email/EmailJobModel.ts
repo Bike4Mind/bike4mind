@@ -202,11 +202,12 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
 
   /**
    * Atomically move a DRAFT job to QUEUED.
-   * Returns the updated doc, or null if the job is missing or was already started.
+   * Returns the updated doc, or null if the job is missing, was already started, or a manual send has
+   * claimed it (`claimForSending` leaves `status` alone).
    */
   async claimForStart(id: string, updates?: Partial<IEmailJob>): Promise<IEmailJobDocument | null> {
     return this.model.findOneAndUpdate(
-      { _id: id, status: EmailJobStatus.DRAFT },
+      { _id: id, status: EmailJobStatus.DRAFT, overallStatus: { $ne: EmailJobOverallStatus.SENDING } },
       { $set: { status: EmailJobStatus.QUEUED, ...updates } },
       { returnDocument: 'after' }
     );
@@ -231,11 +232,17 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
 
   /**
    * Atomically move a SCHEDULED job to QUEUED, only if it has not been written since `expectedUpdatedAt`
-   * was read. Returns the updated doc, or null if it was cancelled, edited or rescheduled meanwhile.
+   * was read. Returns the updated doc, or null if it was cancelled, edited or rescheduled meanwhile, or
+   * a manual send (`claimForSending`, which leaves `status` alone) has claimed it.
    */
   async claimScheduledForQueue(id: string, expectedUpdatedAt: Date): Promise<IEmailJobDocument | null> {
     const doc = await this.model.findOneAndUpdate(
-      { _id: id, status: EmailJobStatus.SCHEDULED, updatedAt: expectedUpdatedAt },
+      {
+        _id: id,
+        status: EmailJobStatus.SCHEDULED,
+        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        updatedAt: expectedUpdatedAt,
+      },
       { $set: { status: EmailJobStatus.QUEUED, startedBy: 'scheduler', startedAt: new Date() } },
       { returnDocument: 'after', runValidators: true }
     );
