@@ -41,10 +41,18 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn(),
   definedKeys: (data: Record<string, unknown>) => Object.keys(data).filter(key => data[key] !== undefined),
 }));
-vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => ({
-  ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/mailer/sender')>()),
-  resolveSendingPolicy: h.resolveSendingPolicy,
-}));
+vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/server-utils/utils/mailer/sender')>();
+  return {
+    ...actual,
+    resolveSendingPolicy: h.resolveSendingPolicy,
+    campaignSenderSaveProblem: async (fields: Parameters<typeof actual.campaignSenderProblem>[0]) =>
+      actual.campaignSenderProblem(
+        fields,
+        fields.fromAddress?.trim() ? await h.resolveSendingPolicy() : actual.buildSendingPolicy('')
+      ),
+  };
+});
 
 import { buildSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import indexHandler from '../index';
@@ -154,8 +162,13 @@ describe('template GET resolved sender', () => {
     return res._getJSONData();
   };
 
-  it("returns the template with the sender a campaign will use", async () => {
-    h.findById.mockResolvedValue({ id: 'tpl-1', name: 'Newsletter', fromName: 'News', fromAddress: 'news@example.com' });
+  it('returns the template with the sender a campaign will use', async () => {
+    h.findById.mockResolvedValue({
+      id: 'tpl-1',
+      name: 'Newsletter',
+      fromName: 'News',
+      fromAddress: 'news@example.com',
+    });
 
     expect(await get()).toMatchObject({
       id: 'tpl-1',
