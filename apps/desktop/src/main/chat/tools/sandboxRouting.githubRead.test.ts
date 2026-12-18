@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ghReadRepositories, githubReadGrant, readGrantScript } from './sandboxRouting';
-import { scanShell } from './shellScan';
+import { ghReadRepositories, githubReadGrant, gitGrantFetches, programOf, readGrantScript } from './sandboxRouting';
+import { scanShell, type ShellScan } from './shellScan';
 
 const SCOPE = new Set(['bike4mind/bike4mind']);
 
@@ -235,5 +235,69 @@ describe('readGrantScript', () => {
     ['ls', null],
   ])('reads %j', (script, expected) => {
     expect(readGrantScript(script)).toEqual(expected);
+  });
+});
+
+describe('githubReadGrant: git', () => {
+  const ORIGIN = ['https://github.com/Bike4Mind/bike4mind.git'];
+
+  /** The grant with every git part's remote resolved to `urls`, as `gitRemoteUrlsFor` would. */
+  async function gitGrant(command: string, urls: readonly string[] = ORIGIN) {
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    if (!scan) return false;
+    const remotes = new Map(scan.commands.filter(entry => programOf(entry.text)?.program === 'git').map(e => [e, urls]));
+    return githubReadGrant(scan, command, SCOPE, 'darwin', remotes);
+  }
+
+  it.each([
+    'git fetch origin && git log --oneline -5',
+    'git fetch',
+    'git fetch --prune origin',
+    'git ls-remote origin',
+    'cd src && git fetch origin main',
+    'git fetch origin && gh pr view 12',
+  ])('gives the read grant to %s', async command => {
+    expect(await gitGrant(command)).toBe(true);
+  });
+
+  it('takes an ssh remote and any case of the repository name', async () => {
+    expect(await gitGrant('git fetch origin', ['git@github.com:BIKE4MIND/Bike4Mind.git'])).toBe(true);
+  });
+
+  it.each([
+    ['a push', 'git push origin main'],
+    ['a pull', 'git pull origin main'],
+    ['a clone', 'git clone https://github.com/Bike4Mind/bike4mind'],
+    ['a submodule update', 'git submodule update --init'],
+    ['a fetch with -c', 'git -c x.y=z fetch origin'],
+    ['a fetch with --upload-pack', 'git fetch --upload-pack=x origin'],
+    ['a fetch of every remote', 'git fetch --all'],
+    ['a fetch with a refspec that moves a branch', 'git fetch origin +main:main'],
+    ['a fetch by URL', 'git fetch https://github.com/Bike4Mind/bike4mind'],
+    ['an ls-remote by URL', 'git ls-remote https://example.com/x'],
+    ['a git environment variable', 'GIT_DIR=x git fetch origin'],
+    ['git reports alone', 'git log --oneline -5'],
+    ['a git write beside a fetch', 'git fetch origin && git checkout main'],
+    ['a fetch beside a gh write', 'git fetch origin && gh pr comment 1 --body x'],
+  ])('refuses %s', async (_label, command) => {
+    expect(await gitGrant(command)).toBe(false);
+  });
+
+  it('refuses a remote outside the scope or off GitHub', async () => {
+    expect(await gitGrant('git fetch origin', ['https://github.com/other/repo.git'])).toBe(false);
+    expect(await gitGrant('git fetch origin', ['https://gitlab.com/bike4mind/bike4mind.git'])).toBe(false);
+    expect(await gitGrant('git fetch origin', [...ORIGIN, 'https://github.com/other/repo.git'])).toBe(false);
+  });
+
+  it('refuses a fetch whose remote did not resolve', async () => {
+    const command = 'git fetch origin';
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    expect(scan && githubReadGrant(scan, command, SCOPE, 'darwin')).toBe(false);
+  });
+
+  it('says which calls need the git server', async () => {
+    const scanned = async (command: string) => (await scanShell(command, process.cwd(), [process.cwd()])) as ShellScan;
+    expect(gitGrantFetches(await scanned('git fetch origin && git log -1'))).toBe(true);
+    expect(gitGrantFetches(await scanned('gh pr view 1 && git log -1'))).toBe(false);
   });
 });
