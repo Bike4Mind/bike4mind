@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import Alert from '@mui/joy/Alert';
 import Button from '@mui/joy/Button';
 import CircularProgress from '@mui/joy/CircularProgress';
@@ -301,36 +301,45 @@ export function BobReaders({ api, lists }: { api: BobApi; lists: BobLists }) {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [failure, setFailure] = useState<BobFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { updatePanels, updateReaders } = lists;
+
+  const remove = useCallback(
+    async (id: string) => {
+      setDeleting(id);
+      setFailure(null);
+      setNotice(null);
+      let result: Awaited<ReturnType<BobApi['deleteReader']>>;
+      try {
+        result = await api.deleteReader({ id });
+      } catch (error) {
+        result = failed(error);
+      }
+      setDeleting(null);
+      setConfirming(null);
+      if (!result.ok) {
+        setFailure(result);
+        return;
+      }
+      updateReaders(readers => readers.filter(reader => reader.id !== id));
+      if (result.panels.length) {
+        const pulled = new Set(result.panels.map(panel => panel.id));
+        updatePanels(panels =>
+          panels.map(panel =>
+            pulled.has(panel.id) ? { ...panel, readers: panel.readers.filter(r => r !== id) } : panel
+          )
+        );
+        setNotice(`Also taken out of ${result.panels.map(panel => panel.name).join(', ')}.`);
+      }
+    },
+    [api, updatePanels, updateReaders]
+  );
+  const onDelete = useCallback((id: string) => void remove(id), [remove]);
+  const onEdit = useCallback((reader: BobCustomReader) => setEditing(draftOf(reader)), []);
+  const onKeep = useCallback(() => setConfirming(null), []);
 
   if (editing) {
     return <ReaderEditor api={api} lists={lists} initial={editing} onDone={() => setEditing(null)} />;
   }
-
-  const remove = async (id: string) => {
-    setDeleting(id);
-    setFailure(null);
-    setNotice(null);
-    let result: Awaited<ReturnType<BobApi['deleteReader']>>;
-    try {
-      result = await api.deleteReader({ id });
-    } catch (error) {
-      result = failed(error);
-    }
-    setDeleting(null);
-    setConfirming(null);
-    if (!result.ok) {
-      setFailure(result);
-      return;
-    }
-    lists.updateReaders(readers => readers.filter(reader => reader.id !== id));
-    if (result.panels.length) {
-      const pulled = new Set(result.panels.map(panel => panel.id));
-      lists.updatePanels(panels =>
-        panels.map(panel => (pulled.has(panel.id) ? { ...panel, readers: panel.readers.filter(r => r !== id) } : panel))
-      );
-      setNotice(`Also taken out of ${result.panels.map(panel => panel.name).join(', ')}.`);
-    }
-  };
 
   return (
     <Stack spacing={2} data-testid="bob-readers">
@@ -379,10 +388,10 @@ export function BobReaders({ api, lists }: { api: BobApi; lists: BobLists }) {
               reader={reader}
               confirming={confirming === reader.id}
               deleting={deleting === reader.id}
-              onEdit={next => setEditing(draftOf(next))}
+              onEdit={onEdit}
               onAskDelete={setConfirming}
-              onDelete={id => void remove(id)}
-              onKeep={() => setConfirming(null)}
+              onDelete={onDelete}
+              onKeep={onKeep}
             />
           ))}
         </Stack>

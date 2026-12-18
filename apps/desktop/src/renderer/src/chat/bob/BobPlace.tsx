@@ -125,6 +125,8 @@ function BobStart({
   latest.current = api;
   const choiceRef = useRef(choice);
   choiceRef.current = choice;
+  const urlRef = useRef(url);
+  urlRef.current = url;
 
   const customPanel = isCustomPanelId(choice.packId)
     ? (lists.panels ?? []).find(panel => panel.id === choice.packId)
@@ -145,7 +147,7 @@ function BobStart({
     asked.current.add(site);
     latest.current.classify({ url: site }).then(
       result => {
-        if (!result.ok || !result.suggestion) return;
+        if (!result.ok || !result.suggestion || urlRef.current.trim() !== site) return;
         const { suggestion } = result;
         if (suggestion.archetype === 'unknown' || !findPack(suggestion.suggestedPackId)) return;
         if (choiceRef.current.source === 'user') return;

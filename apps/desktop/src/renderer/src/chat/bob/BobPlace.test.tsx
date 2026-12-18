@@ -488,6 +488,21 @@ describe('the Bob place', () => {
     expect(byTestId('bob-panels-empty')).not.toBeNull();
   });
 
+  it('ignores a suggestion that arrives after the address changed', async () => {
+    let answer!: (value: Awaited<ReturnType<BobApi['classify']>>) => void;
+    const classify = vi.fn<BobApi['classify']>(() => new Promise(resolve => (answer = resolve)));
+    const { api } = fakeApi({ classify });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await flush();
+    await typeUrl('acme.io');
+    await blurUrl();
+    await typeUrl('other.io');
+    await act(async () =>
+      answer({ ok: true, suggestion: { archetype: 'b2b-saas', suggestedPackId: 'panel-v2', confidence: 'high' } })
+    );
+    expect(byTestId('bob-panel-suggested')).toBeNull();
+  });
+
   it('does not watch a run that has already settled', async () => {
     window.localStorage.setItem('b4m.bob.openRun', JSON.stringify({ a: RUN_ID }));
     const { api } = fakeApi({

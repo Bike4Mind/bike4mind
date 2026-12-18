@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -287,28 +287,35 @@ export function BobPanels({ api, lists }: { api: BobApi; lists: BobLists }) {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [failure, setFailure] = useState<BobFailure | null>(null);
   const names = useMemo(() => readerNamesOf(lists.readers), [lists.readers]);
+  const { updatePanels } = lists;
+
+  const remove = useCallback(
+    async (id: string) => {
+      setDeleting(id);
+      setFailure(null);
+      let result: Awaited<ReturnType<BobApi['deletePanel']>>;
+      try {
+        result = await api.deletePanel({ id });
+      } catch (error) {
+        result = failed(error);
+      }
+      setDeleting(null);
+      setConfirming(null);
+      if (!result.ok) {
+        setFailure(result);
+        return;
+      }
+      updatePanels(panels => panels.filter(panel => panel.id !== id));
+    },
+    [api, updatePanels]
+  );
+  const onDelete = useCallback((id: string) => void remove(id), [remove]);
+  const onEdit = useCallback((panel: BobCustomPanel) => setEditing(draftOf(panel)), []);
+  const onKeep = useCallback(() => setConfirming(null), []);
 
   if (editing) {
     return <PanelEditor api={api} lists={lists} initial={editing} onDone={() => setEditing(null)} />;
   }
-
-  const remove = async (id: string) => {
-    setDeleting(id);
-    setFailure(null);
-    let result: Awaited<ReturnType<BobApi['deletePanel']>>;
-    try {
-      result = await api.deletePanel({ id });
-    } catch (error) {
-      result = failed(error);
-    }
-    setDeleting(null);
-    setConfirming(null);
-    if (!result.ok) {
-      setFailure(result);
-      return;
-    }
-    lists.updatePanels(panels => panels.filter(panel => panel.id !== id));
-  };
 
   return (
     <Stack spacing={2} data-testid="bob-panels">
@@ -353,10 +360,10 @@ export function BobPanels({ api, lists }: { api: BobApi; lists: BobLists }) {
               names={names}
               confirming={confirming === panel.id}
               deleting={deleting === panel.id}
-              onEdit={next => setEditing(draftOf(next))}
+              onEdit={onEdit}
               onAskDelete={setConfirming}
-              onDelete={id => void remove(id)}
-              onKeep={() => setConfirming(null)}
+              onDelete={onDelete}
+              onKeep={onKeep}
             />
           ))}
         </Stack>
