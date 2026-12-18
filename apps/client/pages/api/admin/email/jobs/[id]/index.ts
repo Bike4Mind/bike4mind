@@ -126,8 +126,7 @@ const handler = adminApi({
       throw new NotFoundError('Template not found');
     }
 
-    const updated = await emailJobRepository.update({
-      id,
+    const changes = {
       ...(name !== undefined && { name }),
       ...(template && { templateId: template.id, category: template.category }),
       ...(subject !== undefined && { subject }),
@@ -136,7 +135,8 @@ const handler = adminApi({
       ...(recipientFilter !== undefined && { recipientFilter }),
       ...(isTestMode !== undefined && { isTestMode }),
       ...(testEmailAddresses !== undefined && { testEmailAddresses }),
-    });
+    };
+    const updated = await emailJobRepository.update({ id, ...changes });
 
     await recordAdminActionFromRequest(req, {
       action: 'email.job.updated',
