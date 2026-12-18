@@ -7,6 +7,7 @@ import {
   EmailJobStatus,
   EmailJobOverallStatus,
   EmailSendStatus,
+  type EmailComputedVariable,
 } from '@bike4mind/common';
 import { PaginatedResponse } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
@@ -156,6 +157,7 @@ interface CreateJobData {
   templateId: string;
   subject?: string;
   variables?: Record<string, string>;
+  computedVariables?: EmailComputedVariable[];
   recipientFilter?: {
     all?: boolean;
     allUsers?: boolean;

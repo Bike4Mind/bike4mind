@@ -183,6 +183,29 @@ describe('buildCampaignVariables', () => {
     expect(vars.userFirstName).toBe('ada');
     expect(vars.date).toBe(now.toLocaleDateString());
   });
+
+  const offer = { key: 'offerEndsAt', kind: 'offerEndsAt' as const, offsetHours: 48 };
+
+  it('counts an offerEndsAt rule from the send start, in UTC with a zone label', () => {
+    const vars = buildCampaignVariables({
+      job: { variables: {}, computedVariables: [offer] },
+      recipient: { email: 'ada@example.com' },
+      now,
+      sendStartedAt: new Date('2026-03-31T23:30:00Z'),
+    });
+    expect(vars.offerEndsAt).toBe('2026-04-02 23:30 UTC');
+  });
+
+  it('counts from now when the job has not been sent, and lets a recipient variable win', () => {
+    const vars = buildCampaignVariables({
+      job: { variables: {}, computedVariables: [offer, { ...offer, key: 'userEmail', offsetHours: 1 }] },
+      recipient: { email: 'ada@example.com' },
+      now,
+      sendStartedAt: null,
+    });
+    expect(vars.offerEndsAt).toBe('2026-01-04 03:04 UTC');
+    expect(vars.userEmail).toBe('ada@example.com');
+  });
 });
 
 describe('renderCampaignForRecipient', () => {
@@ -218,5 +241,21 @@ describe('renderCampaignForRecipient', () => {
       baseUrl,
     });
     expect(out.subject).toBe('ada');
+  });
+
+  it('substitutes a computed variable into the rendered email', async () => {
+    db.findUser.mockResolvedValue({ name: 'Ada' });
+    const out = await renderCampaignForRecipient({
+      job: { variables: {}, computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 2 }] },
+      template: template('Ends {{ends}}', '<p>{{ends}}</p>'),
+      recipientId: 'u1',
+      recipientType: 'user',
+      email: 'ada@example.com',
+      trackingToken: 'tok',
+      baseUrl,
+      sendStartedAt: new Date('2026-01-02T03:04:05Z'),
+    });
+    expect(out.subject).toBe('Ends 2026-01-02 05:04 UTC');
+    expect(out.text).toContain('2026-01-02 05:04 UTC');
   });
 });

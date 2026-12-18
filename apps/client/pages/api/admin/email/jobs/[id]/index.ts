@@ -1,8 +1,15 @@
 import { emailJobRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobOverallStatus } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EmailJobOverallStatus,
+  emailComputedVariablesSchema,
+  emailJobVariablesSchema,
+  findEmailVariableKeyConflicts,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
+import { jobVariablesToRecord } from '@bike4mind/server-utils/email/renderCampaign';
 import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 
 // Reaches `BaseRepository.update` -> `$set`, so these cast before validators run. `isTestMode`
@@ -24,7 +31,8 @@ const recipientFilterSchema = z.object({
 const updateBodySchema = z.object({
   name: z.string().optional(),
   subject: z.string().optional(),
-  variables: z.record(z.string(), z.string()).optional(),
+  variables: emailJobVariablesSchema.optional(),
+  computedVariables: emailComputedVariablesSchema.optional(),
   recipientFilter: recipientFilterSchema.optional(),
   isTestMode: z.boolean().optional(),
   testEmailAddresses: z.array(z.string()).optional(),
@@ -61,13 +69,23 @@ const handler = adminApi({
     if (!parsedBody.success) {
       throw new BadRequestError('Invalid request body');
     }
-    const { name, subject, variables, recipientFilter, isTestMode, testEmailAddresses } = parsedBody.data;
+    const { name, subject, variables, computedVariables, recipientFilter, isTestMode, testEmailAddresses } =
+      parsedBody.data;
+    // A partial update is checked against the stored half it leaves in place.
+    const conflicts = findEmailVariableKeyConflicts(
+      variables ?? jobVariablesToRecord(existing.variables),
+      computedVariables ?? existing.computedVariables
+    );
+    if (conflicts.length > 0) {
+      throw new BadRequestError(`Variable set both as a value and as a computed rule: ${conflicts.join(', ')}`);
+    }
 
     const updated = await emailJobRepository.update({
       id,
       ...(name !== undefined && { name }),
       ...(subject !== undefined && { subject }),
       ...(variables !== undefined && { variables }),
+      ...(computedVariables !== undefined && { computedVariables }),
       ...(recipientFilter !== undefined && { recipientFilter }),
       ...(isTestMode !== undefined && { isTestMode }),
       ...(testEmailAddresses !== undefined && { testEmailAddresses }),

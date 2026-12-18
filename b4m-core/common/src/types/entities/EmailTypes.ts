@@ -1,5 +1,6 @@
 import { IBaseRepository, IMongoDocument } from '.';
 import { PaginatedResponse } from '../common';
+import type { EmailComputedVariable } from '../../schemas/emailJobVariables';
 
 // ================== ENUMS ==================
 
@@ -119,6 +120,7 @@ export interface IEmailJob {
   templateId: string;
   subject?: string; // override template subject
   variables: Record<string, string>; // job-level variables
+  computedVariables?: EmailComputedVariable[]; // evaluated per send, see renderCampaign in server-utils
   category: EmailCategory;
   status: EmailJobStatus;
 

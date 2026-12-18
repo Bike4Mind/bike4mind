@@ -1,5 +1,5 @@
 import { subscriberRepository, userRepository } from '@bike4mind/database';
-import type { IEmailTemplate } from '@bike4mind/common';
+import type { EmailComputedVariable, IEmailTemplate } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { escapeHtml } from '../utils/mailer/emailHelpers';
 import { htmlToText } from '../utils/mailer/htmlToText';
@@ -33,16 +33,41 @@ export function jobVariablesToRecord(
   return Object.fromEntries(variables instanceof Map ? variables : Object.entries(variables));
 }
 
-/** Job variables first, so the recipient and system variables win over a job variable of the same name. */
+type CampaignJob = {
+  variables?: Map<string, string> | Record<string, string> | null;
+  computedVariables?: EmailComputedVariable[] | null;
+};
+
+/** 'YYYY-MM-DD HH:mm UTC', with no locale, so every recipient and the preview read the same value. */
+export function formatCampaignUtc(date: Date): string {
+  return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+function computeJobVariables(rules: EmailComputedVariable[] | null | undefined, anchor: Date): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const rule of rules ?? []) {
+    if (rule.kind === 'offerEndsAt') {
+      values[rule.key] = formatCampaignUtc(new Date(anchor.getTime() + rule.offsetHours * 3_600_000));
+    }
+  }
+  return values;
+}
+
+/**
+ * Job and computed variables first, so the recipient and system variables win over either of the same
+ * name. Computed rules count from `sendStartedAt` (one value for the whole send) or, unsent, from `now`.
+ */
 export function buildCampaignVariables(params: {
-  job: { variables?: Map<string, string> | Record<string, string> | null };
+  job: CampaignJob;
   recipient: CampaignRecipient;
   now: Date;
+  sendStartedAt?: Date | null;
 }): Record<string, string> {
   const { job, recipient, now } = params;
   const localPart = recipient.email.split('@')[0];
   return {
     ...jobVariablesToRecord(job.variables),
+    ...computeJobVariables(job.computedVariables, params.sendStartedAt ?? now),
     recipientEmail: recipient.email,
     userEmail: recipient.email,
     userName: recipient.name || localPart,
@@ -140,7 +165,7 @@ export async function getCampaignRecipientData(
 
 /** The one render both the send worker and the preview route call for a recipient. */
 export async function renderCampaignForRecipient(params: {
-  job: { variables?: Map<string, string> | Record<string, string> | null; subject?: string | null };
+  job: CampaignJob & { subject?: string | null };
   template: CampaignTemplate;
   recipientId: string;
   recipientType: string;
@@ -148,6 +173,8 @@ export async function renderCampaignForRecipient(params: {
   trackingToken: string;
   baseUrl: string;
   now?: Date;
+  /** The send's claim time (job.lastSentAt); the preview leaves it unset to show a send starting now. */
+  sendStartedAt?: Date | null;
 }): Promise<RenderedCampaign> {
   const { job, template, email, trackingToken, baseUrl } = params;
   const recipientData = await getCampaignRecipientData(params.recipientId, params.recipientType);
@@ -155,6 +182,7 @@ export async function renderCampaignForRecipient(params: {
     job,
     recipient: { email, ...recipientData },
     now: params.now ?? new Date(),
+    sendStartedAt: params.sendStartedAt,
   });
   return renderCampaignEmail({
     template,

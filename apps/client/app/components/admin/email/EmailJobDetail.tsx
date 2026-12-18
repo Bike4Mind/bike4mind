@@ -38,6 +38,12 @@ import SearchIcon from '@mui/icons-material/Search';
 import StopIcon from '@mui/icons-material/Stop';
 import CancelIcon from '@mui/icons-material/Cancel';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
+import EmailJobVariablesEditor, {
+  jobVariablesErrors,
+  jobVariablesFromJob,
+  jobVariablesToPayload,
+  type JobVariablesValue,
+} from './EmailJobVariablesEditor';
 import {
   useEmailJob,
   useEmailTemplates,
@@ -84,6 +90,7 @@ interface JobFormData {
   specificEmails: string;
   isTestMode: boolean;
   testEmailAddresses: string;
+  jobVariables: JobVariablesValue;
 }
 
 const initialFormData: JobFormData = {
@@ -94,6 +101,7 @@ const initialFormData: JobFormData = {
   specificEmails: '',
   isTestMode: false,
   testEmailAddresses: '',
+  jobVariables: { rows: [], offerEnds: null },
 };
 
 const RECIPIENT_TYPE_INFO: Record<RecipientType, { label: string; description: string; icon: ReactNode }> = {
@@ -224,6 +232,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
         specificEmails,
         isTestMode: job.isTestMode || false,
         testEmailAddresses: job.testEmailAddresses?.join('\n') || '',
+        jobVariables: jobVariablesFromJob(job),
       });
       // Reset unsaved state when loading from server (this IS the saved state)
       setHasUnsavedChanges(false);
@@ -326,6 +335,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           name: formData.name,
           templateId: formData.templateId,
           subject: formData.subject || undefined,
+          ...jobVariablesToPayload(formData.jobVariables),
           recipientFilter,
           isTestMode: formData.isTestMode,
           testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
@@ -335,6 +345,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           name: formData.name,
           templateId: formData.templateId,
           subject: formData.subject || undefined,
+          ...jobVariablesToPayload(formData.jobVariables),
           recipientFilter,
           isTestMode: formData.isTestMode,
           testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
@@ -381,6 +392,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           name: formData.name,
           templateId: formData.templateId,
           subject: formData.subject || undefined,
+          ...jobVariablesToPayload(formData.jobVariables),
           recipientFilter,
           isTestMode: formData.isTestMode,
           testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
@@ -390,6 +402,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           name: formData.name,
           templateId: formData.templateId,
           subject: formData.subject || undefined,
+          ...jobVariablesToPayload(formData.jobVariables),
           recipientFilter,
           isTestMode: formData.isTestMode,
           testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
@@ -474,7 +487,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     formData.name &&
     formData.templateId &&
     (formData.recipientType !== 'specific_emails' || parseEmailList(formData.specificEmails).length > 0) &&
-    (!formData.isTestMode || parseTestEmails().length > 0);
+    (!formData.isTestMode || parseTestEmails().length > 0) &&
+    !jobVariablesErrors(formData.jobVariables).any;
 
   // Get preview subject with variable replacement
   const previewSubject = formData.subject || selectedTemplateData?.subject || '';
@@ -696,6 +710,15 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                       disabled={!canEdit}
                     />
                   </FormControl>
+
+                  <EmailJobVariablesEditor
+                    value={formData.jobVariables}
+                    onChange={jobVariables => {
+                      setFormData({ ...formData, jobVariables });
+                      setHasUnsavedChanges(true);
+                    }}
+                    disabled={!canEdit}
+                  />
                 </Stack>
               </AccordionDetails>
             </Accordion>

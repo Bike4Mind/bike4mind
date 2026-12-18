@@ -1,5 +1,12 @@
 import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EmailJobOverallStatus,
+  EmailJobStatus,
+  emailComputedVariablesSchema,
+  emailJobVariablesSchema,
+  findEmailVariableKeyConflicts,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
@@ -54,7 +61,19 @@ const handler = adminApi({
     return res.json(result);
   })
   .post(async (req, res) => {
-    const { name, templateId, subject, variables = {}, isTestMode, testEmailAddresses } = req.body;
+    const { name, templateId, subject, isTestMode, testEmailAddresses } = req.body;
+
+    const variablesResult = emailJobVariablesSchema.optional().safeParse(req.body.variables);
+    const computedResult = emailComputedVariablesSchema.optional().safeParse(req.body.computedVariables);
+    if (!variablesResult.success || !computedResult.success) {
+      throw new BadRequestError('Invalid variables or computedVariables');
+    }
+    const variables = variablesResult.data ?? {};
+    const computedVariables = computedResult.data ?? [];
+    const conflicts = findEmailVariableKeyConflicts(variables, computedVariables);
+    if (conflicts.length > 0) {
+      throw new BadRequestError(`Variable set both as a value and as a computed rule: ${conflicts.join(', ')}`);
+    }
 
     // Validate recipientFilter with Zod schema
     const recipientFilterResult = RecipientFilterSchema.safeParse(req.body.recipientFilter);
@@ -78,6 +97,7 @@ const handler = adminApi({
       templateId,
       subject,
       variables,
+      computedVariables,
       category: template.category,
       status: EmailJobStatus.DRAFT,
       overallStatus: EmailJobOverallStatus.DRAFT,

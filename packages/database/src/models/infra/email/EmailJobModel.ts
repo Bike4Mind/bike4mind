@@ -32,6 +32,17 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     templateId: { type: String, required: true },
     subject: { type: String },
     variables: { type: Map, of: String, default: {} },
+    computedVariables: {
+      type: [
+        {
+          _id: false,
+          key: { type: String, required: true },
+          kind: { type: String, enum: ['offerEndsAt'], required: true },
+          offsetHours: { type: Number, required: true },
+        },
+      ],
+      default: [],
+    },
     category: {
       type: String,
       enum: Object.values(EmailCategory),

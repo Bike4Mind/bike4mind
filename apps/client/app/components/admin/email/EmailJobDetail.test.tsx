@@ -358,6 +358,30 @@ describe('EmailJobDetail', () => {
       expect(m.schedule).toHaveBeenCalledTimes(2);
     });
 
+    it('saves the job variables and offer end rule, and blocks Save on an invalid key', async () => {
+      m.job = {
+        ...m.job,
+        variables: { promoCode: 'SAVE10' },
+        computedVariables: [{ key: 'offerEndsAt', kind: 'offerEndsAt', offsetHours: 48 }],
+      };
+      m.update.mockResolvedValue({});
+      renderDetail('job1');
+      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+      expect(screen.getByTestId('email-job-variable-key-0')).toHaveValue('promoCode');
+      expect(screen.getByTestId('email-job-offer-ends-hours')).toHaveValue('48');
+      fireEvent.change(screen.getByTestId('email-job-offer-ends-hours'), { target: { value: '72' } });
+      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+      await waitFor(() => expect(m.update).toHaveBeenCalled());
+      expect(m.update.mock.calls[0][0]).toMatchObject({
+        variables: { promoCode: 'SAVE10' },
+        computedVariables: [{ key: 'offerEndsAt', kind: 'offerEndsAt', offsetHours: 72 }],
+      });
+
+      fireEvent.change(screen.getByTestId('email-job-variable-key-0'), { target: { value: 'promo.code' } });
+      expect(screen.getByRole('button', { name: /^Save$/ })).toBeDisabled();
+    });
+
     it('shows a failed save as an action error', async () => {
       m.update.mockRejectedValueOnce(badRequest('Template not found'));
       renderDetail('job1');

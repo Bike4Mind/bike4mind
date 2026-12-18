@@ -239,6 +239,21 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Issue 1 for Ada Lovelace');
   });
 
+  it('counts an offer end rule from the send claim time, not the render time', async () => {
+    mockFindJobById.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: {},
+      subject: 'Ends {{ends}}',
+      computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 48 }],
+      lastSentAt: new Date('2026-03-01T10:15:00Z'),
+    });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Ends 2026-03-03 10:15 UTC');
+  });
+
   it.each([undefined, '', '   '])('keeps the template subject when the job override is %j', async subject => {
     mockFindJobById.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.PROCESSING, variables: {}, subject });
 

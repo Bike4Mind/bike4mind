@@ -254,6 +254,15 @@ describe('POST /api/admin/email/jobs/:id/clone', () => {
     });
     expect(h.create.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
   });
+
+  it('copies the variables and computed variables', async () => {
+    const computedVariables = [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 48 }];
+    h.findById.mockResolvedValue({ ...draftJob, variables: { promo: 'X' }, computedVariables });
+
+    await call(cloneHandler, 'POST');
+
+    expect(h.create.mock.calls[0][0]).toMatchObject({ variables: { promo: 'X' }, computedVariables });
+  });
 });
 
 describe('POST /api/admin/email/jobs/:id/schedule', () => {
@@ -305,5 +314,32 @@ describe('PUT /api/admin/email/jobs/:id', () => {
       details: { updatedFields: ['name', 'subject'] },
     });
     expect(h.update.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
+  });
+
+  it('saves variables and computed variables', async () => {
+    const computedVariables = [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 48 }];
+
+    await call(updateHandler, 'PUT', { variables: { promoCode: 'SAVE10' }, computedVariables });
+
+    expect(h.update.mock.calls[0][0]).toMatchObject({ variables: { promoCode: 'SAVE10' }, computedVariables });
+  });
+
+  it.each([
+    ['a dotted key', { variables: { 'a.b': 'x' } }],
+    ['a non-object', { variables: ['x'] }],
+    ['zero hours', { computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 0 }] }],
+    ['fractional hours', { computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 1.5 }] }],
+  ])('rejects %s without saving', async (_label, body) => {
+    await expect(call(updateHandler, 'PUT', body)).rejects.toThrow('Invalid request body');
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects a computed key that a stored variable already uses', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, variables: new Map([['ends', 'x']]) });
+
+    await expect(
+      call(updateHandler, 'PUT', { computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 1 }] })
+    ).rejects.toThrow('both as a value and as a computed rule: ends');
+    expect(h.update).not.toHaveBeenCalled();
   });
 });
