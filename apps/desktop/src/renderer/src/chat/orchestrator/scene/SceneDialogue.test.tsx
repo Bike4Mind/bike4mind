@@ -205,8 +205,8 @@ describe('SceneDialogue', () => {
       ['a', [approval('a', 'p1', { approvalWhy: { by: 'floor', reason: 'It force-pushes.' } })]],
     ]);
     await render();
-    expect(query('scene-dialogue-allow-chat')?.textContent).toContain('Allow this exact');
-    expect(query('scene-dialogue-scope')?.textContent).toContain('"Allow this exact');
+    expect(query('scene-dialogue-allow-chat')?.textContent).toContain('Allow in this chat');
+    expect(query('scene-dialogue-scope')?.textContent).toContain('covers only this exact command');
   });
 
   it('hides Allow in this chat for a once-only approval', async () => {
