@@ -6,6 +6,7 @@ import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
+import type { AccountFilesApi } from './accountFiles';
 import type { BobApi } from './bob';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
@@ -235,6 +236,19 @@ export const IPC_CHANNELS = {
   libraryPage: 'library:page',
   libraryMedia: 'library:media',
   libraryLocate: 'library:locate',
+  accountFilesList: 'files:list',
+  accountFilesGet: 'files:get',
+  accountFilesPreview: 'files:preview',
+  accountFilesRename: 'files:rename',
+  accountFilesDelete: 'files:delete',
+  accountFilesBulkDelete: 'files:bulk-delete',
+  accountFilesDownload: 'files:download',
+  accountFilesDownloadMany: 'files:download-many',
+  accountFilesReveal: 'files:reveal',
+  accountFilesOpen: 'files:open',
+  accountFilesUpload: 'files:upload',
+  accountFilesCancelUpload: 'files:cancel-upload',
+  accountFilesUploadProgress: 'files:upload-progress',
   bobAvailability: 'bob:availability',
   bobStart: 'bob:start',
   bobRead: 'bob:read',
@@ -944,6 +958,7 @@ export interface DesktopApi {
   studio: StudioApi;
   host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
+  accountFiles: AccountFilesApi;
   bob: BobApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;

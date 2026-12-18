@@ -138,6 +138,25 @@ const api: DesktopApi = {
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryMedia, ref),
     locate: ref => ipcRenderer.invoke(IPC_CHANNELS.libraryLocate, ref),
   },
+  accountFiles: {
+    list: request => ipcRenderer.invoke(IPC_CHANNELS.accountFilesList, request),
+    get: id => ipcRenderer.invoke(IPC_CHANNELS.accountFilesGet, id),
+    preview: id => ipcRenderer.invoke(IPC_CHANNELS.accountFilesPreview, id),
+    rename: request => ipcRenderer.invoke(IPC_CHANNELS.accountFilesRename, request),
+    delete: id => ipcRenderer.invoke(IPC_CHANNELS.accountFilesDelete, id),
+    bulkDelete: ids => ipcRenderer.invoke(IPC_CHANNELS.accountFilesBulkDelete, ids),
+    download: id => ipcRenderer.invoke(IPC_CHANNELS.accountFilesDownload, id),
+    downloadMany: ids => ipcRenderer.invoke(IPC_CHANNELS.accountFilesDownloadMany, ids),
+    reveal: path => ipcRenderer.invoke(IPC_CHANNELS.accountFilesReveal, path),
+    open: id => ipcRenderer.invoke(IPC_CHANNELS.accountFilesOpen, id),
+    upload: inputs => ipcRenderer.invoke(IPC_CHANNELS.accountFilesUpload, inputs),
+    cancelUpload: uploadId => ipcRenderer.invoke(IPC_CHANNELS.accountFilesCancelUpload, uploadId),
+    onUploadProgress: listener => {
+      const handler = (_event: unknown, progress: Parameters<typeof listener>[0]) => listener(progress);
+      ipcRenderer.on(IPC_CHANNELS.accountFilesUploadProgress, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.accountFilesUploadProgress, handler);
+    },
+  },
   bob: {
     availability: () => ipcRenderer.invoke(IPC_CHANNELS.bobAvailability),
     start: request => ipcRenderer.invoke(IPC_CHANNELS.bobStart, request),

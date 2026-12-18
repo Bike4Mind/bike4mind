@@ -7,6 +7,7 @@ import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
+import { registerFiles } from './files/registerFiles';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
 import { configureLinkedFolderStore } from './productions/linkedFolder';
@@ -724,6 +725,7 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
+  registerFiles({ ipc: ipcMain, userData, sessions: store, media, auth, send });
   const productions = registerProductions({
     ipc: ipcMain,
     sessions: store,
