@@ -571,7 +571,7 @@ describe('verifyJwtToken (native app sessions)', () => {
     expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(
       freeUser,
       expect.anything(),
-      expect.objectContaining({ requireApiAccess: false })
+      expect.objectContaining({ requireApiAccess: false, allowNativeAppSession: true })
     );
   });
 
