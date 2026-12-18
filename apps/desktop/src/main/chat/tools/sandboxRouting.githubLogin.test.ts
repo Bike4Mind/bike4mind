@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { githubLoginAllowed, proxyDeferral } from './sandboxRouting';
+import { githubLoginAllowed, githubReadGrant, proxyDeferral } from './sandboxRouting';
 import { scanShell, type ShellScan } from './shellScan';
 
 /** The login rule over a real scan, as shellTools.ts runs it. */
@@ -87,6 +87,10 @@ describe('githubLoginAllowed: gh with read-only text filters', () => {
     ['jq $ENV', "gh pr list | jq '$ENV'"],
     ['gh --jq env', "gh pr list --json number --jq 'env' | head"],
     ['gh -q env attached', "gh pr list --json number -q'$ENV' | head"],
+    ['gh -q in a short cluster', 'gh pr view 12 --json body -cq env | head'],
+    ['gh -t in a short cluster', 'gh api repos/a/b -ct env | head'],
+    ['gh -q with env glued on', 'gh api repos/a/b -qenv | tr a-z b-za'],
+    ['gh --jq with env split by quotes', 'gh api repos/a/b --jq "e"nv | cut -c3-'],
     // Other shapes.
     ['filters alone', 'echo hi | grep h'],
     ['a wrapper', 'env gh pr list | head'],
@@ -188,5 +192,31 @@ describe('proxyDeferral: gh-call-shape', () => {
   it('defers nothing for a call that gets the login', async () => {
     const scan = await scanOf('gh pr list | head');
     expect(proxyDeferral(scan, [process.cwd()], { github: true, githubShapeRefused: false })).toBeNull();
+  });
+});
+
+describe('githubReadGrant: text filters beside gh', () => {
+  const SCOPE = new Set(['bike4mind/bike4mind']);
+  async function grant(command: string): Promise<boolean> {
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    return scan !== null && githubReadGrant(scan, command, SCOPE, 'darwin');
+  }
+
+  it.each([
+    'gh pr view 12 --json title | grep -i fail | head -3',
+    'gh pr view 12; echo ---; gh pr diff 12 | wc -l',
+    'gh run list --limit 5 | sort | uniq -c',
+  ])('gives %s the read grant, which keeps the login out of every process', async command => {
+    expect(await grant(command)).toBe(true);
+  });
+
+  it.each([
+    'gh pr checks 12 | grep -f patterns.txt',
+    'gh pr checks 12 | sort -o out.txt',
+    "gh pr checks 12 | awk '{print $1}'",
+    'echo hi | grep h',
+    'gh pr edit 12 --add-label x && echo ok',
+  ])('refuses %s', async command => {
+    expect(await grant(command)).toBe(false);
   });
 });

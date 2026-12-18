@@ -277,6 +277,22 @@ can use. It is never set for a call that has an unread sub-command.
   config or names a program to run. The script also must not change program lookup (`PATH=`,
   `GH_HOST=`, a function or an alias) or name a token variable (`GH_TOKEN`, `GITHUB_TOKEN`, jq's
   `$ENV` or `env`). Any other call keeps today's route.
+- A second rule (`githubLoginWordsRule`) admits more, and the login goes to a call either rule
+  admits. It runs the same checks over the words bash hands each program, read with the read
+  grant's grammar (4.11, `plainScript`; inside double quotes only `$` and backtick are refused), so
+  literal text in a quoted argument (a review body that says "env", `-f query=...`) no longer keeps
+  a call off. It also admits gh beside read-only text filters: `grep`, `head`, `tail`, `sort`,
+  `uniq`, `cut`, `tr`, `wc`, `echo` and `jq`, never beside git, with no write. Each filter has a
+  fixed option list (`FILTER_SPECS`, `jqFilterPart`) and no file operand, so it reads only its
+  standard input: `grep -f`, `jq -f`, `--files0-from`, `sort -o`, `sort --compress-program` and
+  any redirect to or from a file keep the call off. A jq filter, gh `--jq` or `--template` value,
+  or gh short cluster holding `q` or `t` that names `env` or `_TOKEN` anywhere keeps it off too.
+  `GH_TOKEN` is set for the whole call, as the launch has one environment: the grammar admits no
+  expansion, so no filter can read it, and inside the sandbox the filters reach no network but the
+  proxy. A read-only call of this shape takes the read grant first (4.11), where no process gets
+  the token.
+- A `required` call whose shape neither rule admits keeps today's route, logged as `gh-call-shape`
+  unless the app's last login read, still current, found none. gh is not run to find out.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
   `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the
   deferral: it manages the keychain login itself.
@@ -329,6 +345,8 @@ Calls that would only fail inside and run twice take no proxied attempt at all. 
 `network` route, and the approval line records why in `proxyDeferred`, so step 7 can count what later
 steps would move inside (`sandboxRouting.ts` `proxyDeferral`):
 
+- `gh-call-shape`: a call that needs the GitHub login whose shape does not get it (4.7), when the
+  app does not know the login to be missing.
 - `gh-credentials`: a call that needs the GitHub login (any `gh` part, or an ssh GitHub remote) when
   the app cannot read one, and any `gh auth` call. gh is signed in through the keychain, which the
   full profile cannot read. Step 5 lifted the rest by handing gh `GH_TOKEN` and the credential
@@ -485,7 +503,8 @@ without the login in its environment. The app attaches the login to each request
   can reach its socket, so `read` needs all of: macOS; every part of the call read by the scan;
   a pure read with no writes, but for the git fetches below; a script that fits a small grammar
   (`readGrantScript`): simple commands of plain words joined only by `&&`, `||`, `;`, `|` or a
-  newline, each starting with `cd`, `gh`, `git` or `jq` by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
+  newline, each starting with `cd`, `gh`, `git`, `jq` or another text filter of 4.7 (beside gh and no
+  git, with the login route's option lists) by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
   redirects, and outside quotes no other shell character (no `$`, backtick, glob, brace,
   bracket, parenthesis, `!`, `#`, `<`, other `>`, a lone `&` or `~`), with no `$`, backtick,
   glob or `~` inside double quotes either; as many commands read by the grammar, not
