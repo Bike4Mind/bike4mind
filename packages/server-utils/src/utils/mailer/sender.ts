@@ -80,3 +80,91 @@ export async function loadMailConfigStatus(
   const { source } = await resolveMailSender();
   return getMailConfigStatus(kind, source === 'setting');
 }
+
+/** The sender a campaign template may set; every field is optional and falls back to the global sender. */
+export interface CampaignSenderFields {
+  fromName?: string;
+  fromAddress?: string;
+  replyTo?: string;
+}
+
+export const CAMPAIGN_FROM_NAME_MAX_LENGTH = 100;
+
+/** `Name <address>` with the name quoted, or the bare address when there is no name. */
+export function formatMailbox(name: string | undefined, address: string): string {
+  const trimmed = name?.trim();
+  if (!trimmed) return address;
+  return `"${trimmed.replace(/[\\"]/g, match => `\\${match}`)}" <${address}>`;
+}
+
+/** The address part of a mailbox the caller already validated with parseMailSender. */
+const addressOf = (mailbox: string) => parseMailSender(mailbox);
+
+/**
+ * Why a template's sender fields cannot be saved, or undefined when they can. The from-address must use the
+ * domain of `sendingFrom` (the global sender, see resolveMailSender), so a campaign cannot claim another domain;
+ * the reply-to may be any single address, since replies do not speak for the sending domain.
+ */
+export function campaignSenderProblem(fields: CampaignSenderFields, sendingFrom: string): string | undefined {
+  const fromName = fields.fromName?.trim() ?? '';
+  const fromAddress = fields.fromAddress?.trim() ?? '';
+  const replyTo = fields.replyTo?.trim() ?? '';
+  if (fromName.length > CAMPAIGN_FROM_NAME_MAX_LENGTH) {
+    return `The from name must be at most ${CAMPAIGN_FROM_NAME_MAX_LENGTH} characters.`;
+  }
+  if (/[\r\n<>@]/.test(fromName)) return 'The from name cannot contain line breaks, <, > or @.';
+  if (fromAddress) {
+    if (parseMailSender(fromAddress) !== fromAddress) return 'Enter the from address as one plain address.';
+    const sendingAddress = addressOf(sendingFrom);
+    if (!sendingAddress) return 'The global sender is not configured, so a campaign cannot set its own address.';
+    if (domainOf(fromAddress) !== domainOf(sendingAddress)) {
+      return `The from address must use the sending domain (${domainOf(sendingAddress)}).`;
+    }
+  }
+  if (replyTo && parseMailSender(replyTo) !== replyTo) return 'Enter the reply-to as one plain address.';
+  return undefined;
+}
+
+/**
+ * The From and Reply-To for a campaign email: the template's fields where they are set and valid, the global
+ * sender otherwise. A name alone keeps the global address under the new name. Invalid fields (saved before a
+ * domain change, say) are ignored with a warning rather than failing the send.
+ */
+export function resolveCampaignSender(
+  fields: CampaignSenderFields,
+  sendingFrom: string
+): { from?: string; replyTo?: string } {
+  const fromName = fields.fromName?.trim() || undefined;
+  const fromAddress = fields.fromAddress?.trim() || undefined;
+  const replyTo = fields.replyTo?.trim() || undefined;
+  if (!fromName && !fromAddress && !replyTo) return {};
+  const problem = campaignSenderProblem(fields, sendingFrom);
+  if (problem) {
+    Logger.warn(`Campaign sender ignored, sending from the global sender: ${problem}`);
+    return {};
+  }
+  const address = fromAddress ?? addressOf(sendingFrom);
+  return {
+    ...((fromName || fromAddress) && address && { from: formatMailbox(fromName, address) }),
+    ...(replyTo && { replyTo }),
+  };
+}
+
+/**
+ * The From a send uses: `requested` when it is one mailbox on the global sender's domain, `globalFrom` otherwise.
+ * The last check before the transport, so a queued event cannot send as another domain whatever its producer did.
+ */
+export function enforceSendingDomain(requested: string | undefined, globalFrom: string): string {
+  if (requested === undefined) return globalFrom;
+  const address = parseMailSender(requested);
+  const globalAddress = parseMailSender(globalFrom);
+  if (address && globalAddress && domainOf(address) === domainOf(globalAddress)) return requested;
+  Logger.warn('A requested From is not one mailbox on the sending domain; sending from the global sender instead.');
+  return globalFrom;
+}
+
+/** campaignSenderProblem against the global sender as it stands now, for the template save routes. */
+export async function campaignSenderSaveProblem(fields: CampaignSenderFields): Promise<string | undefined> {
+  const sendingFrom = fields.fromAddress?.trim() ? (await resolveMailSender()).from : '';
+  return campaignSenderProblem(fields, sendingFrom);
+}

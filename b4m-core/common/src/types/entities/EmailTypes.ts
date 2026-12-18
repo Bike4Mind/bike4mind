@@ -62,8 +62,12 @@ export interface IEmailTemplate {
   description?: string;
   subject: string; // supports variables like {{userName}}
   htmlContent: string; // HTML template with variables
-  textContent?: string; // Plain text fallback
+  textContent?: string; // Plain text part; derived from htmlContent when empty
   category: EmailCategory;
+  // Sender overrides, each falling back to the global sender. fromAddress must be on the sending domain.
+  fromName?: string;
+  fromAddress?: string;
+  replyTo?: string;
   variables: string[]; // list of supported variables: ['userName', 'content', 'unsubscribeUrl']
   isActive: boolean;
   createdBy: string;

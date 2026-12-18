@@ -82,6 +82,16 @@ describe('POST /api/turns-proxy (served as /api/v1/turns)', () => {
     expect(seen.headers['x-forwarded-for']).toMatch(/^203\.0\.113\.9, /);
   });
 
+  it('forwards an API key sent as x-api-key', async () => {
+    await fetch(`${proxyUrl}/api/v1/turns`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': 'b4m_key' },
+      body: '{}',
+    });
+
+    expect(seen.headers['x-api-key']).toBe('b4m_key');
+  });
+
   it('refuses other methods', async () => {
     const response = await fetch(`${proxyUrl}/api/v1/turns`);
     expect(response.status).toBe(405);
