@@ -10,6 +10,7 @@ import {
   type PieLabelRenderProps,
   type PieSectorShapeProps,
 } from 'recharts';
+import { useRootFontScale } from '@client/app/hooks/useRootFontScale';
 import { ChartTooltipCard, categoryColor, darken } from './chartStyle';
 
 export type DonutDatum = { id: string; label: string; value: number };
@@ -79,6 +80,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
   sliceStroke,
 }) => {
   const theme = useTheme();
+  const labelFontSize = Math.round(11 * useRootFontScale());
   const labelColor = labelColorProp ?? theme.palette.text.primary;
 
   const renderLabel = (props: PieLabelRenderProps) => {
@@ -105,7 +107,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
           x={centerX + valueRadius * cos}
           y={centerY + valueRadius * sin}
           fill={valueColor ? valueColor(index) : darken(color, 2)}
-          fontSize={11}
+          fontSize={labelFontSize}
           textAnchor="middle"
           dominantBaseline="central"
         >
@@ -121,7 +123,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
           x={end.x + LINK_TEXT_OFFSET * side}
           y={end.y}
           fill={labelColor}
-          fontSize={11}
+          fontSize={labelFontSize}
           textAnchor={side > 0 ? 'start' : 'end'}
           dominantBaseline="central"
         >
