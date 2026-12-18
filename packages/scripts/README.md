@@ -446,7 +446,8 @@ resolve, restore, and unpublish. It prints `PASS <step>` per step, or `FAIL <ste
 exits 1. Bad configuration exits 2. After a failure the run withdraws any confirmation it left
 waiting and unpublishes its page. That unpublish needs a confirmation too: with
 `B4M_SMOKE_OWNER_TOKEN` it is approved through the API, and otherwise the owner must approve it on
-the confirm page within two minutes, or the run names the page to remove by hand.
+the confirm page within two minutes, or the run names the page to remove by hand. Each HTTP request
+waits at most `REQUEST_TIMEOUT_MS` (default 30 s), and the cleanup's requests share its two minutes.
 
 ```bash
 BASE_URL=https://<deployment> B4M_SMOKE_MCP_KEY=b4m_... B4M_SMOKE_COMMENTER_KEY=b4m_... \

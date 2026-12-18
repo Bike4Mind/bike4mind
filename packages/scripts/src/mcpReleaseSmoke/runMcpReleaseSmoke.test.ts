@@ -29,7 +29,8 @@ function fakeDeployment({
   faults = [],
   decision = 'approved',
   pendingPolls = 0,
-}: { faults?: Fault[]; decision?: string; pendingPolls?: number } = {}) {
+  ignored = [],
+}: { faults?: Fault[]; decision?: string; pendingPolls?: number; ignored?: string[] } = {}) {
   const has = (f: Fault) => faults.includes(f);
   const page = { id: 'pg1', visibility: 'private', sha: 'sha-v1', live: true, previous: [] as string[] };
   const comments: {
@@ -182,7 +183,7 @@ function fakeDeployment({
       }
       if (auth !== `Bearer ${MCP_KEY}`) return json(401, { error: 'bad key' });
       // The person on the confirm page answers after `pendingPolls` polls.
-      if (row.status === 'pending' && row.polls++ >= pendingPolls) {
+      if (row.status === 'pending' && !ignored.includes(m[1]) && row.polls++ >= pendingPolls) {
         row.status = decision;
         if (decision === 'approved') row.apply();
       }
@@ -194,10 +195,20 @@ function fakeDeployment({
   return { fetch: fetchImpl as typeof fetch, calls, page };
 }
 
+type Fetch = typeof fetch;
+
+/** A request that never answers until its signal aborts, as a host that accepts the connection and goes quiet. */
+const hang = (init?: RequestInit) =>
+  new Promise<Response>((_, reject) => {
+    const signal = init?.signal;
+    signal?.addEventListener('abort', () => reject(signal.reason));
+  });
+
 function run(
   deployment: ReturnType<typeof fakeDeployment>,
   overrides: Partial<SmokeConfig> = {},
-  localClockStart = Date.parse(SERVER_NOW)
+  localClockStart = Date.parse(SERVER_NOW),
+  wrapFetch: (inner: Fetch, now: () => number) => Fetch = inner => inner
 ) {
   const lines: string[] = [];
   let clock = localClockStart;
@@ -212,7 +223,7 @@ function run(
     ...overrides,
   };
   const result = runMcpReleaseSmoke(config, {
-    fetch: deployment.fetch,
+    fetch: wrapFetch(deployment.fetch, () => clock),
     sleep: async ms => {
       clock += ms;
     },
@@ -278,7 +289,7 @@ describe('runMcpReleaseSmoke', () => {
     });
     // The widen is withdrawn; the cleanup unpublish waits two minutes, not ten, then is withdrawn too.
     expect(lines).toContain('CLEANUP unpublishing pg1 (needs the owner to approve it)');
-    expect(lines.some(l => l.startsWith('CLEANUP failed') && l.includes('not approved within 120s'))).toBe(true);
+    expect(lines.some(l => l.startsWith('CLEANUP failed') && l.includes('120s cleanup budget is spent'))).toBe(true);
     expect(deployment.calls.filter(c => c.startsWith('withdraw '))).toEqual(['withdraw c1', 'withdraw c2']);
   });
 
@@ -287,11 +298,56 @@ describe('runMcpReleaseSmoke', () => {
     expect(result).toEqual({ ok: true });
   });
 
-  it('unpublishes the page after a failure midway', async () => {
+  it('unpublishes the page after a failure midway, withdrawing no confirmation that already settled', async () => {
     const deployment = fakeDeployment({ faults: ['comment-refused'] });
     const { lines } = await run(deployment);
     expect(lines).toContain('CLEANUP unpublishing pg1');
     expect(deployment.page.live).toBe(false);
+    // The widen (c1) was approved before the failure, and the cleanup unpublish (c2) was approved too.
+    expect(deployment.calls.filter(c => c.startsWith('withdraw '))).toEqual([]);
+  });
+
+  it('withdraws the widen it gave up on, but not the cleanup unpublish the owner then approved', async () => {
+    const deployment = fakeDeployment({ ignored: ['c1'] });
+    const { result } = await run(deployment, { ownerToken: undefined, confirmTimeoutMs: 600_000 });
+    expect(result).toMatchObject({ ok: false, step: 'widen-org' });
+    expect(deployment.page.live).toBe(false);
+    expect(deployment.calls.filter(c => c.startsWith('withdraw '))).toEqual(['withdraw c1']);
+  });
+
+  it('fails the step whose request never answers, and still cleans up', async () => {
+    const deployment = fakeDeployment();
+    const { result } = await run(
+      deployment,
+      { requestTimeoutMs: 50 },
+      undefined,
+      inner => (url, init) => (String(url).includes('/api/publish/annotations/') ? hang(init) : inner(url, init))
+    );
+    expect(result).toEqual({
+      ok: false,
+      step: 'second-account-comment',
+      reason: 'POST /api/publish/annotations/pg1 got no answer within 1s',
+    });
+    expect(deployment.page.live).toBe(false);
+  });
+
+  it("bounds a cleanup request that never answers by what is left of the cleanup's two minutes", async () => {
+    const deployment = fakeDeployment({ ignored: ['c1', 'c2'] });
+    let cleanupStart: number | undefined;
+    // pollIntervalMs 970 puts a poll of c2 at 119.31 s into cleanup, about 0.7 s before its budget runs out.
+    const { result, lines } = await run(
+      deployment,
+      { ownerToken: undefined, confirmTimeoutMs: 600_000, pollIntervalMs: 970, requestTimeoutMs: 600_000 },
+      undefined,
+      (inner, now) => (url, init) => {
+        if (!String(url).endsWith('/mcp-confirmations/c2') || init?.method !== 'GET') return inner(url, init);
+        cleanupStart ??= now();
+        return now() - cleanupStart >= 119_000 ? hang(init) : inner(url, init);
+      }
+    );
+    expect(result).toMatchObject({ ok: false, step: 'widen-org' });
+    expect(lines.some(l => l.startsWith('CLEANUP failed') && l.includes('got no answer within 1s'))).toBe(true);
+    expect(deployment.calls.filter(c => c.startsWith('withdraw '))).toEqual(['withdraw c1', 'withdraw c2']);
   });
 
   it.each<[Fault, StepName, Partial<SmokeConfig>]>([

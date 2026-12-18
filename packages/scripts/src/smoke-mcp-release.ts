@@ -9,15 +9,16 @@
  * B4M_SMOKE_MCP_KEY: an MCP key with artifacts:publish and a private exposure ceiling, owned by a member of an
  * organization. B4M_SMOKE_COMMENTER_KEY: an API key with artifacts:publish of a second member of that organization.
  * Optional: B4M_SMOKE_OWNER_TOKEN (the owner's signed-in access token; approves through the API instead of the confirm
- * page), CONFIRM_TIMEOUT_MS (default 10 minutes), POLL_INTERVAL_MS (default 3 s). Exit 0 pass, 1 fail, 2 bad config.
+ * page), CONFIRM_TIMEOUT_MS (default 10 minutes), POLL_INTERVAL_MS (default 3 s), REQUEST_TIMEOUT_MS (default 30 s,
+ * the longest wait for one HTTP answer). Exit 0 pass, 1 fail, 2 bad config.
  */
 import { randomUUID } from 'node:crypto';
-import { runMcpReleaseSmoke } from './mcpReleaseSmoke/runMcpReleaseSmoke';
+import { REQUEST_TIMEOUT_MS, runMcpReleaseSmoke } from './mcpReleaseSmoke/runMcpReleaseSmoke';
 
 const usage = (msg: string): never => {
   console.error(
     `${msg}\nUsage: BASE_URL=<url> B4M_SMOKE_MCP_KEY=b4m_... B4M_SMOKE_COMMENTER_KEY=b4m_... ` +
-      '[B4M_SMOKE_OWNER_TOKEN=] [CONFIRM_TIMEOUT_MS=] [POLL_INTERVAL_MS=] smoke:mcp-release'
+      '[B4M_SMOKE_OWNER_TOKEN=] [CONFIRM_TIMEOUT_MS=] [POLL_INTERVAL_MS=] [REQUEST_TIMEOUT_MS=] smoke:mcp-release'
   );
   process.exit(2);
 };
@@ -55,6 +56,7 @@ const result = await runMcpReleaseSmoke(
     ownerToken,
     confirmTimeoutMs: positiveInt('CONFIRM_TIMEOUT_MS', 10 * 60_000),
     pollIntervalMs: positiveInt('POLL_INTERVAL_MS', 3_000),
+    requestTimeoutMs: positiveInt('REQUEST_TIMEOUT_MS', REQUEST_TIMEOUT_MS),
     nonce,
   },
   { fetch, sleep: ms => new Promise(r => setTimeout(r, ms)), now: Date.now, log: line => console.log(line) }

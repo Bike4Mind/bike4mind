@@ -44,6 +44,8 @@ export interface SmokeConfig {
   ownerToken?: string;
   confirmTimeoutMs: number;
   pollIntervalMs: number;
+  /** Longest wait for any one HTTP answer (ms). Default REQUEST_TIMEOUT_MS. */
+  requestTimeoutMs?: number;
   /** Unique per run; marks the page title, its anchor text and its edits. */
   nonce: string;
 }
@@ -69,8 +71,11 @@ type Confirmation = { status: string; error_code?: string | null; error?: string
 
 // get_live_artifact's wording for a 404 (mcp-server liveArtifacts/shared.ts describeFailure), or a 410's status.
 const NOT_FOUND = /no such page|HTTP 410/;
-// A failed run's own unpublish waits at most this long for an approval nobody may be there to give.
+// A failed run's cleanup (its unpublish and the requests behind it) gets this long in all, since the approval it
+// waits for may have nobody there to give it. Each withdraw afterwards gets WITHDRAW_TIMEOUT_MS more.
 const CLEANUP_TIMEOUT_MS = 2 * 60_000;
+export const REQUEST_TIMEOUT_MS = 30_000;
+const WITHDRAW_TIMEOUT_MS = 5_000;
 
 const INDEX_HTML = (nonce: string, version: string) =>
   `<!DOCTYPE html><html><head><title>MCP release smoke ${nonce}</title></head><body>` +
@@ -84,19 +89,42 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
   let rpcId = 0;
   // Confirmations asked for and not yet settled; a failed run withdraws them so none is left waiting.
   const pendingConfirmations = new Set<string>();
+  const requestTimeoutMs = config.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+  // Set when cleanup starts; every request after it is bounded by what is left of CLEANUP_TIMEOUT_MS.
+  let cleanupDeadline: number | undefined;
 
-  async function http(path: string, init: { method: string; token: string; body?: unknown; mcp?: boolean }) {
-    const res = await deps.fetch(`${baseUrl}${path}`, {
-      method: init.method,
-      headers: {
-        authorization: `Bearer ${init.token}`,
-        'user-agent': SMOKE_USER_AGENT,
-        ...(init.body !== undefined && { 'content-type': 'application/json' }),
-        ...(init.mcp && { accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }),
-      },
-      ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
-    });
-    const raw = await res.text();
+  function cleanupLeft(): number {
+    if (cleanupDeadline === undefined) return Infinity;
+    const left = cleanupDeadline - deps.now();
+    return left > 0 ? left : fail(`the ${CLEANUP_TIMEOUT_MS / 1000}s cleanup budget is spent`);
+  }
+
+  async function http(
+    path: string,
+    init: { method: string; token: string; body?: unknown; mcp?: boolean; timeoutMs?: number }
+  ) {
+    const timeoutMs = init.timeoutMs ?? Math.min(requestTimeoutMs, cleanupLeft());
+    let raw: string;
+    let res: Response;
+    try {
+      res = await deps.fetch(`${baseUrl}${path}`, {
+        method: init.method,
+        headers: {
+          authorization: `Bearer ${init.token}`,
+          'user-agent': SMOKE_USER_AGENT,
+          ...(init.body !== undefined && { 'content-type': 'application/json' }),
+          ...(init.mcp && { accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' }),
+        },
+        ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      raw = await res.text();
+    } catch (error) {
+      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+        fail(`${init.method} ${path} got no answer within ${Math.ceil(timeoutMs / 1000)}s`);
+      }
+      throw error;
+    }
     let json: unknown;
     try {
       // A streamable HTTP server may answer as one SSE event.
@@ -314,6 +342,7 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
         const { status } = await http(`/api/v1/mcp-confirmations/${encodeURIComponent(id)}`, {
           method: 'DELETE',
           token: config.mcpKey,
+          timeoutMs: Math.min(requestTimeoutMs, WITHDRAW_TIMEOUT_MS),
         });
         log(`CLEANUP withdrew confirmation ${id}: HTTP ${status}`);
       } catch (error) {
@@ -333,11 +362,12 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
   } catch (error) {
     const reason = redact(error instanceof Error ? error.message : String(error));
     log(`FAIL ${current}: ${reason}`);
+    cleanupDeadline = deps.now() + CLEANUP_TIMEOUT_MS;
     await withdrawPending();
     if (publicId && !unpublished) {
       try {
         log(`CLEANUP unpublishing ${publicId}${config.ownerToken ? '' : ' (needs the owner to approve it)'}`);
-        await act('unpublish_live_artifact', { page: publicId }, Math.min(config.confirmTimeoutMs, CLEANUP_TIMEOUT_MS));
+        await act('unpublish_live_artifact', { page: publicId }, Math.min(config.confirmTimeoutMs, cleanupLeft()));
       } catch (cleanup) {
         log(`CLEANUP failed, remove page ${publicId} by hand: ${cleanup instanceof Error ? cleanup.message : cleanup}`);
         await withdrawPending();
