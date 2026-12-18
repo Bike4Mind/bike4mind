@@ -73,6 +73,9 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
     read: vi.fn<BobApi['read']>(async () => ({ ok: true, run: run() })),
     quota: vi.fn<BobApi['quota']>(async () => ({ ok: true, quota: { limit: 10, left: 7, nextSlotAt: null } })),
     screenshot: vi.fn(),
+    report: vi.fn(),
+    rechecks: vi.fn(),
+    recheck: vi.fn(),
     watch: vi.fn<BobApi['watch']>(async () => ({ ok: true })),
     unwatch: vi.fn(async () => {}),
     onRunChanged: vi.fn((listener: (event: BobRunChangedEvent) => void) => {
