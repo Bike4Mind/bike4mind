@@ -129,6 +129,7 @@ const NotebookSideNav = () => {
           (and footer) off-screen instead of scrolling. */}
       <Stack
         ref={scrollbarRef}
+        data-testid="sidenav-scroll-shell"
         onScrollCapture={onListScroll}
         flexGrow={1}
         sx={{ minHeight: 0, ...autoHideScrollbarSx }}
