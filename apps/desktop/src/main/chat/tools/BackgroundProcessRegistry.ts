@@ -12,6 +12,7 @@ import { OutputBuffer, type OutputStream } from './outputBuffer';
 import { commandEnv, launchCommand, spawnFailure, spawnsDetached } from './commandLaunch';
 import { commandExit, signalCommandTree, signalCommandTreesSync, type CommandTree } from './commandTree';
 import type { SandboxedCommand } from './sandbox';
+import { lowerPriority } from './lowPriority';
 
 /** Retained per process. The tail is what matters for a watcher; see OutputBuffer. */
 const MAX_BUFFERED_CHARS = 200_000;
@@ -58,6 +59,8 @@ export interface StartRequest {
   guarded?: boolean;
   /** The agent started it, so its exit is worth telling the conversation about. See `exited`. */
   wakeOnExit?: boolean;
+  /** See ToolContext.lowPriority. */
+  lowPriority?: boolean;
   /** A server meant to keep running: its exit is news, but the agent is not waiting for it to finish. */
   longRunning?: boolean;
 }
@@ -191,6 +194,7 @@ export class BackgroundProcessRegistry {
         stdio: watchIndex === 0 ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', 'pipe'],
         env,
       });
+      if (request.lowPriority) lowerPriority(child.pid);
     } catch (err) {
       await launch.cleanup();
       // Node throws some spawn failures (ENOTDIR) synchronously instead of emitting 'error'.

@@ -39,7 +39,7 @@ import { flattenHeaders } from '@bike4mind/server-utils/utils/flattenHeaders';
 import { serializeError } from '@bike4mind/server-utils/utils/serializeError';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
 import { NO_COMPLETION_QUOTA, type CompletionQuotaGrant } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
-import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { isMcpKey } from '@server/mcp/hosted/credential';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';

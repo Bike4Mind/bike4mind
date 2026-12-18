@@ -3,7 +3,7 @@ import { parseAttentionNotice, parseNotifyScope, type AttentionOpenEvent, type N
 import { IPC_CHANNELS } from '@shared/ipc';
 import type { LocalSessions } from '../localHost/localSessions';
 import { appWindows } from '../windows';
-import { NeedsYouMonitor } from './needsYouMonitor';
+import { NeedsYouMonitor, type NeedsYouMonitorDeps } from './needsYouMonitor';
 import { NotifyScopeStore } from './NotifyScopeStore';
 
 /**
@@ -17,9 +17,10 @@ export type Attention = {
   openSession(open: AttentionOpenEvent): void;
   /**
    * Starts main's own needs-you watch, for when no window is open to run the renderer's. It follows
-   * this computer's sessions through the local host connection.
+   * this computer's sessions through the local host connection. `extraCount` adds needs-you items
+   * that are not sessions (Desktop loops) to the badge.
    */
-  watchNeedsYou(sessions: LocalSessions): NeedsYouMonitor;
+  watchNeedsYou(sessions: LocalSessions, extra?: Pick<NeedsYouMonitorDeps, 'extraCount'>): NeedsYouMonitor;
 };
 
 /**
@@ -150,12 +151,13 @@ export function registerAttention({
 
   return {
     openSession,
-    watchNeedsYou: sessions => {
+    watchNeedsYou: (sessions, extra) => {
       if (monitor) return monitor;
       const created = new NeedsYouMonitor({
         listSessions: () => sessions.listSessions(),
         sessionMessages: sessionId => sessions.sessionMessages(sessionId),
         sessionStatuses: () => sessions.sessionStatuses(),
+        ...(extra?.extraCount ? { extraCount: extra.extraCount } : {}),
         hasWindow: () => appWindows().some(window => !window.isDestroyed()),
         notifyScope: () => notifyScope.current(),
         claim,

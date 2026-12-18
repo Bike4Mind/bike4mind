@@ -27,7 +27,7 @@ import { resolveDefaultChatModel } from '@bike4mind/server-utils/utils/chatCompl
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { resolveCallerDefaultModel } from '@server/utils/callerModelList';
-import { startAgentExecution } from '@server/utils/startAgentExecution';
+import { startAgentExecution } from '@bike4mind/server-utils/utils/startAgentExecution';
 import { questionStateFor } from '@server/briefs/serializeBrief';
 
 const closed = () =>

@@ -58,7 +58,7 @@ import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import { recommendTools, mergeTools } from '@client/app/utils/toolRecommender';
 import { recordAdminNonMemberBilling } from '@bike4mind/server-utils/utils/orgBillingAudit';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
-import { apiKeyBillingOrgId, resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { apiKeyBillingOrgId, resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { readVisitId } from '@server/analytics/visitSession';
 import { admitApiKeyCompletion, NO_COMPLETION_QUOTA } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';

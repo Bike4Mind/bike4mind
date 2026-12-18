@@ -107,6 +107,7 @@ import {
   type SandboxNetworkReport,
 } from './sandboxNetwork';
 import { gitRemoteUrlsFor } from './sandboxRemotes';
+import { lowerPriority } from './lowPriority';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
   MAX_TOOL_OUTPUT_CHARS,
@@ -167,6 +168,8 @@ export interface RunOptions {
   offerMove?(move: () => BackgroundProcessInfo | null): () => void;
   /** Perform the handover. Required alongside `offerMove`; throwing leaves the command running. */
   adopt?(handover: Handover): BackgroundProcessInfo;
+  /** See ToolContext.lowPriority. */
+  lowPriority?: boolean;
 }
 
 /** Exported so backgrounding a command cannot be a way around the same refusals; the list is the hard floor's. */
@@ -244,6 +247,7 @@ function runCommand(
       reject(err instanceof Error ? spawnFailure(err, cwd, launch) : err);
       return;
     }
+    if (options.lowPriority) lowerPriority(child.pid);
 
     const stdout = new CappedOutput();
     const stderr = new CappedOutput();
@@ -1673,6 +1677,7 @@ async function runPlanned(
         else watch?.release();
         denialWatch = null;
       }),
+      ...(context.lowPriority ? { lowPriority: true } : {}),
     });
     const durationMs = Date.now() - began;
 

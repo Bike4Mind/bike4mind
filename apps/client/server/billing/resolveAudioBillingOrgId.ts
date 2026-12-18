@@ -1,6 +1,6 @@
 import { BILLING_ORGANIZATION_MISMATCH_ERROR_CODE, CreditHolderType } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
-import { resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
+import { resolveApiKeyOwnerType } from '@bike4mind/server-utils/utils/resolveApiKeyOwnerType';
 import { resolveMediaBillingOrgId } from './resolveMediaBillingOrgId';
 
 type AudioBillingRequest = Parameters<typeof resolveMediaBillingOrgId>[0];

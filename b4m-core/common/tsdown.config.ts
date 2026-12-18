@@ -6,6 +6,7 @@ export default defineConfig({
     'src/atlassian/config.ts',
     'src/jira/api.ts',
     'src/utils/skillMd.ts',
+    'src/loops/index.ts',
     'src/utils/frontmatter.ts',
     'src/modelHub/index.ts',
     'src/status/index.ts',

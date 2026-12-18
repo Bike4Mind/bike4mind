@@ -8,7 +8,7 @@ import {
   type IPlatformUsageDashboardResponse,
   type NamedPlatformConsumerUsage,
 } from '@bike4mind/common';
-import { resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
+import { resolveApiKeyOwnerType } from '@bike4mind/server-utils/utils/resolveApiKeyOwnerType';
 import { resolveUserNames } from '@server/utils/resolveUserNames';
 import { z } from 'zod';
 

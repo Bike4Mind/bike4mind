@@ -10,7 +10,7 @@ import { ApiKeyUsageManager } from '@bike4mind/server-utils/managers/apiKeyUsage
 import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import type { ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
-import { exchangeAttribution, resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
+import { exchangeAttribution, resolveApiKeyOwnerType } from '@bike4mind/server-utils/utils/resolveApiKeyOwnerType';
 
 const CLIENT_CLOSED_REQUEST = 499;
 

@@ -18,7 +18,7 @@ import {
   type ApiKeyExposureCeiling,
   type PublishScopeTier,
 } from '@bike4mind/common';
-import { MISSING_ORG_MESSAGE } from '@server/billing/apiKeyBillingOrg';
+import { MISSING_ORG_MESSAGE } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 
 export type PublicationPolicyContext = {
   tier?: PublishScopeTier;

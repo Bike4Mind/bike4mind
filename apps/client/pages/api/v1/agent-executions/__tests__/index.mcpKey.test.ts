@@ -43,7 +43,7 @@ vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiA
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   assertOutboundActionAllowed: mockAssertOutboundActionAllowed,
 }));
-vi.mock('@server/utils/startAgentExecution', () => ({
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({
   startAgentExecution: (...a: unknown[]) => mockStartAgentExecution(...a),
   resolveRunOrg: async () => ({ ok: true, organizationId: undefined }),
 }));

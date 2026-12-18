@@ -56,7 +56,7 @@ import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyM
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { activePlanResolver } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
-import { resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
+import { resolveApiKeyOwnerType } from '@bike4mind/server-utils/utils/resolveApiKeyOwnerType';
 import { resolveRequestUsageSource } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { notifyOrgEvent } from '@bike4mind/services/organizationService/orgEventObserver';
 

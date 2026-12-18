@@ -3,4 +3,4 @@
  * music create routes use it. The rule itself lives in apiKeyBillingOrg.ts beside the API-key
  * billing primitives, since it is not media-specific.
  */
-export { resolveRequestBillingOrgId as resolveMediaBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+export { resolveRequestBillingOrgId as resolveMediaBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';

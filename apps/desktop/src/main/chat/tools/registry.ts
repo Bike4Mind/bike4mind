@@ -35,6 +35,8 @@ import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
 import { orchestratorLabelTool } from './orchestratorLabelTool';
 import { PRODUCTION_TOOLS } from './productionTools';
 import { setSessionPullRequest } from './pullRequestTool';
+import { LOCAL_LOOP_TICKET_TOOLS } from './localLoopTicketTools';
+import { loopMergePr } from './loopMergeTool';
 import { requestDirectory } from './requestDirectoryTool';
 import { APP_TOOLS } from './appTools';
 import { screenCapture } from './screenTools';
@@ -174,6 +176,8 @@ const BY_NAME = new Map(
     requestDirectory,
     loopTool,
     setSessionPullRequest,
+    loopMergePr,
+    ...LOCAL_LOOP_TICKET_TOOLS,
     ...MCP_TOOLS,
     ...WEB_TOOLS,
     ...PRODUCTION_TOOLS,
@@ -308,6 +312,10 @@ export function toolsForRequest(options: {
    * typed may run.
    */
   pullRequest?: boolean;
+  /** A loop runner session, which merges only through loop_merge_pr. */
+  loopMerge?: boolean;
+  /** A Desktop loop run: its loop's loop_ticket_* tools, backed by the local store. */
+  localLoopTickets?: boolean;
   /**
    * A directed session (ChatSession.productionId): the director's production tools, on every turn, as the web
    * agent executor re-adds them. Needs a signed-in session, like the generation tools.
@@ -350,6 +358,8 @@ export function toolsForRequest(options: {
     // Declared on every turn of such a session, unattended ones included, so a wake keeps the
     // tool list; its run refuses when nobody typed the turn (see pullRequestTool.ts).
     ...(options.pullRequest ? [setSessionPullRequest] : []),
+    ...(options.loopMerge ? [loopMergePr] : []),
+    ...(options.localLoopTickets ? LOCAL_LOOP_TICKET_TOOLS : []),
     ...(options.mcpServers && options.ask ? MCP_MANAGE_TOOLS : []),
     ...(options.production ? PRODUCTION_TOOLS : []),
   ];

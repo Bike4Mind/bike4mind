@@ -19,10 +19,10 @@ import { fileURLToPath } from 'node:url';
  * the next one.
  */
 
-// packages/server-utils/src/utils -> the repo root is four levels up. apps/workers/src is walked too:
-// the hosted abandoned-execution sweep lives there, and it is one of the terminators.
+// packages/server-utils/src/utils -> the repo root is four levels up. This package and apps/workers/src are
+// walked too: startAgentExecution and the hosted abandoned-execution sweep live there, and both terminate runs.
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
-const SEARCH_ROOTS = ['apps/client/server', 'apps/client/pages', 'apps/workers/src'];
+const SEARCH_ROOTS = ['apps/client/server', 'apps/client/pages', 'apps/workers/src', 'packages/server-utils/src'];
 
 /** Repository methods that put an execution into a terminal status. */
 const TERMINATOR = /agentExecutionRepository\s*\.\s*(cleanupStaleActive|markAbandoned)\s*\(/;
@@ -52,8 +52,8 @@ describe('every execution-terminating path settles its stranded quests', () => {
     expect(terminatingFiles).toEqual(
       expect.arrayContaining([
         'apps/client/pages/api/admin/agent-executions/cleanup.ts',
-        'apps/client/server/utils/startAgentExecution.ts',
         'apps/workers/src/cron/agentExecutionAbandonedSweep.ts',
+        'packages/server-utils/src/utils/startAgentExecution.ts',
       ])
     );
   });

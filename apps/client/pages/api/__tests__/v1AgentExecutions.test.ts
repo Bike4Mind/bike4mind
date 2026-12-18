@@ -48,8 +48,8 @@ vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
 vi.mock('@bike4mind/server-utils/utils/userRateTier', () => ({ resolveUserRateLimitPerMin: () => 60 }));
-vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution: mockStart }));
-vi.mock('@server/utils/loadAgentExecutionTrace', () => ({
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({ startAgentExecution: mockStart }));
+vi.mock('@bike4mind/server-utils/utils/loadAgentExecutionTrace', () => ({
   loadAgentExecutionTrace: mockLoadTrace,
   loadAgentExecutionWithTrace: mockLoadWithTrace,
 }));

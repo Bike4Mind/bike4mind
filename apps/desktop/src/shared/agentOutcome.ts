@@ -81,7 +81,7 @@ export function lastRanModelOf(messages: readonly ChatMessage[]): string | undef
  * and the renderer's own push after a send, so neither drops the derived fields.
  */
 export function summarizeSession(session: ChatSession): ChatSessionSummary {
-  const { messages, spawnSuggestions: _suggestions, ...summary } = session;
+  const { messages, spawnSuggestions: _suggestions, loopRunApprovalMode: _loopMode, ...summary } = session;
   const lastAssistant = [...messages].reverse().find(message => message.role === 'assistant');
   const lastSnippet = lastAssistant ? snippetOf(plainText(closingText(lastAssistant))) : '';
   const lastModel = lastRanModelOf(messages);

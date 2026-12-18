@@ -125,11 +125,11 @@ function errorText(error: unknown): string {
 
 /**
  * The session's messages, refetched whenever `refreshKey` changes. getSession includes the reply in
- * flight, so a call parked at the approval gate is in here with its `approvalId`.
+ * flight, so a call parked at the approval gate is in here with its `approvalId`. A null id loads nothing.
  * `viewed` marks the session read; `enabled` false skips the fetch.
  */
 export function useSessionMessages(
-  agentId: string,
+  agentId: string | null,
   refreshKey: string,
   viewed = false,
   enabled = true
@@ -138,7 +138,7 @@ export function useSessionMessages(
   const [loadError, setLoadError] = useState<string | null>(null);
   const [inFlight, setInFlight] = useState(false);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || agentId === null) return;
     let stale = false;
     let loading = false;
     let dirty = false;
@@ -185,7 +185,7 @@ export function useSessionMessages(
     };
   }, [agentId, refreshKey, enabled]);
   useEffect(() => {
-    if (!viewed) return;
+    if (!viewed || agentId === null) return;
     const acknowledge = () => markSessionViewed(agentId);
     acknowledge();
     window.addEventListener('focus', acknowledge);
@@ -644,6 +644,7 @@ export function AgentPeekDrawer({
   onOpenPr,
   headerAction,
 }: AgentPeekDrawerProps) {
+  const isSession = actions.isSession?.(agent.id) ?? true;
   const mode = useTheme().palette.mode;
   const modelLabel = agentModelLabel(agent, useModelNameResolver());
   const palette = skin?.[mode];
@@ -661,7 +662,7 @@ export function AgentPeekDrawer({
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
   const { messages, loadError, inFlight } = useSessionMessages(
-    agent.id,
+    isSession ? agent.id : null,
     `${refreshKeyOf(agent)}\n${revision}`,
     visible
   );
@@ -871,93 +872,101 @@ export function AgentPeekDrawer({
           ))}
         </Box>
       )}
-      <ReplyBox
-        key={JSON.stringify([hostId, agent.id])}
-        agentId={agent.id}
-        hostId={hostId}
-        canAttach={capabilities.attachments}
-        canSendQueuedNow={inFlight || agent.state === 'working'}
-        onSent={refresh}
-        renderHistory={queuedMessages => (
-          <Box
-            ref={conversationRef}
-            data-testid="orchestrator-peek-conversation"
-            sx={{
-              display: 'flex',
-              flex: '1 1 0 !important',
-              minHeight: 0,
-              overflow: 'hidden',
-              // A denser type scale for a 320px panel; the main thread keeps the theme's.
-              '--joy-fontSize-md': '0.875rem',
-              '--joy-fontSize-sm': '0.8125rem',
-              '& > *': { minWidth: 0 },
-              '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1, rowGap: 1.5 },
-              '& [data-testid="chat-message-user"]': { px: 1.25, py: 0.75, maxWidth: '92%', borderRadius: 'md' },
-            }}
-          >
-            <MessageThread
-              compact
-              messages={messages}
-              queuedMessages={queuedMessages}
-              seedPrompt={agent.seedPrompt}
-              sessionId={agent.id}
-              streaming={agent.state === 'working'}
-              status={
-                agent.activity ? (
-                  <Typography level="body-xs" color="primary">
-                    {activityLabel(agent.activity)}
-                  </Typography>
-                ) : undefined
-              }
-              onRespond={(approvalId, answer) => {
-                setActionError(null);
-                void hostChat
-                  .respondToApproval(agent.id, approvalId, answer)
-                  .then(refresh, error => setActionError(errorText(error)));
+      {!isSession && agent.lastSnippet && (
+        <Typography level="body-sm" data-testid="orchestrator-peek-snippet">
+          {agent.lastSnippet}
+        </Typography>
+      )}
+
+      {isSession && (
+        <ReplyBox
+          key={JSON.stringify([hostId, agent.id])}
+          agentId={agent.id}
+          hostId={hostId}
+          canAttach={capabilities.attachments}
+          canSendQueuedNow={inFlight || agent.state === 'working'}
+          onSent={refresh}
+          renderHistory={queuedMessages => (
+            <Box
+              ref={conversationRef}
+              data-testid="orchestrator-peek-conversation"
+              sx={{
+                display: 'flex',
+                flex: '1 1 0 !important',
+                minHeight: 0,
+                overflow: 'hidden',
+                // A denser type scale for a 320px panel; the main thread keeps the theme's.
+                '--joy-fontSize-md': '0.875rem',
+                '--joy-fontSize-sm': '0.8125rem',
+                '& > *': { minWidth: 0 },
+                '& [data-testid="chat-thread"] > *': { px: 0.5, py: 1, rowGap: 1.5 },
+                '& [data-testid="chat-message-user"]': { px: 1.25, py: 0.75, maxWidth: '92%', borderRadius: 'md' },
               }}
-              onContinue={() => rerun(id => hostChat.continueTurn(id))}
-              // Only on a failed turn: regenerating a finished worker would set its task running again.
-              {...(agent.state === 'failed' && { onRegenerate: () => rerun(id => hostChat.regenerateTurn(id)) })}
-            />
-          </Box>
-        )}
-        actionButton={
-          <Dropdown open={visible && actionsOpen} onOpenChange={(_event, open) => setActionsOpen(visible && open)}>
-            <ButtonGroup size="sm" variant="outlined" color="neutral" data-testid="orchestrator-peek-actions">
-              <Button data-testid="orchestrator-peek-open-btn" onClick={() => actions.open(agent.id)}>
-                Open
-              </Button>
-              <MenuButton
-                aria-label="More agent actions"
-                data-testid="orchestrator-peek-actions-menu-btn"
-                sx={{ px: 0.75 }}
-              >
-                <CaretDownIcon />
-              </MenuButton>
-            </ButtonGroup>
-            <Menu size="sm" placement="top-start" data-testid="orchestrator-peek-actions-menu">
-              {canStop && (
-                <MenuItem
-                  color="danger"
-                  data-testid="orchestrator-peek-stop-btn"
-                  onClick={() => void actions.stop(agent.id)}
-                >
-                  Stop
-                </MenuItem>
-              )}
-              <MenuItem
-                data-testid="orchestrator-peek-archive-btn"
-                onClick={() => {
-                  actions.archive(agent.id);
-                  onClose();
+            >
+              <MessageThread
+                compact
+                messages={messages}
+                queuedMessages={queuedMessages}
+                seedPrompt={agent.seedPrompt}
+                sessionId={agent.id}
+                streaming={agent.state === 'working'}
+                status={
+                  agent.activity ? (
+                    <Typography level="body-xs" color="primary">
+                      {activityLabel(agent.activity)}
+                    </Typography>
+                  ) : undefined
+                }
+                onRespond={(approvalId, answer) => {
+                  setActionError(null);
+                  void hostChat
+                    .respondToApproval(agent.id, approvalId, answer)
+                    .then(refresh, error => setActionError(errorText(error)));
                 }}
-              >
-                Archive
-              </MenuItem>
-            </Menu>
-          </Dropdown>
-        }
-      />
+                onContinue={() => rerun(id => hostChat.continueTurn(id))}
+                // Only on a failed turn: regenerating a finished worker would set its task running again.
+                {...(agent.state === 'failed' && { onRegenerate: () => rerun(id => hostChat.regenerateTurn(id)) })}
+              />
+            </Box>
+          )}
+          actionButton={
+            <Dropdown open={visible && actionsOpen} onOpenChange={(_event, open) => setActionsOpen(visible && open)}>
+              <ButtonGroup size="sm" variant="outlined" color="neutral" data-testid="orchestrator-peek-actions">
+                <Button data-testid="orchestrator-peek-open-btn" onClick={() => actions.open(agent.id)}>
+                  Open
+                </Button>
+                <MenuButton
+                  aria-label="More agent actions"
+                  data-testid="orchestrator-peek-actions-menu-btn"
+                  sx={{ px: 0.75 }}
+                >
+                  <CaretDownIcon />
+                </MenuButton>
+              </ButtonGroup>
+              <Menu size="sm" placement="top-start" data-testid="orchestrator-peek-actions-menu">
+                {canStop && (
+                  <MenuItem
+                    color="danger"
+                    data-testid="orchestrator-peek-stop-btn"
+                    onClick={() => void actions.stop(agent.id)}
+                  >
+                    Stop
+                  </MenuItem>
+                )}
+                <MenuItem
+                  data-testid="orchestrator-peek-archive-btn"
+                  onClick={() => {
+                    actions.archive(agent.id);
+                    onClose();
+                  }}
+                >
+                  Archive
+                </MenuItem>
+              </Menu>
+            </Dropdown>
+          }
+        />
+      )}
     </Box>
   );
 }

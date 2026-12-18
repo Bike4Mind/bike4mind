@@ -1,4 +1,4 @@
-import { apiKeyBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { apiKeyBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import type { PublicationCredential } from '@server/services/publish/organizationPolicy';
 
 /**

@@ -29,7 +29,7 @@ vi.mock('@server/middlewares/perUserRateLimit', () => ({ perUserRateLimit: () =>
 vi.mock('@server/utils/callerModelList', () => ({ resolveCallerDefaultModel: vi.fn(async (model: string) => model) }));
 // The agent dispatch is the external edge; the brief, the claim and the quests are real.
 const startAgentExecution = vi.hoisted(() => vi.fn());
-vi.mock('@server/utils/startAgentExecution', () => ({ startAgentExecution }));
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({ startAgentExecution }));
 
 import reply from '../[id]/decisions/[decisionId]/reply';
 import getBrief from '../[id]';

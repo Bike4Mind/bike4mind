@@ -39,7 +39,7 @@ vi.mock('@server/utils/callerModelList', () => ({
 vi.mock('@bike4mind/utils', () => ({ getSettingsMap: async () => ({}), getSettingsValue: () => 'claude-opus-5' }));
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: vi.fn() }));
-vi.mock('@server/utils/startAgentExecution', () => ({
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({
   startAgentExecution: (...a: unknown[]) => mockStartAgentExecution(...a),
 }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({

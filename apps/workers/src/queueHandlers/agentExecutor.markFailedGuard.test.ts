@@ -45,6 +45,16 @@ describe('agentExecutor failure writes', () => {
     expect(withoutContext).toEqual([]);
   });
 
+  it('reflects on a failed loop run only while the failure write after it still fits in the Lambda', () => {
+    const start = source.indexOf("logger.error('[Error] Agent execution failed'");
+    const reflect = source.indexOf('await reflectLoopRun(', start);
+    const gate = source.slice(start, reflect);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(gate).toMatch(
+      /if \(loopId && context\.getRemainingTimeInMillis\(\) > LOOP_REFLECT_TIMEOUT_MS \+ MARK_FAILED_MIN_REMAINING_MS\)/
+    );
+  });
+
   it('skips the parent failure notifications in the DAG hook when the write was declined', () => {
     const start = source.indexOf('DAG completion hook failed');
     const gate = source.indexOf('if (!parentMarkedFailed)', start);

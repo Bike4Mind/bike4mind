@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Fragment, ReactNode, useEffect, useRef, useState } from 'react';
 import FolderSharedIcon from '@mui/icons-material/FolderSharedOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
+import AutorenewOutlinedIcon from '@mui/icons-material/AutorenewOutlined';
 import HubOutlinedIcon from '@mui/icons-material/HubOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import CastleOutlinedIcon from '@mui/icons-material/CastleOutlined';
@@ -23,6 +24,7 @@ import { premiumNavItems } from '@client/app/premium-generated/premiumNavItems.g
 import { filterVisiblePremiumNavItems } from '@client/app/utils/premiumNav';
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
+import { useLoopsEnabled } from '@client/app/components/Loops/LoopsGate';
 import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
 import { useUser } from '@client/app/contexts/UserContext';
 import { userIsDeveloper } from '@client/app/utils/user';
@@ -98,9 +100,9 @@ type NavItem = {
 };
 
 /**
- * Primary sidebar navigation - a vertical icon list (New Chat, Files Manager, Live Artifacts, Projects,
+ * Primary sidebar navigation - a vertical icon list (New Chat, Files Manager, Live Artifacts, Loops, Projects,
  * contributed workspaces, Tavern). Workspaces and Tavern keep the same entitlement gating as the footer menu, and
- * Agents follows the `enableAgents` flag. The active row is highlighted by route (Files Manager
+ * Agents follows the `enableAgents` flag and Loops the admin `EnableLoops` setting. The active row is highlighted by route (Files Manager
  * by the file-browser drawer's open state, since it isn't a route). Past MAX_NAV_ROWS rows, the
  * lowest-priority ones fold into a trailing More menu; the pinned rows never fold.
  */
@@ -120,6 +122,7 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
   const [moreOpen, setMoreOpen] = useState(false);
 
   const isAgentsEnabled = isFeatureEnabled('enableAgents');
+  const isLoopsEnabled = useLoopsEnabled();
   // Hidden until the authenticated settings land: EnableSpaces is not in the public projection.
   const { enabled: isSpacesEnabled } = useSpacesEnabled();
   // Contributed workspaces with a primary nav row, for users who can open them and have not hidden
@@ -313,6 +316,25 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
         },
       };
     }),
+    ...(isLoopsEnabled
+      ? [
+          {
+            key: 'loops',
+            priority: 1,
+            label: t('loops.title'),
+            icon: (
+              <NavIcon>
+                <AutorenewOutlinedIcon sx={{ fontSize: '18px' }} />
+              </NavIcon>
+            ),
+            isActive: location.pathname === '/loops' || location.pathname.startsWith('/loops/'),
+            onClick: () => {
+              closeOnMobile();
+              navigate({ to: '/loops' });
+            },
+          },
+        ]
+      : []),
     {
       key: 'projects',
       priority: 3,

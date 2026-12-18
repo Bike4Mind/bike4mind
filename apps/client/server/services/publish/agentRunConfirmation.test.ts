@@ -21,7 +21,7 @@ vi.mock('./publishedPageUrl', () => ({ absolutePublishUrl: (path: string) => `ht
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   assertOutboundActionAllowed: m.assertOutboundActionAllowed,
 }));
-vi.mock('@server/utils/startAgentExecution', () => ({
+vi.mock('@bike4mind/server-utils/utils/startAgentExecution', () => ({
   startAgentExecution: m.start,
   resolveRunOrg: m.resolveRunOrg,
   CONFIDENCE_OVERRIDES_FORBIDDEN: {
