@@ -58,4 +58,15 @@ export const autoHideScrollbarSx = {
   '&& *::-webkit-scrollbar-track': {
     marginTop: '12px',
   },
+  // A transparent right border keeps the thumb off the sidebar's edge, so the gutter is 2px wider
+  // than `scrollbarStyles` sets (`SIDENAV.railPadRight` in `kit/metrics.ts` counts on 6px). `&&&` so a `background` shorthand in a `:hover` rule cannot reset
+  // the clip.
+  '&& *::-webkit-scrollbar': {
+    width: { xs: '0px', sm: '6px' },
+  },
+  '&&& *::-webkit-scrollbar-thumb': {
+    borderRight: '2px solid transparent',
+    backgroundClip: 'padding-box',
+    borderRadius: '3px 5px 5px 3px',
+  },
 } as const;
