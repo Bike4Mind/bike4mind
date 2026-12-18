@@ -127,6 +127,18 @@ describe('proxy CSP header', () => {
     expect(values).toContain('https://*.gstatic.com');
   });
 
+  // The admin email previews render newsletter HTML in a srcdoc iframe, which inherits this policy;
+  // the newsletter's images are hosted on the marketing site. Images only, so no other directive gets it.
+  it('allows newsletter images from the marketing site in img-src only', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/admin'));
+    const csp = response.headers.get('Content-Security-Policy') ?? '';
+    const values = (directive: string) => (csp.match(new RegExp(`${directive} ([^;]*)`))?.[1] ?? '').split(/\s+/);
+    expect(values('img-src')).toContain('https://bike4mind.com');
+    for (const directive of ['default-src', 'script-src', 'connect-src', 'frame-src', 'media-src']) {
+      expect(values(directive)).not.toContain('https://bike4mind.com');
+    }
+  });
+
   // ElevenLabs hosts voice preview clips on regional hosts (api.us.elevenlabs.io). connect-src as
   // well, for the same service-worker re-fetch as the map tiles above.
   it.each(['media-src', 'connect-src'])('%s allows the ElevenLabs hosts that serve voice previews', directive => {

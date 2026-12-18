@@ -178,6 +178,20 @@ describe('DirectButton', () => {
     expect(document.body.textContent).toContain('Not available on your account');
   });
 
+  it('names the local key-frame backend on the images row only', async () => {
+    await render(api(state({ localImageBackend: 'rendered frames (HyperFrames)' })));
+    await click('studio-production-direct-btn');
+    const label = byTestId('studio-production-direct-images-backend');
+    expect(label?.textContent).toBe('Locally: rendered frames (HyperFrames)');
+    expect(document.querySelectorAll('[data-testid="studio-production-direct-images-backend"]')).toHaveLength(1);
+  });
+
+  it('shows no local backend when none is usable', async () => {
+    await render(api(state({ localImageBackend: null })));
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-images-backend')).toBeNull();
+  });
+
   it('runs a step locally at no cost and sends the choice on start', async () => {
     const local = {
       images: { available: false, reason: 'No local generator for this step is installed yet.' },

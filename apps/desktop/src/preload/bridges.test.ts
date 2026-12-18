@@ -63,6 +63,9 @@ describe('the main preload Bob bridge', () => {
       'onRunChanged',
       'quota',
       'read',
+      'recheck',
+      'rechecks',
+      'report',
       'screenshot',
       'start',
       'unwatch',
@@ -78,6 +81,10 @@ describe('the main preload Bob bridge', () => {
     await bob.read('r');
     await bob.quota();
     await bob.screenshot(shot);
+    const recheck = { runId: 'r', checkId: 't1.robots' };
+    await bob.report('r');
+    await bob.rechecks('r');
+    await bob.recheck(recheck);
     await bob.watch('r');
     await bob.unwatch('r');
     expect(invoke.mock.calls).toEqual([
@@ -86,6 +93,9 @@ describe('the main preload Bob bridge', () => {
       [IPC_CHANNELS.bobRead, 'r'],
       [IPC_CHANNELS.bobQuota],
       [IPC_CHANNELS.bobScreenshot, shot],
+      [IPC_CHANNELS.bobReport, 'r'],
+      [IPC_CHANNELS.bobRechecks, 'r'],
+      [IPC_CHANNELS.bobRecheck, recheck],
       [IPC_CHANNELS.bobWatch, 'r'],
       [IPC_CHANNELS.bobUnwatch, 'r'],
     ]);

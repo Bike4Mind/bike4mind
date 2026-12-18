@@ -8,7 +8,10 @@ import { Logger } from '@bike4mind/observability';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { Resource } from 'sst';
 import { Config } from '@bike4mind/server-utils/utils/config';
-import { assertScheduledCampaignSendAllowed } from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import {
+  assertScheduledCampaignSendAllowed,
+  type CampaignSendCheck,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const contextToLogs = (context: Context) => ({
   requestId: context.awsRequestId ?? randomUUID(),
@@ -21,14 +24,19 @@ const contextToLogs = (context: Context) => ({
  * The queue message for a due job, matching what POST /jobs/:id/send enqueues: a test-mode job goes
  * only to its test addresses with the [TEST] subject, exactly like a manual test send.
  */
-export function scheduledJobPayload(job: { id: string; isTestMode?: boolean; testEmailAddresses?: string[] }) {
-  if (!job.isTestMode) return { jobId: job.id, triggeredBy: 'scheduler' };
+// `staffOnly`: the fire-time check found the audience internal-only, so the orchestrator refuses any other.
+export function scheduledJobPayload(
+  job: { id: string; isTestMode?: boolean; testEmailAddresses?: string[] },
+  staffOnly: boolean
+) {
+  if (!job.isTestMode) return { jobId: job.id, triggeredBy: 'scheduler', staffOnly };
   return {
     jobId: job.id,
     testMode: true,
     testRecipients: [...new Set(job.testEmailAddresses ?? [])],
     testSubjectIndicator: true,
     triggeredBy: 'scheduler',
+    staffOnly,
   };
 }
 
@@ -53,8 +61,9 @@ export async function handler(event: never, context: Context) {
   logger.info(`Found ${dueJobs.length} scheduled campaigns due for processing`);
 
   for (const job of dueJobs) {
+    let sendCheck: CampaignSendCheck;
     try {
-      const sendCheck = await assertScheduledCampaignSendAllowed(job);
+      sendCheck = await assertScheduledCampaignSendAllowed(job);
       logger.info(`Scheduled campaign ${job.id} passed the send checks`, {
         recipientCount: sendCheck.recipientCount,
         confirmedRecipientCount: job.confirmedRecipientCount ?? null,
@@ -100,7 +109,7 @@ export async function handler(event: never, context: Context) {
     }
 
     try {
-      await sendToQueue(Resource.emailJobQueue.url, scheduledJobPayload(job));
+      await sendToQueue(Resource.emailJobQueue.url, scheduledJobPayload(job, sendCheck.internalOnly));
 
       logger.info(`Queued scheduled campaign: ${job.name} (${job.id})`);
     } catch (error) {
