@@ -399,8 +399,11 @@ describe('DirectButton', () => {
   });
 
   it('guards a reopened dialog until the first send settles', async () => {
-    const firstSend = Promise.withResolvers<void>();
-    const onDirected = vi.fn<OnDirected>().mockResolvedValue(undefined).mockReturnValueOnce(firstSend.promise);
+    let releaseFirstSend: () => void = () => undefined;
+    const firstSend = new Promise<void>(resolve => {
+      releaseFirstSend = resolve;
+    });
+    const onDirected = vi.fn<OnDirected>().mockResolvedValue(undefined).mockReturnValueOnce(firstSend);
     const directApi = api(state({ brief: 'x' }));
     await render(directApi, onDirected);
 
@@ -414,7 +417,7 @@ describe('DirectButton', () => {
     await click('studio-production-direct-submit-btn');
     expect(directApi.start).toHaveBeenCalledTimes(1);
 
-    await act(async () => firstSend.resolve());
+    await act(async () => releaseFirstSend());
     expect(submit.disabled).toBe(false);
     await click('studio-production-direct-submit-btn');
     expect(directApi.start).toHaveBeenCalledTimes(2);
