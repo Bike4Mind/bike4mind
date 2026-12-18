@@ -44,6 +44,12 @@ const AUDIENCE_LOCKED_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
   EmailJobStatus.PROCESSING,
 ]);
 
+// Once queued the worker re-reads the job per batch, so a content edit would split one send across versions.
+const CONTENT_LOCKED_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
+  EmailJobStatus.QUEUED,
+  EmailJobStatus.PROCESSING,
+]);
+
 const handler = adminApi({
   adminPermissions: { GET: 'support:read', PUT: 'settings:manage' },
   requiredScopes: [ApiKeyScope.ADMIN],
@@ -96,6 +102,11 @@ const handler = adminApi({
           ? 'Cancel the schedule to change the template, audience or test mode of a scheduled campaign'
           : 'Cannot change the template, audience or test mode while the campaign is being queued'
       );
+    }
+
+    const changesContent = subject !== undefined || variables !== undefined || computedVariables !== undefined;
+    if (changesContent && CONTENT_LOCKED_STATUSES.has(existing.status)) {
+      throw new BadRequestError('Cannot change the subject or variables while the campaign is being sent');
     }
 
     const template = changesTemplate ? await emailTemplateRepository.findById(templateId) : null;

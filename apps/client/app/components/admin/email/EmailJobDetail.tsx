@@ -1241,6 +1241,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                           onClick={() => requestConfirmed('schedule', () => handleSchedule())}
                           loading={scheduleMutation.isPending}
                           disabled={
+                            !canSend ||
                             !scheduleDate ||
                             new Date(scheduleDate) <= new Date() ||
                             !recipientPreviewData ||

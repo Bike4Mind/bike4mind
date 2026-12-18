@@ -184,12 +184,17 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   }
 
   /**
-   * Atomically set overallStatus to SENDING only if not already SENDING.
+   * Atomically set overallStatus to SENDING only if not already SENDING and not mid-run from /start or the
+   * scheduler (QUEUED/PROCESSING), whose startedAt anchor a new claim would overwrite.
    * Returns the updated doc, or null if the job was already sending (prevents duplicate sends).
    */
   async claimForSending(id: string, updates?: Partial<IEmailJob>): Promise<IEmailJobDocument | null> {
     return this.model.findOneAndUpdate(
-      { _id: id, overallStatus: { $ne: EmailJobOverallStatus.SENDING } },
+      {
+        _id: id,
+        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        status: { $nin: [EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING] },
+      },
       { $set: { overallStatus: EmailJobOverallStatus.SENDING, ...updates } },
       { returnDocument: 'after' }
     );

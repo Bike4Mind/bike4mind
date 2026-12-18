@@ -57,6 +57,34 @@ describe('EmailJobRepository.claimForStart', () => {
   });
 });
 
+describe('EmailJobRepository.claimForSending', () => {
+  it('claims a draft job and stamps the run anchor', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const startedAt = new Date('2026-01-02T03:04:05Z');
+
+    const claimed = await emailJobRepository.claimForSending(job.id, { startedAt });
+
+    expect(claimed?.overallStatus).toBe(EmailJobOverallStatus.SENDING);
+    expect(claimed?.startedAt?.toISOString()).toBe(startedAt.toISOString());
+  });
+
+  it.each([EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING])(
+    'returns null and keeps startedAt for a %s run started by /start or the scheduler',
+    async status => {
+      const job = await createJob(status);
+      const originalStart = new Date('2026-01-01T00:00:00Z');
+      await EmailJob.updateOne({ _id: job.id }, { $set: { startedAt: originalStart } });
+
+      const claimed = await emailJobRepository.claimForSending(job.id, { startedAt: new Date() });
+
+      expect(claimed).toBeNull();
+      const stored = await EmailJob.findById(job.id);
+      expect(stored?.startedAt?.toISOString()).toBe(originalStart.toISOString());
+      expect(stored?.overallStatus).not.toBe(EmailJobOverallStatus.SENDING);
+    }
+  );
+});
+
 describe('EmailJobRepository.completeRun', () => {
   const recount = {
     sentCount: 2,

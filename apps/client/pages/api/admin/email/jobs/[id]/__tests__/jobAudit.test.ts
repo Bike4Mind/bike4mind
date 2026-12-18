@@ -357,6 +357,30 @@ describe('PUT /api/admin/email/jobs/:id', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
+  it('refuses subject and variable edits while a started campaign is queued or processing', async () => {
+    for (const status of ['queued', 'processing']) {
+      h.findById.mockResolvedValue({ ...draftJob, status });
+      await expect(call(updateHandler, 'PUT', { subject: 'New subject' })).rejects.toThrow(
+        'Cannot change the subject or variables while the campaign is being sent'
+      );
+      await expect(call(updateHandler, 'PUT', { variables: { promoCode: 'SAVE10' } })).rejects.toThrow(
+        'Cannot change the subject or variables'
+      );
+      await expect(call(updateHandler, 'PUT', { computedVariables: [] })).rejects.toThrow(
+        'Cannot change the subject or variables'
+      );
+    }
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('still accepts subject edits on a scheduled campaign', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, status: 'scheduled' });
+
+    await call(updateHandler, 'PUT', { subject: 'New subject' });
+
+    expect(h.update.mock.calls[0][0]).toMatchObject({ subject: 'New subject' });
+  });
+
   it('refuses a template change on a scheduled campaign', async () => {
     h.findById.mockResolvedValue({ ...draftJob, status: 'scheduled' });
 

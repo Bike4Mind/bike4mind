@@ -4,6 +4,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import {
   EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS,
   EMAIL_VARIABLE_KEY_PATTERN,
+  EMAIL_VARIABLE_MAX_VALUE_LENGTH,
   RESERVED_EMAIL_VARIABLE_KEYS,
   type EmailComputedVariable,
 } from '@bike4mind/common';
@@ -123,7 +124,11 @@ export default function EmailJobVariablesEditor({ value, onChange, disabled }: E
             disabled={disabled}
             sx={{ flex: 2 }}
             slotProps={{
-              input: { 'data-testid': `email-job-variable-value-${i}`, 'aria-label': `Variable ${i + 1} value` },
+              input: {
+                'data-testid': `email-job-variable-value-${i}`,
+                'aria-label': `Variable ${i + 1} value`,
+                maxLength: EMAIL_VARIABLE_MAX_VALUE_LENGTH,
+              },
             }}
           />
           <IconButton
