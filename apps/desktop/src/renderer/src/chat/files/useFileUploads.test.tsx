@@ -28,11 +28,15 @@ function fakeApi() {
       ok: true,
       uploads: inputs.map(() => ({ uploadId: `u${++next}`, name: `file-${next}` })),
     })),
+    cancelUpload: vi.fn(async () => {}),
     onUploadProgress: vi.fn((fn: (progress: AccountFileUploadProgress) => void) => {
       listener = fn;
       return () => {};
     }),
-  } as unknown as AccountFilesApi & { upload: ReturnType<typeof vi.fn> };
+  } as unknown as AccountFilesApi & {
+    upload: ReturnType<typeof vi.fn>;
+    cancelUpload: ReturnType<typeof vi.fn>;
+  };
   return { api, emit: (progress: AccountFileUploadProgress) => act(() => listener?.(progress)) };
 }
 
@@ -68,6 +72,32 @@ describe('useFileUploads', () => {
     const result = render(api);
     await act(() => result.current!.start([{ source: 'path', path: '/tmp/a.txt' }]));
     expect(result.current!.notice).toBe("Couldn't upload this file");
+  });
+
+  it('starts no further batch and cancels the in-flight one after an account change', async () => {
+    const { api } = fakeApi();
+    let release: () => void = () => {};
+    api.upload.mockImplementationOnce(
+      inputs =>
+        new Promise(resolve => {
+          release = () => resolve({ ok: true, uploads: inputs.map((_, n) => ({ uploadId: `old${n}`, name: 'x' })) });
+        })
+    );
+    const result = render(api);
+    const paths = Array.from({ length: MAX_ACCOUNT_FILE_UPLOADS + 1 }, (_, n) => ({
+      source: 'path' as const,
+      path: `/tmp/${n}.txt`,
+    }));
+    let started: Promise<void> = Promise.resolve();
+    act(() => void (started = result.current!.start(paths)));
+    const after = render(api, 'user-2');
+    await act(async () => {
+      release();
+      await started;
+    });
+    expect(api.upload).toHaveBeenCalledTimes(1);
+    expect(api.cancelUpload).toHaveBeenCalledTimes(MAX_ACCOUNT_FILE_UPLOADS);
+    expect(after.current!.rows).toEqual([]);
   });
 
   it('ignores progress from uploads started under the previous account', async () => {

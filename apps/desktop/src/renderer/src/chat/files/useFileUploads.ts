@@ -127,7 +127,11 @@ export function useFileUploads(api: AccountFilesApi | undefined, accountKey: str
       if (startedIn !== generation.current) {
         if (!result.ok) return;
         const late = new Set(result.uploads.map(upload => upload.uploadId));
-        for (const uploadId of late) stale.current.add(uploadId);
+        for (const uploadId of late) {
+          stale.current.add(uploadId);
+          // Main may have queued them under the new account; files picked for the old one never go there.
+          void api.cancelUpload(uploadId).catch(() => {});
+        }
         setRows(current => current.filter(row => !late.has(row.uploadId)));
         return;
       }
@@ -164,7 +168,9 @@ export function useFileUploads(api: AccountFilesApi | undefined, accountKey: str
         input => input.source === 'path' || input.data.byteLength <= MAX_ACCOUNT_FILE_UPLOAD_BYTES
       );
       if (fitting.length < queued.length) setNotice(uploadFailureText('too-large'));
+      const startedIn = generation.current;
       for (let start = 0; start < fitting.length; start += MAX_ACCOUNT_FILE_UPLOADS) {
+        if (startedIn !== generation.current) return;
         await startBatch(fitting.slice(start, start + MAX_ACCOUNT_FILE_UPLOADS));
       }
     },
