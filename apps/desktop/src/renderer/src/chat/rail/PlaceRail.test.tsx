@@ -61,6 +61,19 @@ describe('the place rail', () => {
     expect(byTestId('rail-foot')?.lastElementChild).toBe(byTestId('account-probe'));
   });
 
+  it('shows Bob only when the shell lists it as offered', () => {
+    mount(<PlaceRail place="chat" onSelect={() => {}} />);
+    expect(byTestId('place-rail-bob-btn')).toBeNull();
+    act(() =>
+      root?.render(
+        <CssVarsProvider>
+          <PlaceRail place="chat" onSelect={() => {}} optionalPlaces={['bob']} />
+        </CssVarsProvider>
+      )
+    );
+    expect(byTestId('place-rail-bob-btn')?.getAttribute('aria-label')).toBe('Bob');
+  });
+
   it('badges Agents with the needs-you count, capped, and only when there is one', () => {
     mount(<PlaceRail place="chat" onSelect={() => {}} needsYou={0} />);
     expect(byTestId('place-rail-agents-badge')).toBeNull();

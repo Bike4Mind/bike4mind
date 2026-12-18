@@ -61,7 +61,16 @@ describe('the Artifacts place', () => {
       ['artifacts', 4],
       ['agents', 5],
       ['library', 6],
+      ['bob', 7],
     ]);
+  });
+
+  it('marks Bob optional and sidebar-less, and remembers it as the last place', () => {
+    expect(PLACES.filter(entry => entry.optional).map(entry => entry.place)).toEqual(['bob']);
+    expect(placeHasSidebar('bob')).toBe(false);
+    expect(isSessionPlace('bob')).toBe(false);
+    writePlaceMemory({ place: 'bob' });
+    expect(readPlaceMemory()).toEqual({ place: 'bob' });
   });
 
   it('has a sidebar, is not a session place, and is remembered as the last place', () => {
