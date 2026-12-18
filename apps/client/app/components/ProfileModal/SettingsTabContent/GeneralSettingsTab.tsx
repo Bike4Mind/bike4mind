@@ -401,6 +401,7 @@ const GeneralSettingsTab = () => {
                     input: {
                       min: 5,
                       max: 100,
+                      'aria-label': 'Max Visible Lines',
                     },
                   }}
                   sx={{ width: 100 }}
@@ -440,6 +441,7 @@ const GeneralSettingsTab = () => {
                   input: {
                     min: 4,
                     max: 20,
+                    'aria-label': 'Scrollbar Width',
                   },
                 }}
                 sx={{ width: 100 }}

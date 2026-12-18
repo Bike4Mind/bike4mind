@@ -16,8 +16,9 @@ const deleteOptions: { sessions?: { onSuccess?: () => unknown }; files?: { onSuc
 
 vi.mock('@tanstack/react-router', () => ({ useSearch: () => ({}), useNavigate: () => vi.fn() }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const userSettings: Record<string, unknown> = {};
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
-  useUserSettings: () => ({ settings: {}, updatePreferences: vi.fn() }),
+  useUserSettings: () => ({ settings: userSettings, updatePreferences: vi.fn() }),
 }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('@client/app/hooks/data/settings', () => ({
@@ -160,5 +161,16 @@ describe('GeneralSettingsTab switch names', () => {
     renderTab();
     expect(screen.getByRole('switch', { name: 'Splash Screen Cards' })).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Auto-collapse Long Content' })).toBeTruthy();
+  });
+
+  it('names the max visible lines and scrollbar width inputs after their titles', () => {
+    userSettings.autoCollapseContent = true;
+    try {
+      renderTab();
+      expect(screen.getByRole('spinbutton', { name: 'Max Visible Lines' })).toBeTruthy();
+      expect(screen.getByRole('spinbutton', { name: 'Scrollbar Width' })).toBeTruthy();
+    } finally {
+      delete userSettings.autoCollapseContent;
+    }
   });
 });
