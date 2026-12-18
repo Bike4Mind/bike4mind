@@ -1,10 +1,33 @@
-import { emailTemplateRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailCategory, PREHEADER_MAX_LENGTH } from '@bike4mind/common';
+import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EMAIL_CAMPAIGNS_READ,
+  EmailCategory,
+  PREHEADER_MAX_LENGTH,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
 import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { campaignSenderSaveProblem } from '@bike4mind/server-utils/utils/mailer/sender';
+import {
+  assertMayChangeLiveCampaignContent,
+  campaignSenderOf,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
+
+// What a campaign sends: the worker reads these from the template at send time (emailBatch.ts).
+const SENT_CONTENT_FIELDS = [
+  'subject',
+  'htmlContent',
+  'textContent',
+  'preheader',
+  'category',
+  'variables',
+  'fromName',
+  'fromAddress',
+  'replyTo',
+] as const;
 
 // The spread below reaches `BaseRepository.update`, which builds a `$set` -- so these cast
 // before validators run. `isActive` is Boolean-typed (throws `CastError kind='Boolean'` on 2,
@@ -36,8 +59,8 @@ const updateBodySchema = z.object({
 });
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', PUT: 'settings:manage', DELETE: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, PUT: EMAIL_CAMPAIGNS_MANAGE, DELETE: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 })
   .get(async (req, res) => {
     const { id } = req.query as { id: string };
@@ -76,6 +99,13 @@ const handler = adminApi({
       fromAddress,
       replyTo,
     } = parsedBody.data;
+
+    if (
+      SENT_CONTENT_FIELDS.some(field => parsedBody.data[field] !== undefined) &&
+      (await emailJobRepository.hasLiveJobForTemplate(id))
+    ) {
+      assertMayChangeLiveCampaignContent(campaignSenderOf(req));
+    }
 
     // Checked as the template will stand after the update, so a partial update cannot slip past the domain rule.
     const senderProblem = await campaignSenderSaveProblem({
@@ -125,6 +155,10 @@ const handler = adminApi({
     const existing = await emailTemplateRepository.findById(id);
     if (!existing) {
       throw new NotFoundError('Template not found');
+    }
+
+    if (await emailJobRepository.hasLiveJobForTemplate(id)) {
+      assertMayChangeLiveCampaignContent(campaignSenderOf(req));
     }
 
     await emailTemplateRepository.delete(id);

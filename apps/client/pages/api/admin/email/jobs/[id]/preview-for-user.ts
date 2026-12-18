@@ -3,7 +3,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { PREVIEW_TRACKING_TOKEN, renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
-import { ApiKeyScope, requireEnv } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_READ, requireEnv } from '@bike4mind/common';
 
 /**
  * GET /api/admin/email/jobs/:id/preview-for-user?userId=xxx&type=user|subscriber
@@ -12,7 +12,7 @@ import { ApiKeyScope, requireEnv } from '@bike4mind/common';
  * with a placeholder tracking token in place of the per-send one.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {
   const { id, userId, type = 'user' } = req.query as { id: string; userId?: string; type?: string };

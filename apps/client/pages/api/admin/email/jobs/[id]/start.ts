@@ -1,18 +1,19 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobStatus } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND, EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
   assertCampaignSendAllowed,
+  campaignSenderOf,
   ConfirmRecipientCountSchema,
 } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_SEND },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
 
@@ -33,13 +34,19 @@ const handler = adminApi({
     filter: existingJob.recipientFilter,
     testMode: false,
     confirmRecipientCount: confirmResult.data,
+    sender: campaignSenderOf(req),
   });
 
   const actingUserId = req.user.id;
 
   // Strict audit shares the claim transaction and runs before the enqueue, so a failed audit sends nothing.
   const job = await withTransaction(async () => {
-    const claimed = await emailJobRepository.claimForStart(id, { startedBy: actingUserId, startedAt: new Date() });
+    // Only if unchanged since the send check read it.
+    const claimed = await emailJobRepository.claimForStart(
+      id,
+      { startedBy: actingUserId, startedAt: new Date() },
+      existingJob.updatedAt
+    );
     if (!claimed) return null;
 
     await recordAdminActionFromRequest(req, {
@@ -56,8 +63,15 @@ const handler = adminApi({
     return claimed;
   });
   if (!job) {
-    if (!(await emailJobRepository.findById(id))) {
+    const current = await emailJobRepository.findById(id);
+    if (!current) {
       throw new NotFoundError('Job not found');
+    }
+    if (current.overallStatus === EmailJobOverallStatus.SENDING) {
+      throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
+    }
+    if (current.status === EmailJobStatus.DRAFT) {
+      throw new ConflictError('The campaign changed while the send was being checked. Try again.');
     }
     throw new BadRequestError('Job has already been started');
   }
@@ -66,6 +80,8 @@ const handler = adminApi({
   try {
     await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
       jobId: id,
+      // The orchestrator refuses the send if its final recipients reach past what was authorized.
+      staffOnly: sendCheck.internalOnly,
     });
   } catch (error) {
     // The claim committed QUEUED before the enqueue; hand it back to DRAFT so /start and /send accept it again.

@@ -1,13 +1,20 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope, EmailRecipientFilterSchema } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_SEND,
+  EmailJobOverallStatus,
+  EmailJobStatus,
+  EmailRecipientFilterSchema,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
 import {
   assertCampaignSendAllowed,
+  campaignSenderOf,
   ConfirmRecipientCountSchema,
 } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
@@ -26,8 +33,8 @@ const getTestRecipients = (requested?: string[], stored?: string[]) => [
  * A send to anyone outside the staff domains needs `confirmRecipientCount` (see campaignSendSafeguards).
  */
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_SEND },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
   const { testMode, testRecipients, testSubjectIndicator } = req.body;
@@ -62,7 +69,9 @@ const handler = adminApi({
     filter: recipientFilter || existingJob.recipientFilter,
     userIds,
     testMode: Boolean(testMode),
+    testRecipients: testMode ? getTestRecipients(testRecipients, existingJob.testEmailAddresses) : undefined,
     confirmRecipientCount: confirmResult.data,
+    sender: campaignSenderOf(req),
   });
 
   const actingUserId = req.user.id;
@@ -71,13 +80,13 @@ const handler = adminApi({
   // Strict audit shares the claim transaction and runs before the enqueue, so a failed audit sends nothing.
   // The test-mode check throws inside it so the claim rolls back with the transaction.
   const job = await withTransaction(async () => {
-    // Atomically claim the job for sending (prevents duplicate sends from concurrent requests)
-    const claimed = await emailJobRepository.claimForSending(id, {
-      lastSentAt: claimedAt,
-      startedAt: claimedAt,
-      lastSentBy: actingUserId,
-      startedBy: actingUserId,
-    });
+    // Atomically claim the job for sending (prevents duplicate sends from concurrent requests), only if it
+    // is unchanged since the send check read it.
+    const claimed = await emailJobRepository.claimForSending(
+      id,
+      { lastSentAt: claimedAt, startedAt: claimedAt, lastSentBy: actingUserId, startedBy: actingUserId },
+      existingJob.updatedAt
+    );
     if (!claimed) return null;
 
     if (testMode) {
@@ -114,9 +123,17 @@ const handler = adminApi({
     return claimed;
   });
   if (!job) {
-    // Either job was deleted meanwhile or is already sending
-    if (!(await emailJobRepository.findById(id))) {
+    // The job was deleted, edited since the check, or is already sending
+    const current = await emailJobRepository.findById(id);
+    if (!current) {
       throw new NotFoundError('Job not found');
+    }
+    const running =
+      current.overallStatus === EmailJobOverallStatus.SENDING ||
+      current.status === EmailJobStatus.QUEUED ||
+      current.status === EmailJobStatus.PROCESSING;
+    if (!running) {
+      throw new ConflictError('The campaign changed while the send was being checked. Try again.');
     }
     throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
   }
@@ -134,6 +151,8 @@ const handler = adminApi({
       triggeredBy: req.user.name || req.user.email,
       // Pass recipient filter from form to ensure we use current state, not stale job data
       recipientFilter: recipientFilter || undefined,
+      // The orchestrator refuses the send if its final recipients reach past what was authorized.
+      staffOnly: sendCheck.internalOnly,
     });
   } catch (error) {
     // The claim committed before the enqueue; without this release the job stays SENDING and /send,

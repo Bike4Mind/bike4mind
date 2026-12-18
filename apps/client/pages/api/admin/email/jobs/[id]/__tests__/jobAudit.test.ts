@@ -114,7 +114,11 @@ describe('POST /api/admin/email/jobs/:id/start', () => {
       target: { kind: 'settings', id: 'job-1', displayName: 'Launch' },
     });
     expect(h.audit.mock.calls[0][1].details).not.toHaveProperty('subject');
-    expect(h.claimForStart).toHaveBeenCalledWith('job-1', { startedBy: 'admin-1', startedAt: expect.any(Date) });
+    expect(h.claimForStart).toHaveBeenCalledWith(
+      'job-1',
+      { startedBy: 'admin-1', startedAt: expect.any(Date) },
+      draftJob.updatedAt
+    );
     expect(h.claimForStart.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
     expect(h.audit.mock.invocationCallOrder[0]).toBeLessThan(h.sendToQueue.mock.invocationCallOrder[0]);
   });
@@ -217,6 +221,7 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
 
   it('rejects a job that is already sending without auditing or enqueuing', async () => {
     h.claimForSending.mockResolvedValue(null);
+    h.findById.mockResolvedValueOnce(draftJob).mockResolvedValueOnce({ ...draftJob, overallStatus: 'sending' });
 
     await expect(call(sendHandler, 'POST')).rejects.toThrow('currently being sent');
 

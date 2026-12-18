@@ -213,3 +213,51 @@ describe('EmailJobRepository scheduling claims', () => {
     expect((await EmailJob.findById(job.id))?.status).toBe(EmailJobStatus.FAILED);
   });
 });
+
+describe('EmailJobRepository claim revision precondition', () => {
+  it('claims for sending only while the job is unchanged since it was read', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const readAt = job.updatedAt;
+    await EmailJob.updateOne(
+      { _id: job._id },
+      { $set: { updatedAt: new Date(readAt.getTime() + 1000) } },
+      { timestamps: false }
+    ).exec();
+
+    expect(await emailJobRepository.claimForSending(job.id, {}, readAt)).toBeNull();
+    const fresh = await EmailJob.findById(job._id);
+    expect(await emailJobRepository.claimForSending(job.id, {}, fresh!.updatedAt)).not.toBeNull();
+  });
+
+  it('claims for start only while the job is unchanged since it was read', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const readAt = job.updatedAt;
+    await EmailJob.updateOne(
+      { _id: job._id },
+      { $set: { updatedAt: new Date(readAt.getTime() + 1000) } },
+      { timestamps: false }
+    ).exec();
+
+    expect(await emailJobRepository.claimForStart(job.id, {}, readAt)).toBeNull();
+  });
+});
+
+describe('EmailJobRepository.hasLiveJobForTemplate', () => {
+  it('is true while a campaign using the template is scheduled, queued, processing or sending', async () => {
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(false);
+    const job = await createJob(EmailJobStatus.DRAFT);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(false);
+
+    for (const status of [EmailJobStatus.SCHEDULED, EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING]) {
+      await EmailJob.updateOne({ _id: job._id }, { $set: { status } }).exec();
+      expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);
+    }
+
+    await EmailJob.updateOne(
+      { _id: job._id },
+      { $set: { status: EmailJobStatus.COMPLETED, overallStatus: EmailJobOverallStatus.SENDING } }
+    ).exec();
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-2')).toBe(false);
+  });
+});

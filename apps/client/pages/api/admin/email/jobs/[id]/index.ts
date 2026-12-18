@@ -1,6 +1,8 @@
 import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
 import {
   ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EMAIL_CAMPAIGNS_READ,
   EmailJobOverallStatus,
   EmailJobStatus,
   EmailRecipientFilterSchema,
@@ -13,6 +15,11 @@ import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/er
 import { z } from 'zod';
 import { jobVariablesToRecord } from '@bike4mind/server-utils/email/renderCampaign';
 import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  assertMayChangeLiveCampaignContent,
+  campaignSenderOf,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import { jobResponseFor } from '@bike4mind/server-utils/email/campaignRedaction';
 
 // Reaches `BaseRepository.update` -> `$set`, so these cast before validators run. `isTestMode`
 // and the `recipientFilter` booleans are Boolean-typed (throw `CastError kind='Boolean'` on 2,
@@ -51,8 +58,8 @@ const CONTENT_LOCKED_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
 ]);
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', PUT: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, PUT: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 })
   .get(async (req, res) => {
     const { id } = req.query as { id: string };
@@ -62,7 +69,7 @@ const handler = adminApi({
       throw new NotFoundError('Job not found');
     }
 
-    return res.json(job);
+    return res.json(jobResponseFor(req, job));
   })
   .put(async (req, res) => {
     const { id } = req.query as { id: string };
@@ -90,6 +97,11 @@ const handler = adminApi({
     );
     if (conflicts.length > 0) {
       throw new BadRequestError(`Variable set both as a value and as a computed rule: ${conflicts.join(', ')}`);
+    }
+
+    // The worker reads `variables` at send time, so changing them on a scheduled job changes what was approved.
+    if (variables !== undefined && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
+      assertMayChangeLiveCampaignContent(campaignSenderOf(req));
     }
 
     const changesTemplate = templateId !== undefined && templateId !== existing.templateId;
@@ -135,7 +147,7 @@ const handler = adminApi({
       },
     });
 
-    return res.json(updated);
+    return res.json(updated && jobResponseFor(req, updated));
   });
 
 export const config = {
