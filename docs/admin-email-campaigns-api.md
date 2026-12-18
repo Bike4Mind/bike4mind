@@ -14,7 +14,7 @@ permissions.
 | Caller                                       | Draft, preview, test | Send to internal staff | Send to anyone else |
 | -------------------------------------------- | -------------------- | ---------------------- | ------------------- |
 | Signed-in admin with `email:manage`          | yes                  | yes                    | no                  |
-| Signed-in admin with `email:send`            | yes (sends only)     | yes                    | yes, typed count    |
+| Signed-in admin with `email:send` only       | no (reads only)      | yes                    | yes, typed count    |
 | Signed-in admin with `settings:manage`, or a full admin | yes       | yes                    | yes, typed count    |
 | API key with `email-campaigns:write`         | yes                  | yes                    | no: `403`           |
 | API key with `admin:*`                       | yes                  | yes                    | no: `403`           |

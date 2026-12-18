@@ -120,7 +120,9 @@ describe('adminApi with a narrow admin key scope (email-campaigns:write)', () =>
   // What apiKeyAuth does for a key without admin:*: withhold the owner's admin role but pass through the
   // permissions the key's scopes carry, then the route's guard runs.
   const runKeyGuard = (method: string, owner: Owner, scopes: string[]) => {
-    const user = withholdAdminRoleExcept({ ...owner }, adminPermissionsForKeyScopes(scopes));
+    const user: Owner = scopes.includes(ApiKeyScope.ADMIN)
+      ? { ...owner }
+      : withholdAdminRoleExcept({ ...owner }, adminPermissionsForKeyScopes(scopes));
     const next = vi.fn();
     const middleware = state.middleware as (req: Request, res: Response, next: () => void) => void;
     middleware({ method, user, apiKeyInfo: { scopes } } as unknown as Request, {} as Response, next);

@@ -36,7 +36,8 @@ const handler = adminApi({
     throw new BadRequestError(`Invalid test send: ${bodyResult.error.issues.map(issue => issue.message).join('; ')}`);
   }
   const requested = bodyResult.data.testRecipients ?? [];
-  const testRecipients = requested.length > 0 ? [...new Set(requested)] : [req.user.email].filter(Boolean);
+  const ownAddress: string[] = req.user.email ? [req.user.email] : [];
+  const testRecipients = requested.length > 0 ? [...new Set(requested)] : ownAddress;
   if (testRecipients.length === 0) {
     throw new BadRequestError('Give at least one test address; your account has no email address.');
   }

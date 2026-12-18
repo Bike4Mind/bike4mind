@@ -101,11 +101,15 @@ describe('withholdAdminRoleExcept', () => {
   });
 
   it('keeps a permission a full admin holds or one held through a role, but not one the user lacks', () => {
-    expect(withholdAdminRoleExcept({ isAdmin: true }, ['email:manage']).adminPermissions).toEqual(['email:manage']);
+    type Owner = { isAdmin?: boolean; adminPermissions?: string[]; roleAdminPermissions?: string[] };
+    const owner = (fields: Owner): Owner => fields;
+    expect(withholdAdminRoleExcept(owner({ isAdmin: true }), ['email:manage']).adminPermissions).toEqual([
+      'email:manage',
+    ]);
     expect(
-      withholdAdminRoleExcept({ roleAdminPermissions: ['email:manage'] }, ['email:manage']).adminPermissions
+      withholdAdminRoleExcept(owner({ roleAdminPermissions: ['email:manage'] }), ['email:manage']).adminPermissions
     ).toEqual(['email:manage']);
-    const lacking = withholdAdminRoleExcept({ adminPermissions: ['support:read'] }, ['email:manage']);
+    const lacking = withholdAdminRoleExcept(owner({ adminPermissions: ['support:read'] }), ['email:manage']);
     expect(lacking.adminPermissions).toEqual([]);
     expect(lacking.roleAdminPermissions).toEqual([]);
   });

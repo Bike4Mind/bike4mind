@@ -31,6 +31,7 @@ const baseInput = {
   category: EmailCategory.NEWSLETTER,
   testMode: false,
   confirmRecipientCount: undefined,
+  filter: undefined,
   sender: { actor: 'session' as const, mayBroadSend: true },
 };
 const keySender = { actor: 'apiKey' as const, mayBroadSend: false };
