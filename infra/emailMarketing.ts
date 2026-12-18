@@ -40,7 +40,8 @@ export const emailBatchQueueSubscription = subscribeUnlessPreview(
     timeout: '2 minutes',
     memory: '512 MB',
     vpc: lambdaVpc,
-    link: [...allSecrets, websocketApi, eventBus],
+    // Its own queue: attempts the send-rate cap defers are requeued as a delayed message (emailBatch.ts).
+    link: [...allSecrets, websocketApi, eventBus, emailBatchQueue],
     environment: {
       ...mailBodyEnvironment(appFilesBucket),
       ...DEFAULT_LAMBDA_ENVIRONMENT,

@@ -1,6 +1,6 @@
 import { EMAIL_CAMPAIGNS_READ, EmailCategory } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
-import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { configuredInternalStaffDomains } from '@bike4mind/server-utils/email/emailRecipients';
 import { computeAudienceCensus } from '@bike4mind/server-utils/email/audienceCensus';
 import { z } from 'zod';
@@ -17,9 +17,8 @@ const querySchema = z.object({
  */
 const handler = adminApi({
   adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
+  auth: 'jwtOnly',
 }).get(async (req, res) => {
-  if (req.apiKeyInfo) throw new ForbiddenError('The audience census is not available to API keys');
-
   const parsed = querySchema.safeParse(req.query);
   if (!parsed.success) throw new BadRequestError(`Invalid census request: ${parsed.error.message}`);
 

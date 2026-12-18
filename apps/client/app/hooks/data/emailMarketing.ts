@@ -670,5 +670,8 @@ export const useAudienceCensus = (category: EmailCategory = EmailCategory.PRODUC
       const response = await api.get('/api/admin/email/census', { params: { category } });
       return response.data;
     },
+    // The census scans every user; refetch on a deliberate reload, not every tab mount or focus.
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 };

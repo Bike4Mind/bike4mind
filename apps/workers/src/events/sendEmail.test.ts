@@ -35,7 +35,7 @@ vi.mock('@bike4mind/server-utils/utils/mailer/sendRateLimiter', () => ({
   SendRateDeferredError: class SendRateDeferredError extends Error {},
 }));
 import { SendRateDeferredError } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
-import { handler, MailBodyMissingError } from './sendEmail';
+import { CAMPAIGN_SEND_SLOT_HORIZON_MS, handler, MailBodyMissingError } from './sendEmail';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -407,9 +407,19 @@ describe('send-rate cap', () => {
   const ref = { kind: 'emailAttempt', attemptId: 'attempt-1' };
 
   it('takes a send slot on the shared key before handing the mail to the transport', async () => {
-    await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref });
+    await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', category: 'otc' });
     expect(mocks.acquire).toHaveBeenCalledExactlyOnceWith({ key: 'email-send-rate', maxWaitMs: 8_000 });
     expect(mocks.acquire.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]);
+  });
+
+  it('holds campaign mail to a short slot horizon so transactional mail is never queued far behind it', async () => {
+    await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref });
+    expect(mocks.acquire).toHaveBeenCalledExactlyOnceWith({
+      key: 'email-send-rate',
+      maxWaitMs: CAMPAIGN_SEND_SLOT_HORIZON_MS,
+      retryForMs: 12_000,
+    });
+    expect(CAMPAIGN_SEND_SLOT_HORIZON_MS).toBeLessThan(8_000);
   });
 
   it('rethrows a deferred slot without sending or writing an outcome, so the event retries', async () => {

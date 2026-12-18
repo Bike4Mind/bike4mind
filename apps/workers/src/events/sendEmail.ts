@@ -20,6 +20,10 @@ import {
 
 // Under the function's 20s default timeout, leaving room for the body read and the send itself.
 const SEND_SLOT_MAX_WAIT_MS = 8_000;
+// Campaign mail only takes a slot at most this far out and keeps asking for up to the retry window,
+// so the send-key backlog ahead of a sign-in code never holds more than ~1s of campaign mail.
+export const CAMPAIGN_SEND_SLOT_HORIZON_MS = 1_000;
+const CAMPAIGN_SEND_SLOT_RETRY_MS = 12_000;
 
 const sinkDomainFor = (to: string) => findMailSinkDomain(to, parseMailSinkDomains(process.env.MAIL_SINK_DOMAINS));
 
@@ -109,7 +113,11 @@ const deliver = withEventContext(async (event, logger) => {
   }
 
   // A deferred slot throws with no outcome written, so the event retries and the attempt stays queued.
-  const waitedMs = await acquireSendSlot({ key: EMAIL_SEND_RATE_KEY, maxWaitMs: SEND_SLOT_MAX_WAIT_MS });
+  const waitedMs = await acquireSendSlot(
+    ref?.kind === 'emailAttempt'
+      ? { key: EMAIL_SEND_RATE_KEY, maxWaitMs: CAMPAIGN_SEND_SLOT_HORIZON_MS, retryForMs: CAMPAIGN_SEND_SLOT_RETRY_MS }
+      : { key: EMAIL_SEND_RATE_KEY, maxWaitMs: SEND_SLOT_MAX_WAIT_MS }
+  );
   if (waitedMs > 0) logger.info('Email send paced by the send-rate cap', { waitedMs });
 
   // The transport picks the SES configuration set for the category (packages/server-utils/src/utils/mailer).

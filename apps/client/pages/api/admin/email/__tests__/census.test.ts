@@ -45,8 +45,8 @@ beforeEach(() => {
 });
 
 describe('GET /api/admin/email/census', () => {
-  it('requires the campaign read permission and names no API key scope', () => {
-    expect(h.adminOptions).toEqual({ adminPermissions: { GET: EMAIL_CAMPAIGNS_READ } });
+  it('requires the campaign read permission and refuses API keys before the handler runs', () => {
+    expect(h.adminOptions).toEqual({ adminPermissions: { GET: EMAIL_CAMPAIGNS_READ }, auth: 'jwtOnly' });
   });
 
   it('returns the counts for the default category', async () => {
@@ -61,11 +61,6 @@ describe('GET /api/admin/email/census', () => {
     expect(h.compute).toHaveBeenCalledWith(expect.objectContaining({ category: 'newsletter' }));
 
     await expect(call({ category: 'spam' })).rejects.toMatchObject({ statusCode: 400 });
-  });
-
-  it('refuses an API key, even one with the admin scope', async () => {
-    await expect(call({}, { apiKeyInfo: { scopes: ['admin:*'] } })).rejects.toMatchObject({ statusCode: 403 });
-    expect(h.compute).not.toHaveBeenCalled();
   });
 
   it('surfaces the unconfigured staff domain error from the service', async () => {

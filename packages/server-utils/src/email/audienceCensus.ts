@@ -39,6 +39,9 @@ const isTrue = (field: string) => ({ $eq: [field, true] });
  * sign-ins write no login record. `mailable` comes from the same resolver and unsubscribe filter a
  * campaign send uses, so the two cannot disagree. Returns counts only, never addresses or ids.
  */
+// Bounds the whole-collection bucket count so a large user base fails fast instead of pinning the DB.
+const CENSUS_MAX_TIME_MS = 30_000;
+
 export async function computeAudienceCensus(input: {
   staffDomains: readonly string[];
   category: EmailCategory | string;
@@ -77,7 +80,7 @@ export async function computeAudienceCensus(input: {
   const counts = await User.aggregate<{ _id: AudienceCensusBucket; count: number }>([
     { $match: { deletedAt: null } },
     { $group: { _id: bucket, count: { $sum: 1 } } },
-  ]);
+  ]).option({ maxTimeMS: CENSUS_MAX_TIME_MS });
 
   const buckets = Object.fromEntries(AUDIENCE_CENSUS_BUCKETS.map(name => [name, 0])) as Record<
     AudienceCensusBucket,
