@@ -174,6 +174,7 @@ export const userFileCdnPrefixes = [
   '/tavern-sounds/',
   '/tavern-icons/',
   '/app-config/',
+  '/email-assets/',
 ];
 
 // Same inert-document CSP the self-host proxy sets (apps/client/pages/api/app-files/serve/
