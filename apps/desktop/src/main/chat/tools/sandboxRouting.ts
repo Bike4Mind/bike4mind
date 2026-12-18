@@ -452,9 +452,11 @@ export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHub
  *   a token variable.
  * - The scanned-words rule (`githubLoginWordsRule`): the same checks run over the words bash hands each program, so
  *   literal text inside a quoted argument no longer refuses the call, and gh may be joined by read-only text filters.
+ *
+ * Either way, no gh or jq part may read the environment (`readsEnvironment`).
  */
 export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
-  if (scanNotFullyRead(scan) || scan.commands.length === 0) return false;
+  if (scanNotFullyRead(scan) || scan.commands.length === 0 || readsEnvironment(scan)) return false;
   return githubLoginRawRule(scan, script) || githubLoginWordsRule(scan, script);
 }
 
@@ -474,7 +476,7 @@ function githubLoginRawRule(scan: ShellScan, script: string): boolean {
  * Text filters that may share a call with gh and the login: each reads only its standard input, runs no other
  * program and writes only its standard output, given the options `filterPart` admits. The whole call gets
  * `GH_TOKEN` (the launch sets one environment for the shell), so the grammar below refuses every expansion, and
- * `namesTokenInWords` refuses a jq filter that reads the environment. Inside the sandbox they reach no network but
+ * `readsEnvironment` refuses a jq filter that reads the environment. Inside the sandbox they reach no network but
  * the proxy, as gh does.
  */
 const LOGIN_FILTERS = new Set(['grep', 'head', 'tail', 'sort', 'uniq', 'cut', 'tr', 'wc', 'echo', 'jq']);
@@ -498,7 +500,6 @@ function githubLoginWordsRule(scan: ShellScan, script: string): boolean {
   const filtered = [...programs].some(program => LOGIN_FILTERS.has(program as string));
   if (filtered && (!programs.has('gh') || programs.has('git') || scan.writes.length > 0)) return false;
   return parts.every(([program, ...args]) => {
-    if (namesTokenInWords(program as string, args)) return false;
     if (program === 'gh') return ghLoginPart(args);
     if (program === 'git') return gitLoginPart(args);
     return filterPart(program as string, args);
@@ -508,29 +509,52 @@ function githubLoginWordsRule(scan: ShellScan, script: string): boolean {
 /** gh options whose value is a jq filter or a Go template, which can read the environment. */
 /** gh's long options whose value is a jq filter or a Go template. */
 const GH_FILTER_LONG = /^--(?:jq|template)(?:=|$)/;
-/** Words that could make jq or a template read the environment: `env`, `$ENV`, a token variable. */
-const READS_ENVIRONMENT = /env|_TOKEN/i;
+/**
+ * jq (and gojq, which gh runs) reads the environment through the `env` builtin or `$ENV`. A field `.env` or a
+ * variable `$env` is not the builtin; `..env` and any other spelling still count. `_TOKEN` is refused anywhere.
+ */
+const READS_ENVIRONMENT = /(?<![\w$])(?<![^.]\.)(?<!^\.)env(?!\w)|\$ENV(?!\w)|_TOKEN/i;
 
 /**
- * Whether a part's words can read a token from the environment: a jq filter or gh value that could be one naming
- * `env`, `$ENV` or a token variable, matched anywhere in the word. For gh that is every `--jq`/`--template` word and
- * every short cluster holding `q` or `t` (`-q`, `-cq`, `-qenv`), with the word after each. Every other word reaches
- * its program as literal text.
+ * Whether a gh or jq part of the call can read the environment, and so the token: a jq filter, or a gh `--jq` or
+ * `--template` value, or the value of a gh short cluster holding `q` or `t` (`-q`, `-cq`, `-qX`), that names `env`,
+ * `$ENV` or `_TOKEN`. Words are read as bash hands them over (`'e'nv` is `env`), split as the scan wrote each part;
+ * for gh, every word from the first such option on counts, so a filter split across words is still seen.
  */
-function namesTokenInWords(program: string, args: readonly string[]): boolean {
-  if (program === 'jq') return args.some(word => READS_ENVIRONMENT.test(word));
-  if (program !== 'gh') return false;
-  return args.some((word, at) => {
-    const filterWord = GH_FILTER_LONG.test(word) || (/^-[^-]/.test(word) && /[qt]/.test(word));
-    return filterWord && (READS_ENVIRONMENT.test(word) || READS_ENVIRONMENT.test(args[at + 1] ?? ''));
+export function readsEnvironment(scan: ShellScan): boolean {
+  return scan.commands.some(entry => {
+    const parsed = programOf(entry.text);
+    if (!parsed) return false;
+    const values = parsed.args.map(wordValue);
+    if (parsed.program === 'jq') return values.some(value => READS_ENVIRONMENT.test(value));
+    return parsed.program === 'gh' && ghFilterTexts(values).some(value => READS_ENVIRONMENT.test(value));
   });
+}
+
+/** Each word from a gh part's first jq or template option on, plus the value attached to each such option. */
+function ghFilterTexts(values: readonly string[]): string[] {
+  const texts: string[] = [];
+  let seen = false;
+  for (const word of values) {
+    const long = GH_FILTER_LONG.test(word);
+    const letter = /^-[^-]/.test(word) ? word.search(/[qt]/) : -1;
+    if (long || letter !== -1) {
+      seen = true;
+      const equals = word.indexOf('=');
+      if (long && equals !== -1) texts.push(word.slice(equals + 1));
+      if (!long) texts.push(word.slice(letter + 1));
+    }
+    if (seen) texts.push(word);
+  }
+  return texts;
 }
 
 /**
  * The options a filter part may have: short flags alone or clustered, short options with a value (attached or the
  * next word), long flags, and long options with a value (`--name=value` or the next word). `optionalValue` long
  * options may carry `=value`. `operands` says how many other words the part may have; `pattern` options supply the
- * operand a pattern would otherwise be. Any other option refuses the part.
+ * operand a pattern would otherwise be. Any other option refuses the part. The lists hold only options macOS's own
+ * tools parse in these forms; one whose value macOS reads only when attached is an `optionalValue`, never `longValued`.
  */
 type FilterSpec = {
   flags: string;
@@ -547,7 +571,7 @@ const NO_OPERANDS = (count: number): boolean => count === 0;
 
 const FILTER_SPECS: Readonly<Record<string, FilterSpec>> = {
   grep: {
-    flags: 'iyEFGPwxvcnhHoqsIabz',
+    flags: 'iyEFGwxvcnhHoqsIabz',
     valued: 'eABCm',
     long: [
       '--ignore-case',
@@ -563,7 +587,6 @@ const FILTER_SPECS: Readonly<Record<string, FilterSpec>> = {
       '--extended-regexp',
       '--fixed-strings',
       '--basic-regexp',
-      '--perl-regexp',
       '--no-filename',
       '--with-filename',
       '--text',
@@ -571,17 +594,18 @@ const FILTER_SPECS: Readonly<Record<string, FilterSpec>> = {
       '--null-data',
       '--color',
       '--colour',
+      '--context',
     ],
-    longValued: ['--regexp', '--max-count', '--after-context', '--before-context', '--context'],
-    optionalValue: ['--color', '--colour'],
+    longValued: ['--regexp', '--max-count', '--after-context', '--before-context'],
+    // macOS grep reads these values only when attached (`--context=2`): a next word is an operand.
+    optionalValue: ['--color', '--colour', '--context'],
     pattern: ['-e', '--regexp'],
     // One pattern operand and no file: a file operand would be read instead of standard input.
     operands: (count, patternGiven) => count === (patternGiven ? 0 : 1),
   },
   head: {
-    flags: 'q',
+    flags: '',
     valued: 'nc',
-    long: ['--quiet', '--silent'],
     longValued: ['--lines', '--bytes'],
     numberFlag: true,
     operands: NO_OPERANDS,
@@ -618,21 +642,19 @@ const FILTER_SPECS: Readonly<Record<string, FilterSpec>> = {
   },
   uniq: {
     flags: 'cdui',
-    valued: 'fsw',
+    valued: 'fs',
     long: ['--count', '--repeated', '--unique', '--ignore-case'],
-    longValued: ['--skip-fields', '--skip-chars', '--check-chars'],
+    longValued: ['--skip-fields', '--skip-chars'],
     // `uniq in out` reads one file and writes the other.
     operands: NO_OPERANDS,
   },
   cut: {
     flags: 'sn',
     valued: 'bcdf',
-    long: ['--complement', '--only-delimited'],
-    longValued: ['--bytes', '--characters', '--delimiter', '--fields', '--output-delimiter'],
     operands: NO_OPERANDS,
   },
   tr: { flags: 'cCds', operands: count => count === 1 || count === 2 },
-  wc: { flags: 'clmwL', long: ['--bytes', '--chars', '--lines', '--words'], operands: NO_OPERANDS },
+  wc: { flags: 'clmwL', operands: NO_OPERANDS },
 };
 
 /**
@@ -715,6 +737,7 @@ export function githubReadGrant(
   if (!scan.readOnly && !scan.commands.every(entry => entry.readOnly || gitGrantFetchEntry(entry))) return false;
   // Extra guards; the grammar below already refuses what they match.
   if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
+  if (readsEnvironment(scan)) return false;
   if (/\bGH_(REPO|HOST)\b/.test(script)) return false;
   const commands = readGrantScript(script);
   // The scan lists no part for `cd`, so the two counts are compared without it.

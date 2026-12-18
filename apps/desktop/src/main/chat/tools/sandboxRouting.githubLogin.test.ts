@@ -23,6 +23,8 @@ describe('githubLoginAllowed: gh with read-only text filters', () => {
     'gh pr checks 12 | grep -c pass',
     'gh pr checks 12 | grep -v -e skip -e pass',
     'gh pr checks 12 | grep --max-count=3 --color=never fail',
+    'gh pr checks 12 | grep --context=2 fail',
+    'gh pr checks 12 | grep --context fail',
     'gh pr checks 12 | tail -n +2 | head -1',
     'gh pr view 12 | grep -A3 Reviewers',
     'gh pr view 12 | grep -B 2 -i status',
@@ -57,6 +59,14 @@ describe('githubLoginAllowed: gh with read-only text filters', () => {
     ['grep --include', 'gh pr list | grep --include=*.env x'],
     ['grep -d', 'gh pr list | grep -d recurse x'],
     ['quoted option', 'gh pr list | grep "-f" patterns.txt'],
+    // macOS grep takes `--context` values only attached: the next word is the pattern, and the one after a file.
+    ['grep --context with a value word', 'gh pr list | grep --context 1 secret.txt'],
+    ['grep -e with --context and a value word', 'gh pr list | grep -e x --context 2'],
+    ['grep pattern and --context value word', 'gh pr list | grep x --context 2'],
+    ['grep -A then a file', 'gh pr list | grep -A 1 x secret.txt'],
+    ['grep --regexp then a file', 'gh pr list | grep --regexp x secret.txt'],
+    ['grep --max-count then a file', 'gh pr list | grep --max-count 1 x secret.txt'],
+    ['an option macOS lacks', 'gh pr list | uniq --check-chars=3'],
     ['sort --files0-from', 'gh pr list | sort --files0-from=list'],
     ['sort --compress-program', 'gh pr list | sort --compress-program=sh'],
     ['sort -T', 'gh pr list | sort -T /tmp'],
@@ -91,6 +101,9 @@ describe('githubLoginAllowed: gh with read-only text filters', () => {
     ['gh -t in a short cluster', 'gh api repos/a/b -ct env | head'],
     ['gh -q with env glued on', 'gh api repos/a/b -qenv | tr a-z b-za'],
     ['gh --jq with env split by quotes', 'gh api repos/a/b --jq "e"nv | cut -c3-'],
+    ['gh -q env split by quotes, with a filter', "gh api repos/a/b -q 'e'nv | head"],
+    ['gh --jq $ENV split by quotes, with a filter', "gh api repos/a/b --jq '$E'NV | head"],
+    ['jq env split by quotes', "gh pr list --json number | jq 'e'nv"],
     // Other shapes.
     ['filters alone', 'echo hi | grep h'],
     ['a wrapper', 'env gh pr list | head'],
@@ -153,6 +166,13 @@ describe('githubLoginAllowed: token and assignment checks run on scanned words',
     ['token in braces', 'gh api -f t=${GITHUB_TOKEN} user'],
     ['gh --jq env', "gh api user --jq 'env.GH_TOKEN'"],
     ['gh --template env', "gh api user --template '{{ env }}'"],
+    // Quote-split filters, which a check over the raw script does not see.
+    ['gh -q env split by quotes', "gh api repos/a/b -q 'e'nv"],
+    ['gh --jq $ENV split by quotes', "gh api repos/a/b --jq '$E'NV"],
+    ['gh --jq= env split by quotes', 'gh api repos/a/b --jq="e"nv'],
+    ['gh -q env in a later word', "gh api repos/a/b -q '.a | e'nv"],
+    ['gh -q env attached to a later cluster', 'gh api repos/a/b -q .a -cq"e"nv'],
+    ['outside the words grammar', "gh api repos/a/b -q 'e'nv > out.json"],
     ['assignment before gh', 'GH_HOST=ghe.example.com gh pr list'],
     ['PATH before gh', 'PATH=/tmp:$PATH gh pr list'],
     ['export', 'export GH_HOST=ghe.example.com; gh pr list'],
@@ -164,6 +184,8 @@ describe('githubLoginAllowed: token and assignment checks run on scanned words',
     // A redirect to a file is outside the grammar, but gh alone was eligible before this change and stays so.
     expect(await allowed('gh api repos/o/r/pulls/1 > pr.json')).toBe(true);
     expect(await allowed('gh pr view 12 --json title --jq ".title"')).toBe(true);
+    // A field or variable named env is not jq's env builtin.
+    expect(await allowed("gh api repos/a/b/deployments --jq '.[].environment, .env'")).toBe(true);
   });
 });
 
@@ -214,9 +236,20 @@ describe('githubReadGrant: text filters beside gh', () => {
     'gh pr checks 12 | grep -f patterns.txt',
     'gh pr checks 12 | sort -o out.txt',
     "gh pr checks 12 | awk '{print $1}'",
+    'gh pr view 12 --json title | grep -A 1 x secret.txt',
     'echo hi | grep h',
     'gh pr edit 12 --add-label x && echo ok',
   ])('refuses %s', async command => {
+    expect(await grant(command)).toBe(false);
+  });
+
+  it.each([
+    "gh pr view 12 --json title -q 'e'nv",
+    "gh pr view 12 --json title --jq '$E'NV",
+    'gh pr view 12 --json title --jq="e"nv',
+    "gh pr view 12 --json title | jq 'e'nv",
+    "gh pr view 12 --json title | jq -r '$E'NV",
+  ])('refuses a filter that reads the environment, split by quotes: %s', async command => {
     expect(await grant(command)).toBe(false);
   });
 });

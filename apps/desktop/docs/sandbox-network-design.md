@@ -285,8 +285,11 @@ can use. It is never set for a call that has an unread sub-command.
   `uniq`, `cut`, `tr`, `wc`, `echo` and `jq`, never beside git, with no write. Each filter has a
   fixed option list (`FILTER_SPECS`, `jqFilterPart`) and no file operand, so it reads only its
   standard input: `grep -f`, `jq -f`, `--files0-from`, `sort -o`, `sort --compress-program` and
-  any redirect to or from a file keep the call off. A jq filter, gh `--jq` or `--template` value,
-  or gh short cluster holding `q` or `t` that names `env` or `_TOKEN` anywhere keeps it off too.
+  any redirect to or from a file keep the call off. The option lists hold only forms macOS's own
+  tools parse as listed (`grep --context` takes its value only as `--context=N`).
+- On both rules, and on the read grant (4.11), no gh or jq part may read the environment
+  (`readsEnvironment`): a jq filter, gh `--jq` or `--template` value, or gh short cluster holding
+  `q` or `t`, whose words as bash hands them over name jq's `env` builtin, `$ENV` or `_TOKEN`.
   `GH_TOKEN` is set for the whole call, as the launch has one environment: the grammar admits no
   expansion, so no filter can read it, and inside the sandbox the filters reach no network but the
   proxy. A read-only call of this shape takes the read grant first (4.11), where no process gets
