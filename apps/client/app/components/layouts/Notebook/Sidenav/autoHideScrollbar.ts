@@ -53,4 +53,9 @@ export const autoHideScrollbarSx = {
   '&& *::-webkit-scrollbar-thumb': {
     background: `var(${THUMB_VAR})`,
   },
+  // Keeps the thumb off the header's divider: the list starts right under it, and its first row
+  // (New chat) starts this far below.
+  '&& *::-webkit-scrollbar-track': {
+    marginTop: '12px',
+  },
 } as const;
