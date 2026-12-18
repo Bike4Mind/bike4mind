@@ -57,6 +57,22 @@ function assertMaySendBroadly(sender: CampaignSender, testMode: boolean): void {
   }
 }
 
+/** `errorCode` of the 403 for a content change to a campaign that is scheduled or sending. */
+export const CAMPAIGN_CONTENT_LOCKED = 'campaign_content_locked';
+
+/**
+ * Once a campaign is scheduled or sending, the worker reads its template and variables at send time, so a
+ * change then rewrites what was approved. Only a person who may send to anyone (EMAIL_CAMPAIGNS_BROAD_SEND)
+ * changes it; a key, or a person with only email:manage, cancels the schedule first.
+ */
+export function assertMayChangeLiveCampaignContent(sender: CampaignSender): void {
+  if (sender.actor === 'session' && sender.mayBroadSend) return;
+  throw new ForbiddenError(
+    'This campaign is scheduled or sending, so its content is locked. Cancel it first, or have a person with email:send make the change.',
+    { errorCode: CAMPAIGN_CONTENT_LOCKED, required_any_of: [...EMAIL_CAMPAIGNS_BROAD_SEND] }
+  );
+}
+
 /** `jane@example.com` -> `j***@example.com`: the audience preview an agent gets outside the staff domains. */
 export function maskEmailAddress(email: string): string {
   const at = email.lastIndexOf('@');
@@ -69,6 +85,20 @@ export type CampaignSendCheck = {
   recipientCount: number | null;
   internalOnly: boolean;
 };
+
+/**
+ * A test send to addresses alone, such as a template test: internal-only when every address is on a staff
+ * domain. Anything else needs a session sender; a key, MCP or chat tool gets 403 `internal_only_for_agents`.
+ */
+export function assertTestAddressesAllowed(
+  sender: CampaignSender,
+  addresses: readonly string[]
+): { internalOnly: boolean } {
+  const staffDomains = configuredInternalStaffDomains();
+  const internalOnly = addresses.length > 0 && addresses.every(email => isInternalStaffEmail(email, staffDomains));
+  if (!internalOnly) assertMaySendBroadly(sender, true);
+  return { internalOnly };
+}
 
 /**
  * The checks every path that enqueues a campaign onto emailJobQueue runs first (send, start,
@@ -98,11 +128,7 @@ export async function assertCampaignSendAllowed(input: {
 
   if (input.testMode) {
     if (input.filter?.segment && staffDomains.length === 0) throw new InternalStaffDomainsNotConfiguredError();
-    const testRecipients = input.testRecipients ?? [];
-    const internalOnly =
-      testRecipients.length > 0 && testRecipients.every(email => isInternalStaffEmail(email, staffDomains));
-    if (!internalOnly) assertMaySendBroadly(input.sender, true);
-    return { recipientCount: null, internalOnly };
+    return { recipientCount: null, ...assertTestAddressesAllowed(input.sender, input.testRecipients ?? []) };
   }
 
   const audience = await resolveSendableAudience({ ...input, staffDomains });
@@ -142,7 +168,10 @@ export async function assertScheduledCampaignSendAllowed(job: {
       category: job.category,
       filter: job.recipientFilter,
       testMode: true,
+      testRecipients: job.testEmailAddresses,
       confirmRecipientCount: undefined,
+      // The schedule route checked the real sender; the edit route locks the test addresses until it fires.
+      sender: { actor: 'session', mayBroadSend: true },
     });
   }
 

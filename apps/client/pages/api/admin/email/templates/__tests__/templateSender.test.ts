@@ -36,6 +36,7 @@ vi.mock('@bike4mind/database', () => ({
     update: h.update,
     listTemplates: vi.fn(),
   },
+  emailJobRepository: { hasLiveJobForTemplate: vi.fn().mockResolvedValue(false) },
 }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn(),

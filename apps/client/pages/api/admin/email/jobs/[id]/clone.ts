@@ -1,5 +1,6 @@
 import { emailJobRepository } from '@bike4mind/database';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE, EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
+import { jobResponseFor } from '@bike4mind/server-utils/email/campaignRedaction';
 import { adminApi } from '@server/middlewares/adminApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -47,7 +48,7 @@ const handler = adminApi({
     details: { sourceJobId: id },
   });
 
-  return res.status(201).json(cloned);
+  return res.status(201).json(jobResponseFor(req, cloned));
 });
 
 export const config = {

@@ -1,5 +1,6 @@
 import { emailJobRepository } from '@bike4mind/database';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND, EmailJobStatus } from '@bike4mind/common';
+import { jobResponseFor } from '@bike4mind/server-utils/email/campaignRedaction';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -80,7 +81,7 @@ const handler = adminApi({
     },
   });
 
-  return res.json(updated);
+  return res.json(updated && jobResponseFor(req, updated));
 });
 
 export const config = {

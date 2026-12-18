@@ -7,6 +7,7 @@ import { htmlToText } from '@bike4mind/server-utils/utils/mailer/htmlToText';
 import { resolveCampaignSender, resolveMailSender } from '@bike4mind/server-utils/utils/mailer/sender';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { assertTestAddressesAllowed, campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const handler = adminApi({
   adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
@@ -25,6 +26,9 @@ const handler = adminApi({
   if (!emailRegex.test(email)) {
     throw new BadRequestError('Invalid email address format');
   }
+
+  // A key (even `admin:*`) sends a template test to staff addresses only, like every other key send.
+  assertTestAddressesAllowed(campaignSenderOf(req), [email]);
 
   const template = await emailTemplateRepository.findById(id);
   if (!template) {

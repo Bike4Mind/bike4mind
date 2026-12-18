@@ -47,7 +47,7 @@ const handler = adminApi({
     throw new NotFoundError('Job not found');
   }
 
-  await assertCampaignSendAllowed({
+  const sendCheck = await assertCampaignSendAllowed({
     jobId: id,
     category: existingJob.category,
     filter: existingJob.recipientFilter,
@@ -93,6 +93,7 @@ const handler = adminApi({
     testRecipients,
     testSubjectIndicator: true,
     triggeredBy: req.user.name || req.user.email,
+    staffOnly: sendCheck.internalOnly,
   });
 
   return res.json({

@@ -100,6 +100,7 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
       testRecipients: ['me@example.com'],
       testSubjectIndicator: true,
       triggeredBy: 'Admin',
+      staffOnly: false,
     });
   });
 

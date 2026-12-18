@@ -1,8 +1,13 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND, EmailRecipientFilterSchema } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_SEND,
+  EmailJobOverallStatus,
+  EmailRecipientFilterSchema,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
@@ -73,12 +78,13 @@ const handler = adminApi({
   // Strict audit shares the claim transaction and runs before the enqueue, so a failed audit sends nothing.
   // The test-mode check throws inside it so the claim rolls back with the transaction.
   const job = await withTransaction(async () => {
-    // Atomically claim the job for sending (prevents duplicate sends from concurrent requests)
-    const claimed = await emailJobRepository.claimForSending(id, {
-      lastSentAt: new Date(),
-      lastSentBy: actingUserId,
-      startedBy: actingUserId,
-    });
+    // Atomically claim the job for sending (prevents duplicate sends from concurrent requests), only if it
+    // is unchanged since the send check read it.
+    const claimed = await emailJobRepository.claimForSending(
+      id,
+      { lastSentAt: new Date(), lastSentBy: actingUserId, startedBy: actingUserId },
+      existingJob.updatedAt
+    );
     if (!claimed) return null;
 
     if (testMode) {
@@ -115,9 +121,13 @@ const handler = adminApi({
     return claimed;
   });
   if (!job) {
-    // Either job was deleted meanwhile or is already sending
-    if (!(await emailJobRepository.findById(id))) {
+    // The job was deleted, edited since the check, or is already sending
+    const current = await emailJobRepository.findById(id);
+    if (!current) {
       throw new NotFoundError('Job not found');
+    }
+    if (current.overallStatus !== EmailJobOverallStatus.SENDING) {
+      throw new ConflictError('The campaign changed while the send was being checked. Try again.');
     }
     throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
   }
@@ -134,6 +144,8 @@ const handler = adminApi({
     triggeredBy: req.user.name || req.user.email,
     // Pass recipient filter from form to ensure we use current state, not stale job data
     recipientFilter: recipientFilter || undefined,
+    // The orchestrator refuses the send if its final recipients reach past what was authorized.
+    staffOnly: sendCheck.internalOnly,
   });
 
   return res.json({

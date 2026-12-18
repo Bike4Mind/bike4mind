@@ -1,8 +1,11 @@
 import { emailJobRepository, emailSendAttemptRepository } from '@bike4mind/database';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_READ, EmailSendStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
-import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { assertParseableDate } from '@server/utils/dateParam';
+import { campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import { redactAttemptForAgent } from '@bike4mind/server-utils/email/campaignRedaction';
+import { configuredInternalStaffDomains } from '@bike4mind/server-utils/email/emailRecipients';
 
 const handler = adminApi({
   adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
@@ -31,12 +34,18 @@ const handler = adminApi({
   assertParseableDate('startDate', startDate);
   assertParseableDate('endDate', endDate);
 
+  // A key sees recipients masked (campaignRedaction), so it may not search by address either.
+  const forAgent = campaignSenderOf(req).actor !== 'session';
+  if (forAgent && search) {
+    throw new ForbiddenError('An API key cannot search a campaign by recipient address.');
+  }
+
   const job = await emailJobRepository.findById(id);
   if (!job) {
     throw new NotFoundError('Job not found');
   }
 
-  const attempts = await emailSendAttemptRepository.findByJob(id, {
+  const found = await emailSendAttemptRepository.findByJob(id, {
     page: parseInt(page, 10),
     limit: parseInt(limit, 10),
     status,
@@ -45,6 +54,11 @@ const handler = adminApi({
     startDate: startDate ? new Date(startDate) : undefined,
     endDate: endDate ? new Date(endDate) : undefined,
   });
+
+  const staffDomains = forAgent ? configuredInternalStaffDomains() : [];
+  const attempts = forAgent
+    ? { ...found, data: found.data.map(attempt => redactAttemptForAgent(attempt, staffDomains)) }
+    : found;
 
   const openRate = job.sentCount > 0 ? ((job.openedCount / job.sentCount) * 100).toFixed(2) : '0.00';
   const clickRate = job.sentCount > 0 ? ((job.clickedCount / job.sentCount) * 100).toFixed(2) : '0.00';

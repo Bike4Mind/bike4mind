@@ -1,8 +1,8 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND, EmailJobStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
@@ -41,7 +41,8 @@ const handler = adminApi({
 
   // Strict audit shares the claim transaction and runs before the enqueue, so a failed audit sends nothing.
   const job = await withTransaction(async () => {
-    const claimed = await emailJobRepository.claimForStart(id, { startedBy: actingUserId });
+    // Only if unchanged since the send check read it.
+    const claimed = await emailJobRepository.claimForStart(id, { startedBy: actingUserId }, existingJob.updatedAt);
     if (!claimed) return null;
 
     await recordAdminActionFromRequest(req, {
@@ -58,8 +59,12 @@ const handler = adminApi({
     return claimed;
   });
   if (!job) {
-    if (!(await emailJobRepository.findById(id))) {
+    const current = await emailJobRepository.findById(id);
+    if (!current) {
       throw new NotFoundError('Job not found');
+    }
+    if (current.status === EmailJobStatus.DRAFT) {
+      throw new ConflictError('The campaign changed while the send was being checked. Try again.');
     }
     throw new BadRequestError('Job has already been started');
   }
@@ -67,6 +72,8 @@ const handler = adminApi({
   // Send to job queue
   await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
     jobId: id,
+    // The orchestrator refuses the send if its final recipients reach past what was authorized.
+    staffOnly: sendCheck.internalOnly,
   });
 
   return res.json({ success: true, message: 'Job queued for processing' });

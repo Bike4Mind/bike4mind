@@ -11,6 +11,11 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
 import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  assertMayChangeLiveCampaignContent,
+  campaignSenderOf,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import { jobResponseFor } from '@bike4mind/server-utils/email/campaignRedaction';
 
 // Reaches `BaseRepository.update` -> `$set`, so these cast before validators run. `isTestMode`
 // and the `recipientFilter` booleans are Boolean-typed (throw `CastError kind='Boolean'` on 2,
@@ -48,7 +53,7 @@ const handler = adminApi({
       throw new NotFoundError('Job not found');
     }
 
-    return res.json(job);
+    return res.json(jobResponseFor(req, job));
   })
   .put(async (req, res) => {
     const { id } = req.query as { id: string };
@@ -68,6 +73,11 @@ const handler = adminApi({
       throw new BadRequestError('Invalid request body');
     }
     const { name, subject, variables, recipientFilter, isTestMode, testEmailAddresses } = parsedBody.data;
+
+    // The worker reads `variables` at send time, so changing them on a scheduled job changes what was approved.
+    if (variables !== undefined && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
+      assertMayChangeLiveCampaignContent(campaignSenderOf(req));
+    }
 
     const changesSendTarget =
       recipientFilter !== undefined || isTestMode !== undefined || testEmailAddresses !== undefined;
@@ -98,7 +108,7 @@ const handler = adminApi({
       },
     });
 
-    return res.json(updated);
+    return res.json(updated && jobResponseFor(req, updated));
   });
 
 export const config = {

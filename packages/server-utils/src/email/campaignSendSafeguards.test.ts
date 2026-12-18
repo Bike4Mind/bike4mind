@@ -17,7 +17,10 @@ vi.mock('./emailRecipients', async importOriginal => ({
 
 import {
   assertCampaignSendAllowed,
+  assertMayChangeLiveCampaignContent,
   assertScheduledCampaignSendAllowed,
+  assertTestAddressesAllowed,
+  CAMPAIGN_CONTENT_LOCKED,
   campaignSenderOf,
   INTERNAL_ONLY_FOR_AGENTS,
   maskEmailAddress,
@@ -171,30 +174,6 @@ describe('assertScheduledCampaignSendAllowed', () => {
   });
 });
 
-describe('assertScheduledCampaignSendAllowed in test mode', () => {
-  const testJob = {
-    id: 'job-1',
-    category: EmailCategory.NEWSLETTER,
-    recipientFilter: { allUsers: true },
-    isTestMode: true,
-    confirmedRecipientCount: null,
-  };
-
-  it('passes as a test send, with no resend or typed-count check', async () => {
-    await expect(
-      assertScheduledCampaignSendAllowed({ ...testJob, testEmailAddresses: ['qa@other.example'] })
-    ).resolves.toEqual({ recipientCount: null, internalOnly: false });
-    expect(hasDeliveredToRealRecipients).not.toHaveBeenCalled();
-    expect(resolveEligibleRecipients).not.toHaveBeenCalled();
-  });
-
-  it('refuses a test-mode job with no test addresses, which would otherwise reach the real audience', async () => {
-    await expect(assertScheduledCampaignSendAllowed({ ...testJob, testEmailAddresses: [] })).rejects.toThrow(
-      'Test mode requires at least one test recipient'
-    );
-  });
-});
-
 describe('the internal-only rule for keys and agents', () => {
   const refusal = async (promise: Promise<unknown>) => {
     const error = (await promise.then(
@@ -314,5 +293,72 @@ describe('maskEmailAddress', () => {
   it('keeps the first letter and the domain', () => {
     expect(maskEmailAddress('jane@example.com')).toBe('j***@example.com');
     expect(maskEmailAddress('not-an-address')).toBe('***');
+  });
+});
+
+describe('assertScheduledCampaignSendAllowed in test mode', () => {
+  const testJob = {
+    id: 'job-1',
+    category: EmailCategory.NEWSLETTER,
+    recipientFilter: { allUsers: true },
+    isTestMode: true,
+    confirmedRecipientCount: null,
+  };
+
+  it('passes as a test send, with no resend or typed-count check', async () => {
+    await expect(
+      assertScheduledCampaignSendAllowed({ ...testJob, testEmailAddresses: ['qa@other.example'] })
+    ).resolves.toEqual({ recipientCount: null, internalOnly: false });
+    expect(hasDeliveredToRealRecipients).not.toHaveBeenCalled();
+    expect(resolveEligibleRecipients).not.toHaveBeenCalled();
+  });
+
+  it('counts a test-mode job as internal when every test address is staff', async () => {
+    await expect(
+      assertScheduledCampaignSendAllowed({ ...testJob, testEmailAddresses: ['qa@staff.example'] })
+    ).resolves.toEqual({ recipientCount: null, internalOnly: true });
+  });
+
+  it('refuses a test-mode job with no test addresses, which would otherwise reach the real audience', async () => {
+    await expect(assertScheduledCampaignSendAllowed({ ...testJob, testEmailAddresses: [] })).rejects.toThrow(
+      'Test mode requires at least one test recipient'
+    );
+  });
+});
+
+describe('assertTestAddressesAllowed', () => {
+  it('lets any sender reach staff addresses only', () => {
+    expect(assertTestAddressesAllowed({ actor: 'apiKey', mayBroadSend: true }, ['me@staff.example'])).toEqual({
+      internalOnly: true,
+    });
+  });
+
+  it('refuses a key, even one whose owner may send to anyone, an address outside the staff domains', () => {
+    expect(() =>
+      assertTestAddressesAllowed({ actor: 'apiKey', mayBroadSend: true }, ['me@staff.example', 'x@outside.example'])
+    ).toThrow(expect.objectContaining({ statusCode: 403, additionalInfo: { errorCode: INTERNAL_ONLY_FOR_AGENTS } }));
+  });
+
+  it('lets a person test to any address', () => {
+    expect(assertTestAddressesAllowed({ actor: 'session', mayBroadSend: false }, ['x@outside.example'])).toEqual({
+      internalOnly: false,
+    });
+  });
+});
+
+describe('assertMayChangeLiveCampaignContent', () => {
+  it('allows only a person who may send to anyone', () => {
+    expect(() => assertMayChangeLiveCampaignContent({ actor: 'session', mayBroadSend: true })).not.toThrow();
+    for (const sender of [
+      { actor: 'session', mayBroadSend: false },
+      { actor: 'apiKey', mayBroadSend: true },
+    ] as const) {
+      expect(() => assertMayChangeLiveCampaignContent(sender)).toThrow(
+        expect.objectContaining({
+          statusCode: 403,
+          additionalInfo: expect.objectContaining({ errorCode: CAMPAIGN_CONTENT_LOCKED }),
+        })
+      );
+    }
   });
 });

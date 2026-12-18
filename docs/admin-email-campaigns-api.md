@@ -48,9 +48,9 @@ Errors share one shape: `{ "error": "<message>", ...details }`.
 | ------ | -------------------------------------------------------------------------------------------- |
 | 400    | Invalid body; audience with no eligible recipients; typed count missing or wrong              |
 | 401    | Missing, invalid or expired key                                                              |
-| 403    | Key lacks the scope (`required_scopes`); owner lacks `email:manage` (`required_any_of`); key send to a non-internal audience (`errorCode: "internal_only_for_agents"`); session user without `email:send` sending to a non-internal audience |
+| 403    | Key lacks the scope (`required_scopes`); owner lacks `email:manage` (`required_any_of`); key send to a non-internal audience (`errorCode: "internal_only_for_agents"`); session user without `email:send` sending to a non-internal audience; changing the content of a scheduled or sending campaign without `email:send` (`errorCode: "campaign_content_locked"`) |
 | 404    | Template or campaign not found                                                               |
-| 409    | The campaign already delivered to real recipients; clone it to send again                    |
+| 409    | The campaign already delivered to real recipients; clone it to send again; the campaign changed while a send was being checked (try again) |
 
 ## The flow
 
@@ -86,7 +86,8 @@ curl -sS "$APP_URL/api/admin/email/jobs" -H "Authorization: Bearer $KEY" -H 'Con
 }'
 ```
 
-Optional: `subject` (overrides the template's), `variables` (extra merge values). `recipientFilter` takes one of `segment` (`internal_staff`), `allUsers` or `allSubscribers`, and may add
+Optional: `variables` (extra merge values) and `subject`, a label for the console only: the email always goes out
+with the template's subject, so set the subject on the template. `recipientFilter` takes one of `segment` (`internal_staff`), `allUsers` or `allSubscribers`, and may add
 `specificEmails` and `userIds`. It may be left out while drafting. Read it back with `GET /api/admin/email/jobs/:id`;
 edit a draft with `PUT /api/admin/email/jobs/:id`.
 
@@ -107,13 +108,19 @@ curl -sS "$APP_URL/api/admin/email/jobs/<job id>/test-send" -H "Authorization: B
 
 Needs no audience. Each address (up to 10; the caller's own address when the list is left out) gets one copy
 with `[TEST]` in the subject, rendered with that address's own details, never with a real recipient's. Test sends
-never count toward the no-resend rule. From a key, every address must be on a staff domain.
+never count toward the no-resend rule. From a key, every address must be on a staff domain; the same holds for a
+template test (`POST /api/admin/email/templates/:id/test`).
 
 ### 5. Send to internal staff
 
 `POST /api/admin/email/jobs/:id/send` with `{ "recipientFilter": { "segment": "internal_staff" } }` sends to the
 staff segment. An internal-only audience needs no typed count. `start` (`POST .../start`, the stored audience)
-and `schedule` (`POST .../schedule` with `scheduledAt`) follow the same rules.
+and `schedule` (`POST .../schedule` with `scheduledAt`) follow the same rules. A send checked as internal-only is
+checked again on its final recipients when it goes out; if anyone outside the staff domains is among them, the
+run fails and nothing is sent.
+
+Once a campaign is scheduled or sending, its template's content and its `variables` are locked: only a person with
+`email:send` changes them. A key cancels the schedule first.
 
 ### 6. Read the results
 
@@ -121,11 +128,15 @@ and `schedule` (`POST .../schedule` with `scheduledAt`) follow the same rules.
 - `GET /api/admin/email/jobs/:id/analytics`: delivery, open and click rates.
 - `GET /api/admin/email/jobs/:id`: the campaign, with `overallStatus` (`sending`, `complete`, `partial`, `failed`).
 
+For an API key, addresses outside the staff domains are masked in every campaign response (`analytics` attempts,
+the campaign list and detail), rendered bodies and tracking tokens are left out, and `analytics` takes no `search`.
+
 When a send finishes, one summary (name, category, sender, counts) is posted to the email-audit Slack channel.
 
 ## Runbook: a weekly newsletter
 
-1. **Compose** the copy and create or update the template (step 1). Use merge values, not names.
+1. **Compose** the copy and create or update the template (step 1). Use merge values, not names. A template
+   that a scheduled or sending campaign still uses is locked; create a new one for this week instead.
 2. **Draft** the campaign with no audience, or with the real one for a person to review (step 2).
 3. **Test to yourself** (step 4) and read it in your inbox: subject, links, unsubscribe footer, sender.
 4. **Staff wave**: send to `internal_staff` (step 5) and wait for replies or corrections.
