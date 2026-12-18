@@ -16813,7 +16813,7 @@ describe('prompt moderation', () => {
       expect(applyModerationHit).not.toHaveBeenCalled();
       expect(mockLogger.info).toHaveBeenCalledWith(
         expect.stringContaining('below the block floor'),
-        expect.objectContaining({ provider: 'openai', categories: ['violence'] })
+        { provider: 'openai', categories: ['violence'] }
       );
     }
   });
