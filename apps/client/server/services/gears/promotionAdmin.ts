@@ -467,25 +467,31 @@ const idOf = (promotion: IGearPromotionDocument) => String(promotion._id ?? prom
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** A started bonus whose spend or first-N limit is used up. */
+function isFullyClaimed(promotion: Pick<IGearPromotionDocument, 'status' | 'pool' | 'granted'>): boolean {
+  const maxSpend = promotion.pool.maxCredits ?? 0;
+  const { maxClaims } = promotion.pool;
+  return (
+    promotion.status !== 'draft' &&
+    ((maxSpend > 0 && promotion.granted.credits >= maxSpend) ||
+      (maxClaims != null && promotion.granted.claims >= maxClaims))
+  );
+}
+
 async function statsFor(promotion: IGearPromotionDocument, recipients: number): Promise<GearPromotionStats> {
   const linkPattern = new RegExp(`[?&]gear=${escapeRegExp(encodeURIComponent(promotion.key))}(&|#|$)`);
   const [clicks, queued] = await Promise.all([
     emailSendAttemptRepository.countClickersOfLink(promotion.campaignRef.id, linkPattern),
     heldCreditRewardRepository.countHeldWithTransactionPrefix(gearPromoTxId(promotion.key, '')),
   ]);
-  const maxSpend = promotion.pool.maxCredits ?? 0;
-  const { maxClaims } = promotion.pool;
   return {
     recipients,
     clicks,
     claims: promotion.granted.claims,
     queued,
     paidCredits: promotion.granted.credits,
-    maxSpend,
-    fullyClaimed:
-      promotion.status !== 'draft' &&
-      ((maxSpend > 0 && promotion.granted.credits >= maxSpend) ||
-        (maxClaims != null && promotion.granted.claims >= maxClaims)),
+    maxSpend: promotion.pool.maxCredits ?? 0,
+    fullyClaimed: isFullyClaimed(promotion),
   };
 }
 
@@ -541,6 +547,54 @@ export async function listCampaignPromotions(ref: CampaignRef): Promise<Campaign
     },
     actions: promotionActionEntries().map(({ action, gearKey }) => ({ action, gearKey })),
   };
+}
+
+/** At most this many bonuses in the cross-campaign list; older ones stay reachable from their campaign. */
+export const PROMOTION_LIST_LIMIT = 200;
+
+export type PromotionListRow = {
+  id: string;
+  key: string;
+  title: string | null;
+  action: string;
+  campaignRef: CampaignRef;
+  /** Null when the campaign was deleted after the bonus was made. */
+  campaignName: string | null;
+  startsAt: string;
+  endsAt: string;
+  status: GearPromotionStatus;
+  firstN: number | null;
+  claims: number;
+  paidCredits: number;
+  maxSpend: number;
+  fullyClaimed: boolean;
+};
+
+/**
+ * Every bonus on a channel, newest window first, with what the Manage Gears list shows. Reads only the
+ * promotion documents and the campaign names: no click or queue counts, which cost a query per bonus.
+ */
+export async function listChannelPromotions(channel: CampaignRef['channel']): Promise<PromotionListRow[]> {
+  const promotions = await gearPromotionRepository.listByChannel(channel, PROMOTION_LIST_LIMIT);
+  const campaignIds = [...new Set(promotions.map(promotion => promotion.campaignRef.id))];
+  const jobs = campaignIds.length ? await emailJobRepository.find({ _id: { $in: campaignIds } }, { name: 1 }) : [];
+  const names = new Map(jobs.map(job => [String(job._id ?? job.id), job.name]));
+  return promotions.map(promotion => ({
+    id: idOf(promotion),
+    key: promotion.key,
+    title: promotion.title ?? null,
+    action: promotion.trigger.action,
+    campaignRef: promotion.campaignRef,
+    campaignName: names.get(promotion.campaignRef.id) ?? null,
+    startsAt: new Date(promotion.startsAt).toISOString(),
+    endsAt: new Date(promotion.endsAt).toISOString(),
+    status: promotion.status,
+    firstN: promotion.pool.maxClaims ?? null,
+    claims: promotion.granted.claims,
+    paidCredits: promotion.granted.credits,
+    maxSpend: promotion.pool.maxCredits ?? 0,
+    fullyClaimed: isFullyClaimed(promotion),
+  }));
 }
 
 /** The before/after of the fields an admin can change, for the audit entry. */

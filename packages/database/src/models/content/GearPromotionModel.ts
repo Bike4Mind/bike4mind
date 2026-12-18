@@ -199,6 +199,15 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
       .lean<IGearPromotionDocument[]>();
   }
 
+  /** A channel's promotions across every campaign, newest window first, for the admin Promotions list. */
+  async listByChannel(channel: CampaignRef['channel'], limit: number): Promise<IGearPromotionDocument[]> {
+    return this.model
+      .find({ 'campaignRef.channel': channel })
+      .sort({ startsAt: -1, _id: -1 })
+      .limit(limit)
+      .lean<IGearPromotionDocument[]>();
+  }
+
   /**
    * Moves a promotion from one of `from` to `to`, with `set` applied in the same write, only if its
    * status is still one of `from`. Returns the updated promotion, or null when the status moved first.
