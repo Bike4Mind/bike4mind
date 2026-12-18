@@ -202,7 +202,9 @@ export const ResearchModeResponseDisplay: React.FC<ResearchModeResponseDisplayPr
     viewMode === 'grid' && count > 1,
     scaledPx(count * MAX_GRID_COLUMN_PX + (count - 1) * GRID_GAP_PX)
   );
-  // gridColumnCount works in design px, and the columns grow with the text size.
+  // gridColumnCount works in design px, and the columns grow with the text size. Nothing here
+  // subscribes to that size: a live change re-measures only because the anchor is rem-sized (the
+  // chat row's maxWidth and padding), so usePaneLayout's ResizeObserver fires. Keep them in rem.
   const columns = gridColumnCount(count, pane.width / scaledPx(1));
   const loadingConfigId = pending && pending.questId === quest.id ? pending.configId : undefined;
   const selectedEntry = entries.find(entry => entry.configId === selectedConfigId);

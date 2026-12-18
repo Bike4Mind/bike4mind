@@ -56,6 +56,8 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
     children: childrenConfig,
   } = chartConfig;
   // Axis text inherits the page's rem font size; Recharts sizes the axes in px, so they scale with it.
+  // 60 and 30 are Recharts' own implicit defaults (DEFAULT_Y_AXIS_WIDTH, implicitXAxis.height), which
+  // is what keeps 100% unchanged - keep them in step with the pinned version.
   const scale = useRootFontScale();
   const yAxisWidth = Math.round(60 * scale);
   const xAxisHeight = Math.round(30 * scale);
