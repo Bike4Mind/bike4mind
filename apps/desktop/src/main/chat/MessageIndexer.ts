@@ -56,6 +56,8 @@ export class MessageIndexer implements MessageSearchControl {
   private openTotal = 0;
   /** The history revision each scope was last backfilled at; a clear or delete since makes it stale. */
   private readonly backfilledScopes = new Map<string, number>();
+  /** Chats the store wrote while a backfill batch was being read; see runBackfill. */
+  private writtenDuringRead: Set<string> | null = null;
 
   constructor(private readonly deps: MessageIndexerDeps) {}
 
@@ -101,6 +103,7 @@ export class MessageIndexer implements MessageSearchControl {
     // A temporary chat is deleted once left, so it never enters the search index. Queued whether
     // or not message search is on: flush() still needs to sync the chat's mode/archived onto pages.
     if (session.temporary || !scope || scope !== this.deps.history.scopeKey()) return;
+    this.writtenDuringRead?.add(session.id);
     this.pending.set(session.id, { session, scope });
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), COALESCE_MS);
@@ -220,11 +223,24 @@ export class MessageIndexer implements MessageSearchControl {
       if (total > 0) this.reportProgress({ done, total });
       for (let start = 0; start < ids.length; start += BATCH_SIZE) {
         const batch = ids.slice(start, start + BATCH_SIZE);
-        const sessions = (await Promise.all(batch.map(id => this.deps.store.get(id)))).filter(
-          (session): session is ChatSession => session !== null
-        );
+        const writtenDuringRead = new Set<string>();
+        this.writtenDuringRead = writtenDuringRead;
+        let sessions: ChatSession[];
+        try {
+          sessions = (await Promise.all(batch.map(id => this.deps.store.get(id)))).filter(
+            (session): session is ChatSession => session !== null
+          );
+        } finally {
+          this.writtenDuringRead = null;
+        }
         if (!current()) return;
-        history.captureMany(sessions, scope, revision);
+        // A chat written mid-read may be older here than its live write, and archiving keeps
+        // updatedAt, so no timestamp tells them apart. The live write indexes it instead.
+        history.captureMany(
+          sessions.filter(session => !writtenDuringRead.has(session.id)),
+          scope,
+          revision
+        );
         done += batch.length;
         if (done < total) this.reportProgress({ done, total });
         await new Promise<void>(resolve => setImmediate(resolve));

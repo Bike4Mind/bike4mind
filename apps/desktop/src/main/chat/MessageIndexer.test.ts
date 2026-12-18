@@ -1,6 +1,7 @@
 import type { ChatSession, ChatSessionSummary } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MESSAGE_SEARCH_DEFAULT } from '@shared/messageSearch';
+import { LocalHistory } from './LocalHistory';
 import { MessageIndexer, type IndexingProgress, type MessageIndexerDeps } from './MessageIndexer';
 import type { MessageSearchPreferenceValue } from './messageSearchPreference';
 
@@ -246,5 +247,72 @@ describe('MessageIndexer', () => {
     const h = harness({ summaries: [summary('a', '2026-01-01')] });
     await h.indexer.start();
     expect(h.captured).toEqual([['a']]);
+  });
+
+  it('keeps an archive written while a backfill batch was being read, on the message and its pages', async () => {
+    const history = new LocalHistory(
+      ':memory:',
+      () => 'acct',
+      undefined,
+      () => true
+    );
+    const before = {
+      id: 'a',
+      title: 'Chat a',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+      mode: 'chat',
+      messages: [{ id: 'm', role: 'assistant', content: 'the budget lives here', createdAt: 'x' }],
+    } as unknown as ChatSession;
+    history.capturePage(
+      'a',
+      {
+        url: 'https://example.com/a',
+        title: 'Page',
+        capturedAt: '2026-01-01T00:00:00.000Z',
+        blocks: [{ id: 'b', kind: 'text', text: 'budget page' }],
+        actions: [],
+        claims: [],
+        truncated: false,
+      },
+      history.revision(),
+      { mode: 'chat', archived: false }
+    );
+    let readStarted = () => {};
+    const reading = new Promise<void>(resolve => {
+      readStarted = resolve;
+    });
+    let release = () => {};
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const indexer = new MessageIndexer({
+      history,
+      store: {
+        list: async () => [summary('a', before.updatedAt)],
+        get: async () => {
+          readStarted();
+          await gate;
+          return before;
+        },
+      },
+      preference: { current: () => ({ messageSearch: true }), update: async () => ({ messageSearch: true }) },
+      progress: () => {},
+      stateChanged: () => {},
+      warn: vi.fn(),
+    });
+    const run = indexer.backfill();
+    await reading;
+    // Archiving keeps updatedAt, so the batch's copy is indistinguishable by timestamp alone.
+    indexer.written({ ...before, archived: true }, 'acct');
+    vi.advanceTimersByTime(1000);
+    release();
+    await run;
+    expect(history.searchMessages('budget', { mode: 'chat' }).map(row => [row.kind, row.archived])).toEqual(
+      expect.arrayContaining([
+        ['session', true],
+        ['page', true],
+      ])
+    );
+    history.close();
   });
 });
