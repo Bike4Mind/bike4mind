@@ -361,9 +361,9 @@ function LibraryViewer({
 }
 
 /**
- * The Library place's main pane: the account's finished image and video generations, newest
- * first, in a grid. Opening one shows it full size, with a jump to the desktop session a Studio
- * Create saved it into when there is one.
+ * The Files place's Generated media pane: the account's finished image and video generations,
+ * newest first, in a grid. Opening one shows it full size, with a jump to the desktop session a
+ * Studio Create saved it into when there is one.
  */
 export function LibraryMain({
   filter,

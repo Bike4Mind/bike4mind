@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { AxiosError, type AxiosInstance } from 'axios';
 import { MAX_FILE_IDS_PER_REQUEST } from '@bike4mind/common';
-import { MAX_ACCOUNT_FILE_IDS, type AccountFileUploadProgress } from '@shared/accountFiles';
+import {
+  MAX_ACCOUNT_FILE_IDS,
+  MAX_ACCOUNT_FILE_UPLOAD_BYTES,
+  type AccountFileUploadProgress,
+} from '@shared/accountFiles';
 import type { WebUploadOptions, WebUploadResult } from '../webFileUpload';
 import { FILES_BUCKET, FilesService, canOpenFile, sanitizeFileName, type FilesDeps } from './FilesService';
 
@@ -75,6 +79,7 @@ function setup(options: { files?: Record<string, Record<string, unknown>>; now?:
     showInFolder: vi.fn(),
     emitProgress: p => progress.push(p),
     now: () => options.now ?? Date.parse('2026-06-01T00:00:00.000Z'),
+    markDownloaded: vi.fn(async () => {}),
   };
   const service = new FilesService(deps);
   return { service, deps, axios, fetch, media, progress, files, setScope: (next: string | null) => (scope = next) };
@@ -295,6 +300,62 @@ describe('FilesService', () => {
     if (!result.ok) throw new Error('upload refused');
     await service.cancelUpload(result.uploads[3].uploadId);
     expect(progress.at(-1)).toMatchObject({ name: '4.txt', state: 'failed', refusal: 'cancelled' });
+  });
+
+  it('refuses a path that is not a regular file or is over the upload cap, without reading it', async () => {
+    const { service, progress, deps } = setup();
+    const upload = vi.fn(async (): Promise<WebUploadResult> => ({ ok: true, id: 'x' }));
+    deps.upload = upload;
+    const big = join(root, 'big.bin');
+    await writeFile(big, '');
+    await truncate(big, MAX_ACCOUNT_FILE_UPLOAD_BYTES + 1);
+    await service.upload([
+      { source: 'path', path: big },
+      { source: 'path', path: '/dev/null' },
+    ]);
+    await vi.waitFor(() =>
+      expect(progress.filter(p => p.state === 'failed').map(p => [p.name, p.refusal])).toEqual(
+        expect.arrayContaining([
+          ['big.bin', 'too-large'],
+          ['null', 'unreadable'],
+        ])
+      )
+    );
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('fetches only https download URLs', async () => {
+    const { service, fetch } = setup({ files: { f1: fileBody('f1', { download_url: 'file:///etc/passwd' }) } });
+    expect(await service.download('f1', async () => join(root, 'x.pdf'))).toEqual({ ok: false, reason: 'failed' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('tags what it saves as downloaded', async () => {
+    const { service, deps } = setup();
+    await service.download('f1', async () => join(root, 'saved.pdf'));
+    await service.open('f1');
+    expect(deps.markDownloaded).toHaveBeenCalledWith(join(root, 'saved.pdf'));
+    expect(deps.markDownloaded).toHaveBeenCalledWith(join(root, 'files-open', 'f1', 'f1.pdf'));
+  });
+
+  it('holds a download slot until the body is read, and cancels a 403 body', async () => {
+    const ids = ['f1', 'f2', 'f3', 'f4', 'f5'];
+    const { service, fetch } = setup({ files: Object.fromEntries(ids.map(id => [id, fileBody(id)])) });
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const cancelled = vi.fn();
+    fetch.mockResolvedValueOnce(new Response(new ReadableStream({ cancel: cancelled }), { status: 403 }));
+    fetch.mockImplementation(
+      async () => new Response(new ReadableStream<Uint8Array>({ start: c => void streams.push(c) }), { status: 200 })
+    );
+    const saves = ids.map(id => service.download(id, async () => join(root, `${id}.pdf`)));
+    await vi.waitFor(() => expect(streams).toHaveLength(4));
+    expect(cancelled).toHaveBeenCalled();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(streams).toHaveLength(4);
+    streams[0].close();
+    await vi.waitFor(() => expect(streams).toHaveLength(5));
+    for (const stream of streams.slice(1)) stream.close();
+    expect((await Promise.all(saves)).every(result => result.ok)).toBe(true);
   });
 
   it('keeps the bulk-delete cap in step with the server', () => {

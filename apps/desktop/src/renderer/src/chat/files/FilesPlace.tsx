@@ -38,6 +38,10 @@ export const MAX_FILES_PER_NEW_CHAT = 10;
 const NARROW_WIDTH = 760;
 const SEARCH_DEBOUNCE_MS = 250;
 
+function fileCount(count: number): string {
+  return count === 1 ? '1 file' : `${count} files`;
+}
+
 function CenteredState({
   title,
   body,
@@ -467,12 +471,14 @@ export function FilesPlace({
     const result = await api.downloadMany(rows.map(file => file.id));
     if (!result.ok) return setMessage({ text: "Couldn't download these files. Try again." });
     const folder = result.folder;
-    if (folder) {
-      setMessage({
-        text: `Saved ${result.saved} files`,
-        action: { label: isMac ? 'Show in Finder' : 'Show in folder', run: () => void api.reveal(folder) },
-      });
-    }
+    if (!folder) return;
+    if (result.saved === 0) return setMessage({ text: "Couldn't download these files. Try again." });
+    setMessage({
+      text: result.failed.length
+        ? `Saved ${fileCount(result.saved)}. ${result.failed.length} couldn't be downloaded.`
+        : `Saved ${fileCount(result.saved)}`,
+      action: { label: isMac ? 'Show in Finder' : 'Show in folder', run: () => void api.reveal(folder) },
+    });
   };
 
   const open = async (file: AccountFile) => {
@@ -494,15 +500,14 @@ export function FilesPlace({
     }
     const result = await api.bulkDelete(rows.map(file => file.id));
     if (!result.ok) return setMessage({ text: `Deleted 0 files. ${rows.length} couldn't be deleted.` });
-    const gone = [...result.deleted, ...result.unshared, ...result.notFound];
-    removeRows(gone);
-    setMessage({
-      text: result.failed.length
-        ? `Deleted ${gone.length} files. ${result.failed.length} couldn't be deleted.`
-        : gone.length === 1
-          ? 'Deleted 1 file'
-          : `Deleted ${gone.length} files`,
-    });
+    removeRows([...result.deleted, ...result.unshared, ...result.notFound]);
+    // An unshared file still exists for its owner; only this account lost access to it.
+    const deleted = result.deleted.length + result.notFound.length;
+    const parts: string[] = [];
+    if (deleted > 0 || result.unshared.length === 0) parts.push(`Deleted ${fileCount(deleted)}`);
+    if (result.unshared.length) parts.push(`Removed ${fileCount(result.unshared.length)} shared with you`);
+    if (result.failed.length) parts.push(`${result.failed.length} couldn't be deleted`);
+    setMessage({ text: parts.join('. ') + (parts.length > 1 ? '.' : '') });
   };
 
   const rename = async (file: AccountFile, fileName: string) => {

@@ -12,10 +12,10 @@ export const ACCOUNT_FILES_PAGE_SIZE = 30;
 /** Must stay equal to MAX_FILE_IDS_PER_REQUEST in @bike4mind/common (the bulk-delete limit). */
 export const MAX_ACCOUNT_FILE_IDS = 100;
 
-/** Uploads one request may queue; the picker and a drop both stay far below it. */
+/** Uploads one request may queue; the renderer splits a larger pick or drop into batches of this size. */
 export const MAX_ACCOUNT_FILE_UPLOADS = 100;
 
-/** Bytes a source-less drop (a drag out of a web page) may carry across IPC. */
+/** Bytes one upload may carry: a source-less drop across IPC, or a file main reads from a path. */
 export const MAX_ACCOUNT_FILE_UPLOAD_BYTES = 100 * 1024 * 1024;
 
 /** Server file ids are Mongo ObjectIds today; the bound only keeps a renderer value sane. */
@@ -37,7 +37,17 @@ export type AccountFileRename = z.infer<typeof accountFileRenameSchema>;
 export const accountFileIdsSchema = z.array(accountFileIdSchema).min(1).max(MAX_ACCOUNT_FILE_IDS);
 
 export const accountFileUploadInputSchema = z.discriminatedUnion('source', [
-  z.object({ source: z.literal('path'), path: z.string().min(1).max(4096) }).strict(),
+  z
+    .object({
+      source: z.literal('path'),
+      // Absolute only: a relative path would resolve against the main process's working directory.
+      path: z
+        .string()
+        .min(1)
+        .max(4096)
+        .regex(/^(\/|[A-Za-z]:[\\/]|\\\\)/),
+    })
+    .strict(),
   z
     .object({
       source: z.literal('bytes'),

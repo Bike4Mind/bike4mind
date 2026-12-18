@@ -6,6 +6,7 @@ import type {
   AccountFileUploadProgress,
   AccountFileUploadRefusal,
 } from '@shared/accountFiles';
+import { MAX_ACCOUNT_FILE_UPLOAD_BYTES, MAX_ACCOUNT_FILE_UPLOADS } from '@shared/accountFiles';
 
 export interface FileUploadRow extends AccountFileUploadProgress {
   /** Kept for Try again. */
@@ -70,10 +71,19 @@ export function useFileUploads(api: AccountFilesApi | undefined, accountKey: str
   const [landed, setLanded] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const inputs = useRef(new Map<string, AccountFileUploadInput>());
+  const seen = useRef(new Set<string>());
+  // Uploads queued under an earlier account: main still reports them until it aborts them.
+  const stale = useRef(new Set<string>());
+  const generation = useRef(0);
 
   useEffect(() => {
     if (!api || !armed) return;
     return api.onUploadProgress(progress => {
+      if (stale.current.has(progress.uploadId)) {
+        if (progress.state === 'done' || progress.state === 'failed') stale.current.delete(progress.uploadId);
+        return;
+      }
+      seen.current.add(progress.uploadId);
       if (progress.state === 'done' || (progress.state === 'failed' && progress.refusal === 'cancelled')) {
         inputs.current.delete(progress.uploadId);
         setRows(current => current.filter(row => row.uploadId !== progress.uploadId));
@@ -96,26 +106,44 @@ export function useFileUploads(api: AccountFilesApi | undefined, accountKey: str
   }, [api, armed]);
 
   useEffect(() => {
+    generation.current++;
+    for (const uploadId of seen.current) stale.current.add(uploadId);
+    seen.current.clear();
     inputs.current.clear();
     setRows([]);
     setNotice(null);
   }, [accountKey]);
 
-  const startQueued = useCallback(
+  const startBatch = useCallback(
     async (queued: AccountFileUploadInput[]) => {
-      if (!api || queued.length === 0) return;
-      const result = await api.upload(queued);
+      if (!api) return;
+      const startedIn = generation.current;
+      let result: Awaited<ReturnType<AccountFilesApi['upload']>>;
+      try {
+        result = await api.upload(queued);
+      } catch {
+        result = { ok: false, reason: 'failed' };
+      }
+      if (startedIn !== generation.current) {
+        if (!result.ok) return;
+        const late = new Set(result.uploads.map(upload => upload.uploadId));
+        for (const uploadId of late) stale.current.add(uploadId);
+        setRows(current => current.filter(row => !late.has(row.uploadId)));
+        return;
+      }
       if (!result.ok) {
         setNotice(uploadFailureText(result.reason === 'offline' ? 'offline' : 'failed'));
         return;
       }
-      result.uploads.forEach(({ uploadId }, index) => {
+      const { uploads } = result;
+      uploads.forEach(({ uploadId }, index) => {
+        seen.current.add(uploadId);
         if (queued[index]) inputs.current.set(uploadId, queued[index]);
       });
       setRows(current => {
         const known = new Set(current.map(row => row.uploadId));
         const merged = current.map(row => ({ ...row, input: row.input ?? inputs.current.get(row.uploadId) }));
-        const added = result.uploads
+        const added = uploads
           .filter(upload => !known.has(upload.uploadId))
           .map((upload): FileUploadRow => ({
             uploadId: upload.uploadId,
@@ -127,6 +155,20 @@ export function useFileUploads(api: AccountFilesApi | undefined, accountKey: str
       });
     },
     [api]
+  );
+
+  const startQueued = useCallback(
+    async (queued: AccountFileUploadInput[]) => {
+      if (!api) return;
+      const fitting = queued.filter(
+        input => input.source === 'path' || input.data.byteLength <= MAX_ACCOUNT_FILE_UPLOAD_BYTES
+      );
+      if (fitting.length < queued.length) setNotice(uploadFailureText('too-large'));
+      for (let start = 0; start < fitting.length; start += MAX_ACCOUNT_FILE_UPLOADS) {
+        await startBatch(fitting.slice(start, start + MAX_ACCOUNT_FILE_UPLOADS));
+      }
+    },
+    [api, startBatch]
   );
 
   const start = useCallback(

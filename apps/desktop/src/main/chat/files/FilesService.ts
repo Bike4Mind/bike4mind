@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { access, lstat, mkdir, readFile, rm } from 'node:fs/promises';
+import { access, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -15,6 +15,7 @@ import {
 import type { FileSummary } from '@bike4mind/common';
 import {
   ACCOUNT_FILES_PAGE_SIZE,
+  MAX_ACCOUNT_FILE_UPLOAD_BYTES,
   type AccountFile,
   type AccountFilePreview,
   type AccountFileRename,
@@ -27,6 +28,7 @@ import {
 import { TEXT_BYTE_CAP } from '../attachments';
 import { isSupportedMediaType, MAX_MEDIA_BYTES, type MediaStore } from '../media/MediaStore';
 import { uploadWebFile, WEB_FILES_PATH, type WebUploadOptions, type WebUploadResult } from '../webFileUpload';
+import { markDownloaded } from './markDownloaded';
 
 /** The MediaStore bucket previews download into. Cleared at start and on an account change. */
 export const FILES_BUCKET = 'files-cache';
@@ -199,6 +201,8 @@ export interface FilesDeps {
     opts: WebUploadOptions
   ) => Promise<WebUploadResult>;
   now?: () => number;
+  /** Tags a saved copy as downloaded from the internet; defaults to markDownloaded. */
+  markDownloaded?: (path: string) => Promise<void>;
 }
 
 /** Picks a save path (one file) or a folder (several); null when the user cancels. */
@@ -443,11 +447,17 @@ export class FilesService {
     const { input } = entry;
     if (input.source === 'path') {
       try {
-        if ((await lstat(input.path)).isDirectory()) return emit({ state: 'failed', refusal: 'folder' });
-        bytes = await readFile(input.path);
+        const info = await stat(input.path);
+        if (info.isDirectory()) return emit({ state: 'failed', refusal: 'folder' });
+        if (!info.isFile()) return emit({ state: 'failed', refusal: 'unreadable' });
+        if (info.size > MAX_ACCOUNT_FILE_UPLOAD_BYTES) return emit({ state: 'failed', refusal: 'too-large' });
+        bytes = await readFile(input.path, { signal: entry.controller.signal });
       } catch {
+        if (entry.controller.signal.aborted) return emit({ state: 'failed', refusal: 'cancelled' });
         return emit({ state: 'failed', refusal: 'unreadable' });
       }
+      // A file that grew between stat and read.
+      if (bytes.byteLength > MAX_ACCOUNT_FILE_UPLOAD_BYTES) return emit({ state: 'failed', refusal: 'too-large' });
       mediaType = own(UPLOAD_MIME_BY_EXTENSION, extname(input.path).toLowerCase()) ?? 'application/octet-stream';
     } else {
       bytes = Buffer.from(input.data);
@@ -517,34 +527,59 @@ export class FilesService {
     return fresh.url;
   }
 
-  /** Fetch the bytes; a 403 (an expired or revoked signature) re-reads the file once and retries. */
-  private async fetchBody(id: string): Promise<Response> {
+  /**
+   * Fetch the bytes and hand them to `consume`, holding a download slot until it finishes; a 403
+   * (an expired or revoked signature) re-reads the file once and retries.
+   */
+  private async withBody<T>(id: string, consume: (response: Response) => Promise<T>): Promise<T> {
     await this.acquire();
     try {
-      let response = await this.deps.fetch(await this.freshUrl(id));
+      let response = await this.deps.fetch(await this.safeUrl(id));
       if (response.status === 403) {
+        await response.body?.cancel().catch(() => {});
         this.urls.delete(id);
-        response = await this.deps.fetch(await this.freshUrl(id));
+        response = await this.deps.fetch(await this.safeUrl(id));
       }
-      if (!response.ok || !response.body) throw new FilesError('failed');
-      return response;
+      if (!response.ok || !response.body) {
+        await response.body?.cancel().catch(() => {});
+        throw new FilesError('failed');
+      }
+      return await consume(response);
     } finally {
       this.release();
     }
   }
 
-  private async saveTo(id: string, path: string, flags: 'w' | 'wx' = 'w'): Promise<void> {
-    const response = await this.fetchBody(id);
+  /** Never a downgrade or a local scheme: plain http only when the API itself is on http. */
+  private async safeUrl(id: string): Promise<string> {
+    const url = await this.freshUrl(id);
+    const { axios } = this.connect();
+    const baseURL = axios.defaults?.baseURL;
+    const apiProtocol = baseURL ? new URL(baseURL).protocol : 'https:';
+    let protocol: string;
     try {
-      await pipeline(
-        Readable.fromWeb(response.body as WebReadableStream<Uint8Array>),
-        createWriteStream(path, { flags })
-      );
-    } catch (error) {
-      // A half-written file is worse than none; 'wx' failing means the path was never ours to remove.
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) await rm(path, { force: true });
-      throw error;
+      protocol = new URL(url).protocol;
+    } catch {
+      throw new FilesError('failed');
     }
+    if (protocol !== 'https:' && !(protocol === 'http:' && apiProtocol === 'http:')) throw new FilesError('failed');
+    return url;
+  }
+
+  private async saveTo(id: string, path: string, flags: 'w' | 'wx' = 'w'): Promise<void> {
+    await this.withBody(id, async response => {
+      try {
+        await pipeline(
+          Readable.fromWeb(response.body as WebReadableStream<Uint8Array>),
+          createWriteStream(path, { flags })
+        );
+      } catch (error) {
+        // A half-written file is worse than none; 'wx' failing means the path was never ours to remove.
+        if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) await rm(path, { force: true });
+        throw error;
+      }
+    });
+    await (this.deps.markDownloaded ?? markDownloaded)(path);
   }
 
   private async loadPreview(id: string): Promise<AccountFilePreview> {
@@ -554,14 +589,18 @@ export class FilesService {
     if (kind === 'image' || kind === 'audio' || kind === 'video') {
       if (!isSupportedMediaType(mime)) return { kind: 'none' };
       await this.clearing;
-      const response = await this.fetchBody(id);
-      const stream = Readable.fromWeb(response.body as WebReadableStream<Uint8Array>);
-      const stored = await this.deps.media.saveStream(FILES_BUCKET, stream, mime, MAX_MEDIA_BYTES);
+      const stored = await this.withBody(id, response =>
+        this.deps.media.saveStream(
+          FILES_BUCKET,
+          Readable.fromWeb(response.body as WebReadableStream<Uint8Array>),
+          mime,
+          MAX_MEDIA_BYTES
+        )
+      );
       return { kind: 'media', url: stored.url, mimeType: stored.mimeType };
     }
     if (kind === 'text' || mime === 'application/json') {
-      const response = await this.fetchBody(id);
-      const { bytes, truncated } = await readCapped(response, TEXT_BYTE_CAP);
+      const { bytes, truncated } = await this.withBody(id, response => readCapped(response, TEXT_BYTE_CAP));
       return { kind: 'text', text: bytes.toString('utf8'), truncated };
     }
     return { kind: 'none' };
