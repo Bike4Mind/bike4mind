@@ -526,6 +526,31 @@ describe('emailBatch delivery through the event bus', () => {
     expect(input.DelaySeconds).toBe(75);
   });
 
+  it('does not requeue deferred attempts when the record is redelivered anyway, so no second copy races it', async () => {
+    mockFindAttemptById.mockImplementation(async (id: string) =>
+      id === 'attempt-1' ? pendingAttempt({ status: EmailSendStatus.PROCESSING }) : pendingAttempt({ id })
+    );
+    sendMocks.claimForSend.mockResolvedValue(false);
+    mockAcquireSlot.mockResolvedValueOnce(0).mockRejectedValueOnce(new SendRateDeferredError('deferred', 30_000));
+    const result = dispatch(
+      makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1', 'attempt-2']) }]),
+      {} as never,
+      mockLogger
+    );
+    await vi.runAllTimersAsync();
+
+    await expect(result).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+    expect(mockSqsSend).not.toHaveBeenCalled();
+  });
+
+  it('fails the record without requeuing when the job reconcile throws', async () => {
+    mockAcquireSlot.mockRejectedValue(new SendRateDeferredError('deferred', 30_000));
+    mockCountAttempts.mockRejectedValue(new Error('reconcile down'));
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+    expect(mockSqsSend).not.toHaveBeenCalled();
+  });
+
   it('caps the requeue delay at the SQS maximum for a very large backlog', async () => {
     mockAcquireSlot.mockRejectedValue(new SendRateDeferredError('deferred', 5_000_000));
 

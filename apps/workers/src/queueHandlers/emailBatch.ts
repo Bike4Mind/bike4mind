@@ -176,19 +176,21 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         `Batch ${(batchIndex ?? 0) + 1} complete: ${sentCount} queued, ${failedCount} failed, ${unresolvedCount} unresolved`
       );
 
+      await reconcileEmailJob(jobId);
+
+      if (unresolvedCount > 0) {
+        // Redelivery picks the unresolved attempts up again (see claimForSend). It also carries the
+        // deferred ones, so they are not requeued too: a second copy would race the redelivery for them.
+        throw new Error(`${unresolvedCount} attempt(s) unresolved in this batch`);
+      }
+
+      // Last, so any failure above redelivers the record without a requeued copy already in flight.
       if (deferredIds.length > 0) {
         const delaySeconds = await requeuePaced(
           { jobId, attemptIds: deferredIds, templateId, batchIndex, totalBatches },
           pacing.nextSlotInMs
         );
         logger.info(`${deferredIds.length} attempt(s) paced by the send-rate cap; requeued in ${delaySeconds}s`);
-      }
-
-      await reconcileEmailJob(jobId);
-
-      if (unresolvedCount > 0) {
-        // Redelivery picks the unresolved attempts up again (see claimForSend).
-        throw new Error(`${unresolvedCount} attempt(s) unresolved in this batch`);
       }
     } catch (error) {
       logger.error('Failed to process batch record', error);
