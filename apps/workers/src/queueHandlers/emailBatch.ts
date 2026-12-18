@@ -22,6 +22,11 @@ import {
   campaignUnsubscribePageUrl,
 } from '@bike4mind/server-utils/email/campaignUnsubscribe';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
+import {
+  acquireSendSlot,
+  EMAIL_PUBLISH_RATE_KEY,
+  SendRateDeferredError,
+} from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
 import { SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
@@ -40,6 +45,8 @@ const RETRY_DELAY_MS = 1000; // 1 second delay between retries
 // An attempt's send lease (ms). Longer than the emailBatchQueue Lambda timeout, and the queue's visibility
 // timeout must cover timeout + lease (both in infra/emailMarketing.ts).
 export const SEND_LEASE_MS = 150_000;
+// Four chunks of five per 16-recipient batch must each fit their wait inside the 2-minute timeout.
+const PUBLISH_SLOT_MAX_WAIT_MS = 20_000;
 
 type AttemptOutcome = 'sent' | 'failed' | 'busy' | 'skipped';
 
@@ -185,6 +192,15 @@ async function processAttempt(
   );
 
   const finalSubject = attempt.testSubjectIndicator ? `[TEST] ${rendered.subject}` : rendered.subject;
+
+  // Paced before the claim, so a deferred attempt holds no lease and the redelivery can take it at once.
+  try {
+    await acquireSendSlot({ key: EMAIL_PUBLISH_RATE_KEY, maxWaitMs: PUBLISH_SLOT_MAX_WAIT_MS });
+  } catch (error) {
+    if (!(error instanceof SendRateDeferredError)) throw error;
+    logger.info(`Attempt ${attempt.id} deferred by the send-rate cap; left for redelivery`);
+    return 'busy';
+  }
 
   // Written before the publish because the worker's outcome write can land before markQueued.
   const now = new Date();

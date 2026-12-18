@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   getMailBody: vi.fn(),
   recordOutcome: vi.fn(),
   connectDB: vi.fn(),
+  acquire: vi.fn(),
   logger: { updateMetadata: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 // Adapts an EventBridge-shaped event into the (event, logger) call the wrapped callback receives.
@@ -28,12 +29,19 @@ vi.mock('@bike4mind/server-utils/utils/mailer/mailBodyStore', () => ({ getMailBo
 vi.mock('@bike4mind/server-utils/utils/mailer/deliveryOutcome', () => ({
   recordEmailDeliveryOutcome: mocks.recordOutcome,
 }));
+vi.mock('@bike4mind/server-utils/utils/mailer/sendRateLimiter', () => ({
+  acquireSendSlot: mocks.acquire,
+  EMAIL_SEND_RATE_KEY: 'email-send-rate',
+  SendRateDeferredError: class SendRateDeferredError extends Error {},
+}));
+import { SendRateDeferredError } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
 import { handler, MailBodyMissingError } from './sendEmail';
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.send.mockResolvedValue({ messageId: 'synthetic-id' });
   mocks.sendTestEmail.mockResolvedValue({ success: true, messageId: 'test-id' });
+  mocks.acquire.mockResolvedValue(0);
 });
 
 afterEach(() => {
@@ -392,5 +400,40 @@ describe('delivery outcome write-back', () => {
     mocks.send.mockResolvedValue(false);
     await expect(send()).rejects.toThrow();
     expect(mocks.recordOutcome).not.toHaveBeenCalled();
+  });
+});
+
+describe('send-rate cap', () => {
+  const ref = { kind: 'emailAttempt', attemptId: 'attempt-1' };
+
+  it('takes a send slot on the shared key before handing the mail to the transport', async () => {
+    await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref });
+    expect(mocks.acquire).toHaveBeenCalledExactlyOnceWith({ key: 'email-send-rate', maxWaitMs: 8_000 });
+    expect(mocks.acquire.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]);
+  });
+
+  it('rethrows a deferred slot without sending or writing an outcome, so the event retries', async () => {
+    mocks.acquire.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+    await expect(deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref })).rejects.toBeInstanceOf(
+      SendRateDeferredError
+    );
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.recordOutcome).not.toHaveBeenCalled();
+  });
+
+  it('takes no slot for a sink-domain recipient', async () => {
+    vi.stubEnv('MAIL_SINK_DOMAINS', 'sink.example');
+    await deliver({ to: 'a@sink.example', subject: 'Test', body: 'Body' });
+    expect(mocks.acquire).not.toHaveBeenCalled();
+  });
+
+  it('paces the System Health test send too, and reports a deferral instead of sending', async () => {
+    await handler({ mailTest: { to: 'qa@example.org' } });
+    expect(mocks.acquire).toHaveBeenCalledOnce();
+    mocks.acquire.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+    mocks.sendTestEmail.mockClear();
+    const result = await handler({ mailTest: { to: 'qa@example.org' } });
+    expect(result).toMatchObject({ success: false, transport: 'ses' });
+    expect(mocks.sendTestEmail).not.toHaveBeenCalled();
   });
 });

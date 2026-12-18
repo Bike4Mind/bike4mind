@@ -70,6 +70,14 @@ vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => (
 const mockPostSummary = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/email/campaignSlackSummary', () => ({ postCampaignRunSummary: mockPostSummary }));
 
+const mockAcquireSlot = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/utils/mailer/sendRateLimiter', () => ({
+  acquireSendSlot: mockAcquireSlot,
+  EMAIL_PUBLISH_RATE_KEY: 'email-publish-rate',
+  SendRateDeferredError: class SendRateDeferredError extends Error {},
+}));
+import { SendRateDeferredError } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
+
 const mockLogger = {
   info: vi.fn(),
   warn: vi.fn(),
@@ -179,6 +187,7 @@ describe('emailBatch delivery through the event bus', () => {
     sendMocks.markSendAccepted.mockResolvedValue(true);
     sendMocks.markQueued.mockResolvedValue(true);
     sendMocks.publish.mockResolvedValue({ FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] });
+    mockAcquireSlot.mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -395,6 +404,26 @@ describe('emailBatch delivery through the event bus', () => {
 
     expect(sendMocks.publish).not.toHaveBeenCalled();
     expect(sendMocks.markQueued).not.toHaveBeenCalled();
+    expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+  });
+
+  it('paces each publish on the publish-rate key before claiming the attempt', async () => {
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(mockAcquireSlot).toHaveBeenCalledExactlyOnceWith({ key: 'email-publish-rate', maxWaitMs: 20_000 });
+    expect(mockAcquireSlot.mock.invocationCallOrder[0]).toBeLessThan(
+      sendMocks.claimForSend.mock.invocationCallOrder[0]
+    );
+    expect(sendMocks.publish).toHaveBeenCalledOnce();
+  });
+
+  it('leaves a rate-deferred attempt unclaimed and fails the record so SQS redelivers it', async () => {
+    mockAcquireSlot.mockRejectedValue(new SendRateDeferredError('deferred'));
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+
+    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
     expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
   });
 

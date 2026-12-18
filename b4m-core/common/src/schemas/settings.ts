@@ -444,6 +444,7 @@ export const SettingKeySchema = z.enum([
   'dataRetentionEnforcementMode',
   'AdminEmail',
   'mailFrom',
+  'emailSendRatePerSecond',
   'MaxFileSize',
   'AiEditVersionRetention',
   'DefaultContext',
@@ -3013,6 +3014,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'statusPageVendorFeedsEnabled', order: 6 },
       { key: 'statusPageSyntheticLlmEnabled', order: 7 },
       { key: 'remoteAccessEnabled', order: 8 },
+      { key: 'emailSendRatePerSecond', order: 9 },
     ],
   },
   REGISTRATION: {
@@ -5329,6 +5331,20 @@ export const settingsMap = {
         message: `Use one line of at most ${MAIL_FROM_SETTING_MAX_LENGTH} characters, or leave it empty.`,
       }),
   },
+  // Read by the send-rate limiter (packages/server-utils/src/utils/mailer/sendRateLimiter.ts).
+  emailSendRatePerSecond: makeNumberSetting({
+    key: 'emailSendRatePerSecond',
+    name: 'Email Send Rate (per second)',
+    defaultValue: 10,
+    min: 1,
+    max: 50,
+    int: true,
+    description:
+      'The most emails the platform hands to the mail provider in any one second, across every worker. Keep it below the provider account sending rate. Campaign batches are paced to the same rate before they are queued. Changes apply within a minute.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 9,
+  }),
   MaxFileSize: makeNumberSetting({
     key: 'MaxFileSize',
     userReadable: true,

@@ -8,10 +8,18 @@ import { getMailBody, type StoredMailBody } from '@bike4mind/server-utils/utils/
 import { recordEmailDeliveryOutcome } from '@bike4mind/server-utils/utils/mailer/deliveryOutcome';
 import { findMailSinkDomain, parseMailSinkDomains } from '@bike4mind/server-utils/utils/mailer/sinkDomains';
 import {
+  acquireSendSlot,
+  EMAIL_SEND_RATE_KEY,
+  SendRateDeferredError,
+} from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
+import {
   isMailTestRequest,
   type LiveTestEmailResult,
   type MailTestRequest,
 } from '@bike4mind/server-utils/utils/mailer/testEmail';
+
+// Under the function's 20s default timeout, leaving room for the body read and the send itself.
+const SEND_SLOT_MAX_WAIT_MS = 8_000;
 
 const sinkDomainFor = (to: string) => findMailSinkDomain(to, parseMailSinkDomains(process.env.MAIL_SINK_DOMAINS));
 
@@ -100,6 +108,10 @@ const deliver = withEventContext(async (event, logger) => {
     }));
   }
 
+  // A deferred slot throws with no outcome written, so the event retries and the attempt stays queued.
+  const waitedMs = await acquireSendSlot({ key: EMAIL_SEND_RATE_KEY, maxWaitMs: SEND_SLOT_MAX_WAIT_MS });
+  if (waitedMs > 0) logger.info('Email send paced by the send-rate cap', { waitedMs });
+
   // The transport picks the SES configuration set for the category (packages/server-utils/src/utils/mailer).
   const result = await mailer.sendEmail(to, emailData, { category, mirror, logRecipient });
 
@@ -123,6 +135,12 @@ async function runMailTest({ mailTest: { to } }: MailTestRequest): Promise<LiveT
   }
   // A direct invoke skips withEventContext, and the sender is read from the mailFrom admin setting.
   await connectDB(Config.MONGODB_URI.replace('%STAGE%', Config.STAGE));
+  try {
+    await acquireSendSlot({ key: EMAIL_SEND_RATE_KEY, maxWaitMs: SEND_SLOT_MAX_WAIT_MS });
+  } catch (error) {
+    if (!(error instanceof SendRateDeferredError)) throw error;
+    return { success: false, error: 'Mail is sending at the configured rate cap; try again shortly.', transport };
+  }
   return { ...(await mailer.sendTestEmail(to)), transport };
 }
 
