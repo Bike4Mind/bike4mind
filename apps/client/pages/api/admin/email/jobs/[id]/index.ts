@@ -1,5 +1,12 @@
 import { emailJobRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobOverallStatus, EmailJobStatus, EmailRecipientFilterSchema } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EMAIL_CAMPAIGNS_READ,
+  EmailJobOverallStatus,
+  EmailJobStatus,
+  EmailRecipientFilterSchema,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
@@ -30,8 +37,8 @@ const AUDIENCE_LOCKED_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
 ]);
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', PUT: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, PUT: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 })
   .get(async (req, res) => {
     const { id } = req.query as { id: string };

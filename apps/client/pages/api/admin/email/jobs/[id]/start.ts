@@ -1,5 +1,5 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -7,12 +7,13 @@ import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
   assertCampaignSendAllowed,
+  campaignSenderOf,
   ConfirmRecipientCountSchema,
 } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_SEND },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
 
@@ -33,6 +34,7 @@ const handler = adminApi({
     filter: existingJob.recipientFilter,
     testMode: false,
     confirmRecipientCount: confirmResult.data,
+    sender: campaignSenderOf(req),
   });
 
   const actingUserId = req.user.id;

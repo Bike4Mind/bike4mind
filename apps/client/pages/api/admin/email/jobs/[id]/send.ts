@@ -1,5 +1,5 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope, EmailRecipientFilterSchema } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND, EmailRecipientFilterSchema } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -8,6 +8,7 @@ import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/admi
 import { z } from 'zod';
 import {
   assertCampaignSendAllowed,
+  campaignSenderOf,
   ConfirmRecipientCountSchema,
 } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
@@ -26,8 +27,8 @@ const getTestRecipients = (requested?: string[], stored?: string[]) => [
  * A send to anyone outside the staff domains needs `confirmRecipientCount` (see campaignSendSafeguards).
  */
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_SEND },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
   const { testMode, testRecipients, testSubjectIndicator } = req.body;
@@ -62,7 +63,9 @@ const handler = adminApi({
     filter: recipientFilter || existingJob.recipientFilter,
     userIds,
     testMode: Boolean(testMode),
+    testRecipients: testMode ? getTestRecipients(testRecipients, existingJob.testEmailAddresses) : undefined,
     confirmRecipientCount: confirmResult.data,
+    sender: campaignSenderOf(req),
   });
 
   const actingUserId = req.user.id;

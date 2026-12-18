@@ -43,7 +43,11 @@ import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRoute
 import { recordSideAppRefusal } from '@bike4mind/server-utils/auth/sideAppRefusal';
 import { refuseIfSuspendedOwner } from '@bike4mind/server-utils/auth/suspendedApiKeyRefusal';
 import { refuseIfExpiredMcpKey } from '@bike4mind/server-utils/auth/expiredApiKeyRefusal';
-import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
+import {
+  adminPermissionsForKeyScopes,
+  apiKeyGrantsAdmin,
+  withholdAdminRoleExcept,
+} from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { resolveUntrustedKeyLimits } from '@bike4mind/server-utils/utils/apiKeyTrust';
 import { resolveOrgApiKeyReach } from '@server/organizations/orgApiKeyReach';
@@ -317,8 +321,9 @@ export const apiKeyAuth = (
         req
       );
 
-      // Admin authority over an API key comes from the key's scope, not from who minted it.
-      if (!apiKeyGrantsAdmin(keyScopes)) withholdAdminRole(user);
+      // Admin authority over an API key comes from the key's scope, not from who minted it. A narrow admin scope
+      // (email-campaigns:write) passes through only its own permission, and only when the owner holds it.
+      if (!apiKeyGrantsAdmin(keyScopes)) withholdAdminRoleExcept(user, adminPermissionsForKeyScopes(keyScopes));
 
       // An org-owned key reads org-shared content only through its own grants, resolved live here
       // and attached before the ability below is built from this user (orgApiKeyReach.ts).

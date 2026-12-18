@@ -1,16 +1,17 @@
 import { emailJobRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobStatus } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND, EmailJobStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
   assertCampaignSendAllowed,
+  campaignSenderOf,
   ConfirmRecipientCountSchema,
 } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_SEND },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
   const { scheduledAt } = req.body as { scheduledAt: string };
@@ -55,6 +56,7 @@ const handler = adminApi({
     filter: job.recipientFilter,
     testMode,
     confirmRecipientCount: confirmResult.data,
+    sender: campaignSenderOf(req),
   });
 
   const updated = await emailJobRepository.claimForSchedule(id, job.updatedAt, {

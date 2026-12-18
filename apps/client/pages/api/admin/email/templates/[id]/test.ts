@@ -5,11 +5,11 @@ import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer'
 import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
 import { htmlToText } from '@bike4mind/server-utils/utils/mailer/htmlToText';
 import { resolveCampaignSender, resolveMailSender } from '@bike4mind/server-utils/utils/mailer/sender';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
   auth: true,
   requiredScopes: [ApiKeyScope.ADMIN],
 }).post(async (req, res) => {

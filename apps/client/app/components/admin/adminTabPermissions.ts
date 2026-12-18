@@ -124,6 +124,9 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   // manageMembers (isPlatformRosterAdmin). The tab's credit, billing, segment, group-type, API key,
   // storage and profile-edit controls need other permissions, so they skip their reads and disable.
   [AdminTab.Organizations]: 'orgs:manage',
+  // Every route the Email Marketing tab calls is under pages/api/admin/email and admits these on its reads;
+  // writes need email:manage, and a send outside the staff domains needs email:send (campaignSendSafeguards).
+  [AdminTab.EmailMarketing]: ['email:manage', 'email:send'],
 };
 
 export function canOpenAdminTab(user: AdminIdentity, tab: AdminTab): boolean {

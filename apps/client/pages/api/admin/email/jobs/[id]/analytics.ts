@@ -1,12 +1,12 @@
 import { emailJobRepository, emailSendAttemptRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailSendStatus } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_READ, EmailSendStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { assertParseableDate } from '@server/utils/dateParam';
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).get(async (req, res) => {
   const {
     id,

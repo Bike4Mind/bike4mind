@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { BadRequestError, ConflictError } from '@bike4mind/common';
+import { BadRequestError, ConflictError, ForbiddenError } from '@bike4mind/common';
 
 type RouteFn = (req: unknown, res: unknown) => unknown;
 
@@ -60,9 +60,15 @@ import jobHandler from '../index';
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
-const call = async (handler: unknown, body: Record<string, unknown> = {}, method: 'POST' | 'PUT' = 'POST') => {
+const call = async (
+  handler: unknown,
+  body: Record<string, unknown> = {},
+  method: 'POST' | 'PUT' = 'POST',
+  extra: Record<string, unknown> = {}
+) => {
   const { req, res } = createMocks({ method, query: { id: 'job-1' }, body });
   (req as Record<string, unknown>).user = { id: 'admin-1', isAdmin: true, name: 'Admin', email: 'a@example.com' };
+  Object.assign(req, extra);
   await (handler as Handler)(req, res);
   return res;
 };
@@ -106,7 +112,9 @@ describe('send safeguards on the enqueue routes', () => {
       filter,
       userIds: ['u1'],
       testMode: false,
+      testRecipients: undefined,
       confirmRecipientCount: 3,
+      sender: { actor: 'session', mayBroadSend: true },
     });
     expect(h.assertCampaignSendAllowed.mock.invocationCallOrder[0]).toBeLessThan(
       h.claimForSending.mock.invocationCallOrder[0]
@@ -156,7 +164,52 @@ describe('send safeguards on the enqueue routes', () => {
       filter: storedFilter,
       testMode: false,
       confirmRecipientCount: 3,
+      sender: { actor: 'session', mayBroadSend: true },
     });
+  });
+
+  it('send checks the merged test addresses in test mode', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, testEmailAddresses: ['stored@staff.example'] });
+    await call(sendHandler, { testMode: true, testRecipients: ['t@staff.example'] });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ testMode: true, testRecipients: ['t@staff.example', 'stored@staff.example'] })
+    );
+  });
+
+  it.each([
+    ['send', sendHandler, {}],
+    ['start', startHandler, {}],
+    ['schedule', scheduleHandler, { scheduledAt: future() }],
+  ])('%s checks a request authenticated by an API key as an apiKey sender', async (_name, handler, body) => {
+    await call(handler, body, 'POST', { apiKeyInfo: { scopes: ['email-campaigns:write'] } });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ sender: { actor: 'apiKey', mayBroadSend: true } })
+    );
+  });
+
+  it('send refuses with the check 403 for a key reaching a non-internal audience', async () => {
+    h.assertCampaignSendAllowed.mockRejectedValue(
+      new ForbiddenError('internal staff only', { errorCode: 'internal_only_for_agents' })
+    );
+
+    await expect(
+      call(sendHandler, { confirmRecipientCount: 3 }, 'POST', { apiKeyInfo: { scopes: ['email-campaigns:write'] } })
+    ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'internal_only_for_agents' } });
+    expect(h.claimForSending).not.toHaveBeenCalled();
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it('send lets a session user holding email:send send', async () => {
+    await call(sendHandler, { confirmRecipientCount: 3 }, 'POST', {
+      user: { id: 'u2', isAdmin: false, adminPermissions: ['email:send'], name: 'Sender', email: 's@example.com' },
+    });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ sender: { actor: 'session', mayBroadSend: true } })
+    );
+    expect(h.sendToQueue).toHaveBeenCalledTimes(1);
   });
 
   it.each([

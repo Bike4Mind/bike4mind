@@ -1,11 +1,11 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertCampaignSendAllowed } from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import { assertCampaignSendAllowed, campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 import { z } from 'zod';
 
 export const MAX_TEST_SEND_ADDRESSES = 10;
@@ -26,8 +26,8 @@ const TestSendBodySchema = z
  * subject is tagged [TEST], and test attempts never count toward the no-resend rule.
  */
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
 
@@ -51,7 +51,9 @@ const handler = adminApi({
     category: existingJob.category,
     filter: existingJob.recipientFilter,
     testMode: true,
+    testRecipients,
     confirmRecipientCount: undefined,
+    sender: campaignSenderOf(req),
   });
 
   const actingUserId = req.user.id;

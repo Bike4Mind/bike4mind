@@ -122,6 +122,16 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
     expect(h.claimForSending).not.toHaveBeenCalled();
   });
 
+  it('checks the test addresses with the caller as sender, so a key is held to staff addresses', async () => {
+    await call({ testRecipients: ['me@staff.example'] });
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        testRecipients: ['me@staff.example'],
+        sender: { actor: 'session', mayBroadSend: true },
+      })
+    );
+  });
+
   it('enqueues nothing while the job is already sending', async () => {
     h.claimForSending.mockResolvedValue(null);
     await expect(call()).rejects.toThrow('currently being sent');

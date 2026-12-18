@@ -15,7 +15,13 @@ vi.mock('./emailRecipients', async importOriginal => ({
   resolveEligibleRecipients,
 }));
 
-import { assertCampaignSendAllowed, assertScheduledCampaignSendAllowed } from './campaignSendSafeguards';
+import {
+  assertCampaignSendAllowed,
+  assertScheduledCampaignSendAllowed,
+  campaignSenderOf,
+  INTERNAL_ONLY_FOR_AGENTS,
+  maskEmailAddress,
+} from './campaignSendSafeguards';
 import { InternalStaffDomainsNotConfiguredError } from './emailRecipients';
 
 const recipients = (...emails: string[]) => emails.map((email, index) => ({ id: `r${index}`, type: 'user', email }));
@@ -25,7 +31,10 @@ const baseInput = {
   category: EmailCategory.NEWSLETTER,
   testMode: false,
   confirmRecipientCount: undefined,
+  sender: { actor: 'session' as const, mayBroadSend: true },
 };
+const keySender = { actor: 'apiKey' as const, mayBroadSend: false };
+const managerSession = { actor: 'session' as const, mayBroadSend: false };
 
 beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example');
@@ -182,5 +191,127 @@ describe('assertScheduledCampaignSendAllowed in test mode', () => {
     await expect(assertScheduledCampaignSendAllowed({ ...testJob, testEmailAddresses: [] })).rejects.toThrow(
       'Test mode requires at least one test recipient'
     );
+  });
+});
+
+describe('the internal-only rule for keys and agents', () => {
+  const refusal = async (promise: Promise<unknown>) => {
+    const error = (await promise.then(
+      () => {
+        throw new Error('expected a refusal');
+      },
+      (caught: unknown) => caught
+    )) as { statusCode?: number; additionalInfo?: Record<string, unknown> };
+    return error;
+  };
+
+  it.each(['apiKey', 'mcp', 'chat'] as const)(
+    'refuses a %s send to a non-internal audience with 403 internal_only_for_agents, typed count or not',
+    async actor => {
+      resolveEligibleRecipients.mockResolvedValue(recipients('a@staff.example', 'c@other.example'));
+      const error = await refusal(
+        assertCampaignSendAllowed({
+          ...baseInput,
+          filter: { allUsers: true },
+          confirmRecipientCount: 2,
+          sender: { actor, mayBroadSend: true },
+        })
+      );
+      expect(error.statusCode).toBe(403);
+      expect(error.additionalInfo).toEqual({ errorCode: INTERNAL_ONLY_FOR_AGENTS });
+    }
+  );
+
+  it('lets a key send to the internal staff segment', async () => {
+    resolveEligibleRecipients.mockResolvedValue(recipients('a@staff.example'));
+    await expect(
+      assertCampaignSendAllowed({ ...baseInput, filter: { segment: 'internal_staff' }, sender: keySender })
+    ).resolves.toEqual({ recipientCount: 1, internalOnly: true });
+  });
+
+  it('refuses a key send to listed users when one of them is outside the staff domains', async () => {
+    resolveEligibleRecipients.mockResolvedValue(recipients('a@staff.example', 'c@other.example'));
+    const error = await refusal(
+      assertCampaignSendAllowed({ ...baseInput, filter: { allUsers: true }, userIds: ['u1', 'u2'], sender: keySender })
+    );
+    expect(error.additionalInfo).toEqual({ errorCode: INTERNAL_ONLY_FOR_AGENTS });
+  });
+
+  it('lets a key test-send to staff addresses only', async () => {
+    await expect(
+      assertCampaignSendAllowed({
+        ...baseInput,
+        testMode: true,
+        testRecipients: ['me@staff.example'],
+        sender: keySender,
+      })
+    ).resolves.toEqual({ recipientCount: null, internalOnly: true });
+
+    const error = await refusal(
+      assertCampaignSendAllowed({
+        ...baseInput,
+        testMode: true,
+        testRecipients: ['me@staff.example', 'me@other.example'],
+        sender: keySender,
+      })
+    );
+    expect(error.additionalInfo).toEqual({ errorCode: INTERNAL_ONLY_FOR_AGENTS });
+  });
+
+  it('refuses a session without email:send a non-internal send, but not a test to any address', async () => {
+    resolveEligibleRecipients.mockResolvedValue(recipients('c@other.example'));
+    const error = await refusal(
+      assertCampaignSendAllowed({
+        ...baseInput,
+        filter: { allUsers: true },
+        confirmRecipientCount: 1,
+        sender: managerSession,
+      })
+    );
+    expect(error.statusCode).toBe(403);
+    expect(error.additionalInfo).toEqual({ required_any_of: ['settings:manage', 'email:send'] });
+
+    await expect(
+      assertCampaignSendAllowed({
+        ...baseInput,
+        testMode: true,
+        testRecipients: ['me@other.example'],
+        sender: managerSession,
+      })
+    ).resolves.toEqual({ recipientCount: null, internalOnly: false });
+  });
+
+  it('lets a session with email:send send to anyone after the typed count', async () => {
+    resolveEligibleRecipients.mockResolvedValue(recipients('c@other.example'));
+    await expect(
+      assertCampaignSendAllowed({
+        ...baseInput,
+        filter: { allUsers: true },
+        confirmRecipientCount: 1,
+        sender: campaignSenderOf({ user: { adminPermissions: ['email:send'] } }),
+      })
+    ).resolves.toEqual({ recipientCount: 1, internalOnly: false });
+  });
+});
+
+describe('campaignSenderOf', () => {
+  it('treats any API key request as apiKey, whoever owns it', () => {
+    expect(campaignSenderOf({ apiKeyInfo: { scopes: ['admin:*'] }, user: { isAdmin: true } })).toEqual({
+      actor: 'apiKey',
+      mayBroadSend: true,
+    });
+  });
+
+  it('gives a session the broad send only with email:send or settings:manage', () => {
+    expect(campaignSenderOf({ user: { adminPermissions: ['email:manage'] } }).mayBroadSend).toBe(false);
+    expect(campaignSenderOf({ user: { adminPermissions: ['settings:manage'] } }).mayBroadSend).toBe(true);
+    expect(campaignSenderOf({ user: { isAdmin: true } })).toEqual({ actor: 'session', mayBroadSend: true });
+  });
+});
+
+describe('maskEmailAddress', () => {
+  it('keeps the first letter and the domain', () => {
+    expect(maskEmailAddress('jane@example.com')).toBe('j***@example.com');
+    expect(maskEmailAddress('not-an-address')).toBe('***');
   });
 });

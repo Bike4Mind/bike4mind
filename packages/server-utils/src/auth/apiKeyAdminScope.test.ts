@@ -7,7 +7,14 @@ import {
   orgApiKeyReachOf,
   readableGroupIds,
 } from '@bike4mind/common';
-import { ownerWithheldUsers, persistedIsAdmin, requesterScopedUsers, withholdAdminRole } from './apiKeyAdminScope';
+import {
+  adminPermissionsForKeyScopes,
+  ownerWithheldUsers,
+  persistedIsAdmin,
+  requesterScopedUsers,
+  withholdAdminRole,
+  withholdAdminRoleExcept,
+} from './apiKeyAdminScope';
 
 const TestUser = mongoose.model(
   'ApiKeyAdminScopeTestUser',
@@ -75,6 +82,42 @@ describe('withholdAdminRole', () => {
     const user = { id: 'u1', isAdmin: false };
     expect(withholdAdminRole(user)).toEqual({ id: 'u1', isAdmin: false });
     expect(persistedIsAdmin(user)).toBe(false);
+  });
+});
+
+describe('withholdAdminRoleExcept', () => {
+  it('keeps only the named permissions the user holds, as direct permissions, and nothing else', () => {
+    const doc = TestUser.hydrate({
+      isAdmin: false,
+      adminPermissions: ['email:manage', 'email:send', 'settings:manage'],
+    });
+    withholdAdminRoleExcept(doc, ['email:manage']);
+    expect(doc.adminPermissions).toEqual(['email:manage']);
+    expect(hasAdminPermission(doc, 'email:send')).toBe(false);
+    expect(hasAdminPermission(doc, 'settings:manage')).toBe(false);
+    expect(doc.isAdmin).toBe(false);
+    expect(doc.get('adminPermissions')).toEqual(['email:manage', 'email:send', 'settings:manage']);
+    expect(doc.isModified('adminPermissions')).toBe(false);
+  });
+
+  it('keeps a permission a full admin holds or one held through a role, but not one the user lacks', () => {
+    expect(withholdAdminRoleExcept({ isAdmin: true }, ['email:manage']).adminPermissions).toEqual(['email:manage']);
+    expect(
+      withholdAdminRoleExcept({ roleAdminPermissions: ['email:manage'] }, ['email:manage']).adminPermissions
+    ).toEqual(['email:manage']);
+    const lacking = withholdAdminRoleExcept({ adminPermissions: ['support:read'] }, ['email:manage']);
+    expect(lacking.adminPermissions).toEqual([]);
+    expect(lacking.roleAdminPermissions).toEqual([]);
+  });
+});
+
+describe('adminPermissionsForKeyScopes', () => {
+  it('passes email:manage, and only that, through email-campaigns:write', () => {
+    expect(adminPermissionsForKeyScopes([ApiKeyScope.EMAIL_CAMPAIGNS_WRITE, ApiKeyScope.READ_NOTEBOOKS])).toEqual([
+      'email:manage',
+    ]);
+    expect(adminPermissionsForKeyScopes([ApiKeyScope.READ_NOTEBOOKS])).toEqual([]);
+    expect(adminPermissionsForKeyScopes(undefined)).toEqual([]);
   });
 });
 
