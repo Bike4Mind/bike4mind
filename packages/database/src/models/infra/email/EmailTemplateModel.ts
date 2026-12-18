@@ -15,6 +15,9 @@ const EmailTemplateSchema = new Schema<IEmailTemplateDocument, IEmailTemplateMod
     subject: { type: String, required: true },
     htmlContent: { type: String, required: true },
     textContent: { type: String },
+    fromName: { type: String },
+    fromAddress: { type: String },
+    replyTo: { type: String },
     category: {
       type: String,
       enum: Object.values(EmailCategory),

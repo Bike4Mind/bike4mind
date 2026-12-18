@@ -1,7 +1,7 @@
 import { Logger } from '@bike4mind/observability';
 import { EmailEvents, type EmailDeliveryRef, type EmailSendDetail } from '../eventBus';
 import { putMailBody } from './mailBodyStore';
-import { MailHeadersSchema, type MailHeaders } from './mailHeaders';
+import { MailAddressFieldSchema, MailHeadersSchema, type MailHeaders } from './mailHeaders';
 import type { MailSendResult } from './transport';
 import type { SendEmailOptions } from './index';
 
@@ -16,6 +16,9 @@ export interface QueuedMail {
   html: string;
   text?: string;
   headers?: MailHeaders;
+  /** On the sending domain, or the mailer sends from the global sender (./sender.ts). */
+  from?: string;
+  replyTo?: string;
 }
 
 export type QueuedMailOptions = SendEmailOptions & {
@@ -59,6 +62,13 @@ export const queuedMailer = {
       Logger.error(`Email not queued (subject: ${mail.subject}): it carries headers outside the allowed set`);
       return false;
     }
+    const badAddress = [mail.from, mail.replyTo].some(
+      value => value !== undefined && !MailAddressFieldSchema.safeParse(value).success
+    );
+    if (badAddress) {
+      Logger.error(`Email not queued (subject: ${mail.subject}): its From or Reply-To is not a single-line address`);
+      return false;
+    }
     if (process.env.B4M_SELF_HOST === 'true') {
       const { default: mailer } = await import('./index');
       return mailer.sendEmail(to, mail, mailOptions);
@@ -71,6 +81,8 @@ export const queuedMailer = {
       body: mail.html,
       ...(mail.text !== undefined && { text: mail.text }),
       ...(mail.headers && { headers: mail.headers }),
+      ...(mail.from !== undefined && { from: mail.from }),
+      ...(mail.replyTo !== undefined && { replyTo: mail.replyTo }),
       ...(category && { category }),
       ...(mirror !== undefined && { mirror }),
       ...(logRecipient !== undefined && { logRecipient }),
