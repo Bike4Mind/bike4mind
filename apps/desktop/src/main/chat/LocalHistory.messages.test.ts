@@ -69,6 +69,25 @@ describe('LocalHistory message search', () => {
     history.close();
   });
 
+  it('refuses to overwrite a newer write with a stale one, but still flips archived at an equal timestamp', () => {
+    const history = new LocalHistory(':memory:', undefined, undefined, () => true);
+    const newer = chat('x', {
+      updatedAt: '2026-01-02T00:00:00.000Z',
+      messages: [{ id: 'm', role: 'assistant', content: 'newer', createdAt: 'x' }],
+    });
+    const older = chat('x', {
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      messages: [{ id: 'm', role: 'assistant', content: 'older', createdAt: 'x' }],
+    });
+    capture(history, newer);
+    capture(history, older);
+    expect(history.searchMessages('newer', { mode: 'chat' })).toHaveLength(1);
+    expect(history.searchMessages('older', { mode: 'chat' })).toHaveLength(0);
+    capture(history, { ...newer, archived: true });
+    expect(history.searchMessages('newer', { mode: 'chat' })[0]).toMatchObject({ archived: true });
+    history.close();
+  });
+
   it('removes one kind of a chat, or one kind everywhere, and bumps the revision', () => {
     let scope = 'a';
     const history = new LocalHistory(
@@ -153,6 +172,40 @@ describe('LocalHistory message search', () => {
     expect(stale).toEqual(['old', 'missing']);
     expect(history.staleSessionIds('b', [{ id: 'missing', updatedAt: 'x' }])).toEqual([]);
     expect(history.staleSessionIds(null, [{ id: 'missing', updatedAt: 'x' }])).toEqual([]);
+    history.close();
+  });
+
+  it('names a chat whose row is up to date but whose archived flag no longer matches', () => {
+    const history = new LocalHistory(
+      ':memory:',
+      () => 'a',
+      undefined,
+      () => true
+    );
+    capture(history, chat('s'));
+    expect(history.staleSessionIds('a', [{ id: 's', updatedAt: '2026-01-02T00:00:00.000Z' }])).toEqual([]);
+    expect(history.staleSessionIds('a', [{ id: 's', updatedAt: '2026-01-02T00:00:00.000Z', archived: true }])).toEqual([
+      's',
+    ]);
+    history.close();
+  });
+
+  it('syncs a chat mode/archive state onto its page rows while message search is off, in the right scope only', () => {
+    let scope = 'a';
+    const history = new LocalHistory(
+      ':memory:',
+      () => scope,
+      undefined,
+      () => false
+    );
+    history.capturePage('s', page('budget page'), history.revision(), { mode: 'chat', archived: false });
+    scope = 'b';
+    history.capturePage('s', page('other scope page'), history.revision(), { mode: 'chat', archived: false });
+    scope = 'a';
+    history.syncPages([{ id: 's', mode: 'chat', archived: true }], 'a');
+    expect(history.searchMessages('budget', { mode: 'chat' })[0]).toMatchObject({ archived: true });
+    scope = 'b';
+    expect(history.searchMessages('other scope', { mode: 'chat' })[0]).toMatchObject({ archived: false });
     history.close();
   });
 

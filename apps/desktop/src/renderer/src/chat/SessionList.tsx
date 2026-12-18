@@ -1739,6 +1739,7 @@ export function SessionList({
       onDismissNudge={
         offerMessageSearch ? () => void localHistory.setMessageSearch({ nudgeDismissed: true }) : undefined
       }
+      messageSearchError={localHistory.messageSearchError}
       onTurnOnWebSync={mode === 'chat' ? onTurnOnWebSync : undefined}
     />
   );

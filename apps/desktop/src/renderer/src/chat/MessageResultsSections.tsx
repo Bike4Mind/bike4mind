@@ -124,6 +124,7 @@ export function MessageResultsSections({
   onOpenMessageResult,
   onTurnOnMessageSearch,
   onDismissNudge,
+  messageSearchError,
   onTurnOnWebSync,
 }: {
   query: string;
@@ -142,6 +143,8 @@ export function MessageResultsSections({
   /** Set while the user has never chosen and message search is off: offers it once. */
   onTurnOnMessageSearch?: () => void;
   onDismissNudge?: () => void;
+  /** The nudge's own setMessageSearch failure, shown below it while the nudge is up. */
+  messageSearchError?: string | null;
   /** Set in Chat while signed in with web sync off: web chats are not in this index. */
   onTurnOnWebSync?: () => void;
 }) {
@@ -198,30 +201,43 @@ export function MessageResultsSections({
         </Typography>
       )}
       {onTurnOnMessageSearch && (
-        <Stack
-          direction="row"
-          spacing={0.5}
-          sx={{ px: 1, py: 0.5, alignItems: 'center' }}
-          data-testid="message-search-nudge"
-        >
-          <Typography level="body-xs" textColor="text.tertiary" sx={{ flex: 1 }}>
-            Search inside messages too?
-          </Typography>
-          <Button size="sm" variant="plain" onClick={onTurnOnMessageSearch} data-testid="message-search-nudge-btn">
-            Turn on
-          </Button>
-          {onDismissNudge && (
-            <Button
-              size="sm"
-              variant="plain"
-              color="neutral"
-              onClick={onDismissNudge}
-              data-testid="message-search-nudge-dismiss-btn"
-            >
-              Not now
+        <>
+          <Stack
+            direction="row"
+            spacing={0.5}
+            sx={{ px: 1, py: 0.5, alignItems: 'center' }}
+            data-testid="message-search-nudge"
+          >
+            <Typography level="body-xs" textColor="text.tertiary" sx={{ flex: 1 }}>
+              Search inside messages too?
+            </Typography>
+            <Button size="sm" variant="plain" onClick={onTurnOnMessageSearch} data-testid="message-search-nudge-btn">
+              Turn on
             </Button>
+            {onDismissNudge && (
+              <Button
+                size="sm"
+                variant="plain"
+                color="neutral"
+                onClick={onDismissNudge}
+                data-testid="message-search-nudge-dismiss-btn"
+              >
+                Not now
+              </Button>
+            )}
+          </Stack>
+          {messageSearchError && (
+            <Typography
+              level="body-xs"
+              color="danger"
+              role="alert"
+              sx={{ px: 1 }}
+              data-testid="message-search-nudge-error"
+            >
+              {messageSearchError}
+            </Typography>
           )}
-        </Stack>
+        </>
       )}
       {onTurnOnWebSync && (
         <HintLine

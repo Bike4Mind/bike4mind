@@ -120,7 +120,7 @@ import { VideoJobScheduler } from './media/VideoJobScheduler';
 import { VideoJobStore } from './media/VideoJobStore';
 import { registerMediaProtocol } from './media/protocol';
 import type { SessionStore } from './SessionStore';
-import { LocalHistory } from './LocalHistory';
+import { openLocalHistory } from './LocalHistory';
 import { captureHistoryPage } from './captureHistoryPage';
 import { forgetLocalContexts, forgetLocalContextOf, OllamaLocal } from './OllamaLocal';
 import { registerModelServersIpc } from '../modelServers/ipc';
@@ -655,7 +655,9 @@ export function registerChat(
     },
     optional: {
       history: (changed, messagesEnabled) =>
-        new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed, messagesEnabled),
+        openLocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed, messagesEnabled, reason =>
+          logger.warn(`CHAT: local history file was unreadable (${reason}); set it aside and started a new one`)
+        ),
       simulator: { driver: simulatorDriver, view: simulatorView },
       resolvePty: nodePtyResolves,
     },
