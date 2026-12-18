@@ -68,6 +68,31 @@ describe('SidenavNavRow', () => {
     expect(getComputedStyle(tagged).display).toBe('flex');
     expect(getComputedStyle(screen.getByTestId('untagged').lastElementChild as HTMLElement).display).toBe('none');
   });
+
+  // jsdom has no layout, so this pins the style contract that keeps the label whole at large text sizes.
+  it('wraps a tag that does not fit under the label instead of squeezing the label', () => {
+    wrap(
+      <>
+        <SidenavNavRow data-testid="tagged" icon={null} label="Gears" trailing={<span>Start here</span>} />
+        <SidenavNavRow data-testid="plain" icon={null} label="Files" />
+      </>
+    );
+    const tagged = screen.getByTestId('tagged');
+    expect(getComputedStyle(tagged).flexWrap).toBe('wrap');
+    expect(getComputedStyle(tagged).height).toBe('auto');
+    expect(getComputedStyle(tagged).minHeight).toBe('32px');
+    // One line still comes to 32px: a 24px tag plus 4px above and below.
+    expect(getComputedStyle(tagged).paddingTop).toBe('4px');
+    expect(getComputedStyle(tagged).paddingBottom).toBe('4px');
+    expect(getComputedStyle(tagged).rowGap).toBe('4px');
+    const slot = getComputedStyle(tagged.lastElementChild as HTMLElement);
+    expect(slot.flexShrink).not.toBe('0');
+    expect(slot.minWidth).toMatch(/^0(px)?$/);
+
+    const plain = getComputedStyle(screen.getByTestId('plain'));
+    expect(plain.flexWrap).not.toBe('wrap');
+    expect(plain.height).toBe('32px');
+  });
 });
 
 describe('kit blocks', () => {
