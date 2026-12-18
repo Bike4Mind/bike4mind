@@ -149,6 +149,136 @@ describe('useRealtimeVoiceStore', () => {
     });
   });
 
+  describe("the caller's memory", () => {
+    const MEMORY = '/api/voice/realtime/memory';
+    const sessionReply = (body?: { sessionId?: string }) => ({
+      data: { sessionId: body?.sessionId ?? 'made-1', isNewSession: !body?.sessionId, conversationToken: 'tok' },
+    });
+    /** Answers the memory route with `memory()` and everything else as the suite does by default. */
+    const answerMemoryWith = (memory: () => unknown) =>
+      h.post.mockImplementation(async (url: string, body?: { sessionId?: string }) =>
+        url === MEMORY ? memory() : url === SESSIONS ? sessionReply(body) : { data: {} }
+      );
+    const deferredFacts = () => {
+      let resolve!: (facts: string[]) => void;
+      const promise = new Promise<{ data: { facts: string[] } }>(done => {
+        resolve = facts => done({ data: { facts } });
+      });
+      return { promise, resolve };
+    };
+
+    it('asks for it alongside the call start, without waiting for it', async () => {
+      answerMemoryWith(() => new Promise(() => {}));
+
+      await store.getState().start('nb-1');
+
+      expect(postsTo(MEMORY)).toEqual([[MEMORY, {}]]);
+      expect(h.startSession).toHaveBeenCalledTimes(1);
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      expect(store.getState().phase).toBe('connected');
+      expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+    });
+
+    it('hands it to the agent once the call is connected', async () => {
+      answerMemoryWith(() => ({ data: { facts: ['Lives in Lisbon'] } }));
+      await store.getState().start('nb-1');
+      await flush();
+      expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await flush();
+
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+      expect(handle.sendContextualUpdate.mock.calls[0][0]).toContain('- Lives in Lisbon');
+    });
+
+    it('hands it over when it arrives after the connection', async () => {
+      const facts = deferredFacts();
+      answerMemoryWith(() => facts.promise);
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await flush();
+      expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+
+      facts.resolve(['Has a dog']);
+      await flush();
+
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+      expect(handle.sendContextualUpdate.mock.calls[0][0]).toContain('- Has a dog');
+    });
+
+    it('hands it over when the connection is reported before the call handle exists', async () => {
+      answerMemoryWith(() => ({ data: { facts: ['Lives in Lisbon'] } }));
+      h.startSession.mockImplementation(async (options: SessionCallbacks) => {
+        options.onConnect({ conversationId: 'conv-1' });
+        return handle;
+      });
+
+      await store.getState().start('nb-1');
+      await flush();
+
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('hands it over once when the connection comes back', async () => {
+      answerMemoryWith(() => ({ data: { facts: ['Lives in Lisbon'] } }));
+      await store.getState().start('nb-1');
+
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await flush();
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await flush();
+
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends nothing when the caller has saved nothing', async () => {
+      answerMemoryWith(() => ({ data: { facts: [] } }));
+      await store.getState().start('nb-1');
+
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await flush();
+
+      expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+    });
+
+    it('goes on with the call when the memory cannot be read', async () => {
+      answerMemoryWith(() => {
+        throw new Error('offline');
+      });
+      await store.getState().start('nb-1');
+
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await flush();
+
+      expect(store.getState()).toMatchObject({ phase: 'connected', errorMessage: null });
+      expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+    });
+
+    it('does not hand the memory read for an ended call to the next one', async () => {
+      const first = deferredFacts();
+      const replies = [() => first.promise, () => ({ data: { facts: ['second call fact'] } })];
+      answerMemoryWith(() => replies.shift()!());
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      store.getState().end();
+      await flush();
+
+      const secondHandle = makeHandle();
+      h.startSession.mockResolvedValue(secondHandle);
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-2' });
+      await flush();
+      first.resolve(['first call fact']);
+      await flush();
+
+      expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
+      expect(secondHandle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+      expect(secondHandle.sendContextualUpdate.mock.calls[0][0]).toContain('- second call fact');
+      expect(secondHandle.sendContextualUpdate.mock.calls[0][0]).not.toContain('first call fact');
+    });
+  });
+
   describe('repeated presses', () => {
     it('starts one call when start is pressed again before the request is answered', async () => {
       let answer!: (value: unknown) => void;
@@ -369,14 +499,14 @@ describe('useRealtimeVoiceStore', () => {
   it('sends no notebook for a later call from outside one and reports which notebook the server resolved', async () => {
     const first = vi.fn();
     await store.getState().start(undefined, { onSessionResolved: first });
-    expect(h.post).toHaveBeenLastCalledWith(SESSIONS, { sessionId: undefined });
+    expect(postsTo(SESSIONS).at(-1)).toEqual([SESSIONS, { sessionId: undefined }]);
     expect(first).toHaveBeenCalledWith('made-1', true);
     store.getState().end();
     await flush();
 
     const second = vi.fn();
     await store.getState().start(undefined, { onSessionResolved: second });
-    expect(h.post).toHaveBeenLastCalledWith(SESSIONS, { sessionId: undefined });
+    expect(postsTo(SESSIONS).at(-1)).toEqual([SESSIONS, { sessionId: undefined }]);
     expect(second).toHaveBeenCalledWith('made-1', true);
   });
 

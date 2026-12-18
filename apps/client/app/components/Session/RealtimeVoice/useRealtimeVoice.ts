@@ -7,6 +7,7 @@ import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionL
 import { muteAgentAudioElements, stopMutingLateAgentAudio } from './agentAudio';
 import { holdsSettled, settleHold, settleHoldAsPageCloses, startActivityBeats } from './callHold';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
+import { callerMemoryNote, fetchCallerMemory } from './callerMemory';
 import { createCallTranscript, type CallTranscript } from './callTranscript';
 import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
 import {
@@ -235,15 +236,29 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     const stale = () => mine !== generation;
     set({ ...NO_CALL, open: true, phase: 'connecting', requesting: true });
 
+    let memory: Promise<string[]> | null = null;
+    let memorySent = false;
+    // Called when the call connects and when its handle arrives: the facts go out after the last of the three.
+    const sendMemory = () =>
+      void memory?.then(facts => {
+        if (stale() || memorySent || !conversation || get().phase !== 'connected') return;
+        const note = callerMemoryNote(facts);
+        if (!note) return;
+        memorySent = true;
+        conversation.sendContextualUpdate(note);
+      });
+
     let boot: SessionsResponse;
     try {
       await holdsSettled();
       if (stale()) return;
       markConnectStep('settled');
-      const res = await api.post<SessionsResponse>('/api/voice/realtime/sessions', {
+      const starting = api.post<SessionsResponse>('/api/voice/realtime/sessions', {
         sessionId,
       });
-      boot = res.data;
+      // Out right behind the start request and read while the call connects; nothing waits for it.
+      memory = fetchCallerMemory();
+      boot = (await starting).data;
     } catch (err) {
       if (stale()) return;
       endConnectProbe();
@@ -289,6 +304,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           stopBeats ??= startActivityBeats(boot.sessionId, endConnectProbe());
           // The hold covers a call this long and no longer.
           capTimer ??= setTimeout(() => get().end(), MAX_SESSION_SECONDS * 1000);
+          sendMemory();
           // Last, so a sound that fails to play cannot cut the connect handling short.
           playReadyCue();
         },
@@ -336,6 +352,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         return;
       }
       conversation = started;
+      sendMemory();
     } catch (err) {
       if (stale()) return;
       hangUp();
