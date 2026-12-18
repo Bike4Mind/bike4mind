@@ -102,7 +102,7 @@ async function addInternalStaff(list: RecipientList, staffDomains: readonly stri
 export type LoggedInAudienceCandidate = {
   email?: string | null;
   deletedAt?: Date | null;
-  lastActiveAt?: Date | null;
+  firstValueAt?: Date | null;
   isBanned?: boolean | null;
   disputePending?: boolean | null;
   isSynthetic?: boolean | null;
@@ -118,7 +118,7 @@ const LOGGED_IN_AUDIENCE_PROJECTION = {
   name: 1,
   email: 1,
   deletedAt: 1,
-  lastActiveAt: 1,
+  firstValueAt: 1,
   isBanned: 1,
   disputePending: 1,
   isSynthetic: 1,
@@ -131,20 +131,21 @@ const LOGGED_IN_AUDIENCE_PROJECTION = {
 } as const;
 
 /**
- * Whether a user is in the `logged_in_users` segment: a real person outside the team who has signed
- * in and used the app. Unsubscribes are applied afterwards by filterUnsubscribed, like every audience.
+ * Whether a user is in the `logged_in_users` segment ("Active users" in the admin UI): a real person
+ * outside the team who has actually used the product. Unsubscribes are applied afterwards by
+ * filterUnsubscribed, like every audience.
  *
- * "Signed in" is `lastActiveAt`: it is stamped from an authenticated request or socket whatever the
- * sign-in method (apps/client/server/users/recordUserActivity.ts), lives on the user row with no TTL,
- * and is indexed. `loginRecords` is not a sign-in signal: only the email-code route and some
- * sign-ups write it, so OAuth users never get one.
+ * "Used the product" is `firstValueAt`, set once on the user's first completed chat answer
+ * (apps/client/server/analytics/funnel.ts). Signing in alone is not enough: `lastActiveAt` is also
+ * set for accounts that signed up and never got further, and `loginRecords` is written only by the
+ * email-code route and some sign-ups, so OAuth users never get one.
  */
 export function isLoggedInUsersAudienceMember(
   user: LoggedInAudienceCandidate,
   staffDomains: readonly string[]
 ): boolean {
   if (!user.email || isInternalStaffEmail(user.email, staffDomains)) return false;
-  if (user.deletedAt || !user.lastActiveAt) return false;
+  if (user.deletedAt || !user.firstValueAt) return false;
   if (user.isBanned || user.disputePending || user.moderation?.status === 'suspended') return false;
   if (user.isSynthetic || user.isSystem || user.isPersona || user.isInternal) return false;
   if (user.accountSegment === 'partner') return false;
@@ -164,7 +165,7 @@ async function addLoggedInUsers(list: RecipientList, staffDomains: readonly stri
   const query = {
     $and: [{ email: { $nin: [null, ''] } }, { email: { $not: staffRegex } }],
     deletedAt: null,
-    lastActiveAt: { $ne: null },
+    firstValueAt: { $ne: null },
     isBanned: { $ne: true },
     disputePending: { $ne: true },
     'moderation.status': { $ne: 'suspended' },
@@ -185,7 +186,7 @@ async function addLoggedInUsers(list: RecipientList, staffDomains: readonly stri
       if (list.add({ id: user.id, type: 'user', email: user.email, name: displayName(user.name, user.email) })) added++;
     }
   );
-  logger.info(`Found ${added} logged-in users`);
+  logger.info(`Found ${added} active users`);
 }
 
 async function addUserIds(list: RecipientList, userIds: readonly string[]) {

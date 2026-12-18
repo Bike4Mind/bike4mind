@@ -115,8 +115,8 @@ const RECIPIENT_TYPE_INFO: Record<RecipientType, { label: string; description: s
     icon: <BadgeIcon />,
   },
   logged_in_users: {
-    label: 'Logged-in users',
-    description: 'People outside the team who have signed in, minus banned, test and partner accounts',
+    label: 'Active users',
+    description: 'People outside the team who got at least one chat answer, minus banned, test and partner accounts',
     icon: <HowToRegIcon />,
   },
   all_users: {

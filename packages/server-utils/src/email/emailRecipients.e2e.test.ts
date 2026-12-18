@@ -80,10 +80,10 @@ describe('resolveRecipientsFromFilter - internal_staff segment', () => {
 });
 
 describe('resolveRecipientsFromFilter - logged_in_users segment', () => {
-  const active = new Date('2026-12-01T00:00:00Z');
-  const member = (email: string, extra: Record<string, unknown> = {}) => ({ email, lastActiveAt: active, ...extra });
+  const answered = new Date('2026-12-01T00:00:00Z');
+  const member = (email: string, extra: Record<string, unknown> = {}) => ({ email, firstValueAt: answered, ...extra });
 
-  it('keeps a live, signed-in customer', async () => {
+  it('keeps a live customer who got a chat answer', async () => {
     await seedUsers([member('ann@other.example', { name: 'Ann' })]);
 
     const recipients = await resolveRecipientsFromFilter({ segment: 'logged_in_users' }, { staffDomains });
@@ -95,7 +95,8 @@ describe('resolveRecipientsFromFilter - logged_in_users segment', () => {
     ['has no email', { email: null }],
     ['has an empty email', { email: '' }],
     ['is deleted', { deletedAt: new Date() }],
-    ['never signed in', { lastActiveAt: null }],
+    ['never got a chat answer', { firstValueAt: null }],
+    ['signed in but never got a chat answer', { firstValueAt: null, lastActiveAt: new Date() }],
     ['is banned', { isBanned: true }],
     ['has a payment dispute pending', { disputePending: true }],
     ['is suspended by moderation', { moderation: { status: 'suspended' } }],
@@ -142,7 +143,7 @@ describe('resolveRecipientsFromFilter - logged_in_users segment', () => {
       member('cy@other.example'),
       member('dee@other.example'),
       member('staff@staff.example'),
-      { email: 'never@other.example' },
+      { email: 'never@other.example', lastActiveAt: new Date() },
     ]);
     await EmailPreferences.collection.insertMany([
       { email: 'ann@other.example', globalUnsubscribe: true, unsubscribedCategories: [], unsubscribeToken: 't1' },
@@ -173,11 +174,11 @@ describe('resolveRecipientsFromFilter - logged_in_users segment', () => {
 });
 
 describe('isLoggedInUsersAudienceMember', () => {
-  const base = { email: 'ann@other.example', lastActiveAt: new Date() };
+  const base = { email: 'ann@other.example', firstValueAt: new Date() };
 
-  it('accepts a signed-in customer and rejects one who never signed in', () => {
+  it('accepts a customer who got a chat answer and rejects one who never did', () => {
     expect(isLoggedInUsersAudienceMember(base, staffDomains)).toBe(true);
-    expect(isLoggedInUsersAudienceMember({ ...base, lastActiveAt: null }, staffDomains)).toBe(false);
+    expect(isLoggedInUsersAudienceMember({ ...base, firstValueAt: null }, staffDomains)).toBe(false);
   });
 
   it('rejects staff-domain addresses case-insensitively', () => {

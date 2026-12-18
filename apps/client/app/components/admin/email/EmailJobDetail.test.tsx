@@ -551,20 +551,18 @@ describe('EmailJobDetail', () => {
       expect(screen.getByTestId('email-job-audience-internal_staff')).toHaveTextContent('Internal staff (unavailable)');
     });
 
-    it('labels the logged-in users option with its live count', () => {
+    it('labels the active users option with its live count', () => {
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent('Logged-in users (812)');
+      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent('Active users (812)');
     });
 
-    it('says when the logged-in users count is unavailable', () => {
+    it('says when the active users count is unavailable', () => {
       m.loggedInCount = { data: undefined, isError: true };
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent(
-        'Logged-in users (unavailable)'
-      );
+      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent('Active users (unavailable)');
     });
 
-    it('previews the logged-in users segment when it is picked', async () => {
+    it('previews the active users segment when it is picked', async () => {
       renderDetail('job1');
       fireEvent.click(screen.getByTestId('email-job-audience-logged_in_users'));
 
@@ -576,7 +574,7 @@ describe('EmailJobDetail', () => {
       );
     });
 
-    it('asks for the typed recipient count before sending to logged-in users', async () => {
+    it('asks for the typed recipient count before sending to active users', async () => {
       m.job = { ...draftJob(), recipientFilter: { segment: 'logged_in_users' } };
       m.preview.mockResolvedValue(previewResult({ internalOnly: false }));
       renderDetail('job1');
