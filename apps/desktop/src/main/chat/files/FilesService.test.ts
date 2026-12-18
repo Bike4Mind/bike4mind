@@ -330,6 +330,15 @@ describe('FilesService', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it('refuses bytes a download URL redirected to a disallowed scheme', async () => {
+    const { service, fetch } = setup();
+    const redirected = new Response('hello', { status: 200 });
+    Object.defineProperty(redirected, 'redirected', { value: true });
+    Object.defineProperty(redirected, 'url', { value: 'http://downgraded.example/f1' });
+    fetch.mockResolvedValueOnce(redirected);
+    expect(await service.download('f1', async () => join(root, 'r.pdf'))).toEqual({ ok: false, reason: 'failed' });
+  });
+
   it('tags what it saves as downloaded', async () => {
     const { service, deps } = setup();
     await service.download('f1', async () => join(root, 'saved.pdf'));

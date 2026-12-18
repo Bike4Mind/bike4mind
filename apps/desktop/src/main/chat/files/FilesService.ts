@@ -540,7 +540,8 @@ export class FilesService {
         this.urls.delete(id);
         response = await this.deps.fetch(await this.safeUrl(id));
       }
-      if (!response.ok || !response.body) {
+      // net.fetch follows redirects, so the scheme rule applies to where the bytes came from too.
+      if (!response.ok || !response.body || (response.redirected && !this.allowedUrl(response.url))) {
         await response.body?.cancel().catch(() => {});
         throw new FilesError('failed');
       }
@@ -553,17 +554,18 @@ export class FilesService {
   /** Never a downgrade or a local scheme: plain http only when the API itself is on http. */
   private async safeUrl(id: string): Promise<string> {
     const url = await this.freshUrl(id);
-    const { axios } = this.connect();
-    const baseURL = axios.defaults?.baseURL;
-    const apiProtocol = baseURL ? new URL(baseURL).protocol : 'https:';
-    let protocol: string;
-    try {
-      protocol = new URL(url).protocol;
-    } catch {
-      throw new FilesError('failed');
-    }
-    if (protocol !== 'https:' && !(protocol === 'http:' && apiProtocol === 'http:')) throw new FilesError('failed');
+    if (!this.allowedUrl(url)) throw new FilesError('failed');
     return url;
+  }
+
+  private allowedUrl(url: string): boolean {
+    const baseURL = this.connect().axios.defaults?.baseURL;
+    try {
+      const protocol = new URL(url).protocol;
+      return protocol === 'https:' || (protocol === 'http:' && !!baseURL && new URL(baseURL).protocol === 'http:');
+    } catch {
+      return false;
+    }
   }
 
   private async saveTo(id: string, path: string, flags: 'w' | 'wx' = 'w'): Promise<void> {
