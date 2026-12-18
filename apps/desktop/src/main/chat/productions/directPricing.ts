@@ -28,7 +28,9 @@ const BACKENDS: ReadonlySet<string> = new Set(Object.values(ModelBackend));
 export function directorHoldCredits(model: ChatModelOption): number | null {
   if (!model.pricing || !model.backend || !BACKENDS.has(model.backend)) return null;
   const sent = model.maxOutputTokens ?? SERVER_DEFAULT_OUTPUT_TOKENS;
-  const reasons = model.controls?.maxOutputTokens?.includesThinking === true;
+  // No output control can mean a model that reasons inside its budget (modelControls.ts), so assume the larger cap.
+  const outputControl = model.controls?.maxOutputTokens;
+  const reasons = !outputControl || outputControl.includesThinking === true || model.supportsReasoningEffort === true;
   const output = Math.min(sent, reservationOutputTokens(sent, reasons));
   const rates = resolveAppliedRates(
     { pricing: model.pricing, backend: model.backend as ModelBackend, offPeak: model.offPeak },

@@ -18,8 +18,16 @@ describe('directorHoldCredits', () => {
   });
 
   it('prices a model that does not reason inside its output at the 16K cap', () => {
-    const plain = { ...opus, controls: {} };
+    const plain = {
+      ...opus,
+      controls: { maxOutputTokens: { min: 1024, max: 128_000, step: 256, scope: 'request' as const } },
+    };
     expect(directorHoldCredits(plain)).toBe(usdToCredits((5 * DIRECTOR_INPUT_TOKENS + 25 * 16_384) / 1_000_000));
+  });
+
+  it('assumes the reasoning cap when the model has no output control to say otherwise', () => {
+    const reasoner = { ...opus, maxOutputTokens: 32_768, controls: {} };
+    expect(directorHoldCredits(reasoner)).toBe(usdToCredits((5 * DIRECTOR_INPUT_TOKENS + 25 * 32_768) / 1_000_000));
   });
 
   it('prices a model with no stated ceiling at the server default output', () => {
