@@ -95,9 +95,10 @@ export function useOrchestratorRoster(
   );
   const status = rootId === null ? undefined : statuses.get(rootId);
   const rootActivity = rootId === null ? undefined : activity.get(rootId);
+  const title = sessions.find(session => session.id === rootId)?.title.trim();
   const parent = useMemo<ParentView>(
-    () => ({ ...(status && { status }), ...(rootActivity && { activity: rootActivity }) }),
-    [status, rootActivity]
+    () => ({ ...(title && { title }), ...(status && { status }), ...(rootActivity && { activity: rootActivity }) }),
+    [title, status, rootActivity]
   );
   return useMemo(() => ({ agents, parent }), [agents, parent]);
 }
