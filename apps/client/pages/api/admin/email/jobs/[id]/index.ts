@@ -2,6 +2,8 @@ import { emailJobRepository } from '@bike4mind/database';
 import {
   ApiKeyScope,
   EmailJobOverallStatus,
+  EmailJobStatus,
+  EmailRecipientFilterSchema,
   emailComputedVariablesSchema,
   emailJobVariablesSchema,
   findEmailVariableKeyConflicts,
@@ -18,25 +20,24 @@ import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-uti
 // an object element). `variables` is a `Map<String>`: a non-object there raises a TypeError
 // rather than a CastError, so it answers 500 both before and after the narrowing -- validating
 // it here is an improvement, not a regression fix, and is included because it is the same body.
-const recipientFilterSchema = z.object({
-  all: z.boolean().optional(),
-  allUsers: z.boolean().optional(),
-  allSubscribers: z.boolean().optional(),
-  userIds: z.array(z.string()).optional(),
-  subscriberIds: z.array(z.string()).optional(),
-  specificEmails: z.array(z.string()).optional(),
-  tags: z.array(z.string()).optional(),
-});
-
+// The recipient filter is the shared EmailRecipientFilterSchema, which also checks the addresses.
 const updateBodySchema = z.object({
   name: z.string().optional(),
   subject: z.string().optional(),
   variables: emailJobVariablesSchema.optional(),
   computedVariables: emailComputedVariablesSchema.optional(),
-  recipientFilter: recipientFilterSchema.optional(),
+  recipientFilter: EmailRecipientFilterSchema.optional(),
   isTestMode: z.boolean().optional(),
   testEmailAddresses: z.array(z.string()).optional(),
 });
+
+// From schedule until the orchestrator has read the job, the audience and test mode are the ones the
+// send checks confirmed (campaignSendSafeguards), so they cannot change underneath them.
+const AUDIENCE_LOCKED_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
+  EmailJobStatus.SCHEDULED,
+  EmailJobStatus.QUEUED,
+  EmailJobStatus.PROCESSING,
+]);
 
 const handler = adminApi({
   adminPermissions: { GET: 'support:read', PUT: 'settings:manage' },
@@ -78,6 +79,16 @@ const handler = adminApi({
     );
     if (conflicts.length > 0) {
       throw new BadRequestError(`Variable set both as a value and as a computed rule: ${conflicts.join(', ')}`);
+    }
+
+    const changesSendTarget =
+      recipientFilter !== undefined || isTestMode !== undefined || testEmailAddresses !== undefined;
+    if (changesSendTarget && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
+      throw new BadRequestError(
+        existing.status === EmailJobStatus.SCHEDULED
+          ? 'Cancel the schedule to change the audience or test mode of a scheduled campaign'
+          : 'Cannot change the audience or test mode while the campaign is being queued'
+      );
     }
 
     const updated = await emailJobRepository.update({

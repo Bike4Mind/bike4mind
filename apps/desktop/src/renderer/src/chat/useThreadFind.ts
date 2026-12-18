@@ -34,6 +34,8 @@ export interface ThreadFind {
   /** Bumped on every Mod+F, so a second press re-focuses and re-selects the input. */
   focusRequest: number;
   target: FindTarget | null;
+  /** Opens the bar already searching `query`, starting on the newest match like a typed one. */
+  openWith(query: string): void;
 }
 
 /**
@@ -187,6 +189,12 @@ export function useThreadFind({
     };
   }, [host, open, deferredQuery, caseSensitive, scope, occurrence, seq]);
 
+  const openWith = useCallback((text: string) => {
+    setQuery(text);
+    setOpen(true);
+    setFocusRequest(request => request + 1);
+  }, []);
+
   return {
     open,
     query,
@@ -199,5 +207,6 @@ export function useThreadFind({
     close,
     focusRequest,
     target,
+    openWith,
   };
 }

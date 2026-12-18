@@ -3,27 +3,15 @@ import {
   ApiKeyScope,
   EmailJobOverallStatus,
   EmailJobStatus,
+  EmailRecipientFilterSchema,
   emailComputedVariablesSchema,
   emailJobVariablesSchema,
   findEmailVariableKeyConflicts,
 } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { z } from 'zod';
 import { assertParseableDate } from '@server/utils/dateParam';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-
-const RecipientFilterSchema = z
-  .object({
-    all: z.boolean().optional(),
-    allUsers: z.boolean().optional(),
-    allSubscribers: z.boolean().optional(),
-    userIds: z.array(z.string()).optional(),
-    subscriberIds: z.array(z.string()).optional(),
-    specificEmails: z.array(z.email()).optional(),
-    tags: z.array(z.string()).optional(),
-  })
-  .optional();
 
 const handler = adminApi({
   adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
@@ -75,8 +63,7 @@ const handler = adminApi({
       throw new BadRequestError(`Variable set both as a value and as a computed rule: ${conflicts.join(', ')}`);
     }
 
-    // Validate recipientFilter with Zod schema
-    const recipientFilterResult = RecipientFilterSchema.safeParse(req.body.recipientFilter);
+    const recipientFilterResult = EmailRecipientFilterSchema.optional().safeParse(req.body.recipientFilter);
     if (!recipientFilterResult.success) {
       throw new BadRequestError(`Invalid recipientFilter: ${recipientFilterResult.error.message}`);
     }

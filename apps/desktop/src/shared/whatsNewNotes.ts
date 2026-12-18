@@ -15,7 +15,8 @@ export type WhatsNewCounts = Record<WhatsNewCategory, number>;
 /** How many versions the What's new section lists before "Show older versions". */
 export const WHATS_NEW_VISIBLE_LIMIT = 5;
 
-export const NO_USER_FACING_CHANGES = 'No user-facing changes in this version.';
+/** Must match NO_USER_FACING_CHANGES in scripts/desktop_whats_new.py, which writes the GitHub release text. */
+export const NO_USER_FACING_CHANGES = 'Behind-the-scenes updates; nothing new to try in this version.';
 
 /**
  * Compares the numeric core only, so `0.2.0-dev.abc` and `0.2.0` are the same release (local and

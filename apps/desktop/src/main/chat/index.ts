@@ -653,7 +653,8 @@ export function registerChat(
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     },
     optional: {
-      history: changed => new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed),
+      history: (changed, messagesEnabled) =>
+        new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed, messagesEnabled),
       simulator: { driver: simulatorDriver, view: simulatorView },
       resolvePty: nodePtyResolves,
     },

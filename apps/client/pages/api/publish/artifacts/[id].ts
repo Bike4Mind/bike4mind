@@ -64,6 +64,8 @@ const PatchSchema = z.object({
   // flipping to public), but only has an effect while the artifact is open-public -
   // the serve route ANDs it with isOpenPublic on every request.
   discoverable: z.boolean().optional(),
+  // In-app Explore opt-in: only the signed-in owner may turn it on, and only a public ungated page keeps it.
+  listedInExplore: z.boolean().optional(),
   accessGate: AccessGatePatchSchema.optional(),
   // Raw strings; validateEmbedOrigins normalizes and applies the host/open-public
   // rules server-side. `[]` clears the allowlist. Bounded here so a huge payload

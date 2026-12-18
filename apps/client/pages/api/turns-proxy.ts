@@ -22,7 +22,15 @@ const DROPPED_RESPONSE_HEADERS = new Set([
   'content-length',
   'content-encoding',
 ]);
-const FORWARDED_REQUEST_HEADERS = ['authorization', 'cookie', 'content-type', 'accept', 'x-client-name', 'user-agent'];
+const FORWARDED_REQUEST_HEADERS = [
+  'authorization',
+  'x-api-key',
+  'cookie',
+  'content-type',
+  'accept',
+  'x-client-name',
+  'user-agent',
+];
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {

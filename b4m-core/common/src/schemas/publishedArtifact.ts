@@ -641,6 +641,10 @@ export const PublishedArtifactSchema = z.object({
    *  non-discoverable link previews correctly in chat without entering a search index. */
   discoverable: z.boolean().prefault(false),
 
+  /** Owner's opt-in to the in-app Explore gallery. Separate from `discoverable` because a gallery card
+   *  shows the owner's name and avatar. Only honored while the page is public with no access gate. */
+  listedInExplore: z.boolean().prefault(false),
+
   /** The owner's standing permission for their own API keys to republish, restore and comment on this page
    *  without a browser confirmation. Honored only while the page is at the visibility it was granted at
    *  (see isAgentUpdatePermissionLive): a visibility change pauses it with no write, and returning to that
