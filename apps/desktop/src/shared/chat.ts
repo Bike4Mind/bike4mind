@@ -1930,7 +1930,7 @@ interface ChatSessionMeta {
    * which is what separates it from delete.
    */
   archived?: boolean;
-  /** Explicit consent to copy this session and its pages into the rebuildable local index. */
+  /** Explicit consent to copy the pages this session visits into the rebuildable local index. */
   historyEnabled?: boolean;
   /**
    * A Chat session started as temporary: it is never listed, synced with the web or indexed, and is

@@ -594,9 +594,9 @@ function localHistoryEntry(): ConfigEntry {
   return {
     id: 'local-history',
     icon: <FolderIcon />,
-    label: 'Keep history on this device',
-    summary: 'Opted-in conversations and pages stay on this device and remain searchable offline.',
-    description: 'Conversations you opt in stay on this device and are never uploaded.',
+    label: 'Search message text',
+    summary: 'Index your chats on this device so sidebar search finds words inside them. Nothing is uploaded.',
+    description: 'Turning it off removes the indexed message text from this device.',
     control: <LocalHistorySettings />,
   };
 }

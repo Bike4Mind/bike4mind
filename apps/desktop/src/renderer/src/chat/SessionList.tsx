@@ -25,7 +25,6 @@ import List from '@mui/joy/List';
 import ListDivider from '@mui/joy/ListDivider';
 import ListItem from '@mui/joy/ListItem';
 import ListItemButton from '@mui/joy/ListItemButton';
-import ListItemContent from '@mui/joy/ListItemContent';
 import ListItemDecorator from '@mui/joy/ListItemDecorator';
 import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
@@ -44,6 +43,7 @@ import {
 } from '@shared/chat';
 import { useHasComposerDraft } from './composerDrafts';
 import { useLocalHistory } from './localHistory';
+import { MessageResultsSections, visibleMessageHits } from './MessageResultsSections';
 import type { SessionCopyKind } from './useSessionCopy';
 import { refLabel } from '@shared/githubRefs';
 import { findSessionsByRef } from './sessionRefSearch';
@@ -1446,6 +1446,8 @@ export function SessionList({
   syncHints,
   paging,
   searchSessions,
+  onTurnOnWebSync,
+  onOpenMessageResult,
   signedIn,
 }: {
   sessions: ChatSessionSummary[];
@@ -1461,6 +1463,8 @@ export function SessionList({
   collapsed: boolean;
   onToggleCollapsed: () => void;
   onSelect: (sessionId: string) => void;
+  /** Opens a sidebar message-search hit with the chat's find bar filled with the query. */
+  onOpenMessageResult?: (sessionId: string, query: string) => void;
   onCreate: () => void;
   /** Every orchestration at a glance (missionControl/MissionControl.tsx). */
   onOpenMissionControl?: () => void;
@@ -1505,6 +1509,8 @@ export function SessionList({
   paging?: SessionListPaging;
   /** Title search across the whole list, for matches no page has loaded yet. */
   searchSessions?: SessionSearchFn;
+  /** Set when web sync is off, so a search can say web chats are not in it. */
+  onTurnOnWebSync?: () => void;
   /** Signing out clears the multi-selection. */
   signedIn?: boolean;
 }) {
@@ -1514,7 +1520,7 @@ export function SessionList({
     reviewStatusForSession(reviewRecords.get(session.id), session, statuses.get(session.id), unreadReplies);
   const remoteMatches = useSessionSearch(query, searchSessions);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
-  const { results: historyResults, error: historyError } = useLocalHistory(query, sessions);
+  const localHistory = useLocalHistory(query, mode);
   // Declared above the collapsed early return, so collapsing and re-expanding comes back
   // to the width the user set rather than to the default.
   const [width, setWidth] = useState(readSidebarWidth);
@@ -1703,6 +1709,38 @@ export function SessionList({
       ...orderedSessions(sections, { isOpen: sessionId => !isFolded(sessionId), includeImported: importedShown }),
     ],
     [refHits, sections, importedShown, isFolded]
+  );
+  const messageHits = useMemo(
+    () =>
+      visibleMessageHits(
+        localHistory.messages,
+        new Set([...ordered.map(session => session.id), ...matching.map(session => session.id)])
+      ),
+    [localHistory.messages, ordered, matching]
+  );
+  const searchState = localHistory.messageSearch;
+  const offerMessageSearch =
+    searching && searchState && !searchState.explicit && !searchState.enabled && !searchState.nudgeDismissed;
+  const messageResults = (titlesShown: boolean) => (
+    <MessageResultsSections
+      key={`${mode}\n${query.trim()}`}
+      query={query.trim()}
+      messages={messageHits}
+      pages={localHistory.pages}
+      titlesShown={titlesShown}
+      settled={localHistory.settled}
+      messagesSearched={searchState?.enabled === true}
+      indexing={localHistory.indexing}
+      onSelect={onSelect}
+      onOpenMessageResult={onOpenMessageResult}
+      onTurnOnMessageSearch={
+        offerMessageSearch ? () => void localHistory.setMessageSearch({ enabled: true }) : undefined
+      }
+      onDismissNudge={
+        offerMessageSearch ? () => void localHistory.setMessageSearch({ nudgeDismissed: true }) : undefined
+      }
+      onTurnOnWebSync={mode === 'chat' ? onTurnOnWebSync : undefined}
+    />
   );
 
   // Drawn rows are only known once they are in the DOM; setting the same value again is a no-op.
@@ -2253,44 +2291,53 @@ export function SessionList({
             onChange={event => setQuery(event.target.value)}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;
-              if (event.key === 'Enter' && query.trim() && ordered[0]) {
+              const titleHit = ordered[0]?.id;
+              const messageHit = messageHits[0]?.sessionId;
+              if (event.key === 'Enter' && query.trim() && (titleHit ?? messageHit)) {
                 event.preventDefault();
-                onSelect(ordered[0].id);
+                if (titleHit) onSelect(titleHit);
+                else if (messageHit && onOpenMessageResult) onOpenMessageResult(messageHit, query.trim());
+                else if (messageHit) onSelect(messageHit);
+              } else if (event.key === 'ArrowDown' && query.trim()) {
+                const row = scrollRoot?.querySelector<HTMLElement>('[role="button"], button, [tabindex="0"]');
+                if (row) {
+                  event.preventDefault();
+                  row.focus();
+                }
               } else if (event.key === 'Escape' && query) {
                 event.preventDefault();
                 setQuery('');
               }
             }}
-            placeholder="Search, or an issue / PR number"
+            placeholder={mode === 'chat' ? 'Search chats and messages' : 'Search, or an issue / PR number'}
             startDecorator={<SearchIcon />}
             slotProps={{ input: { ref: searchInput, 'data-testid': 'chat-search-input' } }}
           />
-          {historyError && (
-            <Alert size="sm" color="danger" data-testid="local-history-error">
-              {historyError}
-            </Alert>
-          )}
-          {historyResults.length > 0 && (
-            <List
+          {localHistory.error && (
+            <Alert
               size="sm"
-              sx={{ maxHeight: '30vh', overflowY: 'auto', ...thinScrollbarSx }}
-              data-testid="local-history-results"
+              color="danger"
+              variant="soft"
+              sx={{ mt: 0.5 }}
+              endDecorator={
+                <Button
+                  size="sm"
+                  variant="plain"
+                  color="danger"
+                  onClick={localHistory.retry}
+                  data-testid="local-history-retry-btn"
+                >
+                  Try again
+                </Button>
+              }
+              data-testid="local-history-error"
             >
-              {historyResults.map(result => (
-                <ListItem key={result.id}>
-                  <ListItemButton onClick={() => onSelect(result.sessionId)} data-testid="local-history-result">
-                    <ListItemContent>
-                      <Typography level="body-xs">
-                        {result.kind === 'page' ? 'Page' : 'Conversation'}: {result.title}
-                      </Typography>
-                      <Typography level="body-xs" textColor="text.tertiary" noWrap>
-                        {result.snippet.replace(/<\/?mark>/g, '')}
-                      </Typography>
-                    </ListItemContent>
-                  </ListItemButton>
-                </ListItem>
-              ))}
-            </List>
+              <Tooltip title={localHistory.error.reason} size="sm">
+                <span tabIndex={0} aria-description={localHistory.error.reason}>
+                  Couldn&apos;t search messages.
+                </span>
+              </Tooltip>
+            </Alert>
           )}
         </Box>
         {renameError && (
@@ -2375,8 +2422,10 @@ export function SessionList({
           <Typography level="body-xs" textColor="text.tertiary" sx={{ px: 1 }}>
             Loading conversations...
           </Typography>
+        ) : empty && searching ? (
+          messageResults(false)
         ) : empty ? (
-          searching || !syncHints ? (
+          !syncHints ? (
             emptyLine
           ) : (
             syncHints(true, emptyLine)
@@ -2503,6 +2552,7 @@ export function SessionList({
                 )}
               </Box>
             )}
+            {searching && messageResults(true)}
           </>
         )}
         {/* Outside the empty check: a mode with no row in the loaded pages may still have older ones. */}

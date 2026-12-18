@@ -465,9 +465,9 @@ function LocalHistoryItem({ enabled, onChange }: { enabled: boolean; onChange: (
       data-testid="chat-browser-history-toggle"
     >
       <Stack sx={{ flex: 1, minWidth: 0 }}>
-        <Typography level="body-sm">Local history</Typography>
+        <Typography level="body-sm">Keep visited pages in search</Typography>
         <Typography id={helpId} level="body-xs" textColor="text.tertiary">
-          Keep this conversation&apos;s messages and the pages it visits in the local search index.
+          Add the pages this chat visits to the local search index.
         </Typography>
       </Stack>
       <Box component="span" aria-hidden sx={{ display: 'inline-flex', pt: 0.25, pointerEvents: 'none' }}>

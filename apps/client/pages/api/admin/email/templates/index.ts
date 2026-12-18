@@ -3,6 +3,7 @@ import { ApiKeyScope, EmailCategory } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { campaignSenderSaveProblem } from '@bike4mind/server-utils/utils/mailer/sender';
 
 const handler = adminApi({
   adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
@@ -41,6 +42,9 @@ const handler = adminApi({
       category,
       variables = [],
       isActive = true,
+      fromName,
+      fromAddress,
+      replyTo,
     } = req.body as {
       name: string;
       slug: string;
@@ -51,11 +55,18 @@ const handler = adminApi({
       category: EmailCategory;
       variables?: string[];
       isActive?: boolean;
+      fromName?: string;
+      fromAddress?: string;
+      replyTo?: string;
     };
 
     if (!name || !slug || !subject || !htmlContent || !category) {
       throw new BadRequestError('Name, slug, subject, htmlContent, and category are required');
     }
+
+    const sender = senderFields({ fromName, fromAddress, replyTo });
+    const senderProblem = await campaignSenderSaveProblem(sender);
+    if (senderProblem) throw new BadRequestError(senderProblem);
 
     // Check if slug already exists
     const existing = await emailTemplateRepository.findBySlug(slug);
@@ -73,6 +84,7 @@ const handler = adminApi({
       category,
       variables,
       isActive,
+      ...sender,
       createdBy: req.user.id,
     });
 
@@ -85,6 +97,17 @@ const handler = adminApi({
 
     return res.status(201).json(template);
   });
+
+/** Trimmed sender fields, blanks dropped; a non-string is a 400. */
+function senderFields(raw: Record<'fromName' | 'fromAddress' | 'replyTo', unknown>) {
+  const fields: { fromName?: string; fromAddress?: string; replyTo?: string } = {};
+  for (const [key, value] of Object.entries(raw) as [keyof typeof fields, unknown][]) {
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'string') throw new BadRequestError(`${key} must be a string`);
+    if (value.trim()) fields[key] = value.trim();
+  }
+  return fields;
+}
 
 export const config = {
   api: {
