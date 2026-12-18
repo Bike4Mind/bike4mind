@@ -24,7 +24,11 @@ const BACKSLASH_PATTERN = /\\/;
 const PDF_WORKER_PATH = /^\/pdf\.worker(-\d+\.\d+\.\d+)?\.min\.mjs$/;
 const SIGNED_FILE_CONTENT_PATH = /^\/api\/files\/[^/]+\/content$/;
 // Exactly one token segment, as the next.config rewrite matches; a deeper path falls to the SPA and keeps the app headers.
-const EMAIL_WEB_VERSION_PATH = new RegExp(`^(?:/api)?${CAMPAIGN_WEB_VERSION_PATH}/[^/]+$`);
+// The rewrite matches case-insensitively (Next's default); the API route itself does not.
+const EMAIL_WEB_VERSION_REWRITE_PATH = new RegExp(`^${CAMPAIGN_WEB_VERSION_PATH}/[^/]+$`, 'i');
+const EMAIL_WEB_VERSION_API_PATH = new RegExp(`^/api${CAMPAIGN_WEB_VERSION_PATH}/[^/]+$`);
+const isEmailWebVersionPath = (pathname: string) =>
+  EMAIL_WEB_VERSION_REWRITE_PATH.test(pathname) || EMAIL_WEB_VERSION_API_PATH.test(pathname);
 
 // Stamped by the router's viewer-request function on every request it forwards; must stay in
 // sync with ORIGIN_VERIFY_HEADER in infra/router.ts. ORIGIN_VERIFY_SECRET is set only on
@@ -288,7 +292,7 @@ export function proxy(request: NextRequest) {
     !pathname.startsWith('/uc/') &&
     !pathname.startsWith('/a/') &&
     !pathname.startsWith('/embed/') &&
-    !EMAIL_WEB_VERSION_PATH.test(pathname)
+    !isEmailWebVersionPath(pathname)
   ) {
     response.headers.set('Content-Security-Policy', cspHeader);
     response.headers.set('X-Frame-Options', 'SAMEORIGIN');
@@ -311,7 +315,7 @@ export function proxy(request: NextRequest) {
   if (
     !pathname.startsWith('/a/') &&
     !pathname.startsWith('/embed/') &&
-    !EMAIL_WEB_VERSION_PATH.test(pathname) &&
+    !isEmailWebVersionPath(pathname) &&
     !SIGNED_FILE_CONTENT_PATH.test(pathname)
   ) {
     response.headers.set(

@@ -279,6 +279,10 @@ describe('proxy CSP header', () => {
     ).not.toBeNull();
     const direct = proxy(makeRequest('https://app.bike4mind.com/api/email/view/AbCdEfGhIjKlMnOpQrStUv'));
     expect(direct.headers.get('Referrer-Policy')).toBeNull();
+    // next.config rewrites match case-insensitively, so this reaches the same handler.
+    const upper = proxy(makeRequest('https://app.bike4mind.com/Email/VIEW/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(upper.headers.get('Content-Security-Policy')).toBeNull();
+    expect(upper.headers.get('Referrer-Policy')).toBeNull();
   });
 
   it('keeps the app headers on a web version path deeper than one token segment (the rewrite misses it)', () => {
