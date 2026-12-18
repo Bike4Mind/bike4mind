@@ -7,15 +7,19 @@ import {
   type AuthenticatedApiClient,
 } from '@bike4mind/client-auth';
 import {
+  bobComparisonSchema,
   bobFullRunSchema,
   bobQuotaSchema,
+  bobRecentRowSchema,
   bobRecheckLimitSchema,
   bobRecheckSchema,
   bobRunSchema,
+  type BobComparison,
   type BobFailure,
   type BobFailureKind,
   type BobFullRun,
   type BobQuota,
+  type BobRecentRow,
   type BobRecheck,
   type BobRecheckLimit,
   type BobRecheckRequest,
@@ -148,6 +152,56 @@ export class BobApiClient {
     const known = SCREENSHOT_TYPES.find(type => type === mimeType);
     if (!known) throw new BobApiError('failed', 'The screenshot is not an image this app shows.');
     return { bytes: new Uint8Array(response.data), mimeType: known };
+  }
+
+  /** POST bob-compare: start a read of each site, linked as one comparison. */
+  async startComparison(args: {
+    comparisonId: string;
+    you: { url: string; runId: string };
+    them: { url: string; runId: string };
+    organizationId?: BobOrganizationId;
+  }): Promise<void> {
+    const { organizationId, ...ids } = args;
+    const body = { ...ids, ...bobOrganizationField(organizationId) };
+    const response = await this.call('Starting the comparison', () =>
+      this.api.post<unknown>(`${BOB_ROUTE}/bob-compare`, body, { timeout: TIMEOUT_MS.start })
+    );
+    throwBobRefusal(response);
+  }
+
+  async getComparison(comparisonId: string, signal?: AbortSignal): Promise<BobComparison> {
+    const response = await this.call('Reading the comparison', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-compare`, {
+        params: { id: comparisonId, view: 'agent' },
+        timeout: TIMEOUT_MS.read,
+        signal,
+      })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ comparison: bobComparisonSchema }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the comparison in a shape this app does not read.');
+    }
+    return parsed.data.comparison;
+  }
+
+  /** GET bob-run?list=recent: finished runs and comparisons, newest first. Rows of an unknown kind are dropped. */
+  async listRecent(limit?: number): Promise<BobRecentRow[]> {
+    const response = await this.call('Listing reports', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-run`, {
+        params: { list: 'recent', ...(limit !== undefined ? { limit } : {}) },
+        timeout: TIMEOUT_MS.read,
+      })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ runs: z.array(z.unknown()) }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the list in a shape this app does not read.');
+    }
+    return parsed.data.runs.flatMap(row => {
+      const item = bobRecentRowSchema.safeParse(row);
+      return item.success ? [item.data] : [];
+    });
   }
 
   /** GET bob-run?id= without a view: the full run the report view draws. */

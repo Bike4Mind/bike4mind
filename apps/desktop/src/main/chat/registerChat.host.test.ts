@@ -107,6 +107,7 @@ describe('registerChat composes the local host', () => {
     expect(keys(options.collaborators)).toEqual([
       'artifacts',
       'attachments',
+      'bob',
       'capabilities',
       'composerDrafts',
       'directModes',
