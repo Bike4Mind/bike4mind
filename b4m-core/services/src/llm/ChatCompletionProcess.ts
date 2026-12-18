@@ -3282,6 +3282,9 @@ export class ChatCompletionProcess {
               await this.getBedrockGuardrailsService(guardrailId, guardrailVersion, logger).checkPrompt(message);
             } catch (moderationError) {
               if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
+              // No isModerationBlock gate, unlike the OpenAI branch above: Bedrock reports no
+              // per-category scores, so every Bedrock flag is already a strike and the gate
+              // would be a no-op. Add one here if Bedrock ever starts reporting confidence.
               if (!(await this.keyModerationExceptionApplies('bedrock', moderationError.categories, questId, logger))) {
                 throw await this.recordPromptModerationHit('bedrock', moderationError, questId, logger);
               }
