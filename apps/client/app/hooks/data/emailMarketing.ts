@@ -543,7 +543,7 @@ interface RecipientPreviewResponse {
 
 interface PreviewRecipientsParams {
   recipientFilter?: CreateJobData['recipientFilter'];
-  category?: string;
+  category: string;
 }
 
 export const usePreviewRecipients = () => {
@@ -562,6 +562,8 @@ export const usePreviewRecipients = () => {
 export const useInternalStaffAudienceCount = (category?: string) => {
   return useQuery<RecipientPreviewResponse, Error>({
     queryKey: ['email-audience-count', 'internal_staff', category ?? null],
+    // The preview drops the category's unsubscribes, so it needs one (a template) to count.
+    enabled: Boolean(category),
     queryFn: async () => {
       const response = await api.post('/api/admin/email/jobs/preview-recipients', {
         recipientFilter: { segment: 'internal_staff' },

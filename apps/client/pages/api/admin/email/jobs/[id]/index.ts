@@ -1,5 +1,5 @@
 import { emailJobRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobOverallStatus, EmailRecipientFilterSchema } from '@bike4mind/common';
+import { ApiKeyScope, EmailJobOverallStatus, EmailJobStatus, EmailRecipientFilterSchema } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
@@ -20,6 +20,14 @@ const updateBodySchema = z.object({
   isTestMode: z.boolean().optional(),
   testEmailAddresses: z.array(z.string()).optional(),
 });
+
+// From schedule until the orchestrator has read the filter, the audience is the one the send checks
+// confirmed (campaignSendSafeguards), so it cannot change underneath them.
+const AUDIENCE_LOCKED_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
+  EmailJobStatus.SCHEDULED,
+  EmailJobStatus.QUEUED,
+  EmailJobStatus.PROCESSING,
+]);
 
 const handler = adminApi({
   adminPermissions: { GET: 'support:read', PUT: 'settings:manage' },
@@ -53,6 +61,14 @@ const handler = adminApi({
       throw new BadRequestError('Invalid request body');
     }
     const { name, subject, variables, recipientFilter, isTestMode, testEmailAddresses } = parsedBody.data;
+
+    if (recipientFilter !== undefined && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
+      throw new BadRequestError(
+        existing.status === EmailJobStatus.SCHEDULED
+          ? 'Cancel the schedule to change the audience of a scheduled campaign'
+          : 'Cannot change the audience while the campaign is being queued'
+      );
+    }
 
     const updated = await emailJobRepository.update({
       id,

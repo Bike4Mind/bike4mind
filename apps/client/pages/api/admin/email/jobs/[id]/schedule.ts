@@ -43,7 +43,8 @@ const handler = adminApi({
   }
 
   // A scheduled job is a send: the scheduler enqueues it with its stored filter, never in test mode.
-  // The count is confirmed now; the audience is resolved again when the schedule fires.
+  // The count is confirmed now and stored; the scheduler re-checks the audience when it fires
+  // (assertScheduledCampaignSendAllowed), and the edit route locks the audience until then.
   const sendCheck = await assertCampaignSendAllowed({
     jobId: id,
     category: job.category,
@@ -57,6 +58,7 @@ const handler = adminApi({
     id,
     status: EmailJobStatus.SCHEDULED,
     scheduledAt: scheduledDate,
+    confirmedRecipientCount: sendCheck.internalOnly ? null : sendCheck.recipientCount,
   });
 
   await recordAdminActionFromRequest(req, {

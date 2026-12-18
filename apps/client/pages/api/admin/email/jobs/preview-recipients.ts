@@ -12,7 +12,8 @@ const PREVIEW_LIMIT = 100;
 
 const bodySchema = z.object({
   recipientFilter: EmailRecipientFilterSchema,
-  category: z.enum(EmailCategory).optional(),
+  // Required so the count matches the send check, which always drops this category's unsubscribes.
+  category: z.enum(EmailCategory),
 });
 
 /**
@@ -33,7 +34,7 @@ const handler = adminApi({
 
   const staffDomains = configuredInternalStaffDomains();
   const recipients = await resolveRecipientsFromFilter(recipientFilter, { staffDomains });
-  const eligible = category ? await filterUnsubscribed(recipients, category) : recipients;
+  const eligible = await filterUnsubscribed(recipients, category);
 
   return res.json({
     totalCount: recipients.length,

@@ -56,6 +56,7 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     isTestMode: { type: Boolean, default: false },
     testEmailAddresses: [{ type: String }],
     scheduledAt: { type: Date },
+    confirmedRecipientCount: { type: Number, default: null },
     startedAt: { type: Date },
     completedAt: { type: Date },
     // Cumulative counters across all sends

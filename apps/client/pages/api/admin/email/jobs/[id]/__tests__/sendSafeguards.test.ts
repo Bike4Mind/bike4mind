@@ -19,7 +19,11 @@ vi.mock('@server/middlewares/adminApi', () => ({
     const routes: Record<string, RouteFn> = {};
     const chain = Object.assign(
       (req: unknown, res: unknown) => routes[(req as { method?: string }).method ?? 'GET']?.(req, res),
-      { post: (fn: RouteFn) => ((routes.POST = fn), chain) }
+      {
+        get: (fn: RouteFn) => ((routes.GET = fn), chain),
+        post: (fn: RouteFn) => ((routes.POST = fn), chain),
+        put: (fn: RouteFn) => ((routes.PUT = fn), chain),
+      }
     );
     return chain;
   },
@@ -37,7 +41,10 @@ vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
   getSourceQueueUrl: (name: string) => `queue://${name}`,
 }));
-vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: vi.fn() }));
+vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
+  recordAdminActionFromRequest: vi.fn(),
+  definedKeys: (value: Record<string, unknown>) => Object.keys(value).filter(key => value[key] !== undefined),
+}));
 vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/email/campaignSendSafeguards')>()),
   assertCampaignSendAllowed: h.assertCampaignSendAllowed,
@@ -46,11 +53,12 @@ vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOrig
 import sendHandler from '../send';
 import startHandler from '../start';
 import scheduleHandler from '../schedule';
+import jobHandler from '../index';
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
-const call = async (handler: unknown, body: Record<string, unknown> = {}) => {
-  const { req, res } = createMocks({ method: 'POST', query: { id: 'job-1' }, body });
+const call = async (handler: unknown, body: Record<string, unknown> = {}, method: 'POST' | 'PUT' = 'POST') => {
+  const { req, res } = createMocks({ method, query: { id: 'job-1' }, body });
   (req as Record<string, unknown>).user = { id: 'admin-1', isAdmin: true, name: 'Admin', email: 'a@example.com' };
   await (handler as Handler)(req, res);
   return res;
@@ -157,5 +165,46 @@ describe('send safeguards on the enqueue routes', () => {
       'Invalid recipientFilter'
     );
     expect(h.assertCampaignSendAllowed).not.toHaveBeenCalled();
+  });
+});
+
+describe('audience lock between schedule and send', () => {
+  it.each([
+    [3, false, 3],
+    [2, true, null],
+  ] as const)(
+    'schedule stores the confirmed count (%s recipients, internalOnly %s)',
+    async (recipientCount, internalOnly, stored) => {
+      h.assertCampaignSendAllowed.mockResolvedValue({ recipientCount, internalOnly });
+
+      await call(scheduleHandler, { scheduledAt: future(), confirmRecipientCount: 3 });
+
+      expect(h.update).toHaveBeenCalledWith(
+        expect.objectContaining({ status: 'scheduled', confirmedRecipientCount: stored })
+      );
+    }
+  );
+
+  it.each(['scheduled', 'queued', 'processing'])('PUT refuses an audience change on a %s job', async status => {
+    h.findById.mockResolvedValue({ ...draftJob, status });
+
+    await expect(call(jobHandler, { recipientFilter: { allUsers: true } }, 'PUT')).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('PUT still saves the rest of a scheduled job', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, status: 'scheduled' });
+
+    await call(jobHandler, { name: 'Renamed' }, 'PUT');
+
+    expect(h.update).toHaveBeenCalledWith({ id: 'job-1', name: 'Renamed' });
+  });
+
+  it('PUT changes the audience of a draft job', async () => {
+    await call(jobHandler, { recipientFilter: { segment: 'internal_staff' } }, 'PUT');
+
+    expect(h.update).toHaveBeenCalledWith({ id: 'job-1', recipientFilter: { segment: 'internal_staff' } });
   });
 });

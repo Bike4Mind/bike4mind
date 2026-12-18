@@ -122,6 +122,8 @@ export interface IEmailJob {
 
   // Scheduling
   scheduledAt?: Date;
+  /** The count an admin typed when scheduling a non-internal audience; null when it was internal-only. */
+  confirmedRecipientCount?: number | null;
   startedAt?: Date;
   completedAt?: Date;
 

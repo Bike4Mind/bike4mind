@@ -6,6 +6,7 @@ import { Logger } from '@bike4mind/observability';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { Resource } from 'sst';
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { assertScheduledCampaignSendAllowed } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const contextToLogs = (context: Context) => ({
   requestId: context.awsRequestId ?? randomUUID(),
@@ -35,6 +36,25 @@ export async function handler(event: never, context: Context) {
   logger.info(`Found ${dueJobs.length} scheduled campaigns due for processing`);
 
   for (const job of dueJobs) {
+    // The fourth emailJobQueue producer: it runs the send checks too, at fire time. A refused job is
+    // marked failed rather than left scheduled, so it is not retried every five minutes.
+    try {
+      const sendCheck = await assertScheduledCampaignSendAllowed(job);
+      logger.info(`Scheduled campaign ${job.id} passed the send checks`, {
+        recipientCount: sendCheck.recipientCount,
+        confirmedRecipientCount: job.confirmedRecipientCount ?? null,
+        internalOnly: sendCheck.internalOnly,
+      });
+    } catch (error) {
+      logger.error(`Scheduled campaign ${job.id} refused by the send checks; marking it failed:`, error);
+      try {
+        await emailJobRepository.update({ id: job.id, status: EmailJobStatus.FAILED });
+      } catch (updateError) {
+        logger.error(`Failed to mark refused scheduled campaign ${job.id} as failed:`, updateError);
+      }
+      continue;
+    }
+
     try {
       await emailJobRepository.update({
         id: job.id,

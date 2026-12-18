@@ -15,7 +15,7 @@ vi.mock('./emailRecipients', async importOriginal => ({
   resolveEligibleRecipients,
 }));
 
-import { assertCampaignSendAllowed } from './campaignSendSafeguards';
+import { assertCampaignSendAllowed, assertScheduledCampaignSendAllowed } from './campaignSendSafeguards';
 import { InternalStaffDomainsNotConfiguredError } from './emailRecipients';
 
 const recipients = (...emails: string[]) => emails.map((email, index) => ({ id: `r${index}`, type: 'user', email }));
@@ -110,5 +110,53 @@ describe('assertCampaignSendAllowed', () => {
     await expect(
       assertCampaignSendAllowed({ ...baseInput, testMode: true, filter: { segment: 'internal_staff' } })
     ).rejects.toThrow(InternalStaffDomainsNotConfiguredError);
+  });
+});
+
+describe('assertScheduledCampaignSendAllowed', () => {
+  const scheduledJob = { id: 'job-1', category: EmailCategory.NEWSLETTER };
+
+  it('fires an internal-only audience with no confirmed count', async () => {
+    resolveEligibleRecipients.mockResolvedValue(recipients('a@staff.example'));
+
+    await expect(
+      assertScheduledCampaignSendAllowed({ ...scheduledJob, recipientFilter: { segment: 'internal_staff' } })
+    ).resolves.toEqual({ recipientCount: 1, internalOnly: true });
+  });
+
+  it('refuses a non-internal audience that was never confirmed', async () => {
+    resolveEligibleRecipients.mockResolvedValue(recipients('a@staff.example', 'c@other.example'));
+
+    await expect(
+      assertScheduledCampaignSendAllowed({
+        ...scheduledJob,
+        recipientFilter: { allUsers: true },
+        confirmedRecipientCount: null,
+      })
+    ).rejects.toThrow('no recipient count was confirmed');
+  });
+
+  it('fires a confirmed non-internal audience whose count has drifted', async () => {
+    resolveEligibleRecipients.mockResolvedValue(recipients('a@staff.example', 'c@other.example', 'd@other.example'));
+
+    await expect(
+      assertScheduledCampaignSendAllowed({
+        ...scheduledJob,
+        recipientFilter: { allUsers: true },
+        confirmedRecipientCount: 2,
+      })
+    ).resolves.toEqual({ recipientCount: 3, internalOnly: false });
+  });
+
+  it('refuses a campaign that already delivered, and an empty audience', async () => {
+    hasDeliveredToRealRecipients.mockResolvedValueOnce(true);
+    await expect(
+      assertScheduledCampaignSendAllowed({ ...scheduledJob, recipientFilter: { allUsers: true } })
+    ).rejects.toThrow('already been sent');
+
+    resolveEligibleRecipients.mockResolvedValue([]);
+    await expect(
+      assertScheduledCampaignSendAllowed({ ...scheduledJob, recipientFilter: { allUsers: true } })
+    ).rejects.toThrow('no eligible recipients');
   });
 });

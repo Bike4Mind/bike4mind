@@ -276,8 +276,9 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
       // For other recipient types, fetch immediately
       handlePreviewRecipients();
     }
+    // templates: the preview needs the template's category, which arrives once the list has loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formData.templateId, formData.recipientType, debouncedSpecificEmails]);
+  }, [formData.templateId, formData.recipientType, debouncedSpecificEmails, templates?.data]);
 
   const selectedTemplate = templates?.data?.find((t: IEmailTemplateDocument) => t.id === formData.templateId);
 
@@ -342,7 +343,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           name: formData.name,
           templateId: formData.templateId,
           subject: formData.subject || undefined,
-          recipientFilter,
+          recipientFilter: audienceLocked ? undefined : recipientFilter,
           isTestMode: formData.isTestMode,
           testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
         });
@@ -366,13 +367,11 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
 
   const handlePreviewRecipients = async () => {
     const recipientFilter = buildRecipientFilter();
-    if (!recipientFilter) return;
+    const category = selectedTemplate?.category;
+    if (!recipientFilter || !category) return;
 
     try {
-      const result = await previewRecipientsMutation.mutateAsync({
-        recipientFilter,
-        category: selectedTemplate?.category,
-      });
+      const result = await previewRecipientsMutation.mutateAsync({ recipientFilter, category });
       setRecipientPreviewData(result);
     } catch (error) {
       // Drop the last audience's numbers so Send never offers a count this audience did not produce.
@@ -400,7 +399,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           name: formData.name,
           templateId: formData.templateId,
           subject: formData.subject || undefined,
-          recipientFilter,
+          recipientFilter: audienceLocked ? undefined : recipientFilter,
           isTestMode: formData.isTestMode,
           testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
         });
@@ -490,6 +489,12 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   const canSchedule = isEditing && job?.status === EmailJobStatus.DRAFT;
   // Reusable campaigns can be edited anytime except when actively sending
   const canEdit = !job || !isSending;
+  // The server refuses audience edits from schedule until the orchestrator reads it (jobs/[id]/index.ts).
+  const audienceLocked =
+    job?.status === EmailJobStatus.SCHEDULED ||
+    job?.status === EmailJobStatus.QUEUED ||
+    job?.status === EmailJobStatus.PROCESSING;
+  const canEditAudience = canEdit && !audienceLocked;
   const isSaving = createMutation.isPending || updateMutation.isPending;
   const canSave =
     formData.name &&
@@ -757,10 +762,18 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
               </AccordionSummary>
               <AccordionDetails>
                 <Stack spacing={3} sx={{ pt: 1 }}>
+                  {audienceLocked && (
+                    <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
+                      Recipients are locked while the campaign is scheduled or queued. Cancel the schedule to change
+                      them.
+                    </Typography>
+                  )}
+
                   <RadioGroup
                     value={formData.recipientType ?? ''}
                     data-testid="email-job-audience-picker"
                     onChange={e => {
+                      if (!canEditAudience) return;
                       setFormData({ ...formData, recipientType: e.target.value as RecipientType });
                       setHasUnsavedChanges(true);
                     }}
@@ -774,19 +787,19 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                           p: 2,
                           borderRadius: 'md',
                           mb: 1,
-                          cursor: canEdit ? 'pointer' : 'default',
-                          opacity: canEdit ? 1 : 0.7,
-                          '&:hover': canEdit ? { bgcolor: 'background.level1' } : {},
+                          cursor: canEditAudience ? 'pointer' : 'default',
+                          opacity: canEditAudience ? 1 : 0.7,
+                          '&:hover': canEditAudience ? { bgcolor: 'background.level1' } : {},
                         }}
                         onClick={() => {
-                          if (canEdit) {
+                          if (canEditAudience) {
                             setFormData({ ...formData, recipientType: value as RecipientType });
                             setHasUnsavedChanges(true);
                           }
                         }}
                       >
                         <Stack direction="row" spacing={2} alignItems="flex-start">
-                          <Radio value={value} sx={{ mt: 0.5 }} disabled={!canEdit} />
+                          <Radio value={value} sx={{ mt: 0.5 }} disabled={!canEditAudience} />
                           <Box sx={{ color: 'primary.500', mt: 0.5 }}>{icon}</Box>
                           <Box>
                             <Typography level="title-sm">
@@ -813,7 +826,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                         placeholder="john@example.com&#10;jane@example.com&#10;..."
                         minRows={4}
                         maxRows={8}
-                        disabled={!canEdit}
+                        disabled={!canEditAudience}
                       />
                       <Typography level="body-xs" sx={{ color: 'neutral.500', mt: 0.5 }}>
                         {parseEmailList(formData.specificEmails).length} valid email(s) - separate with commas or
