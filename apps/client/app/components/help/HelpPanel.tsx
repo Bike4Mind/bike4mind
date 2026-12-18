@@ -53,6 +53,9 @@ const MIN_PANEL_WIDTH = 320;
 const MAX_PANEL_WIDTH = 1200;
 const MIN_CHAT_HEIGHT = 300;
 const MAX_CHAT_HEIGHT = 700;
+// The article and the table of contents fit side by side from here: the TOC's own width plus a
+// readable article. Both grow with the text size, so this threshold has to as well.
+const TOC_MIN_PANEL_WIDTH = 500;
 
 /** Compact thumbs up/down shown next to breadcrumbs in the article header */
 const HeaderFeedbackThumbs: React.FC<{ slug: string }> = ({ slug }) => {
@@ -718,7 +721,7 @@ const HelpPanel: React.FC = () => {
                   display: 'flex',
                   flex: 1,
                   overflow: 'hidden',
-                  flexDirection: panelWidth < 500 ? 'column' : 'row',
+                  flexDirection: panelWidth < scaledPx(TOC_MIN_PANEL_WIDTH) ? 'column' : 'row',
                 }}
               >
                 {/* Article content */}
@@ -727,7 +730,7 @@ const HelpPanel: React.FC = () => {
                 </Box>
 
                 {/* TOC sidebar (only show if panel is wide enough) */}
-                {panelWidth >= 500 && currentEntry && currentEntry.headings.length > 0 && (
+                {panelWidth >= scaledPx(TOC_MIN_PANEL_WIDTH) && currentEntry && currentEntry.headings.length > 0 && (
                   <>
                     <Divider orientation="vertical" />
                     <Box sx={{ width: 180, overflow: 'auto', flexShrink: 0 }}>
