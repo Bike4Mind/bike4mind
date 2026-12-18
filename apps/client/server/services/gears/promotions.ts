@@ -1,5 +1,5 @@
 import { isInternalActor, parseInternalStaffDomains, type InternalActorFields } from '@bike4mind/common';
-import { UsageEvent } from '@bike4mind/database/models/billing/UsageEventModel';
+import { voiceCallRepository } from '@bike4mind/database/models/billing/VoiceCallModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
 import { heldCreditRewardRepository } from '@bike4mind/database/models/billing/HeldCreditRewardModel';
@@ -51,25 +51,11 @@ function minConnectedSeconds(params: PromotionParams): number {
 const PROMOTION_ACTIONS: Record<string, PromotionAction> = {
   'b4m.voice.call_completed': {
     gearKey: 'voice',
-    // Both voice writers record a charged `voice` usage event (analytics rows, written by the
-    // server when it bills the call). The agent path (settleVoiceHold.ts) writes one row per
-    // call with `units` = connected seconds. The realtime path (websocket/voiceSessionEnded.ts)
-    // writes one row per response with `latencyMs` = time since the session started, so a
-    // charged response that late in the session means the call lasted that long.
-    async completedBetween(userId, from, to, params) {
-      const seconds = minConnectedSeconds(params);
-      const found = await UsageEvent.exists({
-        userId,
-        feature: 'voice',
-        createdAt: { $gte: from, $lt: to },
-        creditsCharged: { $gt: 0 },
-        $or: [
-          { provider: 'elevenlabs', units: { $gte: seconds } },
-          { provider: 'openai', latencyMs: { $gte: seconds * 1000 } },
-        ],
-      });
-      return found !== null;
-    },
+    // A finished call, from the row both voice paths write when the call's hold settles
+    // (VoiceCallModel.ts). Anchored to the call's end: an open call has no row yet, the call must
+    // end inside the window, and only connected time inside the window counts toward the minimum.
+    completedBetween: (userId, from, to, params) =>
+      voiceCallRepository.hasCompletedCallBetween(userId, from, to, minConnectedSeconds(params)),
   },
 };
 
@@ -204,7 +190,8 @@ export async function evaluatePromotion(
   }
 
   const params = promotion.trigger.kind === 'action' ? promotion.trigger.params : {};
-  const done = await action.completedBetween(userId, promotion.startsAt, now, params ?? {});
+  const windowEnd = now < promotion.endsAt ? now : promotion.endsAt;
+  const done = await action.completedBetween(userId, promotion.startsAt, windowEnd, params ?? {});
   return done ? 'ready' : 'not_done';
 }
 

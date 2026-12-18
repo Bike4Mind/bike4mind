@@ -1,10 +1,10 @@
-import { GearPromotion, GearPromotionCampaign, GearPromotionEarning } from '@bike4mind/database';
+import { GearPromotion, GearPromotionCampaign, GearPromotionEarning, VoiceCall } from '@bike4mind/database';
 import { type MigrationFile } from './index';
 
 /**
- * Build the gear promotion indexes. The unique ones carry correctness: `key` keeps two promotions
+ * Build the gear promotion indexes, and the finished-voice-call ones its voice action reads. The unique ones carry correctness: `key` keeps two promotions
  * from sharing the slug a campaign link carries, and the campaign and per-person earnings rows
- * are one per campaign and one per (campaign, person).
+ * are one per campaign and one per (campaign, person), and a voice call is recorded once per call.
  *
  * Migration rather than autoIndex, as in 20260902000000_ensure-quest-retrieval-index: autoIndex
  * builds are fire-and-forget and fail silently. The collections are new, so the builds are immediate.
@@ -19,6 +19,7 @@ const migration: MigrationFile = {
       GearPromotion.createIndexes(),
       GearPromotionCampaign.createIndexes(),
       GearPromotionEarning.createIndexes(),
+      VoiceCall.createIndexes(),
     ]);
   },
 

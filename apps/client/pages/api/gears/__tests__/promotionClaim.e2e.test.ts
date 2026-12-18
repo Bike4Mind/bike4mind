@@ -13,6 +13,7 @@ import {
   CreditTransaction,
   AdminSettings,
   UsageEvent,
+  VoiceCall,
   EmailSendAttempt,
   GearPromotion,
   GearPromotionCampaign,
@@ -110,19 +111,48 @@ const sendTo = (userId: string, overrides: Record<string, unknown> = {}) =>
     ...overrides,
   });
 
-// Raw inserts: the model's write validator wants a full billing record, and the completion
-// check reads only these fields (settleVoiceHold.ts and voiceSessionEnded.ts write them).
-const voiceCall = (userId: string, overrides: Record<string, unknown> = {}) =>
+// A finished call as the voice paths record it when the hold settles (settleVoiceHold.ts,
+// voiceSessionEnded.ts): its charged usage row, which the Voice gear itself reads, and the
+// finished-call row the promotion reads. Defaults: connected 45 s, ended a minute ago.
+const voiceCall = async (
+  userId: string,
+  overrides: { connectedAt?: Date; endedAt?: Date; chargedCredits?: number; provider?: 'openai' | 'elevenlabs' } = {}
+) => {
+  const endedAt = overrides.endedAt ?? new Date(Date.now() - 60_000);
+  const connectedAt = overrides.connectedAt ?? new Date(endedAt.getTime() - 45_000);
+  // Raw: the model's write validator wants a full billing record.
+  await UsageEvent.collection.insertOne({
+    userId,
+    feature: 'voice',
+    provider: overrides.provider ?? 'elevenlabs',
+    model: 'conversational',
+    creditsCharged: overrides.chargedCredits ?? 20,
+    status: 'ok',
+    createdAt: endedAt,
+  });
+  return VoiceCall.create({
+    callId: `${randomUUID()}:${connectedAt.toISOString()}`,
+    userId,
+    sessionId: randomUUID(),
+    provider: overrides.provider ?? 'elevenlabs',
+    connectedAt,
+    endedAt,
+    connectedSeconds: Math.floor((endedAt.getTime() - connectedAt.getTime()) / 1000),
+    chargedCredits: overrides.chargedCredits ?? 20,
+  });
+};
+
+// A realtime call still open: the per-response usage rows it writes while connected.
+const openRealtimeCall = (userId: string) =>
   UsageEvent.collection.insertOne({
     userId,
     feature: 'voice',
-    provider: 'elevenlabs',
-    model: 'conversational',
-    units: 45,
+    provider: 'openai',
+    model: 'gpt-realtime',
     creditsCharged: 20,
+    latencyMs: 120_000,
     status: 'ok',
     createdAt: new Date(),
-    ...overrides,
   });
 
 /** A recipient who finished a 45-second voice call inside the window. */
@@ -240,25 +270,68 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(await granted()).toBe(0);
   });
 
-  it('needs a long enough, charged call inside the window, from either voice path', async () => {
+  it('needs a finished, long enough, charged call inside the window, from either voice path', async () => {
     await seedPromotion();
     const early = await seedUser();
     await sendTo(early.id);
-    await voiceCall(early.id, { createdAt: new Date(Date.now() - 2 * DAY_MS) });
+    await voiceCall(early.id, { endedAt: new Date(Date.now() - 2 * DAY_MS) });
     const short = await seedUser();
     await sendTo(short.id);
-    await voiceCall(short.id, { units: 10 });
+    await voiceCall(short.id, { connectedAt: new Date(Date.now() - 70_000) });
     const free = await seedUser();
     await sendTo(free.id);
-    await voiceCall(free.id, { creditsCharged: 0 });
+    await voiceCall(free.id, { chargedCredits: 0 });
     const realtime = await seedUser();
     await sendTo(realtime.id);
-    await voiceCall(realtime.id, { provider: 'openai', units: undefined, latencyMs: 40_000 });
+    await voiceCall(realtime.id, { provider: 'openai' });
 
     for (const user of [early, short, free]) {
       expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'not_completed' } });
     }
     expect((await claim(realtime.id)).body.creditsAwarded).toBe(500);
+  });
+
+  it('does not pay for a call that is still open, however long it has run', async () => {
+    await seedPromotion();
+    const user = await seedUser();
+    await sendTo(user.id);
+    await openRealtimeCall(user.id);
+
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'not_completed' } });
+    expect((await promotionsByGear(user.id)).get('voice')?.[0]?.state).toBe('not_done');
+  });
+
+  it('counts only the time inside the window for a call that started before it', async () => {
+    const { startsAt } = await seedPromotion();
+    const tooLittle = await seedUser();
+    await sendTo(tooLittle.id);
+    await voiceCall(tooLittle.id, {
+      connectedAt: new Date(startsAt.getTime() - 10 * 60_000),
+      endedAt: new Date(startsAt.getTime() + 20_000),
+    });
+    const enough = await seedUser();
+    await sendTo(enough.id);
+    await voiceCall(enough.id, {
+      connectedAt: new Date(startsAt.getTime() - 10 * 60_000),
+      endedAt: new Date(startsAt.getTime() + 40_000),
+    });
+
+    expect(await claim(tooLittle.id)).toEqual({ status: 409, body: { error: 'not_completed' } });
+    expect((await claim(enough.id)).body.creditsAwarded).toBe(500);
+  });
+
+  it('does not count a call that ended after the window', async () => {
+    const endsAt = new Date(Date.now() + 60 * 60_000);
+    await seedPromotion({ endsAt });
+    const user = await seedUser();
+    await sendTo(user.id);
+    // Connected inside the window, ended after it: the call completed outside the promotion.
+    await voiceCall(user.id, {
+      connectedAt: new Date(endsAt.getTime() - 60_000),
+      endedAt: new Date(endsAt.getTime() + 60_000),
+    });
+
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'not_completed' } });
   });
 
   it('refuses an ended or paused promotion and hides a draft or another gear', async () => {
