@@ -1556,7 +1556,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/sessions/download` | GET | jwt+key | - | - | no | - | 0 |
 | `/api/sessions/favorites` | GET | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/recent-proactive-messages` | GET | jwt+key | - | - | no | - | 1: `hooks/useUnreadProactiveMessages.ts` |
-| `/api/sessions/semantic-search` | POST | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | `/api/v1/sessions/semantic-search` | 2: `components/Session/RealtimeVoice/userDataLookup.ts`, `hooks/data/semanticSearch.ts` |
+| `/api/sessions/semantic-search` | POST | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | `/api/v1/sessions/semantic-search` | 1: `hooks/data/semanticSearch.ts` |
 | `/api/sessions/shared` | GET | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 
 ### settings
