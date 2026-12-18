@@ -717,7 +717,10 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
               {/* The expired-cache hint hangs off the TTL chip, which every Claude chat has. */}
               {promptCache.ttlChip && (
                 <PromptCacheExpiryHint credits={creditUi.replaceComposer ? null : promptCache.cacheExpiryCredits}>
-                  <PromptCacheTtlChip {...promptCache.ttlChip} />
+                  <PromptCacheTtlChip
+                    {...promptCache.ttlChip}
+                    showTooltip={creditUi.replaceComposer || promptCache.cacheExpiryCredits === null}
+                  />
                 </PromptCacheExpiryHint>
               )}
               <CreditBalanceChip session={currentSession} />

@@ -1,19 +1,21 @@
 import { FC, useMemo } from 'react';
-import { Button, Tooltip, useTheme } from '@mui/joy';
+import { Button, Tooltip } from '@mui/joy';
 import ScienceIcon from '@mui/icons-material/ScienceOutlined';
 import { useLLM } from '@client/app/contexts/LLMContext';
 import { useAdvancedAISettings } from './useAdvancedAISettingsStore';
 import { isImageModel } from '@client/app/utils/commands';
-import { orange } from '@client/app/utils/themes/colors';
-import { statusPillSx, useStatusLineCompact } from '@client/app/components/Session/SessionBottom/ComposerStatusLine';
+import {
+  statusPillSx,
+  useStatusLineCompact,
+  useStatusWarningColor,
+} from '@client/app/components/Session/SessionBottom/ComposerStatusLine';
 
 const ResearchModeIndicator: FC = () => {
   const researchMode = useLLM(state => state.researchMode);
   const model = useLLM(state => state.model);
   const openModal = useAdvancedAISettings(s => s.openModal);
   const compact = useStatusLineCompact();
-  // The cost indicator's orange is too pale to read as 12px text on a light page.
-  const warningOrange = useTheme().palette.mode === 'dark' ? orange[450] : orange[600];
+  const warningOrange = useStatusWarningColor();
 
   const enabledCount = useMemo(
     () => researchMode?.configurations?.filter(c => c.enabled).length ?? 0,
