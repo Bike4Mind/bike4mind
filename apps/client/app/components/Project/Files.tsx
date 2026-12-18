@@ -233,7 +233,7 @@ const ProjectFiles: FC<{
 
           <Box
             data-testid="project-files-toolbar-actions"
-            sx={{ display: 'flex', flexDirection: 'row', alignSelf: 'flex-start' }}
+            sx={{ display: 'flex', flexDirection: 'row', alignSelf: 'flex-start', gap: '12px' }}
           >
             <Tooltip
               title={`Sort by Name ${sortField === 'fileName' && sortDirection === 'desc' ? 'Z \u2192 A' : 'A \u2192 Z'}`}
