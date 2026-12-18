@@ -7,6 +7,7 @@ import {
   EmailJobOverallStatus,
   EmailCategory,
   IEmailJob,
+  EMAIL_AUDIENCE_SEGMENTS,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
@@ -18,6 +19,8 @@ const EmailRecipientFilterSchema = new Schema(
     all: { type: Boolean },
     allUsers: { type: Boolean },
     allSubscribers: { type: Boolean },
+    // Mirrors EmailRecipientFilterSchema in @bike4mind/common, which validates it before it reaches here.
+    segment: { type: String, enum: [...EMAIL_AUDIENCE_SEGMENTS] },
     userIds: [{ type: String }],
     subscriberIds: [{ type: String }],
     specificEmails: [{ type: String }],

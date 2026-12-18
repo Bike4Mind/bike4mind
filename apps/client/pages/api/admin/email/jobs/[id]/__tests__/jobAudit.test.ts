@@ -42,6 +42,11 @@ vi.mock('@bike4mind/database', () => ({
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue }));
+// The send safeguards have their own suites (campaignSendSafeguards.test.ts, sendSafeguards.test.ts).
+vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/email/campaignSendSafeguards')>()),
+  assertCampaignSendAllowed: async () => ({ recipientCount: 1, internalOnly: true }),
+}));
 vi.mock('@bike4mind/server-utils/email/reconcileEmailJob', () => ({ reconcileEmailJob: h.reconcile }));
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
   getSourceQueueUrl: (name: string) => `queue://${name}`,

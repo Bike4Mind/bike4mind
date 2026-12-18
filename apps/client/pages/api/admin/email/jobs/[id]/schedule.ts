@@ -3,6 +3,10 @@ import { ApiKeyScope, EmailJobStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  assertCampaignSendAllowed,
+  ConfirmRecipientCountSchema,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const handler = adminApi({
   adminPermissions: { POST: 'settings:manage' },
@@ -10,6 +14,11 @@ const handler = adminApi({
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
   const { scheduledAt } = req.body as { scheduledAt: string };
+
+  const confirmResult = ConfirmRecipientCountSchema.safeParse(req.body.confirmRecipientCount);
+  if (!confirmResult.success) {
+    throw new BadRequestError('confirmRecipientCount must be a whole number');
+  }
 
   if (!scheduledAt) {
     throw new BadRequestError('scheduledAt is required');
@@ -33,6 +42,16 @@ const handler = adminApi({
     throw new BadRequestError('Can only schedule jobs in draft status');
   }
 
+  // A scheduled job is a send: the scheduler enqueues it with its stored filter, never in test mode.
+  // The count is confirmed now; the audience is resolved again when the schedule fires.
+  const sendCheck = await assertCampaignSendAllowed({
+    jobId: id,
+    category: job.category,
+    filter: job.recipientFilter,
+    testMode: false,
+    confirmRecipientCount: confirmResult.data,
+  });
+
   // Update status to scheduled
   const updated = await emailJobRepository.update({
     id,
@@ -44,7 +63,11 @@ const handler = adminApi({
     action: 'email.job.scheduled',
     target: { kind: 'settings', id, displayName: job.name },
     summary: `scheduled email job ${job.name}`,
-    details: { scheduledAt: scheduledDate.toISOString() },
+    details: {
+      scheduledAt: scheduledDate.toISOString(),
+      recipientCount: sendCheck.recipientCount,
+      internalOnly: sendCheck.internalOnly,
+    },
   });
 
   return res.json(updated);

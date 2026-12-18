@@ -1,5 +1,5 @@
 import { emailJobRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobOverallStatus } from '@bike4mind/common';
+import { ApiKeyScope, EmailJobOverallStatus, EmailRecipientFilterSchema } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
@@ -11,21 +11,12 @@ import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-uti
 // an object element). `variables` is a `Map<String>`: a non-object there raises a TypeError
 // rather than a CastError, so it answers 500 both before and after the narrowing -- validating
 // it here is an improvement, not a regression fix, and is included because it is the same body.
-const recipientFilterSchema = z.object({
-  all: z.boolean().optional(),
-  allUsers: z.boolean().optional(),
-  allSubscribers: z.boolean().optional(),
-  userIds: z.array(z.string()).optional(),
-  subscriberIds: z.array(z.string()).optional(),
-  specificEmails: z.array(z.string()).optional(),
-  tags: z.array(z.string()).optional(),
-});
-
+// The recipient filter is the shared EmailRecipientFilterSchema, which also checks the addresses.
 const updateBodySchema = z.object({
   name: z.string().optional(),
   subject: z.string().optional(),
   variables: z.record(z.string(), z.string()).optional(),
-  recipientFilter: recipientFilterSchema.optional(),
+  recipientFilter: EmailRecipientFilterSchema.optional(),
   isTestMode: z.boolean().optional(),
   testEmailAddresses: z.array(z.string()).optional(),
 });

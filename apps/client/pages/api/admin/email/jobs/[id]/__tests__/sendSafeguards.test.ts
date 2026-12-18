@@ -1,0 +1,161 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createMocks } from 'node-mocks-http';
+import { BadRequestError, ConflictError } from '@bike4mind/common';
+
+type RouteFn = (req: unknown, res: unknown) => unknown;
+
+const h = vi.hoisted(() => ({
+  findById: vi.fn(),
+  update: vi.fn(),
+  claimForSending: vi.fn(),
+  claimForStart: vi.fn(),
+  sendToQueue: vi.fn(),
+  assertCampaignSendAllowed: vi.fn(),
+}));
+
+vi.mock('@server/middlewares/adminApi', () => ({
+  adminApi: () => {
+    const routes: Record<string, RouteFn> = {};
+    const chain = Object.assign(
+      (req: unknown, res: unknown) => routes[(req as { method?: string }).method ?? 'GET']?.(req, res),
+      { post: (fn: RouteFn) => ((routes.POST = fn), chain) }
+    );
+    return chain;
+  },
+}));
+vi.mock('@bike4mind/database', () => ({
+  emailJobRepository: {
+    findById: h.findById,
+    update: h.update,
+    claimForSending: h.claimForSending,
+    claimForStart: h.claimForStart,
+  },
+  withTransaction: (fn: () => Promise<unknown>) => fn(),
+}));
+vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue }));
+vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
+  getSourceQueueUrl: (name: string) => `queue://${name}`,
+}));
+vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: vi.fn() }));
+vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/email/campaignSendSafeguards')>()),
+  assertCampaignSendAllowed: h.assertCampaignSendAllowed,
+}));
+
+import sendHandler from '../send';
+import startHandler from '../start';
+import scheduleHandler from '../schedule';
+
+type Handler = (req: unknown, res: unknown) => Promise<void>;
+
+const call = async (handler: unknown, body: Record<string, unknown> = {}) => {
+  const { req, res } = createMocks({ method: 'POST', query: { id: 'job-1' }, body });
+  (req as Record<string, unknown>).user = { id: 'admin-1', isAdmin: true, name: 'Admin', email: 'a@example.com' };
+  await (handler as Handler)(req, res);
+  return res;
+};
+
+const storedFilter = { allUsers: true };
+const draftJob = {
+  id: 'job-1',
+  name: 'Launch',
+  templateId: 'tpl-1',
+  category: 'newsletter',
+  recipientFilter: storedFilter,
+  testEmailAddresses: [],
+  status: 'draft',
+};
+const future = () => new Date(Date.now() + 3_600_000).toISOString();
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.findById.mockResolvedValue(draftJob);
+  h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...draftJob, ...input }));
+  h.claimForSending.mockResolvedValue(draftJob);
+  h.claimForStart.mockResolvedValue(draftJob);
+  h.sendToQueue.mockResolvedValue(undefined);
+  h.assertCampaignSendAllowed.mockResolvedValue({ recipientCount: 3, internalOnly: false });
+});
+
+describe('send safeguards on the enqueue routes', () => {
+  it('send checks the form filter, user ids, test mode and typed count before claiming', async () => {
+    const filter = { segment: 'internal_staff' };
+    await call(sendHandler, { recipientFilter: filter, userIds: ['u1'], confirmRecipientCount: 3 });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith({
+      jobId: 'job-1',
+      category: 'newsletter',
+      filter,
+      userIds: ['u1'],
+      testMode: false,
+      confirmRecipientCount: 3,
+    });
+    expect(h.assertCampaignSendAllowed.mock.invocationCallOrder[0]).toBeLessThan(
+      h.claimForSending.mock.invocationCallOrder[0]
+    );
+    expect(h.sendToQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('send falls back to the stored filter, as the orchestrator does', async () => {
+    await call(sendHandler, { testMode: true, testRecipients: ['t@other.example'] });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ filter: storedFilter, testMode: true, confirmRecipientCount: undefined })
+    );
+  });
+
+  it.each([
+    ['send', sendHandler, {}],
+    ['start', startHandler, {}],
+    ['schedule', scheduleHandler, { scheduledAt: future() }],
+  ])('%s enqueues and claims nothing when the check refuses', async (_name, handler, body) => {
+    h.assertCampaignSendAllowed.mockRejectedValue(new BadRequestError('This audience has 3 recipients.'));
+
+    await expect(call(handler, body)).rejects.toThrow('This audience has 3 recipients.');
+    expect(h.claimForSending).not.toHaveBeenCalled();
+    expect(h.claimForStart).not.toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it('send refuses a campaign that already delivered', async () => {
+    h.assertCampaignSendAllowed.mockRejectedValue(new ConflictError('already been sent'));
+
+    await expect(call(sendHandler, { confirmRecipientCount: 3 })).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['start', startHandler, {}],
+    ['schedule', scheduleHandler, { scheduledAt: future() }],
+  ])('%s checks the stored filter as a real send with the typed count', async (_name, handler, body) => {
+    await call(handler, { ...body, confirmRecipientCount: 3 });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith({
+      jobId: 'job-1',
+      category: 'newsletter',
+      filter: storedFilter,
+      testMode: false,
+      confirmRecipientCount: 3,
+    });
+  });
+
+  it.each([
+    ['send', sendHandler, {}],
+    ['start', startHandler, {}],
+    ['schedule', scheduleHandler, { scheduledAt: future() }],
+  ])('%s rejects a typed count that is not a whole number', async (_name, handler, body) => {
+    await expect(call(handler, { ...body, confirmRecipientCount: '3' })).rejects.toThrow(
+      'confirmRecipientCount must be a whole number'
+    );
+    expect(h.assertCampaignSendAllowed).not.toHaveBeenCalled();
+  });
+
+  it('send rejects a segment combined with everyone', async () => {
+    await expect(call(sendHandler, { recipientFilter: { segment: 'internal_staff', allUsers: true } })).rejects.toThrow(
+      'Invalid recipientFilter'
+    );
+    expect(h.assertCampaignSendAllowed).not.toHaveBeenCalled();
+  });
+});
