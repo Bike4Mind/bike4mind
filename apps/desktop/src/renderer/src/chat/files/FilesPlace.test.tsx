@@ -234,6 +234,24 @@ describe('the Files place', () => {
     expect(byTestId('files-message')?.textContent).not.toContain('Show in');
   });
 
+  it('reports a partly failed download beside what was saved', async () => {
+    const api = fakeApi([file('a'), file('b')], {
+      downloadMany: vi.fn<AccountFilesApi['downloadMany']>(async () => ({
+        ok: true,
+        folder: '/Users/me/Downloads',
+        saved: 1,
+        failed: ['b'],
+      })),
+    });
+    await mount(api);
+    act(() => byTestId('file-row-check-a')?.querySelector('input')?.click());
+    act(() => byTestId('file-row-check-b')?.querySelector('input')?.click());
+    await act(async () => byTestId('files-selection-download-btn')?.click());
+    await flush();
+    expect(byTestId('files-message')?.textContent).toContain("Saved 1 file. 1 couldn't be downloaded.");
+    expect(byTestId('files-message')?.textContent).toContain('Show in');
+  });
+
   it('ticks with Space, clears with Esc, and takes Mod+F before the chat find', async () => {
     await mount(fakeApi([file('a'), file('b')]));
     key(byTestId('file-row-a'), { key: ' ' });
