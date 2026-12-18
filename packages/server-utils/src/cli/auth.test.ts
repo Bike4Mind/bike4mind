@@ -568,7 +568,11 @@ describe('verifyJwtToken (native app sessions)', () => {
   it.each(NATIVE_APP_OAUTH_CLIENT_IDS)('admits a free account on the %s session and marks it', async clientId => {
     mockFindBySid.mockResolvedValue(liveSession({ clientId, createdVia: 'oauth' }));
     await expect(verifyJwtToken(sign(), policy)).resolves.toMatchObject({ id: 'u1', nativeAppSession: true });
-    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(freeUser, expect.anything(), { requireApiAccess: false });
+    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(
+      freeUser,
+      expect.anything(),
+      expect.objectContaining({ requireApiAccess: false })
+    );
   });
 
   it.each([

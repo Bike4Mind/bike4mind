@@ -2,7 +2,12 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { createCompletionContract, createSessionTurnContract, NATIVE_APP_OAUTH_CLIENT_IDS } from '@bike4mind/common';
+import {
+  ANDROID_OAUTH_CLIENT_ID,
+  createCompletionContract,
+  createSessionTurnContract,
+  NATIVE_APP_OAUTH_CLIENT_IDS,
+} from '@bike4mind/common';
 import { AuthSessionModel, User, authSessionRepository } from '@bike4mind/database';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 import { CLI_ACCESS_DENIED_MESSAGE } from '../utils/apiKeyAccessGate';
@@ -102,7 +107,9 @@ describe('resolveContractAuth native app sessions on a free account', () => {
 
   it.each(NATIVE_APP_OAUTH_CLIENT_IDS)('admits %s only when the caller opts in', async clientId => {
     const user = await seedFreeUser('native');
-    await seedSession('sid-native', user.id, { createdVia: 'oauth-token', clientId });
+    // Mirrors CREATED_VIA_BY_CLIENT_ID in apps/client/pages/api/oauth/token.ts: iOS clients get 'ios'.
+    const createdVia = clientId === ANDROID_OAUTH_CLIENT_ID ? 'oauth-token' : 'ios';
+    await seedSession('sid-native', user.id, { createdVia, clientId });
     const headers = bearer({ id: user.id, sid: 'sid-native' });
 
     await expect(

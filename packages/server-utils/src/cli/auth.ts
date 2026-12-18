@@ -201,7 +201,11 @@ export async function verifyJwtToken(
       !!session?.clientId &&
       (NATIVE_APP_OAUTH_CLIENT_IDS as readonly string[]).includes(session.clientId);
     try {
-      await assertCliSessionAllowed(user, session, nativeAppSession ? { requireApiAccess: false } : options);
+      await assertCliSessionAllowed(
+        user,
+        session,
+        nativeAppSession ? { ...options, requireApiAccess: false } : options
+      );
     } catch (error) {
       throw toApiKeyAuthError(error);
     }
