@@ -719,7 +719,8 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
   useEffect(() => {
     const previousSessionId = previousSessionIdRef.current;
     const isExplicitSwitch = explicitSwitchTargetRef.current === currentSessionId;
-    explicitSwitchTargetRef.current = null;
+    // Clear only on a match: a run for an earlier commit must not drop a switch that has not rendered yet.
+    if (isExplicitSwitch) explicitSwitchTargetRef.current = null;
 
     // Only disable if we actually switched sessions (not on initial load or new session creation)
     // Skip if the session ID hasn't changed
