@@ -50,6 +50,7 @@ import { registerCreditPurchaseReconciliation } from './creditPurchaseReconcilia
 import { registerVoiceHoldSweep } from './voiceHoldSweep';
 import { registerBriefScheduleReconcile } from './briefScheduleReconcile';
 import { registerCreditHoldSweep } from './creditHoldSweep';
+import { registerExploreScores } from './exploreScores';
 import { registerReferralRewardRelease } from './referralRewardRelease';
 import { registerAbandonedExecutionSweep } from './abandonedExecutionSweep';
 import { registerQuestTimeoutSweep } from './questTimeoutSweep';
@@ -174,6 +175,7 @@ async function main() {
   registerVoiceHoldSweep(worker);
   registerBriefScheduleReconcile(worker);
   registerCreditHoldSweep(worker);
+  registerExploreScores(worker);
   registerReferralRewardRelease(worker);
 
   worker.registerQueueHandler('researchEngineQueue', Resource.researchEngineQueue.url, researchEngineDispatch, {

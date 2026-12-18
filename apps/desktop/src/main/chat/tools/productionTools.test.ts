@@ -434,6 +434,23 @@ describe('production tools', () => {
       expect(voice?.clips).toEqual([expect.objectContaining({ id: 'shot-1-voice', startMs: 200, durationMs: 2000 })]);
     });
 
+    it('passes the chosen Kokoro voice to the local voiceover request', async () => {
+      const { context, requests, local } = withLocal(composition({ shots: [shot({ voiceLine: 'Run free' })] }), {
+        voiceover: 'local',
+      });
+      local.voice = 'bf_emma';
+      await productionAddAudioTool.run({ compositionId: ID }, context);
+      expect(requests[0]?.options).toEqual({ voice: 'bf_emma' });
+    });
+
+    it('sends no voice option when none was chosen', async () => {
+      const { context, requests } = withLocal(composition({ shots: [shot({ voiceLine: 'Run free' })] }), {
+        voiceover: 'local',
+      });
+      await productionAddAudioTool.run({ compositionId: ID }, context);
+      expect(requests[0]?.options).toBeUndefined();
+    });
+
     it('asks for credits when a new pick drops a clip that the cloud animates again', async () => {
       const other = 'd'.repeat(24);
       const { context } = withLocal(

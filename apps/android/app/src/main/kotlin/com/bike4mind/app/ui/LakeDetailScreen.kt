@@ -82,7 +82,7 @@ fun LakeDetailRoute(graph: AppGraph, lakeId: String, onBack: () -> Unit, modifie
     }
     openFileId?.let { id -> state.files.firstOrNull { it.id == id } }?.let { file ->
         BackHandler { openFileId = null }
-        LakeFileViewerScreen(graph = graph, lakeId = lakeId, file = file, onBack = { openFileId = null })
+        LakeFileViewerRoute(graph = graph, lakeId = lakeId, file = file, onBack = { openFileId = null })
         return
     }
 

@@ -2126,6 +2126,12 @@ function initializeQuestModel() {
     // keys off the leading field, which every quest has, so it would index the collection anyway.
     ChatHistoryItemSchema.index({ sessionId: 1, correctsQuestId: 1 }, { name: 'sessionId_correctsQuestId' });
 
+    // Serves the logged_in_users email audience's completed-answer check (userIdsWithCompletedAnswer in
+    // packages/server-utils/src/email/emailRecipients.ts): which of a batch of sessions hold a quest
+    // with status 'done' and a type other than 'error', answered from the index instead of fetching
+    // every quest in those sessions. Pre-built by 20261218094604_ensure-quest-session-status-type-index.
+    ChatHistoryItemSchema.index({ sessionId: 1, status: 1, type: 1 }, { name: 'sessionId_status_type' });
+
     // Serves findStaleRunning (questTimeoutSweep cron). No existing index has a
     // usable `status` prefix - `id_status` is `{_id: 1, status: 1}` - so without
     // this the sweep collection-scans the largest collection every 5 minutes.

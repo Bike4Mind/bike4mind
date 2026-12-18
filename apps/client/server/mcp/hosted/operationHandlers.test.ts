@@ -2,8 +2,14 @@ import { existsSync } from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { OPERATIONS } from '@bike4mind/mcp-server';
-import { OPTIONAL_ROUTES, PENDING_ROUTES } from '../../__tests__/mcpOperationScopeGateLedger';
-import { OPERATION_HANDLERS, OPTIONAL_ROUTE, resolveRouteLoader, routeBodyLimit } from './operationHandlers';
+import { OPTIONAL_ROUTES, PENDING_ROUTES, STDIO_ONLY_OPERATIONS } from '../../__tests__/mcpOperationScopeGateLedger';
+import {
+  OPERATION_HANDLERS,
+  OPTIONAL_ROUTE,
+  STDIO_ONLY,
+  resolveRouteLoader,
+  routeBodyLimit,
+} from './operationHandlers';
 
 const PAGES_API = path.resolve(__dirname, '../../../pages');
 
@@ -22,6 +28,8 @@ describe('OPERATION_HANDLERS', () => {
     expect(pending.sort()).toEqual(Object.keys(PENDING_ROUTES).sort());
     const optional = entries.filter(([, load]) => load === OPTIONAL_ROUTE).map(([name]) => name);
     expect(optional.sort()).toEqual(Object.keys(OPTIONAL_ROUTES).sort());
+    const stdioOnly = entries.filter(([, load]) => load === STDIO_ONLY).map(([name]) => name);
+    expect(stdioOnly.sort()).toEqual(Object.keys(STDIO_ONLY_OPERATIONS).sort());
   });
 
   it.each(
@@ -51,6 +59,7 @@ describe('resolveRouteLoader', () => {
     expect(resolveRouteLoader('getBobRun', OPERATION_HANDLERS, { [OPERATIONS.getBobRun.path]: load })).toBe(load);
     expect(resolveRouteLoader('getMe', { getMe: null })).toBe('pending');
     expect(resolveRouteLoader('getMe')).toBe(OPERATION_HANDLERS.getMe);
+    expect(resolveRouteLoader('createSessionTurn')).toBe(STDIO_ONLY);
   });
 });
 

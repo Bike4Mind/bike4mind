@@ -7,6 +7,7 @@ import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
+import { registerDictation } from '../dictation/registerDictation';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
 import { configureLinkedFolderStore } from './productions/linkedFolder';
@@ -724,6 +725,7 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
+  registerDictation({ ipc: ipcMain, auth });
   const productions = registerProductions({
     ipc: ipcMain,
     sessions: store,
@@ -744,6 +746,8 @@ export function registerChat(
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
     readModes: id => directModes.read(id),
     saveModes: (id, modes) => directModes.write(id, modes),
+    readVoice: id => directModes.readVoice(id),
+    saveVoice: (id, voice) => directModes.writeVoice(id, voice),
     probeLocal: () => probeLocalSteps(),
     warn: line => logger.warn(line),
     saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),

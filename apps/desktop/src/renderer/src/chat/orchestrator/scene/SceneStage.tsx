@@ -130,6 +130,10 @@ const twinkle = keyframes`
   50% { opacity: 0.35; }
 `;
 
+function isWaitingOnModel(activity: AgentView['activity']): boolean {
+  return activity?.kind === 'phase' && activity.phase === 'waiting';
+}
+
 function sparkKind(agent: AgentView): ToolKind {
   const tool = agent.activity?.tool;
   return tool ? toolKind(tool) : 'other';
@@ -188,6 +192,7 @@ function Bubble({
   testId,
   text,
   urgent,
+  loading = false,
   onHover = false,
   clickable = false,
 }: {
@@ -195,6 +200,7 @@ function Bubble({
   testId: string;
   text: string;
   urgent: boolean;
+  loading?: boolean;
   /** Shown only while its sprite is hovered or focused. */
   onHover?: boolean;
   /** Takes the pointer, so a click on it reaches the sprite it hangs over. */
@@ -224,7 +230,23 @@ function Bubble({
         ...(onHover && { opacity: 0, transition: 'opacity 120ms ease-out' }),
       }}
     >
-      {text}
+      {loading ? truncate(text, 24) : text}
+      {loading && (
+        <Box component="span" aria-hidden="true" sx={{ ml: '0.3em' }}>
+          {[0, 1, 2].map(index => (
+            <Box
+              key={index}
+              component="span"
+              sx={{
+                animation: `${twinkle} 1s ease-in-out ${index * 0.15}s infinite`,
+                [NO_MOTION]: { animation: 'none' },
+              }}
+            >
+              .
+            </Box>
+          ))}
+        </Box>
+      )}
     </Box>
   );
 }
@@ -460,7 +482,12 @@ function Sprite({
   const [start] = useState(walkFrom);
   const entered = useAfterFirstPaint(!start);
   const at = entered || !start ? point : start;
-  const bubble = hideDoneBubble && agent.state === 'done' ? undefined : bubbleText(agent, needsYou);
+  const loading = agent.state === 'working' && !agent.preparing && isWaitingOnModel(agent.activity);
+  const bubble = loading
+    ? agent.title
+    : hideDoneBubble && agent.state === 'done'
+      ? undefined
+      : bubbleText(agent, needsYou);
   const displayName = persona?.label ?? agent.title;
   const viaSuffix = via ? ` \u00B7 via ${via}` : '';
   const fullName = `${withPersona(persona, agent.title)}${viaSuffix}`;
@@ -550,6 +577,7 @@ function Sprite({
             look={dialogue}
             testId={`${testId}-bubble-${agent.id}`}
             text={bubble}
+            loading={loading}
             urgent={agent.state === 'needs-you'}
             clickable={agent.state === 'needs-you'}
           />
@@ -606,6 +634,7 @@ function Host({
   point,
   pose,
   bubble,
+  loading,
   urgent,
   label,
   greeting,
@@ -617,6 +646,7 @@ function Host({
   point: ScenePoint;
   pose: HostPose;
   bubble: string | undefined;
+  loading: boolean;
   urgent: boolean;
   label: NameLabel;
   /** What it says when nothing else is on its mind: always, or only on hover. */
@@ -721,7 +751,13 @@ function Host({
         }}
       />
       {bubble ? (
-        <Bubble look={dialogue} testId={`${testId}-host-bubble`} text={hostBubbleText(bubble)} urgent={urgent} />
+        <Bubble
+          look={dialogue}
+          testId={`${testId}-host-bubble`}
+          text={loading ? bubble : hostBubbleText(bubble)}
+          loading={loading}
+          urgent={urgent}
+        />
       ) : (
         greeting && (
           <Bubble
@@ -895,7 +931,8 @@ export function SceneStage({
   const zoneCalling = visible.some(({ agent, placement }) => placement.zone === callingZone && needsYou.has(agent.id));
   const hostLabel = labels.get(HOST_KEY) ?? HIDDEN_LABEL;
   const [dismissedReply, setDismissedReply] = useState<string | undefined>(undefined);
-  const statusBubble = hostBubble(parent);
+  const hostLoading = parent.status === 'processing' && isWaitingOnModel(parent.activity);
+  const statusBubble = hostLoading ? parent.title || 'Untitled session' : hostBubble(parent);
   // Only while the conversation is hidden: with the dock open the reply is already in plain sight.
   const reply =
     desk?.reply &&
@@ -1072,6 +1109,7 @@ export function SceneStage({
           point={hostPoint}
           pose={celebrating ? 'cheering' : visit ? 'walking' : act.pose}
           bubble={statusBubble}
+          loading={hostLoading}
           urgent={parent.status === 'needs-action'}
           label={zoneCalling ? { ...hostLabel, shown: false } : hostLabel}
           greeting={!desk || reply ? undefined : agents.length === 0 ? 'always' : 'hover'}

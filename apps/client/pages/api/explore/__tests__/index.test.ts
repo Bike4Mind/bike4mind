@@ -1,0 +1,62 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createMocks } from 'node-mocks-http';
+
+const { listExplorePages, baseApiOptions } = vi.hoisted(() => ({
+  listExplorePages: vi.fn(async () => ({ items: [], nextSkip: null })),
+  baseApiOptions: [] as unknown[],
+}));
+
+vi.mock('@server/middlewares/baseApi', () => ({
+  baseApi: (options: unknown) => {
+    baseApiOptions.push(options);
+    const h: Record<string, (req: unknown, res: unknown) => unknown> = {};
+    const chain: Record<string, unknown> & ((req: { method?: string }, res: unknown) => unknown) = Object.assign(
+      (req: { method?: string }, res: unknown) => h[req.method ?? 'GET']?.(req, res),
+      { get: (...fns: ((req: unknown, res: unknown) => unknown)[]) => ((h.GET = fns[fns.length - 1]), chain) }
+    );
+    return chain;
+  },
+}));
+vi.mock('@server/services/publish/listExplorePages', () => ({ listExplorePages }));
+
+import handler from '../index';
+
+const call = async (query: Record<string, string>, user: { id: string } | null = { id: 'viewer-1' }) => {
+  const { req, res } = createMocks({ method: 'GET', query });
+  Object.assign(req, { user: user ?? undefined });
+  await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, res);
+  return res;
+};
+
+describe('GET /api/explore', () => {
+  beforeEach(() => listExplorePages.mockClear());
+
+  it('is for signed-in app sessions only', () => {
+    expect(baseApiOptions[0]).toMatchObject({ auth: 'jwtOnly', allowedMethods: ['GET'] });
+  });
+
+  it('passes the parsed query and the viewer to the listing', async () => {
+    const res = await call({ tab: 'new', limit: '12', q: ' maps ' });
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res.getHeader('Cache-Control')).toBe('private, no-store');
+    expect(listExplorePages).toHaveBeenCalledWith({
+      viewerId: 'viewer-1',
+      query: { tab: 'new', period: 'day', limit: 12, skip: 0, q: 'maps' },
+    });
+  });
+
+  it('answers 400 for a bad query without listing', async () => {
+    const res = await call({ limit: '500' });
+
+    expect(res._getStatusCode()).toBe(400);
+    expect(listExplorePages).not.toHaveBeenCalled();
+  });
+
+  it('answers 401 without a user', async () => {
+    const res = await call({}, null);
+
+    expect(res._getStatusCode()).toBe(401);
+    expect(listExplorePages).not.toHaveBeenCalled();
+  });
+});
