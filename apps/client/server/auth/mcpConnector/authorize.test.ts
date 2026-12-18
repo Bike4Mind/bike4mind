@@ -17,13 +17,15 @@ vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', () => ({
 }));
 vi.mock('@server/auth/oauthServer', () => ({ generateAuthCode: h.generateAuthCode }));
 
-import { authorizeConnector } from './authorize';
+import { isNonSpendingApiKeyScope } from '@bike4mind/common';
+import { MCP_CONNECTOR_DEFAULT_SCOPES, authorizeConnector } from './authorize';
 
 const APP_URL = 'https://app.example';
 const client = {
   clientId: 'https://claude.example/c.json',
   name: 'Claude',
   redirectUris: ['https://claude.example/cb'],
+  verified: true,
 };
 
 type Body = Record<string, unknown>;
@@ -33,6 +35,7 @@ const call = async (
   extra: {
     exposureCeiling?: 'private' | 'organization' | 'public';
     redirectUri?: string;
+    client?: typeof client;
     spendingScopes?: string[];
     monthlySpendCap?: number;
   } = {}
@@ -54,7 +57,7 @@ const call = async (
     {
       user: { id: 'u1' } as never,
       userId: 'u1',
-      client,
+      client: extra.client ?? client,
       redirectUri: extra.redirectUri ?? 'https://claude.example/cb',
       scope,
       resource: `${APP_URL}/mcp`,
@@ -231,6 +234,7 @@ describe('authorizeConnector consent', () => {
       granted_scopes: ['me:read'],
       exposure_ceiling: 'organization',
       ceiling_options: ['private', 'organization', 'public'],
+      client_verified: true,
       spending_scopes: [],
       monthly_spend_cap: null,
       iss: APP_URL,
@@ -275,6 +279,7 @@ describe('authorizeConnector consent', () => {
       source: 'mcp-connector',
       exposureCeiling: 'organization',
       clientName: 'Claude',
+      clientUnverified: false,
     });
   });
 
@@ -297,14 +302,19 @@ describe('authorizeConnector consent', () => {
     expect(h.generateAuthCode).not.toHaveBeenCalled();
   });
 
-  it('gives a registered client whose id is not a URL no host', async () => {
+  it("shows a registered client's redirect host, since its id is not a URL", async () => {
     const res = { body: undefined as Body | undefined, status: () => res, json: (b: Body) => (res.body = b) };
     await authorizeConnector(
       res as never,
       {
         user: { id: 'u1' } as never,
         userId: 'u1',
-        client: { clientId: 'b4m-connector-1', name: 'Registered', redirectUris: ['https://r.example/cb'] },
+        client: {
+          clientId: 'b4m-connector-1',
+          name: 'Registered',
+          redirectUris: ['https://r.example/cb'],
+          verified: true,
+        },
         redirectUri: 'https://r.example/cb',
         scope: 'me:read',
         resource: `${APP_URL}/mcp`,
@@ -312,6 +322,90 @@ describe('authorizeConnector consent', () => {
       },
       vi.fn()
     );
-    expect(res.body).toMatchObject({ client_name: 'Registered', client_host: null });
+    expect(res.body).toMatchObject({ client_name: 'Registered', client_host: 'r.example' });
+  });
+});
+
+describe('authorizeConnector unverified client', () => {
+  const unverified = {
+    clientId: 'mcp_unverified',
+    name: 'Some app',
+    redirectUris: ['https://elsewhere.example/cb'],
+    verified: false,
+  };
+  const opts = (extra: { exposureCeiling?: 'private' | 'organization' | 'public' } = {}) => ({
+    client: unverified,
+    redirectUri: 'https://elsewhere.example/cb',
+    ...extra,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.APP_URL = APP_URL;
+    (h.tier as Mock).mockResolvedValue('full');
+    (h.findGrant as Mock).mockResolvedValue(null);
+  });
+
+  it('narrows the default scopes to the non-spending ones on a paid account, listing the rest as withheld', async () => {
+    const res = await call('', false, opts());
+    const expected = MCP_CONNECTOR_DEFAULT_SCOPES.filter(isNonSpendingApiKeyScope);
+    expect(expected.length).toBeGreaterThan(0);
+    expect(res.body).toMatchObject({ consent_required: true, scopes: expected, client_host: 'elsewhere.example' });
+    expect(res.body?.withheld_scopes).toEqual(MCP_CONNECTOR_DEFAULT_SCOPES.filter(s => !isNonSpendingApiKeyScope(s)));
+    // Literals, so a paid default misclassified as non-spending in common cannot slip into the expectation above.
+    const paidDefaults = ['datalake:query', 'functions:invoke', 'functions:author'];
+    expect(res.body?.withheld_scopes).toEqual(expect.arrayContaining(paidDefaults));
+    for (const s of paidDefaults) expect(res.body?.scopes).not.toContain(s);
+  });
+
+  it('narrows a requested spending scope away at consent on a paid account', async () => {
+    const res = await call('me:read ai:chat', false, opts());
+    expect(res.body).toMatchObject({ consent_required: true, scopes: ['me:read'], withheld_scopes: ['ai:chat'] });
+  });
+
+  it('mints a grant and code without the spending scope', async () => {
+    const res = await call('me:read ai:chat', true, opts());
+    expect(res.body).toEqual({ code: 'the-code', iss: APP_URL });
+    expect(h.upsertGrant).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: ['me:read'], clientUnverified: true })
+    );
+    expect(h.generateAuthCode).toHaveBeenCalledWith(expect.objectContaining({ scopes: ['me:read'] }));
+  });
+
+  it('refuses when nothing MCP-usable is left after narrowing, storing nothing', async () => {
+    const res = await call('ai:chat', true, opts());
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toMatchObject({ error: 'access_denied', paid_scopes: ['ai:chat'] });
+    expect(String(res.body?.error_description)).toContain('not verified');
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('keeps refusing spending scopes for an account without paid standing', async () => {
+    (h.tier as Mock).mockResolvedValue('nonSpending');
+    const res = await call('me:read ai:chat', false, opts());
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toMatchObject({ error: 'subscription_required', paid_scopes: ['ai:chat'] });
+  });
+
+  it('offers only the private ceiling to a paid account and flags the client', async () => {
+    const res = await call('me:read', false, opts());
+    expect(res.body).toMatchObject({ consent_required: true, ceiling_options: ['private'], client_verified: false });
+  });
+
+  it('refuses a ceiling above private for a paid account, storing nothing', async () => {
+    const res = await call('me:read', true, opts({ exposureCeiling: 'public' }));
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toMatchObject({ error: 'access_denied' });
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+    expect(h.generateAuthCode).not.toHaveBeenCalled();
+  });
+
+  it('records the grant as from an unverified client', async () => {
+    const res = await call('me:read notebooks:read', true, opts());
+    expect(res.body).toEqual({ code: 'the-code', iss: APP_URL });
+    expect(h.upsertGrant).toHaveBeenCalledWith(
+      expect.objectContaining({ clientId: 'mcp_unverified', exposureCeiling: 'private', clientUnverified: true })
+    );
   });
 });

@@ -141,6 +141,11 @@ vi.mock('@bike4mind/common', () => ({
   CreditHolderType: { User: 'User' },
 }));
 
+// Gear promotions are covered against a real database in promotionClaim.e2e.test.ts.
+vi.mock('@server/services/gears/promotions', () => ({
+  promotionsByGear: async () => new Map(),
+}));
+
 vi.mock('@server/services/gears/socialParty', () => ({
   hasQualifyingProjectCollaborator: (...a: unknown[]) => mocks.projectCollaboratorQualifies(...a),
 }));

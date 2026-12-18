@@ -143,7 +143,9 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/dlq/replay` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 2: `components/admin/DlqTriageRecommendation.tsx`, `hooks/data/dlqManagement.ts` |
 | `/api/admin/dlq/triage` | GET, POST | jwt | - | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/DlqTriageRecommendation.tsx` |
 | `/api/admin/elevenlabs-usage` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useElevenLabsUsage.ts` |
+| `/api/admin/email/assets` | POST | jwt | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImageUploadButton.tsx` |
 | `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
+| `/api/admin/email/image-preflight` | POST | jwt | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImagePreflightPanel.tsx` |
 | `/api/admin/email/jobs` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]` | GET, PUT | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]/analytics` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
@@ -871,7 +873,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/explore` | GET | jwt | - | - | no | - | 0 |
+| `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 
 ### external-image
 
@@ -1248,6 +1250,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/oauth/openid-configuration` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/protected-resource` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/refresh` | POST | handler | - | - | no | - | 0 |
+| `/api/oauth/register` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/token` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/userinfo` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 0 |
 
@@ -1429,6 +1432,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/publish/artifact/upload-url` | POST | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/artifacts` | GET, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 2: `components/artifacts/library/ArtifactManageAccessModal.tsx`, `utils/publishApi.ts` |
 | `/api/publish/artifacts/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
+| `/api/publish/artifacts/[id]/reactions/[type]` | PUT, DELETE | jwt | - | - | no | - | 0 |
 | `/api/publish/artifacts/[id]/report` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/event` | POST | optional | - | - | no | - | 0 |
 | `/api/publish/fabfile` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |

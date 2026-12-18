@@ -153,6 +153,13 @@ describe('BobApiClient', () => {
     expect(await failureOf(clientWith({ get }).getRun(RUN_ID))).toMatchObject({ retryAfterMs: 30_000 });
   });
 
+  it('keeps the field a start refusal names', async () => {
+    const line = "Bob couldn't find a site at acme.invalid. Check the spelling of the address.";
+    const post = vi.fn().mockRejectedValue(httpError(400, { ok: false, error: line, field: 'url' }));
+    const error = await failureOf(clientWith({ post }).startRun({ url: 'acme.invalid', runId: RUN_ID }));
+    expect(error.toFailure()).toEqual({ ok: false, kind: 'failed', error: line, field: 'url' });
+  });
+
   it('never passes the axios error (and its request config) on', async () => {
     const get = vi.fn().mockRejectedValue(httpError(500));
     const error = await failureOf(clientWith({ get }).getRun(RUN_ID));
@@ -189,16 +196,14 @@ describe('BobApiClient', () => {
   });
 
   it("keeps a re-check's 409 and 429 refusals in Bob's words, with their limit and wait", async () => {
-    const crawl = vi
-      .fn()
-      .mockRejectedValue(
-        httpError(409, {
-          ok: false,
-          error: 'This site asks Bob to wait 30 seconds.',
-          limit: 'crawl-delay',
-          retryAfterMs: 30_000,
-        })
-      );
+    const crawl = vi.fn().mockRejectedValue(
+      httpError(409, {
+        ok: false,
+        error: 'This site asks Bob to wait 30 seconds.',
+        limit: 'crawl-delay',
+        retryAfterMs: 30_000,
+      })
+    );
     expect((await failureOf(clientWith({ post: crawl }).recheck({ runId: RUN_ID, checkId: 'x' }))).toFailure()).toEqual(
       {
         ok: false,
@@ -214,16 +219,14 @@ describe('BobApiClient', () => {
     expect(
       (await failureOf(clientWith({ post: notRecheckable }).recheck({ runId: RUN_ID, checkId: 'x' }))).toFailure()
     ).toEqual({ ok: false, kind: 'refused', error: 'Security checks cannot be re-checked.' });
-    const busy = vi
-      .fn()
-      .mockRejectedValue(
-        httpError(429, {
-          ok: false,
-          error: 'A re-check on this run is already running.',
-          limit: 'busy',
-          retryAfterMs: 2_000,
-        })
-      );
+    const busy = vi.fn().mockRejectedValue(
+      httpError(429, {
+        ok: false,
+        error: 'A re-check on this run is already running.',
+        limit: 'busy',
+        retryAfterMs: 2_000,
+      })
+    );
     expect(await failureOf(clientWith({ post: busy }).recheck({ runId: RUN_ID, checkId: 'x' }))).toMatchObject({
       kind: 'refused',
       limit: 'busy',

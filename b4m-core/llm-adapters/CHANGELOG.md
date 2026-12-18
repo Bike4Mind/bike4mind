@@ -1,5 +1,12 @@
 # @bike4mind/llm-adapters
 
+## 2.15.5
+
+### Patch Changes
+
+- Updated dependencies [[`ab61841`](https://github.com/Bike4Mind/bike4mind/commit/ab61841a311ff097f09df4a33ca86fcca870efff), [`3fc2808`](https://github.com/Bike4Mind/bike4mind/commit/3fc2808931c431527e51b934fc772988ef67a3ae), [`9dbd306`](https://github.com/Bike4Mind/bike4mind/commit/9dbd306e982e9703c58ac7b63909ca149c16c3f8), [`3f76124`](https://github.com/Bike4Mind/bike4mind/commit/3f761244c0698379ea8e6dbe615df0987c37f378), [`8cf8724`](https://github.com/Bike4Mind/bike4mind/commit/8cf8724ec4b10816642ebcd85c991b47edd0e040), [`ce686e7`](https://github.com/Bike4Mind/bike4mind/commit/ce686e776fa651beea1765aaf731b1af4e54bd70), [`2796a8a`](https://github.com/Bike4Mind/bike4mind/commit/2796a8a97c4dbef1de8693c598c90edc07c6aacd), [`d79ba1d`](https://github.com/Bike4Mind/bike4mind/commit/d79ba1d09951ecbe277b884ec5f61155904c5be6), [`68d6c7d`](https://github.com/Bike4Mind/bike4mind/commit/68d6c7d09037f1370aca035208fcd3fdd108fc76), [`28e916a`](https://github.com/Bike4Mind/bike4mind/commit/28e916a934ea37a811add1561de069f09b574d7c)]:
+  - @bike4mind/common@35.12.0
+
 ## 2.15.4
 
 ### Patch Changes

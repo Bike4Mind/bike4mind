@@ -226,7 +226,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
   const server = new HostServer(runtime, relay, logger, control, clientRequests);
   if (indexer) {
     runtime.store.setWriteObserver(indexer);
-    void messageSearchLoaded.then(() => indexer.backfill());
+    void messageSearchLoaded.then(() => indexer.start());
   }
 
   return {

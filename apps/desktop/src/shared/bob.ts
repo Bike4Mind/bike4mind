@@ -226,6 +226,8 @@ export interface BobFailure {
   retryAfterMs?: number;
   /** The re-check limit that refused the request, when it named one. */
   limit?: BobRecheckLimit;
+  /** The request field the server named as the problem (`url`), so the form shows it there. */
+  field?: string;
 }
 
 export type BobResult<T extends object> = ({ ok: true } & T) | BobFailure;

@@ -8,6 +8,7 @@ interface FakeSession {
   voiceReservedCredits: number | null;
   voiceSessionStartedAt: Date | null;
   voiceBilledCredits?: number;
+  voiceConnectedAt?: Date | null;
   voiceLastActivityAt?: Date | null;
   voiceHoldUserId?: string | null;
   voiceHoldApiKeyId?: string | null;
@@ -118,6 +119,7 @@ vi.mock('@bike4mind/database', () => ({
       if (state.failActivity) throw new Error('mongo blip');
       const open = state.session.voiceSessionStartedAt;
       if (open && (!holdStartedAt || holdStartedAt.getTime() === open.getTime())) {
+        state.session.voiceConnectedAt ??= at;
         state.session.voiceLastActivityAt = at;
       }
     },
@@ -158,6 +160,10 @@ vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async impor
 vi.mock('@bike4mind/database/models/billing/UsageEventModel', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
   usageEventRepository: (await import('@bike4mind/database')).usageEventRepository,
+}));
+const { recordVoiceCall } = vi.hoisted(() => ({ recordVoiceCall: vi.fn() }));
+vi.mock('@bike4mind/database/models/billing/VoiceCallModel', () => ({
+  voiceCallRepository: { recordEnded: recordVoiceCall },
 }));
 vi.mock('@bike4mind/database/models/billing/exchangeAttribution', async importOriginal => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -220,6 +226,69 @@ describe('voiceSessionEnded realtime billing', () => {
     logger.error.mockClear();
     keySpend.findSpendState.mockReset().mockResolvedValue(null);
     keySpend.incrementSpend.mockReset().mockResolvedValue(undefined);
+    recordVoiceCall.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('records the call as finished only when it closes, from its first response, with everything it paid', async () => {
+    const startedAt = state.session.voiceSessionStartedAt as Date;
+    await send(30, 'resp-1');
+    const connectedAt = state.session.voiceConnectedAt as Date;
+    await send(25, 'resp-2');
+    expect(recordVoiceCall).not.toHaveBeenCalled();
+
+    await send(15);
+
+    expect(recordVoiceCall).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        userId: 'u1',
+        sessionId: 's1',
+        provider: 'openai',
+        connectedAt,
+        chargedCredits: charged(),
+        holdStartedAt: startedAt,
+      })
+    );
+    expect(connectedAt.getTime()).toBeGreaterThan(startedAt.getTime());
+    const { endedAt } = recordVoiceCall.mock.calls[0][0] as { endedAt: Date };
+    expect(endedAt.getTime()).toBeGreaterThanOrEqual(startedAt.getTime() + 60_000);
+    expect(endedAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('records no finished call for a hold closed without a conversation, though it pays its floor', async () => {
+    await send(0);
+
+    expect(charged()).toBeGreaterThan(0);
+    expect(recordVoiceCall).not.toHaveBeenCalled();
+  });
+
+  it('records no finished call for a replayed close or a hold another settler claimed', async () => {
+    await send(30, 'resp-1');
+    await send(30);
+    await send(30);
+    expect(recordVoiceCall).toHaveBeenCalledTimes(1);
+
+    recordVoiceCall.mockClear();
+    state.session = {
+      ...state.session,
+      voiceSessionStartedAt: new Date(Date.now() - 60_000),
+      voiceReservedCredits: HOLD,
+      voiceBilledCredits: 0,
+    };
+    state.beforeClaim = () => {
+      state.session.voiceSessionStartedAt = new Date();
+    };
+    await send(0);
+    expect(recordVoiceCall).not.toHaveBeenCalled();
+  });
+
+  it('still settles the close when the finished-call write fails', async () => {
+    recordVoiceCall.mockRejectedValue(new Error('mongo blip'));
+
+    await send(30, 'resp-1');
+    await send(30);
+
+    expect(state.session.voiceSessionStartedAt).toBeNull();
+    expect(charged()).toBeGreaterThan(0);
   });
 
   it('reads fresh credit enforcement for each settlement frame', async () => {

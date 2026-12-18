@@ -21,6 +21,7 @@ import GridViewIcon from '@mui/icons-material/GridView';
 import type { ArtifactAccessLevel, ArtifactListFacets } from '@bike4mind/common';
 import { useArtifactLibrary } from '@client/app/hooks/data/artifacts';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
+import { useSlashToFocus } from '@client/app/hooks/useSlashToFocus';
 import { useArtifactLibraryView, type ArtifactLibraryView } from '@client/app/stores/useArtifactLibraryView';
 import { PUBLISH_ACCESS_META } from '@client/app/components/common/PublishAccessBadge';
 import { ArtifactLibraryTable, ArtifactLibraryTableSkeleton } from './ArtifactLibraryTable';
@@ -50,21 +51,6 @@ const toggle = <T,>(values: readonly T[] | undefined, value: T): T[] =>
 
 const typeCount = (facets: ArtifactListFacets | undefined, types: readonly string[]) =>
   facets ? types.reduce((sum, type) => sum + (facets.byType[type] ?? 0), 0) : undefined;
-
-/** `/` focuses the search from anywhere on the page that is not already taking text. */
-function useSlashToFocus(input: React.RefObject<HTMLInputElement | null>) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      event.preventDefault();
-      input.current?.focus();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [input]);
-}
 
 export type ArtifactLibraryProps = {
   /** The filters, held in the `/artifacts` URL. */

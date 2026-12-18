@@ -7,6 +7,7 @@ import {
   isInternalOnlyAudience,
   isInternalStaffEmail,
   meetsAdminPermissionRequirement,
+  TYPED_CONFIRM_RECIPIENT_THRESHOLD,
 } from '@bike4mind/common';
 import { emailSendAttemptRepository } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
 import { BadRequestError, ConflictError, ForbiddenError } from '../utils/errors';
@@ -105,8 +106,9 @@ export function assertTestAddressesAllowed(
  * schedule; the scheduler cron runs assertScheduledCampaignSendAllowed instead):
  * - a campaign that has delivered to real recipients is never sent again (clone it instead);
  * - a send must reach someone;
- * - a send to anyone outside the staff domains needs `confirmRecipientCount` equal to the freshly
- *   resolved recipient count, so an admin cannot email the whole user base by a stray click.
+ * - a send to anyone outside the staff domains that reaches TYPED_CONFIRM_RECIPIENT_THRESHOLD or more
+ *   recipients needs `confirmRecipientCount` equal to the freshly resolved recipient count, so an admin
+ *   cannot email the whole user base by a stray click.
  * - a send that reaches anyone outside the staff domains needs a session sender (never a key, MCP or chat
  *   tool: 403 `internal_only_for_agents`) holding EMAIL_CAMPAIGNS_BROAD_SEND.
  * Test sends go only to the typed test addresses, so they skip the resend and count checks; they count as
@@ -133,7 +135,11 @@ export async function assertCampaignSendAllowed(input: {
 
   const audience = await resolveSendableAudience({ ...input, staffDomains });
   if (!audience.internalOnly) assertMaySendBroadly(input.sender, false);
-  if (!audience.internalOnly && input.confirmRecipientCount !== audience.recipientCount) {
+  if (
+    !audience.internalOnly &&
+    audience.recipientCount >= TYPED_CONFIRM_RECIPIENT_THRESHOLD &&
+    input.confirmRecipientCount !== audience.recipientCount
+  ) {
     throw new BadRequestError(
       `This audience has ${audience.recipientCount} recipients. Type that number to confirm the send.`
     );
@@ -181,9 +187,19 @@ export async function assertScheduledCampaignSendAllowed(job: {
     filter: job.recipientFilter,
     staffDomains: configuredInternalStaffDomains(),
   });
-  if (!audience.internalOnly && typeof job.confirmedRecipientCount !== 'number') {
+  const confirmedCount = job.confirmedRecipientCount;
+  if (!audience.internalOnly && typeof confirmedCount !== 'number') {
     throw new BadRequestError(
       'This audience reaches people outside the staff domains, but no recipient count was confirmed when it was scheduled.'
+    );
+  }
+  if (
+    typeof confirmedCount === 'number' &&
+    audience.recipientCount >= TYPED_CONFIRM_RECIPIENT_THRESHOLD &&
+    confirmedCount < TYPED_CONFIRM_RECIPIENT_THRESHOLD
+  ) {
+    throw new BadRequestError(
+      `This audience has grown to ${audience.recipientCount} recipients since it was scheduled. Reschedule it and type the count to confirm.`
     );
   }
   return audience;

@@ -54,3 +54,10 @@ export function commitUrl(ciRunUrl: string, sha: string): string | undefined {
   const repo = /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/actions\/runs\//.exec(ciRunUrl)?.[1];
   return repo && sha ? `${repo}/commit/${sha}` : undefined;
 }
+
+const compactAxis = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 3 });
+
+/** Y-axis tick: 36000 -> "36K", 125000 -> "125K"; below 10000 as is, since 4 digits fit the 40px axis. */
+export function formatAxisTick(value: number): string {
+  return Math.abs(value) < 10_000 ? String(value) : compactAxis.format(value);
+}

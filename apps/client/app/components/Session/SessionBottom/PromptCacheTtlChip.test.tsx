@@ -63,4 +63,20 @@ describe('PromptCacheTtlChip', () => {
     expect(screen.queryByTestId('prompt-cache-ttl-option-1h')).toBeNull();
     expect(screen.getByTestId('prompt-cache-ttl-menu').textContent).toContain('caches the chat for 5 minutes');
   });
+
+  it('names the current TTL in its tooltip, and shows none when the expiry hint owns it', async () => {
+    const { unmount } = render(<PromptCacheTtlChip value="1h" prices={prices} onChange={vi.fn()} />, {
+      wrapper: TestWrapper,
+    });
+    fireEvent.mouseOver(screen.getByTestId('prompt-cache-ttl-chip'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Prompt cache: 1 hour');
+    unmount();
+
+    render(<PromptCacheTtlChip value="1h" prices={prices} onChange={vi.fn()} showTooltip={false} />, {
+      wrapper: TestWrapper,
+    });
+    fireEvent.mouseOver(screen.getByTestId('prompt-cache-ttl-chip'));
+    await new Promise(r => setTimeout(r, 50));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
 });

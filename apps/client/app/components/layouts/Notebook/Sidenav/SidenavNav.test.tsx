@@ -301,6 +301,52 @@ describe('SidenavNav Gears row tag', () => {
   });
 });
 
+// At 150% text on a 375px phone the Start here chip took the whole row: the Gears label measured
+// 0px and the chip ran to x=354, past the drawer edge at x=345. jsdom has no layout, so these pin
+// the style contract: the row wraps the tag under the label, and the tag shrinks (ellipsis) only
+// when a line of its own is still too narrow.
+describe('SidenavNav Gears row at 150% text on a 375px phone', () => {
+  const gearsRow = () => screen.getByTestId('sidenav-nav-gears');
+  const expectTagGivesWay = (row: HTMLElement, label: string, tag: HTMLElement) => {
+    expect(getComputedStyle(row).flexWrap).toBe('wrap');
+    expect(getComputedStyle(row).height).toBe('auto');
+    expect(within(row).getByText(label)).toBeInTheDocument();
+    expect(getComputedStyle(tag).minWidth).toMatch(/^0(px)?$/);
+    expect(getComputedStyle(tag).maxWidth).toBe('100%');
+    expect(getComputedStyle(tag.parentElement as HTMLElement).flexShrink).not.toBe('0');
+  };
+
+  it('wraps the Start here chip under the label, keeping the full credits text', () => {
+    useGearsNavSignalMock.mockReturnValue({ startHere: true, startHereCredits: 9250, claimableCount: 0 });
+    renderNav();
+    const chip = screen.getByTestId('sidenav-gears-start-here');
+    expectTagGivesWay(gearsRow(), 'Gears', chip);
+    expect(chip).toHaveTextContent(`Start here, +${(9250).toLocaleString('en')} credits`);
+  });
+
+  it('gives the Claim chip the same room', () => {
+    useGearsNavSignalMock.mockReturnValue({ startHere: false, startHereCredits: 0, claimableCount: 3 });
+    renderNav();
+    expectTagGivesWay(gearsRow(), 'Gears', screen.getByTestId('sidenav-gears-rewards'));
+  });
+
+  it("gives an overlay row's tag the same room, since every tagged row shares the layout", () => {
+    navItems.push({ path: '/launch', label: 'Launch Pad', sidebar: true, useSidebarTag: () => 'New' });
+    renderNav();
+    expectTagGivesWay(
+      screen.getByTestId('sidenav-nav-premium-launch'),
+      'Launch Pad',
+      screen.getByTestId('sidenav-nav-premium-launch-tag')
+    );
+  });
+
+  it('leaves a row without a tag at its fixed one-line height', () => {
+    renderNav();
+    expect(getComputedStyle(gearsRow()).flexWrap).not.toBe('wrap');
+    expect(getComputedStyle(gearsRow()).height).toBe('32px');
+  });
+});
+
 describe('SidenavNav Studio row', () => {
   const studioRow = () => screen.queryByTestId('sidenav-nav-studio');
   const usable = { data: [{ id: 'some-model' }] };

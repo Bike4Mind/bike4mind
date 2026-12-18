@@ -29,6 +29,7 @@ export function useLocalHistory(query: string, mode: ChatSessionMode) {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<SearchState | null>(null);
   const [messageSearch, setMessageSearchState] = useState<MessageSearchState | null>(null);
+  const [messageSearchError, setMessageSearchError] = useState<string | null>(null);
   const [indexing, setIndexing] = useState<IndexingProgress | null>(null);
   const retry = useCallback(() => setRevision(current => current + 1), []);
 
@@ -85,7 +86,14 @@ export function useLocalHistory(query: string, mode: ChatSessionMode) {
 
   const current = needle && state?.key === key ? state : null;
   const setMessageSearch = useCallback(async (change: { enabled?: boolean; nudgeDismissed?: true }) => {
-    setMessageSearchState(await hostChat.setMessageSearch(change));
+    setMessageSearchError(null);
+    try {
+      setMessageSearchState(await hostChat.setMessageSearch(change));
+    } catch (error) {
+      setMessageSearchError(
+        `Could not change message search. ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
   }, []);
   return {
     messages: current?.messages ?? NO_RESULTS,
@@ -97,5 +105,6 @@ export function useLocalHistory(query: string, mode: ChatSessionMode) {
     indexing,
     messageSearch,
     setMessageSearch,
+    messageSearchError,
   };
 }

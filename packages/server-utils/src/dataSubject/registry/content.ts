@@ -144,6 +144,20 @@ export const contentHolders = {
     kind: 'holder',
     references: [{ path: 'updatedBy', matchBy: 'userId', action: 'anonymize' }],
   },
+  // A bonus attached to a campaign; the people who created or activated it are only attribution.
+  GearPromotion: {
+    kind: 'holder',
+    references: [
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize' },
+      { path: 'activatedBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
+  GearPromotionCampaign: { kind: 'noUserData', note: 'Per-campaign bonus settings; no user reference.' },
+  // What one person earned from one campaign's bonuses. The credits themselves stay on the ledger.
+  GearPromotionEarning: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   GearStamp: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
@@ -227,6 +241,12 @@ export const contentHolders = {
       { path: 'agentUpdatePermission.grantedBy', matchBy: 'userId', action: 'anonymize' },
     ],
     secretPaths: ['shareTokens.token', 'accessGate.passphraseHash'],
+  },
+  // A viewer's Explore reactions are theirs alone: they go with the account. The page's totals are
+  // recomputed from the remaining rows by runExploreScores.
+  PublishedArtifactReaction: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
   // Moderation record about someone else's artifact: the report stays, the reporter's identity goes.
   PublishedArtifactReport: {
