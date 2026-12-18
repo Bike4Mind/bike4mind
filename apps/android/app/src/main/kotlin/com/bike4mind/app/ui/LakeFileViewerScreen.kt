@@ -3,6 +3,7 @@ package com.bike4mind.app.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -58,6 +59,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.content.FileProvider
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
@@ -95,10 +97,10 @@ internal sealed interface LakeViewerState {
 /**
  * One lake file: markdown and text drawn in place, images zoomable, PDFs page by page, anything else handed to
  * another app. Bytes come from the presigned URL through [AppGraph.downloadLakeFile], never the authed client.
+ * Owns the load, the temporary copies and the handoff; [LakeFileViewerScreen] draws the result.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LakeFileViewerScreen(graph: AppGraph, lakeId: String, file: LakeFile, onBack: () -> Unit) {
+fun LakeFileViewerRoute(graph: AppGraph, lakeId: String, file: LakeFile, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -116,62 +118,92 @@ fun LakeFileViewerScreen(graph: AppGraph, lakeId: String, file: LakeFile, onBack
         state = LakeViewerState.Loading
         state = loadLakeFile(graph, lakeId, file)
     }
+    // A file only another app can show is handed off as soon as it lands; the notice keeps a button to do it again.
+    val external = (state as? LakeViewerState.External)?.file
+    LaunchedEffect(external) { external?.let(openExternally) }
     // A PDF copy exists only to be drawn here (or offered to another app when it cannot be); a file handed to
     // another app stays until the lakes close.
     val drawnCopy = (state as? LakeViewerState.Pdf)?.file ?: (state as? LakeViewerState.Failed)?.external
     DisposableEffect(drawnCopy) { onDispose { drawnCopy?.takeIf { it !in handedOff }?.delete() } }
 
+    LakeFileViewerScreen(
+        fileName = file.fileName,
+        state = state,
+        onBack = onBack,
+        onRetry = { attempt++ },
+        onOpenExternally = openExternally,
+        onPdfUnreadable = { pdf -> state = LakeViewerState.Failed(null, external = pdf) },
+        modifier = modifier,
+        snackbarHostState = snackbar,
+    )
+}
+
+/**
+ * The file with its top bar, drawn from [state] alone. Internal because [LakeViewerState] is. [onPdfUnreadable]
+ * gets the PDF copy that could not be drawn, so it can be offered to another app.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LakeFileViewerScreen(
+    fileName: String,
+    state: LakeViewerState,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenExternally: (File) -> Unit,
+    onPdfUnreadable: (File) -> Unit,
+    modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+) {
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { TopBarTitle(file.fileName) },
+                title = { TopBarTitle(fileName) },
                 navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("lake-file-back-btn")) },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-            when (val shown = state) {
+            when (state) {
                 LakeViewerState.Loading -> Centered(tag = "lake-file-loading") { CircularProgressIndicator() }
                 LakeViewerState.StillProcessing -> Notice(
                     title = stringResource(R.string.lake_file_processing_title),
                     body = stringResource(R.string.lake_file_processing_body),
                     tag = "lake-file-processing",
-                    action = stringResource(R.string.action_try_again) to { attempt++ },
+                    action = stringResource(R.string.action_try_again) to onRetry,
                     actionTag = "lake-file-retry-btn",
                 )
                 is LakeViewerState.Failed -> {
-                    val error = shown.error
+                    val error = state.error
+                    val external = state.external
                     Notice(
                         title = stringResource(R.string.lake_file_open_failed),
                         body = when {
-                            shown.message != null -> stringResource(shown.message)
+                            state.message != null -> stringResource(state.message)
                             error != null -> lakeErrorMessage(error)
                             else -> stringResource(R.string.lake_file_pdf_unreadable)
                         },
                         tag = "lake-file-error",
                         liveRegion = LiveRegionMode.Assertive,
                         action = when {
-                            shown.external != null -> stringResource(R.string.lake_file_open_externally) to { openExternally(shown.external) }
-                            error?.isRetryable == true -> stringResource(R.string.action_try_again) to { attempt++ }
+                            external != null -> stringResource(R.string.lake_file_open_externally) to { onOpenExternally(external) }
+                            error?.isRetryable == true -> stringResource(R.string.action_try_again) to onRetry
                             else -> null
                         },
                         actionTag = "lake-file-error-btn",
                     )
                 }
-                is LakeViewerState.Text -> TextFile(shown)
-                is LakeViewerState.Picture -> ZoomableImage(shown.bitmap, stringResource(R.string.lake_file_zoom_hint, file.fileName))
-                is LakeViewerState.Pdf -> PdfPages(shown.file, onUnreadable = { state = LakeViewerState.Failed(null, external = shown.file) })
-                is LakeViewerState.External -> {
-                    LaunchedEffect(shown.file) { openExternally(shown.file) }
-                    Notice(
-                        title = stringResource(R.string.lake_file_external_title),
-                        body = stringResource(R.string.lake_file_external_body),
-                        tag = "lake-file-external",
-                        action = stringResource(R.string.lake_file_open_externally) to { openExternally(shown.file) },
-                        actionTag = "lake-file-open-externally-btn",
-                    )
-                }
+                is LakeViewerState.Text -> TextFile(state)
+                is LakeViewerState.Picture -> ZoomableImage(state.bitmap, stringResource(R.string.lake_file_zoom_hint, fileName))
+                is LakeViewerState.Pdf -> PdfPages(state.file, onUnreadable = { onPdfUnreadable(state.file) })
+                is LakeViewerState.External -> Notice(
+                    title = stringResource(R.string.lake_file_external_title),
+                    body = stringResource(R.string.lake_file_external_body),
+                    tag = "lake-file-external",
+                    action = stringResource(R.string.lake_file_open_externally) to { onOpenExternally(state.file) },
+                    actionTag = "lake-file-open-externally-btn",
+                )
             }
         }
     }
@@ -409,3 +441,69 @@ private const val MAX_PAGE_PX = 2048
 private const val PAGE_ASPECT = 0.77f
 private const val MIN_PAGE_ASPECT = 0.05f
 private const val MAX_PAGE_ASPECT = 20f
+
+@Composable
+private fun LakeFileViewerPreview(state: LakeViewerState, fileName: String = "Onboarding guide.md") {
+    B4MTheme {
+        LakeFileViewerScreen(fileName = fileName, state = state, onBack = {}, onRetry = {}, onOpenExternally = {}, onPdfUnreadable = {})
+    }
+}
+
+@Preview(name = "Markdown", showBackground = true)
+@Preview(name = "Markdown, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeFileMarkdownPreview() {
+    LakeFileViewerPreview(
+        LakeViewerState.Text("# Onboarding\n\nWelcome to the team. Start with **Product docs**, then:\n\n- Set up your laptop\n- Read the style guide", truncated = false, markdown = true),
+    )
+}
+
+@Preview(name = "Plain text, truncated", showBackground = true)
+@Composable
+private fun LakeFileTextTruncatedPreview() {
+    LakeFileViewerPreview(
+        LakeViewerState.Text("2026-12-16 09:00 start\n2026-12-16 09:01 sync 42 files\n2026-12-16 09:02 done", truncated = true, markdown = false),
+        fileName = "sync.log",
+    )
+}
+
+@Preview(name = "Image", showBackground = true)
+@Composable
+private fun LakeFileImagePreview() {
+    val bitmap = remember { Bitmap.createBitmap(PREVIEW_IMAGE_PX, PREVIEW_IMAGE_PX, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GRAY) } }
+    LakeFileViewerPreview(LakeViewerState.Picture(bitmap), fileName = "Release photo.png")
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Preview(name = "Loading, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeFileLoadingPreview() {
+    LakeFileViewerPreview(LakeViewerState.Loading)
+}
+
+@Preview(name = "Still processing", showBackground = true)
+@Composable
+private fun LakeFileProcessingPreview() {
+    LakeFileViewerPreview(LakeViewerState.StillProcessing)
+}
+
+@Preview(name = "Load failed", showBackground = true)
+@Preview(name = "Load failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeFileFailedPreview() {
+    LakeFileViewerPreview(LakeViewerState.Failed(LakeError.Offline))
+}
+
+@Preview(name = "PDF unreadable", showBackground = true)
+@Composable
+private fun LakeFilePdfUnreadablePreview() {
+    LakeFileViewerPreview(LakeViewerState.Failed(null, external = File("Pricing sheet.pdf")), fileName = "Pricing sheet.pdf")
+}
+
+@Preview(name = "Opened in another app", showBackground = true)
+@Composable
+private fun LakeFileExternalPreview() {
+    LakeFileViewerPreview(LakeViewerState.External(File("Budget.xlsx")), fileName = "Budget.xlsx")
+}
+
+private const val PREVIEW_IMAGE_PX = 64
