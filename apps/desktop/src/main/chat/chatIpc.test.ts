@@ -16,6 +16,7 @@ import { withSourcesBlock } from '@shared/replySources';
 import { numberTurnSources } from '@shared/webSearch';
 import { registerSessionCreateIpc, type SessionCreation } from './sessionCreateIpc';
 import { registerSessionExportIpc } from './sessionExportIpc';
+import { readZipEntry } from './zipEntry.testUtil';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { SIDEBAR_SESSION_ID_MAX_LENGTH } from '@shared/sidebarSections';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
@@ -362,6 +363,7 @@ describe('sessionExportIpc', () => {
     ])('rejects %s without opening a dialog', async (_case, sessionId, messageId) => {
       await expect(ctx.exportReply(sessionId, messageId)).rejects.toThrow();
       expect(ctx.deps.pickSavePath).not.toHaveBeenCalled();
+      expect(ctx.deps.logError).toHaveBeenCalledOnce();
     });
 
     it('offers Markdown then Word under a reply name in Downloads', async () => {
@@ -401,6 +403,14 @@ describe('sessionExportIpc', () => {
       expect(path).toBe('/x/Reply.DOCX');
       expect(Buffer.isBuffer(content)).toBe(true);
       expect((content as Buffer).subarray(0, 2).toString()).toBe('PK');
+    });
+
+    it('carries the Sources block into a cited reply saved as Word', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/cited.docx');
+      await ctx.exportReply('session-2', 'r1');
+      const xml = readZipEntry(ctx.deps.writeFile.mock.calls[0][1] as Buffer, 'word/document.xml');
+      expect(xml).toContain('Sources:');
+      expect(xml).toContain('https://www.example.com/a');
     });
 
     it('reports the failed format and logs when the write throws', async () => {

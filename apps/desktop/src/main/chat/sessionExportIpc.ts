@@ -47,7 +47,7 @@ function isExportFormat(value: unknown): value is ChatSessionExportFormat {
 
 /** Saves a conversation in the format the renderer asked for, to the path picked in a save dialog that offers only that format. */
 export function registerSessionExportIpc(ipc: Pick<IpcMain, 'handle'>, deps: SessionExportDeps): void {
-  // Reveal acts only on a path this handler wrote, so the renderer cannot point it at an arbitrary file.
+  // Reveal acts only on a path one of the export handlers wrote, so the renderer cannot point it at an arbitrary file.
   const saved = new Set<string>();
   const remember = (path: string) => {
     saved.delete(path);
@@ -83,15 +83,21 @@ export function registerSessionExportIpc(ipc: Pick<IpcMain, 'handle'>, deps: Ses
   ipc.handle(
     IPC_CHANNELS.chatExportReply,
     async (event, sessionId: unknown, messageId: unknown): Promise<ChatReplyExportResult> => {
-      if (typeof sessionId !== 'string' || !isValidSessionId(sessionId)) throw new Error('Not a notebook id.');
+      // The renderer shows only a generic failure toast, so the reason a reply is refused goes to the log.
+      const refuse = (reason: string): Error => {
+        const error = new Error(reason);
+        deps.logError('EXPORT: refused a reply export', error);
+        return error;
+      };
+      if (typeof sessionId !== 'string' || !isValidSessionId(sessionId)) throw refuse('Not a notebook id.');
       if (typeof messageId !== 'string' || messageId.length === 0 || messageId.length > MESSAGE_ID_MAX_LENGTH) {
-        throw new Error('Not a message id.');
+        throw refuse('Not a message id.');
       }
       const session = await deps.sessions.get(sessionId);
-      if (!session) throw new Error('That notebook no longer exists.');
+      if (!session) throw refuse('That notebook no longer exists.');
       const message = session.messages.find(candidate => candidate.id === messageId);
-      if (!message || message.role !== 'assistant') throw new Error('Not a reply in this notebook.');
-      if (message.content.trim() === '') throw new Error('That reply is empty.');
+      if (!message || message.role !== 'assistant') throw refuse('Not a reply in this notebook.');
+      if (message.content.trim() === '') throw refuse('That reply is empty.');
       const path = await deps.pickSavePath(event.sender, {
         title: 'Export reply',
         defaultPath: join(deps.downloadsDirectory(), `${sanitizeFilename(session.title)} - reply.md`),
