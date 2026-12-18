@@ -154,6 +154,9 @@ const api: DesktopApi = {
     recheck: request => ipcRenderer.invoke(IPC_CHANNELS.bobRecheck, request),
     watch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobWatch, runId),
     unwatch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobUnwatch, runId),
+    history: request => ipcRenderer.invoke(IPC_CHANNELS.bobHistory, request),
+    updateRun: update => ipcRenderer.invoke(IPC_CHANNELS.bobUpdateRun, update),
+    deleteRun: id => ipcRenderer.invoke(IPC_CHANNELS.bobDeleteRun, id),
     onRunChanged: listener => {
       const handler = (_event: unknown, event: BobRunChangedEvent) => listener(event);
       ipcRenderer.on(IPC_CHANNELS.bobRunChanged, handler);

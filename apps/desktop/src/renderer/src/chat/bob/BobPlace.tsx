@@ -15,6 +15,7 @@ import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
 import { BobReportPlaceholder } from './BobReportPlaceholder';
+import { BobSidebar, type BobStartedRun } from './BobSidebar';
 import { readOpenRun, writeOpenRun } from './runMemory';
 import { formatElapsed, siteHost } from './siteHost';
 import { useBobRun, type BobRunStop } from './useBobRun';
@@ -70,7 +71,7 @@ function quotaLine(quota: BobQuota): string {
     : 'No reads left today.';
 }
 
-function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) => void }) {
+function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string, url: string) => void }) {
   const { selection } = useAccountSelection();
   const payer = selection?.selected ?? null;
   const [url, setUrl] = useState('');
@@ -110,7 +111,7 @@ function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) 
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
     if (result.ok) {
-      onStarted(result.runId);
+      onStarted(result.runId, trimmed);
       return;
     }
     setFailure(result);
@@ -322,13 +323,38 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
     },
     [accountKey]
   );
+  const [started, setStarted] = useState<BobStartedRun | null>(null);
+  const onStarted = useCallback(
+    (next: string, url: string) => {
+      setStarted({ runId: next, url, createdAt: new Date().toISOString() });
+      open(next);
+    },
+    [open]
+  );
+  const onDeleted = useCallback(
+    (runIds: string[]) => {
+      if (runId && runIds.includes(runId)) open(null);
+    },
+    [runId, open]
+  );
   return (
-    <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }} data-testid="bob-place">
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>
+    <Stack
+      direction="row"
+      sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }}
+      data-testid="bob-place"
+    >
+      <BobSidebar
+        api={api}
+        openRunId={runId}
+        started={started}
+        onOpen={row => open(row.kind === 'run' ? row.runId : row.youRunId)}
+        onDeleted={onDeleted}
+      />
+      <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>
         {runId ? (
-          <BobRunView api={api} runId={runId} onStartOver={() => open(null)} />
+          <BobRunView key={runId} api={api} runId={runId} onStartOver={() => open(null)} />
         ) : (
-          <BobStart api={api} onStarted={open} />
+          <BobStart api={api} onStarted={onStarted} />
         )}
       </Box>
     </Stack>
