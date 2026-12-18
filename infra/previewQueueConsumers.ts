@@ -31,6 +31,8 @@ export const PREVIEW_SKIPPED_QUEUE_CONSUMERS = [
   // Admin email-marketing campaigns.
   'emailJobQueue',
   'emailBatchQueue',
+  // SES bounce and complaint feedback: previews send no campaigns.
+  'sesFeedbackQueue',
   // Needs a connected Google Drive.
   'driveLakeIngestQueue',
   'driveDisconnectPurgeQueue',

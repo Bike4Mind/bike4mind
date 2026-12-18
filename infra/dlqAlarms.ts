@@ -83,6 +83,7 @@ import {
 } from './eventBus';
 import { emailIngestionQueueDLQ, emailAnalysisQueueDLQ } from './emailIngestion';
 import { emailBatchQueueDLQ, emailJobQueueDLQ } from './emailMarketing';
+import { sesFeedbackQueueDLQ } from './sesFeedback';
 import {
   isMonitoredStage as _isMonitoredStage,
   bindDlqAlarmDimensions,
@@ -573,6 +574,14 @@ const DLQ_DESCRIPTORS: InfraDlqDescriptor[] = [
     application: 'EmailMarketing',
     sourceQueue: 'emailJobQueue',
     queue: emailJobQueueDLQ,
+  },
+  // sesFeedback.ts DLQ
+  {
+    label: 'ses-feedback',
+    displayName: 'SES Feedback',
+    application: 'EmailMarketing',
+    sourceQueue: 'sesFeedbackQueue',
+    queue: sesFeedbackQueueDLQ,
   },
   // queues.ts - tavern
   {

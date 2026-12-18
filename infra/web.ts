@@ -29,6 +29,7 @@ import {
   emailBatchQueueSubscription,
   emailJobQueueSubscription,
 } from './emailMarketing';
+import { sesFeedbackQueueDLQ, sesFeedbackQueueSubscription } from './sesFeedback';
 import {
   emailParserQueueSubscription,
   emailAnalyzerQueueSubscription,
@@ -265,6 +266,7 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       'email-analysis': emailAnalysisQueueDLQ.url,
       'email-batch': emailBatchQueueDLQ.url,
       'email-job': emailJobQueueDLQ.url,
+      'ses-feedback': sesFeedbackQueueDLQ.url,
       'tavern-heartbeat': tavernHeartbeatQueueDLQ.url,
       'deep-agent-wake': deepAgentWakeQueueDLQ.url,
       'sre-fix': sreFixQueueDLQ.url,
@@ -853,6 +855,7 @@ export const dlqConsumerFunctionArns = [
   generatedMediaPurgeQueueSubscription,
   emailBatchQueueSubscription,
   emailJobQueueSubscription,
+  sesFeedbackQueueSubscription,
   emailParserQueueSubscription,
   emailAnalyzerQueueSubscription,
   agentContinuationQueueSubscription,

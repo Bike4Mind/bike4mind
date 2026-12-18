@@ -55,6 +55,7 @@ export * from './apiProbeDetector';
 // serviceHealthAlarms must come after subscriberFanout + chatCompletion (it alarms on both)
 export * from './serviceHealthAlarms';
 export * from './emailMarketing';
+export * from './sesFeedback';
 export * from './wafPolicy';
 export * from './waf';
 

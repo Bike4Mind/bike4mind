@@ -436,6 +436,17 @@ const DLQ_REGISTRY = [
     describe: entityAt('Email job', 'jobId'),
   },
   {
+    label: 'ses-feedback',
+    displayName: 'SES Feedback',
+    application: 'EmailMarketing',
+    sourceQueue: 'sesFeedbackQueue',
+    description: 'Records an SES bounce or complaint: suppresses the address and marks the campaign send.',
+    replay: 'safe',
+    replayNote: 'Idempotent: a replayed event finds the address already suppressed and the send already marked.',
+    owner: 'Email marketing',
+    describe: entityAt('SES message', 'mail.messageId'),
+  },
+  {
     label: 'tavern-heartbeat',
     displayName: 'Tavern Heartbeat',
     application: 'TavernHeartbeat',
