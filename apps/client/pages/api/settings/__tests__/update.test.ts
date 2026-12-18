@@ -593,6 +593,31 @@ describe('settings/update blocked email domain list', () => {
   });
 });
 
+describe.each([['campaignSenderDomains'], ['campaignBlockedSenderDomains']])('settings/update %s', key => {
+  beforeEach(() => {
+    stored = null;
+    findOneAndUpdate.mockReset();
+    vi.clearAllMocks();
+  });
+
+  it('refuses an invalid domain or a bare public suffix', async () => {
+    await expect(runHandler(key, ['example.com', 'not a domain'])).rejects.toMatchObject({ statusCode: 400 });
+    await expect(runHandler(key, ['example.com', 'co.uk'])).rejects.toMatchObject({ statusCode: 400 });
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('stores the list normalized and writes nothing else, mailFrom included', async () => {
+    stageWriteResult(key, ['example.org', 'example.net']);
+    await runHandler(key, [' Example.org', '@example.org', 'example.net']);
+    expect(findOneAndUpdate).toHaveBeenCalledOnce();
+    expect(findOneAndUpdate).toHaveBeenCalledWith(
+      { settingName: key },
+      { $set: { settingValue: ['example.org', 'example.net'] } },
+      expect.anything()
+    );
+  });
+});
+
 describe('settings/update system email sender', () => {
   beforeEach(() => {
     stored = null;

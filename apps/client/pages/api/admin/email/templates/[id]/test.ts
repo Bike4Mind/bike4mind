@@ -4,7 +4,7 @@ import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/er
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
 import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
 import { htmlToText } from '@bike4mind/server-utils/utils/mailer/htmlToText';
-import { resolveCampaignSender, resolveMailSender } from '@bike4mind/server-utils/utils/mailer/sender';
+import { resolveCampaignSender, resolveSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { assertTestAddressesAllowed, campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
@@ -67,7 +67,7 @@ const handler = adminApi({
       html: htmlContent,
       text: textContent ?? htmlToText(htmlContent),
       // The same From and Reply-To a campaign from this template sends with (emailBatch.ts).
-      ...resolveCampaignSender(template, (await resolveMailSender()).from),
+      ...resolveCampaignSender(template, await resolveSendingPolicy()),
     });
 
     if (result === false) {
