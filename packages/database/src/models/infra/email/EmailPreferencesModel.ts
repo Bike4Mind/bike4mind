@@ -1,6 +1,12 @@
 import '../../../registerMongoosePlugins';
 import mongoose, { Model, model, Schema } from 'mongoose';
-import { IEmailPreferencesDocument, IEmailPreferencesRepository, EmailCategory } from '@bike4mind/common';
+import {
+  ClearGlobalUnsubscribeResult,
+  IEmailPreferencesDocument,
+  IEmailPreferencesRepository,
+  EmailCategory,
+  EmailSuppressionReason,
+} from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { randomUUID } from 'crypto';
 
@@ -20,6 +26,8 @@ const EmailPreferencesSchema = new Schema<IEmailPreferencesDocument, IEmailPrefe
     globalUnsubscribe: { type: Boolean, default: false },
     unsubscribeToken: { type: String, required: true, unique: true },
     unsubscribedAt: { type: Date },
+    suppressedAt: { type: Date },
+    suppressionReason: { type: String, enum: ['bounce', 'complaint'] satisfies EmailSuppressionReason[] },
   },
   {
     timestamps: true,
@@ -118,6 +126,27 @@ export class EmailPreferencesRepository
       { email: normalizedEmail, unsubscribeToken: { $exists: false } },
       { $set: { unsubscribeToken: randomUUID() } }
     );
+  }
+
+  async resubscribeToCategory(email: string, category: EmailCategory): Promise<void> {
+    await this.model.updateOne(
+      { email: email.toLowerCase() },
+      { $pull: { unsubscribedCategories: category } },
+      { runValidators: true }
+    );
+  }
+
+  async clearGlobalUnsubscribe(email: string): Promise<ClearGlobalUnsubscribeResult> {
+    const normalizedEmail = email.toLowerCase();
+    // The suppressedAt guard is in the filter, so a suppression that lands between read and write still wins.
+    const result = await this.model.updateOne(
+      { email: normalizedEmail, suppressedAt: { $exists: false } },
+      { $set: { globalUnsubscribe: false } },
+      { runValidators: true }
+    );
+    if (result.matchedCount > 0) return { ok: true };
+    const suppressed = await this.model.exists({ email: normalizedEmail, suppressedAt: { $exists: true } });
+    return suppressed ? { ok: false, reason: 'suppressed' } : { ok: true };
   }
 }
 

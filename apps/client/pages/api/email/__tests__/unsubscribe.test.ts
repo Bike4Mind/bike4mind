@@ -7,6 +7,8 @@ const { mocks } = vi.hoisted(() => ({
     findOrCreate: vi.fn(),
     globalUnsubscribe: vi.fn(),
     unsubscribeFromCategory: vi.fn(),
+    resubscribeToCategory: vi.fn(),
+    clearGlobalUnsubscribe: vi.fn(),
     findJobById: vi.fn(),
   },
 }));
@@ -32,6 +34,8 @@ vi.mock('@bike4mind/database', () => ({
     findOrCreate: mocks.findOrCreate,
     globalUnsubscribe: mocks.globalUnsubscribe,
     unsubscribeFromCategory: mocks.unsubscribeFromCategory,
+    resubscribeToCategory: mocks.resubscribeToCategory,
+    clearGlobalUnsubscribe: mocks.clearGlobalUnsubscribe,
   },
   emailJobRepository: { findById: mocks.findJobById },
 }));
@@ -58,6 +62,8 @@ beforeEach(() => {
   mocks.globalUnsubscribe.mockReset().mockResolvedValue(undefined);
   mocks.unsubscribeFromCategory.mockReset().mockResolvedValue(undefined);
   mocks.findJobById.mockReset().mockResolvedValue({ category: 'newsletter' });
+  mocks.resubscribeToCategory.mockReset().mockResolvedValue(undefined);
+  mocks.clearGlobalUnsubscribe.mockReset().mockResolvedValue({ ok: true });
 });
 
 describe('/api/email/unsubscribe', () => {
@@ -96,5 +102,45 @@ describe('/api/email/unsubscribe', () => {
     const res = await run('POST', { headers: { 'x-unsubscribe-token': 'tok' }, body: { category: 'product_update' } });
     expect(mocks.unsubscribeFromCategory).toHaveBeenCalledWith('person@example.com', 'product_update');
     expect(res._getJSONData().message).toBe('You have been unsubscribed from Product updates.');
+  });
+
+  it('POST {category, action: resubscribe} re-subscribes that category only', async () => {
+    const res = await run('POST', {
+      headers: { 'x-unsubscribe-token': 'tok' },
+      body: { category: 'newsletter', action: 'resubscribe' },
+    });
+    expect(mocks.resubscribeToCategory).toHaveBeenCalledWith('person@example.com', 'newsletter');
+    expect(mocks.unsubscribeFromCategory).not.toHaveBeenCalled();
+    expect(res._getJSONData().message).toBe("You're re-subscribed to Newsletter.");
+  });
+
+  it('POST {globalUnsubscribe: false} clears the global unsubscribe', async () => {
+    const res = await run('POST', { headers: { 'x-unsubscribe-token': 'tok' }, body: { globalUnsubscribe: false } });
+    expect(res._getStatusCode()).toBe(200);
+    expect(mocks.clearGlobalUnsubscribe).toHaveBeenCalledWith('person@example.com');
+    expect(mocks.globalUnsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('POST {globalUnsubscribe: false} refuses a suppressed address with a 409', async () => {
+    mocks.clearGlobalUnsubscribe.mockResolvedValue({ ok: false, reason: 'suppressed' });
+    await expect(
+      run('POST', { headers: { 'x-unsubscribe-token': 'tok' }, body: { globalUnsubscribe: false } })
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('GET reports a suppression so the page can show the stopped-address card', async () => {
+    const at = new Date('2026-01-02T00:00:00Z');
+    mocks.findOrCreate.mockResolvedValue({
+      email: 'person@example.com',
+      unsubscribedCategories: [],
+      globalUnsubscribe: true,
+      suppressedAt: at,
+      suppressionReason: 'complaint',
+    });
+    const res = await run('GET', { headers: { 'x-unsubscribe-token': 'tok' } });
+    expect(res._getJSONData().preferences).toMatchObject({
+      globalUnsubscribe: true,
+      suppression: { reason: 'complaint', at: at.toISOString() },
+    });
   });
 });

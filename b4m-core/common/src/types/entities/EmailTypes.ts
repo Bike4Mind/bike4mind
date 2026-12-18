@@ -7,6 +7,9 @@ import type { EmailRecipientFilter } from '../../schemas/emailRecipientFilter';
 /** What the transport did with one message: `at` is when it accepted it. */
 export type EmailDeliveryOutcome = { ok: true; at: Date } | { ok: false; error: string };
 
+/** Why an address stopped receiving campaign mail without the reader asking (SES feedback). */
+export type EmailSuppressionReason = 'bounce' | 'complaint';
+
 export enum EmailJobStatus {
   DRAFT = 'draft',
   SCHEDULED = 'scheduled',
@@ -312,12 +315,43 @@ export interface IEmailPreferences {
   unsubscribeToken: string;
 
   unsubscribedAt?: Date;
+
+  // Set by SES feedback alongside globalUnsubscribe, so suppression is told apart from a reader's choice.
+  suppressedAt?: Date;
+  suppressionReason?: EmailSuppressionReason;
 }
 
 /**
  * Extends IEmailPreferences with MongoDB document properties
  */
 export interface IEmailPreferencesDocument extends IEmailPreferences, IMongoDocument {}
+
+export type ClearGlobalUnsubscribeResult = { ok: true } | { ok: false; reason: 'suppressed' };
+
+/** What the preference surfaces (unsubscribe page, Settings, admin) read about one address. */
+export interface EmailPreferencesView {
+  email: string;
+  unsubscribedCategories: EmailCategory[];
+  globalUnsubscribe: boolean;
+  unsubscribedAt?: Date;
+  /** Present when SES feedback stopped the address; not clearable from these surfaces. */
+  suppression?: { reason?: EmailSuppressionReason; at: Date };
+}
+
+export const toEmailPreferencesView = (
+  prefs: Pick<
+    IEmailPreferences,
+    'email' | 'unsubscribedCategories' | 'globalUnsubscribe' | 'unsubscribedAt' | 'suppressedAt' | 'suppressionReason'
+  >
+): EmailPreferencesView => ({
+  email: prefs.email,
+  unsubscribedCategories: prefs.unsubscribedCategories,
+  globalUnsubscribe: prefs.globalUnsubscribe,
+  ...(prefs.unsubscribedAt && { unsubscribedAt: prefs.unsubscribedAt }),
+  ...(prefs.suppressedAt && {
+    suppression: { at: prefs.suppressedAt, ...(prefs.suppressionReason && { reason: prefs.suppressionReason }) },
+  }),
+});
 
 /**
  * Repository interface for email preferences operations
@@ -328,6 +362,12 @@ export interface IEmailPreferencesRepository extends IBaseRepository<IEmailPrefe
   findOrCreate: (email: string, userId?: string, subscriberId?: string) => Promise<IEmailPreferencesDocument>;
   unsubscribeFromCategory: (email: string, category: EmailCategory) => Promise<void>;
   globalUnsubscribe: (email: string) => Promise<void>;
+  resubscribeToCategory: (email: string, category: EmailCategory) => Promise<void>;
+  /**
+   * Clears a reader's own "unsubscribe from all". Refuses a suppressed address (bounce or complaint):
+   * re-subscribing must never undo a suppression.
+   */
+  clearGlobalUnsubscribe: (email: string) => Promise<ClearGlobalUnsubscribeResult>;
   /** The subset of `emails` (any case) whose address has a global unsubscribe set, lowercased. */
   findGloballyUnsubscribedEmails: (emails: string[]) => Promise<string[]>;
 }

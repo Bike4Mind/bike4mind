@@ -1,14 +1,22 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { emailJobRepository, emailPreferencesRepository, emailSendAttemptRepository } from '@bike4mind/database';
-import { EMAIL_CATEGORY_LABELS, EmailCategory } from '@bike4mind/common';
+import { EMAIL_CATEGORY_LABELS, EmailCategory, toEmailPreferencesView } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
-import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError } from '@bike4mind/server-utils/utils/errors';
 import * as z from 'zod';
 
+/**
+ * `{category}` unsubscribes and `{category, action: 'resubscribe'}` re-subscribes one category.
+ * `{globalUnsubscribe: true}` unsubscribes from everything and `{globalUnsubscribe: false}` undoes it.
+ */
 const unsubscribeBodySchema = z.object({
   category: z.nativeEnum(EmailCategory).optional(),
   globalUnsubscribe: z.boolean().optional(),
+  action: z.enum(['unsubscribe', 'resubscribe']).optional(),
 });
+
+const SUPPRESSED_ADDRESS_MESSAGE =
+  'Emails to this address were stopped after a delivery problem. Contact support to get emails again.';
 
 /** Request header carrying the email's tracking token; the unsubscribe page reads it from its link. */
 const UNSUBSCRIBE_TOKEN_HEADER = 'x-unsubscribe-token';
@@ -40,16 +48,13 @@ const handler = baseApi({ auth: false })
     return res.json({
       email: attempt.recipientEmail,
       ...(job?.category && { category: job.category }),
-      preferences: {
-        unsubscribedCategories: prefs.unsubscribedCategories,
-        globalUnsubscribe: prefs.globalUnsubscribe,
-      },
+      preferences: toEmailPreferencesView(prefs),
       categories: Object.values(EmailCategory),
     });
   })
   .post(async (req, res) => {
     const token = readToken(req.headers);
-    const { category, globalUnsubscribe } = unsubscribeBodySchema.parse(req.body ?? {});
+    const { category, globalUnsubscribe, action } = unsubscribeBodySchema.parse(req.body ?? {});
 
     if (!token) {
       throw new BadRequestError('Token is required');
@@ -67,6 +72,17 @@ const handler = baseApi({ auth: false })
         success: true,
         message: 'You have been unsubscribed from every category. Account emails still arrive.',
       });
+    }
+
+    if (category && action === 'resubscribe') {
+      await emailPreferencesRepository.resubscribeToCategory(attempt.recipientEmail, category);
+      return res.json({ success: true, message: `You're re-subscribed to ${EMAIL_CATEGORY_LABELS[category]}.` });
+    }
+
+    if (globalUnsubscribe === false && !category) {
+      const cleared = await emailPreferencesRepository.clearGlobalUnsubscribe(attempt.recipientEmail);
+      if (!cleared.ok) throw new ConflictError(SUPPRESSED_ADDRESS_MESSAGE);
+      return res.json({ success: true, message: "You're subscribed again. Choose which emails you get below." });
     }
 
     if (category) {
