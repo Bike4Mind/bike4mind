@@ -914,6 +914,7 @@ describe('applyAutoContainment link rules', () => {
         member('user-4', 'transitive'),
       ],
       evidence: [evidence('affiliation'), evidence('client'), evidence('behavior')],
+      lastObservedAt: NOW,
       totals: { direct: 3, transitive: 1, links: 3 },
     } as unknown as ShadowDetectionItem['group'];
     const campaignDetection: ShadowDetectionItem = {

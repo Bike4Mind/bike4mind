@@ -293,7 +293,7 @@ async function linkFactsFor(
 ): Promise<LinkRuleFacts[] | null> {
   try {
     const facts = await deps.loadLinkRuleFacts(detection.userIds, config);
-    return facts.map(account => ({ ...account, campaign: campaignFactFor(detection.group, account.userId) }));
+    return facts.map(account => ({ ...account, campaign: campaignFactFor(detection.group, account.userId, deps.now()) }));
   } catch (error) {
     deps.logger.error('[AUTO_CONTAINMENT] link-rule facts unavailable', {
       detectionId: detection.id,

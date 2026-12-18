@@ -4,6 +4,7 @@ import {
   campaignFactFor,
   decideLinkRules,
   evaluateLinkRules,
+  MAX_CAMPAIGN_GROUP_AGE_MS,
   MIN_CAMPAIGN_AXES,
   MIN_CAMPAIGN_DIRECT_MEMBERS,
   MIN_DOMAIN_CLUSTER_ACCOUNTS,
@@ -191,6 +192,7 @@ describe('decideLinkRules', () => {
 });
 
 describe('campaignFactFor', () => {
+  const now = new Date('2026-11-05T10:00:00Z');
   const member = (userId: string, membership: 'direct' | 'transitive') => ({
     userId,
     membership,
@@ -212,24 +214,35 @@ describe('campaignFactFor', () => {
       evidence('affiliation', ['u1', 'u2']),
       evidence('client', ['u1', 'u2', 't1']),
       evidence('behavior', ['u1', 'u3']),
+      evidence('behavior', ['u2', 't1']),
     ],
+    lastObservedAt: now,
     totals: { direct: 7, transitive: 1, links: 3 },
   } as unknown as AccountCampaignGroup;
 
   it('counts the distinct axes of the evidence naming the account, with the uncut direct count', () => {
-    expect(campaignFactFor(group, 'u1')).toEqual({ directMembers: 7, axes: 3 });
-    expect(campaignFactFor(group, 'u2')).toEqual({ directMembers: 7, axes: 2 });
+    expect(campaignFactFor(group, 'u1', now)).toEqual({ directMembers: 7, axes: 3 });
+  });
+
+  it('does not count an axis the account shares only with a transitive member', () => {
+    expect(campaignFactFor(group, 'u2', now)).toEqual({ directMembers: 7, axes: 2 });
+  });
+
+  it('is null once the group is older than the age bound', () => {
+    const at = (ms: number) => new Date(now.getTime() + ms);
+    expect(campaignFactFor(group, 'u1', at(MAX_CAMPAIGN_GROUP_AGE_MS))).toEqual({ directMembers: 7, axes: 3 });
+    expect(campaignFactFor(group, 'u1', at(MAX_CAMPAIGN_GROUP_AGE_MS + 1))).toBeNull();
   });
 
   it('is null for a transitive member, a non-member, and a detection with no group', () => {
-    expect(campaignFactFor(group, 't1')).toBeNull();
-    expect(campaignFactFor(group, 'stranger')).toBeNull();
-    expect(campaignFactFor(null, 'u1')).toBeNull();
+    expect(campaignFactFor(group, 't1', now)).toBeNull();
+    expect(campaignFactFor(group, 'stranger', now)).toBeNull();
+    expect(campaignFactFor(null, 'u1', now)).toBeNull();
   });
 
   it('acts only on the members whose own evidence covers every axis, never on a transitive member', () => {
     const facts = ['u1', 'u2', 'u3', 't1'].map(userId =>
-      quiet({ userId, creditsSpent: userId === 'u1' ? 9 : 0, campaign: campaignFactFor(group, userId) })
+      quiet({ userId, creditsSpent: userId === 'u1' ? 9 : 0, campaign: campaignFactFor(group, userId, now) })
     );
     facts[1] = { ...facts[1], campaign: { directMembers: 7, axes: 3 } };
     expect(decideLinkRules(facts)).toMatchObject({ tier: 'limit', userIds: ['u1'], rules: ['campaignMember'] });

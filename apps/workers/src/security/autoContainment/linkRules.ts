@@ -19,6 +19,11 @@ export const MIN_DOMAIN_CLUSTER_SPENDERS = 2;
 export const MIN_CAMPAIGN_DIRECT_MEMBERS = 3;
 /** Every campaign axis: the member's own evidence must link it on affiliation, client and behavior. */
 export const MIN_CAMPAIGN_AXES = ACCOUNT_CAMPAIGN_AXES.length;
+/**
+ * The other rules read live facts; this one reads the stored group, so a group the hourly sweep stopped
+ * refreshing is not acted on. Same bound as the model evidence (MAX_EVIDENCE_AGE_MS in policy.ts).
+ */
+export const MAX_CAMPAIGN_GROUP_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** Order of the rules within a tier; a limit rule always outranks a holdGrant one. */
 export const LINK_RULE_PRECEDENCE: readonly LinkRule[] = [
@@ -108,11 +113,22 @@ export function decideLinkRules(facts: readonly LinkRuleFacts[]): LinkRuleDecisi
 
 /**
  * The campaign fact for one account of a detection, from its stored group; null when the detection has no
- * group or the account is not a listed direct member (a transitive member is never a reason to act on it).
+ * group, the group is older than MAX_CAMPAIGN_GROUP_AGE_MS, or the account is not a listed direct member (a
+ * transitive member is never a reason to act on it). An axis counts only from evidence that also names
+ * another direct member, so a value shared only with transitive members does not add one.
  */
-export function campaignFactFor(group: AccountCampaignGroup | null, userId: string): LinkRuleFacts['campaign'] {
-  const member = group?.members.find(candidate => candidate.userId === userId);
-  if (!group || member?.membership !== 'direct') return null;
-  const axes = new Set(group.evidence.filter(entry => entry.userIds.includes(userId)).map(entry => entry.axis));
+export function campaignFactFor(
+  group: AccountCampaignGroup | null,
+  userId: string,
+  now: Date
+): LinkRuleFacts['campaign'] {
+  if (!group || now.getTime() - group.lastObservedAt.getTime() > MAX_CAMPAIGN_GROUP_AGE_MS) return null;
+  const direct = new Set(group.members.filter(member => member.membership === 'direct').map(m => m.userId));
+  if (!direct.has(userId)) return null;
+  const axes = new Set(
+    group.evidence
+      .filter(entry => entry.userIds.includes(userId) && entry.userIds.some(id => id !== userId && direct.has(id)))
+      .map(entry => entry.axis)
+  );
   return { directMembers: group.totals.direct, axes: axes.size };
 }
