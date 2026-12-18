@@ -995,6 +995,20 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(storedPrefs().textSize).toBe(100);
   });
 
+  it('resolves a caller with undefined when its save fails', async () => {
+    const result = renderSettings();
+    let saved: Saved = { telemetryDeletion: undefined };
+
+    act(() => {
+      void result.current.updatePreferences({ textSize: 125 }).then(value => {
+        saved = value;
+      });
+    });
+    await settle(0, { error: axiosError(500) });
+
+    expect(saved).toBeUndefined();
+  });
+
   it('returns to the server value when the latest save fails', async () => {
     const result = renderSettings();
 
@@ -1101,8 +1115,9 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     await settle(3);
 
     expect(writes.map(write => write.rerunTelemetryDeletion ?? false)).toEqual([false, false, true, false]);
+    expect(writes[1].preferences.contextTelemetryLevel).not.toBe('none');
     expect(writes[2].preferences.contextTelemetryLevel).toBe('none');
-    expect(textSizes()).toEqual([125, 110, 100, 100]);
+    expect(textSizes()).toEqual([125, 110, 110, 100]);
     expect(telemetrySaved!).toEqual({ telemetryDeletion: { verified: true } });
     expect(maxInFlight).toBe(1);
   });

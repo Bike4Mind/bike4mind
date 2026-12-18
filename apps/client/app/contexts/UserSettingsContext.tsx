@@ -276,8 +276,11 @@ type ScalarPrefKey = (typeof SCALAR_PREF_KEYS)[number];
 /** Per scalar key: the latest value written while its save is in flight, and that write's sequence number. */
 type PendingWrites = Map<ScalarPrefKey, { value: IUserPreferences[ScalarPrefKey]; seq: number }>;
 
-function pendingValues(pending: PendingWrites): Partial<IUserPreferences> {
-  return Object.fromEntries([...pending].map(([key, entry]) => [key, entry.value]));
+/** Pending values, optionally only those picked no later than `maxSeq`. */
+function pendingValues(pending: PendingWrites, maxSeq = Infinity): Partial<IUserPreferences> {
+  return Object.fromEntries(
+    [...pending].filter(([, entry]) => entry.seq <= maxSeq).map(([key, entry]) => [key, entry.value])
+  );
 }
 
 /** Settings with every in-flight scalar write laid over them, so a server value cannot replace a newer pick. */
@@ -418,7 +421,8 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       }
       const fullPreferences = {
         ...currentUser.preferences,
-        ...pendingValues(pendingWritesRef.current),
+        // Only picks made up to this save: a later pick belongs to the save queued for it.
+        ...pendingValues(pendingWritesRef.current, seq),
         ...diff,
         ...(diff.experimentalFeatures
           ? {
