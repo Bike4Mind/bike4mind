@@ -64,6 +64,7 @@ import {
 import { APP_NAME } from '@client/config/general'; // brand externalized
 import { getErrorMessage } from '@client/app/utils/error';
 import { RewardSection, type RewardSectionHandle } from './reward/RewardSection';
+import type { EmailCampaignSection } from './emailMarketingSearch';
 import EmailStatusSummary from './EmailStatusSummary';
 import EmailActivityHistory from './EmailActivityHistory';
 import EmailPreviewModal from './EmailPreviewModal';
@@ -175,9 +176,11 @@ type ConfirmAction = { kind: 'send' | 'schedule'; recipientCount: number };
 interface EmailJobDetailProps {
   jobId?: string; // undefined for create mode
   onBack: () => void;
+  /** Opens the page scrolled to this section, for a link from elsewhere in the console. */
+  focusSection?: EmailCampaignSection;
 }
 
-export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
+export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJobDetailProps) {
   const isEditing = !!jobId;
   const { data: job, isLoading: isLoadingJob } = useEmailJob(jobId || '');
   const { data: templates } = useEmailTemplates({ limit: 100 });
@@ -1055,6 +1058,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
               campaignName={formData.name || job?.name || ''}
               recipientEstimate={recipientPreviewData?.eligibleCount}
               onDirtyChange={setRewardDirty}
+              scrollIntoView={focusSection === 'reward'}
             />
 
             {/* Send Campaign Section - Available in both create and edit modes */}

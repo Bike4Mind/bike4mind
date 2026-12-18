@@ -181,6 +181,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/gear-promotions/[id]/end` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gear-promotions/[id]/pause` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gear-promotions/[id]/resume` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/campaigns/[channel]` | GET | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gear-promotions/campaigns/[channel]/[id]` | GET, PUT | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gears` | GET, PUT | jwt+key | `admin:*` | GET: `support:read` or `settings:manage`; PUT: `settings:manage` | no | - | 1: `components/admin/ManageGearsTab.tsx` |
 | `/api/admin/gears/[key]` | DELETE | jwt+key | `admin:*` | DELETE: `settings:manage` | no | - | 1: `components/admin/ManageGearsTab.tsx` |

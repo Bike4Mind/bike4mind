@@ -92,7 +92,10 @@ const apiError = (status: number, data: Record<string, unknown>) =>
     config: { headers: new AxiosHeaders() },
   });
 
-const renderSection = (data: CampaignBonuses | Error, props: { recipientEstimate?: number } = {}) => {
+const renderSection = (
+  data: CampaignBonuses | Error,
+  props: { recipientEstimate?: number; scrollIntoView?: boolean } = {}
+) => {
   if (data instanceof Error) api.get.mockRejectedValue(data);
   else api.get.mockResolvedValue({ data });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -149,6 +152,25 @@ describe('RewardSection', () => {
     expect(screen.getByTestId('email-job-reward-amount-input')).toBeInTheDocument();
     expect(screen.getByTestId('email-job-reward-draft-chip')).toHaveTextContent('1 draft');
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+  });
+
+  it('scrolls itself into view once its bonuses load when the page was opened at Reward', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    renderSection(listing([activeBonus]), { scrollIntoView: true });
+
+    await screen.findByTestId('email-job-reward-bonus-b1-header');
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByTestId('email-job-reward-section'));
+  });
+
+  it('does not scroll when the page was opened normally', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    renderSection(listing([activeBonus]));
+
+    await screen.findByTestId('email-job-reward-bonus-b1-header');
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('lists the bonuses with the summed max spend and its per-bonus breakdown', async () => {

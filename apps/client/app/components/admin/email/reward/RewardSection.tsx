@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import {
   Accordion,
   AccordionDetails,
@@ -77,6 +77,7 @@ export function RewardSection({
   campaignName,
   recipientEstimate = 0,
   onDirtyChange,
+  scrollIntoView = false,
   ref,
 }: {
   /** Undefined while the campaign itself is not saved yet. */
@@ -85,6 +86,8 @@ export function RewardSection({
   /** The page's audience preview, for a new bonus's max spend before the server has counted. */
   recipientEstimate?: number;
   onDirtyChange?: (dirty: boolean) => void;
+  /** Scrolls the section to the top once its bonuses load, for a link that opens the campaign here. */
+  scrollIntoView?: boolean;
   ref?: Ref<RewardSectionHandle>;
 }) {
   const campaignRef = useMemo<CampaignRef | null>(
@@ -93,6 +96,13 @@ export function RewardSection({
   );
   const writeRef = campaignRef ?? { channel: 'email' as const, id: '' };
   const query = useCampaignBonuses(campaignRef);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (!scrollIntoView || scrolled.current || !query.data) return;
+    scrolled.current = true;
+    sectionRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [scrollIntoView, query.data]);
   const createBonus = useCreateCampaignBonus(writeRef);
   const updateBonus = useUpdateCampaignBonus(writeRef);
   const removeBonus = useRemoveCampaignBonus(writeRef);
@@ -516,7 +526,7 @@ export function RewardSection({
     latest && confirm?.recount ? { ...latest, stats: { ...latest.stats, ...confirm.recount } } : latest;
 
   return (
-    <Accordion defaultExpanded data-testid="email-job-reward-section">
+    <Accordion defaultExpanded ref={sectionRef} data-testid="email-job-reward-section">
       <AccordionSummary indicator={<ExpandMoreIcon />}>
         <Stack direction="row" spacing={1} alignItems="center">
           <Typography level="title-lg">Reward</Typography>

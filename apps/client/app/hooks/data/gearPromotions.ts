@@ -76,6 +76,37 @@ export type UpdateCampaignBonusInput = Partial<Omit<CreateCampaignBonusInput, 'c
 const BASE = '/api/admin/gear-promotions';
 
 export const campaignBonusesKey = (ref: CampaignRef) => ['gear-promotions', ref.channel, ref.id] as const;
+/** Also the prefix of every campaign's key on the channel. */
+export const channelPromotionsKey = (channel: CampaignChannel) => ['gear-promotions', channel] as const;
+
+/** One bonus in the Manage Gears Promotions list (PromotionListRow in promotionAdmin.ts). */
+export type PromotionListRow = {
+  id: string;
+  key: string;
+  title: string | null;
+  action: string;
+  campaignRef: CampaignRef;
+  /** Null when the campaign was deleted after the bonus was made. */
+  campaignName: string | null;
+  startsAt: string;
+  endsAt: string;
+  status: CampaignBonusStatus;
+  firstN: number | null;
+  claims: number;
+  paidCredits: number;
+  maxSpend: number;
+  fullyClaimed: boolean;
+};
+
+/** Every bonus on the channel across campaigns, newest window first. */
+export const useChannelPromotions = (channel: CampaignChannel) =>
+  useQuery<PromotionListRow[]>({
+    queryKey: channelPromotionsKey(channel),
+    queryFn: async () => {
+      const response = await api.get(`${BASE}/campaigns/${channel}`);
+      return (response.data as { promotions: PromotionListRow[] }).promotions;
+    },
+  });
 
 export const useCampaignBonuses = (ref: CampaignRef | null) =>
   useQuery<CampaignBonuses>({
@@ -88,10 +119,13 @@ export const useCampaignBonuses = (ref: CampaignRef | null) =>
     enabled: ref !== null,
   });
 
-/** Every write refetches the campaign's list, since stats and totals are computed server-side. */
-const useInvalidateBonuses = (ref: CampaignRef) => {
+/**
+ * Every write refetches the channel's bonus queries (the campaign's and the cross-campaign list),
+ * since stats and totals are computed server-side.
+ */
+const useInvalidateBonuses = (ref: Pick<CampaignRef, 'channel'>) => {
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: campaignBonusesKey(ref) });
+  return () => queryClient.invalidateQueries({ queryKey: channelPromotionsKey(ref.channel) });
 };
 
 export const useCreateCampaignBonus = (ref: CampaignRef) => {
@@ -122,7 +156,7 @@ export const useRemoveCampaignBonus = (ref: CampaignRef) => {
   });
 };
 
-export const useTransitionCampaignBonus = (ref: CampaignRef) => {
+export const useTransitionCampaignBonus = (ref: Pick<CampaignRef, 'channel'>) => {
   const invalidate = useInvalidateBonuses(ref);
   return useMutation({
     mutationFn: async ({

@@ -26,8 +26,8 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useCloneEmailJob: () => ({ mutateAsync: mocks.clone, isPending: false }),
 }));
 vi.mock('./EmailJobDetail', () => ({
-  default: ({ jobId, onBack }: { jobId?: string; onBack?: () => void }) => (
-    <div data-testid="email-job-detail-stub" data-job-id={jobId ?? 'new'}>
+  default: ({ jobId, onBack, focusSection }: { jobId?: string; onBack?: () => void; focusSection?: string }) => (
+    <div data-testid="email-job-detail-stub" data-job-id={jobId ?? 'new'} data-focus-section={focusSection ?? ''}>
       <button data-testid="email-job-detail-stub-back" onClick={onBack} />
     </div>
   ),
@@ -36,10 +36,10 @@ vi.mock('./EmailJobDetail', () => ({
 import EmailJobsPanel from './EmailJobsPanel';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const renderPanel = () =>
+const renderPanel = (props: Parameters<typeof EmailJobsPanel>[0] = {}) =>
   render(
     <CssVarsProvider theme={appTheme}>
-      <EmailJobsPanel />
+      <EmailJobsPanel {...props} />
     </CssVarsProvider>
   );
 
@@ -160,6 +160,20 @@ describe('EmailJobsPanel', () => {
     expect(screen.queryByTestId('admin-empty-state')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('edit-job-j1'));
     expect(screen.getByTestId('email-job-detail-stub')).toHaveAttribute('data-job-id', 'j1');
+  });
+
+  it('opens a linked campaign at its section, and a campaign opened afterwards at the top', () => {
+    mocks.jobs.data = pageOf([job]);
+    renderPanel({ initialJobId: 'j9', initialSection: 'reward' });
+
+    const linked = screen.getByTestId('email-job-detail-stub');
+    expect(linked).toHaveAttribute('data-job-id', 'j9');
+    expect(linked).toHaveAttribute('data-focus-section', 'reward');
+
+    fireEvent.click(screen.getByTestId('email-job-detail-stub-back'));
+    fireEvent.click(screen.getByTestId('edit-job-j1'));
+    expect(screen.getByTestId('email-job-detail-stub')).toHaveAttribute('data-job-id', 'j1');
+    expect(screen.getByTestId('email-job-detail-stub')).toHaveAttribute('data-focus-section', '');
   });
 
   it('renders each campaign row inside the admin data table with the actions its status allows', () => {

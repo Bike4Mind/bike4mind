@@ -215,7 +215,10 @@ export const formatDay = (iso: string) => new Date(iso).toLocaleDateString('en-U
 
 export const formatWindow = (startsAt: string, endsAt: string) => `${formatDay(startsAt)} - ${formatDay(endsAt)}`;
 
-export function statusOf(bonus: Pick<CampaignBonus, 'status' | 'stats'>): { tone: AdminStatusTone; label: string } {
+export function statusOf(bonus: { status: CampaignBonusStatus; stats: Pick<CampaignBonus['stats'], 'fullyClaimed'> }): {
+  tone: AdminStatusTone;
+  label: string;
+} {
   if (isRunning(bonus.status) && bonus.stats.fullyClaimed) return { tone: 'neutral', label: 'Fully claimed' };
   switch (bonus.status) {
     case 'active':
