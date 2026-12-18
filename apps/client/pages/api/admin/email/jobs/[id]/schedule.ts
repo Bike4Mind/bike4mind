@@ -1,8 +1,12 @@
 import { emailJobRepository } from '@bike4mind/database';
 import { ApiKeyScope, EmailJobStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  assertCampaignSendAllowed,
+  ConfirmRecipientCountSchema,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const handler = adminApi({
   adminPermissions: { POST: 'settings:manage' },
@@ -10,6 +14,11 @@ const handler = adminApi({
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
   const { scheduledAt } = req.body as { scheduledAt: string };
+
+  const confirmResult = ConfirmRecipientCountSchema.safeParse(req.body.confirmRecipientCount);
+  if (!confirmResult.success) {
+    throw new BadRequestError('confirmRecipientCount must be a whole number');
+  }
 
   if (!scheduledAt) {
     throw new BadRequestError('scheduledAt is required');
@@ -33,18 +42,39 @@ const handler = adminApi({
     throw new BadRequestError('Can only schedule jobs in draft status');
   }
 
-  // Update status to scheduled
-  const updated = await emailJobRepository.update({
-    id,
-    status: EmailJobStatus.SCHEDULED,
-    scheduledAt: scheduledDate,
+  // The scheduler sends the job as stored: a test-mode job as a test send to its test addresses, any
+  // other as a real send whose count is confirmed now and stored. It re-checks when it fires
+  // (assertScheduledCampaignSendAllowed), and the edit route locks audience and test mode until then.
+  const testMode = Boolean(job.isTestMode);
+  if (testMode && !job.testEmailAddresses?.length) {
+    throw new BadRequestError('Test mode requires at least one test recipient email address.');
+  }
+  const sendCheck = await assertCampaignSendAllowed({
+    jobId: id,
+    category: job.category,
+    filter: job.recipientFilter,
+    testMode,
+    confirmRecipientCount: confirmResult.data,
   });
+
+  const updated = await emailJobRepository.claimForSchedule(id, job.updatedAt, {
+    scheduledAt: scheduledDate,
+    confirmedRecipientCount: testMode || sendCheck.internalOnly ? null : sendCheck.recipientCount,
+  });
+  if (!updated) {
+    throw new ConflictError('The campaign changed while it was being scheduled. Review it and schedule again.');
+  }
 
   await recordAdminActionFromRequest(req, {
     action: 'email.job.scheduled',
     target: { kind: 'settings', id, displayName: job.name },
     summary: `scheduled email job ${job.name}`,
-    details: { scheduledAt: scheduledDate.toISOString() },
+    details: {
+      scheduledAt: scheduledDate.toISOString(),
+      testMode,
+      recipientCount: sendCheck.recipientCount,
+      internalOnly: sendCheck.internalOnly,
+    },
   });
 
   return res.json(updated);

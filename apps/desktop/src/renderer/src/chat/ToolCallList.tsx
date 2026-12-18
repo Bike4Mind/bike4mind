@@ -15,7 +15,7 @@ import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import { chatAllowLabel, defaultsToChatApproval } from './approvalModes';
+import { CHAT_ALLOW_LABEL, chatApprovalScope, defaultsToChatApproval } from './approvalModes';
 import type { ColorPaletteProp, VariantProp } from '@mui/joy/styles';
 import type {
   ChatApprovalAnswer,
@@ -222,6 +222,7 @@ function siteHosts(rules: readonly string[]): string | null {
 function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChatAllowance: boolean }) {
   const selectableRules = call.approvalRules ?? [];
   const desktopWide = selectableRules.some(isDesktopWideShellRule);
+  const scope = chatApprovalScope(call);
   return (
     <Typography
       level="body-xs"
@@ -231,9 +232,9 @@ function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChat
       data-testid="chat-tool-approval-scope"
     >
       {!noChatAllowance &&
-        (call.approvalAlways
-          ? `"${chatAllowLabel(call)}" covers ${call.approvalAlways} for the rest of this conversation.`
-          : `"${chatAllowLabel(call)}" applies for the rest of this conversation.`)}
+        (scope
+          ? `"${CHAT_ALLOW_LABEL}" covers ${scope} for the rest of this conversation.`
+          : `"${CHAT_ALLOW_LABEL}" applies for the rest of this conversation.`)}
       {call.approvalProjectRules && call.approvalProjectRules.length > 0 && call.approvalProject && (
         <span data-testid="chat-tool-approval-project-rules">
           {` "Allow in this project" saves ${call.approvalProjectRules.join(', ')} for every session in ${folderName(call.approvalProject)}.`}
@@ -493,7 +494,7 @@ function ApprovalPrompt({
                 onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'always' : 'once' })}
                 data-testid={allowInChatByDefault ? 'chat-tool-approve-always' : 'chat-tool-approve-once'}
               >
-                {allowInChatByDefault ? chatAllowLabel(call) : onceLabel}
+                {allowInChatByDefault ? CHAT_ALLOW_LABEL : onceLabel}
               </Button>
               {(!noAlways || canAlwaysAllow) && (
                 <Dropdown>
@@ -516,7 +517,7 @@ function ApprovalPrompt({
                         onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'once' : 'always' })}
                         data-testid={allowInChatByDefault ? 'chat-tool-approve-once' : 'chat-tool-approve-always'}
                       >
-                        {allowInChatByDefault ? onceLabel : chatAllowLabel(call)}
+                        {allowInChatByDefault ? onceLabel : CHAT_ALLOW_LABEL}
                       </MenuItem>
                     )}
                     {!noAlways && !!call.approvalProjectRules?.length && (

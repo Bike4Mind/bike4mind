@@ -17,6 +17,9 @@ export async function captureHistoryPage(
   const revision = dependencies.history.revision();
   const session = await dependencies.store.get(sessionId);
   if (session?.historyEnabled && dependencies.scopeKey() === scope) {
-    dependencies.history.capturePage(sessionId, model, revision);
+    dependencies.history.capturePage(sessionId, model, revision, {
+      mode: session.mode,
+      archived: session.archived === true,
+    });
   }
 }

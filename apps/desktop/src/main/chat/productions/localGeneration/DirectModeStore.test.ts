@@ -21,6 +21,18 @@ describe('DirectModeStore', () => {
     expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ [A]: { clips: 'local' } });
   });
 
+  it('keeps the chosen voice across instances and across a modes write', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'b4m-direct-modes-')), 'modes.json');
+    const store = new DirectModeStore(path);
+    await store.writeVoice(A, 'bf_emma');
+    await store.write(A, { voiceover: 'local' });
+    await store.writeVoice(A, 'not a voice');
+    const reread = new DirectModeStore(path);
+    expect(await reread.readVoice(A)).toBe('bf_emma');
+    expect(await reread.read(A)).toEqual({ voiceover: 'local' });
+    expect(await reread.readVoice(B)).toBeUndefined();
+  });
+
   it('drops malformed entries and survives an unreadable file', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'b4m-direct-modes-'));
     const path = join(dir, 'modes.json');

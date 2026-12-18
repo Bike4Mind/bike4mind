@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { classifyGitHubRequest, fieldsShape, pathShape, type GitHubRequest } from './githubGrant';
+import {
+  classifyGitHubGitRequest,
+  classifyGitHubRequest,
+  fieldsShape,
+  gitPathShape,
+  pathShape,
+  type GitHubRequest,
+} from './githubGrant';
 import { githubRepoOf } from './sandboxHosts';
 
 const SCOPE = new Set(['bike4mind/bike4mind']);
@@ -209,6 +216,50 @@ describe('classifyGitHubRequest: GraphQL', () => {
       SCOPE
     );
     expect(JSON.parse(decision.body ?? '')).toMatchObject({ operationName: 'A', variables: {} });
+  });
+});
+
+describe('classifyGitHubGitRequest', () => {
+  const ADVERTISE = '/info/refs?service=git-upload-pack';
+  it.each([
+    ['GET', `/Bike4Mind/bike4mind.git${ADVERTISE}`, 'read'],
+    ['POST', '/Bike4Mind/bike4mind.git/git-upload-pack', 'read'],
+    ['GET', `/BIKE4MIND/Bike4Mind${ADVERTISE}`, 'read'],
+    ['POST', '/bike4mind/bike4mind/git-upload-pack', 'read'],
+    ['GET', `/other/repo.git${ADVERTISE}`, 'out-of-scope'],
+    ['POST', '/other/repo.git/git-upload-pack', 'out-of-scope'],
+    ['GET', '/bike4mind/bike4mind.git/info/refs?service=git-receive-pack', 'endpoint'],
+    ['POST', '/bike4mind/bike4mind.git/git-receive-pack', 'endpoint'],
+    ['POST', '/bike4mind/bike4mind.git/info/lfs/objects/batch', 'endpoint'],
+    ['GET', '/bike4mind/bike4mind.git/info/refs', 'endpoint'],
+    ['GET', `/bike4mind/bike4mind.git${ADVERTISE}&x=1`, 'endpoint'],
+    ['POST', '/bike4mind/bike4mind.git/git-upload-pack?x=1', 'endpoint'],
+    ['GET', '/bike4mind/bike4mind.git/objects/info/packs', 'endpoint'],
+    ['GET', '/bike4mind', 'endpoint'],
+    ['POST', `/bike4mind/bike4mind.git${ADVERTISE}`, 'method'],
+    ['GET', '/bike4mind/bike4mind.git/git-upload-pack', 'method'],
+    ['GET', `/bike4mind/%62ike4mind${ADVERTISE}`, 'unparseable'],
+    ['GET', `/x/../bike4mind/bike4mind${ADVERTISE}`, 'unparseable'],
+  ])('%s %s -> %s', (method, target, reason) => {
+    const decision = classifyGitHubGitRequest({ method, target }, 'read', SCOPE);
+    expect(decision.reason).toBe(reason);
+    expect(decision.attach).toBe(reason === 'read');
+  });
+
+  it('attaches nothing without the grant', () => {
+    const decision = classifyGitHubGitRequest({ method: 'POST', target: '/bike4mind/bike4mind/git-upload-pack' }, 'none', SCOPE);
+    expect(decision).toMatchObject({ attach: false, reason: 'no-grant' });
+  });
+
+  it.each([
+    ['/Bike4Mind/bike4mind.git/info/refs?service=git-upload-pack', '/{owner}/{repo}/info/refs'],
+    ['/o/r/git-upload-pack', '/{owner}/{repo}/git-upload-pack'],
+    ['/o/r.git/info/lfs/objects/batch', '/{owner}/{repo}/info/lfs/objects/batch'],
+    ['/o/r/secret-branch', '/{owner}/{repo}/{x}'],
+    ['/o', '{unread}'],
+    ['/o/%72', '{unread}'],
+  ])('logs %s as %s', (target, shape) => {
+    expect(gitPathShape(target)).toBe(shape);
   });
 });
 

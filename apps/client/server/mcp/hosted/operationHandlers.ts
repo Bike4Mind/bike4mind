@@ -29,7 +29,8 @@ export function routeBodyLimit(route: Pick<RouteModule, 'config'>): number | und
 }
 
 export const OPTIONAL_ROUTE = 'optional-route' as const;
-export type HandlerEntry = RouteLoader | typeof OPTIONAL_ROUTE | null;
+export const STDIO_ONLY = 'stdio-only' as const;
+export type HandlerEntry = RouteLoader | typeof OPTIONAL_ROUTE | typeof STDIO_ONLY | null;
 
 /**
  * The route module each MCP operation dispatches to in-process. Keyed by the OPERATIONS map in
@@ -40,6 +41,8 @@ export type HandlerEntry = RouteLoader | typeof OPTIONAL_ROUTE | null;
  * `null` marks an operation whose route has not landed (PENDING_ROUTES in mcpOperationScopeGateLedger.ts).
  * OPTIONAL_ROUTE marks one served by an add-on route a deployment may not link (OPTIONAL_ROUTES there); it resolves
  * through the generated premiumApiRouteLoaders map by OPERATIONS[op].path.
+ * STDIO_ONLY marks one only the stdio server calls, whose route runs outside this app (STDIO_ONLY_OPERATIONS there);
+ * hosted answers 501.
  */
 export const OPERATION_HANDLERS = {
   listWhatsNew: () => import('@pages/api/v1/whats-new'),
@@ -80,6 +83,8 @@ export const OPERATION_HANDLERS = {
   getImageJob: () => import('@pages/api/v1/image-jobs/[id]/index'),
   cancelImageJob: () => import('@pages/api/v1/image-jobs/[id]/cancel'),
   sendChatMessage: () => import('./sendChatMessageRoute'),
+  createSessionTurn: STDIO_ONLY,
+  getClientConfig: () => import('@pages/api/v1/client-config'),
   getQuest: () => import('@pages/api/v1/quests/[id]/index'),
   stopQuest: () => import('@pages/api/v1/quests/[id]/stop'),
   listMySkills: () => import('@pages/api/v1/skills/mine'),
@@ -151,15 +156,16 @@ export const OPERATION_HANDLERS = {
 } as const satisfies Record<OperationName, HandlerEntry>;
 
 /**
- * The loader for `operation`, or why there is none: `pending` (its route has not landed) or `absent` (an optional
- * route this deployment does not serve).
+ * The loader for `operation`, or why there is none: `pending` (its route has not landed), `absent` (an optional
+ * route this deployment does not serve) or `stdio-only` (not served in this process).
  */
 export function resolveRouteLoader(
   operation: OperationName,
   handlers: Partial<Record<OperationName, HandlerEntry>> = OPERATION_HANDLERS,
   optionalRoutes: Readonly<Record<string, RouteLoader>> = premiumApiRouteLoaders
-): RouteLoader | 'pending' | 'absent' {
+): RouteLoader | 'pending' | 'absent' | typeof STDIO_ONLY {
   const entry = handlers[operation];
+  if (entry === STDIO_ONLY) return STDIO_ONLY;
   if (entry === OPTIONAL_ROUTE)
     return Object.hasOwn(optionalRoutes, OPERATIONS[operation].path)
       ? optionalRoutes[OPERATIONS[operation].path]

@@ -158,6 +158,7 @@ export {
   listDataLakesContract,
   getDataLakeContract,
   listDataLakeFilesContract,
+  listDataLakeFeedContract,
   getDataLakeFileDownloadContract,
   getDataLakeFileContract,
   addDataLakeFileContract,

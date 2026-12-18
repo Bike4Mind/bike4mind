@@ -24,7 +24,7 @@ export type ContractAuthResult =
 export async function resolveContractAuth(
   headers: Record<string, string | undefined>,
   contract: EndpointContract,
-  options: { allowExchangeKeys?: boolean } = {}
+  options: { allowExchangeKeys?: boolean; allowMcpKeys?: boolean } = {}
 ): Promise<ContractAuthResult> {
   const bearer = headers.authorization?.replace('Bearer ', '');
 
@@ -41,6 +41,7 @@ export async function resolveContractAuth(
       const apiKeyInfo = await verifyApiKey(headers, {
         requiredScopes: contract.scopes?.length ? [...contract.scopes] : undefined,
         allowExchangeKeys: options.allowExchangeKeys,
+        allowMcpKeys: options.allowMcpKeys,
       });
       return { method: 'apiKey', userId: apiKeyInfo.userId, apiKeyInfo };
     } catch (keyError) {

@@ -332,6 +332,10 @@ function failure(lead: string, error: unknown): AddFolderAlert {
   return { text: detail ? `${lead}: ${detail}` : lead, color: 'danger' };
 }
 
+function isFulfilledTrue(result: PromiseSettledResult<boolean> | undefined): boolean {
+  return result?.status === 'fulfilled' && result.value;
+}
+
 export function ChatShell({
   auth,
   account,
@@ -1467,6 +1471,25 @@ export function ChatShell({
     },
     [inSessionPlace, viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
+  // A sidebar message hit opens its chat with the find bar on the query. Leaving for a third chat
+  // before it loads drops the request, so it never fires on a later visit.
+  const [pendingFind, setPendingFind] = useState<{
+    sessionId: string;
+    from: string | null;
+    query: string;
+    nonce: number;
+  } | null>(null);
+  if (pendingFind && activeId !== pendingFind.sessionId && activeId !== pendingFind.from) setPendingFind(null);
+  const findNonce = useRef(0);
+  const openMessageResult = useCallback(
+    (sessionId: string, query: string) => {
+      findNonce.current += 1;
+      setPendingFind({ sessionId, from: activeId, query, nonce: findNonce.current });
+      selectSessionInSurface(sessionId);
+    },
+    [activeId, selectSessionInSurface]
+  );
+  const clearPendingFind = useCallback(() => setPendingFind(null), []);
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.
     if (!sessions.some(session => session.id === rootId)) return;
@@ -1500,6 +1523,8 @@ export function ChatShell({
   const pickScene = (scene: PickableScene) => {
     // The first-run intro forces Tavern, so bypass it when the user picks another scene.
     if (scene !== 'tavern') writeIntroSeen();
+    fillWindow.setOn(false);
+    setComposerFocus(request => request + 1);
     changeOrchestratorLayout(singlePaneLayout(scene));
     setOrchestratorSurface('orchestrate');
   };
@@ -2191,18 +2216,22 @@ export function ChatShell({
       sessionId: string,
       removeWorktree: boolean,
       nestedIds: readonly string[] = [],
-      nestedWorktreeIds: readonly string[] = []
-    ) => {
+      nestedWorktreeIds: readonly string[] = [],
+      { quiet = false }: { quiet?: boolean } = {}
+    ): Promise<boolean> => {
       const ids = [sessionId, ...nestedIds];
       const pending = pendingDeletions.current;
-      const reportFailure = (message: string) =>
+      // Quiet for a batch, whose sidebar alert counts the failures instead.
+      const reportFailure = (message: string) => {
+        if (quiet) return;
         setDeleteFailures(current => [
           ...current,
           { id: sessionId, title: sessions.find(session => session.id === sessionId)?.title ?? '', message },
         ]);
+      };
       if (ids.some(id => pending.has(id))) {
         reportFailure('One of these conversations is already being deleted.');
-        return;
+        return Promise.resolve(false);
       }
       for (const id of ids) pending.add(id);
       setDeletingIds(new Set(pending));
@@ -2214,11 +2243,15 @@ export function ChatShell({
         }
         setActiveId(current => (current && deleted.includes(current) ? null : current));
       };
-      void remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds)
-        .then(settle)
+      return remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds)
+        .then(deleted => {
+          settle(deleted);
+          return true;
+        })
         .catch((err: unknown) => {
           if (err instanceof Error && 'deleted' in err && Array.isArray(err.deleted)) settle(err.deleted);
           reportFailure(err instanceof Error ? err.message : 'Could not delete the conversation');
+          return false;
         })
         .finally(() => {
           for (const id of ids) pending.delete(id);
@@ -2228,11 +2261,26 @@ export function ChatShell({
     [remove, clearAddFolderAlert, clearDefaultsReadFailure, sessions]
   );
 
+  // Each id is deleted alone, so a selected parent's nested sessions move to the top level.
   const onDeleteMany = useCallback(
-    (sessionIds: readonly string[]) => {
-      for (const id of sessionIds) if (!pendingDeletions.current.has(id)) onDelete(id, false);
+    async (requests: readonly { id: string; removeWorktree: boolean }[]) => {
+      // An id already being deleted is skipped, not counted as a failure: its own delete settles it.
+      const starting = requests.filter(({ id }) => !pendingDeletions.current.has(id));
+      const results = await Promise.allSettled(
+        starting.map(({ id, removeWorktree }) => onDelete(id, removeWorktree, [], [], { quiet: true }))
+      );
+      return starting.filter((_, index) => !isFulfilledTrue(results[index])).map(({ id }) => id);
     },
     [onDelete]
+  );
+
+  const onArchiveMany = useCallback(
+    async (targets: readonly ChatSessionSummary[], archive: boolean) => {
+      const changing = targets.filter(session => !!session.archived !== archive);
+      const results = await Promise.allSettled(changing.map(session => toggleArchived(session)));
+      return changing.filter((_, index) => !isFulfilledTrue(results[index])).map(session => session.id);
+    },
+    [toggleArchived]
   );
 
   function openDeleteDialog(id: string, keepWorktree = false) {
@@ -2369,6 +2417,8 @@ export function ChatShell({
                     autoCompaction={conversation.autoCompaction}
                     onCompactStatusInView={setCompactRowInView}
                     scrollToLatest={latestRequest}
+                    openFind={pendingFind?.sessionId === activeId ? pendingFind : null}
+                    onFindConsumed={clearPendingFind}
                     queuedMessages={
                       conversation.queued.length > 0 && (
                         <QueuedMessageList
@@ -2611,6 +2661,7 @@ export function ChatShell({
             loading={loading}
             paging={sessionPaging}
             searchSessions={searchSessions}
+            signedIn={importState?.signedIn}
             activeId={selectedRosterId ?? activeId}
             statuses={statuses}
             prSummaries={prSummaries}
@@ -2618,6 +2669,7 @@ export function ChatShell({
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
             onSelect={selectSessionInSurface}
+            onOpenMessageResult={openMessageResult}
             onCreate={() => void onCreate()}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
@@ -2627,6 +2679,7 @@ export function ChatShell({
             hostListings={hostListings}
             onDelete={openDeleteDialog}
             onDeleteMany={onDeleteMany}
+            onArchiveMany={onArchiveMany}
             onTogglePin={session => void togglePin(session)}
             onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
@@ -2649,6 +2702,11 @@ export function ChatShell({
                       onOpenSettings={onOpenImportSettings}
                     />
                   )
+                : undefined
+            }
+            onTurnOnWebSync={
+              importState?.signedIn && !webSyncOn && onOpenImportSettings
+                ? () => onOpenImportSettings('b4m-web')
                 : undefined
             }
           />
@@ -3362,6 +3420,7 @@ export function ChatShell({
                     ? { onClick: () => void addFolder(), disabled: opening || openFailed }
                     : null
                 }
+                dictation={{ signedIn: auth?.status === 'signed-in' && !auth.reauthRequired }}
                 sessionMode={conversation.session?.mode ?? 'chat'}
                 suggestion={nextPrompt.suggestion}
                 onSuggestionDismissed={nextPrompt.dismiss}

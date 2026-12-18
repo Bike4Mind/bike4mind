@@ -156,6 +156,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/email/jobs/[id]/send` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]/start` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/test-send` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*` | GET: `support:read`; PUT: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
@@ -555,6 +556,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/analytics/aggregate` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 0 |
 | `/api/analytics/log-event` | POST | jwt+key | - | - | no | - | 1: `hooks/data/analytics.ts` |
 | `/api/analytics/page` | POST | handler | - | - | no | - | 1: `utils/pageBeacon.ts` |
+| `/api/analytics/quest-page` | POST | jwt | - | - | no | - | 1: `hooks/useQuestPageVisits.ts` |
 | `/api/analytics/visit` | POST | handler | - | - | no | - | 1: `utils/visitBeacon.ts` |
 
 ### api-keys
@@ -839,6 +841,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/email/lake-digest/one-click` | GET, POST | handler | - | - | no | - | 0 |
 | `/api/email/lake-digest/preferences` | POST | handler | - | - | no | - | 1: `routes/email/lakeDigestUnsubscribe.tsx` |
 | `/api/email/lake-digest/unsubscribe` | POST | handler | - | - | no | - | 1: `routes/email/lakeDigestUnsubscribe.tsx` |
+| `/api/email/one-click-unsubscribe` | GET, POST | handler | - | - | no | - | 0 |
 | `/api/email/resend-verification` | POST | jwt+key | - | - | no | - | 4: `components/EmailVerificationBanner.tsx`, `components/Session/ZeroCreditWarning.tsx`, `components/profile/ChangeEmailCard.tsx` +1 more |
 | `/api/email/send` | POST | jwt+key | - | - | no | - | 2: `components/common/ShareModal.tsx`, `hooks/data/notebooks.ts` |
 | `/api/email/send-verification` | POST | jwt+key | - | - | no | - | 1: `hooks/data/auth.ts` |
@@ -863,6 +866,12 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/entitlements` | GET | jwt+key | - | - | no | - | 1: `hooks/data/entitlements.ts` |
+
+### explore
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/explore` | GET | jwt | - | - | no | - | 0 |
 
 ### external-image
 
@@ -1890,6 +1899,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/v1/data-lakes/[id]` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/config-history` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/config-history/[event_id]/undo` | POST | jwt+key | `datalake:write` | - | yes | - | 0 |
+| `/api/v1/data-lakes/[id]/feed` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/files` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/files/[file_id]` | GET, POST, DELETE | jwt+key | GET: `datalake:query`, `datalake:read`, `datalake:write`; POST, DELETE: `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/files/[file_id]/download` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |

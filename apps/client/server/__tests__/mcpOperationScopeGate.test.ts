@@ -12,10 +12,10 @@
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
-import { existsSync, readdirSync } from 'fs';
+import { existsSync, readdirSync, readFileSync } from 'fs';
 import path from 'path';
 import { createMocks } from 'node-mocks-http';
-import { OPERATION_HANDLERS, OPTIONAL_ROUTE, resolveRouteLoader } from '../mcp/hosted/operationHandlers';
+import { OPERATION_HANDLERS, OPTIONAL_ROUTE, STDIO_ONLY, resolveRouteLoader } from '../mcp/hosted/operationHandlers';
 
 const { mockValidate, mockFindUser } = vi.hoisted(() => ({ mockValidate: vi.fn(), mockFindUser: vi.fn() }));
 
@@ -72,7 +72,13 @@ vi.mock('@bike4mind/database', async orig => {
 
 import { ApiKeyScope, CONTRACTS, MCP_API_KEY_SCOPES, type ApiKeyScopeValue } from '@bike4mind/common';
 import { OPERATIONS } from '@bike4mind/mcp-server';
-import { MCP_KEY_REFUSED, OPTIONAL_ROUTES, PENDING_ROUTES, PUBLIC_OPERATIONS } from './mcpOperationScopeGateLedger';
+import {
+  MCP_KEY_REFUSED,
+  OPTIONAL_ROUTES,
+  PENDING_ROUTES,
+  PUBLIC_OPERATIONS,
+  STDIO_ONLY_OPERATIONS,
+} from './mcpOperationScopeGateLedger';
 
 const PAGES_API = path.resolve(__dirname, '../../pages');
 const USER_ID = '65a000000000000000000001';
@@ -146,7 +152,17 @@ async function fire(op: Operation) {
   return res;
 }
 
-const reachable = operations.filter(op => !(op.name in PENDING_ROUTES) && !(op.name in OPTIONAL_ROUTES));
+const TOOLSETS_DIR = path.resolve(__dirname, '../../../../b4m-core/mcp-server/src/toolsets');
+
+const toolsetSources = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const file = path.join(dir, entry.name);
+    return entry.isDirectory() ? toolsetSources(file) : /(?<!\.test)\.ts$/.test(entry.name) ? [file] : [];
+  });
+
+const reachable = operations.filter(
+  op => !(op.name in PENDING_ROUTES) && !(op.name in OPTIONAL_ROUTES) && !(op.name in STDIO_ONLY_OPERATIONS)
+);
 const keyed = reachable.filter(op => !(op.name in PUBLIC_OPERATIONS));
 
 beforeEach(() => {
@@ -173,7 +189,7 @@ describe('MCP operation map: static', () => {
   });
 
   it('ledgers are sorted, reasoned, name a real operation and are not stale', () => {
-    for (const ledger of [PENDING_ROUTES, PUBLIC_OPERATIONS, MCP_KEY_REFUSED, OPTIONAL_ROUTES]) {
+    for (const ledger of [PENDING_ROUTES, PUBLIC_OPERATIONS, MCP_KEY_REFUSED, OPTIONAL_ROUTES, STDIO_ONLY_OPERATIONS]) {
       const names = Object.keys(ledger);
       expect(names).toEqual([...names].sort());
       for (const name of names) {
@@ -205,6 +221,24 @@ describe('MCP operation map: static', () => {
       } else {
         expect(file, `${name} has a route in this tree now: remove it from OPTIONAL_ROUTES`).toBeUndefined();
       }
+    }
+    const toolSource = toolsetSources(TOOLSETS_DIR)
+      .map(file => readFileSync(file, 'utf8'))
+      .join('\n');
+    for (const name of Object.keys(STDIO_ONLY_OPERATIONS)) {
+      expect(OPERATION_HANDLERS[name as keyof typeof OPERATION_HANDLERS], name).toBe(STDIO_ONLY);
+      expect(name in PENDING_ROUTES || name in OPTIONAL_ROUTES, `${name} is in two ledgers`).toBe(false);
+      const op = operations.find(o => o.name === name)!;
+      expect(
+        routeFile(op.path),
+        `${name} has a route in this tree now: remove it from STDIO_ONLY_OPERATIONS`
+      ).toBeUndefined();
+      expect(toolSource, `no tool calls ${name} any more: remove it from STDIO_ONLY_OPERATIONS`).toContain(`'${name}'`);
+    }
+    for (const [name, handler] of Object.entries(OPERATION_HANDLERS)) {
+      expect(handler === STDIO_ONLY, `${name} is STDIO_ONLY but not in STDIO_ONLY_OPERATIONS`).toBe(
+        name in STDIO_ONLY_OPERATIONS
+      );
     }
     for (const name of Object.keys(MCP_KEY_REFUSED)) {
       const scopes = contractFor(operations.find(o => o.name === name)!)?.scopes ?? [];

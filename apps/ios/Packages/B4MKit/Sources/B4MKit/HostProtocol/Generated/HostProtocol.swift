@@ -6,7 +6,7 @@ import Foundation
 /// The protocol revision this file was generated from.
 public enum HostProtocolInfo {
   public static let major = 1
-  public static let minor = 6
+  public static let minor = 7
 }
 
 /// Every capability name the host protocol defines. A client declares none (see `HostMethod.requirement`).

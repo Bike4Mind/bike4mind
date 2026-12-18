@@ -57,7 +57,7 @@ import { ReplyMarkdown } from './markdown/ReplyMarkdown';
 import { FindBar } from './FindBar';
 import { FIND_CURRENT_HIGHLIGHT, FIND_HIGHLIGHT } from './findHighlight';
 import { ThreadFindContext, useRevealFindTarget } from './ThreadFindContext';
-import { messageScope, roundScope } from './threadFind';
+import { drawnRoundText, messageScope, roundScope } from './threadFind';
 import { useThreadFind } from './useThreadFind';
 import { SelectionActions } from './SelectionActions';
 import { automaticSummary, displayText, relaySummaryParts } from './relayRows';
@@ -77,7 +77,6 @@ import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from 
 import { OrphanVideoJobs } from './VideoJobCard';
 import { WebFileRow, WebMediaList } from './WebParts';
 import { isWebMirroredId } from '@shared/claudeImport';
-import { stripCitationMarkers } from '@shared/webCitations';
 import { numberTurnSources } from '@shared/webSearch';
 import { TurnSourcesContext } from './CitationChip';
 import { ReplySources, citedSources, withSourcesBlock } from './ReplySources';
@@ -630,8 +629,8 @@ const AssistantTurn = memo(function AssistantTurn({
       {rounds.slice(first).map((round, offset) => {
         const index = first + offset;
         const streaming = live && index === rounds.length - 1;
-        // A web reply's `[N]` markers have no source to link to here; the stored text keeps them.
-        const presented = presentReply(webMirrored ? stripCitationMarkers(round.text) : round.text, streaming);
+        // Through drawnRoundText so find-in-chat counts the same text this draws.
+        const presented = presentReply(drawnRoundText(message, round.text), streaming);
         return (
           // The gap lives here rather than as a blank line inside the text, so a round that ran
           // tools and said nothing does not leave an empty paragraph behind.
@@ -1226,6 +1225,8 @@ export function MessageThread({
   autoCompaction = null,
   onCompactStatusInView,
   scrollToLatest = 0,
+  openFind = null,
+  onFindConsumed,
 }: {
   messages: ChatMessage[];
   /** Needed to read attachment bytes back; they are stored per conversation. */
@@ -1287,6 +1288,10 @@ export function MessageThread({
   onCompactStatusInView?: (inView: boolean) => void;
   /** Bumped to bring the foot of the thread into view and follow it again. */
   scrollToLatest?: number;
+  /** Opens the find bar on `query` once the transcript has loaded; one request per `nonce`. */
+  openFind?: { query: string; nonce: number } | null;
+  /** Called once openFind has been applied, so the owner can drop it. */
+  onFindConsumed?: () => void;
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -1452,6 +1457,16 @@ export function MessageThread({
       pinned.current = false;
     },
   });
+
+  const consumedFind = useRef<number | null>(null);
+  const hasMessages = messages.length > 0;
+  const { openWith } = find;
+  useEffect(() => {
+    if (!openFind || !findable || !hasMessages || consumedFind.current === openFind.nonce) return;
+    consumedFind.current = openFind.nonce;
+    openWith(openFind.query);
+    onFindConsumed?.();
+  }, [openFind, findable, hasMessages, openWith, onFindConsumed]);
 
   const sendAlert = sendError && (
     <Alert size="sm" color="danger" variant="soft" role="alert" data-testid="chat-send-error">

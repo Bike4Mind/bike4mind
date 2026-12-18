@@ -831,7 +831,7 @@ export interface ChatServiceDeps {
    */
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
-  directModes?: Pick<DirectModeStore, 'read'>;
+  directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -1772,34 +1772,16 @@ export class ChatService {
     if (enabled && !this.deps.history) throw new Error('Local history is unavailable. Restart the app and try again.');
     const historyScope = this.deps.history?.scopeKey() ?? null;
     const storeScope = this.deps.store.scopeKey();
-    const historyRevision = this.deps.history?.revision();
     const key = `${storeScope}:${sessionId}`;
     const operation = Symbol();
     this.historySettings.set(key, operation);
     const isCurrentOperation = () => this.historySettings.get(key) === operation;
     try {
-      const previous = enabled ? await this.deps.store.get(sessionId) : null;
-      const previouslyEnabled = previous?.historyEnabled === true;
       const summary = await this.deps.store.setHistoryEnabled(sessionId, enabled, storeScope, isCurrentOperation);
       if (!isCurrentOperation()) return null;
-      if (!enabled) this.deps.history?.removeSession(sessionId, historyScope);
-      const session = summary && enabled ? await this.deps.store.get(sessionId) : null;
-      if (!isCurrentOperation()) return null;
-      if (session) {
-        try {
-          this.deps.history?.captureSession(session, historyScope, historyRevision);
-        } catch (error) {
-          if (this.deps.history?.scopeKey() === historyScope && this.deps.history?.revision() === historyRevision) {
-            try {
-              await this.deps.store.setHistoryEnabled(sessionId, previouslyEnabled, storeScope, isCurrentOperation);
-            } catch (rollbackError) {
-              this.deps.logger.warn(`CHAT: could not restore history preference: ${String(rollbackError)}`);
-            }
-          }
-          throw error;
-        }
-      }
-      if (summary && isCurrentOperation()) this.emitSummary(summary);
+      // A chat's own switch keeps the pages it visits; its messages follow the app-wide preference.
+      if (!enabled) this.deps.history?.removeSession(sessionId, historyScope, 'page');
+      if (summary) this.emitSummary(summary);
       return this.liveSummary(summary);
     } finally {
       if (isCurrentOperation()) this.historySettings.delete(key);
@@ -2932,7 +2914,8 @@ export class ChatService {
     if (serverRun && policy.budgetCredits === undefined) {
       return {
         ok: false,
-        error: 'This run started without a budget. Turn Orchestrate off and on to start a budgeted run.',
+        error:
+          'This run started without a budget. Enable "Ask for a credit budget" in Settings > Agents and code, then turn Orchestrate off and on.',
       };
     }
     if (serverRun) {
@@ -4254,7 +4237,6 @@ export class ChatService {
     attachments: readonly ChatAttachment[],
     options: SendOptions
   ): Promise<SendMessageResult> {
-    const historyScope = this.deps.history?.scopeKey() ?? null;
     const { released } = options;
     const prompt = text.trim();
     // An attachment is a message on its own: "look at this" with a screenshot needs no prose.
@@ -4399,8 +4381,7 @@ export class ChatService {
         existing,
         invocation,
         skillCommand,
-        turnOptions,
-        historyScope
+        turnOptions
       );
     } finally {
       this.accepting.delete(sessionId);
@@ -4552,7 +4533,8 @@ export class ChatService {
           session_id: sourceId,
           message: prompt,
           model: session.model,
-          ...(organizationId ? { organization_id: organizationId } : {}),
+          // Always sent: an omitted organization_id makes /api/v1/turns bill the caller's home org.
+          organization_id: organizationId,
           ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
           ...(localToolsAvailable ? { desktop_shell: true as const, desktop_directory: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
@@ -4936,8 +4918,7 @@ export class ChatService {
     claimed: ChatSession,
     invocation: ReturnType<typeof parseSkillInvocation>,
     skillCommand: Awaited<ReturnType<SkillCatalog['get']>>,
-    options: SendOptions,
-    historyScope: string | null
+    options: SendOptions
   ): Promise<SendMessageResult> {
     const { released, seedHops } = options;
     const userFollowUp = isUserFollowUp(options);
@@ -5152,7 +5133,6 @@ export class ChatService {
     const replyId = this.startReply(
       session,
       api,
-      historyScope,
       undefined,
       released?.relay?.hops ?? seedHops ?? 0,
       options.loop?.settled,
@@ -5191,7 +5171,6 @@ export class ChatService {
    * this can never be the thing that makes a finished conversation spend another turn.
    */
   async continueReply(sessionId: string): Promise<SendMessageResult> {
-    const historyScope = this.deps.history?.scopeKey() ?? null;
     const refusal = this.rerunRefusal(sessionId);
     if (refusal) return { ok: false, error: refusal, busy: true };
 
@@ -5199,7 +5178,7 @@ export class ChatService {
     // conversation and in the Agent view, and a second click must find this one's claim.
     this.accepting.add(sessionId);
     try {
-      return await this.startContinue(sessionId, historyScope);
+      return await this.startContinue(sessionId);
     } finally {
       this.accepting.delete(sessionId);
       this.flushQueue(sessionId);
@@ -5207,7 +5186,7 @@ export class ChatService {
     }
   }
 
-  private async startContinue(sessionId: string, historyScope: string | null): Promise<SendMessageResult> {
+  private async startContinue(sessionId: string): Promise<SendMessageResult> {
     const api = this.deps.getApiClient();
     const session = await this.deps.store.get(sessionId);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
@@ -5228,7 +5207,7 @@ export class ChatService {
     // A reply stored before it was stamped still says what it started on in its context snapshot.
     const startedOn = last.model ?? last.contextSnapshot?.model;
     const earlierStats = readReplyStats(last.stats);
-    const replyId = this.startReply(session, api, historyScope, {
+    const replyId = this.startReply(session, api, {
       id: last.id,
       content: last.content,
       // A message stored before rounds were recorded resumes as one round holding everything it
@@ -5336,7 +5315,6 @@ export class ChatService {
    * cannot drop a reply it never saw.
    */
   async regenerateReply(sessionId: string, expectedReplyId?: string): Promise<SendMessageResult> {
-    const historyScope = this.deps.history?.scopeKey() ?? null;
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
     const refusal = this.rerunRefusal(sessionId);
     if (refusal) return { ok: false, error: refusal, busy: true };
@@ -5373,7 +5351,7 @@ export class ChatService {
       this.eventLog.rotate(sessionId);
       void this.pruneAttachments(truncated);
       this.attendedTurns.add(sessionId);
-      return { ok: true, messageId: this.startReply(truncated, api, historyScope) };
+      return { ok: true, messageId: this.startReply(truncated, api) };
     } finally {
       this.accepting.delete(sessionId);
       this.flushQueue(sessionId);
@@ -5652,7 +5630,6 @@ export class ChatService {
   private startReply(
     session: ChatSession,
     api: AuthenticatedApiClient | null,
-    historyScope: string | null,
     resume?: ResumedReply & { id: string },
     /**
      * How far down an agent-to-agent chain this turn is: 0 for one the user typed, and the
@@ -5678,7 +5655,6 @@ export class ChatService {
       replyId,
       api,
       controller,
-      historyScope,
       resume,
       reply => {
         finalReply = reply;
@@ -5923,7 +5899,6 @@ export class ChatService {
     firstReplyId: string,
     api: AuthenticatedApiClient | null,
     controller: AbortController,
-    historyScope: string | null,
     resume?: ResumedReply,
     completed?: (reply: { content: string; stopReason?: string }) => void,
     isLoopTurn = false
@@ -6047,12 +6022,18 @@ export class ChatService {
               })
           : {};
       const localSteps = localDirectSteps(directModes);
+      const directVoice =
+        productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
+          ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
+          : undefined;
       const production: ProductionToolContext | undefined =
         api && productionId
           ? {
               compositionId: productionId,
               client: new ProductionsClient(api),
-              ...(localSteps.length > 0 ? { local: localProductionContext(api, directModes) } : {}),
+              ...(localSteps.length > 0
+                ? { local: localProductionContext(api, directModes, undefined, directVoice) }
+                : {}),
             }
           : undefined;
       if (productionId && !production) {
@@ -6479,7 +6460,7 @@ export class ChatService {
           // A stopped reply is cut off mid-summary, so it cannot stand as the final one.
           ...(stopReason !== 'aborted' && marksQuestComplete(toolCalls) ? { questComplete: true as const } : {}),
         };
-        await this.settleReply(sessionId, !!resume, historyScope, message);
+        await this.settleReply(sessionId, !!resume, message);
         this.emit({
           type: 'done',
           sessionId,
@@ -7055,15 +7036,14 @@ export class ChatService {
       if (segmentSettled) {
         // settleSegment already stored this reply whole, rounds and artifacts included; a
         // rewrite from the raw stream would drop them, so only the failure is added.
-        const updated = await this.deps.store.updateMessage(sessionId, replyId, { error: message, ...stop });
-        if (updated) this.captureSessionHistory(updated, historyScope);
+        await this.deps.store.updateMessage(sessionId, replyId, { error: message, ...stop });
         this.emit({ type: 'error', sessionId, messageId: replyId, message, ...stop });
         return expired ? 'expired' : 'failed';
       }
       const stats = replyStats(Date.now());
       // Persisted even though it failed: a thread that silently drops the turn leaves the
       // user's own prompt sitting there with no explanation next time they open it.
-      await this.settleReply(sessionId, !!resume, historyScope, {
+      await this.settleReply(sessionId, !!resume, {
         id: replyId,
         role: 'assistant',
         content,
@@ -7157,24 +7137,18 @@ export class ChatService {
    * short" chip stranded between them would describe the loop's bookkeeping rather than what
    * the model did.
    */
-  private async settleReply(
-    sessionId: string,
-    resumed: boolean,
-    historyScope: string | null,
-    message: ChatMessage
-  ): Promise<void> {
+  private async settleReply(sessionId: string, resumed: boolean, message: ChatMessage): Promise<void> {
     // Dropped before the write, never after: a read that saw both the stored reply and the live
     // one would fold the stream onto the finished text twice. A read in the gap sees neither,
     // and the 'done' that follows hands the reply over whole.
     this.live.delete(sessionId);
     if (!resumed) {
-      const updated = await this.deps.store.appendMessage(sessionId, message);
-      if (updated) this.captureSessionHistory(updated, historyScope);
+      await this.deps.store.appendMessage(sessionId, message);
       return;
     }
     // stopReason and error are set explicitly, undefined included: a resumed run that finishes
     // must clear the budget stop the previous one left behind, and `Partial` would keep it.
-    const updated = await this.deps.store.updateMessage(sessionId, message.id, {
+    await this.deps.store.updateMessage(sessionId, message.id, {
       content: message.content,
       model: message.model,
       stopReason: message.stopReason,
@@ -7195,15 +7169,6 @@ export class ChatService {
       // Never cleared: rounds a deferred run already sent keep replaying as they were sent.
       ...(message.deferred ? { deferred: true } : {}),
     });
-    if (updated) this.captureSessionHistory(updated, historyScope);
-  }
-
-  private captureSessionHistory(session: ChatSession, historyScope: string | null): void {
-    try {
-      this.deps.history?.captureSession(session, historyScope);
-    } catch (error) {
-      this.deps.logger.warn(`CHAT: could not index conversation history: ${String(error)}`);
-    }
   }
 
   /**

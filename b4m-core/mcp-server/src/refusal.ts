@@ -32,7 +32,7 @@ export function startRefusal(res: TransportResponse, ctx: ToolContext, what: str
   if (billing) return fail(billing);
   if (res.status === 429) return fail(`Rate limited. Wait a minute, then try again.`);
   if (res.status === 401 || (res.status === 403 && !code))
-    return fail(`This key cannot ${what}: ${message ?? `HTTP ${res.status}`}.`);
+    return fail(`This key cannot ${what}: ${message?.replace(/\.$/, '') ?? `HTTP ${res.status}`}.`);
   const detail = message ?? `HTTP ${res.status}`;
   return fail(`Could not ${what}: ${detail}${code ? ` (${code})` : ''}.`);
 }

@@ -144,8 +144,9 @@ A refusal from the job is `-32602`; a timeout or upstream failure during cancell
 The `generate` and `chat` toolsets are on by default but listed only to keys holding `ai:generate` or `ai:chat`,
 scopes an MCP key gets only when its minter opts in. On either transport, a `send_message` turn may name only a
 notebook the key's owner owns, and runs without web, research, blog, delegation, auto-offered or user-connected
-tools, and without the media-generation tools unless the key also holds `ai:generate` (the MCP-key guard in
-`apps/client/pages/api/chat.ts`).
+tools, and without the media-generation tools unless the key also holds `ai:generate`. Stdio starts the turn with
+`POST /api/v1/turns` (and `GET /api/v1/client-config` to pick a model when none is given); hosted runs the chat turn
+route in process. Both routes share one MCP-key policy (`apps/client/server/chatCompletion/turns/turnPolicy.ts`).
 
 `run_agent` follows the same rule through `apps/client/server/services/publish/agentRunConfirmation.ts`: an MCP-key
 run is denied the outbound tools and runs without user integrations. Naming outbound tools in `allowed_tools` holds the

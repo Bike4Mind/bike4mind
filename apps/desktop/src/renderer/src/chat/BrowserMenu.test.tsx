@@ -63,9 +63,9 @@ describe('the local history row', () => {
     const row = find('chat-browser-history-toggle');
     expect(row?.getAttribute('role')).toBe('menuitemcheckbox');
     expect(row?.getAttribute('aria-checked')).toBe('false');
-    expect(row?.textContent).toContain('Local history');
-    expect(document.getElementById(row?.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(
-      /messages and the pages/
+    expect(row?.textContent).toContain('Keep visited pages in search');
+    expect(document.getElementById(row?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      'Add the pages this chat visits to the local search index.'
     );
     // The picture of the switch is not a second control.
     expect(row?.querySelector('input')?.tabIndex).toBe(-1);

@@ -92,6 +92,7 @@ export interface AgentDebugFacts {
 
 /** The orchestrating (root) session itself, as the stage sees it: no roster entry, just what it is doing. */
 export interface ParentView {
+  title?: string;
   status?: ChatSessionStatus;
   activity?: AgentActivity;
 }

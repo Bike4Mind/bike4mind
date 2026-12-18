@@ -137,8 +137,9 @@ interface QuestRow {
 }
 
 async function listQuests(token: string, sessionId: string): Promise<QuestRow[]> {
+  const query = new URLSearchParams({ 'pagination[page]': '1', 'pagination[limit]': '10', sort: 'desc' });
   const r = await api<{ quests?: QuestRow[]; data?: QuestRow[] }>(
-    `/api/sessions/${encodeURIComponent(sessionId)}/chat?page=1&limit=10&sort=desc`,
+    `/api/sessions/${encodeURIComponent(sessionId)}/chat?${query}`,
     { token }
   );
   return r.quests ?? r.data ?? [];

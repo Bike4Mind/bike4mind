@@ -125,11 +125,12 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     models: { local: { models: async () => [] } },
     events: noWindowSink,
     optional: {
-      history: changed =>
+      history: (changed, messagesEnabled) =>
         new LocalHistory(
           join(dataDirectory, 'local-history.sqlite'),
           () => sessionScopeKeyForChat(auth.getState()),
-          changed
+          changed,
+          messagesEnabled
         ),
     },
   });

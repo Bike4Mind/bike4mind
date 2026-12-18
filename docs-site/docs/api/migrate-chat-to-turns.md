@@ -8,7 +8,7 @@ last_reviewed: 2026-12-16
 
 # Migrate from /api/chat to /api/v1/turns
 
-`POST /api/chat` is deprecated, with a sunset date of 2027-06-30: from that day it may stop being served. `POST /api/v1/turns` replaces it: you add a message to an existing session and read the reply as a Server-Sent Events (SSE) stream. This page maps the old request and response onto the new ones.
+`POST /api/chat` is deprecated, with a sunset date of 2027-06-30: from that day it may stop being served. `POST /api/v1/turns` replaces it: you add a message to a session, or start a new one with `new_session`, and read the reply as a Server-Sent Events (SSE) stream. This page maps the old request and response onto the new ones.
 
 ## What you will see on /api/chat
 
@@ -50,7 +50,7 @@ curl -N -X POST "$B4M_BASE_URL/api/v1/turns" \
   -d '{"session_id": "<session-id>", "message": "Hello", "model": "claude-sonnet-5"}'
 ```
 
-The key needs `ai:chat` for turns, and `notebooks:write` or `ai:generate` to create the session. `/api/chat` also accepts a key with only `ai:generate`; turns does not. List the model ids you can use with `GET /api/v1/models`.
+The key needs `ai:chat` or `ai:generate` for turns, and `notebooks:write` or `ai:generate` to create the session separately. To skip that step, send `new_session` instead of `session_id` and turns creates the session for you. List the model ids you can use with `GET /api/v1/models`.
 
 ## Request field mapping
 
@@ -58,12 +58,15 @@ Turns request fields are snake_case.
 
 | `/api/chat` | `/api/v1/turns` | Notes |
 |-------------|-----------------|-------|
-| `sessionId` | `session_id` | Required. The session must already exist. |
+| `sessionId` | `session_id` | The session must already exist. Send exactly one of `session_id` or `new_session`; sending both or neither returns 422. |
+| `newConversation`, or omitting `sessionId` with an API key | `new_session` | `true` starts a new session for this turn. The `turn` event carries its `session_id`. A turn that is refused before it starts leaves no empty session behind. |
 | `message` | `message` | Unchanged. |
 | `model` | `model` | Now required. Look it up with `GET /api/v1/models`. |
 | `fileIds` | `message_file_ids` | Files attached to this message. |
 | `historyCount` | `history_count` | Defaults to 10. The value reserved for "unlimited" in the web app is rejected with 422. |
 | `max_tokens`, `maxTokens`, `maxOutputTokens` | `max_tokens` | One field instead of three aliases. |
+| `toolMode` | `tool_mode` | `fast` runs with no tools; `smart` offers the tools suited to the message. If you omit it, the web app defaults apply. |
+| `skip_auto_offers` | `skip_auto_offers` | Unchanged. |
 | `promptMode` | `prompt_mode` | `raw`, `grounded` or `surface`. |
 | `organizationId` | `organization_id` | `null` bills personal credits. If you omit it, turns bills your home organization when you have one; `/api/chat` bills you personally. An organization-billed key always bills its organization. |
 | `temperature` | `temperature` | Unchanged. |
@@ -75,11 +78,10 @@ Turns also accepts fields `/api/chat` does not have: `top_p`, `thinking` (`{ "en
 
 | `/api/chat` | What to do |
 |-------------|------------|
-| Omitting `sessionId`, or `newConversation` | Create the session first with `POST /api/v1/sessions`, then send its `id` as `session_id`. |
 | `wait` | Read the SSE stream until the `settled` event. |
 | `stream` | Not needed. Turns always stream. |
 | Asynchronous polling | Read the stream. If you disconnect, the turn still finishes and is saved to the session; fetch it with `GET /api/v1/quests/{id}`, using the `quest_id` from the `turn` event. |
-| `tools`, `toolMode`, `enableTools`, `systemPrompt`, `includeSystemPrompt`, `enableMementos`, `enableAgents`, `skip_auto_offers`, `includePromptDetails` | Not available on turns. If you depend on one of these, keep using `/api/chat` until you can drop it. |
+| `tools`, `enableTools`, `systemPrompt`, `includeSystemPrompt`, `enableMementos`, `enableAgents`, `includePromptDetails` | Not available on turns. If you depend on one of these, keep using `/api/chat` until you can drop it. |
 
 ## Behavior differences
 

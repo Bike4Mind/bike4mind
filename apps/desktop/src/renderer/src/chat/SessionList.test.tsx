@@ -97,7 +97,14 @@ function Harness({ activeId, mode }: { activeId: string | null; mode: ChatSessio
       renameError={renameError}
       onDismissRenameError={clearRenameError}
       userSections={EMPTY_SIDEBAR_SECTIONS}
-      sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
+      sectionActions={{
+        create: () => {},
+        rename: () => {},
+        remove: () => {},
+        move: () => {},
+        moveMany: async () => [],
+        createWith: async () => [],
+      }}
     />
   );
 }

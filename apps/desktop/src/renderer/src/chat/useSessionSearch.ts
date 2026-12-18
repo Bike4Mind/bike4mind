@@ -4,16 +4,20 @@ import type { ChatSessionSummary } from '@shared/chat';
 /** Typing pause before the host is asked, so a word typed fast is one search, not one per key. */
 export const SESSION_SEARCH_DEBOUNCE_MS = 150;
 
-export type SessionSearchFn = (query: string) => Promise<{ sessions: ChatSessionSummary[]; total: number }>;
+export type SessionSearchFn = (query: string) => Promise<SessionSearchResult>;
 
 export interface SessionSearchResult {
   /** Matches across the whole list, including sessions no page has loaded yet. */
   sessions: ChatSessionSummary[];
   /** Matches in all; more than `sessions.length` when the host capped the reply. */
   total: number;
+  /** Some host did not answer, so a session missing from `sessions` may still exist. */
+  partial?: boolean;
 }
 
-const NONE: SessionSearchResult = { sessions: [], total: 0 };
+/** What the hook returns until the host has answered the current query. */
+export const NO_SESSION_MATCHES: SessionSearchResult = { sessions: [], total: 0 };
+const NONE = NO_SESSION_MATCHES;
 
 /**
  * Title matches for `query` from the host, so a search finds sessions past the loaded pages.
