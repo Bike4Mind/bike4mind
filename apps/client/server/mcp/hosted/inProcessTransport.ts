@@ -76,7 +76,9 @@ export function createInProcessTransport({
       const def = OPERATIONS[operation];
       const load = resolveRouteLoader(operation, handlers, optionalRoutes);
       if (load === 'pending') return jsonError(501, `${operation} is not available on this server yet.`);
-      if (load === 'absent') return jsonError(501, `${operation} is not available on this server.`);
+      if (load === 'absent' || load === 'stdio-only') {
+        return jsonError(501, `${operation} is not available on this server.`);
+      }
 
       const abort = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
       if (abort.aborted) throw abortError(abort);
