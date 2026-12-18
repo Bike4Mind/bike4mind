@@ -26,7 +26,7 @@ import {
   usableDirectModes,
   type DirectStepModes,
 } from '@shared/directSteps';
-import type { AccountCredits } from '@shared/account';
+import type { AccountSelection, BillingAccount } from '@shared/account';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
 import type { ProductionDetail, ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
@@ -58,9 +58,10 @@ function StepsPicker({
   disabled,
   voice,
   onVoiceChange,
-  balance,
+  payer,
 }: {
-  balance: number | null;
+  /** The account that pays for the director's turns and the cloud steps. */
+  payer: BillingAccount | null;
   state: ProductionDirectState;
   steps: DirectorSteps;
   onChange: (steps: DirectorSteps) => void;
@@ -76,7 +77,11 @@ function StepsPicker({
     [state.pricing, plan, steps, modes]
   );
   const director = state.pricing.director;
-  const warning = directBalanceWarning(balance, estimate, director);
+  const warning = directBalanceWarning(payer?.credits ?? null, estimate, director);
+  const holder = (balance: number) =>
+    payer && !payer.personal
+      ? `${payer.name} has ${formatDirectCredits(balance)} credits`
+      : `You have ${formatDirectCredits(balance)} credits`;
   const localNames = DIRECT_STEPS.filter(
     ({ key }) =>
       isDirectLocalStep(key) && runsLocally(modes, key) && (!isOptionalDirectStep(key) || directorStepOn(steps, key))
@@ -175,10 +180,9 @@ function StepsPicker({
           data-testid="studio-production-direct-balance-warning"
         >
           {warning.kind === 'cannot-start'
-            ? `You have ${formatDirectCredits(warning.balance)} credits, but the director needs about ` +
+            ? `${holder(warning.balance)}, but the director needs about ` +
               `${formatDirectCredits(warning.needed)} to start. Add credits or pick a cheaper or local chat model.`
-            : `You have ${formatDirectCredits(warning.balance)} credits, less than the estimate; the run may stop ` +
-              'part way.'}
+            : `${holder(warning.balance)}, less than the estimate; the run may stop ` + 'part way.'}
         </Typography>
       )}
       <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
@@ -199,10 +203,10 @@ export function useDirectLauncher({
   api = window.b4m.productionDirect,
   library = window.b4m.productions,
   onProjectImported,
-  credits = () => window.b4m.account.getCredits(),
+  selection = () => window.b4m.account.getSelection(true),
 }: {
-  /** The account balance, to warn before a run it cannot cover. */
-  credits?: () => Promise<AccountCredits>;
+  /** The selected payer and its balance, to warn before a run it cannot cover. */
+  selection?: () => Promise<AccountSelection>;
   productionId: string;
   onDirected: OnDirected;
   api?: ProductionDirectApi;
@@ -221,20 +225,20 @@ export function useDirectLauncher({
   const [error, setError] = useState<string | null>(null);
   // A start or close mid-upload would drop the photo, or set it into a dialog already gone.
   const [photoBusy, setPhotoBusy] = useState(false);
-  const [balance, setBalance] = useState<number | null>(null);
+  const [payer, setPayer] = useState<BillingAccount | null>(null);
   const dialogOpen = dialog.status === 'ready';
-  // Read once per open; `credits` is a fresh closure every render.
-  const readCredits = useRef(credits);
-  readCredits.current = credits;
+  // Read once per open; `selection` is a fresh closure every render.
+  const readSelection = useRef(selection);
+  readSelection.current = selection;
 
   useEffect(() => {
     if (!dialogOpen) return;
     let current = true;
     void Promise.resolve()
-      .then(() => readCredits.current())
+      .then(() => readSelection.current())
       .then(
-        read => current && setBalance(read.balance),
-        () => current && setBalance(null)
+        read => current && setPayer(read.selected),
+        () => current && setPayer(null)
       );
     return () => {
       current = false;
@@ -343,7 +347,7 @@ export function useDirectLauncher({
                   disabled={starting}
                   voice={voice}
                   onVoiceChange={setVoice}
-                  balance={balance}
+                  payer={payer}
                 />
                 {isAd && (
                   <Stack spacing={0.75} data-testid="studio-production-direct-product">
