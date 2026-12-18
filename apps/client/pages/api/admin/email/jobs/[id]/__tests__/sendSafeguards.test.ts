@@ -281,7 +281,9 @@ describe('audience lock between schedule and send', () => {
 
     await call(scheduleHandler, { scheduledAt: future() });
 
-    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(expect.objectContaining({ testMode: true }));
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ testMode: true, testRecipients: ['qa@other.example'] })
+    );
     expect(h.claimForSchedule).toHaveBeenCalledWith(
       'job-1',
       draftJob.updatedAt,

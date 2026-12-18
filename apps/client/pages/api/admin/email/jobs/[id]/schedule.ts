@@ -55,6 +55,7 @@ const handler = adminApi({
     category: job.category,
     filter: job.recipientFilter,
     testMode,
+    testRecipients: testMode ? job.testEmailAddresses : undefined,
     confirmRecipientCount: confirmResult.data,
     sender: campaignSenderOf(req),
   });
