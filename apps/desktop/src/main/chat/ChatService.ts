@@ -329,7 +329,6 @@ import { buildExploreContext, shouldOfferExplore } from './explore';
 import { MediaApiClient, type MediaRun } from './media/MediaApiClient';
 import type { BobApiClient } from '../bob/BobApiClient';
 import type { BobAvailability } from '@shared/bob';
-import { currentBillingPayer } from '../account/billingPayer';
 import { bobSleep } from './tools/bobTools';
 import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
