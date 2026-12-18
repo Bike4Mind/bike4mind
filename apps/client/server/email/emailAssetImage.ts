@@ -115,20 +115,52 @@ const isGifComplete = (buf: Buffer): boolean => {
   return false;
 };
 
+// Calls visit for each chunk in [start, end); false if a chunk runs past end or visit rejects it.
+const walkRiffChunks = (
+  buf: Buffer,
+  start: number,
+  end: number,
+  visit: (fourcc: string, dataStart: number, size: number) => boolean
+): boolean => {
+  let offset = start;
+  while (offset + 8 <= end) {
+    const fourcc = buf.toString('latin1', offset, offset + 4);
+    const size = buf.readUInt32LE(offset + 4);
+    if (offset + 8 + size > end) return false;
+    if (!visit(fourcc, offset + 8, size)) return false;
+    offset += 8 + size + (size % 2);
+  }
+  return offset >= end;
+};
+
+const isWebpBitstream = (fourcc: string): boolean => fourcc === 'VP8 ' || fourcc === 'VP8L';
+
+// An animated WebP holds each frame in an ANMF chunk: a 16-byte frame header, then the frame's own chunks.
+const ANMF_HEADER_BYTES = 16;
+
+const isWebpFrameComplete = (buf: Buffer, dataStart: number, size: number): boolean => {
+  let sawBitstream = false;
+  const chunksOk = walkRiffChunks(buf, dataStart + ANMF_HEADER_BYTES, dataStart + size, fourcc => {
+    if (isWebpBitstream(fourcc)) sawBitstream = true;
+    return true;
+  });
+  return chunksOk && sawBitstream;
+};
+
 const isWebpComplete = (buf: Buffer): boolean => {
   const riffEnd = 8 + buf.readUInt32LE(4);
   if (riffEnd > buf.length) return false;
-  let offset = 12;
   let sawBitstream = false;
-  while (offset + 8 <= riffEnd) {
-    const fourcc = buf.toString('latin1', offset, offset + 4);
-    const size = buf.readUInt32LE(offset + 4);
-    const end = offset + 8 + size + (size % 2);
-    if (offset + 8 + size > riffEnd) return false;
-    if (fourcc === 'VP8 ' || fourcc === 'VP8L') sawBitstream = true;
-    offset = end;
-  }
-  return sawBitstream && offset >= riffEnd;
+  const chunksOk = walkRiffChunks(buf, 12, riffEnd, (fourcc, dataStart, size) => {
+    if (fourcc === 'ANMF') {
+      if (!isWebpFrameComplete(buf, dataStart, size)) return false;
+      sawBitstream = true;
+    } else if (isWebpBitstream(fourcc)) {
+      sawBitstream = true;
+    }
+    return true;
+  });
+  return chunksOk && sawBitstream;
 };
 
 /**

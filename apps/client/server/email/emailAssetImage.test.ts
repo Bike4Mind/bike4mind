@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { detectEmailImageType, isCompleteEmailImage, isEmailImageMime, type EmailImageMime } from './emailAssetImage';
-import { makeGif, makeJpeg, makePng, makeWebp } from './__fixtures__/emailImages';
+import { makeAnimatedGif, makeAnimatedWebp, makeGif, makeJpeg, makePng, makeWebp } from './__fixtures__/emailImages';
 
 const bytes = (...parts: Array<number[] | string>) =>
   Buffer.concat(parts.map(p => (typeof p === 'string' ? Buffer.from(p, 'latin1') : Buffer.from(p))));
@@ -78,6 +78,53 @@ describe('isCompleteEmailImage', () => {
     const webp = makeWebp();
     webp.writeUInt32LE(40, 4);
     expect(isCompleteEmailImage(webp, 'image/webp')).toBe(false);
+  });
+});
+
+describe('isCompleteEmailImage with animated images', () => {
+  const animated: Array<[EmailImageMime, Buffer]> = [
+    ['image/webp', makeAnimatedWebp()],
+    ['image/gif', makeAnimatedGif()],
+  ];
+
+  it.each(animated)('accepts a two-frame %s', (mime, buf) => {
+    expect(detectEmailImageType(buf)?.mime).toBe(mime);
+    expect(isCompleteEmailImage(buf, mime)).toBe(true);
+  });
+
+  it.each(animated)('rejects a two-frame %s cut short at every length that keeps its signature', (mime, buf) => {
+    for (let len = 12; len < buf.length; len++) {
+      const cut = buf.subarray(0, len);
+      if (detectEmailImageType(cut)?.mime !== mime) continue;
+      expect(isCompleteEmailImage(cut, mime), `length ${len}`).toBe(false);
+    }
+  });
+
+  // Adds a chunk after the first frame's bitstream that overruns that frame but still ends inside the file.
+  it('rejects an animated WebP whose frame holds a chunk running past the frame', () => {
+    const webp = makeAnimatedWebp();
+    const frame = webp.indexOf('ANMF');
+    const frameEnd = frame + 8 + webp.readUInt32LE(frame + 4);
+    const overrun = Buffer.concat([Buffer.from('XTRA', 'latin1'), Buffer.from([20, 0, 0, 0]), Buffer.alloc(4)]);
+    const bad = Buffer.concat([webp.subarray(0, frameEnd), overrun, webp.subarray(frameEnd)]);
+    bad.writeUInt32LE(bad.length - 8, 4);
+    bad.writeUInt32LE(frameEnd - frame - 8 + overrun.length, frame + 4);
+    expect(isCompleteEmailImage(bad, 'image/webp')).toBe(false);
+  });
+
+  it('rejects an animated WebP frame with no bitstream chunk', () => {
+    const webp = makeAnimatedWebp();
+    webp.write('XXXX', webp.lastIndexOf('VP8L'), 'latin1');
+    expect(isCompleteEmailImage(webp, 'image/webp')).toBe(false);
+  });
+
+  it('rejects an ANMF chunk shorter than its frame header', () => {
+    const webp = makeAnimatedWebp();
+    const frame = webp.lastIndexOf('ANMF');
+    const short = Buffer.from(webp.subarray(0, frame + 8 + 8));
+    short.writeUInt32LE(short.length - 8, 4);
+    short.writeUInt32LE(8, frame + 4);
+    expect(isCompleteEmailImage(short, 'image/webp')).toBe(false);
   });
 });
 
