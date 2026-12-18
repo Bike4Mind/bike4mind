@@ -606,24 +606,39 @@ describe('EmailJobDetail', () => {
       );
     });
 
-    it('asks for the typed recipient count before sending to active users', async () => {
+    it('asks for the typed recipient count before sending to active users from the threshold up', async () => {
       m.job = { ...draftJob(), recipientFilter: { segment: 'logged_in_users' } };
-      m.preview.mockResolvedValue(previewResult({ internalOnly: false }));
+      previewOf(60);
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+      expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('60 recipients');
+      expect(m.send).not.toHaveBeenCalled();
+      fireEvent.change(typedInput(), { target: { value: '60' } });
+      fireEvent.click(confirmButton());
+
+      await waitFor(() =>
+        expect(m.send).toHaveBeenCalledWith(
+          expect.objectContaining({ recipientFilter: { segment: 'logged_in_users' }, confirmRecipientCount: 60 })
+        )
+      );
+    });
+
+    it('confirms a send to a few active users without a typed count', async () => {
+      m.job = { ...draftJob(), recipientFilter: { segment: 'logged_in_users' } };
+      previewOf(30);
       renderDetail('job1');
       await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
 
       fireEvent.click(screen.getByTestId('email-job-send-btn'));
 
       expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('30 recipients');
-      expect(m.send).not.toHaveBeenCalled();
-      fireEvent.change(typedInput(), { target: { value: '30' } });
+      expect(screen.queryByTestId('email-job-send-confirm-dialog-typed-input')).toBeNull();
       fireEvent.click(confirmButton());
 
-      await waitFor(() =>
-        expect(m.send).toHaveBeenCalledWith(
-          expect.objectContaining({ recipientFilter: { segment: 'logged_in_users' }, confirmRecipientCount: 30 })
-        )
-      );
+      await waitFor(() => expect(m.send).toHaveBeenCalled());
     });
 
     it('previews the internal staff segment when it is picked', async () => {
