@@ -36,6 +36,17 @@ async function recount(jobId: string, runStartedAt: Date | undefined): Promise<R
   return { inFlight, currentRunAttempts, sentCount, failedCount, cancelledCount };
 }
 
+// The Slack summary reports one run, so it counts only attempts made since the run's claim.
+async function countRun(jobId: string, runStartedAt: Date) {
+  const run = { jobId, createdAt: { $gte: runStartedAt } };
+  const [sentCount, failedCount, cancelledCount] = await Promise.all([
+    emailSendAttemptRepository.count({ ...run, status: { $in: SENT_STATUSES } }),
+    emailSendAttemptRepository.count({ ...run, status: { $in: FAILED_STATUSES } }),
+    emailSendAttemptRepository.count({ ...run, status: EmailSendStatus.CANCELLED }),
+  ]);
+  return { sentCount, failedCount, cancelledCount };
+}
+
 /**
  * Recounts a job's sent/failed/cancelled totals from its attempts and, once none is in flight,
  * completes it. A recount rather than an increment, so the email-send worker's outcome landing
@@ -70,7 +81,11 @@ export async function reconcileEmailJob(jobId: string): Promise<void> {
       if (completed) {
         // Later recounts (late delivery outcomes, check-status) complete the run again; only the
         // write that moved it to COMPLETED posts, so a run gets exactly one Slack summary.
-        if (job.status !== EmailJobStatus.COMPLETED) await postCampaignRunSummary(job, { ...counts, overallStatus });
+        if (job.status !== EmailJobStatus.COMPLETED) {
+          // The summary is best-effort: a failed run count falls back to the lifetime counts.
+          const runCounts = job.lastSentAt ? await countRun(jobId, job.lastSentAt).catch(() => counts) : counts;
+          await postCampaignRunSummary(job, { ...runCounts, overallStatus });
+        }
         return;
       }
     }

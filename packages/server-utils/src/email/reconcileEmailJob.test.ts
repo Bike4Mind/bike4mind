@@ -187,6 +187,29 @@ describe('reconcileEmailJob', () => {
       expect(mocks.postSummary).toHaveBeenCalledTimes(1);
     });
 
+    it("counts only this run's attempts in the summary, while the job keeps its lifetime totals", async () => {
+      const lastSentAt = new Date('2026-01-02T00:00:00Z');
+      mocks.findJob.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.PROCESSING, lastSentAt });
+      // One earlier test email plus one email in this run: lifetime 2 sent, this run 1 sent.
+      mocks.count.mockImplementation(async ({ status, createdAt }: CountFilter) => {
+        if (!status) return createdAt ? 1 : 2;
+        const wanted = typeof status === 'string' ? [status] : status.$in;
+        if (!wanted.includes(EmailSendStatus.SENT)) return 0;
+        return createdAt ? 1 : 2;
+      });
+      await reconcileEmailJob('job-1');
+      expect(mocks.completeRun).toHaveBeenCalledWith(
+        'job-1',
+        lastSentAt,
+        undefined,
+        expect.objectContaining({ sentCount: 2 })
+      );
+      expect(mocks.postSummary).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'job-1' }),
+        expect.objectContaining({ sentCount: 1, failedCount: 0, cancelledCount: 0 })
+      );
+    });
+
     it('posts nothing while attempts are still in flight', async () => {
       withAttempts([EmailSendStatus.QUEUED, EmailSendStatus.PENDING]);
       await reconcileEmailJob('job-1');
