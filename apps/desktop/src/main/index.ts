@@ -231,7 +231,7 @@ void app.whenReady().then(async () => {
   registerAccount(auth);
   const bob = registerBob(auth);
   const bobForAgents = {
-    availability: () => bob.availability(),
+    peekAvailability: () => bob.peekAvailability(),
     client: () => {
       const api = auth.getSessionBoundApiClient();
       return api ? new BobApiClient(api) : null;

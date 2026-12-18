@@ -829,7 +829,7 @@ export interface ChatServiceDeps {
   spareWorktrees?: SpareWorktrees;
   /** Bob for agents. Absent in tests; the Bob tools are then not offered. */
   bob?: {
-    availability(): Promise<BobAvailability>;
+    peekAvailability(): BobAvailability | undefined;
     client(): BobApiClient | null;
     baseUrl(): string;
   };
@@ -6067,7 +6067,7 @@ export class ChatService {
             log: line => this.deps.logger.warn(line),
           })
         : undefined;
-      const bob = await this.buildBobContext();
+      const bob = this.buildBobContext();
       // Started now and awaited where the tool list is built, so it overlaps the reads below.
       // Asked every turn that can generate, from a short cache: a server with no video model gets
       // no generate_video at all rather than one that fails when called.
@@ -10085,10 +10085,14 @@ export class ChatService {
     };
   }
 
-  /** The Bob tools' door, only when this server serves Bob for the signed-in account. */
-  private async buildBobContext(): Promise<BobContext | undefined> {
+  /**
+   * The Bob tools' door, only when this server serves Bob for the signed-in account. Reads the
+   * cached answer and never waits on the probe, so a reply is not held up; the tools appear from
+   * the turn after the probe lands.
+   */
+  private buildBobContext(): BobContext | undefined {
     const bob = this.deps.bob;
-    if (!bob || (await bob.availability()) !== 'available') return undefined;
+    if (!bob || bob.peekAvailability() !== 'available') return undefined;
     const client = bob.client();
     if (!client) return undefined;
     return { client, baseUrl: bob.baseUrl(), payer: currentBillingPayer, sleep: bobSleep };
