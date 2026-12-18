@@ -282,9 +282,11 @@ can use. It is never set for a call that has an unread sub-command.
   grant's grammar (4.11, `plainScript`; inside double quotes only `$` and backtick are refused), so
   literal text in a quoted argument (a review body that says "env", `-f query=...`) no longer keeps
   a call off. Its programs are `cd`, `gh` and `git` alone.
-- A gh part with a `--jq` or `--template` option, or a short cluster holding `q` or `t`, gets the
-  login under the first rule only when the whole script also fits that grammar, so its filter
-  reaches gh as written, with no brace, glob or other expansion outside quotes.
+- A gh part with a character bash may expand outside quotes (a brace, `*`, `?`, `[`, `$`, a
+  backtick or a leading `~`), or with a `--jq` or `--template` option or a short cluster holding
+  `q` or `t`, gets the login under the first rule only when the whole script also fits that
+  grammar, which refuses all of them, so each gh word, option names included, reaches gh as
+  written.
 - Text filters beside gh (`grep`, `head`, `tail`, `sort`, `uniq`, `cut`, `tr`, `wc`, `echo` and
   `jq`) never get the login on this route: such a call gets it only through the read grant (4.11),
   where no process holds the token. A call with filters that the grant does not admit, a write

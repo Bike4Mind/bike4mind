@@ -188,16 +188,24 @@ describe('githubLoginAllowed: token and assignment checks run on scanned words',
     ['a ? glob', 'gh api repos/a/b -q en?'],
     ['a * glob', 'gh api repos/a/b -q e*v'],
     ['a bracket glob', 'gh api repos/a/b -q [e]nv'],
+    // bash assembles the option name itself, so no option check sees it.
+    ['an option name built by a brace, with =', 'gh api repos/a/b --j{q,q}=e{n,n}v'],
+    ['an option name built by a brace', 'gh api repos/a/b --j{q,q} e{n,n}v'],
+    ['an option name built by a brace, with a bracket', 'gh api repos/a/b --j{q,q}=[e]nv'],
+    ['a template option name built by a brace', 'gh api repos/a/b --templat{e,e}={{e{n,n}v}}'],
+    ['an option name built by a brace on pr view', 'gh pr view 12 --json title --j{q,q}=e{n,n}v'],
   ])('refuses a gh filter option with %s outside quotes: %s', async (_shape, command) => {
     expect(await allowed(command)).toBe(false);
   });
 
-  it.each(['gh api repos/a/b -q .title', "gh api repos/a/b --jq '.[].name'", 'gh api repos/a/b --jq ".[] | {name}"'])(
-    'keeps a plain gh filter option eligible: %s',
-    async command => {
-      expect(await allowed(command)).toBe(true);
-    }
-  );
+  it.each([
+    'gh api repos/a/b -q .title',
+    "gh api repos/a/b --jq '.[].name'",
+    'gh api repos/a/b --jq ".[] | {name}"',
+    'gh api "repos/a/b/pulls?state=open"',
+  ])('keeps a plain gh call eligible: %s', async command => {
+    expect(await allowed(command)).toBe(true);
+  });
 
   it("keeps today's rule for calls outside the words grammar", async () => {
     // A redirect to a file is outside the grammar, but gh alone was eligible before this change and stays so.

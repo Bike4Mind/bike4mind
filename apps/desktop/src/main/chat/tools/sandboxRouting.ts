@@ -450,8 +450,9 @@ export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHub
  * - Today's rule (`githubLoginRawRule`): the call is made only of cd and of gh and git parts that each run a listed
  *   subcommand (`ghLoginPart`, `gitLoginPart`), each fully read and run by bare name; the raw script does not change
  *   how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a function or an alias) and does not name
- *   a token variable. A call whose gh part has a jq or template option must also fit `plainScript`'s grammar, so
- *   the filter reaches gh as written, with no brace, glob, tilde or expansion outside quotes.
+ *   a token variable. A call whose gh part has a character bash may expand outside quotes
+ *   (`expandsOutsideQuotes`), or a jq or template option, must also fit `plainScript`'s grammar, which refuses every
+ *   such character, so each gh word, option names and filters included, reaches gh as written.
  * - The scanned-words rule (`githubLoginWordsRule`): the same checks run over the words bash hands each program, so
  *   literal text inside a quoted argument no longer refuses the call.
  *
@@ -464,8 +465,8 @@ export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
 
 function githubLoginRawRule(scan: ShellScan, script: string): boolean {
   if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
-  const parts = scan.commands.map(entry => programOf(entry.text));
-  const allowed = parts.every(parsed => {
+  const parts = scan.commands.map(entry => ({ entry, parsed: programOf(entry.text) }));
+  const allowed = parts.every(({ parsed }) => {
     if (!parsed || parsed.raw !== parsed.program) return false;
     if (parsed.program === 'cd') return true;
     if (parsed.program === 'gh') return ghLoginPart(parsed.args);
@@ -473,10 +474,40 @@ function githubLoginRawRule(scan: ShellScan, script: string): boolean {
     return false;
   });
   if (!allowed) return false;
-  const filtersOutput = parts.some(
-    parsed => parsed?.program === 'gh' && ghFilterText(wordValue(parsed.args.join(' '))) !== ''
+  // bash may build a word, option names included, from these, so such a gh part is read only as bash hands it over.
+  const needsGrammar = parts.some(
+    ({ entry, parsed }) =>
+      parsed?.program === 'gh' &&
+      (expandsOutsideQuotes(entry.text) || ghFilterText(wordValue(parsed.args.join(' '))) !== '')
   );
-  return !filtersOutput || loginScript(script) !== null;
+  return !needsGrammar || loginScript(script) !== null;
+}
+
+/**
+ * Whether `text` has a character bash may expand outside quotes: a brace, a glob (`*`, `?`, `[`), `$`, a backtick
+ * or a `~` that starts a word. A backslash-escaped character is literal.
+ */
+export function expandsOutsideQuotes(text: string): boolean {
+  let quote: "'" | '"' | null = null;
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (quote === "'") {
+      if (character === "'") quote = null;
+      continue;
+    }
+    if (character === '\\') {
+      index++;
+      continue;
+    }
+    if (quote === '"') {
+      if (character === '"') quote = null;
+      continue;
+    }
+    if (character === "'" || character === '"') quote = character;
+    else if (/[{}*?[$`]/.test(character)) return true;
+    else if (character === '~' && (index === 0 || /[\s=:]/.test(text[index - 1]))) return true;
+  }
+  return false;
 }
 
 /** The programs a login call may run, and what `plainScript` refuses inside double quotes for it. */
