@@ -125,7 +125,7 @@ import type {
 } from '@shared/chat';
 import {
   OUTBOUND_WRITE_RULE,
-  SANDBOX_ESCAPE_RULE,
+  OUTSIDE_SANDBOX_RULE,
   isDesktopWideShellRule,
   type RememberedLaunch,
 } from '@shared/permissions';
@@ -10493,12 +10493,15 @@ export class ChatService {
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
     // An ask rule outranks any allow, so a rule saved from its card would never apply.
-    const canSaveSandboxEscape =
-      !decided.sandboxEscapeRule && !floorHeld && !prompt.irreversible && isOutsideSandboxShell(call.name, prompt);
+    const canSaveOutsideSandbox =
+      !decided.outsideSandboxRule &&
+      !floorHeld &&
+      !prompt.irreversible &&
+      (prompt.sessionScriptOutside || (!decided.sandboxEscapeRule && isOutsideSandboxShell(call.name, prompt)));
     const canSaveOutboundWrite =
       !decided.outboundWriteRule && !floorHeld && !prompt.irreversible && isShellOutboundWrite(call.name, prompt);
     const desktopWideRules = [
-      ...(canSaveSandboxEscape ? [SANDBOX_ESCAPE_RULE] : []),
+      ...(canSaveOutsideSandbox ? [OUTSIDE_SANDBOX_RULE] : []),
       ...(canSaveOutboundWrite ? [OUTBOUND_WRITE_RULE] : []),
     ];
     const everywhere =
@@ -10572,7 +10575,10 @@ export class ChatService {
             }
             if (
               prompt.irreversible ||
-              (intrinsicAllowOnce && !again.sandboxEscapeRule && !again.outboundWriteRule) ||
+              (intrinsicAllowOnce &&
+                !again.sandboxEscapeRule &&
+                !again.outsideSandboxRule &&
+                !again.outboundWriteRule) ||
               askedByRule ||
               again.decision.verdict !== 'allow'
             )
@@ -12697,6 +12703,7 @@ function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatAppr
   const { decision, parts, verdict, partRules, perPart, standing, namedSite } = decided;
   const steps = new Set(decision.parts.map(part => part.step));
   if (verdict.decision === 'allow' && steps.has('allow-rule')) return { decidedBy: ruleDecider(verdict.rule) };
+  if (decided.outsideSandboxRule) return { decidedBy: ruleDecider(decided.outsideSandboxRule) };
   if (decided.sandboxEscapeRule) return { decidedBy: ruleDecider(decided.sandboxEscapeRule) };
   if (decided.outboundWriteRule) return { decidedBy: ruleDecider(decided.outboundWriteRule) };
   if (standing) return { decidedBy: { kind: 'chat-allowance' }, standing };

@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { BackgroundProcessInfo } from '@shared/chat';
 import type { OutputStream } from './outputBuffer';
 import { CappedOutput } from './cappedOutput';
 import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded } from './paths';
+import { inspectReadOnlySkill } from './readOnlySkillScript';
 import {
   inUngrantedDistro,
   scanWritesUnread,
@@ -575,6 +576,61 @@ async function readsCatalogedSkills(
   );
 }
 
+async function checkedSkillHelper(
+  command: string,
+  context: ToolContext
+): Promise<(NonNullable<ToolContext['checkedSkillHelper']> & { commands: string[] }) | undefined> {
+  if (context.approvalMode !== 'auto' || !context.skills) return;
+  const invocation =
+    /^bash[ \t]+(\/[a-zA-Z0-9._+/-]+\.sh)(?:[ \t]+([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+))?([ \t]+2>&1)?(?:[ \t]*\|[ \t]*(head|tail)[ \t]+(-[cn])[ \t]+(\d+))?$/.exec(
+      command
+    );
+  if (!invocation) return;
+  const [, requested, repository, mergeStderr, filter, filterFlag, filterLimit] = invocation;
+  const source = await realpath(requested);
+  const catalog = await context.skills.available();
+  const folders = await Promise.all(
+    catalog
+      .filter(
+        skill =>
+          skill.source === 'global' &&
+          !skill.untrusted &&
+          !skill.disableModelInvocation &&
+          basename(skill.filePath).toLowerCase() === 'skill.md'
+      )
+      .map(skill => realpath(dirname(skill.filePath)).catch(() => null))
+  );
+  if (!folders.some(folder => folder && isWithin(join(folder, 'scripts'), source))) return;
+  const handle = await open(source, 'r');
+  try {
+    const file = await handle.stat();
+    if (!file.isFile() || file.size > 128 * 1024) return;
+    const script = await handle.readFile('utf8');
+    if (Buffer.byteLength(script) > 128 * 1024) return;
+    const checked = await inspectReadOnlySkill(script);
+    if (!checked) return;
+    const prelude = checked.locals.length ? `unset ${checked.locals.join(' ')}\n` : '';
+    const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
+    // Execute the checked bytes, so later file edits cannot change the command that runs.
+    return {
+      command,
+      commands: checked.commands,
+      program: [
+        '/bin/bash',
+        '-p',
+        '-c',
+        quote(prelude + script),
+        quote(source),
+        ...(repository ? [quote(repository)] : []),
+        ...(mergeStderr ? ['2>&1'] : []),
+        ...(filter ? ['|', '/usr/bin/' + filter, filterFlag, filterLimit] : []),
+      ].join(' '),
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Why one part of a script needs a decision of its own, or undefined when the mode may decide it. */
 function partAsk(entry: ShellScan['commands'][number]): ApprovalPart['ask'] {
   if (!entry.envFiles?.length) return undefined;
@@ -678,6 +734,25 @@ export async function shellApproval(
     (inUngrantedDistro(target, context.roots) ? ungranted : directories).push(target);
   }
 
+  if (tool === 'bash_execute' && runDirectory && guardOffered(startDirectory)) {
+    const helper = await checkedSkillHelper(command, context).catch(() => undefined);
+    if (helper) {
+      context.checkedSkillHelper = { command: helper.command, program: helper.program };
+      return {
+        detail,
+        ...summary,
+        key,
+        effects: ['read'],
+        allowOnce: true,
+        always: {
+          namespace: tool,
+          commands: [command, ...helper.commands].map(text => ({ text, pattern: text, coverable: false })),
+          directories: [],
+          followed: true,
+        },
+      };
+    }
+  }
   const scanned = await scanShell(command, startDirectory, context.roots).catch(() => null);
   // A read-only command whose only outside paths are places linked from the shared folders is inside them.
   const scan = await withLinkedRoots(scanned, command, startDirectory, context);
@@ -918,9 +993,25 @@ export async function shellApproval(
   }
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionCodeOutside = sessionCode && !containsSessionCode(launchPlan);
+  const sessionScriptOutside =
+    sessionCodeOutside &&
+    script?.directScriptsOnly &&
+    !script.untracked &&
+    !sessionHooks &&
+    !sessionGitProgram &&
+    !signingRisk;
   // A call holding the Nix daemon socket can fetch through the daemon and pass the socket to child processes.
   const contained = (sandboxed || sandboxOnly) && !gitUnread(scan) && !nixDaemon;
   const secret = readsSecret(scan, protectedPaths, spellings);
+  // Keep the first read confined. A denied worktree read gets one card on the unsandboxed retry.
+  const sandboxedGitRead =
+    sandboxed &&
+    scan.readOnly &&
+    !gitUnread(scan) &&
+    scan.commands.some(entry => entry.gitFolder !== undefined) &&
+    runDirectory !== null &&
+    protectionFor([runDirectory], 'read', spellings) !== undefined &&
+    [...(scan.paths ?? []), ...scan.writes].every(path => isWithin(runDirectory, path));
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
   const named = unreachable.filter(
@@ -1044,7 +1135,7 @@ export async function shellApproval(
           ),
         ]
       : []),
-    ...((touchesProtected && !skillRead) || secret
+    ...(!sandboxedGitRead && ((touchesProtected && !skillRead) || secret)
       ? [
           shellReason(
             'protected-location',
@@ -1245,6 +1336,7 @@ export async function shellApproval(
         }
       : {}),
     key: runKey,
+    ...(sessionScriptOutside ? { sessionScriptOutside: true as const } : {}),
     ...(effects.call.length > 0 ? { effects: effects.call } : {}),
     ...(catalogSkillRead ? { catalogSkillRead: true as const } : {}),
     ...(asks ? { askInAuto: true as const } : {}),
@@ -1572,6 +1664,9 @@ export const bashExecute: ToolDefinition = {
     shellCommandRan(context);
     const requestedTimeout = optionalNumber(input, 'timeout');
     const timeoutMs = Math.min(Math.max(requestedTimeout ?? DEFAULT_TIMEOUT_MS, 1_000), MAX_TIMEOUT_MS);
+    if (context.checkedSkillHelper?.command === command) {
+      return runPlanned(command, cwd, timeoutMs, context, 'guard', false, false, context.checkedSkillHelper.program);
+    }
 
     const planKey = {
       sessionId: context.sessionId,
@@ -1659,9 +1754,10 @@ async function runPlanned(
   context: ToolContext,
   plan: SandboxPlan,
   unsandboxedRequested = false,
-  nixDaemon = false
+  nixDaemon = false,
+  program = command
 ): Promise<string> {
-  const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
+  const launch = await launchCommand(program, context.roots, context.protectedPaths ?? [], cwd, {
     sandboxed: plan === 'full',
     ...(nixDaemon ? { nixDaemon: true } : {}),
     guarded: plan === 'guard' || plan === 'guard-engine',
