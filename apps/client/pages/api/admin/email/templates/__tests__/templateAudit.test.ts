@@ -186,11 +186,11 @@ describe('POST /api/admin/email/templates/:id/test', () => {
     expect(h.smtpSendEmail).not.toHaveBeenCalled();
   });
 
-  it('leaves the text off the event when the template has none', async () => {
+  it('derives the text from the HTML when the template has none', async () => {
     await call(testHandler, 'POST', { email: 'qa@example.com' });
 
     expect(h.publish).toHaveBeenCalledTimes(1);
-    expect(h.publish.mock.calls[0][0]).not.toHaveProperty('text');
+    expect(h.publish.mock.calls[0][0].text).toBe('Hi');
   });
 
   it('records nothing when the event cannot be queued', async () => {

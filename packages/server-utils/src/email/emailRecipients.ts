@@ -1,0 +1,257 @@
+import { randomUUID } from 'crypto';
+import {
+  type EmailCategory,
+  type EmailRecipientFilter,
+  internalStaffEmailRegex,
+  isInternalStaffEmail,
+  parseInternalStaffDomains,
+} from '@bike4mind/common';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { subscriberRepository } from '@bike4mind/database/models/auth/SubscriberModel';
+import { emailPreferencesRepository } from '@bike4mind/database/models/infra/email/EmailPreferencesModel';
+import { BadRequestError } from '../utils/errors';
+
+/**
+ * Recipient resolution for email campaigns, shared by the email job orchestrator (which sends to
+ * what it resolves) and the admin routes that count or preview the same audience. Keeping one copy
+ * is what lets a send route compare an admin's typed recipient count with what will actually go out.
+ */
+
+export type EmailRecipient = {
+  id: string;
+  type: 'user' | 'subscriber' | 'direct';
+  email: string;
+  /** Display name for previews; the send path does not read it. */
+  name?: string;
+  originalRecipient?: string;
+  isTestEmail?: boolean;
+};
+
+type InfoLogger = { info: (message: string) => void };
+
+const silentLogger: InfoLogger = { info: () => {} };
+const PAGE_SIZE = 1000;
+
+/** The staff domains from NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS, read by literal name. */
+export function configuredInternalStaffDomains(): string[] {
+  return parseInternalStaffDomains(process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS);
+}
+
+export class InternalStaffDomainsNotConfiguredError extends BadRequestError {
+  constructor() {
+    super('No internal staff domains configured: NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS is empty.');
+  }
+}
+
+/** Adds recipients in order, skipping any address already added (compared lowercased). */
+class RecipientList {
+  readonly recipients: EmailRecipient[] = [];
+  private readonly seenEmails = new Set<string>();
+
+  has(email: string): boolean {
+    return this.seenEmails.has(email.toLowerCase());
+  }
+
+  add(recipient: EmailRecipient): boolean {
+    const key = recipient.email.toLowerCase();
+    if (this.seenEmails.has(key)) return false;
+    this.seenEmails.add(key);
+    this.recipients.push(recipient);
+    return true;
+  }
+}
+
+async function forEachPage<T>(
+  fetchPage: (options: { skip: number; limit: number }) => Promise<T[]>,
+  visit: (item: T) => void
+): Promise<void> {
+  for (let page = 0; ; page++) {
+    const items = await fetchPage({ skip: page * PAGE_SIZE, limit: PAGE_SIZE });
+    items.forEach(visit);
+    if (items.length < PAGE_SIZE) return;
+  }
+}
+
+const displayName = (name: string | null | undefined, email: string) => name || email.split('@')[0];
+
+/**
+ * Every live, non-synthetic user whose email is on a staff domain. Throws when no staff domain is
+ * configured: an empty list must fail the send loudly, never widen it.
+ */
+async function addInternalStaff(list: RecipientList, staffDomains: readonly string[], logger: InfoLogger) {
+  const staffRegex = internalStaffEmailRegex([...staffDomains]);
+  if (!staffRegex) throw new InternalStaffDomainsNotConfiguredError();
+
+  let added = 0;
+  await forEachPage(
+    options =>
+      userRepository.find({ deletedAt: null, isSynthetic: { $ne: true }, email: { $regex: staffRegex } }, options),
+    user => {
+      // The query and the predicate share internalStaffEmailRegex; re-checking keeps them from drifting.
+      if (!user.email || !isInternalStaffEmail(user.email, staffDomains)) return;
+      if (list.add({ id: user.id, type: 'user', email: user.email, name: displayName(user.name, user.email) })) added++;
+    }
+  );
+  logger.info(`Found ${added} internal staff users`);
+}
+
+async function addUserIds(list: RecipientList, userIds: readonly string[]) {
+  for (const userId of userIds) {
+    const user = await userRepository.findById(userId);
+    if (user?.email)
+      list.add({ id: userId, type: 'user', email: user.email, name: displayName(user.name, user.email) });
+  }
+}
+
+/** Splits pasted entries that hold several addresses (commas, semicolons, newlines) and lowercases them. */
+function normalizeSpecificEmails(entries: readonly string[]): string[] {
+  return entries.flatMap(entry =>
+    entry
+      .split(/[\n,;]+/)
+      .map(email => email.trim().toLowerCase())
+      .filter(email => email.includes('@'))
+  );
+}
+
+async function addSpecificEmails(list: RecipientList, entries: readonly string[], logger: InfoLogger) {
+  const emails = normalizeSpecificEmails(entries);
+  logger.info(`Processing ${emails.length} specific email addresses (from ${entries.length} entries)`);
+
+  for (const email of emails) {
+    if (list.has(email)) continue;
+
+    // Prefer a matching user or subscriber, for personalization data.
+    const matchingUser = await userRepository.findByEmail(email);
+    if (matchingUser?.email) {
+      list.add({
+        id: matchingUser.id,
+        type: 'user',
+        email: matchingUser.email,
+        name: displayName(matchingUser.name, matchingUser.email),
+      });
+      continue;
+    }
+
+    const matchingSubscriber = await subscriberRepository.findByEmail(email);
+    if (matchingSubscriber) {
+      const fullName = [matchingSubscriber.firstName, matchingSubscriber.lastName].filter(Boolean).join(' ');
+      list.add({
+        id: matchingSubscriber.id,
+        type: 'subscriber',
+        email: matchingSubscriber.email,
+        name: fullName || email.split('@')[0],
+      });
+      continue;
+    }
+
+    list.add({ id: randomUUID(), type: 'direct', email, name: displayName(undefined, email) });
+  }
+}
+
+/** Resolves a recipient filter to a deduped recipient list. A missing filter resolves to nobody. */
+export async function resolveRecipientsFromFilter(
+  filter: EmailRecipientFilter | undefined | null,
+  options: { staffDomains: readonly string[]; logger?: InfoLogger }
+): Promise<EmailRecipient[]> {
+  const logger = options.logger ?? silentLogger;
+  const list = new RecipientList();
+
+  if (!filter) {
+    logger.info('No recipient filter provided, returning empty list');
+    return list.recipients;
+  }
+
+  if (filter.allUsers) {
+    await forEachPage(
+      pageOptions => userRepository.find({ deletedAt: null }, pageOptions),
+      user => {
+        if (user.email)
+          list.add({ id: user.id, type: 'user', email: user.email, name: displayName(user.name, user.email) });
+      }
+    );
+    logger.info(`Found ${list.recipients.length} registered users with emails`);
+  }
+
+  if (filter.segment === 'internal_staff') {
+    await addInternalStaff(list, options.staffDomains, logger);
+  }
+
+  if (filter.userIds?.length) {
+    await addUserIds(list, filter.userIds);
+  }
+
+  if (filter.allSubscribers || filter.all) {
+    await forEachPage(
+      pageOptions => subscriberRepository.find({ deletedAt: null }, pageOptions),
+      subscriber => {
+        if (subscriber.email) {
+          list.add({
+            id: subscriber.id,
+            type: 'subscriber',
+            email: subscriber.email,
+            name: subscriber.email.split('@')[0],
+          });
+        }
+      }
+    );
+  }
+
+  if (filter.subscriberIds?.length) {
+    for (const subscriberId of filter.subscriberIds) {
+      const subscriber = await subscriberRepository.findById(subscriberId);
+      if (subscriber?.email) {
+        list.add({
+          id: subscriberId,
+          type: 'subscriber',
+          email: subscriber.email,
+          name: subscriber.email.split('@')[0],
+        });
+      }
+    }
+  }
+
+  if (filter.specificEmails?.length) {
+    await addSpecificEmails(list, filter.specificEmails, logger);
+  }
+
+  return list.recipients;
+}
+
+/** Resolves explicit user ids (a partial send) to a deduped recipient list. */
+export async function resolveRecipientsForUserIds(userIds: readonly string[]): Promise<EmailRecipient[]> {
+  const list = new RecipientList();
+  await addUserIds(list, userIds);
+  return list.recipients;
+}
+
+/** Drops recipients who unsubscribed globally or from `category`. */
+export async function filterUnsubscribed(
+  recipients: readonly EmailRecipient[],
+  category: EmailCategory | string
+): Promise<EmailRecipient[]> {
+  const eligible: EmailRecipient[] = [];
+  for (const recipient of recipients) {
+    const prefs = await emailPreferencesRepository.findByEmail(recipient.email);
+    if (prefs?.globalUnsubscribe) continue;
+    if (prefs?.unsubscribedCategories.some(unsubscribed => unsubscribed === category)) continue;
+    eligible.push(recipient);
+  }
+  return eligible;
+}
+
+/**
+ * The recipients a non-test send will email, after unsubscribes: explicit `userIds` when given (a
+ * partial send), otherwise the filter. Mirrors the orchestrator's own choice, so a route can confirm
+ * the count before enqueueing.
+ */
+export async function resolveEligibleRecipients(input: {
+  filter: EmailRecipientFilter | undefined | null;
+  userIds?: readonly string[];
+  category: EmailCategory | string;
+  staffDomains: readonly string[];
+}): Promise<EmailRecipient[]> {
+  const recipients = input.userIds?.length
+    ? await resolveRecipientsForUserIds(input.userIds)
+    : await resolveRecipientsFromFilter(input.filter, { staffDomains: input.staffDomains });
+  return filterUnsubscribed(recipients, input.category);
+}

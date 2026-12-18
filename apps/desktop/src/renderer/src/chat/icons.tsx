@@ -290,6 +290,15 @@ export function ClockIcon({ size }: { size?: number } = {}) {
   );
 }
 
+export function TemporaryChatIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <circle cx="8" cy="8" r="6.25" strokeDasharray="2.4 1.9" />
+      <path d="M8 4.75V8l2.25 1.5" />
+    </Glyph>
+  );
+}
+
 export function CheckIcon() {
   return (
     <Glyph>

@@ -29,8 +29,9 @@ const initializeFrom16 = {
 };
 
 describe('client requests in the protocol', () => {
-  it('is protocol 1.6, with the clientRequests host capability', () => {
-    expect(HOST_PROTOCOL_VERSION).toEqual({ major: 1, minor: 6 });
+  it('is protocol 1.6 or later, with the clientRequests host capability', () => {
+    expect(HOST_PROTOCOL_VERSION.major).toBe(1);
+    expect(HOST_PROTOCOL_VERSION.minor).toBeGreaterThanOrEqual(6);
     expect(KNOWN_HOST_CAPABILITIES).toContain('clientRequests');
   });
 

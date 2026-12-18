@@ -61,6 +61,8 @@ export const LAKE_ACCESS_SURFACES = [
   'data-lake-api-v1-proposals',
   // The public v1 member-file list (GET /api/v1/data-lakes/{id}/files).
   'data-lake-api-v1-files',
+  // The public v1 feed (GET /api/v1/data-lakes/{id}/feed); the SPA reads it under 'data-lake-feed'.
+  'data-lake-api-v1-feed',
   // The public v1 signed-URL door (GET /api/v1/data-lakes/{id}/files/{file_id}/download).
   'data-lake-api-v1-file-download',
   'data-lake-articles',

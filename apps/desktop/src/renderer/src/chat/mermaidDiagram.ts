@@ -7,7 +7,7 @@ import type { MermaidConfig } from 'mermaid';
  */
 
 /** Why a diagram is not going to be a picture, in the terms the card explains it to the user. */
-export type MermaidFailure = 'invalid' | 'html-labels';
+export type MermaidFailure = 'invalid' | 'html-labels' | 'image';
 
 export type MermaidResult = { ok: true; svg: string } | { ok: false; reason: MermaidFailure };
 
@@ -29,6 +29,10 @@ export const MERMAID_CONFIG: MermaidConfig = {
   // An image-loaded SVG cannot reach the page's fonts either, so the stack has to be one the
   // OS itself will resolve rather than the UI font.
   fontFamily: 'Arial, Helvetica, sans-serif',
+  // Mermaid's own defaults, pinned: every settled reply fence lays out on the renderer's main
+  // thread, so the per-diagram bound must not move with a dependency bump.
+  maxTextSize: 50_000,
+  maxEdges: 500,
 };
 
 let mermaidModule: Promise<typeof import('mermaid').default> | undefined;

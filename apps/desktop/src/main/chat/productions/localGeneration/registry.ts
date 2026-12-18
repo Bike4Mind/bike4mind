@@ -1,4 +1,5 @@
 import { localDirectSteps, usableDirectModes, type DirectStepModes } from '@shared/directSteps';
+import { hyperframesClipGenerator } from './hyperframesClipGenerator';
 import type { LocalGenerator, LocalGeneratorAvailability, LocalStepKey } from './LocalGenerator';
 import { localDiffusionGenerator } from './localDiffusionGenerator';
 import { renderedFrameGenerator } from './renderedFrameGenerator';
@@ -7,7 +8,11 @@ import { renderedFrameGenerator } from './renderedFrameGenerator';
  * The shipped local generators; for a step, the first whose probe is available is used. Each generator adds one
  * import line and one entry here. Test fakes stay in test files and are passed in as `generators`.
  */
-export const localGenerators: LocalGenerator[] = [localDiffusionGenerator, renderedFrameGenerator];
+export const localGenerators: LocalGenerator[] = [
+  localDiffusionGenerator,
+  renderedFrameGenerator,
+  hyperframesClipGenerator,
+];
 
 export const LOCAL_STEP_KEYS: readonly LocalStepKey[] = ['images', 'clips', 'voiceover', 'music', 'soundEffects'];
 

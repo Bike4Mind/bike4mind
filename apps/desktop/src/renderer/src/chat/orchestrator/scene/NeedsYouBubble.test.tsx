@@ -20,7 +20,7 @@ const onSelect = vi.fn();
 
 const parkedCall = (approvalId: string, extra: Record<string, unknown> = {}) => ({
   id: `call-${approvalId}`,
-  name: 'bash',
+  name: 'bash_execute',
   input: { command: 'pnpm test' },
   status: 'awaiting-approval',
   approvalId,
@@ -88,7 +88,7 @@ describe('NeedsYouBubble', () => {
     it('allows in this chat from the bubble, then the bubble clears with the wait', async () => {
       await renderTavern([agentFixture('a', 'needs-you')]);
       expect(el('orchestrator-tavern-bubble-a-actions').getAttribute('data-plan')).toBe('approve');
-      expect(el('orchestrator-tavern-bubble-a-prompt').textContent).toBe('bash pnpm test');
+      expect(el('orchestrator-tavern-bubble-a-prompt').textContent).toBe('Run pnpm test');
 
       await click('orchestrator-tavern-bubble-a-approve');
       expect(chat.respondToApproval).toHaveBeenCalledWith('ap-a', { decision: 'always' });
@@ -107,9 +107,7 @@ describe('NeedsYouBubble', () => {
 
     it('marks the answers as an approval, so an agent driving this app asks before using them', async () => {
       await renderTavern([agentFixture('a', 'needs-you')]);
-      expect(el('orchestrator-tavern-bubble-a-actions').getAttribute('data-agent-approval')).toContain(
-        'bash pnpm test'
-      );
+      expect(el('orchestrator-tavern-bubble-a-actions').getAttribute('data-agent-approval')).toContain('Run pnpm test');
     });
 
     it('denies from the bubble and never offers "always allow"', async () => {
@@ -180,7 +178,7 @@ describe('NeedsYouBubble', () => {
     await renderTavern(['a', 'b', 'c'].map(id => agentFixture(id, 'needs-you')));
     const bubble = 'orchestrator-tavern-bubble-b';
     expect(el(`${bubble}-label`).textContent).toBe('Needs you! \u00d73');
-    expect(el(`${bubble}-prompt`).textContent).toMatch(/^.+: bash pnpm test$/);
+    expect(el(`${bubble}-prompt`).textContent).toMatch(/^.+: Run pnpm test$/);
 
     const names = new Set<string>();
     for (let step = 0; step < 3; step++) {

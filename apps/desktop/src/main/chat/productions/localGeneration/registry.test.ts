@@ -5,6 +5,7 @@ const findHyperframes = vi.fn();
 vi.mock('./hyperframesCli', () => ({
   HYPERFRAMES_NOT_INSTALLED: 'The HyperFrames CLI is not installed.',
   findHyperframes,
+  forgetHyperframes: vi.fn(),
   runHyperframes: vi.fn(),
 }));
 
@@ -74,8 +75,12 @@ describe('local generator registry', () => {
 });
 
 describe('key-frame backend selection', () => {
-  it('registers diffusion ahead of rendered frames, and nothing else yet', () => {
-    expect(localGenerators.map(g => g.id)).toEqual([LOCAL_DIFFUSION_ID, RENDERED_FRAMES_ID]);
+  it('ships diffusion ahead of rendered frames for images, and the HyperFrames clips generator', () => {
+    expect(localGenerators.map(generator => [generator.id, generator.step])).toEqual([
+      [LOCAL_DIFFUSION_ID, 'images'],
+      [RENDERED_FRAMES_ID, 'images'],
+      ['hyperframes-clips', 'clips'],
+    ]);
   });
 
   it('prefers the local image server when one is set and answering', async () => {

@@ -1,5 +1,26 @@
 # @bike4mind/client
 
+## 0.1.135
+
+### Patch Changes
+
+- Updated dependencies [[`7800bfb`](https://github.com/Bike4Mind/bike4mind/commit/7800bfbcf3b66901503a78074278e40e633d1fdc), [`1eac81a`](https://github.com/Bike4Mind/bike4mind/commit/1eac81a325b85ca1634eada313bbc286b38d5f85), [`43b9e71`](https://github.com/Bike4Mind/bike4mind/commit/43b9e71dc936fd508c66459729f35c170a247474), [`85e2c17`](https://github.com/Bike4Mind/bike4mind/commit/85e2c17a260bd2addd14cfdaeee75a81c7a611ce)]:
+  - @bike4mind/common@35.11.0
+  - @bike4mind/agents@1.11.5
+  - @bike4mind/auth@1.5.28
+  - @bike4mind/db-core@1.1.16
+  - @bike4mind/fab-pipeline@4.0.18
+  - @bike4mind/llm-adapters@2.15.4
+  - @bike4mind/mcp@2.3.18
+  - @bike4mind/mcp-server@0.9.1
+  - @bike4mind/slack@8.2.18
+  - @bike4mind/utils@13.4.11
+  - @bike4mind/voice@0.12.9
+  - @bike4mind/database@0.4.58
+  - @bike4mind/scripts@0.1.134
+  - @bike4mind/server-utils@0.0.48
+  - @bike4mind/status-ui@0.0.18
+
 ## 0.1.134
 
 ### Patch Changes

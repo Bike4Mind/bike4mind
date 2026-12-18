@@ -58,6 +58,7 @@ export interface IPublishedArtifactDocument extends Omit<PublishedArtifactData, 
    *  one-live-page-per-artifact unique index, which the web flow (several slugs per artifact) must stay outside of. */
   v1ArtifactId?: string | null;
   verifiedExternalViewCount?: number;
+  reviewedReportCount?: number;
   softDelete(deletedBy?: string): Promise<IPublishedArtifactDocument>;
   restore(): Promise<IPublishedArtifactDocument>;
 }
@@ -239,6 +240,11 @@ const PublishedArtifactSchema = new Schema(
      *  rather than staying silently exposed. */
     discoverable: { type: Boolean, default: false },
 
+    /** Owner's opt-in to the in-app Explore gallery, which shows their name and avatar. Separate from
+     *  `discoverable`, and like it only true while the page is open-public: every write that leaves
+     *  that state, or changes `ownerId`, clears it. Query through exploreListedFilter. */
+    listedInExplore: { type: Boolean, default: false },
+
     /** Owner's standing permission for agent updates; written only by the session-only agent-permission route. */
     agentUpdatePermission: { type: AgentUpdatePermissionSubSchema, default: null },
 
@@ -306,6 +312,8 @@ const PublishedArtifactSchema = new Schema(
       default: 'active',
     },
     reportCount: { type: Number, default: 0, min: 0 },
+    /** `reportCount` when staff last restored the page; see exploreListedFilter. */
+    reviewedReportCount: { type: Number, min: 0 },
     takedownReason: { type: String, default: null },
 
     // Soft-delete markers (default null so the partial unique index applies cleanly)
@@ -375,6 +383,10 @@ PublishedArtifactSchema.index(
   { publishedAt: -1, publicId: 1 },
   { partialFilterExpression: { visibility: 'public', discoverable: true, deletedAt: null } }
 ); // search sitemap
+PublishedArtifactSchema.index(
+  { listedInExplore: 1, publishedAt: -1, publicId: 1 },
+  { partialFilterExpression: { listedInExplore: true, visibility: 'public', deletedAt: null } }
+); // Explore listing, newest first
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue
 PublishedArtifactSchema.index({ tier: 1, scopeId: 1, deletedAt: 1 }); // org-scope quota aggregation
 // Multikey over tags[] for the management tab's tag filter, which is owner-scoped - hence the
@@ -503,12 +515,12 @@ export class PublishedArtifactRepository extends BaseRepository<IPublishedArtifa
 
   /**
    * Hand every page `fromUserId` owns in an organization's namespace, soft-deleted ones included,
-   * to `toUserId`. Returns how many moved.
+   * to `toUserId`. Returns how many moved. Clears the Explore listing: the new owner has not agreed to it.
    */
   async transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number> {
     const result = await this.model.updateMany(
       { tier: 'organization', scopeId: organizationId, ownerId: fromUserId },
-      { $set: { ownerId: toUserId } },
+      { $set: { ownerId: toUserId, listedInExplore: false } },
       { runValidators: true }
     );
     return result.modifiedCount;

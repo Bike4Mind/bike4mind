@@ -93,6 +93,7 @@ function makeArtifact(overrides: Record<string, unknown> = {}) {
     embedOrigins: undefined as string[] | undefined,
     save: vi.fn().mockResolvedValue(undefined),
     softDelete: vi.fn().mockResolvedValue(undefined),
+    markModified: vi.fn(),
     toJSON() {
       return {
         publicId: this.publicId,
@@ -424,6 +425,111 @@ describe('updatePublishedPage', () => {
     expect(isManagePublishedPageError(trust)).toBe(false);
     mocks.assertOutbound.mockRejectedValueOnce(trust);
     await expect(run({ discoverable: true }, makeArtifact())).rejects.toBe(trust);
+  });
+});
+
+describe('listing a page in Explore', () => {
+  const patchPage = async (
+    patch: Record<string, unknown>,
+    page: Record<string, unknown> = {},
+    user: object = OWNER
+  ) => {
+    const artifact = makeArtifact({ listedInExplore: false, ...page }) as ReturnType<typeof makeArtifact> & {
+      listedInExplore: boolean;
+    };
+    mocks.findOne.mockResolvedValue(artifact);
+    await updatePublishedPage({ user: user as never, logger, publicId: 'pub-1', patch: patch as never });
+    return artifact;
+  };
+
+  it('lists and unlists a public ungated page', async () => {
+    expect((await patchPage({ listedInExplore: true })).listedInExplore).toBe(true);
+    expect((await patchPage({ listedInExplore: false }, { listedInExplore: true })).listedInExplore).toBe(false);
+  });
+
+  it.each([
+    ['private', { visibility: 'private' }],
+    ['project', { visibility: 'project' }],
+    ['organization', { visibility: 'organization' }],
+    ['passphrase-gated', { accessGate: { kind: 'passphrase' } }],
+    ['domain-gated', { accessGate: { kind: 'domain', allowedDomains: ['acme.com'] } }],
+  ])('does not list a %s page', async (_label, page) => {
+    expect((await patchPage({ listedInExplore: true }, page)).listedInExplore).toBe(false);
+  });
+
+  it.each([
+    ['leaves public', { visibility: 'private' }],
+    ['gains a passphrase', { accessGate: { kind: 'passphrase', passphrase: 'long-enough' } }],
+    ['gains a domain gate', { accessGate: { kind: 'domain', allowedDomains: ['acme.com'] } }],
+    [
+      'gains a gate in the request that lists it',
+      { listedInExplore: true, accessGate: { kind: 'passphrase', passphrase: 'long-enough' } },
+    ],
+  ])('clears the listing in the same save when the page %s', async (_label, patch) => {
+    const artifact = await patchPage(patch, { listedInExplore: true });
+    expect(artifact.listedInExplore).toBe(false);
+    expect(artifact.save).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the listing through an unrelated edit', async () => {
+    expect((await patchPage({ title: 'New' }, { listedInExplore: true })).listedInExplore).toBe(true);
+  });
+
+  it('does not restore the listing when the page goes private and then public again', async () => {
+    const artifact = await patchPage({ visibility: 'private' }, { listedInExplore: true });
+    await updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { visibility: 'public' } });
+    expect(artifact.visibility).toBe('public');
+    expect(artifact.listedInExplore).toBe(false);
+  });
+
+  it('treats listing as widening exposure, and unlisting as not', async () => {
+    await patchPage({ listedInExplore: true });
+    expect(mocks.assertOutbound).toHaveBeenCalledOnce();
+    expect(mocks.consume).toHaveBeenCalledOnce();
+
+    vi.clearAllMocks();
+    await patchPage({ listedInExplore: false }, { listedInExplore: true });
+    expect(mocks.assertOutbound).not.toHaveBeenCalled();
+    expect(mocks.consume).not.toHaveBeenCalled();
+  });
+
+  it('lets only the owner list a page, while any manager may unlist it', async () => {
+    const admin = { id: 'admin-1', isAdmin: true };
+    const artifact = makeArtifact({ listedInExplore: false });
+    mocks.findOne.mockResolvedValue(artifact);
+    const error = await errorOf(
+      updatePublishedPage({ user: admin as never, logger, publicId: 'pub-1', patch: { listedInExplore: true } })
+    );
+    expect(error.statusCode).toBe(403);
+    expect(artifact.save).not.toHaveBeenCalled();
+
+    expect((await patchPage({ listedInExplore: false }, { listedInExplore: true }, admin)).listedInExplore).toBe(false);
+  });
+
+  it("refuses the owner's API key, which may still unlist", async () => {
+    const credential = { keyId: 'key-1' } as never;
+    mocks.findOne.mockResolvedValue(makeArtifact({ listedInExplore: false }));
+    const patchWithKey = (listedInExplore: boolean) =>
+      updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { listedInExplore }, credential });
+    expect((await errorOf(patchWithKey(true))).statusCode).toBe(403);
+
+    const listed = makeArtifact({ listedInExplore: true });
+    mocks.findOne.mockResolvedValue(listed);
+    await patchWithKey(false);
+    expect(listed).toMatchObject({ listedInExplore: false });
+  });
+
+  it('answers 409 and refunds the allowance when the page changed under the save', async () => {
+    const artifact = makeArtifact({
+      listedInExplore: false,
+      save: vi.fn().mockRejectedValue(Object.assign(new Error('gone'), { name: 'DocumentNotFoundError' })),
+    });
+    mocks.findOne.mockResolvedValue(artifact);
+    const error = await errorOf(
+      updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { listedInExplore: true } })
+    );
+    expect(error.statusCode).toBe(409);
+    expect(mocks.refund).toHaveBeenCalledOnce();
   });
 });
 

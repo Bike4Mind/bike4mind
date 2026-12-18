@@ -940,6 +940,18 @@ describe('finalizeBundle', () => {
       expect(savedSet().commentPolicy).toBe('open');
     });
 
+    it('clears the Explore listing when a republish leaves public, and leaves it alone on a public one', async () => {
+      m.findOne.mockReturnValue(prev());
+      setDraft(manifest({ visibility: 'private' }));
+      await run();
+      expect(savedSet()).toMatchObject({ visibility: 'private', listedInExplore: false });
+
+      m.findOneAndUpdate.mockClear();
+      setDraft(manifest({ visibility: 'public' }));
+      await run();
+      expect(savedSet()).not.toHaveProperty('listedInExplore');
+    });
+
     it('maps a ConflictError from the resolver straight through', async () => {
       const resolveFileSource = vi
         .fn()

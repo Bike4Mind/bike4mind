@@ -29,6 +29,7 @@ import { captureCodeFromFragment } from './routes/personas/personaRedeemCode';
 import { captureEmailLinkToken } from './utils/emailLinkToken';
 import { bootstrapSession } from '@client/app/utils/sessionBootstrap';
 import useDataLakeMode from '@client/app/hooks/useDataLakeMode';
+import { QuestPageVisits } from '@client/app/hooks/useQuestPageVisits';
 
 // Keep layout components as eager imports for optimal performance
 import RestrictedPage from './components/common/RestrictedPage';
@@ -293,6 +294,8 @@ function RootComponent() {
           </Box>
         )}
       </AccountDeletionPendingGate>
+      {/* At the root so every page a Rounds player opens counts, in or out of the app shell. */}
+      <QuestPageVisits />
       {process.env.NEXT_PUBLIC_ENABLE_DEVTOOLS === 'true' && <TanStackRouterDevtools position="top-right" />}
     </>
   );

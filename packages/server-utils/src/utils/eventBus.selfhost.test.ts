@@ -146,6 +146,14 @@ describe('eventBus publishSelfHost', () => {
     expect(sendEmailMock.mock.calls[0][1]).toEqual(expect.objectContaining({ headers }));
   });
 
+  it('passes a campaign From and Reply-To to the mailer, and the schema refuses one with a line break', async () => {
+    const sender = { from: '"News" <news@b.com>', replyTo: 'hello@b.com' };
+    await EmailEvents.Send.publish({ to: 'a@b.com', subject: 'Hi', body: '<p>hello</p>', ...sender });
+    expect(sendEmailMock.mock.calls[0][1]).toEqual(expect.objectContaining(sender));
+    const base = { to: 'a@b.com', subject: 'Hi', body: '<p>hello</p>' };
+    expect(() => EmailEvents.Send.schema.parse({ ...base, from: 'a@b.com\r\nBcc: x@y.z' })).toThrow();
+  });
+
   it('types a publish with neither or both of body and bodyRef as an error, as the schema rejects them', () => {
     const bodyRef = { key: 'queued-mail/0b6f8a52-3c1e-4f7d-9a0b-2d4c6e8f1a3b.json' };
     // @ts-expect-error neither body nor bodyRef

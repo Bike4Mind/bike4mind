@@ -63,7 +63,7 @@ export const getMessagesFromSession = async (
 
   const result = await query;
 
-  const hasMore = result.length === pagination.limit + 1;
+  const hasMore = !all && result.length === pagination.limit + 1;
   if (hasMore) result.pop();
 
   // A share grant authorizes reading the conversation, not re-reading whatever the owner's

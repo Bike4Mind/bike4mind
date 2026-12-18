@@ -133,6 +133,13 @@ function fakeRuntime(eventLog = new SessionEventLog({ epoch: 'epoch-1' })) {
       },
     ]),
     hasHistory: true,
+    searchMessages: vi.fn((_query: string, _mode: string, _limit?: number) => ({ messages: [], pages: [] })),
+    messageSearchState: vi.fn(() => ({ enabled: false, explicit: false, nudgeDismissed: false })),
+    setMessageSearch: vi.fn(async (patch: { enabled?: boolean; nudgeDismissed?: true }) => ({
+      enabled: patch.enabled ?? false,
+      explicit: patch.enabled !== undefined,
+      nudgeDismissed: patch.nudgeDismissed ?? false,
+    })),
     listBackgroundProcesses: vi.fn((sessionId: string) => [
       { id: 'p1', sessionId, command: 'pnpm dev', cwd: '/repo', status: 'running', startedAt: 't' },
     ]),
@@ -278,6 +285,9 @@ describe('HostServer', () => {
     ['history/search', { query: 3 }],
     ['history/state', { extra: 1 }],
     ['history/clear', { extra: 1 }],
+    ['history/searchMessages', { query: 'moon', mode: 'notes' }],
+    ['history/messageSearch', { extra: 1 }],
+    ['history/setMessageSearch', { nudgeDismissed: false }],
     ['client/focus', { extra: 1 }],
     ['session/turnCursor', { sessionId: '' }],
     ['usage/local', { window: 'last-year' }],
@@ -421,6 +431,40 @@ describe('HostServer', () => {
       expect(resultOf(await call('history/clear'))).toEqual({ state: { entries: 0 } });
     });
 
+    it('serves message search and its preference', async () => {
+      const { client, runtime } = serve();
+      const { call } = client();
+      expect(resultOf(await call('history/searchMessages', { query: 'moon', mode: 'code', limit: 5 }))).toEqual({
+        messages: [],
+        pages: [],
+      });
+      expect(runtime.searchMessages).toHaveBeenCalledWith('moon', 'code', 5);
+      expect(resultOf(await call('history/messageSearch'))).toEqual({
+        state: { enabled: false, explicit: false, nudgeDismissed: false },
+      });
+      expect(resultOf(await call('history/setMessageSearch', { nudgeDismissed: true }))).toEqual({
+        state: { enabled: false, explicit: false, nudgeDismissed: true },
+      });
+      expect(runtime.setMessageSearch).toHaveBeenCalledWith({ nudgeDismissed: true });
+      await call('history/setMessageSearch', { enabled: true });
+      expect(runtime.setMessageSearch).toHaveBeenLastCalledWith({ enabled: true });
+    });
+
+    it('broadcasts indexing progress and preference changes', () => {
+      const { client, sink } = serve();
+      const { received } = client();
+      sink.historyIndexing?.({ done: 25, total: 40 });
+      sink.messageSearchChanged?.({ enabled: true, explicit: true, nudgeDismissed: false });
+      expect(received).toEqual([
+        { jsonrpc: '2.0', method: 'history/indexing', params: { done: 25, total: 40 } },
+        {
+          jsonrpc: '2.0',
+          method: 'history/messageSearchChanged',
+          params: { state: { enabled: true, explicit: true, nudgeDismissed: false } },
+        },
+      ]);
+    });
+
     it('answers an unavailable index with capabilityUnavailable, not an empty result', async () => {
       const runtime = fakeRuntime();
       runtime.hasHistory = false;
@@ -430,6 +474,9 @@ describe('HostServer', () => {
         ['history/search', { query: 'moon' }],
         ['history/clear', undefined],
         ['history/setForSession', { sessionId: 's1', enabled: true }],
+        ['history/searchMessages', { query: 'moon', mode: 'chat' }],
+        ['history/messageSearch', undefined],
+        ['history/setMessageSearch', { enabled: true }],
       ] as const) {
         expect(errorOf(await call(method, params)).code).toBe(HOST_ERROR_CODES.capabilityUnavailable);
       }

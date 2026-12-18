@@ -44,6 +44,7 @@ type ChatStubs = Partial<{
   onQueueChanged(listener: (event: ChatQueueEvent) => void): unknown;
   onTaskDecisions(listener: (decisions: PendingTaskDecision[]) => void): unknown;
   onHistoryChanged(listener: () => void): unknown;
+  onLocalNotification(listener: (method: string, params: unknown) => void): unknown;
   onLoopChanged(listener: (event: { sessionId: string; state: LoopState | null }) => void): unknown;
   listTaskDecisions(): Promise<PendingTaskDecision[]>;
 }>;
@@ -232,6 +233,24 @@ const routeFor = (
         'searchHistory',
         p => [p.query],
         r => ({ results: r })
+      );
+    case 'history/searchMessages':
+      return route(
+        'searchMessages',
+        p => [p.query, p.mode],
+        r => r ?? { messages: [], pages: [] }
+      );
+    case 'history/messageSearch':
+      return route(
+        'messageSearchState',
+        () => [],
+        r => ({ state: r ?? { enabled: false, explicit: false, nudgeDismissed: false } })
+      );
+    case 'history/setMessageSearch':
+      return route(
+        'setMessageSearch',
+        p => [p],
+        r => ({ state: r })
       );
     case 'history/clear':
       return route(
@@ -563,6 +582,10 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
     const offHistory = asUnsubscribe(
       chat.onHistoryChanged?.(() => notifyLocal(hostNotification('history/changed', { state: { entries: 0 } })))
     );
+    // Any other local notification, by method, for hooks with no older chat-bridge event.
+    const offLocal = asUnsubscribe(
+      chat.onLocalNotification?.((method, params) => notifyLocal(hostNotification(method, params)))
+    );
     const offLoop = asUnsubscribe(
       chat.onLoopChanged?.(event => notifyLocal(hostNotification('session/loopChanged', event)))
     );
@@ -581,6 +604,7 @@ export function chatBackedHostBridge(options: BridgeHostOptions = {}): ChatBacke
       offQueue();
       offDecisions();
       offHistory();
+      offLocal();
       offLoop();
       offSummary();
       offStatus();

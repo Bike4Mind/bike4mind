@@ -152,6 +152,7 @@ PROD_ECR_CACHE_REPO: 987654321098.dkr.ecr.us-east-2.amazonaws.com/prod-cache
 |---------------|---------------|-------------|
 | `SEED_APP_NAME` | `bike4mind` | Application name for SST |
 | `FUNCTION_VPC` | `vpc-12345678` | VPC for Lambda functions (optional) |
+| `B4M_WORKLOAD_BOUNDARY` | `true` | Sets the account's `bike4mind-sst-workload-boundary` policy as the permissions boundary on every IAM role the app creates. Leave unset unless that policy exists in the target account |
 | `SERVER_DOMAIN` | `bike4mind.com` | Common domain (fallback) |
 | `STAGING_SERVER_DOMAIN` | `staging.<your-domain>` | Staging-specific domain |
 | `PROD_SERVER_DOMAIN` | `bike4mind.com` | Production-specific domain |

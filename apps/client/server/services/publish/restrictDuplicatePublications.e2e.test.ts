@@ -56,6 +56,7 @@ const publishReply = (
     ownerId,
     visibility: over.visibility ?? 'public',
     discoverable: true,
+    listedInExplore: true,
     source: { kind: 'reply', sessionId: 's1', messageId },
     renderedBody: 'body',
     storageKeyPrefix: '',
@@ -64,7 +65,11 @@ const publishReply = (
 };
 
 const visibilityOf = async (publicId: string) =>
-  (await PublishedArtifact.findOne({ publicId }).lean<{ visibility: string; discoverable?: boolean }>())!;
+  (await PublishedArtifact.findOne({ publicId }).lean<{
+    visibility: string;
+    discoverable?: boolean;
+    listedInExplore?: boolean;
+  }>())!;
 
 describe('restrictDuplicatePublications (real database)', () => {
   it("narrows only the owner's other copies of the same reply, to a visibility each tier allows", async () => {
@@ -78,7 +83,7 @@ describe('restrictDuplicatePublications (real database)', () => {
 
     for (const row of [oldTeam, oldPersonal]) {
       const now = await visibilityOf(row.publicId);
-      expect(now).toMatchObject({ visibility: 'private', discoverable: false });
+      expect(now).toMatchObject({ visibility: 'private', discoverable: false, listedInExplore: false });
       expect(resolveVisibility(row.tier, 'private').ok).toBe(true);
     }
     expect((await visibilityOf(otherReply.publicId)).visibility).toBe('public');

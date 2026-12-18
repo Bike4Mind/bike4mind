@@ -528,6 +528,24 @@ describe('ManagerNav access groups', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Shared through your organization');
   });
 
+  it('labels a Space-shared lake "Shared via <name>" even with the follow setting off', () => {
+    followEnabled.mockReturnValue(false);
+    render(
+      <TestWrapper>
+        <ManagerNav
+          {...baseProps}
+          lakes={[
+            makeLake({ id: 'viaspace', accessReason: 'shared', sharedViaSpace: { id: 'sp1', name: 'Research' } }),
+            makeLake({ id: 'plain', accessReason: 'shared' }),
+          ]}
+        />
+      </TestWrapper>
+    );
+
+    expect(screen.getByTestId('datalake-manager-reason-viaspace')).toHaveAttribute('aria-label', 'Shared via Research');
+    expect(screen.queryByTestId('datalake-manager-reason-plain')).toBeNull();
+  });
+
   it('keeps the flat list and no reason tooltips while the follow setting is off', () => {
     followEnabled.mockReturnValue(false);
     render(
