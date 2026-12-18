@@ -67,6 +67,11 @@ type Structured = { status?: string; job?: string; confirm_url?: string; result?
 type ToolAnswer = { structured: Structured; text: string; isError: boolean };
 type Confirmation = { status: string; error_code?: string | null; error?: string | null };
 
+// get_live_artifact's wording for a 404 (mcp-server liveArtifacts/shared.ts describeFailure), or a 410's status.
+const NOT_FOUND = /no such page|HTTP 410/;
+// A failed run's own unpublish waits at most this long for an approval nobody may be there to give.
+const CLEANUP_TIMEOUT_MS = 2 * 60_000;
+
 const INDEX_HTML = (nonce: string, version: string) =>
   `<!DOCTYPE html><html><head><title>MCP release smoke ${nonce}</title></head><body>` +
   `<h1 id="anchor">${nonce}</h1><p id="version">${version}-${nonce}</p></body></html>`;
@@ -77,7 +82,8 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
   const redact = (text: string) => secrets.reduce((t, s) => t.split(s).join('***'), text);
   const log = (line: string) => deps.log(redact(line));
   let rpcId = 0;
-  const runStartedAt = new Date(deps.now() - 60_000).toISOString();
+  // Confirmations asked for and not yet settled; a failed run withdraws them so none is left waiting.
+  const pendingConfirmations = new Set<string>();
 
   async function http(path: string, init: { method: string; token: string; body?: unknown; mcp?: boolean }) {
     const res = await deps.fetch(`${baseUrl}${path}`, {
@@ -127,17 +133,26 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
   }
 
   /** A tool call that must succeed, approving its confirmation if it asks for one. */
-  async function act(name: string, args: Record<string, unknown>): Promise<ToolAnswer & { confirmed?: Confirmation }> {
+  async function act(
+    name: string,
+    args: Record<string, unknown>,
+    timeoutMs?: number
+  ): Promise<ToolAnswer & { confirmed?: Confirmation }> {
     const answer = await tool(name, args);
     if (answer.isError) fail(`${name}: ${answer.text}`);
     if (answer.structured.status !== 'needs_confirmation') return answer;
-    return { ...answer, confirmed: await confirm(name, answer.structured) };
+    return { ...answer, confirmed: await confirm(name, answer.structured, timeoutMs) };
   }
 
-  async function confirm(name: string, { job, confirm_url }: Structured): Promise<Confirmation> {
+  async function confirm(
+    name: string,
+    { job, confirm_url }: Structured,
+    timeoutMs = config.confirmTimeoutMs
+  ): Promise<Confirmation> {
     const id = /^confirmation:(.+)$/.exec(job ?? '')?.[1];
     if (!id || !confirm_url) return fail(`${name} asked for confirmation without a confirmation job`);
     const path = `/api/v1/mcp-confirmations/${encodeURIComponent(id)}`;
+    pendingConfirmations.add(id);
     let settled: Confirmation;
     if (config.ownerToken) {
       const { status, json } = await http(`${path}/approve`, { method: 'POST', token: config.ownerToken });
@@ -145,16 +160,17 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
       settled = json as Confirmation;
     } else {
       log(`ACTION approve ${name} at ${confirm_url}`);
-      const deadline = deps.now() + config.confirmTimeoutMs;
+      const deadline = deps.now() + timeoutMs;
       for (;;) {
         const { status, json } = await http(path, { method: 'GET', token: config.mcpKey });
         if (status !== 200) fail(`reading the ${name} confirmation answered HTTP ${status}`);
         settled = json as Confirmation;
         if (settled.status !== 'pending' && settled.status !== 'executing') break;
-        if (deps.now() >= deadline) fail(`${name} was not approved within ${config.confirmTimeoutMs / 1000}s`);
+        if (deps.now() >= deadline) fail(`${name} was not approved within ${timeoutMs / 1000}s`);
         await deps.sleep(config.pollIntervalMs);
       }
     }
+    pendingConfirmations.delete(id);
     if (settled!.status !== 'approved') {
       fail(`${name} confirmation ended ${settled!.status}${settled!.error_code ? ` (${settled!.error_code})` : ''}`);
     }
@@ -171,6 +187,7 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
   let publicId: string | undefined;
   let originalSha: string | undefined;
   let commentId: string | undefined;
+  let commentCreatedAt: string | undefined;
   let unpublished = false;
 
   const steps: Record<StepName, () => Promise<void>> = {
@@ -222,14 +239,18 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
         token: config.commenterKey,
         body: { body: `Release smoke comment ${nonce}`, anchor: { x: 0.5, y: 0.1, elementText: nonce } },
       });
-      const error = (json as { error?: string } | undefined)?.error;
+      const { error, createdAt } = (json as { error?: string; createdAt?: string } | undefined) ?? {};
       if (status !== 201) fail(`the second account's comment answered HTTP ${status}${error ? `: ${error}` : ''}`);
+      if (!createdAt || Number.isNaN(Date.parse(createdAt))) fail('the comment answer carries no createdAt');
+      commentCreatedAt = createdAt;
     },
 
     async 'inbox-shows-comment'() {
-      // The inbox lists the oldest change first, so `since` keeps the owner's older comments out of the way.
+      // The inbox lists the oldest change first, so `since` keeps the owner's older comments out of the way. It comes
+      // from the server's own timestamp, so a skewed local clock cannot skip the comment.
+      const since = new Date(Date.parse(commentCreatedAt!) - 1000).toISOString();
       for (let attempt = 0; attempt < 5; attempt++) {
-        const { structured } = await act('list_live_artifact_comments', { since: runStartedAt, limit: 100 });
+        const { structured } = await act('list_live_artifact_comments', { since, limit: 100 });
         const comments = (structured.result?.comments as (Comment & { page?: { public_id: string } })[]) ?? [];
         const hit = comments.find(c => c.page?.public_id === publicId && c.untrusted_anchor_text === nonce);
         if (hit) {
@@ -280,8 +301,26 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
       unpublished = true;
       const after = await tool('get_live_artifact', { page: publicId });
       if (!after.isError) fail('the page can still be read after unpublish');
+      // Only not-found proves the page is gone; a 5xx or a refusal proves nothing.
+      if (!NOT_FOUND.test(after.text))
+        fail(`reading the page after unpublish failed for another reason: ${after.text}`);
     },
   };
+
+  async function withdrawPending() {
+    for (const id of pendingConfirmations) {
+      pendingConfirmations.delete(id);
+      try {
+        const { status } = await http(`/api/v1/mcp-confirmations/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          token: config.mcpKey,
+        });
+        log(`CLEANUP withdrew confirmation ${id}: HTTP ${status}`);
+      } catch (error) {
+        log(`CLEANUP could not withdraw confirmation ${id}: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+  }
 
   let current: StepName = STEPS[0];
   try {
@@ -294,12 +333,14 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
   } catch (error) {
     const reason = redact(error instanceof Error ? error.message : String(error));
     log(`FAIL ${current}: ${reason}`);
+    await withdrawPending();
     if (publicId && !unpublished) {
       try {
-        log(`CLEANUP unpublishing ${publicId}`);
-        await act('unpublish_live_artifact', { page: publicId });
+        log(`CLEANUP unpublishing ${publicId}${config.ownerToken ? '' : ' (needs the owner to approve it)'}`);
+        await act('unpublish_live_artifact', { page: publicId }, Math.min(config.confirmTimeoutMs, CLEANUP_TIMEOUT_MS));
       } catch (cleanup) {
         log(`CLEANUP failed, remove page ${publicId} by hand: ${cleanup instanceof Error ? cleanup.message : cleanup}`);
+        await withdrawPending();
       }
     }
     return { ok: false, step: current, reason };

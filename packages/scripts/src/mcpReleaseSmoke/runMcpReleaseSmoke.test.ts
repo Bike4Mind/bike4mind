@@ -16,7 +16,13 @@ type Fault =
   | 'resolve-ignored'
   | 'restore-wrong'
   | 'still-readable'
-  | 'leaky-error';
+  | 'unreadable-after-unpublish'
+  | 'leaky-error'
+  | 'leaky-comment'
+  | 'leaky-approve';
+
+// The deployment's clock: comments carry it as createdAt, and the inbox filters by it.
+const SERVER_NOW = '2026-12-18T12:00:00.000Z';
 
 /** An in-memory hosted MCP deployment: the live-artifact tools, the confirmation API and the viewer comment route. */
 function fakeDeployment({
@@ -26,7 +32,13 @@ function fakeDeployment({
 }: { faults?: Fault[]; decision?: string; pendingPolls?: number } = {}) {
   const has = (f: Fault) => faults.includes(f);
   const page = { id: 'pg1', visibility: 'private', sha: 'sha-v1', live: true, previous: [] as string[] };
-  const comments: { id: string; thread_root_id: string | null; resolved: boolean; anchor: string }[] = [];
+  const comments: {
+    id: string;
+    thread_root_id: string | null;
+    resolved: boolean;
+    anchor: string;
+    createdAt: string;
+  }[] = [];
   const confirmations = new Map<string, { status: string; apply: () => void; polls: number }>();
   const calls: string[] = [];
   let seq = 0;
@@ -64,20 +76,29 @@ function fakeDeployment({
         page.visibility = String(a.visibility);
       });
     },
-    get_live_artifact: () =>
-      page.live || has('still-readable')
-        ? done({ public_id: page.id, visibility: page.visibility, sha256_index: page.sha })
-        : toolError('No such page.'),
+    get_live_artifact: () => {
+      if (page.live || has('still-readable')) {
+        return done({ public_id: page.id, visibility: page.visibility, sha256_index: page.sha });
+      }
+      if (has('unreadable-after-unpublish'))
+        return toolError('Reading the page failed with HTTP 500. Try again shortly.');
+      return toolError(
+        'Reading the page failed: no such page of yours (a page you do not own also reads as not found).'
+      );
+    },
     list_live_artifact_comments: a => {
       if (has('inbox-empty') && !a.page) return done({ comments: [], next_cursor: null });
+      const since = typeof a.since === 'string' ? Date.parse(a.since) : -Infinity;
       return done({
-        comments: comments.map(c => ({
-          id: c.id,
-          thread_root_id: c.thread_root_id,
-          resolved: c.resolved,
-          untrusted_anchor_text: c.anchor,
-          page: { public_id: page.id },
-        })),
+        comments: comments
+          .filter(c => Date.parse(c.createdAt) >= since)
+          .map(c => ({
+            id: c.id,
+            thread_root_id: c.thread_root_id,
+            resolved: c.resolved,
+            untrusted_anchor_text: c.anchor,
+            page: { public_id: page.id },
+          })),
         next_cursor: null,
       });
     },
@@ -85,7 +106,13 @@ function fakeDeployment({
     reply_to_live_artifact_comment: a => {
       if (a.reply) {
         return ask(() =>
-          comments.push({ id: `r${++seq}`, thread_root_id: String(a.comment_id), resolved: false, anchor: '' })
+          comments.push({
+            id: `r${++seq}`,
+            thread_root_id: String(a.comment_id),
+            resolved: false,
+            anchor: '',
+            createdAt: SERVER_NOW,
+          })
         );
       }
       return ask(() => {
@@ -125,15 +152,29 @@ function fakeDeployment({
     if (pathname.startsWith('/api/publish/annotations/')) {
       if (auth !== `Bearer ${COMMENTER_KEY}`) return json(401, { error: 'bad key' });
       if (has('comment-refused')) return json(403, { error: 'Comments are closed' });
-      comments.push({ id: 'cm1', thread_root_id: null, resolved: false, anchor: body.anchor.elementText });
-      return json(201, { id: 'cm1' });
+      if (has('leaky-comment')) return json(403, { error: `key ${COMMENTER_KEY} may not comment` });
+      comments.push({
+        id: 'cm1',
+        thread_root_id: null,
+        resolved: false,
+        anchor: body.anchor.elementText,
+        createdAt: SERVER_NOW,
+      });
+      return json(201, { id: 'cm1', createdAt: SERVER_NOW });
     }
     const m = /^\/api\/v1\/mcp-confirmations\/([^/]+)(\/approve)?$/.exec(pathname);
     if (m) {
       const row = confirmations.get(m[1]);
       if (!row) return json(404, { error: 'No such action' });
+      if (init?.method === 'DELETE') {
+        if (auth !== `Bearer ${MCP_KEY}`) return json(401, { error: 'bad key' });
+        if (row.status === 'pending') row.status = 'withdrawn';
+        calls.push(`withdraw ${m[1]}`);
+        return json(200, { id: m[1], status: row.status });
+      }
       if (m[2]) {
         if (auth !== `Bearer ${OWNER_TOKEN}`) return json(401, { error: 'jwt only' });
+        if (has('leaky-approve')) throw new Error(`fetch failed for token ${OWNER_TOKEN}`);
         row.status = decision;
         if (decision === 'approved') row.apply();
         calls.push('approve');
@@ -153,9 +194,13 @@ function fakeDeployment({
   return { fetch: fetchImpl as typeof fetch, calls, page };
 }
 
-function run(deployment: ReturnType<typeof fakeDeployment>, overrides: Partial<SmokeConfig> = {}) {
+function run(
+  deployment: ReturnType<typeof fakeDeployment>,
+  overrides: Partial<SmokeConfig> = {},
+  localClockStart = Date.parse(SERVER_NOW)
+) {
   const lines: string[] = [];
-  let clock = 0;
+  let clock = localClockStart;
   const config: SmokeConfig = {
     baseUrl: 'https://app.test',
     mcpKey: MCP_KEY,
@@ -207,6 +252,7 @@ describe('runMcpReleaseSmoke', () => {
     ['resolve-ignored', 'reply-and-resolve'],
     ['restore-wrong', 'restore'],
     ['still-readable', 'unpublish'],
+    ['unreadable-after-unpublish', 'unpublish'],
   ])('a %s deployment fails at %s and names it', async (fault, step) => {
     const { result, lines } = await run(fakeDeployment({ faults: [fault] }));
     expect(result).toMatchObject({ ok: false, step });
@@ -222,13 +268,23 @@ describe('runMcpReleaseSmoke', () => {
     });
   });
 
-  it('fails the step when nobody approves before the timeout', async () => {
-    const { result } = await run(fakeDeployment({ pendingPolls: 1_000 }), { ownerToken: undefined });
+  it('fails the step when nobody approves before the timeout, and withdraws what it left waiting', async () => {
+    const deployment = fakeDeployment({ pendingPolls: 100_000 });
+    const { result, lines } = await run(deployment, { ownerToken: undefined, confirmTimeoutMs: 600_000 });
     expect(result).toMatchObject({
       ok: false,
       step: 'widen-org',
-      reason: expect.stringMatching(/not approved within/),
+      reason: 'update_live_artifact was not approved within 600s',
     });
+    // The widen is withdrawn; the cleanup unpublish waits two minutes, not ten, then is withdrawn too.
+    expect(lines).toContain('CLEANUP unpublishing pg1 (needs the owner to approve it)');
+    expect(lines.some(l => l.startsWith('CLEANUP failed') && l.includes('not approved within 120s'))).toBe(true);
+    expect(deployment.calls.filter(c => c.startsWith('withdraw '))).toEqual(['withdraw c1', 'withdraw c2']);
+  });
+
+  it("finds the comment in the inbox by the server's timestamp when the local clock runs ahead", async () => {
+    const { result } = await run(fakeDeployment(), {}, Date.parse(SERVER_NOW) + 10 * 60_000);
+    expect(result).toEqual({ ok: true });
   });
 
   it('unpublishes the page after a failure midway', async () => {
@@ -238,13 +294,16 @@ describe('runMcpReleaseSmoke', () => {
     expect(deployment.page.live).toBe(false);
   });
 
-  it('never prints a key or token, even when an error echoes one', async () => {
-    for (const mode of [{}, { ownerToken: undefined }]) {
-      const { result, lines } = await run(fakeDeployment({ faults: ['leaky-error'] }), mode);
-      expect(result).toMatchObject({ ok: false, step: 'widen-org' });
-      const output = [...lines, JSON.stringify(result)].join('\n');
-      for (const secret of [MCP_KEY, COMMENTER_KEY, OWNER_TOKEN]) expect(output).not.toContain(secret);
-      expect(output).toContain('***');
-    }
+  it.each<[Fault, StepName, Partial<SmokeConfig>]>([
+    ['leaky-error', 'widen-org', {}],
+    ['leaky-error', 'widen-org', { ownerToken: undefined }],
+    ['leaky-comment', 'second-account-comment', {}],
+    ['leaky-approve', 'widen-org', {}],
+  ])('never prints a key or token, even when a %s echoes one (fails at %s)', async (fault, step, mode) => {
+    const { result, lines } = await run(fakeDeployment({ faults: [fault] }), mode);
+    expect(result).toMatchObject({ ok: false, step });
+    const output = [...lines, JSON.stringify(result)].join('\n');
+    for (const secret of [MCP_KEY, COMMENTER_KEY, OWNER_TOKEN]) expect(output).not.toContain(secret);
+    expect(output).toContain('***');
   });
 });
