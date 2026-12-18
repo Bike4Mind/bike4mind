@@ -53,6 +53,10 @@ pnpm sst secret set MAIL_FROM "noreply@yourdomain.com" --stage <stage>
 
 `MAIL_FROM` is the sender of every system email until an admin sets the **System Email Sender** (`mailFrom`) admin setting, which takes over from the next email without a deploy. Clearing the setting goes back to `MAIL_FROM`. Either value can be an address (`noreply@yourdomain.com`) or a name and address (`Your App <noreply@yourdomain.com>`).
 
+### Campaign sending domains
+
+An email campaign template can send from a domain other than the `MAIL_FROM` domain when a full admin lists that domain in the **Campaign Sending Domains** admin setting. Each listed domain must be a verified identity with your mail provider. On Amazon SES the email-send worker may only send as the stage's `SES_IDENTITY`, so a listed domain also needs that send permission in the stage's IAM grant (`infra/mailTransport.ts`). Without it, SES refuses every send from that domain.
+
 ### Personal stages
 
 A personal stage (any stage other than `production`, `dev`, `shared-dev` or a `pr<number>` preview) can send through SES without exporting anything. At deploy time it reads two SSM String parameters from the account it deploys into:
