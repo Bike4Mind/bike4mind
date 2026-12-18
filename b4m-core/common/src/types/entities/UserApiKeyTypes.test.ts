@@ -30,6 +30,7 @@ const EXPECTED_CONFINED: ReadonlySet<ApiKeyScope> = new Set([
   ApiKeyScope.SKILLS_READ,
   ApiKeyScope.RELEASE_NOTES_WRITE,
   ApiKeyScope.REWARDS_GRANT,
+  ApiKeyScope.EMAIL_CAMPAIGNS_WRITE,
   ApiKeyScope.SLACK_POST,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
@@ -156,6 +157,7 @@ describe('public API reference scope classification', () => {
     ApiKeyScope.QA_INGEST,
     ApiKeyScope.RELEASE_NOTES_WRITE,
     ApiKeyScope.REWARDS_GRANT,
+    ApiKeyScope.EMAIL_CAMPAIGNS_WRITE,
   ]);
 
   const EXPECTED_PUBLIC: ReadonlySet<ApiKeyScope> = new Set([

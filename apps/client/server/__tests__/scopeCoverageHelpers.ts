@@ -231,3 +231,5 @@ export const ADMIN_GATE = /requiredScopes:\s*\[\s*ApiKeyScope\.ADMIN\s*,?\s*\]/;
 
 export const ADMIN_OR_RELEASE_NOTES_WRITE_GATE =
   /requiredScopes:\s*\[\s*ApiKeyScope\.ADMIN\s*,\s*ApiKeyScope\.RELEASE_NOTES_WRITE\s*,?\s*\]/;
+export const ADMIN_OR_EMAIL_CAMPAIGNS_WRITE_GATE =
+  /requiredScopes:\s*\[\s*ApiKeyScope\.ADMIN\s*,\s*ApiKeyScope\.EMAIL_CAMPAIGNS_WRITE\s*,?\s*\]/;
