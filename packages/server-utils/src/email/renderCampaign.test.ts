@@ -1,0 +1,176 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const db = vi.hoisted(() => ({ findUser: vi.fn(), findSubscriber: vi.fn() }));
+vi.mock('@bike4mind/database', () => ({
+  userRepository: { findById: db.findUser },
+  subscriberRepository: { findById: db.findSubscriber },
+}));
+
+import {
+  buildCampaignVariables,
+  jobVariablesToRecord,
+  personalizeCampaignContent,
+  renderCampaignEmail,
+  renderCampaignForRecipient,
+} from './renderCampaign';
+
+const baseUrl = 'https://app.example.com';
+const template = (subject: string, htmlContent: string, textContent?: string) => ({
+  subject,
+  htmlContent,
+  textContent,
+});
+const render = (t: ReturnType<typeof template>, variables: Record<string, string>, trackingToken = 'tok') =>
+  renderCampaignEmail({ template: t, variables, trackingToken, baseUrl });
+
+describe('renderCampaignEmail', () => {
+  it('HTML-escapes substituted values but leaves the subject and text unescaped', () => {
+    const out = render(template('Hi {{userName}}', '<p>Hello {{userName}}</p>', 'Hi {{userName}}'), {
+      userName: '<img src=x onerror=alert(1)>',
+    });
+    expect(out.html).not.toContain('<img src=x');
+    expect(out.html).toContain('&lt;img');
+    expect(out.subject).toBe('Hi <img src=x onerror=alert(1)>');
+    expect(out.text).toBe('Hi <img src=x onerror=alert(1)>');
+  });
+
+  it('does not expand $-patterns in a value into raw template text', () => {
+    const out = render(template('{{a}}', 'A{{a}}B{{b}}'), { a: '$&', b: '$1' });
+    expect(out.subject).toBe('$&');
+    expect(out.html).toContain('A$&amp;B$1');
+  });
+
+  it('matches regex-special keys literally', () => {
+    const out = render(template('{{a.b}} {{axb}} {{(x)}}', '<p>x</p>'), { 'a.b': 'dot', '(x)': 'paren' });
+    // An unescaped `a.b` pattern would also have matched `axb`.
+    expect(out.subject).toBe('dot {{axb}} paren');
+  });
+
+  it('puts the tokenised unsubscribe page behind both unsubscribeUrl and preferencesUrl', () => {
+    const out = render(
+      template('hi', '<a href="{{unsubscribeUrl}}">U</a><a href="{{preferencesUrl}}">P</a>'),
+      {},
+      'tok-123'
+    );
+    const url = 'https://app.example.com/email/unsubscribe#token=tok-123';
+    expect(out.html).toContain(`href="${url}">U`);
+    expect(out.html).toContain(`href="${url}">P`);
+    expect(out.html).not.toContain('#unsubscribe"');
+  });
+
+  it('lets a job variable named unsubscribeUrl win', () => {
+    const out = render(template('hi', '<p>{{unsubscribeUrl}}</p>'), { unsubscribeUrl: 'custom' });
+    expect(out.html).toContain('<p>custom</p>');
+  });
+
+  it('adds the open pixel before </body> and wraps only http(s) links', () => {
+    const out = render(
+      template('hi', '<body><a href="https://example.com/x">x</a><a href=\'mailto:a@b.c\'>m</a></body>'),
+      {},
+      'tok-1'
+    );
+    expect(out.html).toContain(
+      `href="${baseUrl}/api/email/track/click/tok-1?url=${encodeURIComponent('https://example.com/x')}"`
+    );
+    expect(out.html).toContain("href='mailto:a@b.c'");
+    expect(out.html).toMatch(/\/api\/email\/track\/open\/tok-1" [^>]*\/><\/body>$/);
+  });
+
+  it('derives the text from the HTML when the template has none, with real link targets and no pixel', () => {
+    const out = render(
+      template(
+        'hi',
+        '<p>Hi {{userName}}, see <a href="https://example.com/news">news</a>.</p><p><a href="{{unsubscribeUrl}}">Unsubscribe</a></p>'
+      ),
+      { userName: 'A & B' },
+      'tok-9'
+    );
+    expect(out.text).toBe(
+      'Hi A & B, see news (https://example.com/news).\n\nUnsubscribe (https://app.example.com/email/unsubscribe#token=tok-9)'
+    );
+    expect(out.text).not.toContain('/api/email/track/');
+  });
+
+  it('uses the subject override in place of the template subject', () => {
+    const out = render(template('Template {{userName}}', '<p>x</p>'), { userName: 'Ada' });
+    expect(out.subject).toBe('Template Ada');
+    const overridden = renderCampaignEmail({
+      template: template('Template {{userName}}', '<p>x</p>'),
+      subjectOverride: 'Override {{userName}}',
+      variables: { userName: 'Ada' },
+      trackingToken: 'tok',
+      baseUrl,
+    });
+    expect(overridden.subject).toBe('Override Ada');
+  });
+});
+
+describe('personalizeCampaignContent', () => {
+  it('uses the given unsubscribe URL and adds no tracking', () => {
+    const out = personalizeCampaignContent({
+      template: template('hi', '<body><a href="https://example.com">x</a>{{unsubscribeUrl}}</body>'),
+      variables: {},
+      unsubscribeUrl: '#unsubscribe-test',
+    });
+    expect(out.html).toBe('<body><a href="https://example.com">x</a>#unsubscribe-test</body>');
+  });
+});
+
+describe('buildCampaignVariables', () => {
+  const now = new Date('2026-01-02T03:04:05Z');
+
+  it('accepts Map, object and empty job variables', () => {
+    expect(jobVariablesToRecord(new Map([['a', '1']]))).toEqual({ a: '1' });
+    expect(jobVariablesToRecord({ a: '1' })).toEqual({ a: '1' });
+    expect(jobVariablesToRecord(undefined)).toEqual({});
+  });
+
+  it('lets recipient and system variables win over a job variable of the same name', () => {
+    const vars = buildCampaignVariables({
+      job: { variables: { userEmail: 'spoof@example.com', promo: 'X' } },
+      recipient: { email: 'ada@example.com' },
+      now,
+    });
+    expect(vars.userEmail).toBe('ada@example.com');
+    expect(vars.promo).toBe('X');
+    expect(vars.userName).toBe('ada');
+    expect(vars.userFirstName).toBe('ada');
+    expect(vars.date).toBe(now.toLocaleDateString());
+  });
+});
+
+describe('renderCampaignForRecipient', () => {
+  beforeEach(() => {
+    db.findUser.mockReset();
+    db.findSubscriber.mockReset();
+  });
+
+  it('names a subscriber from firstName and lastName', async () => {
+    db.findSubscriber.mockResolvedValue({ firstName: 'Grace', lastName: 'Hopper' });
+    const out = await renderCampaignForRecipient({
+      job: { variables: {} },
+      template: template('{{userFirstName}}', '<p>{{userName}}</p>'),
+      recipientId: 's1',
+      recipientType: 'subscriber',
+      email: 'grace@example.com',
+      trackingToken: 'tok',
+      baseUrl,
+    });
+    expect(out.subject).toBe('Grace');
+    expect(out.html).toContain('<p>Grace Hopper</p>');
+  });
+
+  it('falls back to the email local part when the lookup fails', async () => {
+    db.findUser.mockRejectedValue(new Error('db down'));
+    const out = await renderCampaignForRecipient({
+      job: { variables: {} },
+      template: template('{{userName}}', '<p>x</p>'),
+      recipientId: 'u1',
+      recipientType: 'user',
+      email: 'ada@example.com',
+      trackingToken: 'tok',
+      baseUrl,
+    });
+    expect(out.subject).toBe('ada');
+  });
+});

@@ -1,10 +1,4 @@
-import {
-  emailJobRepository,
-  emailSendAttemptRepository,
-  emailTemplateRepository,
-  userRepository,
-  subscriberRepository,
-} from '@bike4mind/database';
+import { emailJobRepository, emailSendAttemptRepository, emailTemplateRepository } from '@bike4mind/database';
 import {
   EmailJobStatus,
   EmailSendStatus,
@@ -14,13 +8,9 @@ import {
 } from '@bike4mind/common';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
-import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
-import { htmlToText } from '@bike4mind/server-utils/utils/mailer/htmlToText';
 import { resolveCampaignSender, resolveMailSender } from '@bike4mind/server-utils/utils/mailer/sender';
-import {
-  campaignUnsubscribeHeaders,
-  campaignUnsubscribePageUrl,
-} from '@bike4mind/server-utils/email/campaignUnsubscribe';
+import { campaignUnsubscribeHeaders } from '@bike4mind/server-utils/email/campaignUnsubscribe';
+import { renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
 import { SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
@@ -150,7 +140,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
  */
 async function processAttempt(
   attempt: IEmailSendAttemptDocument,
-  job: { variables?: Record<string, string> },
+  job: { variables?: Map<string, string> | Record<string, string> | null },
   template: IEmailTemplateDocument,
   sender: { from?: string; replyTo?: string },
   logger: { error: (msg: string) => void; info: (msg: string) => void }
@@ -168,21 +158,15 @@ async function processAttempt(
   // attempt.recipientEmail (the test address).
   const emailForPersonalization = attempt.originalRecipient || attempt.recipientEmail;
 
-  const recipientData = await getRecipientData(attempt.recipientId, attempt.recipientType);
-
-  const rendered = renderTemplate(
+  const rendered = await renderCampaignForRecipient({
+    job,
     template,
-    {
-      ...Object.fromEntries(Object.entries(job.variables || {}).map(([k, v]) => [k, v])),
-      recipientEmail: emailForPersonalization,
-      userEmail: emailForPersonalization,
-      userName: recipientData.name || emailForPersonalization.split('@')[0],
-      userFirstName: recipientData.firstName || emailForPersonalization.split('@')[0],
-      appName: process.env.APP_NAME || '', // no brand fallback
-      date: new Date().toLocaleDateString(),
-    },
-    attempt.trackingToken
-  );
+    recipientId: attempt.recipientId,
+    recipientType: attempt.recipientType,
+    email: emailForPersonalization,
+    trackingToken: attempt.trackingToken,
+    baseUrl: requireEnv('APP_URL', process.env.APP_URL),
+  });
 
   const finalSubject = attempt.testSubjectIndicator ? `[TEST] ${rendered.subject}` : rendered.subject;
 
@@ -293,105 +277,4 @@ function errorMessage(error: unknown): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-/**
- * Fetch recipient data for personalization variables
- * Returns name and firstName for use in email templates
- */
-async function getRecipientData(
-  recipientId: string,
-  recipientType: string
-): Promise<{ name?: string; firstName?: string }> {
-  try {
-    if (recipientType === 'user') {
-      const user = await userRepository.findById(recipientId);
-      if (user) {
-        const firstName = user.name?.split(' ')[0];
-        return { name: user.name, firstName };
-      }
-    } else if (recipientType === 'subscriber') {
-      const subscriber = await subscriberRepository.findById(recipientId);
-      if (subscriber) {
-        const fullName = [subscriber.firstName, subscriber.lastName].filter(Boolean).join(' ');
-        return { name: fullName || undefined, firstName: subscriber.firstName };
-      }
-    }
-  } catch {
-    // Ignore errors - will fall back to email-based defaults
-  }
-  return {};
-}
-
-export function renderTemplate(
-  template: Pick<IEmailTemplateDocument, 'subject' | 'htmlContent' | 'textContent'>,
-  variables: Record<string, string>,
-  trackingToken: string
-): { subject: string; html: string; text: string } {
-  const baseUrl = requireEnv('APP_URL', process.env.APP_URL);
-  const unsubscribeUrl = campaignUnsubscribePageUrl(baseUrl, trackingToken);
-
-  // Function replacers, not string replacements: a string replacement expands `$&`, `$1`,
-  // etc. in the value, so a substitution value containing those splices raw template text
-  // (and, in HTML, past escapeHtml). A replacer function receives the value verbatim.
-  // {{unsubscribeUrl}} goes in last, so a job variable of that name still wins as it always has.
-  const substitute = (source: string, encode: (value: string) => string) => {
-    let out = source;
-    for (const [key, value] of Object.entries(variables)) {
-      const encoded = encode(value);
-      out = out.replace(new RegExp(`{{${key}}}`, 'g'), () => encoded);
-    }
-    return out.replace(/{{unsubscribeUrl}}/g, () => encode(unsubscribeUrl));
-  };
-  const asIs = (value: string) => value;
-
-  const subject = substitute(template.subject, asIs);
-  // Values are escaped in HTML to prevent XSS; the unsubscribe URL has no characters escapeHtml changes.
-  const personalizedHtml = substitute(template.htmlContent, escapeHtml);
-
-  // The text part links to the real URLs, not the click-tracking redirects, so it stays readable.
-  const text = template.textContent?.trim() ? substitute(template.textContent, asIs) : htmlToText(personalizedHtml);
-
-  // Tracking pixel (1x1 transparent GIF) before </body>
-  const trackingPixel = `<img src="${baseUrl}/api/email/track/open/${trackingToken}" width="1" height="1" style="display:none;" alt="" />`;
-  let html = personalizedHtml.includes('</body>')
-    ? personalizedHtml.replace('</body>', () => `${trackingPixel}</body>`)
-    : personalizedHtml + trackingPixel;
-
-  html = wrapLinksForTracking(html, trackingToken, baseUrl);
-
-  return { subject, html, text };
-}
-
-function wrapLinksForTracking(html: string, token: string, baseUrl: string): string {
-  // Match href with double quotes, single quotes, or no quotes
-  // Handles: href="url", href='url', href=url
-  return html.replace(
-    /href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi,
-    (match, doubleQuoted, singleQuoted, unquoted) => {
-      const url = doubleQuoted || singleQuoted || unquoted;
-
-      // Only wrap http/https URLs
-      if (!url || !url.match(/^https?:\/\//i)) {
-        return match;
-      }
-
-      // Don't wrap tracking URLs or unsubscribe URLs
-      if (url.includes('/api/email/track/') || url.includes('/email/unsubscribe')) {
-        return match;
-      }
-
-      const encodedUrl = encodeURIComponent(url);
-      const trackingUrl = `${baseUrl}/api/email/track/click/${token}?url=${encodedUrl}`;
-
-      // Preserve the original quote style
-      if (doubleQuoted) {
-        return `href="${trackingUrl}"`;
-      } else if (singleQuoted) {
-        return `href='${trackingUrl}'`;
-      } else {
-        return `href="${trackingUrl}"`; // Use double quotes for unquoted
-      }
-    }
-  );
 }

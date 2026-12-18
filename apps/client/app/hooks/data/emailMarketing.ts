@@ -433,13 +433,13 @@ interface PreviewForUserParams {
 interface PreviewForUserResponse {
   subject: string;
   html: string;
+  text: string;
   recipient: {
     id: string;
     email: string;
     name?: string;
     type: 'user' | 'subscriber';
   };
-  variables: Record<string, string>;
 }
 
 export const usePreviewForUser = (params: PreviewForUserParams | null) => {

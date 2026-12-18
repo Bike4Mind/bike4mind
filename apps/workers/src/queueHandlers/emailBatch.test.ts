@@ -74,7 +74,8 @@ const mockLogger = {
   updateMetadata: vi.fn(),
 } as never;
 
-import { dispatch, renderTemplate } from './emailBatch';
+import { dispatch } from './emailBatch';
+import { PREVIEW_TRACKING_TOKEN, renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
 
 function makeSqsEvent(messages: Array<{ messageId: string; body: Record<string, unknown> }>) {
   return {
@@ -181,6 +182,46 @@ describe('emailBatch delivery through the event bus', () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it('sends exactly what the shared preview render produces for the same recipient, modulo the token', async () => {
+    const template = {
+      id: 'template-1',
+      subject: 'Hi {{userFirstName}}, {{promo.code}}',
+      htmlContent:
+        '<html><body><p>Hello {{userName}} ({{(x)}})</p><a href="https://example.com/a">a</a>' +
+        '<a href="{{unsubscribeUrl}}">Unsubscribe</a> <a href="{{preferencesUrl}}">Preferences</a></body></html>',
+    };
+    const job = {
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: new Map([
+        ['promo.code', 'SAVE$&10'],
+        ['(x)', '<b>'],
+      ]),
+    };
+    mockFindJobById.mockResolvedValue(job);
+    mockFindTemplateById.mockResolvedValue(template);
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+    const sent = sendMocks.publish.mock.calls[0][0];
+
+    const preview = await renderCampaignForRecipient({
+      job,
+      template: template as never,
+      recipientId: 'user-1',
+      recipientType: 'user',
+      email: 'to@example.org',
+      trackingToken: PREVIEW_TRACKING_TOKEN,
+      baseUrl: 'https://app.example.com',
+    });
+    const swap = (value: string) => value.split(PREVIEW_TRACKING_TOKEN).join('tok-1');
+
+    expect(sent.subject).toBe('Hi Ada, SAVE$&10');
+    expect(sent.subject).toBe(swap(preview.subject));
+    expect(sent.body).toBe(swap(preview.html));
+    expect(sent.text).toBe(swap(preview.text));
+    expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1">Preferences');
   });
 
   it('publishes the rendered mail with its attempt ref and marks the attempt queued', async () => {
@@ -401,67 +442,5 @@ describe('emailBatch delivery through the event bus', () => {
     await expect(run()).resolves.toEqual({ batchItemFailures: [] });
 
     expect(sendMocks.publish).not.toHaveBeenCalled();
-  });
-});
-
-describe('renderTemplate variable substitution', () => {
-  const template = (subject: string, htmlContent: string) => ({ subject, htmlContent }) as never;
-
-  beforeEach(() => {
-    process.env.APP_URL = 'https://app.example.com';
-  });
-
-  it('HTML-escapes substituted values', () => {
-    const { html } = renderTemplate(
-      template('hi', '<p>Hello {{userName}}</p>'),
-      { userName: '<img src=x onerror=alert(1)>' },
-      'tok'
-    );
-    expect(html).not.toContain('<img src=x');
-    expect(html).toContain('&lt;img');
-  });
-
-  it('does not expand $-patterns in the value into raw template text', () => {
-    // With a plain string replacement, `$&` in the replacement expands to the matched
-    // substring, so the `{{userName}}` placeholder would be spliced back in verbatim.
-    // A function replacer inserts the (escaped) value literally instead.
-    const { html } = renderTemplate(template('hi', 'A{{userName}}B'), { userName: '$&' }, 'tok');
-    expect(html).not.toContain('{{userName}}');
-    expect(html).toContain('A$&amp;B');
-  });
-
-  it('puts the unsubscribe token in the URL fragment, not the query string', () => {
-    const { html } = renderTemplate(template('hi', '<a href="{{unsubscribeUrl}}">Unsubscribe</a>'), {}, 'tok-123');
-    expect(html).toContain('href="https://app.example.com/email/unsubscribe#token=tok-123"');
-    expect(html).not.toContain('unsubscribe?token=');
-  });
-
-  it('substitutes variables and the unsubscribe URL into the template text, unescaped', () => {
-    const { text } = renderTemplate(
-      {
-        subject: 'hi',
-        htmlContent: '<p>ignored</p>',
-        textContent: 'Hi {{userName}}, leave: {{unsubscribeUrl}}',
-      } as never,
-      { userName: 'A & B' },
-      'tok-9'
-    );
-    expect(text).toBe('Hi A & B, leave: https://app.example.com/email/unsubscribe#token=tok-9');
-  });
-
-  it('derives the text from the HTML when the template has none, with real link targets and no pixel', () => {
-    const { text } = renderTemplate(
-      template(
-        'hi',
-        '<p>Hi {{userName}}, see <a href="https://example.com/news">news</a>.</p>' +
-          '<p><a href="{{unsubscribeUrl}}">Unsubscribe</a></p>'
-      ),
-      { userName: 'A & B' },
-      'tok-9'
-    );
-    expect(text).toBe(
-      'Hi A & B, see news (https://example.com/news).\n\nUnsubscribe (https://app.example.com/email/unsubscribe#token=tok-9)'
-    );
-    expect(text).not.toContain('/api/email/track/');
   });
 });
