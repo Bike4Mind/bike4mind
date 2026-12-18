@@ -139,6 +139,16 @@ describe('FilesSection message-scoped files', () => {
     expect(screen.getByTestId('files-section-message-scope-chip-m1').textContent).toMatch(/one message/i);
   });
 
+  it('tags a system prompt file, and an extensionless text file as plain text', () => {
+    systemFiles = [fab('sys1', 'policy.pdf')];
+    workBenchFiles = [fab('w1', 'notes', 'me', 'text/plain'), fab('w2', 'roster.pdf')];
+    renderPanel();
+
+    expect(screen.getByTestId('files-section-system-chip-sys1').textContent).toBe('System prompt');
+    expect(screen.getByTestId('files-section-plain-text-chip-w1').textContent).toBe('Plain text');
+    expect(screen.queryByTestId('files-section-plain-text-chip-w2')).toBeNull();
+  });
+
   it('promotes through the shared writer, leaving project propagation at its default', () => {
     messageFiles = [fab('m1', 'roster.pdf')];
     renderPanel();

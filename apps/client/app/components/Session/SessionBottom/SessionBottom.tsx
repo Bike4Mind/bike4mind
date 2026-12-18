@@ -717,13 +717,21 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
               {/* The expired-cache hint hangs off the TTL chip, which every Claude chat has. */}
               {promptCache.ttlChip && (
                 <PromptCacheExpiryHint credits={creditUi.replaceComposer ? null : promptCache.cacheExpiryCredits}>
-                  <PromptCacheTtlChip {...promptCache.ttlChip} />
+                  <PromptCacheTtlChip
+                    {...promptCache.ttlChip}
+                    showTooltip={creditUi.replaceComposer || promptCache.cacheExpiryCredits === null}
+                  />
                 </PromptCacheExpiryHint>
               )}
               <CreditBalanceChip session={currentSession} />
             </>
           }
-          sx={aboveBoxSx}
+          // Phones, docked and floating draw the box without side frames (its sx below), so there the
+          // line meets the box's content instead, at its inner padding.
+          sx={[
+            aboveBoxSx,
+            (isCompactLayout || isMobile || isDockedLayout || isFloatingLayout) && { px: isPWA ? '24px' : '12px' },
+          ]}
         />
         <Stack
           className="session-bottom-container"
