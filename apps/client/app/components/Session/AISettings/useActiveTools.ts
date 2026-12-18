@@ -12,8 +12,7 @@ import { effectiveDisabledTools } from '@client/app/utils/effectiveDisabledTools
 import { isThinkingShownActive } from '@client/app/utils/thinkingPayload';
 import { AGENT_ONLY_MCP_SERVERS, ICONED_MCP_SERVERS } from '../../common/ToolIndicators';
 
-// Each has its own icon in ToolIndicators (INDICATED_PRIMARY_TOOLS), so none feeds the "+N" count.
-const PRIMARY_TOOLS = ['web_search', 'web_fetch', 'image_generation', 'deep_research'] as const;
+const PRIMARY_TOOLS = ['web_search', 'web_fetch', 'image_generation'] as const;
 
 /**
  * What the Tools button's indicators show: the composer row on desktop (AdvancedAISettings) and
@@ -89,6 +88,8 @@ export function useActiveTools(currentSession: ISessionDocument | null) {
   const isThinkingActive = isThinkingShownActive(thinking, info);
   const toolsLive = toolMode !== 'fast' && (info ? !!info.supportsTools : true);
   const activeToolsCount = toolsLive ? activePrimaryTools.length + iconedMcpCount + otherActiveToolsCount : 0;
+  // What DeepResearchIndicator reads: Deep Research is picked AND this send would carry it.
+  const isDeepResearchLive = toolsLive && displayTools.includes('deep_research');
 
   return {
     tools,
@@ -101,5 +102,6 @@ export function useActiveTools(currentSession: ISessionDocument | null) {
     otherActiveToolsCount,
     /** Every tool and integration the Tools button would show, as one number. */
     activeToolsCount,
+    isDeepResearchLive,
   };
 }
