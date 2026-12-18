@@ -54,17 +54,34 @@ export async function assertCampaignSendAllowed(input: {
 
 /**
  * The fire-time check for a scheduled campaign. The schedule route confirmed the count and stored it
- * as `confirmedRecipientCount` (null for an internal-only audience), and the edit route refuses audience
- * changes while the job is scheduled, so the audience that fires is the one that was confirmed. The
+ * as `confirmedRecipientCount` (null for an internal-only or test-mode job), and the edit route refuses
+ * audience and test-mode changes while the job is scheduled, so what fires is what was confirmed. The
  * count itself may have drifted since (sign-ups, unsubscribes), so it is not compared again; an
  * audience that is no longer internal-only without a confirmed count is refused.
+ * A test-mode job is checked as a manual test send: it must have test addresses, because the
+ * orchestrator sends a test-mode message without them to the real audience.
  */
 export async function assertScheduledCampaignSendAllowed(job: {
   id: string;
   category: EmailCategory | string;
   recipientFilter?: EmailRecipientFilter | null;
   confirmedRecipientCount?: number | null;
+  isTestMode?: boolean;
+  testEmailAddresses?: readonly string[];
 }): Promise<CampaignSendCheck> {
+  if (job.isTestMode) {
+    if (!job.testEmailAddresses?.length) {
+      throw new BadRequestError('Test mode requires at least one test recipient email address.');
+    }
+    return assertCampaignSendAllowed({
+      jobId: job.id,
+      category: job.category,
+      filter: job.recipientFilter,
+      testMode: true,
+      confirmRecipientCount: undefined,
+    });
+  }
+
   const audience = await resolveSendableAudience({
     jobId: job.id,
     category: job.category,

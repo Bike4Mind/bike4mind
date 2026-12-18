@@ -160,3 +160,27 @@ describe('assertScheduledCampaignSendAllowed', () => {
     ).rejects.toThrow('no eligible recipients');
   });
 });
+
+describe('assertScheduledCampaignSendAllowed in test mode', () => {
+  const testJob = {
+    id: 'job-1',
+    category: EmailCategory.NEWSLETTER,
+    recipientFilter: { allUsers: true },
+    isTestMode: true,
+    confirmedRecipientCount: null,
+  };
+
+  it('passes as a test send, with no resend or typed-count check', async () => {
+    await expect(
+      assertScheduledCampaignSendAllowed({ ...testJob, testEmailAddresses: ['qa@other.example'] })
+    ).resolves.toEqual({ recipientCount: null, internalOnly: false });
+    expect(hasDeliveredToRealRecipients).not.toHaveBeenCalled();
+    expect(resolveEligibleRecipients).not.toHaveBeenCalled();
+  });
+
+  it('refuses a test-mode job with no test addresses, which would otherwise reach the real audience', async () => {
+    await expect(assertScheduledCampaignSendAllowed({ ...testJob, testEmailAddresses: [] })).rejects.toThrow(
+      'Test mode requires at least one test recipient'
+    );
+  });
+});

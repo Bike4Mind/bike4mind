@@ -21,8 +21,8 @@ const updateBodySchema = z.object({
   testEmailAddresses: z.array(z.string()).optional(),
 });
 
-// From schedule until the orchestrator has read the filter, the audience is the one the send checks
-// confirmed (campaignSendSafeguards), so it cannot change underneath them.
+// From schedule until the orchestrator has read the job, the audience and test mode are the ones the
+// send checks confirmed (campaignSendSafeguards), so they cannot change underneath them.
 const AUDIENCE_LOCKED_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
   EmailJobStatus.SCHEDULED,
   EmailJobStatus.QUEUED,
@@ -62,11 +62,13 @@ const handler = adminApi({
     }
     const { name, subject, variables, recipientFilter, isTestMode, testEmailAddresses } = parsedBody.data;
 
-    if (recipientFilter !== undefined && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
+    const changesSendTarget =
+      recipientFilter !== undefined || isTestMode !== undefined || testEmailAddresses !== undefined;
+    if (changesSendTarget && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
       throw new BadRequestError(
         existing.status === EmailJobStatus.SCHEDULED
-          ? 'Cancel the schedule to change the audience of a scheduled campaign'
-          : 'Cannot change the audience while the campaign is being queued'
+          ? 'Cancel the schedule to change the audience or test mode of a scheduled campaign'
+          : 'Cannot change the audience or test mode while the campaign is being queued'
       );
     }
 

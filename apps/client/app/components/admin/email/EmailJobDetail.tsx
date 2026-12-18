@@ -344,8 +344,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           templateId: formData.templateId,
           subject: formData.subject || undefined,
           recipientFilter: audienceLocked ? undefined : recipientFilter,
-          isTestMode: formData.isTestMode,
-          testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
+          isTestMode: audienceLocked ? undefined : formData.isTestMode,
+          testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
         });
       } else {
         await createMutation.mutateAsync({
@@ -400,8 +400,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           templateId: formData.templateId,
           subject: formData.subject || undefined,
           recipientFilter: audienceLocked ? undefined : recipientFilter,
-          isTestMode: formData.isTestMode,
-          testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
+          isTestMode: audienceLocked ? undefined : formData.isTestMode,
+          testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
         });
       } else {
         const newJob = await createMutation.mutateAsync({
@@ -489,7 +489,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   const canSchedule = isEditing && job?.status === EmailJobStatus.DRAFT;
   // Reusable campaigns can be edited anytime except when actively sending
   const canEdit = !job || !isSending;
-  // The server refuses audience edits from schedule until the orchestrator reads it (jobs/[id]/index.ts).
+  // The server refuses audience and test-mode edits from schedule until the orchestrator reads the job
+  // (jobs/[id]/index.ts).
   const audienceLocked =
     job?.status === EmailJobStatus.SCHEDULED ||
     job?.status === EmailJobStatus.QUEUED ||
@@ -514,7 +515,9 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   const requestConfirmed = (kind: ConfirmAction['kind'], run: () => Promise<void>) => {
     // Both buttons wait for the preview, so the count to type is always the resolved one.
     if (!recipientPreviewData) return;
-    const needsTypedCount = (kind === 'schedule' || !formData.isTestMode) && !recipientPreviewData.internalOnly;
+    // Schedule sends the saved job, so its test mode is the stored one; Send saves the form first.
+    const testMode = kind === 'schedule' ? Boolean(job?.isTestMode) : formData.isTestMode;
+    const needsTypedCount = !testMode && !recipientPreviewData.internalOnly;
     if (needsTypedCount) {
       setConfirmAction({ kind, recipientCount: recipientPreviewData.eligibleCount });
       return;
@@ -764,8 +767,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                 <Stack spacing={3} sx={{ pt: 1 }}>
                   {audienceLocked && (
                     <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
-                      Recipients are locked while the campaign is scheduled or queued. Cancel the schedule to change
-                      them.
+                      Recipients and test mode are locked while the campaign is scheduled or queued. Cancel the schedule
+                      to change them.
                     </Typography>
                   )}
 
@@ -948,7 +951,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                       setFormData({ ...formData, isTestMode: e.target.checked });
                       setHasUnsavedChanges(true);
                     }}
-                    disabled={!canEdit}
+                    disabled={!canEditAudience}
                   />
                   <Typography level="body-sm" sx={{ color: 'neutral.600' }}>
                     When enabled, emails are composed for the actual recipients (to preview personalization) but
@@ -968,7 +971,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                           placeholder="test@example.com&#10;qa@example.com&#10;..."
                           minRows={3}
                           maxRows={6}
-                          disabled={!canEdit}
+                          disabled={!canEditAudience}
                         />
                         <Typography level="body-xs" sx={{ color: 'neutral.500', mt: 0.5 }}>
                           {parseTestEmails().length} valid test email(s)

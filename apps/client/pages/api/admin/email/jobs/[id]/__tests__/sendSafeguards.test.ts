@@ -209,13 +209,41 @@ describe('audience lock between schedule and send', () => {
     }
   );
 
-  it.each(['scheduled', 'queued', 'processing'])('PUT refuses an audience change on a %s job', async status => {
+  it.each(
+    ['scheduled', 'queued', 'processing'].flatMap(status => [
+      [status, { recipientFilter: { allUsers: true } }],
+      [status, { isTestMode: false }],
+      [status, { testEmailAddresses: ['someone@other.example'] }],
+    ])
+  )('PUT refuses an audience or test-mode change on a %s job (%o)', async (status, body) => {
     h.findById.mockResolvedValue({ ...draftJob, status });
 
-    await expect(call(jobHandler, { recipientFilter: { allUsers: true } }, 'PUT')).rejects.toMatchObject({
-      statusCode: 400,
-    });
+    await expect(call(jobHandler, body, 'PUT')).rejects.toMatchObject({ statusCode: 400 });
     expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('schedule checks a test-mode job as a test send and stores no confirmed count', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, isTestMode: true, testEmailAddresses: ['qa@other.example'] });
+    h.assertCampaignSendAllowed.mockResolvedValue({ recipientCount: null, internalOnly: false });
+
+    await call(scheduleHandler, { scheduledAt: future() });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(expect.objectContaining({ testMode: true }));
+    expect(h.claimForSchedule).toHaveBeenCalledWith(
+      'job-1',
+      draftJob.updatedAt,
+      expect.objectContaining({ confirmedRecipientCount: null })
+    );
+  });
+
+  it('schedule refuses a test-mode job with no test addresses', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, isTestMode: true, testEmailAddresses: [] });
+
+    await expect(call(scheduleHandler, { scheduledAt: future() })).rejects.toThrow(
+      'Test mode requires at least one test recipient'
+    );
+    expect(h.assertCampaignSendAllowed).not.toHaveBeenCalled();
+    expect(h.claimForSchedule).not.toHaveBeenCalled();
   });
 
   it('PUT still saves the rest of a scheduled job', async () => {

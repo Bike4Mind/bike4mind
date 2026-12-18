@@ -18,6 +18,21 @@ const contextToLogs = (context: Context) => ({
 });
 
 /**
+ * The queue message for a due job, matching what POST /jobs/:id/send enqueues: a test-mode job goes
+ * only to its test addresses with the [TEST] subject, exactly like a manual test send.
+ */
+export function scheduledJobPayload(job: { id: string; isTestMode?: boolean; testEmailAddresses?: string[] }) {
+  if (!job.isTestMode) return { jobId: job.id, triggeredBy: 'scheduler' };
+  return {
+    jobId: job.id,
+    testMode: true,
+    testRecipients: [...new Set(job.testEmailAddresses ?? [])],
+    testSubjectIndicator: true,
+    triggeredBy: 'scheduler',
+  };
+}
+
+/**
  * Cron handler that processes scheduled email campaigns.
  * Runs every 5 minutes to check for campaigns that are due to be sent.
  */
@@ -85,9 +100,7 @@ export async function handler(event: never, context: Context) {
     }
 
     try {
-      await sendToQueue(Resource.emailJobQueue.url, {
-        jobId: job.id,
-      });
+      await sendToQueue(Resource.emailJobQueue.url, scheduledJobPayload(job));
 
       logger.info(`Queued scheduled campaign: ${job.name} (${job.id})`);
     } catch (error) {

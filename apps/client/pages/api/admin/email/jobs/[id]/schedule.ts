@@ -42,20 +42,24 @@ const handler = adminApi({
     throw new BadRequestError('Can only schedule jobs in draft status');
   }
 
-  // A scheduled job is a send: the scheduler enqueues it with its stored filter, never in test mode.
-  // The count is confirmed now and stored; the scheduler re-checks the audience when it fires
-  // (assertScheduledCampaignSendAllowed), and the edit route locks the audience until then.
+  // The scheduler sends the job as stored: a test-mode job as a test send to its test addresses, any
+  // other as a real send whose count is confirmed now and stored. It re-checks when it fires
+  // (assertScheduledCampaignSendAllowed), and the edit route locks audience and test mode until then.
+  const testMode = Boolean(job.isTestMode);
+  if (testMode && !job.testEmailAddresses?.length) {
+    throw new BadRequestError('Test mode requires at least one test recipient email address.');
+  }
   const sendCheck = await assertCampaignSendAllowed({
     jobId: id,
     category: job.category,
     filter: job.recipientFilter,
-    testMode: false,
+    testMode,
     confirmRecipientCount: confirmResult.data,
   });
 
   const updated = await emailJobRepository.claimForSchedule(id, job.updatedAt, {
     scheduledAt: scheduledDate,
-    confirmedRecipientCount: sendCheck.internalOnly ? null : sendCheck.recipientCount,
+    confirmedRecipientCount: testMode || sendCheck.internalOnly ? null : sendCheck.recipientCount,
   });
   if (!updated) {
     throw new ConflictError('The campaign changed while it was being scheduled. Review it and schedule again.');
@@ -67,6 +71,7 @@ const handler = adminApi({
     summary: `scheduled email job ${job.name}`,
     details: {
       scheduledAt: scheduledDate.toISOString(),
+      testMode,
       recipientCount: sendCheck.recipientCount,
       internalOnly: sendCheck.internalOnly,
     },
