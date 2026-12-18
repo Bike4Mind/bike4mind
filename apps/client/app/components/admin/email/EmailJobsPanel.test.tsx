@@ -25,6 +25,7 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useCancelEmailJob: () => ({ mutateAsync: mocks.cancel, isPending: false }),
   useCloneEmailJob: () => ({ mutateAsync: mocks.clone, isPending: false }),
 }));
+vi.mock('./WeeklySlotCard', () => ({ WeeklySlotCard: () => <div data-testid="email-weekly-slot-card-stub" /> }));
 vi.mock('./EmailJobDetail', () => ({
   default: ({ jobId, onBack }: { jobId?: string; onBack?: () => void }) => (
     <div data-testid="email-job-detail-stub" data-job-id={jobId ?? 'new'}>
@@ -74,9 +75,11 @@ describe('EmailJobsPanel', () => {
     mocks.clone.mockReset();
   });
 
-  it('starts with a toolbar row that holds only the filters and new campaign buttons', () => {
+  it('starts with the weekly slot card, then a toolbar row that holds only the filters and new campaign buttons', () => {
     const { container } = renderPanel();
-    const toolbar = container.firstElementChild?.firstElementChild as HTMLElement;
+    const [slotCard, toolbar] = Array.from(container.firstElementChild?.children ?? []) as HTMLElement[];
+
+    expect(slotCard).toBe(screen.getByTestId('email-weekly-slot-card-stub'));
 
     expect(Array.from(toolbar.children)).toEqual([
       screen.getByTestId('filter-campaigns-btn'),

@@ -26,6 +26,7 @@ import { EmailJobStatus, EmailJobOverallStatus, IEmailJobDocument } from '@bike4
 import { DataTable, type DataColumn, EmptyState, ErrorState, LoadingState } from '../shared';
 import { ADMIN_REGION_GAP } from '../shared/adminStyles';
 import EmailJobDetail from './EmailJobDetail';
+import { WeeklySlotCard } from './WeeklySlotCard';
 
 export default function EmailJobsPanel() {
   // View state: 'list' or job ID for detail view
@@ -283,6 +284,7 @@ export default function EmailJobsPanel() {
   // Show list view - simple layout, scrolls with page
   return (
     <Stack sx={{ gap: ADMIN_REGION_GAP, minWidth: 0 }} data-testid="email-campaigns-panel">
+      <WeeklySlotCard />
       <Stack direction="row" justifyContent="flex-end" flexWrap="wrap" gap={1}>
         <Button
           size="sm"

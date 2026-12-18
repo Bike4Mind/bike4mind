@@ -48,6 +48,7 @@ import {
   useCreateEmailJob,
   useCancelEmailJob,
   useScheduleEmailJob,
+  useEmailWeeklySlot,
   usePreviewRecipients,
   useSendEmailJob,
   useTestSendEmailJob,
@@ -59,6 +60,7 @@ import {
   EmailJobOverallStatus,
   type EmailRecipientFilter,
   IEmailTemplateDocument,
+  nextSlotOccurrence,
 } from '@bike4mind/common';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 import { getErrorMessage } from '@client/app/utils/error';
@@ -66,6 +68,8 @@ import EmailStatusSummary from './EmailStatusSummary';
 import EmailActivityHistory from './EmailActivityHistory';
 import EmailPreviewModal from './EmailPreviewModal';
 import { parseTestEmailAddresses } from './parseTestEmailAddresses';
+import { WeeklySlotScheduleHint } from './WeeklySlotCard';
+import { toDatetimeLocalValue } from './weeklySlotFormat';
 import { ActionDialog } from '../shared/ActionDialog';
 import { AdminDialog } from '../shared/AdminDialog';
 import { DataTable, type DataColumn } from '../shared/DataTable';
@@ -189,6 +193,8 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   const [formData, setFormData] = useState<JobFormData>(initialFormData);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
+  const weeklySlot = useEmailWeeklySlot().data?.slot ?? null;
+  const slotPrefill = () => (weeklySlot ? nextSlotOccurrence(weeklySlot, new Date()) : null);
   const [showSchedule, setShowSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -1138,7 +1144,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                           const defaultDate = new Date();
                           defaultDate.setHours(defaultDate.getHours() + 1);
                           defaultDate.setMinutes(0, 0, 0);
-                          setScheduleDate(defaultDate.toISOString().slice(0, 16));
+                          setScheduleDate(toDatetimeLocalValue(slotPrefill() ?? defaultDate));
                           setScheduleError(null);
                           setShowSchedule(true);
                         }}
@@ -1211,17 +1217,28 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                     <Sheet variant="outlined" sx={{ p: 2, borderRadius: 'md' }}>
                       <Stack spacing={2}>
                         <FormControl>
-                          <FormLabel>Send At</FormLabel>
+                          <FormLabel>Send at</FormLabel>
                           <Input
                             type="datetime-local"
                             value={scheduleDate}
                             onChange={e => setScheduleDate(e.target.value)}
                             slotProps={{
                               input: {
-                                min: new Date().toISOString().slice(0, 16),
+                                min: toDatetimeLocalValue(new Date()),
+                                'data-testid': 'email-job-schedule-input',
                               },
                             }}
                           />
+                          {weeklySlot && (
+                            <WeeklySlotScheduleHint
+                              slot={weeklySlot}
+                              value={scheduleDate}
+                              onUseSlot={() => {
+                                const prefill = slotPrefill();
+                                if (prefill) setScheduleDate(toDatetimeLocalValue(prefill));
+                              }}
+                            />
+                          )}
                         </FormControl>
                         {scheduleError && (
                           <Alert color="danger" variant="soft" data-testid="email-job-schedule-error">

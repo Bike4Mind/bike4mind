@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { AxiosError, AxiosHeaders } from 'axios';
-import { EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
+import { EmailJobOverallStatus, EmailJobStatus, nextSlotOccurrence, type WeeklySendSlot } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import EmailJobDetail from './EmailJobDetail';
 
@@ -37,6 +37,7 @@ const m = vi.hoisted(() => ({
   update: vi.fn(),
   staffCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
   loggedInCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
+  weeklySlot: null as WeeklySendSlot | null,
 }));
 
 const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsync, isPending: false });
@@ -56,6 +57,7 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useScheduleEmailJob: () => mutation(m.schedule),
   usePreviewRecipients: () => mutation(m.preview),
   useAudienceSegmentCount: (segment: string) => (segment === 'internal_staff' ? m.staffCount : m.loggedInCount),
+  useEmailWeeklySlot: () => ({ data: { slot: m.weeklySlot, nextOccurrence: null, scheduledCampaigns: [] } }),
 }));
 
 vi.mock('./EmailStatusSummary', () => ({ default: () => <div data-testid="status-summary-stub" /> }));
@@ -122,6 +124,7 @@ describe('EmailJobDetail', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     m.job = draftJob();
+    m.weeklySlot = null;
     m.preview.mockResolvedValue(previewResult());
   });
 
@@ -317,17 +320,17 @@ describe('EmailJobDetail', () => {
       await screen.findByRole('button', { name: 'View All 30 Recipients' });
 
       fireEvent.click(scheduleButton()!);
-      fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+      fireEvent.change(screen.getByLabelText('Send at'), { target: { value: '2099-01-01T10:00' } });
       const [, submit] = screen.getAllByRole('button', { name: 'Schedule' });
       fireEvent.click(submit);
 
       expect(await screen.findByTestId('email-job-schedule-error')).toHaveTextContent(
         'Can only schedule jobs in draft status'
       );
-      expect(screen.getByLabelText('Send At')).toBeInTheDocument();
+      expect(screen.getByLabelText('Send at')).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-      expect(screen.queryByLabelText('Send At')).toBeNull();
+      expect(screen.queryByLabelText('Send at')).toBeNull();
       fireEvent.click(scheduleButton()!);
       expect(screen.queryByTestId('email-job-schedule-error')).toBeNull();
     });
@@ -338,7 +341,7 @@ describe('EmailJobDetail', () => {
       await screen.findByRole('button', { name: 'View All 30 Recipients' });
 
       fireEvent.click(scheduleButton()!);
-      fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+      fireEvent.change(screen.getByLabelText('Send at'), { target: { value: '2099-01-01T10:00' } });
       fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
       await screen.findByTestId('email-job-schedule-error');
 
@@ -349,7 +352,7 @@ describe('EmailJobDetail', () => {
         </CssVarsProvider>
       );
 
-      expect(screen.queryByLabelText('Send At')).toBeNull();
+      expect(screen.queryByLabelText('Send at')).toBeNull();
       expect(scheduleButton()).toBeNull();
       expect(screen.getByTestId('email-job-schedule-error')).toHaveTextContent(
         'Can only schedule jobs in draft status'
@@ -362,13 +365,13 @@ describe('EmailJobDetail', () => {
       await screen.findByRole('button', { name: 'View All 30 Recipients' });
 
       fireEvent.click(scheduleButton()!);
-      fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+      fireEvent.change(screen.getByLabelText('Send at'), { target: { value: '2099-01-01T10:00' } });
       fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
       await screen.findByTestId('email-job-schedule-error');
 
       fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
 
-      await waitFor(() => expect(screen.queryByLabelText('Send At')).toBeNull());
+      await waitFor(() => expect(screen.queryByLabelText('Send at')).toBeNull());
       expect(screen.queryByTestId('email-job-schedule-error')).toBeNull();
       expect(m.schedule).toHaveBeenCalledTimes(2);
     });
@@ -644,7 +647,7 @@ describe('EmailJobDetail', () => {
       await screen.findByRole('button', { name: 'View All 30 Recipients' });
 
       fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
-      fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+      fireEvent.change(screen.getByLabelText('Send at'), { target: { value: '2099-01-01T10:00' } });
       fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
 
       await screen.findByTestId('email-job-send-confirm-dialog');
@@ -666,6 +669,43 @@ describe('EmailJobDetail', () => {
 
       await waitFor(() => expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ testMode: true })));
       expect(screen.queryByTestId('email-job-send-confirm-dialog')).toBeNull();
+    });
+  });
+
+  describe('weekly send slot prefill', () => {
+    const slot: WeeklySendSlot = { weekday: 'tuesday', time: '09:00', timeZone: 'America/Chicago' };
+    const localValue = (date: Date) =>
+      `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+
+    it('starts one hour from now, in local time, with no slot set', async () => {
+      renderDetail('job1');
+      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+
+      const expected = new Date();
+      expected.setHours(expected.getHours() + 1, 0, 0, 0);
+      expect(screen.getByTestId('email-job-schedule-input')).toHaveValue(localValue(expected));
+      expect(screen.queryByTestId('email-job-schedule-slot-hint')).toBeNull();
+    });
+
+    it('prefills the next slot and offers it back after an override', async () => {
+      m.weeklySlot = slot;
+      renderDetail('job1');
+      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+      fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+
+      const slotValue = localValue(nextSlotOccurrence(slot, new Date()));
+      const input = screen.getByTestId('email-job-schedule-input');
+      expect(input).toHaveValue(slotValue);
+      expect(screen.getByTestId('email-job-schedule-slot-hint')).toHaveTextContent(/^Weekly slot: Tue, /);
+
+      fireEvent.change(input, { target: { value: '2099-01-01T10:00' } });
+      expect(screen.getByTestId('email-job-schedule-slot-hint')).toHaveTextContent('Custom time for this campaign.');
+
+      fireEvent.click(screen.getByTestId('email-job-schedule-use-slot-btn'));
+      expect(input).toHaveValue(slotValue);
     });
   });
 

@@ -241,6 +241,24 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   }
 
   /**
+   * Moves a SCHEDULED job to a new send time, only if it is still scheduled and unwritten since
+   * `expectedUpdatedAt` was read. Returns null when nothing matched (queued, cancelled or edited meanwhile).
+   */
+  async claimForReschedule(id: string, expectedUpdatedAt: Date, scheduledAt: Date): Promise<IEmailJobDocument | null> {
+    return this.model.findOneAndUpdate(
+      { _id: id, status: EmailJobStatus.SCHEDULED, updatedAt: expectedUpdatedAt },
+      { $set: { scheduledAt } },
+      { returnDocument: 'after', runValidators: true }
+    );
+  }
+
+  /** Every SCHEDULED job, soonest first. */
+  async findScheduled(): Promise<IEmailJobDocument[]> {
+    const results = await this.model.find({ status: EmailJobStatus.SCHEDULED }).sort({ scheduledAt: 1 });
+    return results.map(doc => doc.toJSON());
+  }
+
+  /**
    * Atomically move a SCHEDULED job to QUEUED, only if it has not been written since `expectedUpdatedAt`
    * was read. Returns the updated doc, or null if it was cancelled, edited or rescheduled meanwhile.
    */

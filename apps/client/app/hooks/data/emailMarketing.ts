@@ -9,6 +9,7 @@ import {
   EmailSendStatus,
   type EmailAudienceSegment,
   type EmailRecipientFilter,
+  type WeeklySendSlot,
 } from '@bike4mind/common';
 import { PaginatedResponse } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
@@ -202,6 +203,51 @@ export const useStartEmailJob = () => {
     onSuccess: (_, id) => {
       queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
       queryClient.invalidateQueries({ queryKey: ['email-job', id] });
+    },
+  });
+};
+
+// ================== WEEKLY SEND SLOT ==================
+
+export type WeeklySlotCampaign = { id: string; name: string; scheduledAt: string; onSlot: boolean };
+
+export type WeeklySlotState = {
+  slot: WeeklySendSlot | null;
+  nextOccurrence: string | null;
+  scheduledCampaigns: WeeklySlotCampaign[];
+};
+
+export type WeeklySlotUpdateResult = {
+  slot: WeeklySendSlot | null;
+  nextOccurrence: string | null;
+  moved: WeeklySlotCampaign[];
+  skipped: { id: string; name?: string; reason: 'not_scheduled' | 'changed' }[];
+};
+
+const WEEKLY_SLOT_QUERY_KEY = ['email-weekly-slot'];
+
+export const useEmailWeeklySlot = () => {
+  return useQuery<WeeklySlotState>({
+    queryKey: WEEKLY_SLOT_QUERY_KEY,
+    queryFn: async () => {
+      const response = await api.get('/api/admin/email/weekly-slot');
+      return response.data;
+    },
+  });
+};
+
+export const useUpdateEmailWeeklySlot = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (input: { slot: WeeklySendSlot | null; moveCampaignIds?: string[] }) => {
+      const response = await api.put('/api/admin/email/weekly-slot', input);
+      return response.data as WeeklySlotUpdateResult;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: WEEKLY_SLOT_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ['email-job'] });
+      queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
     },
   });
 };

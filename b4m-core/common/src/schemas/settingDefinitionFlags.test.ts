@@ -25,6 +25,7 @@ describe('hideFromSettingsList', () => {
         'RapidReplySettings',
         'SystemFiles',
         'contextTelemetryAlerts',
+        'emailCampaignWeeklySlot',
         'logoSettings',
         'modelAccessRevision',
         'modelListRevision',

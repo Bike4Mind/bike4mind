@@ -3,6 +3,7 @@ import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
+import { WeeklySendSlotSchema, type WeeklySendSlot } from '../utils/weeklySendSlot';
 import {
   DEFAULT_PASSAGE_TOKEN_TARGET,
   MIN_PASSAGE_TOKEN_TARGET,
@@ -821,6 +822,8 @@ export const SettingKeySchema = z.enum([
   'apiRateLimitCreditsPerMin',
   'apiRateLimitDefaultWritePerMin',
   'apiRateLimitDefaultWriteMode',
+  // ADMIN EMAIL MARKETING WEEKLY SEND SLOT (pages/api/admin/email/weekly-slot.ts)
+  'emailCampaignWeeklySlot',
   // OLDEST CLIENT BUILD SERVED PER X-Client-Name (api-contract/clientVersion.ts)
   'minimumClientVersions',
   // SERVED AT /.well-known/assetlinks.json (apps/client/pages/api/well-known/assetlinks.ts)
@@ -4493,6 +4496,16 @@ export const settingsMap = {
     category: 'SecOps',
     group: API_SERVICE_GROUPS.RATE_LIMITING.id,
     order: 6,
+  }),
+  // Read and written only by apps/client/pages/api/admin/email/weekly-slot.ts.
+  emailCampaignWeeklySlot: makeObjectSetting<WeeklySendSlot>({
+    key: 'emailCampaignWeeklySlot',
+    name: 'Email Campaign Weekly Send Slot',
+    hideFromSettingsList: true, // edited in Admin > Email marketing > Campaigns
+    description:
+      "Weekday, time and time zone that prefill a campaign's send time in Email marketing. Never sends anything by itself. Unset means no prefill.",
+    category: 'Admin',
+    schema: WeeklySendSlotSchema,
   }),
   // Read by packages/server-utils/src/middlewares/clientVersionGate.ts.
   minimumClientVersions: makeObjectSetting({
