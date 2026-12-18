@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import { emailPreferencesRepository, emailSendAttemptRepository } from '@bike4mind/database';
-import { EmailCategory } from '@bike4mind/common';
+import { emailJobRepository, emailPreferencesRepository, emailSendAttemptRepository } from '@bike4mind/database';
+import { EMAIL_CATEGORY_LABELS, EmailCategory } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import * as z from 'zod';
@@ -34,9 +34,12 @@ const handler = baseApi({ auth: false })
 
     // Get or create preferences
     const prefs = await emailPreferencesRepository.findOrCreate(attempt.recipientEmail);
+    // The category this email was sent under, so the page can point at it; absent once the campaign is deleted.
+    const job = await emailJobRepository.findById(attempt.jobId);
 
     return res.json({
       email: attempt.recipientEmail,
+      ...(job?.category && { category: job.category }),
       preferences: {
         unsubscribedCategories: prefs.unsubscribedCategories,
         globalUnsubscribe: prefs.globalUnsubscribe,
@@ -62,7 +65,7 @@ const handler = baseApi({ auth: false })
       await emailPreferencesRepository.globalUnsubscribe(attempt.recipientEmail);
       return res.json({
         success: true,
-        message: 'You have been unsubscribed from all emails',
+        message: 'You have been unsubscribed from every category. Account emails still arrive.',
       });
     }
 
@@ -70,7 +73,7 @@ const handler = baseApi({ auth: false })
       await emailPreferencesRepository.unsubscribeFromCategory(attempt.recipientEmail, category);
       return res.json({
         success: true,
-        message: `You have been unsubscribed from ${category} emails`,
+        message: `You have been unsubscribed from ${EMAIL_CATEGORY_LABELS[category]}.`,
       });
     }
 
