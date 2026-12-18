@@ -2,7 +2,7 @@ import WarningIcon from '@mui/icons-material/Warning';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import { gray, red } from '@client/app/utils/themes/colors';
-import { Box, Chip, CircularProgress, IconButton, Tooltip, Typography } from '@mui/joy';
+import { Box, Chip, chipClasses, CircularProgress, IconButton, Tooltip, Typography } from '@mui/joy';
 import type { Theme } from '@mui/joy/styles';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -51,7 +51,8 @@ const FileItemContainer = React.forwardRef<HTMLDivElement, { children: React.Rea
         borderRadius: 5,
         display: 'flex',
         alignItems: 'center',
-        p: '8px 12px',
+        // 8px on the right, like the top and bottom: the row's tags and buttons end there.
+        p: '8px 8px 8px 12px',
         gap: 2,
         '&:hover': {
           bgcolor: theme.palette.notebooklist.hoverBg,
@@ -80,7 +81,15 @@ const ROW_ACTION_SX = {
 
 // A row's status marks (processing error, reprocess, spinners) take the same 24px slots as its
 // buttons, in one group at the row's end, so they line up from row to row.
-const ROW_END_SX = { display: 'flex', alignItems: 'center', gap: '4px', ml: 'auto', flexShrink: 0 } as const;
+const ROW_END_SX = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: '4px',
+  ml: 'auto',
+  flexShrink: 0,
+  // A tag keeps 8px from the marks and buttons after it.
+  [`& > .${chipClasses.root}:not(:last-child)`]: { mr: '4px' },
+} as const;
 const ROW_SLOT_SX = {
   width: 24,
   height: 24,
