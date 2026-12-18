@@ -15,6 +15,7 @@ const LAST_LAYOUT_KEY = 'b4m.orchestrator.lastLayout';
 const DOCK_OPEN_KEY = 'b4m.orchestrator.dockOpen';
 const DOCK_WIDTH_KEY = 'b4m.orchestrator.dockWidth';
 const INTRO_SEEN_KEY = 'b4m.orchestrator.introSeen';
+const SKIP_BUDGET_PROMPT_KEY = 'b4m.orchestrator.skipBudgetPrompt';
 const FINALE_SEEN_KEY = 'b4m.orchestrator.finaleSeen.';
 const AMBIENT_KEY = 'b4m.orchestrator.ambient';
 const AMBIENT_HINT_SEEN_KEY = 'b4m.orchestrator.ambientHintSeen';
@@ -171,6 +172,14 @@ export function readIntroSeen(): boolean {
 
 export function writeIntroSeen(): void {
   writeItem(INTRO_SEEN_KEY, '1');
+}
+
+export function readSkipBudgetPrompt(): boolean {
+  return readItem(SKIP_BUDGET_PROMPT_KEY) === '1';
+}
+
+export function writeSkipBudgetPrompt(skip: boolean): void {
+  writeItem(SKIP_BUDGET_PROMPT_KEY, skip ? '1' : '0');
 }
 
 /** The quest_complete summary whose finale this session last showed; only the latest is kept. */

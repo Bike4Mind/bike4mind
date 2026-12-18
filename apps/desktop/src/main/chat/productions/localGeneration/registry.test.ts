@@ -75,11 +75,12 @@ describe('local generator registry', () => {
 });
 
 describe('key-frame backend selection', () => {
-  it('ships diffusion ahead of rendered frames for images, and the HyperFrames clips generator', () => {
+  it('ships diffusion ahead of rendered frames for images, then the clips and voiceover generators', () => {
     expect(localGenerators.map(generator => [generator.id, generator.step])).toEqual([
       [LOCAL_DIFFUSION_ID, 'images'],
       [RENDERED_FRAMES_ID, 'images'],
       ['hyperframes-clips', 'clips'],
+      ['kokoro-voiceover', 'voiceover'],
     ]);
   });
 

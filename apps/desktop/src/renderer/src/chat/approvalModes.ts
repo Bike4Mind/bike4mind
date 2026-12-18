@@ -107,11 +107,12 @@ export function approvalModeLabel(mode: ChatApprovalMode): string {
   return approvalModeOption(mode).label;
 }
 
-/** A card held by the always-ask list remembers only the exact call, and its chat option says so. */
-export function chatAllowLabel(call: Pick<ChatToolCall, 'name' | 'approvalWhy'>): string {
-  if (call.approvalWhy?.by !== 'floor') return 'Allow in this chat';
+export const CHAT_ALLOW_LABEL = 'Allow in this chat';
+
+export function chatApprovalScope(call: ChatToolCall): string | undefined {
+  if (call.approvalWhy?.by !== 'floor') return call.approvalAlways;
   const shell = call.name === 'bash_execute' || call.name === 'bash_background';
-  return `Allow this exact ${shell ? 'command' : 'call'} in this chat`;
+  return `only this exact ${shell ? 'command' : 'call'}`;
 }
 
 export function defaultsToChatApproval(call: ChatToolCall): boolean {

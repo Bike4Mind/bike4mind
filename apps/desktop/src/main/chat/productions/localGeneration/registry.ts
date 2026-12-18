@@ -1,5 +1,6 @@
 import { localDirectSteps, usableDirectModes, type DirectStepModes } from '@shared/directSteps';
 import { hyperframesClipGenerator } from './hyperframesClipGenerator';
+import { kokoroVoiceoverGenerator } from './kokoroVoiceoverGenerator';
 import type { LocalGenerator, LocalGeneratorAvailability, LocalStepKey } from './LocalGenerator';
 import { localDiffusionGenerator } from './localDiffusionGenerator';
 import { renderedFrameGenerator } from './renderedFrameGenerator';
@@ -12,6 +13,7 @@ export const localGenerators: LocalGenerator[] = [
   localDiffusionGenerator,
   renderedFrameGenerator,
   hyperframesClipGenerator,
+  kokoroVoiceoverGenerator,
 ];
 
 export const LOCAL_STEP_KEYS: readonly LocalStepKey[] = ['images', 'clips', 'voiceover', 'music', 'soundEffects'];

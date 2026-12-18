@@ -215,7 +215,31 @@ describe('DirectButton', () => {
     expect(byTestId('studio-production-direct-local-steps')?.textContent).toContain('Animated clips');
     expect(document.body.textContent).toContain('local steps run without asking');
     await click('studio-production-direct-submit-btn');
-    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {}, modes: { clips: 'local' } });
+    expect(directApi.start).toHaveBeenCalledWith({
+      id: ID,
+      brief: 'A shoe ad',
+      steps: {},
+      modes: { clips: 'local' },
+      voice: 'af_heart',
+    });
+  });
+
+  it('sends a non-default Kokoro voice on start when voiceover runs locally', async () => {
+    const local = {
+      images: { available: false },
+      clips: { available: false },
+      voiceover: { available: true },
+      music: { available: false },
+      soundEffects: { available: false },
+    };
+    const directApi = api(state({ brief: 'A shoe ad', local, modes: { voiceover: 'local' }, voice: 'bf_emma' }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-voice-select')).not.toBeNull();
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith(
+      expect.objectContaining({ modes: { voiceover: 'local' }, voice: 'bf_emma' })
+    );
   });
 
   it('offers no local choice when main reports no availability', async () => {

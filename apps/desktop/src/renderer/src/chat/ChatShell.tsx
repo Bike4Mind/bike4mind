@@ -1523,6 +1523,8 @@ export function ChatShell({
   const pickScene = (scene: PickableScene) => {
     // The first-run intro forces Tavern, so bypass it when the user picks another scene.
     if (scene !== 'tavern') writeIntroSeen();
+    fillWindow.setOn(false);
+    setComposerFocus(request => request + 1);
     changeOrchestratorLayout(singlePaneLayout(scene));
     setOrchestratorSurface('orchestrate');
   };

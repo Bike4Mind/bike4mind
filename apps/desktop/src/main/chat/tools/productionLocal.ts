@@ -228,7 +228,13 @@ async function localVoiceover(
       const result = await make(
         production,
         composition,
-        { step: 'voiceover', shotId: shot.id, line: shot.voiceLine, durationSeconds: durationMs / 1000 },
+        {
+          step: 'voiceover',
+          shotId: shot.id,
+          line: shot.voiceLine,
+          durationSeconds: durationMs / 1000,
+          ...(production.local.voice ? { options: { voice: production.local.voice } } : {}),
+        },
         signal
       );
       made.push({

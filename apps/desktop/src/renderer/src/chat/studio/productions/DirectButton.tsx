@@ -25,9 +25,11 @@ import {
   usableDirectModes,
   type DirectStepModes,
 } from '@shared/directSteps';
+import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
 import type { ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
+import { KokoroVoiceSelect } from './KokoroVoiceSelect';
 import { ProductContextField, type ContextFile } from './ProductContextField';
 
 /** Opens a directed session beside the editor; `prompt` is its first turn, absent when continuing one. */
@@ -52,6 +54,8 @@ function StepsPicker({
   modes,
   onModesChange,
   disabled,
+  voice,
+  onVoiceChange,
 }: {
   state: ProductionDirectState;
   steps: DirectorSteps;
@@ -59,6 +63,8 @@ function StepsPicker({
   modes: DirectStepModes;
   onModesChange: (modes: DirectStepModes) => void;
   disabled: boolean;
+  voice: string;
+  onVoiceChange: (voice: string) => void;
 }) {
   const plan = useMemo(() => directShotPlan(state.template, state.durationMs), [state.template, state.durationMs]);
   const { estimate, unavailable } = useMemo(
@@ -129,6 +135,9 @@ function StepsPicker({
                 )}
               </Stack>
             )}
+            {key === 'voiceover' && local && !missing && directorStepOn(steps, key) && (
+              <KokoroVoiceSelect value={voice} onChange={onVoiceChange} disabled={disabled} />
+            )}
           </Stack>
         );
       })}
@@ -170,6 +179,7 @@ export function useDirectLauncher({
   const [brief, setBrief] = useState('');
   const [steps, setSteps] = useState<DirectorSteps>({});
   const [modes, setModes] = useState<DirectStepModes>({});
+  const [voice, setVoice] = useState(DEFAULT_KOKORO_VOICE);
   const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -202,6 +212,7 @@ export function useDirectLauncher({
     setBrief(result.value.brief);
     setSteps(result.value.steps);
     setModes(result.value.local ? usableDirectModes(result.value.modes, result.value.local) : {});
+    setVoice(result.value.voice ?? DEFAULT_KOKORO_VOICE);
     setDialog({ status: 'ready', state: result.value });
   };
 
@@ -219,7 +230,7 @@ export function useDirectLauncher({
         id: productionId,
         brief: trimmed,
         steps,
-        ...(state?.local ? { modes } : {}),
+        ...(state?.local ? { modes, voice } : {}),
         ...(isAd && contextFiles.some(file => file.image)
           ? { productFileIds: contextFiles.filter(file => file.image).map(file => file.fileId) }
           : {}),
@@ -273,6 +284,8 @@ export function useDirectLauncher({
                   modes={modes}
                   onModesChange={setModes}
                   disabled={starting}
+                  voice={voice}
+                  onVoiceChange={setVoice}
                 />
                 {isAd && (
                   <Stack spacing={0.75} data-testid="studio-production-direct-product">
