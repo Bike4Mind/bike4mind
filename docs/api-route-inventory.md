@@ -871,7 +871,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/explore` | GET | jwt | - | - | no | - | 0 |
+| `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 
 ### external-image
 
