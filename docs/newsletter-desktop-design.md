@@ -9,6 +9,21 @@ choice, sees exactly what will be sent, sends a test to internal staff, and hand
 the admin console, where a person makes the real send. The web chat gets the same tools without
 local file or shell access.
 
+The core loop, which every section below serves:
+
+1. **Instruct.** The admin tells the AI what to market in the next issue ("feature the new X").
+2. **Gather.** Desktop collects material: local code, GitHub (merged PRs, releases), notes and
+   other sources the admin points at.
+3. **Draft.** The AI writes the issue in the newsletter format (the issue JSON).
+4. **Iterate.** The admin edits, or instructs the AI to tweak it and add their own voice, as many
+   rounds as they like. The issue goes out under that admin's name.
+5. **Preview.** The exact server render, in the chat.
+6. **Test.** A test send to internal staff.
+7. **Hand off.** The real send is a person in the admin console.
+
+Each weekly issue is created by hand. Nothing auto-repeats, and a skipped week sends nothing:
+there is no recurring campaign, no scheduled draft and no tool that schedules a send.
+
 Hard rules this design keeps:
 
 - An AI or agent may draft, preview and send tests to internal staff only. The real send to an
@@ -149,7 +164,7 @@ The tools are defined once as an `email` toolset in `b4m-core/mcp-server/src/too
 | Tool | What it does | Route | Admin permission | Desktop approval |
 | --- | --- | --- | --- | --- |
 | `newsletter_render` | Issue JSON in; subject, preheader, HTML, text and `problems[]` out. No write. | `POST /api/admin/email/newsletter/render` (new) | read (`EMAIL_CAMPAIGNS_READ`) | none |
-| `newsletter_save_draft` | Render, run the image preflight, upsert the template (keyed by issue id) and create or update a draft campaign with a named audience segment. Refuses a campaign that is not a draft. | `POST /api/admin/email/newsletter/draft` (new) | manage (`EMAIL_CAMPAIGNS_MANAGE`) | yes |
+| `newsletter_save_draft` | Render, run the image preflight, upsert the template (keyed by issue id) and create or update a draft campaign with a named audience segment. Sender from the signed-in admin (section 5). Refuses a campaign that is not a draft. | `POST /api/admin/email/newsletter/draft` (new) | manage (`EMAIL_CAMPAIGNS_MANAGE`) | yes |
 | `campaign_preview` | Exact render for the caller or a sample recipient, through `renderCampaign`. | `GET jobs/:id/preview-for-user` | read | none |
 | `campaign_audience_count` | Count only for the campaign's audience; the tool drops the route's `recipients` samples, so no addresses. | `POST jobs/preview-recipients` | manage | none |
 | `campaign_test_send` | Audience-free test to the caller or listed staff addresses. | `POST jobs/:id/test-send` | manage; internal-only by actor | yes |
@@ -162,7 +177,7 @@ There is no send, start or schedule tool on any surface. Every tool description 
 names the hand-off.
 
 Visibility: on Desktop the tools are only offered to a user who holds `email:manage` (or full admin);
-web chat is full admin only (see section 6). Desktop
+web chat is full admin only (see section 7). Desktop
 learns this from one call at sign-in and on account switch (the existing `/api/v1/me` response gains
 the caller's admin permissions, or a small `GET /api/admin/email/capabilities`); a 403 hides the
 toolset rather than failing a turn.
@@ -187,73 +202,111 @@ renderer fills them and no prompt carries them).
 The tool descriptions carry the non-negotiable rules (schema, internal-only tests, no send), so a
 model without the skill still cannot do the wrong thing.
 
-### 5. End-to-end flow in Desktop
+### 5. The issue goes out under the composing admin's name
+
+The admin who composes the issue is its author. `newsletter_save_draft` takes the sender from the
+signed-in admin, not from the model:
+
+- **From name**: the admin's display name (for example "Ada at Bike4Mind"); the from address stays
+  the campaign sender configured for newsletters, because only authenticated sending domains may be
+  used (#10690).
+- **Reply-to**: the admin's own address, so replies reach the author.
+- **Sign-off**: the issue's `signoff.name` and `signoff.role` default to the admin's profile; the
+  model may not invent another author, and the readiness checks flag a sign-off whose name differs
+  from the sender.
+
+The admin's voice is part of the iterate step, not a setting: the skill tells the model to keep the
+admin's own edits verbatim and to ask before rewriting a paragraph the admin wrote.
+
+### 6. End-to-end flow in Desktop
 
 The flow is chat-first: no new Desktop window. One new UI piece, the newsletter card, shows the
-preview and the campaign state in the transcript.
+preview and the campaign state in the transcript. The issue JSON is a file in the admin's folder
+(`newsletters/<date>/issue.json`), so the admin can also edit it by hand between rounds; the next
+render picks the edits up.
 
-**Step 1. Start.** The admin opens Desktop in a folder with the product repositories and types
-`/newsletter`. The model reads merged PRs, release notes and local notes with ungated read tools and
-`gh` through the shell (gated as today).
+**Step 1. Instruct.** The admin opens Desktop in a folder with the product repositories and types
+`/newsletter` with what to market. Nothing starts on its own: no issue exists until an admin asks.
 
 ```
-You:  /newsletter  this week, lead with voice mode
-B4M:  Gathered 14 merged PRs and 2 release notes since Dec 11.
-      Lead: Voice mode (3 PRs, CONFIRMED). Cross-promos: 2. News: 2.
-      Writing newsletters/2026-12-18/issue.json ...
+You:  /newsletter  feature the new voice mode; mention the two export fixes
+```
+
+**Step 2. Gather.** The model reads merged PRs, releases, release notes and local notes with the
+ungated read tools and `gh` through the shell (gated as today), plus any file or link the admin
+names. It reports what it found and what it could not confirm before writing anything.
+
+```
+B4M:  Since the last issue (Dec 11): 14 merged PRs, 1 release, 2 release notes.
+      Voice mode: 3 PRs, release v4.2 (CONFIRMED). Export fixes: 2 PRs (CONFIRMED).
+      Not confirmed: launch pricing for voice mode. I will leave it out unless you tell me.
+```
+
+**Step 3. Draft.** The model writes the issue JSON in the newsletter format (approval card for the
+file write) and calls `newsletter_render`; the card shows the exact HTML in the sandboxed frame,
+the subject and preheader, and the problems.
+
+```
       [Approval] Write newsletters/2026-12-18/issue.json   [Allow] [Deny]
-```
 
-**Step 2. Render and preview.** The model calls `newsletter_render`; the card shows the exact HTML
-in the sandboxed artifact frame, the subject and preheader, and the problems.
-
-```
 +-- Newsletter: "Talk to Bike4Mind" ----------------------------+
 | Subject   Talk to Bike4Mind, hands free                       |
 | Preheader Voice mode is here, plus two fixes you asked for    |
-| [ Email | Plain text ]              Desktop width  v          |
+| [ Email | Plain text ]              [ Desktop | Mobile ]      |
 | +---------------------------------------------------------+   |
 | |  (rendered email, sandboxed)                            |   |
 | +---------------------------------------------------------+   |
 | ! 2 problems: [LABEL: hero alt] unfilled; image not hosted     |
-| Not saved yet                                                  |
+| Not saved                                                      |
 +----------------------------------------------------------------+
 ```
 
-**Step 3. Images.** Local or generated images are uploaded with `email_upload_image` (approval card
-names the file and says the upload is permanent). The issue JSON gets the CDN URL and size.
+**Step 4. Iterate.** The admin edits the file, or instructs the model ("shorter intro, say it the
+way I would: 'we built this because...'", "swap the hero for this screenshot"). Each round rewrites
+the JSON and re-renders; the newest card is full and earlier ones collapse to one line. Local or
+generated images are uploaded with `email_upload_image` (approval card names the file and says the
+upload is permanent); the issue JSON gets the CDN URL and size.
 
-**Step 4. Save the draft.** `newsletter_save_draft` (approval card) creates or updates the template
-and a draft campaign for the chosen audience. The card switches to the saved state.
+```
+You:  make the intro sound like me, and use ~/Desktop/voice-hero.png
+B4M:  [Approval] Upload voice-hero.png to email images (permanent)   [Allow] [Deny]
+      Intro rewritten; your sentence "we built this because..." kept as written.
+      [card re-renders: 0 problems]
+```
+
+**Step 5. Preview and save.** With no problems left, `newsletter_save_draft` (approval card) creates
+or updates the template and a draft campaign for the chosen audience, under the admin's name. The
+card switches to the saved state and shows the audience count.
 
 ```
 | Draft saved   Campaign "Weekly 2026-12-18"   Audience Active users (about N) |
-| Rendered by the server, matches what admin will send.                         |
+| From: Ada at Bike4Mind     Rendered by the server, as admin will send it.    |
 | [Send me a test]   [Open in admin to send]                                    |
 ```
 
-**Step 5. Test.** "Send me a test" (or the model calling `campaign_test_send`, approval card) sends
+**Step 6. Test.** "Send me a test" (or the model calling `campaign_test_send`, approval card) sends
 to the admin's own address or listed staff addresses. A non-staff address is refused by the server
-with `internal_only_for_agents`, and the card says why.
+with `internal_only_for_agents`, and the card says why. Further iteration after a test re-saves the
+same draft.
 
 ```
 | Test sent to you at 10:42. Check your inbox, then open in admin to send.      |
 ```
 
-**Step 6. Optional gear promotion.** `gear_promotion_draft` attaches a draft promotion; the card
-shows "Gear promotion: draft, activate in admin".
+Optional: `gear_promotion_draft` attaches a draft gear promotion; the card shows
+"Gear promotion: draft, activate in admin".
 
 **Step 7. Hand off.** "Open in admin to send" opens the campaign's send step in the browser. There
 the person previews, sees the count and types it to send. Desktop shows the campaign status on the
 card when it is reopened (`campaign_get`).
 
 ```
-| Sent by a person in admin: N delivered, M bounced        [Open in admin]      |
+| Sent from admin on Dec 18: N delivered, M bounced           [Open in admin]   |
 ```
 
 If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lost.
 
-### 6. What the web chat gets
+### 7. What the web chat gets
 
 - The same tools through the admin-assistant surface, offered only to full admins, because that
   gate opens for admins only. Extending it to `email:manage` is a later decision.
@@ -271,13 +324,14 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
 | --- | --- | --- |
 | 1 | Shared newsletter renderer: Zod issue schema, `renderNewsletterIssue`, readiness checks, ported tests with a sanitized sample issue, `POST /api/admin/email/newsletter/render` | #10711 |
 | 2 | Agent actors: `desktop`, `cli`, `mcp` and `chat` derived in `campaignSenderOf`; the MCP route admits the confined scope; the assets route accepts it | #10708, #10716 |
-| 3 | Save draft route: render, image preflight, template upsert by issue id, draft campaign with a named audience | 1 |
+| 3 | Save draft route: render, image preflight, template upsert by issue id, draft campaign with a named audience, sender from the composing admin | 1 |
 | 4 | `email` MCP toolset: render, save draft, preview, audience count, test send, list and get, upload image, hand-off | 2, 3 |
 | 5 | Desktop: register the email toolset over the authenticated client, permission-based visibility, approval rules | 4 |
 | 6 | Desktop: newsletter card (preview, problems, saved state, test, hand-off) | 5 |
 | 7 | Web chat: email tools on the admin-assistant surface, HTML artifact preview | 4 |
 | 8 | Gear promotion draft tool | 4, gear promotions |
 | 9 | Private tooling: retire the local renderer and export, publish the skill and design language as an organization skill | 1 |
+| 10 | Later, optional: a Slack reminder when no campaign is in this week's send slot (reminds only; never creates or sends a campaign) | the weekly send slot |
 
 ## Testing
 
@@ -300,3 +354,6 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
    content is private.
 3. Other product themes in the public renderer? Recommended: ship the Bike4Mind theme only, and add
    others when they send from this platform.
+4. Sender shape: from name "<admin name> at Bike4Mind" on the configured newsletter address, with
+   reply-to the admin? Recommended: yes; sending from each admin's own address would need every
+   address on an authenticated domain and splits the sender reputation.
