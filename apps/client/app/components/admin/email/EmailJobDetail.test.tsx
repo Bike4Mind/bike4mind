@@ -712,6 +712,19 @@ describe('EmailJobDetail', () => {
       );
     });
 
+    it('says why Send is disabled when the audience count fails to load', async () => {
+      m.preview.mockRejectedValue(new Error('No internal staff domains configured'));
+      renderDetail('job1');
+      await waitFor(() => expect(m.preview).toHaveBeenCalled());
+
+      expect(screen.getByTestId('email-job-send-btn')).toBeDisabled();
+      await waitFor(() =>
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent(
+          'Could not count this audience: No internal staff domains configured'
+        )
+      );
+    });
+
     it('fills the admin address into the test addresses once', () => {
       m.job = { ...draftJob(), isTestMode: true, testEmailAddresses: ['tester@other.example'] };
       renderDetail('job1');

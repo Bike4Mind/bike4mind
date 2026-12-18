@@ -199,6 +199,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   const [previewRecipient, setPreviewRecipient] = useState<PreviewRecipientChoice | null>(null);
   const { currentUser } = useUser();
   const [previewReady, setPreviewReady] = useState(false);
+  const [recipientPreviewError, setRecipientPreviewError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
 
   // Recipients list state
@@ -357,9 +358,11 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     try {
       const result = await previewRecipientsMutation.mutateAsync({ recipientFilter, category });
       setRecipientPreviewData(result);
+      setRecipientPreviewError(null);
     } catch (error) {
       // Drop the last audience's numbers so Send never offers a count this audience did not produce.
       setRecipientPreviewData(null);
+      setRecipientPreviewError(getErrorMessage(error));
       console.error('Failed to preview recipients:', error);
     }
   };
@@ -493,15 +496,22 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   // Sending waits for a preview of the saved campaign, so what goes out is what the admin looked at.
   const previewCurrent = Boolean(isEditing && !hasUnsavedChanges && previewReady);
   const canSend = Boolean(canSave && formData.recipientType && recipientPreviewData?.eligibleCount && previewCurrent);
+  // Must name a reason for every way canSend can be false, or Send sits disabled with no explanation.
   const sendBlockedHint = !formData.recipientType
     ? 'Pick an audience to send.'
-    : recipientPreviewData?.eligibleCount === 0
-      ? 'This audience has no eligible recipients.'
-      : !isEditing || hasUnsavedChanges
-        ? 'Save the campaign, then check its preview to send.'
-        : !previewReady
-          ? 'Waiting for the preview of the saved campaign.'
-          : null;
+    : !recipientPreviewData
+      ? recipientPreviewError
+        ? `Could not count this audience: ${recipientPreviewError}`
+        : 'Counting the audience.'
+      : recipientPreviewData.eligibleCount === 0
+        ? 'This audience has no eligible recipients.'
+        : !canSave
+          ? 'Fill in the required campaign fields to send.'
+          : !isEditing || hasUnsavedChanges
+            ? 'Save the campaign, then check its preview to send.'
+            : !previewReady
+              ? 'Waiting for the preview of the saved campaign.'
+              : null;
 
   // A send outside the staff domains is confirmed by typing its recipient count; test sends go only to
   // the typed test addresses. The server enforces the same rule (campaignSendSafeguards).
