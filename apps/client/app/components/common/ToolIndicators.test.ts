@@ -1,5 +1,7 @@
+import { createElement } from 'react';
+import { render } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
-import { hasToolIndicators } from './ToolIndicators';
+import ToolIndicators, { hasToolIndicators } from './ToolIndicators';
 
 const none = { activePrimaryTools: [], isThinkingActive: false, otherActiveToolsCount: 0, enabledMcpServers: [] };
 
@@ -10,6 +12,7 @@ describe('hasToolIndicators', () => {
 
   it('counts the primary tools that have an icon, and only those', () => {
     expect(hasToolIndicators({ ...none, activePrimaryTools: ['web_search'] })).toBe(true);
+    expect(hasToolIndicators({ ...none, activePrimaryTools: ['deep_research'] })).toBe(true);
     expect(hasToolIndicators({ ...none, activePrimaryTools: ['dice_roll'] })).toBe(false);
   });
 
@@ -23,5 +26,12 @@ describe('hasToolIndicators', () => {
     expect(hasToolIndicators({ ...none, enabledMcpServers: ['github'], availableMcpServers: [] })).toBe(false);
     // No enable-list means every available server is on.
     expect(hasToolIndicators({ ...none, enabledMcpServers: null, availableMcpServers: ['atlassian'] })).toBe(true);
+  });
+});
+
+describe('ToolIndicators', () => {
+  it('shows its own icon for Deep Research', () => {
+    const { container } = render(createElement(ToolIndicators, { ...none, activePrimaryTools: ['deep_research'] }));
+    expect(container.querySelector('.tool-indicator-deep-research')).not.toBeNull();
   });
 });

@@ -12,7 +12,8 @@ import { effectiveDisabledTools } from '@client/app/utils/effectiveDisabledTools
 import { isThinkingShownActive } from '@client/app/utils/thinkingPayload';
 import { AGENT_ONLY_MCP_SERVERS, ICONED_MCP_SERVERS } from '../../common/ToolIndicators';
 
-const PRIMARY_TOOLS = ['web_search', 'web_fetch', 'image_generation'] as const;
+// Each has its own icon in ToolIndicators (INDICATED_PRIMARY_TOOLS), so none feeds the "+N" count.
+const PRIMARY_TOOLS = ['web_search', 'web_fetch', 'image_generation', 'deep_research'] as const;
 
 /**
  * What the Tools button's indicators show: the composer row on desktop (AdvancedAISettings) and

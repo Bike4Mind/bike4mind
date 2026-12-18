@@ -1,5 +1,6 @@
 import { Box } from '@mui/joy';
 import ImageIcon from '@mui/icons-material/Image';
+import ScienceIcon from '@mui/icons-material/Science';
 import WebFetchIcon from '@mui/icons-material/Language';
 import AtlassianIcon from '@mui/icons-material/HdrAuto';
 import GitHubIcon from '@mui/icons-material/GitHub';
@@ -55,7 +56,8 @@ interface ToolIndicatorsProps {
 const isMcpServerShown = (serverName: string, enabled: string[] | null, available: string[]) =>
   available.includes(serverName) && (enabled === null || enabled.includes(serverName));
 
-const INDICATED_PRIMARY_TOOLS = ['web_search', 'web_fetch', 'image_generation'];
+// Must stay in sync with PRIMARY_TOOLS in useActiveTools, which keeps these out of the "+N" count.
+const INDICATED_PRIMARY_TOOLS = ['web_search', 'web_fetch', 'image_generation', 'deep_research'];
 
 /** Whether ToolIndicators would render anything, for buttons too narrow to show them. */
 export const hasToolIndicators = ({
@@ -128,6 +130,17 @@ const ToolIndicators = ({
           color: activeColor,
           ...(iconMargins.imageGeneration && { m: iconMargins.imageGeneration }),
         }}
+      />
+    );
+  }
+
+  // Deep Research is costly per run, so it gets its own icon as a reminder rather than hiding in "+N".
+  if (activePrimaryTools.includes('deep_research')) {
+    indicators.push(
+      <ScienceIcon
+        className="tool-indicator-deep-research"
+        key="deep-research"
+        sx={{ fontSize: iconSize, color: activeColor }}
       />
     );
   }
