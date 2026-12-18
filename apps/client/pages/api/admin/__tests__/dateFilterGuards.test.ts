@@ -74,7 +74,7 @@ beforeEach(() => {
     sort: () => ({ limit: () => ({ lean: () => Promise.resolve([]) }) }),
   });
   mocks.slackFindByDateRange.mockReset().mockResolvedValue([]);
-  mocks.listJobs.mockReset().mockResolvedValue({ jobs: [], total: 0 });
+  mocks.listJobs.mockReset().mockResolvedValue({ data: [], total: 0 });
   mocks.findJobById.mockReset().mockResolvedValue({
     id: 'job1',
     name: 'j',

@@ -18,6 +18,8 @@ export const ADMIN_PERMISSIONS = [
   'identity:manage',
   'credits:self_grant',
   'credits:approve_self_grant',
+  'email:manage',
+  'email:send',
 ] as const;
 
 export const AdminPermissionSchema = z.enum(ADMIN_PERMISSIONS);
@@ -139,6 +141,31 @@ export const ANALYTICS_PAGE_READ = ['support:read', 'analytics:read'] as const s
 export const CREDITS_ANALYTICS_READ = [
   ...CREDITS_PAGE_READ,
   'analytics:read',
+] as const satisfies readonly AdminPermissionId[];
+
+/**
+ * Email Marketing campaigns (`pages/api/admin/email`). `email:manage` drafts, previews, tests and sends to an
+ * internal-only audience; `email:send` sends to any audience. `settings:manage` keeps working for both, and the
+ * reads stay open to `support:read`. The broad-send check itself is in campaignSendSafeguards.ts.
+ */
+export const EMAIL_CAMPAIGNS_READ = [
+  'support:read',
+  'email:manage',
+  'email:send',
+] as const satisfies readonly AdminPermissionId[];
+export const EMAIL_CAMPAIGNS_MANAGE = [
+  'settings:manage',
+  'email:manage',
+] as const satisfies readonly AdminPermissionId[];
+export const EMAIL_CAMPAIGNS_SEND = [
+  'settings:manage',
+  'email:manage',
+  'email:send',
+] as const satisfies readonly AdminPermissionId[];
+/** Who may send a campaign to an audience outside the staff domains, from a browser session only. */
+export const EMAIL_CAMPAIGNS_BROAD_SEND = [
+  'settings:manage',
+  'email:send',
 ] as const satisfies readonly AdminPermissionId[];
 
 /**

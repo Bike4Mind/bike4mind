@@ -41,6 +41,7 @@ vi.mock('@bike4mind/database', () => ({
     findOne: async ({ settingName }: { settingName: string }) =>
       settingName in h.settings ? { settingName, settingValue: h.settings[settingName] } : null,
   },
+  emailJobRepository: { hasLiveJobForTemplate: vi.fn().mockResolvedValue(false) },
 }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn(),
