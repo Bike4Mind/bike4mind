@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -61,7 +61,9 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   usePreviewForUser: (params: unknown) => m.previewForUser(params),
   useInternalStaffAudienceCount: () => m.staffCount,
 }));
-vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { id: 'admin-1' } }) }));
+vi.mock('@client/app/contexts/UserContext', () => ({
+  useUser: () => ({ currentUser: { id: 'admin-1', email: 'admin@example.com' } }),
+}));
 
 vi.mock('./EmailStatusSummary', () => ({ default: () => <div data-testid="status-summary-stub" /> }));
 vi.mock('./EmailActivityHistory', () => ({ default: () => <div data-testid="activity-history-stub" /> }));
@@ -628,6 +630,71 @@ describe('EmailJobDetail', () => {
 
       await waitFor(() => expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ testMode: true })));
       expect(screen.queryByTestId('email-job-send-confirm-dialog')).toBeNull();
+    });
+  });
+
+  describe('compose steps', () => {
+    const defaultPreview = m.previewForUser.getMockImplementation();
+    afterEach(() => {
+      if (defaultPreview) m.previewForUser.mockImplementation(defaultPreview);
+    });
+
+    beforeEach(() => {
+      m.update.mockResolvedValue({});
+      m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
+    });
+
+    it('lays the form out as five numbered steps from template to send', () => {
+      renderDetail('job1');
+
+      const steps = ['template', 'content', 'preview', 'audience', 'send'];
+      steps.forEach((id, i) =>
+        expect(screen.getByTestId(`email-compose-step-${id}-number`)).toHaveTextContent(String(i + 1))
+      );
+      expect(screen.getByTestId('email-compose-step-send')).toContainElement(screen.getByTestId('email-job-send-btn'));
+    });
+
+    it('keeps Send and Schedule disabled until the saved campaign has a loaded preview', async () => {
+      m.previewForUser.mockImplementation(
+        () =>
+          ({
+            data: undefined,
+            isLoading: true,
+            isFetching: true,
+            isError: false,
+            refetch: vi.fn(),
+          }) as never
+      );
+      renderDetail('job1');
+      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+      expect(screen.getByTestId('email-job-send-btn')).toBeDisabled();
+      expect(screen.getByTestId('email-job-schedule-btn')).toBeDisabled();
+      expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Waiting for the preview');
+      expect(screen.getByTestId('email-compose-open-preview-btn')).toBeDisabled();
+    });
+
+    it('enables Send once the preview loads and disables it again on an unsaved edit', async () => {
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+      expect(screen.getByTestId('email-compose-open-preview-btn')).not.toBeDisabled();
+
+      fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
+
+      expect(screen.getByTestId('email-job-send-btn')).toBeDisabled();
+      expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent(
+        'Save the campaign, then check its preview to send.'
+      );
+    });
+
+    it('fills the admin address into the test addresses once', () => {
+      m.job = { ...draftJob(), isTestMode: true, testEmailAddresses: ['tester@other.example'] };
+      renderDetail('job1');
+
+      fireEvent.click(screen.getByTestId('email-job-use-my-address-btn'));
+      fireEvent.click(screen.getByTestId('email-job-use-my-address-btn'));
+
+      expect(screen.getByDisplayValue(/tester@other\.example/)).toHaveValue('tester@other.example\nadmin@example.com');
     });
   });
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { Alert, Box, Button, CircularProgress, IconButton, Option, Select, Sheet, Stack, Typography } from '@mui/joy';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import FullscreenIcon from '@mui/icons-material/Fullscreen';
@@ -30,6 +30,8 @@ interface EmailRecipientPreviewProps {
   title?: ReactNode;
   frameTitle?: string;
   testIdPrefix?: string;
+  /** True once the saved campaign's preview has loaded and is current; the send step waits on it. */
+  onReadyChange?: (ready: boolean) => void;
 }
 
 const ME = '__me__';
@@ -51,9 +53,14 @@ export default function EmailRecipientPreview({
   title,
   frameTitle = 'Email Preview',
   testIdPrefix = 'email-job-preview',
+  onReadyChange,
 }: EmailRecipientPreviewProps) {
   const target = selection ?? (currentUserId ? { id: currentUserId, type: 'user' as const } : null);
   const preview = usePreviewForUser(jobId && target ? { jobId, userId: target.id, type: target.type } : null);
+  const ready = Boolean(!isDirty && preview.data && !preview.isFetching && !preview.isError);
+  useEffect(() => {
+    onReadyChange?.(ready);
+  }, [ready, onReadyChange]);
   // A 'direct' recipient is a bare address with no user or subscriber record to render against.
   const choices = (sampleRecipients ?? []).filter(
     (r): r is SampleRecipient & PreviewRecipientChoice => r.type === 'user' || r.type === 'subscriber'

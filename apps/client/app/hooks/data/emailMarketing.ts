@@ -189,6 +189,8 @@ export const useUpdateEmailJob = () => {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
       queryClient.invalidateQueries({ queryKey: ['email-job', variables.id] });
+      // The preview renders the saved job, so a save makes it stale.
+      queryClient.invalidateQueries({ queryKey: ['email-preview-for-user', variables.id] });
     },
   });
 };

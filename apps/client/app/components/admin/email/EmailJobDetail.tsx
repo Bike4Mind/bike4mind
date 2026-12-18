@@ -18,17 +18,15 @@ import {
   RadioGroup,
   Checkbox,
   LinearProgress,
-  Accordion,
-  AccordionSummary,
-  AccordionDetails,
   AccordionGroup,
+  Divider,
   IconButton,
 } from '@mui/joy';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SaveIcon from '@mui/icons-material/Save';
 import SendIcon from '@mui/icons-material/Send';
 import ScheduleIcon from '@mui/icons-material/Schedule';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import FullscreenIcon from '@mui/icons-material/Fullscreen';
 import PeopleIcon from '@mui/icons-material/People';
 import PersonIcon from '@mui/icons-material/Person';
 import GroupIcon from '@mui/icons-material/Group';
@@ -45,6 +43,7 @@ import EmailJobVariablesEditor, {
   type JobVariablesValue,
 } from './EmailJobVariablesEditor';
 import EmailRecipientPreview, { type PreviewRecipientChoice } from './EmailRecipientPreview';
+import { EmailComposeStep } from './EmailComposeSteps';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
   useEmailJob,
@@ -199,6 +198,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   } | null>(null);
   const [previewRecipient, setPreviewRecipient] = useState<PreviewRecipientChoice | null>(null);
   const { currentUser } = useUser();
+  const [previewReady, setPreviewReady] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
 
   // Recipients list state
@@ -304,6 +304,14 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
   };
 
   const parseTestEmails = () => parseTestEmailAddresses(formData.testEmailAddresses);
+
+  const addMyTestAddress = () => {
+    const email = currentUser?.email;
+    if (!email || parseTestEmails().includes(email)) return;
+    const current = formData.testEmailAddresses.trim();
+    setFormData({ ...formData, testEmailAddresses: current ? `${current}\n${email}` : email });
+    setHasUnsavedChanges(true);
+  };
 
   const handleSave = async () => {
     setActionError(null);
@@ -482,12 +490,18 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     (!formData.isTestMode || parseTestEmails().length > 0) &&
     !jobVariablesErrors(formData.jobVariables).any;
 
-  const canSend = Boolean(canSave && formData.recipientType && recipientPreviewData?.eligibleCount);
+  // Sending waits for a preview of the saved campaign, so what goes out is what the admin looked at.
+  const previewCurrent = Boolean(isEditing && !hasUnsavedChanges && previewReady);
+  const canSend = Boolean(canSave && formData.recipientType && recipientPreviewData?.eligibleCount && previewCurrent);
   const sendBlockedHint = !formData.recipientType
     ? 'Pick an audience to send.'
     : recipientPreviewData?.eligibleCount === 0
       ? 'This audience has no eligible recipients.'
-      : null;
+      : !isEditing || hasUnsavedChanges
+        ? 'Save the campaign, then check its preview to send.'
+        : !previewReady
+          ? 'Waiting for the preview of the saved campaign.'
+          : null;
 
   // A send outside the staff domains is confirmed by typing its recipient count; test sends go only to
   // the typed test addresses. The server enforces the same rule (campaignSendSafeguards).
@@ -656,528 +670,546 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
           }}
         >
           <AccordionGroup>
-            {/* Campaign Details Section */}
-            <Accordion defaultExpanded>
-              <AccordionSummary indicator={<ExpandMoreIcon />}>
-                <Typography level="title-lg">Campaign Details</Typography>
-              </AccordionSummary>
-              <AccordionDetails>
-                <Stack spacing={3} sx={{ pt: 1 }}>
-                  <FormControl>
-                    <FormLabel>Campaign Name *</FormLabel>
-                    <Input
-                      value={formData.name}
-                      onChange={e => {
-                        setFormData({ ...formData, name: e.target.value });
-                        setHasUnsavedChanges(true);
-                      }}
-                      placeholder="Weekly Newsletter - Dec 2024"
-                      disabled={!canEdit}
-                    />
-                  </FormControl>
-
-                  <FormControl>
-                    <FormLabel>Template *</FormLabel>
-                    <Select
-                      value={formData.templateId}
-                      onChange={(_, value) => {
-                        setFormData({ ...formData, templateId: value as string });
-                        setHasUnsavedChanges(true);
-                      }}
-                      placeholder="Select a template..."
-                      disabled={!canEdit}
-                      renderValue={option => {
-                        if (!option) return null;
-                        const tmpl = templates?.data?.find((t: IEmailTemplateDocument) => t.id === option.value);
-                        return tmpl?.name || option.label;
-                      }}
-                    >
-                      {templates?.data
-                        ?.filter((t: IEmailTemplateDocument) => t.isActive)
-                        .map((template: IEmailTemplateDocument) => (
-                          <Option key={template.id} value={template.id}>
-                            <Stack direction="row" spacing={1} alignItems="center">
-                              <span>{template.name}</span>
-                              <Chip size="sm" variant="soft">
-                                {template.category}
-                              </Chip>
-                            </Stack>
-                          </Option>
-                        ))}
-                    </Select>
-                  </FormControl>
-
-                  <FormControl>
-                    <FormLabel>Subject Override (Optional)</FormLabel>
-                    <Input
-                      value={formData.subject}
-                      onChange={e => {
-                        setFormData({ ...formData, subject: e.target.value });
-                        setHasUnsavedChanges(true);
-                      }}
-                      placeholder="Leave blank to use template subject"
-                      disabled={!canEdit}
-                    />
-                  </FormControl>
-
-                  <EmailJobVariablesEditor
-                    value={formData.jobVariables}
-                    onChange={jobVariables => {
-                      setFormData({ ...formData, jobVariables });
+            <EmailComposeStep id="template">
+              <Stack spacing={3} sx={{ pt: 1 }}>
+                <FormControl>
+                  <FormLabel>Campaign Name *</FormLabel>
+                  <Input
+                    value={formData.name}
+                    onChange={e => {
+                      setFormData({ ...formData, name: e.target.value });
                       setHasUnsavedChanges(true);
                     }}
+                    placeholder="Weekly Newsletter - Dec 2024"
                     disabled={!canEdit}
                   />
-                </Stack>
-              </AccordionDetails>
-            </Accordion>
+                </FormControl>
 
-            {/* Recipients Section */}
-            <Accordion defaultExpanded>
-              <AccordionSummary indicator={<ExpandMoreIcon />}>
-                <Typography level="title-lg">Recipients</Typography>
-              </AccordionSummary>
-              <AccordionDetails>
-                <Stack spacing={3} sx={{ pt: 1 }}>
-                  {audienceLocked && (
-                    <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
-                      Recipients and test mode are locked while the campaign is scheduled or queued. Cancel the schedule
-                      to change them.
-                    </Typography>
-                  )}
-
-                  <RadioGroup
-                    value={formData.recipientType ?? ''}
-                    data-testid="email-job-audience-picker"
-                    onChange={e => {
-                      if (!canEditAudience) return;
-                      setFormData({ ...formData, recipientType: e.target.value as RecipientType });
+                <FormControl>
+                  <FormLabel>Template *</FormLabel>
+                  <Select
+                    value={formData.templateId}
+                    onChange={(_, value) => {
+                      setFormData({ ...formData, templateId: value as string });
                       setHasUnsavedChanges(true);
+                    }}
+                    placeholder="Select a template..."
+                    disabled={!canEdit}
+                    renderValue={option => {
+                      if (!option) return null;
+                      const tmpl = templates?.data?.find((t: IEmailTemplateDocument) => t.id === option.value);
+                      return tmpl?.name || option.label;
                     }}
                   >
-                    {Object.entries(RECIPIENT_TYPE_INFO).map(([value, { label, description, icon }]) => (
-                      <Sheet
-                        key={value}
-                        data-testid={`email-job-audience-${value}`}
-                        variant={formData.recipientType === value ? 'soft' : 'outlined'}
-                        sx={{
-                          p: 2,
-                          borderRadius: 'md',
-                          mb: 1,
-                          cursor: canEditAudience ? 'pointer' : 'default',
-                          opacity: canEditAudience ? 1 : 0.7,
-                          '&:hover': canEditAudience ? { bgcolor: 'background.level1' } : {},
-                        }}
-                        onClick={() => {
-                          if (canEditAudience) {
-                            setFormData({ ...formData, recipientType: value as RecipientType });
-                            setHasUnsavedChanges(true);
-                          }
-                        }}
-                      >
-                        <Stack direction="row" spacing={2} alignItems="flex-start">
-                          <Radio value={value} sx={{ mt: 0.5 }} disabled={!canEditAudience} />
-                          <Box sx={{ color: 'primary.500', mt: 0.5 }}>{icon}</Box>
-                          <Box>
-                            <Typography level="title-sm">
-                              {recipientTypeLabel(value as RecipientType, label)}
-                            </Typography>
-                            <Typography level="body-xs" sx={{ color: 'neutral.500' }}>
-                              {description}
-                            </Typography>
-                          </Box>
-                        </Stack>
-                      </Sheet>
-                    ))}
-                  </RadioGroup>
+                    {templates?.data
+                      ?.filter((t: IEmailTemplateDocument) => t.isActive)
+                      .map((template: IEmailTemplateDocument) => (
+                        <Option key={template.id} value={template.id}>
+                          <Stack direction="row" spacing={1} alignItems="center">
+                            <span>{template.name}</span>
+                            <Chip size="sm" variant="soft">
+                              {template.category}
+                            </Chip>
+                          </Stack>
+                        </Option>
+                      ))}
+                  </Select>
+                </FormControl>
+              </Stack>
+            </EmailComposeStep>
 
-                  {formData.recipientType === 'specific_emails' && (
-                    <FormControl>
-                      <FormLabel>Email Addresses (one per line)</FormLabel>
-                      <Textarea
-                        value={formData.specificEmails}
-                        onChange={e => {
-                          setFormData({ ...formData, specificEmails: e.target.value });
-                          setHasUnsavedChanges(true);
-                        }}
-                        placeholder="john@example.com&#10;jane@example.com&#10;..."
-                        minRows={4}
-                        maxRows={8}
-                        disabled={!canEditAudience}
-                      />
-                      <Typography level="body-xs" sx={{ color: 'neutral.500', mt: 0.5 }}>
-                        {parseEmailList(formData.specificEmails).length} valid email(s) - separate with commas or
-                        newlines
-                      </Typography>
-                    </FormControl>
-                  )}
-
-                  {previewRecipientsMutation.isPending && !recipientPreviewData && (
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <CircularProgress size="sm" />
-                      <Typography level="body-sm">Loading recipients...</Typography>
-                    </Stack>
-                  )}
-
-                  {recipientPreviewData && (
-                    <Sheet variant="outlined" sx={{ borderRadius: 'md', overflow: 'hidden' }}>
-                      {/* Summary Header */}
-                      <Box
-                        sx={{ p: 2, bgcolor: 'background.level1', borderBottom: '1px solid', borderColor: 'divider' }}
-                      >
-                        <Stack direction="row" spacing={3} alignItems="center">
-                          <Box sx={{ textAlign: 'center' }}>
-                            <Typography level="title-lg">{recipientPreviewData.totalCount}</Typography>
-                            <Typography level="body-xs">Total</Typography>
-                          </Box>
-                          <Box sx={{ textAlign: 'center' }}>
-                            <Typography level="title-lg" color="success">
-                              {recipientPreviewData.eligibleCount}
-                            </Typography>
-                            <Typography level="body-xs">Eligible</Typography>
-                          </Box>
-                          <Box sx={{ textAlign: 'center' }}>
-                            <Typography level="title-lg" color="warning">
-                              {recipientPreviewData.excludedCount}
-                            </Typography>
-                            <Typography level="body-xs">Excluded</Typography>
-                          </Box>
-                          <Box sx={{ flex: 1 }} />
-                          <IconButton
-                            size="sm"
-                            variant="plain"
-                            color="neutral"
-                            onClick={handlePreviewRecipients}
-                            loading={previewRecipientsMutation.isPending}
-                            title="Refresh recipients"
-                          >
-                            <RefreshIcon />
-                          </IconButton>
-                        </Stack>
-                      </Box>
-
-                      {/* Search */}
-                      <Box sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
-                        <Input
-                          size="sm"
-                          placeholder="Search recipients..."
-                          value={viewUsersSearch}
-                          onChange={e => setViewUsersSearch(e.target.value)}
-                          startDecorator={<SearchIcon />}
-                        />
-                      </Box>
-
-                      {/* Recipients List - Compact inline preview */}
-                      <DataTable
-                        label="Recipients preview"
-                        testId="email-job-recipients-inline-table"
-                        rows={filteredViewUsersRecipients.slice(0, 5)}
-                        columns={recipientColumns}
-                        getRowId={getRecipientId}
-                        pagination={false}
-                        framed={false}
-                        // At most five rows, so the table never needs its own scroll box.
-                        maxHeight="none"
-                        // The form column is a fixed half of the page, so the table squeezes to fit it.
-                        minWidth="0"
-                        onRetry={handlePreviewRecipients}
-                        empty={renderRecipientsEmpty('email-job-recipients-inline-table')}
-                      />
-
-                      {/* View All Button */}
-                      {filteredViewUsersRecipients.length > 5 && (
-                        <Box sx={{ p: 1.5, textAlign: 'center', borderTop: '1px solid', borderColor: 'divider' }}>
-                          <Button
-                            size="sm"
-                            variant="soft"
-                            color="primary"
-                            startDecorator={<PeopleIcon />}
-                            onClick={() => setViewUsersModalOpen(true)}
-                          >
-                            View All {filteredViewUsersRecipients.length} Recipients
-                          </Button>
-                        </Box>
-                      )}
-                    </Sheet>
-                  )}
-                </Stack>
-              </AccordionDetails>
-            </Accordion>
-
-            {/* Test Mode Section */}
-            <Accordion defaultExpanded>
-              <AccordionSummary indicator={<ExpandMoreIcon />}>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Typography level="title-lg">Test Mode</Typography>
-                  {formData.isTestMode && (
-                    <Chip size="sm" color="warning">
-                      Enabled
-                    </Chip>
-                  )}
-                </Stack>
-              </AccordionSummary>
-              <AccordionDetails>
-                <Stack spacing={2} sx={{ pt: 1 }}>
-                  <Checkbox
-                    label="Enable Test Mode"
-                    checked={formData.isTestMode}
+            <EmailComposeStep id="content">
+              <Stack spacing={3} sx={{ pt: 1 }}>
+                <FormControl>
+                  <FormLabel>Subject Override (Optional)</FormLabel>
+                  <Input
+                    value={formData.subject}
                     onChange={e => {
-                      setFormData({ ...formData, isTestMode: e.target.checked });
+                      setFormData({ ...formData, subject: e.target.value });
                       setHasUnsavedChanges(true);
                     }}
-                    disabled={!canEditAudience}
+                    placeholder="Leave blank to use template subject"
+                    disabled={!canEdit}
                   />
-                  <Typography level="body-sm" sx={{ color: 'neutral.600' }}>
-                    When enabled, emails are composed for the actual recipients (to preview personalization) but
-                    delivered to the test address below instead. Subject will be prefixed with [TEST].
-                  </Typography>
+                </FormControl>
 
-                  {formData.isTestMode && (
-                    <>
-                      <FormControl>
-                        <FormLabel>Test Email Addresses (one per line)</FormLabel>
-                        <Textarea
-                          value={formData.testEmailAddresses}
-                          onChange={e => {
-                            setFormData({ ...formData, testEmailAddresses: e.target.value });
-                            setHasUnsavedChanges(true);
-                          }}
-                          placeholder="test@example.com&#10;qa@example.com&#10;..."
-                          minRows={3}
-                          maxRows={6}
-                          disabled={!canEditAudience}
-                        />
-                        <Typography level="body-xs" sx={{ color: 'neutral.500', mt: 0.5 }}>
+                <EmailJobVariablesEditor
+                  value={formData.jobVariables}
+                  onChange={jobVariables => {
+                    setFormData({ ...formData, jobVariables });
+                    setHasUnsavedChanges(true);
+                  }}
+                  disabled={!canEdit}
+                />
+              </Stack>
+            </EmailComposeStep>
+
+            <EmailComposeStep
+              id="preview"
+              badge={
+                previewCurrent ? (
+                  <Chip size="sm" color="success" variant="soft">
+                    Checked
+                  </Chip>
+                ) : null
+              }
+            >
+              <Stack spacing={1.5} sx={{ pt: 1 }}>
+                <Typography level="body-sm" data-testid="email-compose-preview-status">
+                  {previewCurrent
+                    ? 'The preview shows the saved campaign as your chosen recipient will get it.'
+                    : !isEditing || hasUnsavedChanges
+                      ? 'Save the campaign to preview it.'
+                      : 'Loading the preview of the saved campaign...'}
+                </Typography>
+                <Button
+                  size="sm"
+                  variant="outlined"
+                  color="neutral"
+                  startDecorator={<FullscreenIcon />}
+                  onClick={() => setFullscreenPreviewOpen(true)}
+                  disabled={!previewCurrent}
+                  sx={{ alignSelf: 'flex-start' }}
+                  data-testid="email-compose-open-preview-btn"
+                >
+                  Open full preview
+                </Button>
+              </Stack>
+            </EmailComposeStep>
+
+            <EmailComposeStep id="audience">
+              <Stack spacing={3} sx={{ pt: 1 }}>
+                {audienceLocked && (
+                  <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
+                    Recipients and test mode are locked while the campaign is scheduled or queued. Cancel the schedule
+                    to change them.
+                  </Typography>
+                )}
+
+                <RadioGroup
+                  value={formData.recipientType ?? ''}
+                  data-testid="email-job-audience-picker"
+                  onChange={e => {
+                    if (!canEditAudience) return;
+                    setFormData({ ...formData, recipientType: e.target.value as RecipientType });
+                    setHasUnsavedChanges(true);
+                  }}
+                >
+                  {Object.entries(RECIPIENT_TYPE_INFO).map(([value, { label, description, icon }]) => (
+                    <Sheet
+                      key={value}
+                      data-testid={`email-job-audience-${value}`}
+                      variant={formData.recipientType === value ? 'soft' : 'outlined'}
+                      sx={{
+                        p: 2,
+                        borderRadius: 'md',
+                        mb: 1,
+                        cursor: canEditAudience ? 'pointer' : 'default',
+                        opacity: canEditAudience ? 1 : 0.7,
+                        '&:hover': canEditAudience ? { bgcolor: 'background.level1' } : {},
+                      }}
+                      onClick={() => {
+                        if (canEditAudience) {
+                          setFormData({ ...formData, recipientType: value as RecipientType });
+                          setHasUnsavedChanges(true);
+                        }
+                      }}
+                    >
+                      <Stack direction="row" spacing={2} alignItems="flex-start">
+                        <Radio value={value} sx={{ mt: 0.5 }} disabled={!canEditAudience} />
+                        <Box sx={{ color: 'primary.500', mt: 0.5 }}>{icon}</Box>
+                        <Box>
+                          <Typography level="title-sm">{recipientTypeLabel(value as RecipientType, label)}</Typography>
+                          <Typography level="body-xs" sx={{ color: 'neutral.500' }}>
+                            {description}
+                          </Typography>
+                        </Box>
+                      </Stack>
+                    </Sheet>
+                  ))}
+                </RadioGroup>
+
+                {formData.recipientType === 'specific_emails' && (
+                  <FormControl>
+                    <FormLabel>Email Addresses (one per line)</FormLabel>
+                    <Textarea
+                      value={formData.specificEmails}
+                      onChange={e => {
+                        setFormData({ ...formData, specificEmails: e.target.value });
+                        setHasUnsavedChanges(true);
+                      }}
+                      placeholder="john@example.com&#10;jane@example.com&#10;..."
+                      minRows={4}
+                      maxRows={8}
+                      disabled={!canEditAudience}
+                    />
+                    <Typography level="body-xs" sx={{ color: 'neutral.500', mt: 0.5 }}>
+                      {parseEmailList(formData.specificEmails).length} valid email(s) - separate with commas or newlines
+                    </Typography>
+                  </FormControl>
+                )}
+
+                {previewRecipientsMutation.isPending && !recipientPreviewData && (
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <CircularProgress size="sm" />
+                    <Typography level="body-sm">Loading recipients...</Typography>
+                  </Stack>
+                )}
+
+                {recipientPreviewData && (
+                  <Sheet variant="outlined" sx={{ borderRadius: 'md', overflow: 'hidden' }}>
+                    {/* Summary Header */}
+                    <Box sx={{ p: 2, bgcolor: 'background.level1', borderBottom: '1px solid', borderColor: 'divider' }}>
+                      <Stack direction="row" spacing={3} alignItems="center">
+                        <Box sx={{ textAlign: 'center' }}>
+                          <Typography level="title-lg">{recipientPreviewData.totalCount}</Typography>
+                          <Typography level="body-xs">Total</Typography>
+                        </Box>
+                        <Box sx={{ textAlign: 'center' }}>
+                          <Typography level="title-lg" color="success">
+                            {recipientPreviewData.eligibleCount}
+                          </Typography>
+                          <Typography level="body-xs">Eligible</Typography>
+                        </Box>
+                        <Box sx={{ textAlign: 'center' }}>
+                          <Typography level="title-lg" color="warning">
+                            {recipientPreviewData.excludedCount}
+                          </Typography>
+                          <Typography level="body-xs">Excluded</Typography>
+                        </Box>
+                        <Box sx={{ flex: 1 }} />
+                        <IconButton
+                          size="sm"
+                          variant="plain"
+                          color="neutral"
+                          onClick={handlePreviewRecipients}
+                          loading={previewRecipientsMutation.isPending}
+                          title="Refresh recipients"
+                        >
+                          <RefreshIcon />
+                        </IconButton>
+                      </Stack>
+                    </Box>
+
+                    {/* Search */}
+                    <Box sx={{ p: 1.5, borderBottom: '1px solid', borderColor: 'divider' }}>
+                      <Input
+                        size="sm"
+                        placeholder="Search recipients..."
+                        value={viewUsersSearch}
+                        onChange={e => setViewUsersSearch(e.target.value)}
+                        startDecorator={<SearchIcon />}
+                      />
+                    </Box>
+
+                    {/* Recipients List - Compact inline preview */}
+                    <DataTable
+                      label="Recipients preview"
+                      testId="email-job-recipients-inline-table"
+                      rows={filteredViewUsersRecipients.slice(0, 5)}
+                      columns={recipientColumns}
+                      getRowId={getRecipientId}
+                      pagination={false}
+                      framed={false}
+                      // At most five rows, so the table never needs its own scroll box.
+                      maxHeight="none"
+                      // The form column is a fixed half of the page, so the table squeezes to fit it.
+                      minWidth="0"
+                      onRetry={handlePreviewRecipients}
+                      empty={renderRecipientsEmpty('email-job-recipients-inline-table')}
+                    />
+
+                    {/* View All Button */}
+                    {filteredViewUsersRecipients.length > 5 && (
+                      <Box sx={{ p: 1.5, textAlign: 'center', borderTop: '1px solid', borderColor: 'divider' }}>
+                        <Button
+                          size="sm"
+                          variant="soft"
+                          color="primary"
+                          startDecorator={<PeopleIcon />}
+                          onClick={() => setViewUsersModalOpen(true)}
+                        >
+                          View All {filteredViewUsersRecipients.length} Recipients
+                        </Button>
+                      </Box>
+                    )}
+                  </Sheet>
+                )}
+              </Stack>
+            </EmailComposeStep>
+
+            <EmailComposeStep
+              id="send"
+              badge={
+                isSending ? (
+                  <Chip size="sm" color="warning" variant="soft">
+                    Sending...
+                  </Chip>
+                ) : formData.isTestMode ? (
+                  <Chip size="sm" color="warning">
+                    Test mode
+                  </Chip>
+                ) : null
+              }
+            >
+              <Stack spacing={2} sx={{ pt: 1 }}>
+                <Typography level="title-md">Test Mode</Typography>
+                <Checkbox
+                  label="Enable Test Mode"
+                  checked={formData.isTestMode}
+                  onChange={e => {
+                    setFormData({ ...formData, isTestMode: e.target.checked });
+                    setHasUnsavedChanges(true);
+                  }}
+                  disabled={!canEditAudience}
+                />
+                <Typography level="body-sm" sx={{ color: 'neutral.600' }}>
+                  When enabled, emails are composed for the actual recipients (to preview personalization) but delivered
+                  to the test address below instead. Subject will be prefixed with [TEST].
+                </Typography>
+
+                {formData.isTestMode && (
+                  <>
+                    <FormControl>
+                      <FormLabel>Test Email Addresses (one per line)</FormLabel>
+                      <Textarea
+                        value={formData.testEmailAddresses}
+                        onChange={e => {
+                          setFormData({ ...formData, testEmailAddresses: e.target.value });
+                          setHasUnsavedChanges(true);
+                        }}
+                        placeholder="test@example.com&#10;qa@example.com&#10;..."
+                        minRows={3}
+                        maxRows={6}
+                        disabled={!canEditAudience}
+                      />
+                      <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 0.5 }}>
+                        <Typography level="body-xs" sx={{ color: 'neutral.500' }}>
                           {parseTestEmails().length} valid test email(s)
                         </Typography>
-                      </FormControl>
-
-                      <Alert color="warning" variant="soft">
-                        Test Mode is enabled.{' '}
-                        {Math.min(recipientPreviewData?.eligibleCount || 0, parseTestEmails().length)} test email(s)
-                        will be sent (one per test address below), composed using real recipient data for a
-                        personalization preview.
-                      </Alert>
-                    </>
-                  )}
-                </Stack>
-              </AccordionDetails>
-            </Accordion>
-
-            {/* Send Campaign Section - Available in both create and edit modes */}
-            <Accordion defaultExpanded>
-              <AccordionSummary indicator={<ExpandMoreIcon />}>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Typography level="title-lg">Send Campaign</Typography>
-                  {isSending && (
-                    <Chip size="sm" color="warning" variant="soft">
-                      Sending...
-                    </Chip>
-                  )}
-                </Stack>
-              </AccordionSummary>
-              <AccordionDetails>
-                <Stack spacing={3} sx={{ pt: 1 }}>
-                  {/* Sending Alert - Lock message */}
-                  {isSending && (
-                    <Alert color="warning" variant="soft">
-                      Campaign is actively sending. Editing is disabled. You can cancel pending emails if needed.
-                    </Alert>
-                  )}
-
-                  {/* Current Status - Only show if job exists */}
-                  {isEditing && job && (
-                    <Sheet variant="soft" sx={{ p: 2, borderRadius: 'md' }}>
-                      <Stack spacing={2}>
-                        <Stack direction="row" justifyContent="space-between" alignItems="center">
-                          <Typography level="title-sm">Campaign Status</Typography>
-                          {job.overallStatus && job.overallStatus !== EmailJobOverallStatus.DRAFT && (
-                            <Chip
-                              size="sm"
-                              variant="soft"
-                              color={
-                                job.overallStatus === EmailJobOverallStatus.SENDING
-                                  ? 'warning'
-                                  : job.overallStatus === EmailJobOverallStatus.COMPLETE
-                                    ? 'success'
-                                    : job.overallStatus === EmailJobOverallStatus.PARTIAL
-                                      ? 'primary'
-                                      : 'danger'
-                              }
-                            >
-                              {job.overallStatus}
-                            </Chip>
-                          )}
-                        </Stack>
-
-                        {job.lastSentAt && (
-                          <Typography level="body-sm">
-                            Last sent: {new Date(job.lastSentAt).toLocaleString()}
-                          </Typography>
-                        )}
-
-                        {job.recipientCount > 0 && job.status !== EmailJobStatus.DRAFT && (
-                          <>
-                            <LinearProgress determinate value={getProgress()} />
-                            <Typography level="body-sm">
-                              {job.sentCount + job.failedCount} / {job.recipientCount} processed
-                              {job.failedCount > 0 && (
-                                <Typography component="span" color="danger">
-                                  {' '}
-                                  ({job.failedCount} failed)
-                                </Typography>
-                              )}
-                            </Typography>
-                          </>
-                        )}
+                        <Button
+                          size="sm"
+                          variant="plain"
+                          onClick={addMyTestAddress}
+                          disabled={!canEditAudience || !currentUser?.email}
+                          data-testid="email-job-use-my-address-btn"
+                        >
+                          Use my address
+                        </Button>
                       </Stack>
-                    </Sheet>
-                  )}
+                    </FormControl>
 
-                  {/* Send Buttons */}
-                  <Stack direction="row" spacing={2} flexWrap="wrap">
-                    {/* Send Campaign - Auto-saves if needed */}
-                    {!isSending && (
-                      <Button
-                        variant="solid"
-                        color="success"
-                        startDecorator={<SendIcon />}
-                        onClick={() => requestConfirmed('send', () => handleSend())}
-                        loading={sendMutation.isPending || createMutation.isPending || updateMutation.isPending}
-                        disabled={!canSend || previewRecipientsMutation.isPending}
-                        data-testid="email-job-send-btn"
-                      >
-                        {formData.isTestMode ? 'Send Test' : 'Send Campaign'}
-                        {(hasUnsavedChanges || !isEditing) && ' (Save & Send)'}
-                      </Button>
-                    )}
-
-                    {canSchedule && !isSending && (
-                      <Button
-                        variant="soft"
-                        color="primary"
-                        startDecorator={<ScheduleIcon />}
-                        onClick={() => {
-                          const defaultDate = new Date();
-                          defaultDate.setHours(defaultDate.getHours() + 1);
-                          defaultDate.setMinutes(0, 0, 0);
-                          setScheduleDate(defaultDate.toISOString().slice(0, 16));
-                          setScheduleError(null);
-                          setShowSchedule(true);
-                        }}
-                      >
-                        Schedule
-                      </Button>
-                    )}
-
-                    {/* Cancel - When actively sending */}
-                    {isEditing && job && isSending && (
-                      <Button
-                        variant="solid"
-                        color="danger"
-                        startDecorator={<CancelIcon />}
-                        onClick={handleCancelPending}
-                        loading={cancelPendingMutation.isPending}
-                      >
-                        Cancel All Pending
-                      </Button>
-                    )}
-
-                    {isEditing && job && job.status === EmailJobStatus.SCHEDULED && (
-                      <Button
-                        variant="soft"
-                        color="danger"
-                        startDecorator={<StopIcon />}
-                        onClick={handleCancel}
-                        loading={cancelMutation.isPending}
-                      >
-                        Cancel Schedule
-                      </Button>
-                    )}
-                  </Stack>
-
-                  {!isSending && sendBlockedHint && (
-                    <Typography level="body-xs" sx={{ color: 'neutral.500' }} data-testid="email-job-send-hint">
-                      {sendBlockedHint}
-                    </Typography>
-                  )}
-
-                  {actionError && (
-                    <Alert color="danger" variant="soft" data-testid="email-job-action-error">
-                      {actionError}
+                    <Alert color="warning" variant="soft">
+                      Test Mode is enabled.{' '}
+                      {Math.min(recipientPreviewData?.eligibleCount || 0, parseTestEmails().length)} test email(s) will
+                      be sent (one per test address below), composed using real recipient data for a personalization
+                      preview.
                     </Alert>
-                  )}
+                  </>
+                )}
+              </Stack>
+              <Divider />
 
-                  {/* A rejected schedule refetches the job; if it is no longer a draft the form below is gone. */}
-                  {!canSchedule && scheduleError && (
-                    <Alert color="danger" variant="soft" data-testid="email-job-schedule-error">
-                      {scheduleError}
-                    </Alert>
-                  )}
+              <Stack spacing={3}>
+                <Typography level="title-md">Send Campaign</Typography>
+                {/* Sending Alert - Lock message */}
+                {isSending && (
+                  <Alert color="warning" variant="soft">
+                    Campaign is actively sending. Editing is disabled. You can cancel pending emails if needed.
+                  </Alert>
+                )}
 
-                  {/* Recipient count reminder */}
-                  {recipientPreviewData && (
-                    <Alert color="primary" variant="soft">
-                      {formData.isTestMode
-                        ? `Will send ${Math.min(recipientPreviewData.eligibleCount, parseTestEmails().length)} test email(s) (one per test address)`
-                        : `Will send to ${recipientPreviewData.eligibleCount} recipients`}
-                    </Alert>
-                  )}
-
-                  {canSchedule && showSchedule && (
-                    <Sheet variant="outlined" sx={{ p: 2, borderRadius: 'md' }}>
-                      <Stack spacing={2}>
-                        <FormControl>
-                          <FormLabel>Send At</FormLabel>
-                          <Input
-                            type="datetime-local"
-                            value={scheduleDate}
-                            onChange={e => setScheduleDate(e.target.value)}
-                            slotProps={{
-                              input: {
-                                min: new Date().toISOString().slice(0, 16),
-                              },
-                            }}
-                          />
-                        </FormControl>
-                        {scheduleError && (
-                          <Alert color="danger" variant="soft" data-testid="email-job-schedule-error">
-                            {scheduleError}
-                          </Alert>
-                        )}
-                        <Stack direction="row" spacing={1}>
-                          <Button
-                            variant="solid"
-                            color="primary"
-                            startDecorator={<ScheduleIcon />}
-                            onClick={() => requestConfirmed('schedule', () => handleSchedule())}
-                            loading={scheduleMutation.isPending}
-                            disabled={
-                              !scheduleDate ||
-                              new Date(scheduleDate) <= new Date() ||
-                              !recipientPreviewData ||
-                              previewRecipientsMutation.isPending
+                {/* Current Status - Only show if job exists */}
+                {isEditing && job && (
+                  <Sheet variant="soft" sx={{ p: 2, borderRadius: 'md' }}>
+                    <Stack spacing={2}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center">
+                        <Typography level="title-sm">Campaign Status</Typography>
+                        {job.overallStatus && job.overallStatus !== EmailJobOverallStatus.DRAFT && (
+                          <Chip
+                            size="sm"
+                            variant="soft"
+                            color={
+                              job.overallStatus === EmailJobOverallStatus.SENDING
+                                ? 'warning'
+                                : job.overallStatus === EmailJobOverallStatus.COMPLETE
+                                  ? 'success'
+                                  : job.overallStatus === EmailJobOverallStatus.PARTIAL
+                                    ? 'primary'
+                                    : 'danger'
                             }
                           >
-                            Schedule
-                          </Button>
-                          <Button
-                            variant="plain"
-                            color="neutral"
-                            onClick={() => {
-                              setShowSchedule(false);
-                              setScheduleError(null);
-                            }}
-                          >
-                            Cancel
-                          </Button>
-                        </Stack>
+                            {job.overallStatus}
+                          </Chip>
+                        )}
                       </Stack>
-                    </Sheet>
+
+                      {job.lastSentAt && (
+                        <Typography level="body-sm">Last sent: {new Date(job.lastSentAt).toLocaleString()}</Typography>
+                      )}
+
+                      {job.recipientCount > 0 && job.status !== EmailJobStatus.DRAFT && (
+                        <>
+                          <LinearProgress determinate value={getProgress()} />
+                          <Typography level="body-sm">
+                            {job.sentCount + job.failedCount} / {job.recipientCount} processed
+                            {job.failedCount > 0 && (
+                              <Typography component="span" color="danger">
+                                {' '}
+                                ({job.failedCount} failed)
+                              </Typography>
+                            )}
+                          </Typography>
+                        </>
+                      )}
+                    </Stack>
+                  </Sheet>
+                )}
+
+                {/* Send Buttons */}
+                <Stack direction="row" spacing={2} flexWrap="wrap">
+                  {/* Send Campaign - Auto-saves if needed */}
+                  {!isSending && (
+                    <Button
+                      variant="solid"
+                      color="success"
+                      startDecorator={<SendIcon />}
+                      onClick={() => requestConfirmed('send', () => handleSend())}
+                      loading={sendMutation.isPending || createMutation.isPending || updateMutation.isPending}
+                      disabled={!canSend || previewRecipientsMutation.isPending}
+                      data-testid="email-job-send-btn"
+                    >
+                      {formData.isTestMode ? 'Send Test' : 'Send Campaign'}
+                    </Button>
+                  )}
+
+                  {canSchedule && !isSending && (
+                    <Button
+                      variant="soft"
+                      color="primary"
+                      startDecorator={<ScheduleIcon />}
+                      onClick={() => {
+                        const defaultDate = new Date();
+                        defaultDate.setHours(defaultDate.getHours() + 1);
+                        defaultDate.setMinutes(0, 0, 0);
+                        setScheduleDate(defaultDate.toISOString().slice(0, 16));
+                        setScheduleError(null);
+                        setShowSchedule(true);
+                      }}
+                      disabled={!canSend}
+                      data-testid="email-job-schedule-btn"
+                    >
+                      Schedule
+                    </Button>
+                  )}
+
+                  {/* Cancel - When actively sending */}
+                  {isEditing && job && isSending && (
+                    <Button
+                      variant="solid"
+                      color="danger"
+                      startDecorator={<CancelIcon />}
+                      onClick={handleCancelPending}
+                      loading={cancelPendingMutation.isPending}
+                    >
+                      Cancel All Pending
+                    </Button>
+                  )}
+
+                  {isEditing && job && job.status === EmailJobStatus.SCHEDULED && (
+                    <Button
+                      variant="soft"
+                      color="danger"
+                      startDecorator={<StopIcon />}
+                      onClick={handleCancel}
+                      loading={cancelMutation.isPending}
+                    >
+                      Cancel Schedule
+                    </Button>
                   )}
                 </Stack>
-              </AccordionDetails>
-            </Accordion>
+
+                {!isSending && sendBlockedHint && (
+                  <Typography level="body-xs" sx={{ color: 'neutral.500' }} data-testid="email-job-send-hint">
+                    {sendBlockedHint}
+                  </Typography>
+                )}
+
+                {actionError && (
+                  <Alert color="danger" variant="soft" data-testid="email-job-action-error">
+                    {actionError}
+                  </Alert>
+                )}
+
+                {/* A rejected schedule refetches the job; if it is no longer a draft the form below is gone. */}
+                {!canSchedule && scheduleError && (
+                  <Alert color="danger" variant="soft" data-testid="email-job-schedule-error">
+                    {scheduleError}
+                  </Alert>
+                )}
+
+                {/* Recipient count reminder */}
+                {recipientPreviewData && (
+                  <Alert color="primary" variant="soft">
+                    {formData.isTestMode
+                      ? `Will send ${Math.min(recipientPreviewData.eligibleCount, parseTestEmails().length)} test email(s) (one per test address)`
+                      : `Will send to ${recipientPreviewData.eligibleCount} recipients`}
+                  </Alert>
+                )}
+
+                {canSchedule && showSchedule && (
+                  <Sheet variant="outlined" sx={{ p: 2, borderRadius: 'md' }}>
+                    <Stack spacing={2}>
+                      <FormControl>
+                        <FormLabel>Send At</FormLabel>
+                        <Input
+                          type="datetime-local"
+                          value={scheduleDate}
+                          onChange={e => setScheduleDate(e.target.value)}
+                          slotProps={{
+                            input: {
+                              min: new Date().toISOString().slice(0, 16),
+                            },
+                          }}
+                        />
+                      </FormControl>
+                      {scheduleError && (
+                        <Alert color="danger" variant="soft" data-testid="email-job-schedule-error">
+                          {scheduleError}
+                        </Alert>
+                      )}
+                      <Stack direction="row" spacing={1}>
+                        <Button
+                          variant="solid"
+                          color="primary"
+                          startDecorator={<ScheduleIcon />}
+                          onClick={() => requestConfirmed('schedule', () => handleSchedule())}
+                          loading={scheduleMutation.isPending}
+                          disabled={
+                            !scheduleDate ||
+                            new Date(scheduleDate) <= new Date() ||
+                            !recipientPreviewData ||
+                            previewRecipientsMutation.isPending
+                          }
+                        >
+                          Schedule
+                        </Button>
+                        <Button
+                          variant="plain"
+                          color="neutral"
+                          onClick={() => {
+                            setShowSchedule(false);
+                            setScheduleError(null);
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  </Sheet>
+                )}
+              </Stack>
+            </EmailComposeStep>
           </AccordionGroup>
         </Box>
 
@@ -1201,6 +1233,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
             selection={previewRecipient}
             onSelectionChange={setPreviewRecipient}
             onOpenFullscreen={() => setFullscreenPreviewOpen(true)}
+            onReadyChange={setPreviewReady}
             title={
               <Typography level="title-md" sx={{ flexShrink: 0, mr: 'auto' }}>
                 Email Preview
