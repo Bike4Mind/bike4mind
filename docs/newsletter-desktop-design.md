@@ -242,13 +242,15 @@ marked as such.
 The admin who composes the issue is its author. `newsletter_save_draft` takes the sender from the
 signed-in admin, not from the model:
 
-- **From name**: the admin's display name (for example "Ada at Bike4Mind"); the from address stays
-  the campaign sender configured for newsletters, because only authenticated sending domains may be
-  used (#10690).
+- **From name**: "<display name> at Bike4Mind" (for example "Ada at Bike4Mind"), built to fit the
+  campaign sender rules (no `@`, `<`, `>` or line breaks, at most 100 characters). When the display
+  name is empty or does not fit, it falls back to the configured newsletter from name. The from
+  address stays the campaign sender configured for newsletters, because only authenticated sending
+  domains may be used (#10690).
 - **Reply-to**: the admin's own address, so replies reach the author.
 - **Sign-off**: the issue's `signoff.name` and `signoff.role` default to the admin's profile; the
   model may not invent another author, and the readiness checks flag a sign-off whose name differs
-  from the sender.
+  from the admin's display name.
 
 The admin's voice is part of the iterate step, not a setting: the skill tells the model to keep the
 admin's own edits verbatim and to ask before rewriting a paragraph the admin wrote.
@@ -390,6 +392,8 @@ If the save fails, the issue JSON stays on disk (as in #10138), so nothing is lo
   in-process MCP dispatch and a chat dispatch each get `internal_only_for_agents` on a non-internal send, and that the admin
   console still can send. `campaignSendGate.repo.test.ts` keeps covering every queue producer.
 - History: only campaigns that delivered to real recipients appear; drafts, tests and cancelled runs never do; `since` is the latest such `startedAt`; attaching an issue to a sent campaign never changes its template or job content.
+- Sender: an admin whose display name is empty, email-like or over 100 characters still saves a
+  draft, with the fallback from name; a sign-off that differs from the display name is flagged.
 - MCP: `mcpOperationScopeGate.test.ts` runs every new operation through its real middleware.
 - Desktop: tool registration and approval tests per `apps/desktop` conventions; card tests with
   `data-testid`; a preview-stage walkthrough for evidence.
