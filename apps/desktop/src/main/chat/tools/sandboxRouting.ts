@@ -507,8 +507,6 @@ function githubLoginWordsRule(scan: ShellScan, script: string): boolean {
 }
 
 /** gh options whose value is a jq filter or a Go template, which can read the environment. */
-/** gh's long options whose value is a jq filter or a Go template. */
-const GH_FILTER_LONG = /^--(?:jq|template)(?:=|$)/;
 /** Any spelling of `env` or `_TOKEN`: jq (and gojq, which gh runs) reads the environment through `env` and `$ENV`. */
 const READS_ENVIRONMENT = /env|_TOKEN/i;
 /** ANSI-C (`$'...'`) and locale (`$"..."`) quoting, which is refused rather than decoded. */
@@ -517,38 +515,29 @@ const DOLLAR_QUOTE = /\$['"]/;
 /**
  * Whether a gh or jq part of the call can read the environment, and so the token: a jq filter, or a gh `--jq` or
  * `--template` value, or the value of a gh short cluster holding `q` or `t` (`-q`, `-cq`, `-qX`), that names `env`
- * or `_TOKEN` anywhere. Words are read as bash hands them over (`'e'nv` is `env`), split as the scan wrote each part;
- * for gh, every word from the first such option on counts, so a filter split across words is still seen. A part is
- * gh or jq when any of its words is, so a wrapper (`command`, `env`, `nice`, ...) or a quoted name (`'gh'`, `g'h'`)
- * does not hide it. Any `$'...'` or `$"..."` word in the call counts as reading it.
+ * or `_TOKEN` anywhere. Quotes are removed over the part's whole text in one pass, as bash would (`". | "e\nv` is
+ * `. | env`); a jq part is matched whole, a gh part from its first such option on. A part is gh or jq when any of its
+ * words is, so a wrapper (`command`, `env`, `nice`, ...) or a quoted name (`'gh'`, `g'h'`) does not hide it. Any
+ * `$'...'` or `$"..."` word in the call counts as reading it.
  */
 export function readsEnvironment(scan: ShellScan): boolean {
   return scan.commands.some(entry => {
     const words = entry.text.trim().split(/\s+/).filter(Boolean);
     if (words.some(word => DOLLAR_QUOTE.test(word))) return true;
-    const values = words.map(wordValue);
-    const names = new Set(values.map(value => basename(value)));
-    if (names.has('jq') && values.some(value => READS_ENVIRONMENT.test(value))) return true;
-    return names.has('gh') && ghFilterTexts(values).some(value => READS_ENVIRONMENT.test(value));
+    const names = new Set(words.map(word => basename(wordValue(word))));
+    const unquoted = wordValue(entry.text);
+    if (names.has('jq') && READS_ENVIRONMENT.test(unquoted)) return true;
+    return names.has('gh') && READS_ENVIRONMENT.test(ghFilterText(unquoted));
   });
 }
 
-/** Each word from a gh part's first jq or template option on, plus the value attached to each such option. */
-function ghFilterTexts(values: readonly string[]): string[] {
-  const texts: string[] = [];
-  let seen = false;
-  for (const word of values) {
-    const long = GH_FILTER_LONG.test(word);
-    const letter = /^-[^-]/.test(word) ? word.search(/[qt]/) : -1;
-    if (long || letter !== -1) {
-      seen = true;
-      const equals = word.indexOf('=');
-      if (long && equals !== -1) texts.push(word.slice(equals + 1));
-      if (!long) texts.push(word.slice(letter + 1));
-    }
-    if (seen) texts.push(word);
-  }
-  return texts;
+/** A gh option whose value is a jq filter or a Go template, at the start of a word of unquoted text. */
+const GH_FILTER_START = /(?:^|\s)(?:--jq|--template|-(?!-)\S*?[qt])/;
+
+/** A gh part's unquoted text from its first jq or template option on; empty when it has none. */
+function ghFilterText(unquoted: string): string {
+  const match = GH_FILTER_START.exec(unquoted);
+  return match ? unquoted.slice(match.index) : '';
 }
 
 /**

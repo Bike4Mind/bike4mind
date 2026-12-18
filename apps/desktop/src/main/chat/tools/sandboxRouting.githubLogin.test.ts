@@ -298,6 +298,13 @@ describe('readsEnvironment', () => {
     'gh pr view 12 --json title | "jq" \'e\'nv',
     "gh pr view 12 --json title | j'q' 'e'nv",
     "gh pr view 12 --json title | /usr/bin/jq 'e'nv",
+    // A quoted piece ending in a space, then an unquoted piece: bash drops the backslash or inner quotes.
+    'gh api repos/a/b -q ". | "e\\nv',
+    "gh api repos/a/b -q '. | 'e\\nv",
+    'gh api repos/a/b -q ". | "e\'n\'v',
+    'gh api repos/a/b --jq=". | "e\\nv',
+    'gh pr view 12 --json title | jq ". | "e\\nv',
+    'gh pr view 12 --json title | jq \'. | \'e"n"v',
   ])('reads the environment, and gets neither the login nor the read grant: %s', async command => {
     expect(await routes(command)).toEqual({ reads: true, login: false, grant: false });
   });
