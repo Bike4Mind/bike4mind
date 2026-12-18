@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import Box from '@mui/joy/Box';
 import Checkbox from '@mui/joy/Checkbox';
 import IconButton from '@mui/joy/IconButton';
@@ -30,6 +38,12 @@ export interface B4mFileListProps {
   onRequestRename?: (file: AccountFile) => void;
   onRequestMenu?: (file: AccountFile, anchor: HTMLElement) => void;
   onEscape?: () => void;
+  /** A caller's reason a row is unavailable, shown and announced like a safety caption (which wins). */
+  rowNote?: (file: AccountFile) => string | undefined;
+  /** A row whose checkbox shows disabled (it can still be unticked while it is selected). */
+  isLocked?: (file: AccountFile) => boolean;
+  /** Makes rows draggable; the caller sets the drag data. */
+  onRowDragStart?: (event: DragEvent<HTMLDivElement>, file: AccountFile) => void;
   /** Rendered after the last row: the paging sentinel or Load more. */
   footer?: ReactNode;
   disabled?: boolean;
@@ -122,6 +136,9 @@ export function B4mFileList({
   onRequestRename,
   onRequestMenu,
   onEscape,
+  rowNote,
+  isLocked,
+  onRowDragStart,
   footer,
   disabled,
   listRef,
@@ -195,7 +212,7 @@ export function B4mFileList({
           {group.rows.map(file => {
             index += 1;
             const rowIndex = index;
-            const caption = safetyCaption(file);
+            const caption = safetyCaption(file) ?? rowNote?.(file) ?? null;
             const ticked = selected.has(file.id);
             const open = openId === file.id;
             const captionId = `file-caption-${file.id}`;
@@ -215,6 +232,8 @@ export function B4mFileList({
                 onKeyDown={event => onKeyDown(event, file, rowIndex)}
                 onClick={event => onClick(event, file)}
                 onFocus={() => setFocusId(file.id)}
+                draggable={onRowDragStart ? true : undefined}
+                onDragStart={onRowDragStart ? event => onRowDragStart(event, file) : undefined}
                 sx={{
                   alignItems: 'center',
                   gap: 1,
@@ -233,7 +252,7 @@ export function B4mFileList({
                 <Checkbox
                   size="sm"
                   checked={ticked}
-                  disabled={disabled}
+                  disabled={disabled || (isLocked?.(file) ?? false)}
                   slotProps={{ input: { tabIndex: -1, 'aria-label': `Select ${file.name}` } }}
                   onClick={event => event.stopPropagation()}
                   onChange={() => onToggle(file)}
