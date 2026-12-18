@@ -248,10 +248,13 @@ export const bobCompareSitesTool: ToolDefinition = {
         sleep: bob.sleep,
         onProgress: latest => {
           const counts = [latest?.you?.progress, latest?.them?.progress].filter(count => !!count);
-          const total = counts.reduce((sum, count) => ({ done: sum.done + count.done, total: sum.total + count.total }), {
-            done: 0,
-            total: 0,
-          });
+          const total = counts.reduce(
+            (sum, count) => ({ done: sum.done + count.done, total: sum.total + count.total }),
+            {
+              done: 0,
+              total: 0,
+            }
+          );
           context.report?.progress(countMessage('Bob is reading both sites', counts.length > 0 ? total : null));
         },
       }
@@ -362,7 +365,9 @@ export const listBobReportsTool: ToolDefinition = {
   async run(input, context) {
     const bob = requireBob(context);
     const limit = optionalNumber(input, 'limit');
-    const rows = await bob.client.listRecent(limit === undefined ? undefined : Math.min(100, Math.max(1, Math.floor(limit))));
+    const rows = await bob.client.listRecent(
+      limit === undefined ? undefined : Math.min(100, Math.max(1, Math.floor(limit)))
+    );
     return render({ reports: rows.map(row => reportRow(row, bob.baseUrl)) }, []);
   },
 };
@@ -384,15 +389,16 @@ export const bobRunsLeftTool: ToolDefinition = {
 
 export const bobSleep: BobContext['sleep'] = (ms, signal) =>
   new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      'abort',
-      () => {
-        clearTimeout(timer);
-        reject(signal.reason);
-      },
-      { once: true }
-    );
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
   });
 
 export const BOB_TOOLS: readonly ToolDefinition[] = [

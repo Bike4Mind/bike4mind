@@ -3,6 +3,7 @@ import type { BobRun } from '@shared/bob';
 import { BobApiError } from '../../bob/BobApiClient';
 import {
   BOB_TOOLS,
+  bobSleep,
   bobCompareSitesTool,
   bobReadSiteTool,
   bobRecheckTool,
@@ -64,7 +65,7 @@ describe('bob_read_site', () => {
     await expect(bobReadSiteTool.run({ url: 'acme.io' }, context)).rejects.toThrow('10 runs today');
   });
 
-  it('reports a failed read in Bob\'s words', async () => {
+  it("reports a failed read in Bob's words", async () => {
     const { context } = harness({
       startRun: vi.fn().mockResolvedValue(undefined),
       getRun: vi.fn().mockResolvedValue(run({ status: 'failed', error: 'site blocked us' })),
@@ -114,7 +115,11 @@ describe('bob_compare_sites', () => {
     comparisonId: 'c1',
     status,
     you: run({ status: status === 'reading' ? 'reading' : 'ok', reportMarkdown: 'YOU REPORT' }),
-    them: run({ url: 'https://them.io', status: status === 'reading' ? 'reading' : 'ok', reportMarkdown: 'THEM REPORT' }),
+    them: run({
+      url: 'https://them.io',
+      status: status === 'reading' ? 'reading' : 'ok',
+      reportMarkdown: 'THEM REPORT',
+    }),
     summaryMarkdown: 'SUMMARY',
     appPath: '/bob?compare=c1',
     ...extra,
@@ -133,7 +138,7 @@ describe('bob_compare_sites', () => {
     expect(startComparison.mock.calls[0][0]).toMatchObject({ organizationId: null });
   });
 
-  it('refuses in Bob\'s words and fails when neither side reads', async () => {
+  it("refuses in Bob's words and fails when neither side reads", async () => {
     const refused = harness({
       startComparison: vi.fn().mockRejectedValue(new BobApiError('refused', 'Not enough credits.')),
     });
@@ -210,6 +215,28 @@ describe('the unattended Bob tools', () => {
     const { context } = harness({ getQuota });
     expect(await bobRunsLeftTool.run({}, context)).toContain('"left": 7');
     expect(getQuota).toHaveBeenCalledWith(null);
+  });
+});
+
+describe('bobSleep', () => {
+  it('rejects at once for a signal already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort(new Error('stopped'));
+    await expect(bobSleep(10_000, controller.signal)).rejects.toThrow('stopped');
+  });
+
+  it('rejects when aborted mid-wait', async () => {
+    const controller = new AbortController();
+    const pending = bobSleep(10_000, controller.signal);
+    controller.abort(new Error('stopped'));
+    await expect(pending).rejects.toThrow('stopped');
+  });
+
+  it('resolves after the delay and leaves no abort listener behind', async () => {
+    const controller = new AbortController();
+    const remove = vi.spyOn(controller.signal, 'removeEventListener');
+    await bobSleep(1, controller.signal);
+    expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
   });
 });
 
