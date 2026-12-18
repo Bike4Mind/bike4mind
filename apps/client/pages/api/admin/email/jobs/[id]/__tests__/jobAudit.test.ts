@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   audit: vi.fn(),
   findById: vi.fn(),
   update: vi.fn(),
+  claimForSchedule: vi.fn(),
   create: vi.fn(),
   claimForSending: vi.fn(),
   claimForStart: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('@bike4mind/database', () => ({
   emailJobRepository: {
     findById: h.findById,
     update: h.update,
+    claimForSchedule: h.claimForSchedule,
     create: h.create,
     claimForSending: h.claimForSending,
     claimForStart: h.claimForStart,
@@ -42,6 +44,11 @@ vi.mock('@bike4mind/database', () => ({
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue }));
+// The send safeguards have their own suites (campaignSendSafeguards.test.ts, sendSafeguards.test.ts).
+vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/email/campaignSendSafeguards')>()),
+  assertCampaignSendAllowed: async () => ({ recipientCount: 1, internalOnly: true }),
+}));
 vi.mock('@bike4mind/server-utils/email/reconcileEmailJob', () => ({ reconcileEmailJob: h.reconcile }));
 vi.mock('@bike4mind/server-utils/utils/dlqRegistry', () => ({
   getSourceQueueUrl: (name: string) => `queue://${name}`,
@@ -81,6 +88,11 @@ beforeEach(() => {
   h.audit.mockResolvedValue(null);
   h.findById.mockResolvedValue(draftJob);
   h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...draftJob, ...input }));
+  h.claimForSchedule.mockImplementation(async (_id: string, _at: Date, input: Record<string, unknown>) => ({
+    ...draftJob,
+    status: 'scheduled',
+    ...input,
+  }));
   h.create.mockImplementation(async (input: Record<string, unknown>) => ({ id: 'job-2', ...input }));
   h.claimForSending.mockResolvedValue(draftJob);
   h.claimForStart.mockResolvedValue(draftJob);
@@ -224,6 +236,7 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       all: false,
       allUsers: true,
       allSubscribers: false,
+      segment: null,
       userIdCount: 1,
       subscriberIdCount: 0,
       specificEmailCount: 2,
@@ -269,7 +282,7 @@ describe('POST /api/admin/email/jobs/:id/schedule', () => {
       target: { kind: 'settings', id: 'job-1', displayName: 'Launch' },
       details: { scheduledAt },
     });
-    expect(h.update.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
+    expect(h.claimForSchedule.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
   });
 });
 
