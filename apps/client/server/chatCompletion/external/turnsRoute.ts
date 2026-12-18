@@ -222,7 +222,10 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
 
       let authResult;
       try {
-        authResult = await resolveContractAuth(headers, createSessionTurnContract, { allowMcpKeys: true });
+        authResult = await resolveContractAuth(headers, createSessionTurnContract, {
+          allowMcpKeys: true,
+          allowNativeAppSession: true,
+        });
       } catch (authError) {
         logger.warn('[TURNS] Authentication failed', { error: serializeError(authError) });
         throw authError instanceof HTTPError
@@ -250,7 +253,10 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         });
         caller = { user: await loadKeyOwner(apiKeyInfo), apiKeyInfo, logger };
       } else {
-        await checkRateLimit(authResult.userId, source, { client: resolveRequestClient(headers) });
+        // Native app turns follow /api/chat's limits: the per-minute tier limiter only.
+        if (!authResult.user.nativeAppSession) {
+          await checkRateLimit(authResult.userId, source, { client: resolveRequestClient(headers) });
+        }
         caller = { user: authResult.user.user, logger };
       }
       const { user, apiKeyInfo } = caller;

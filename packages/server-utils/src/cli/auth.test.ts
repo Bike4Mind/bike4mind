@@ -12,7 +12,13 @@ vi.mock('../auth/sideAppRefusal', () => ({ recordSideAppRefusal: recordSideAppRe
 const mockIsMfaEnrollmentOwed = vi.fn(async (_user: unknown, _opts?: unknown) => false);
 const isApiKeyAccessAllowedMock = vi.hoisted(() => vi.fn(async (_user: unknown, _billing?: unknown) => true));
 const assertCliSessionAllowedMock = vi.hoisted(() =>
-  vi.fn(async (_user: unknown, _session: unknown, _options?: { requireApiAccess?: boolean }) => undefined)
+  vi.fn(
+    async (
+      _user: unknown,
+      _session: unknown,
+      _options?: { requireApiAccess?: boolean; allowNativeAppSession?: boolean }
+    ) => undefined
+  )
 );
 const liveSession = (over: Record<string, unknown> = {}) => ({
   sid: 'sid-1',
@@ -125,7 +131,13 @@ import {
 import { cacheService, userApiKeyService } from '@bike4mind/services';
 import { User } from '@bike4mind/database';
 import { checkApiKeyRateLimit, extractApiKeyFromHeaders } from '../utils/apiKeyRateLimitCheck';
-import { ACCOUNT_DELETION_PENDING_CODE, ApiKeyScope, CreditHolderType, hasAdminPermission } from '@bike4mind/common';
+import {
+  ACCOUNT_DELETION_PENDING_CODE,
+  ApiKeyScope,
+  CreditHolderType,
+  NATIVE_APP_OAUTH_CLIENT_IDS,
+  hasAdminPermission,
+} from '@bike4mind/common';
 
 const userId = 'user-abc';
 const key = `rate-limit:ws-auth:${userId}`;
@@ -533,6 +545,86 @@ describe('verifyJwtToken (P0-B policy consent gate)', () => {
     vi.mocked(User.findById).mockResolvedValue(mockUser({ aupAcceptedVersion: 'v1' }));
     mockIsMfaEnrollmentOwed.mockRejectedValueOnce(new Error('settings read failed'));
     await expect(verifyJwtToken(sign('u1'))).rejects.toThrow('settings read failed');
+  });
+});
+
+describe('verifyJwtToken (native app sessions)', () => {
+  const sign = (payload: Record<string, unknown> = { sid: 'sid-1' }) =>
+    jwt.sign({ id: 'u1', ...payload }, 'test-secret');
+  const freeUser = { id: 'u1', email: 'a@b.com', username: 'a', aupAcceptedVersion: 'v1', isSystem: false };
+  const policy = { requireApiAccess: true, allowNativeAppSession: true };
+  const DENIED = 'The CLI and desktop app require an active paid subscription';
+
+  beforeEach(() => {
+    vi.mocked(User.findById).mockReset().mockResolvedValue(freeUser);
+    mockFindBySid.mockReset();
+    mockIsMfaEnrollmentOwed.mockReset().mockResolvedValue(false);
+    // Stand-in for the real gate: a free account is refused whenever the policy still requires API access.
+    assertCliSessionAllowedMock.mockReset().mockImplementation(async (_user, _session, options) => {
+      if (options?.requireApiAccess) throw new ForbiddenError(DENIED);
+    });
+  });
+
+  it.each(NATIVE_APP_OAUTH_CLIENT_IDS)('admits a free account on the %s session and marks it', async clientId => {
+    mockFindBySid.mockResolvedValue(liveSession({ clientId, createdVia: 'oauth' }));
+    await expect(verifyJwtToken(sign(), policy)).resolves.toMatchObject({ id: 'u1', nativeAppSession: true });
+    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(freeUser, expect.anything(), { requireApiAccess: false });
+  });
+
+  it.each([
+    ['b4m-cli session', liveSession({ clientId: 'b4m-cli', createdVia: 'device' })],
+    ['b4m-desktop session', liveSession({ clientId: 'b4m-desktop', createdVia: 'device' })],
+    ['b4m-host session', liveSession({ clientId: 'b4m-host', createdVia: 'device' })],
+    ['browser session without a client id', liveSession({ createdVia: 'otc', clientId: null })],
+  ])('still refuses a free account on a %s', async (_label, session) => {
+    mockFindBySid.mockResolvedValue(session);
+    await expect(verifyJwtToken(sign(), policy)).rejects.toThrow(DENIED);
+  });
+
+  it('still refuses a free account on a token without a session', async () => {
+    await expect(verifyJwtToken(sign({}), policy)).rejects.toThrow(DENIED);
+    expect(mockFindBySid).not.toHaveBeenCalled();
+  });
+
+  it('does not mark a non-native session as native', async () => {
+    mockFindBySid.mockResolvedValue(liveSession({ clientId: 'b4m-cli', createdVia: 'device' }));
+    assertCliSessionAllowedMock.mockResolvedValue(undefined);
+    expect(await verifyJwtToken(sign(), policy)).not.toHaveProperty('nativeAppSession');
+  });
+
+  it('refuses a native session when the caller has not opted in', async () => {
+    mockFindBySid.mockResolvedValue(liveSession({ clientId: NATIVE_APP_OAUTH_CLIENT_IDS[0], createdVia: 'oauth' }));
+    await expect(verifyJwtToken(sign(), { requireApiAccess: true })).rejects.toThrow(DENIED);
+  });
+
+  describe('keeps every other check for a native session', () => {
+    beforeEach(() => {
+      mockFindBySid.mockResolvedValue(liveSession({ clientId: NATIVE_APP_OAUTH_CLIENT_IDS[0], createdVia: 'oauth' }));
+    });
+
+    it('answers a revoked session with 401', async () => {
+      mockFindBySid.mockResolvedValue(
+        liveSession({ clientId: NATIVE_APP_OAUTH_CLIENT_IDS[0], revokedAt: new Date(Date.now() - 1000) })
+      );
+      await expect(verifyJwtToken(sign(), policy)).rejects.toBeInstanceOf(UnauthorizedError);
+    });
+
+    it('answers an expired session with 401', async () => {
+      mockFindBySid.mockResolvedValue(
+        liveSession({ clientId: NATIVE_APP_OAUTH_CLIENT_IDS[0], expiresAt: new Date(Date.now() - 1000) })
+      );
+      await expect(verifyJwtToken(sign(), policy)).rejects.toBeInstanceOf(UnauthorizedError);
+    });
+
+    it('refuses an account without policy acceptance', async () => {
+      vi.mocked(User.findById).mockResolvedValue({ ...freeUser, aupAcceptedVersion: undefined });
+      await expect(verifyJwtToken(sign(), policy)).rejects.toThrow('Policy acceptance required');
+    });
+
+    it('refuses with 403 when MFA enrollment is owed', async () => {
+      mockIsMfaEnrollmentOwed.mockResolvedValueOnce(true);
+      await expect(verifyJwtToken(sign(), policy)).rejects.toBeInstanceOf(ForbiddenError);
+    });
   });
 });
 
