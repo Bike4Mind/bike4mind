@@ -9,6 +9,7 @@ describe('isUntrackedAppFileKey', () => {
     'tavern-icons/pack/bg/1.png',
     'tavern-sounds/defaults/slot.mp3',
     'app-config/public-settings.json',
+    'email-assets/newsletters/2026-12/x.png',
     'text-edit-backups/u1/id_notes.txt',
     'files/u1/backups/id_notes.txt',
     'queued-mail/0b6f8a52-3c1e-4f7d-9a0b-2d4c6e8f1a3b.json',

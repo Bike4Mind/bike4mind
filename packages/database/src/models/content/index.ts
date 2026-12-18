@@ -25,6 +25,7 @@ export * from './ProjectModel';
 export * from './PromptModel';
 export * from './PublishedArtifactModel';
 export * from './PublishedArtifactReportModel';
+export * from './PublishedArtifactReactionModel';
 export * from './PublishedArtifactViewAuditModel';
 export * from './QuestExternalLinkModel';
 export * from './QuestNodeModel';

@@ -228,6 +228,12 @@ export const contentHolders = {
     ],
     secretPaths: ['shareTokens.token', 'accessGate.passphraseHash'],
   },
+  // A viewer's Explore reactions are theirs alone: they go with the account. The page's totals are
+  // recomputed from the remaining rows by runExploreScores.
+  PublishedArtifactReaction: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   // Moderation record about someone else's artifact: the report stays, the reporter's identity goes.
   PublishedArtifactReport: {
     kind: 'holder',

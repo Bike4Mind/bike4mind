@@ -296,6 +296,14 @@ if (router && !isSharedRouterConsumer) {
     },
   });
 
+  // Images embedded in marketing emails. Never expired: sent mail keeps pointing at them.
+  router.routeBucket(`${routePrefix}/email-assets`, appFilesBucket, {
+    rewrite: {
+      regex: `^${routePrefix}/email-assets/(.*)$`,
+      to: '/email-assets/$1',
+    },
+  });
+
   // Use /org-files instead of /organizations to avoid collision with SPA routes
   // (/organizations/$id). The rewrite maps the CF URL path to the existing S3 key prefix.
   router.routeBucket(`${routePrefix}/org-files`, appFilesBucket, {

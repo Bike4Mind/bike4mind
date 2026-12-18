@@ -1,10 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatSession } from '@shared/chat';
-import { LocalHistory } from './LocalHistory';
+import { LocalHistory, openLocalHistory } from './LocalHistory';
 
 /** One chat through the batch path, at the index's current scope and revision unless given. */
 const capture = (history: LocalHistory, item: ChatSession, scope = history.scopeKey(), revision = history.revision()) =>
@@ -73,6 +74,18 @@ describe('LocalHistory', () => {
     expect(history.search('private alpha')).toEqual([]);
     expect(history.search('Account B')).toHaveLength(1);
     expect(history.state()).toEqual({ entries: 1 });
+    history.close();
+  });
+
+  it('reports whether any row of a kind exists, across every scope, for a startup purge to check first', () => {
+    let scope: string | null = 'account-a';
+    const history = new LocalHistory(':memory:', () => scope, undefined, on);
+    expect(history.hasKind('session')).toBe(false);
+    capture(history, session(true));
+    expect(history.hasKind('session')).toBe(true);
+    expect(history.hasKind('page')).toBe(false);
+    scope = 'account-b';
+    expect(history.hasKind('session')).toBe(true);
     history.close();
   });
 
@@ -277,6 +290,63 @@ describe('LocalHistory', () => {
     } finally {
       history.close();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('openLocalHistory', () => {
+  it('sets aside a garbage file and opens a fresh one in its place', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b4m-history-garbage-'));
+    try {
+      const path = join(dir, 'history.sqlite');
+      const garbage = Buffer.from('not a sqlite file, just garbage bytes');
+      writeFileSync(path, garbage);
+      const onSetAside = vi.fn();
+      const history = openLocalHistory(path, undefined, undefined, on, onSetAside);
+      try {
+        expect(history.state()).toEqual({ entries: 0 });
+        expect(onSetAside).toHaveBeenCalledTimes(1);
+        expect(onSetAside.mock.calls[0][0]).toEqual(expect.any(String));
+        expect(readFileSync(`${path}.unreadable`)).toEqual(garbage);
+      } finally {
+        history.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('sets aside a file written by a newer version and opens a fresh one in its place', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b4m-history-newer-open-'));
+    try {
+      const path = join(dir, 'history.sqlite');
+      const database = new DatabaseSync(path);
+      database.exec('PRAGMA user_version = 99');
+      database.close();
+      const onSetAside = vi.fn();
+      const history = openLocalHistory(path, undefined, undefined, on, onSetAside);
+      try {
+        expect(history.state()).toEqual({ entries: 0 });
+        expect(onSetAside).toHaveBeenCalledTimes(1);
+        expect(existsSync(`${path}.unreadable`)).toBe(true);
+      } finally {
+        history.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rethrows an error that is not about the file, and renames nothing aside', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b4m-history-cantopen-'));
+    try {
+      const path = join(dir, 'missing-subdir', 'history.sqlite');
+      const onSetAside = vi.fn();
+      expect(() => openLocalHistory(path, undefined, undefined, on, onSetAside)).toThrow();
+      expect(onSetAside).not.toHaveBeenCalled();
+      expect(existsSync(`${path}.unreadable`)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

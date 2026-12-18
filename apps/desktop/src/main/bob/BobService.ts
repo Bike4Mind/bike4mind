@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { BillingPayer } from '@shared/account';
 import {
+  bobRecheckRequestSchema,
   bobRunIdSchema,
   bobScreenshotRequestSchema,
   bobStartRequestSchema,
   type BobAvailability,
   type BobFailure,
+  type BobFullRun,
   type BobQuota,
+  type BobRecheck,
   type BobResult,
   type BobRun,
   type BobScreenshot,
@@ -55,6 +58,7 @@ export class BobService {
     }
   }
 
+  /** Starts the read only: the view that shows the run owns its poll, so leaving mid-start leaves none behind. */
   async start(raw: unknown): Promise<BobResult<{ runId: string }>> {
     const request = bobStartRequestSchema.safeParse(raw);
     if (!request.success) return INVALID;
@@ -67,7 +71,6 @@ export class BobService {
     } catch (error) {
       return failureOf(error, 'Starting the read');
     }
-    void this.deps.poller.watch(runId, client);
     return { ok: true, runId };
   }
 
@@ -103,6 +106,42 @@ export class BobService {
       return { ok: true, screenshot: await client.getScreenshot(request.data.runId, request.data.view) };
     } catch (error) {
       return failureOf(error, 'Loading the screenshot');
+    }
+  }
+
+  async report(raw: unknown): Promise<BobResult<{ run: BobFullRun }>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, run: await client.getFullRun(runId.data) };
+    } catch (error) {
+      return failureOf(error, 'Reading the report');
+    }
+  }
+
+  async rechecks(raw: unknown): Promise<BobResult<{ rechecks: BobRecheck[] }>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, rechecks: await client.getRechecks(runId.data) };
+    } catch (error) {
+      return failureOf(error, 'Reading the re-checks');
+    }
+  }
+
+  async recheck(raw: unknown): Promise<BobResult<{ recheck: BobRecheck }>> {
+    const request = bobRecheckRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, recheck: await client.recheck(request.data) };
+    } catch (error) {
+      return failureOf(error, 'Re-checking');
     }
   }
 

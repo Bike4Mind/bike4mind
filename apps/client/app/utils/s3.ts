@@ -13,6 +13,7 @@ export { getS3Url } from './s3Url';
 export function toCdnPath(key: string): string {
   // Prefix mapping: if you add/change a prefix here, also update
   // infra/buckets.ts routeBucket and packages/server-utils/src/utils/appFileProxy.ts (resolveProxyTarget allowlist).
+  // Identity-mapped prefixes (profile-photos/, email-assets/, ...) need only those two, not a branch here.
   if (key.startsWith('organizations/')) {
     return `org-files/${key.slice('organizations/'.length)}`;
   }

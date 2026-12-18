@@ -4,6 +4,7 @@ import { createMongoServer } from '../../__test__/createMongoServer';
 import { User } from '../auth/UserModel';
 import { Annotation } from './AnnotationModel';
 import { PublishedArtifact, shareTokenFilter } from './PublishedArtifactModel';
+import { PublishedArtifactReaction } from './PublishedArtifactReactionModel';
 import { PublishedArtifactReport } from './PublishedArtifactReportModel';
 import { PublishedArtifactViewAuditModel } from './PublishedArtifactViewAuditModel';
 import { purgeOwnerPublishedArtifacts, purgeOwnerPublishedArtifactsBySource } from './purgeOwnerPublishedArtifacts';
@@ -84,6 +85,18 @@ describe('purgeOwnerPublishedArtifacts', () => {
     expect(await Annotation.countDocuments({ publicId: a.publicId, deletedAt: null })).toBe(0);
     expect(await PublishedArtifactReport.countDocuments({ publicId: a.publicId, status: 'open' })).toBe(0);
     expect(await PublishedArtifactViewAuditModel.countDocuments({ publicId: a.publicId })).toBe(0);
+  });
+
+  it('deletes the Explore reactions on those artifacts only', async () => {
+    const a = await makeArtifact('owner1');
+    const kept = await makeArtifact('owner2');
+    await PublishedArtifactReaction.create({ publicId: a.publicId, userId: 'viewer1', type: 'hot' });
+    await PublishedArtifactReaction.create({ publicId: kept.publicId, userId: 'viewer1', type: 'hot' });
+
+    await purgeOwnerPublishedArtifacts('owner1', { deletedBy: 'admin1' });
+
+    expect(await PublishedArtifactReaction.countDocuments({ publicId: a.publicId })).toBe(0);
+    expect(await PublishedArtifactReaction.countDocuments({ publicId: kept.publicId })).toBe(1);
   });
 
   it("leaves other owners' artifacts and children alone", async () => {

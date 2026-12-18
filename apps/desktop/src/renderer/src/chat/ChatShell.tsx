@@ -96,6 +96,8 @@ import { STUDIO_STARTING, useStudioSession } from './rail/studioSession';
 import { usePlaceShortcuts } from './rail/shortcuts';
 import { StudioMain } from './rail/StudioPlace';
 import { LibraryMain, LibrarySidebar } from './rail/LibraryPlace';
+import { BobMain } from './bob/BobPlace';
+import { useBobAvailability } from './bob/useBobAvailability';
 import type { LibraryFilter } from './library/libraryFeed';
 import { readSidebarWidth } from './sidebarWidth';
 import type { ModelsInUse } from '../models/InstalledTab';
@@ -319,6 +321,8 @@ type IntroPhase = 'off' | 'playing' | 'shown';
 
 /** Key of the Add folder alert for a failure before any chat existed. */
 const NO_CHAT = '';
+
+const BOB_PLACES: readonly Place[] = ['bob'];
 
 /** An Add folder failure, or the warning that came back from a share into a chat that was not open. */
 interface AddFolderAlert {
@@ -639,6 +643,11 @@ export function ChatShell({
     [studioRegion]
   );
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
+  const bobAvailability = useBobAvailability(window.b4m.bob, studioAccountKey);
+  const inBob = place === 'bob' && bobAvailability === 'available';
+  useEffect(() => {
+    if (place === 'bob' && bobAvailability !== null && bobAvailability !== 'available') setPlace(mode);
+  }, [place, bobAvailability, mode]);
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -1899,7 +1908,12 @@ export function ChatShell({
     },
     [sessions, activeSessionMode]
   );
-  usePlaceShortcuts({ onPlace: selectPlace, onToggleSidebar: () => setCollapsed(current => !current) });
+  usePlaceShortcuts({
+    onPlace: next => {
+      if (next !== 'bob' || bobAvailability === 'available') selectPlace(next);
+    },
+    onToggleSidebar: () => setCollapsed(current => !current),
+  });
 
   /**
    * A rail click also drives the sidebar, so a collapsed one is always a click away: any icon
@@ -2628,6 +2642,7 @@ export function ChatShell({
           sidebarCollapsed={collapsed}
           onSelect={selectPlaceFromRail}
           needsYou={needsYou}
+          optionalPlaces={bobAvailability === 'available' ? BOB_PLACES : undefined}
           account={account?.({
             status: (
               <TurnDot
@@ -2654,7 +2669,7 @@ export function ChatShell({
               onToggleCollapsed={() => setCollapsed(current => !current)}
             />
           )
-        ) : inAgents ? null : (
+        ) : inAgents || inBob ? null : (
           <SessionList
             sessions={sessions}
             mode={mode}
@@ -2796,6 +2811,8 @@ export function ChatShell({
           onOpenSession={selectSession}
           onOpenStudio={() => selectPlace('studio')}
         />
+      ) : inBob ? (
+        <BobMain api={window.b4m.bob} accountKey={studioAccountKey} />
       ) : (
         <Box
           ref={setStudioRegion}

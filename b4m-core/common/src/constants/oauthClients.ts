@@ -72,6 +72,13 @@ export const NATIVE_DEV_OAUTH_CLIENT_ID = 'b4m-ios-app-dev';
  */
 export const ANDROID_OAUTH_CLIENT_ID = 'b4m-android-app';
 
+/** Every first-party native app client id (iOS release, iOS/Android development, Android release). */
+export const NATIVE_APP_OAUTH_CLIENT_IDS = [
+  NATIVE_OAUTH_CLIENT_ID,
+  NATIVE_DEV_OAUTH_CLIENT_ID,
+  ANDROID_OAUTH_CLIENT_ID,
+] as const;
+
 const MAX_SOURCE_SLUG_LENGTH = 64;
 const OAUTH_CLIENT_ID_SHAPE = /^[A-Za-z0-9._:-]{1,128}$/;
 
