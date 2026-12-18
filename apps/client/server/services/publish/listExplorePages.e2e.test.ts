@@ -6,7 +6,7 @@ import {
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
 import { ExploreQuerySchema, type ExploreQuery, type ExploreStats } from '@bike4mind/common';
-import { PublishedArtifact } from '@bike4mind/database';
+import { PublishedArtifact, PublishedArtifactReaction } from '@bike4mind/database';
 
 const { getSignedUrl } = vi.hoisted(() => ({
   getSignedUrl: vi.fn(async (key: string) => `https://signed.test/${key}`),
@@ -122,6 +122,14 @@ describe('listExplorePages (real database)', () => {
     expect(ids(await list(owner, { tab: 'views', lens: 'useful' }))[0]).toBe(useful);
   });
 
+  it('ranks a lens on New by all-time counts', async () => {
+    const owner = await makeUser({ name: 'Ana Lima' });
+    const recent = await makePage(owner, { exploreStats: { ...stats(1), month: period(1, { hot: 9 }) } });
+    const allTime = await makePage(owner, { reactionCounts: { hot: 20, useful: 0, beautiful: 0, mindblown: 0 } });
+
+    expect(ids(await list(owner, { tab: 'new', lens: 'hot' }))).toEqual([allTime, recent]);
+  });
+
   it('pages Most viewed past the first page without losing or repeating a page', async () => {
     const owner = await makeUser({ name: 'Ana Lima' });
     const byViews = [];
@@ -184,7 +192,11 @@ describe('listExplorePages (real database)', () => {
       viewCount: 40,
       dailyViews: [{ day: '2026-12-17', count: 3 }],
       exploreStats: { ...stats(3), day: period(3, { hot: 2 }) },
+      reactionCounts: { hot: 5, useful: 0, beautiful: 1, mindblown: 0 },
     });
+    await PublishedArtifactReaction.create({ publicId, userId: viewer, type: 'useful' });
+    await PublishedArtifactReaction.create({ publicId, userId: viewer, type: 'hot' });
+    await PublishedArtifactReaction.create({ publicId, userId: owner, type: 'beautiful' });
 
     const [item] = (await list(viewer, { tab: 'new' })).items;
 
@@ -196,8 +208,8 @@ describe('listExplorePages (real database)', () => {
       viewCount: 40,
       periodViews: 3,
       dailyViews: [0, 0, 0, 0, 0, 0, 3],
-      reactionCounts: { hot: 2, useful: 0, beautiful: 0, mindblown: 0 },
-      myReactions: [],
+      reactionCounts: { hot: 5, useful: 0, beautiful: 1, mindblown: 0 },
+      myReactions: ['hot', 'useful'],
       isOwn: false,
       publisher: { type: 'user', id: owner, displayName: 'Ana Lima', avatarUrl: null },
     });

@@ -2,10 +2,14 @@ import { Box, Button, Tooltip, Typography } from '@mui/joy';
 import InfoRoundedIcon from '@mui/icons-material/InfoRounded';
 import type { ISessionDocument } from '@bike4mind/common';
 import { useCreditPayerNote } from './CreditPayerNote';
-import { STATUS_ITEM_HEIGHT, useStatusLineCompact } from './SessionBottom/ComposerStatusLine';
+import {
+  STATUS_ITEM_HEIGHT,
+  statusItemVars,
+  useStatusLineCompact,
+  useStatusWarningColor,
+} from './SessionBottom/ComposerStatusLine';
 import { FC, useState } from 'react';
 import CreditIcon from '../svgs/icons/CreditIcon';
-import { orange } from '@client/app/utils/themes/colors';
 import BillingModal from '../subscription/BillingModal';
 import { useEffectiveCredits } from '@client/app/hooks/useEffectiveCredits';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
@@ -44,6 +48,7 @@ export const CreditBalanceChipView: FC<{
   payerNote?: string | null;
 }> = ({ credits, lowCreditsThreshold, onClick, answersLeft, modelName, payerNote }) => {
   const color = credits <= 0 ? 'danger' : credits < lowCreditsThreshold ? 'warning' : 'neutral';
+  const warningOrange = useStatusWarningColor();
   const balanceText = balanceTooltip(credits, lowCreditsThreshold);
   // Out of room on the status line: the number without "credits" (the icon says it; the name keeps it).
   const compact = useStatusLineCompact();
@@ -115,18 +120,15 @@ export const CreditBalanceChipView: FC<{
           fontSize: '12px',
           fontWeight: 400,
           fontVariantNumeric: 'tabular-nums',
-          ...(color === 'neutral' && {
-            '--variant-plainColor': 'var(--joy-palette-text-tertiary)',
-            '--variant-plainHoverColor': 'var(--joy-palette-text-secondary)',
-          }),
-          // Low: the same orange and neutral hover as Research Mode's no-models state
-          // (ResearchModeIndicator), not the paler warning.plainColor.
-          ...(color === 'warning' && {
-            '--variant-plainColor': orange[450],
-            '--variant-plainHoverColor': orange[450],
-            '--variant-plainHoverBg': 'var(--joy-palette-neutral-plainHoverBg)',
-            '--variant-plainActiveBg': 'var(--joy-palette-neutral-plainActiveBg)',
-          }),
+          // The line's shared text and hover colours (ComposerStatusLine); low is the same orange as
+          // Research Mode without models, empty keeps Joy's danger text over the shared hover.
+          ...statusItemVars(
+            color === 'warning'
+              ? warningOrange
+              : color === 'danger'
+                ? 'var(--joy-palette-danger-plainColor)'
+                : undefined
+          ),
         }}
       >
         {shown}

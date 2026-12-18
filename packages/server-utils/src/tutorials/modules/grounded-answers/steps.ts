@@ -21,7 +21,7 @@ export const GROUNDED_ANSWERS_STEPS: TutorialStep[] = [
     prompt: GROUNDED_ANSWERS_PROMPT,
     // The whole composer, not Send: a phone shows Send only once the box has text.
     anchor: 'session-bottom-container',
-    // With the status line above it, so the card leaves the "1 notebook file" chip there in view.
+    // With the status line above it, so the card leaves the "1 file" chip there in view.
     anchorScope: '[data-testid="session-bottom"]',
     placement: 'above',
     title: 'Ask about it',
@@ -33,7 +33,7 @@ export const GROUNDED_ANSWERS_STEPS: TutorialStep[] = [
     anchor: 'session-files-btn',
     placement: 'above',
     title: 'Check the source',
-    body: 'The answer quotes the row it used. This lists the files in this notebook, so you can open the file and check.',
+    body: 'The answer quotes the row it used. This lists the files in this chat, so you can open the file and check.',
   },
   {
     id: 'grounded-answers-done',

@@ -1430,6 +1430,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/publish/artifact/upload-url` | POST | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/artifacts` | GET, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 2: `components/artifacts/library/ArtifactManageAccessModal.tsx`, `utils/publishApi.ts` |
 | `/api/publish/artifacts/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
+| `/api/publish/artifacts/[id]/reactions/[type]` | PUT, DELETE | jwt | - | - | no | - | 0 |
 | `/api/publish/artifacts/[id]/report` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/event` | POST | optional | - | - | no | - | 0 |
 | `/api/publish/fabfile` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |

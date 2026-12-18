@@ -56,6 +56,9 @@ const navTagSx = {
   // 13px, as on the Gears page's credit chips.
   fontSize: '13px',
   pointerEvents: 'none',
+  // Ellipsizes (Joy's label slot) when even a line of its own is too narrow; the full text stays in the DOM.
+  minWidth: 0,
+  maxWidth: '100%',
 } as const;
 
 /** Start here, and the tags overlays put on their rows: an invitation, outlined in the primary blue. */
