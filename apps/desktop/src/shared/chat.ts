@@ -1068,7 +1068,7 @@ export interface ChatChildReport {
 export interface ChatChildWaiting {
   sessionId: string;
   reason?: 'approval' | 'decision' | 'message';
-  /** The parked call, e.g. "bash gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
+  /** The parked call, e.g. "Run gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
   summary?: string;
 }
 
@@ -1933,6 +1933,11 @@ interface ChatSessionMeta {
   /** Explicit consent to copy this session and its pages into the rebuildable local index. */
   historyEnabled?: boolean;
   /**
+   * A Chat session started as temporary: it is never listed, synced with the web or indexed, and is
+   * deleted once the user leaves it (and on the next launch or quit). Write-once, at creation.
+   */
+  temporary?: true;
+  /**
    * The Studio production this session directs (the Direct button). Every turn offers the production tools and
    * carries the director context, as a web notebook with productionCompositionId does. Write-once, at creation.
    */
@@ -2000,6 +2005,25 @@ export interface ChatSession extends ChatSessionMeta {
    */
   eventCursor?: EventCursor;
 }
+
+/** The formats a conversation can be exported as, in the order the Export menu lists them. */
+export const CHAT_SESSION_EXPORT_FORMATS = ['docx', 'html', 'md', 'txt', 'json'] as const;
+export type ChatSessionExportFormat = (typeof CHAT_SESSION_EXPORT_FORMATS)[number];
+
+/** The name of each format in the Export menu. */
+export const CHAT_SESSION_EXPORT_FORMAT_LABELS: Record<ChatSessionExportFormat, string> = {
+  docx: 'Word',
+  html: 'HTML',
+  md: 'Markdown',
+  txt: 'Plain text',
+  json: 'JSON',
+};
+
+/** The format as it reads mid-sentence, as in the failure message. */
+export const CHAT_SESSION_EXPORT_FORMAT_NOUNS: Record<ChatSessionExportFormat, string> = {
+  ...CHAT_SESSION_EXPORT_FORMAT_LABELS,
+  txt: 'plain text',
+};
 
 /** What exporting a conversation did; `saved` is false when the user dismissed the save dialog. */
 export interface ChatSessionExportResult {

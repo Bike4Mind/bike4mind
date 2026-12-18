@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
-import type { ChatModelOption } from '@shared/chat';
+import type { ChatModelOption, ChatSessionExportResult } from '@shared/chat';
 import type { AppInfo } from '@shared/ipc';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
@@ -40,25 +40,39 @@ const session: CopyableSession = { id: '6751c0ffee1234567890abcd', model: 'claud
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let writeText: ReturnType<typeof vi.fn>;
+let exportSession: ReturnType<typeof vi.fn>;
+let revealExport: ReturnType<typeof vi.fn>;
+let sessionMarkdown: ReturnType<typeof vi.fn>;
 
-function Harness({ target = session }: { target?: CopyableSession }) {
-  const { copy, toast } = useSessionCopy(models);
+function Harness({
+  target = session,
+  exportable = false,
+  title = 'Alpha',
+}: {
+  target?: CopyableSession;
+  exportable?: boolean;
+  title?: string;
+}) {
+  const { copy, exportSession, toast } = useSessionCopy(models);
   return (
     <>
-      <SessionOverflowMenu onCopy={kind => void copy(target, kind)} />
+      <SessionOverflowMenu
+        onCopy={kind => void copy(target, kind)}
+        onExport={exportable ? format => void exportSession({ id: target.id, title }, format) : undefined}
+      />
       {toast}
     </>
   );
 }
 
-async function mount(target?: CopyableSession) {
+async function mount(target?: CopyableSession, exportable = false, title?: string) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider theme={desktopTheme}>
-        <Harness target={target} />
+        <Harness target={target} exportable={exportable} title={title} />
       </CssVarsProvider>
     );
   });
@@ -74,7 +88,15 @@ const click = (testId: string) => act(async () => get(testId).click());
 beforeEach(() => {
   writeText = vi.fn(async () => undefined);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-  Object.assign(window, { b4m: { getAppInfo: vi.fn(async () => appInfo) } });
+  exportSession = vi.fn(async (_id: string, _format: string): Promise<ChatSessionExportResult> => ({ saved: false }));
+  revealExport = vi.fn(async (_path: string) => undefined);
+  sessionMarkdown = vi.fn(async (_id: string) => '# Alpha\n');
+  Object.assign(window, {
+    b4m: {
+      getAppInfo: vi.fn(async () => appInfo),
+      chat: { exportSession, revealExport, sessionMarkdown },
+    },
+  });
 });
 
 afterEach(() => {
@@ -144,5 +166,163 @@ describe('SessionOverflowMenu with useSessionCopy', () => {
     await click('chat-header-copy-session-id-btn');
 
     expect(get('session-copy-toast').textContent).toBe("Couldn't copy to the clipboard");
+  });
+});
+
+describe('SessionOverflowMenu Export and Copy as Markdown', () => {
+  const itemIds = () =>
+    [...document.querySelectorAll('[data-testid="chat-header-menu"] [role="menuitem"]')].map(node =>
+      node.getAttribute('data-testid')
+    );
+
+  it('leaves both out when the session cannot export', async () => {
+    await mount();
+    await click('chat-header-menu-btn');
+    expect(itemIds()).toEqual(['chat-header-copy-session-id-btn', 'chat-header-copy-session-debug-btn']);
+  });
+
+  it('puts Export first, then a divider, then Copy as Markdown above the other Copy items', async () => {
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    expect(itemIds()).toEqual([
+      'chat-header-export-btn',
+      'chat-header-copy-session-markdown-btn',
+      'chat-header-copy-session-id-btn',
+      'chat-header-copy-session-debug-btn',
+    ]);
+    expect(get('chat-header-export-btn').getAttribute('aria-haspopup')).toBe('menu');
+    expect(get('chat-header-export-btn').getAttribute('aria-keyshortcuts')).toBe('L');
+    expect(document.querySelectorAll('[data-testid="chat-header-menu"] [role="separator"]')).toHaveLength(1);
+  });
+
+  it('copies the same Markdown the .md export saves, and says so', async () => {
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    await click('chat-header-copy-session-markdown-btn');
+
+    expect(sessionMarkdown).toHaveBeenCalledWith('6751c0ffee1234567890abcd');
+    expect(writeText).toHaveBeenCalledWith('# Alpha\n');
+    expect(get('session-copy-toast').textContent).toBe('Markdown copied');
+  });
+
+  it('opens the Export view on click and Right arrow, and comes back without closing', async () => {
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    await click('chat-header-export-btn');
+    expect(itemIds().slice(0, 3)).toEqual(['chat-export-back-btn', 'chat-export-docx-btn', 'chat-export-html-btn']);
+
+    await click('chat-export-back-btn');
+    expect(itemIds()[0]).toBe('chat-header-export-btn');
+
+    await act(async () => {
+      get('chat-header-export-btn').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+      );
+    });
+    expect(itemIds()[1]).toBe('chat-export-docx-btn');
+  });
+
+  it('saves in the picked format and offers to show the file', async () => {
+    exportSession.mockResolvedValueOnce({ saved: true, path: '/Users/someone/Downloads/Alpha.docx' });
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    await click('chat-header-export-btn');
+    await click('chat-export-docx-btn');
+
+    expect(exportSession).toHaveBeenCalledWith('6751c0ffee1234567890abcd', 'docx');
+    expect(get('session-copy-toast').textContent).toContain('Saved "Alpha.docx"');
+    await click('session-export-reveal-btn');
+    expect(revealExport).toHaveBeenCalledWith('/Users/someone/Downloads/Alpha.docx');
+  });
+
+  it('says nothing when the save dialog is cancelled', async () => {
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    await click('chat-header-export-btn');
+    await click('chat-export-md-btn');
+
+    expect(exportSession).toHaveBeenCalledWith('6751c0ffee1234567890abcd', 'md');
+    expect(document.querySelector('[data-testid="session-copy-toast"]')).toBeNull();
+  });
+
+  it('reports a failed export with the title and format', async () => {
+    exportSession.mockRejectedValueOnce(new Error('disk full'));
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    await click('chat-header-export-btn');
+    await click('chat-export-txt-btn');
+
+    expect(get('session-copy-toast').textContent).toBe('Could not export "Alpha" as plain text.');
+  });
+
+  it('names an untitled chat in a failure instead of quoting nothing', async () => {
+    exportSession.mockRejectedValueOnce(new Error('disk full'));
+    await mount(undefined, true, '');
+    await click('chat-header-menu-btn');
+    await click('chat-header-export-btn');
+    await click('chat-export-json-btn');
+
+    expect(get('session-copy-toast').textContent).toBe('Could not export "Untitled" as JSON.');
+  });
+
+  it('shows nothing for a save that reports no path', async () => {
+    exportSession.mockResolvedValueOnce({ saved: true });
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    await click('chat-header-export-btn');
+    await click('chat-export-md-btn');
+
+    expect(document.querySelector('[data-testid="session-copy-toast"]')).toBeNull();
+  });
+
+  it('says so when the saved file cannot be shown', async () => {
+    exportSession.mockResolvedValueOnce({ saved: true, path: 'C:\\Users\\x\\Alpha.docx' });
+    revealExport.mockRejectedValueOnce(new Error('gone'));
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    await click('chat-header-export-btn');
+    await click('chat-export-docx-btn');
+    expect(get('session-copy-toast').textContent).toContain('Saved "Alpha.docx"');
+
+    await click('session-export-reveal-btn');
+    expect(get('session-copy-toast').textContent).toBe("Couldn't show the file");
+  });
+
+  it('closes the menu once a format is picked', async () => {
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    await click('chat-header-export-btn');
+    await click('chat-export-md-btn');
+
+    expect(document.querySelector('[data-testid="chat-header-menu"] [role="menuitem"]')).toBeNull();
+  });
+
+  it('goes back from the Export view on Left arrow and Escape, without closing the menu', async () => {
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    for (const key of ['ArrowLeft', 'Escape']) {
+      await click('chat-header-export-btn');
+      await act(async () => {
+        get('chat-export-back-btn').dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        );
+      });
+      expect(itemIds()[0]).toBe('chat-header-export-btn');
+    }
+  });
+
+  it('reopens on the main items after closing from the Export view, with Word focused inside it', async () => {
+    await mount(undefined, true);
+    await click('chat-header-menu-btn');
+    await click('chat-header-export-btn');
+    expect(document.activeElement).toBe(get('chat-export-docx-btn'));
+
+    await act(async () => {
+      get('chat-export-docx-btn').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    await click('chat-header-menu-btn');
+    expect(itemIds()[0]).toBe('chat-header-export-btn');
   });
 });

@@ -155,7 +155,9 @@ export class StudioLiveService {
 
   async assertDeletable(sessionId: string): Promise<void> {
     const scope = this.deps.sessions.scopeKey();
-    if (!(await this.deps.sessions.get(sessionId))) return;
+    const session = await this.deps.sessions.get(sessionId);
+    // A temporary chat is plain Chat, never listed, so it has no Studio family or jobs to keep it for.
+    if (!session || session.temporary) return;
     if ((await this.family(sessionId)).length > 1) return;
     let cursor: string | undefined;
     do {

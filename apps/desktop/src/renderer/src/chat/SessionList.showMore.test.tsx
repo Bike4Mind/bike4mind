@@ -95,7 +95,7 @@ function render({
           onToggleArchived={() => {}}
           onSetOrchestratorLabel={() => {}}
           onRename={() => {}}
-          onDownload={() => {}}
+          onExport={() => {}}
           userSections={userSections}
           sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
         />

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { LocalGenerator, LocalStepKey } from './LocalGenerator';
+import { musicGenerator } from './audio/MusicGenerator';
+import { soundEffectsGenerator } from './audio/SoundEffectsGenerator';
 import { NO_LOCAL_GENERATOR, localGenerators, pickLocalGenerator, probeLocalSteps, usableLocalModes } from './registry';
 
 const fake = (id: string, step: LocalStepKey, probe: LocalGenerator['probe']): LocalGenerator => ({
@@ -10,8 +12,14 @@ const fake = (id: string, step: LocalStepKey, probe: LocalGenerator['probe']): L
 });
 
 describe('local generator registry', () => {
-  it('ships the local music and sound effect generators', () => {
-    expect(localGenerators.map(generator => generator.step).sort()).toEqual(['music', 'soundEffects']);
+  it('ships the full combined generator list', () => {
+    expect(localGenerators.map(generator => [generator.id, generator.step]).sort()).toEqual(
+      [
+        ['hyperframes-clips', 'clips'],
+        [musicGenerator.id, 'music'],
+        [soundEffectsGenerator.id, 'soundEffects'],
+      ].sort()
+    );
   });
 
   it('picks the first generator for the step whose probe is available', async () => {

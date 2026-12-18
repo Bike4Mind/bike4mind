@@ -8,6 +8,7 @@ import { alertableSessions, rootSessionOf } from './needsYou';
 import { ASK_USER_TOOL_NAME } from './questions';
 import { descendantsOf } from './spawnTree';
 import { describeToolInput } from './toolDetail';
+import { requestPhrase } from './toolPhrases';
 
 /*
  * The watch model: one summary of every running orchestration, built in main (main/watch) and
@@ -49,7 +50,7 @@ export interface WatchPending {
   rootId: string;
   agentTitle: string;
   orchestrationTitle: string;
-  /** Tool name and target, e.g. "bash pnpm test". */
+  /** What the call would do, in words, e.g. "Run pnpm test". */
   summary: string;
   /** May be answered from outside the app: see {@link isQuickApproval}. */
   quick: boolean;
@@ -142,7 +143,7 @@ export function isQuickApproval(call: ChatToolCall): boolean {
  */
 export function approvalSummary(call: ChatToolCall): string {
   const detail = (call.approvalDetail ?? describeToolInput(call)).trim().split(LINE_BREAK)[0] ?? '';
-  return `${call.name} ${detail}`.trim();
+  return requestPhrase(call.name, detail);
 }
 
 const isBusy = (status: ChatSessionStatus | undefined) => status === 'processing' || status === 'needs-action';
