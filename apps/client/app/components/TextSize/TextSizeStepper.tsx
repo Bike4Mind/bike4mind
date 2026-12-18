@@ -61,8 +61,9 @@ export function TextSizeStepper({ testId, inMenu = false, dense = false }: TextS
           sx={[
             menuPillButtonSx(false, dense),
             {
-              minWidth: dense ? '2.5rem' : '2.75rem',
-              px: 0.5,
+              // About as wide as a three-digit percentage, so 90% does not shrink the pill.
+              minWidth: '2.25rem',
+              px: '2px',
               fontSize: 'xs',
               fontWeight: 400,
               fontVariantNumeric: 'tabular-nums',
