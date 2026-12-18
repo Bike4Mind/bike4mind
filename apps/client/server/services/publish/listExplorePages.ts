@@ -231,15 +231,18 @@ export async function listExplorePages(input: {
   const hasMore = pagePlusOne.length > query.limit;
   const pages = pagePlusOne.slice(0, query.limit);
 
-  const rail = query.skip === 0 ? await loadRail(base, query.period) : undefined;
+  // The viewer's reactions depend on neither the rail nor the bylines, so they ride alongside the rail.
+  const [rail, myReactions] = await Promise.all([
+    query.skip === 0 ? loadRail(base, query.period) : undefined,
+    loadMyReactions(
+      viewerId,
+      pages.map(page => page.publicId)
+    ),
+  ]);
   const names = await loadBylines([
     ...pages.map(page => page.ownerId),
     ...(rail?.creators.map(creator => creator.ownerId) ?? []),
   ]);
-  const myReactions = await loadMyReactions(
-    viewerId,
-    pages.map(page => page.publicId)
-  );
   const items = await Promise.all(pages.map(page => toItem(page, query, viewerId, names, myReactions, now)));
 
   return {

@@ -134,6 +134,7 @@ export const ExploreItemSchema = z.object({
   periodViews: z.number().int().nonnegative(),
   /** Views per day for the last 7 UTC days, oldest first. */
   dailyViews: z.array(z.number().int().nonnegative()),
+  /** All-time totals, not the requested period's: the lens on New ranks by these. */
   reactionCounts: ReactionCountsSchema,
   myReactions: z.array(ExploreReactionTypeSchema),
   isOwn: z.boolean(),
