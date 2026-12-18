@@ -14,7 +14,7 @@ import type { BobApi, BobFailure, BobQuota, BobRun } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
-import { BobReportPlaceholder } from './BobReportPlaceholder';
+import { BobReport } from './BobReport';
 import { readOpenRun, writeOpenRun } from './runMemory';
 import { formatElapsed, siteHost } from './siteHost';
 import { useBobRun, type BobRunStop } from './useBobRun';
@@ -286,7 +286,19 @@ function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; o
       </Stack>
     );
   }
-  if (run.status === 'ok') return <BobReportPlaceholder run={run} onStartOver={onStartOver} />;
+  if (run.status === 'ok') {
+    return (
+      <Stack sx={{ height: '100%', minHeight: 0, mx: -3, my: -2.5 }}>
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 3, pt: 2.5 }}>
+          <Typography level="title-md" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+            {siteHost(run.url)}
+          </Typography>
+          {startOver}
+        </Stack>
+        <BobReport runId={run.runId} api={api} reportMarkdown={run.reportMarkdown} />
+      </Stack>
+    );
+  }
   if (run.status === 'failed') {
     const guide = run.errorGuide && /^https?:\/\//.test(run.errorGuide.href) ? run.errorGuide : null;
     return (
