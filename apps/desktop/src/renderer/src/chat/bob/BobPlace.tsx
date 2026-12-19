@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
-import CircularProgress from '@mui/joy/CircularProgress';
 import FormControl from '@mui/joy/FormControl';
 import FormHelperText from '@mui/joy/FormHelperText';
 import FormLabel from '@mui/joy/FormLabel';
@@ -10,12 +9,10 @@ import Input from '@mui/joy/Input';
 import LinearProgress from '@mui/joy/LinearProgress';
 import Option from '@mui/joy/Option';
 import Select from '@mui/joy/Select';
-import Stack from '@mui/joy/Stack';
 import Tab from '@mui/joy/Tab';
 import TabList from '@mui/joy/TabList';
 import TabPanel from '@mui/joy/TabPanel';
 import Tabs from '@mui/joy/Tabs';
-import Typography from '@mui/joy/Typography';
 import type {
   BobApi,
   BobCompareStartRequest,
@@ -40,7 +37,22 @@ import { useBobLists, type BobLists } from './useBobLists';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
 import { BobComparePicker, BobCompareStart, BobCompareView, BobRunPair } from './BobCompare';
+import { BobCenteredState, BobLoading, BobMark, BobPageHeader, BobScope, BobStage } from './BobFrame';
+import { FailureAlert } from './bobForms';
 import { BobReport } from './BobReport';
+import {
+  BOB_RADIUS,
+  BOB_TYPE,
+  BOB_WIDTH,
+  bobCardSx,
+  bobDockInputSx,
+  bobDockSx,
+  bobIconButtonSx,
+  bobPrimaryButtonSx,
+  bobProgressSx,
+  bobSecondaryButtonSx,
+  bobUnderlineTabsSx,
+} from './bobStyles';
 import { BobSidebar, type BobStartedRun } from './BobSidebar';
 import {
   readOpenRun,
@@ -63,35 +75,56 @@ const STOP_LINES: Partial<Record<BobRunStop['reason'], string>> = {
   unavailable: 'Bob is not available on this server right now.',
 };
 
-function CenteredState({
-  title,
-  body,
-  action,
-  testId,
-}: {
-  title: string;
-  body?: ReactNode;
-  action?: ReactNode;
-  testId: string;
-}) {
+const smallInk = { ...BOB_TYPE.small, color: 'var(--bob-ink-2)' } as const;
+
+const folderTabsSx = {
+  p: 0,
+  gap: 0.5,
+  bgcolor: 'transparent',
+  boxShadow: 'none',
+  '& .MuiTab-root': {
+    flex: 'none',
+    py: 1,
+    px: 2,
+    fontSize: '0.875rem',
+    fontWeight: 500,
+    color: 'var(--bob-ink-2)',
+    bgcolor: 'transparent',
+    border: '1px solid transparent',
+    borderBottom: 'none',
+    borderRadius: `${BOB_RADIUS.lg} ${BOB_RADIUS.lg} 0 0`,
+    '&:hover': { bgcolor: 'transparent', color: 'var(--bob-ink)' },
+    '&[aria-selected="true"]': {
+      bgcolor: 'var(--bob-panel)',
+      borderColor: 'var(--bob-line)',
+      color: 'var(--bob-ink)',
+    },
+    '&:focus-visible': { outline: '2px solid var(--bob-accent)', outlineOffset: '2px' },
+  },
+} as const;
+
+const panelSelectSx = {
+  minHeight: '2.125rem',
+  borderRadius: BOB_RADIUS.button,
+  bgcolor: 'var(--bob-panel)',
+  color: 'var(--bob-ink)',
+  boxShadow: 'inset 0 0 0 1px var(--bob-line)',
+  '&:hover': { bgcolor: 'var(--bob-panel-2)' },
+} as const;
+
+function StartHero({ title, lede }: { title: string; lede: string }) {
   return (
-    <Stack
-      spacing={0.75}
-      sx={{ maxWidth: '28rem', mx: 'auto', mt: 12, px: 2, textAlign: 'center', alignItems: 'center' }}
-      data-testid={testId}
-    >
-      <Typography level="title-md">{title}</Typography>
-      {body && (
-        <Typography level="body-sm" textColor="text.tertiary" sx={{ overflowWrap: 'anywhere' }}>
-          {body}
-        </Typography>
-      )}
-      {action && (
-        <Stack direction="row" spacing={1} sx={{ pt: 1 }}>
-          {action}
-        </Stack>
-      )}
-    </Stack>
+    <Box>
+      <Box component="h1" sx={{ ...BOB_TYPE.display, m: 0, maxWidth: '34.5rem', mb: 2.5 }}>
+        <Box component="span" sx={{ mr: '0.27em' }}>
+          <BobMark size="0.72em" />
+        </Box>
+        {title}
+      </Box>
+      <Box component="p" sx={{ ...BOB_TYPE.lede, m: 0, maxWidth: '40ch' }}>
+        {lede}
+      </Box>
+    </Box>
   );
 }
 
@@ -114,15 +147,15 @@ function BobStart({
 }) {
   const [mode, setMode] = useState<'read' | 'compare'>('read');
   return (
-    <Stack spacing={2.5} sx={{ maxWidth: '32rem', mx: 'auto', mt: 10, width: '100%' }}>
+    <BobStage centered>
       <Tabs
         value={mode}
         onChange={(_event, value) => {
           if (!submitting && (value === 'read' || value === 'compare')) setMode(value);
         }}
-        sx={{ bgcolor: 'transparent', gap: 2.5 }}
+        sx={{ bgcolor: 'transparent', gap: 2, width: '100%', maxWidth: BOB_WIDTH.start }}
       >
-        <TabList size="sm" disableUnderline>
+        <TabList size="sm" disableUnderline sx={folderTabsSx}>
           <Tab value="read" disabled={submitting && mode !== 'read'} data-testid="bob-mode-read-tab">
             Read a site
           </Tab>
@@ -134,18 +167,16 @@ function BobStart({
           <BobReadStart api={api} lists={lists} payer={payer} start={startRead} onStarted={onStarted} />
         </TabPanel>
         <TabPanel value="compare" sx={{ p: 0 }}>
-          <Stack spacing={2.5}>
-            <Stack spacing={0.5}>
-              <Typography level="h3">Have Bob compare two sites</Typography>
-              <Typography level="body-sm" textColor="text.tertiary">
-                Bob reads your site and a competitor's side by side, then writes up where each one loses visitors.
-              </Typography>
-            </Stack>
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <StartHero
+              title="Have Bob compare two sites"
+              lede="Bob reads your site and a competitor's side by side, then writes up where each one loses visitors."
+            />
             <BobCompareStart api={api} start={startComparison} onStarted={onStarted} />
-          </Stack>
+          </Box>
         </TabPanel>
       </Tabs>
-    </Stack>
+    </BobStage>
   );
 }
 
@@ -291,18 +322,16 @@ function BobReadStart({
   const formError = failure && !urlError ? failure : null;
 
   return (
-    <Stack spacing={2.5} sx={{ width: '100%' }} data-testid="bob-start">
-      <Stack spacing={0.5}>
-        <Typography level="h3">Have Bob read a site</Typography>
-        <Typography level="body-sm" textColor="text.tertiary">
-          A panel of readers goes through the site and reports where visitors get lost. A read takes a few minutes.
-        </Typography>
-      </Stack>
+    <Box sx={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 5 }} data-testid="bob-start">
+      <StartHero
+        title="Have Bob read a site"
+        lede="A panel of readers goes through the site and reports where visitors get lost. A read takes a few minutes."
+      />
       <form onSubmit={event => void submit(event)} noValidate>
-        <Stack spacing={1.5}>
-          <FormControl error={!!urlError}>
-            <FormLabel>Website</FormLabel>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, maxWidth: '34.5rem' }}>
+          <Box sx={{ ...bobDockSx, mt: 3 }} data-invalid={urlError ? 'true' : undefined}>
             <Input
+              variant="plain"
               value={url}
               placeholder="acme.io"
               autoFocus
@@ -312,17 +341,52 @@ function BobReadStart({
                 if (urlError) setFailure(null);
               }}
               onBlur={() => suggest(urlRef.current)}
+              sx={bobDockInputSx}
               slotProps={{ input: { 'data-testid': 'bob-url-input', 'aria-label': 'Website' } }}
             />
-            {urlError && <FormHelperText data-testid="bob-url-error">{urlError}</FormHelperText>}
-          </FormControl>
+            <Button
+              type="submit"
+              variant="plain"
+              loading={starting}
+              disabled={!url.trim()}
+              sx={bobPrimaryButtonSx}
+              data-testid="bob-start-btn"
+            >
+              Start reading
+            </Button>
+          </Box>
+          {urlError && (
+            <Box sx={{ ...BOB_TYPE.small, color: 'var(--bob-error)' }} role="alert" data-testid="bob-url-error">
+              {urlError}
+            </Box>
+          )}
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+            {payer && (
+              <Box sx={smallInk} data-testid="bob-billing">
+                {`Billed to ${payer.name}`}
+              </Box>
+            )}
+            {quota && (
+              <Box sx={smallInk} data-testid="bob-quota">
+                {quotaLine(quota)}
+                {quota.lowCredits ? ' Your credits may not cover a full read.' : ''}
+              </Box>
+            )}
+            {!quota && quotaError && (
+              <Box sx={smallInk} data-testid="bob-quota-error">
+                {quotaError}
+              </Box>
+            )}
+          </Box>
           <FormControl>
-            <FormLabel>Panel</FormLabel>
+            <FormLabel sx={BOB_TYPE.label}>Panel</FormLabel>
             <Select
+              variant="plain"
               value={selected.packId}
               disabled={starting}
               onChange={(_event, value) => value && pick(value)}
               data-testid="bob-panel-select"
+              sx={panelSelectSx}
               slotProps={{ listbox: { sx: { maxHeight: '20rem' } } }}
             >
               {BOB_PACKS.map(pack => (
@@ -337,19 +401,22 @@ function BobReadStart({
               ))}
             </Select>
             {selected.source === 'router' && (
-              <FormHelperText data-testid="bob-panel-suggested">Bob suggested this panel for the site.</FormHelperText>
+              <FormHelperText sx={smallInk} data-testid="bob-panel-suggested">
+                Bob suggested this panel for the site.
+              </FormHelperText>
             )}
             {shortPanel && (
-              <FormHelperText data-testid="bob-panel-short">
+              <FormHelperText sx={smallInk} data-testid="bob-panel-short">
                 {`${shortPanel.name} has ${shortPanel.readers.length} readers. A read takes at least ${PANEL_READERS_MIN}; edit it on the Panels page.`}
               </FormHelperText>
             )}
             {currentOffer && (
-              <FormHelperText data-testid="bob-panel-offer">
+              <FormHelperText sx={smallInk} data-testid="bob-panel-offer">
                 {`Bob thinks the ${findPack(currentOffer.suggestion.suggestedPackId)?.label ?? 'another panel'} may suit this site.`}
                 <Button
                   size="sm"
                   variant="plain"
+                  sx={{ color: 'var(--bob-accent)', fontWeight: 600 }}
                   disabled={starting}
                   onClick={() => {
                     if (currentOffer.url !== urlRef.current.trim()) return;
@@ -367,41 +434,14 @@ function BobReadStart({
               </FormHelperText>
             )}
           </FormControl>
-          <Stack direction="row" spacing={1.5} alignItems="center">
-            <Button type="submit" loading={starting} disabled={!url.trim()} data-testid="bob-start-btn">
-              Start reading
-            </Button>
-            <Stack sx={{ minWidth: 0 }}>
-              {payer && (
-                <Typography level="body-xs" textColor="text.secondary" noWrap data-testid="bob-billing">
-                  {`Billed to ${payer.name}`}
-                </Typography>
-              )}
-              {quota && (
-                <Typography level="body-xs" textColor="text.tertiary" data-testid="bob-quota">
-                  {quotaLine(quota)}
-                  {quota.lowCredits ? ' Your credits may not cover a full read.' : ''}
-                </Typography>
-              )}
-              {!quota && quotaError && (
-                <Typography level="body-xs" textColor="text.tertiary" data-testid="bob-quota-error">
-                  {quotaError}
-                </Typography>
-              )}
-            </Stack>
-          </Stack>
-        </Stack>
+        </Box>
       </form>
-      {formError && (
-        <Alert
-          color={formError.kind === 'refused' ? 'warning' : 'danger'}
-          variant="soft"
-          data-testid={formError.kind === 'refused' ? 'bob-start-refusal' : 'bob-start-error'}
-        >
-          {formError.error}
-        </Alert>
-      )}
-    </Stack>
+      <FailureAlert
+        failure={formError}
+        fields={[]}
+        testId={formError?.kind === 'refused' ? 'bob-start-refusal' : 'bob-start-error'}
+      />
+    </Box>
   );
 }
 
@@ -430,47 +470,72 @@ function BobReadingProgress({
   const done = run.progress?.done ?? 0;
   const total = run.progress?.total ?? 0;
   return (
-    <Stack spacing={2.5} sx={{ maxWidth: '32rem', mx: 'auto', mt: 10, width: '100%' }} data-testid="bob-reading">
-      <Stack spacing={0.5}>
-        <Typography level="body-xs" textColor="text.tertiary">
-          Reading
-        </Typography>
-        <Typography level="h3" sx={{ overflowWrap: 'anywhere' }} data-testid="bob-reading-site">
+    <BobStage centered>
+      <Box sx={{ width: '100%', maxWidth: BOB_WIDTH.start }} data-testid="bob-reading">
+        <Box component="h1" sx={{ ...BOB_TYPE.displayReading, m: 0, mb: 4 }}>
+          Bob is reading
+        </Box>
+        <Box sx={BOB_TYPE.label}>Site</Box>
+        <Box sx={{ ...BOB_TYPE.siteName, overflowWrap: 'anywhere' }} data-testid="bob-reading-site">
           {siteHost(run.url)}
-        </Typography>
-      </Stack>
-      <Stack spacing={1}>
-        <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-          <Typography level="body-sm" aria-live="polite" data-testid="bob-reading-progress">
-            {total > 0 ? `${done} of ${total} readers done` : 'The readers are starting'}
-          </Typography>
+        </Box>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, mt: 4 }}>
+          <Box>
+            <Box sx={BOB_TYPE.label}>Progress</Box>
+            <Box
+              sx={{ ...BOB_TYPE.stat, color: 'var(--bob-live)' }}
+              aria-live="polite"
+              data-testid="bob-reading-progress"
+            >
+              {total > 0 ? `${done} of ${total} readers done` : 'The readers are starting'}
+            </Box>
+          </Box>
           {elapsed !== null && (
-            <Typography level="body-xs" textColor="text.tertiary" data-testid="bob-reading-elapsed">
-              {formatElapsed(elapsed)}
-            </Typography>
+            <Box>
+              <Box sx={BOB_TYPE.label}>Elapsed</Box>
+              <Box sx={BOB_TYPE.stat} data-testid="bob-reading-elapsed">
+                {formatElapsed(elapsed)}
+              </Box>
+            </Box>
           )}
-        </Stack>
+        </Box>
         <LinearProgress
           determinate={total > 0}
           value={total > 0 ? (done / total) * 100 : undefined}
           aria-label="Reading progress"
+          sx={{ ...bobProgressSx, mt: 4 }}
         />
-      </Stack>
-      {stopped && (
-        <Alert
-          color="warning"
-          variant="soft"
-          data-testid="bob-reading-stopped"
-          endDecorator={
-            <Button size="sm" variant="soft" color="warning" onClick={onRetry} data-testid="bob-reading-retry-btn">
-              Check again
-            </Button>
-          }
-        >
-          {STOP_LINES[stopped.reason] ?? stopped.error ?? 'Bob stopped following this read.'}
-        </Alert>
-      )}
-    </Stack>
+        {stopped && (
+          <Alert
+            variant="plain"
+            data-testid="bob-reading-stopped"
+            sx={{
+              ...BOB_TYPE.body,
+              mt: 3,
+              color: 'var(--bob-ink)',
+              bgcolor: 'var(--bob-panel)',
+              backgroundImage:
+                'linear-gradient(color-mix(in srgb, var(--bob-warn) 14%, transparent), color-mix(in srgb, var(--bob-warn) 14%, transparent))',
+              border: '1px solid color-mix(in srgb, var(--bob-warn) 45%, transparent)',
+              borderRadius: BOB_RADIUS.lg,
+            }}
+            endDecorator={
+              <Button
+                size="sm"
+                variant="plain"
+                onClick={onRetry}
+                sx={bobSecondaryButtonSx}
+                data-testid="bob-reading-retry-btn"
+              >
+                Check again
+              </Button>
+            }
+          >
+            {STOP_LINES[stopped.reason] ?? stopped.error ?? 'Bob stopped following this read.'}
+          </Alert>
+        )}
+      </Box>
+    </BobStage>
   );
 }
 
@@ -488,78 +553,106 @@ function BobRunView({
   onSettled?: (run: BobRun) => void;
 }) {
   const { run, error, stopped, retry } = useBobRun(api, runId);
+  const [actionsEl, setActionsEl] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (run && run.status !== 'reading') onSettled?.(run);
   }, [run, onSettled]);
   const startOver = (
-    <Button size="sm" variant="outlined" color="neutral" onClick={onStartOver} data-testid="bob-start-over-btn">
+    <Button variant="plain" onClick={onStartOver} sx={bobSecondaryButtonSx} data-testid="bob-start-over-btn">
       Read another site
     </Button>
   );
   if (error) {
     return (
-      <CenteredState
-        title="Could not open this read"
-        body={error}
-        action={
-          <>
-            <Button size="sm" variant="outlined" color="neutral" onClick={retry} data-testid="bob-run-retry-btn">
-              Try again
-            </Button>
-            {startOver}
-          </>
-        }
-        testId="bob-run-error"
-      />
+      <BobStage centered>
+        <BobCenteredState
+          title="Could not open this read"
+          body={error}
+          actions={
+            <>
+              <Button variant="plain" onClick={retry} sx={bobPrimaryButtonSx} data-testid="bob-run-retry-btn">
+                Try again
+              </Button>
+              {startOver}
+            </>
+          }
+          testId="bob-run-error"
+        />
+      </BobStage>
     );
   }
   if (!run) {
     return (
-      <Stack alignItems="center" spacing={1} sx={{ mt: 12 }} data-testid="bob-run-loading">
-        <CircularProgress size="sm" />
-        <Typography level="body-sm" textColor="text.tertiary">
-          Opening your read
-        </Typography>
-      </Stack>
+      <BobStage centered>
+        <BobLoading label="Opening your read" testId="bob-run-loading" />
+      </BobStage>
     );
   }
   if (run.status === 'ok') {
     return (
-      <Stack sx={{ height: '100%', minHeight: 0, mx: -3, my: -2.5 }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 3, pt: 2.5 }}>
-          <Typography level="title-md" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-            {siteHost(run.url)}
-          </Typography>
-          {startOver}
-        </Stack>
-        <Box sx={{ px: 3, pt: 1, maxHeight: '40vh', overflowY: 'auto' }}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+        <BobPageHeader
+          start={
+            <Button
+              variant="plain"
+              onClick={onStartOver}
+              aria-label="Read another site"
+              sx={bobIconButtonSx}
+              data-testid="bob-start-over-btn"
+            >
+              {'\u2190'}
+            </Button>
+          }
+          title={siteHost(run.url)}
+          endRef={setActionsEl}
+        />
+        <Box
+          sx={{
+            ...bobCardSx,
+            width: BOB_WIDTH.report,
+            mx: 'auto',
+            mt: 2,
+            maxHeight: '40vh',
+            overflowY: 'auto',
+            flex: 'none',
+            ...thinScrollbarSx,
+          }}
+        >
           <BobComparePicker api={api} runId={run.runId} onPick={candidate => onCompareWith(candidate.runId)} />
         </Box>
-        <BobReport runId={run.runId} api={api} reportMarkdown={run.reportMarkdown} />
-      </Stack>
+        <BobReport runId={run.runId} api={api} reportMarkdown={run.reportMarkdown} actionsTarget={actionsEl} />
+      </Box>
     );
   }
   if (run.status === 'failed') {
     const guide = run.errorGuide && /^https?:\/\//.test(run.errorGuide.href) ? run.errorGuide : null;
     return (
-      <CenteredState
-        title={`Bob could not read ${siteHost(run.url)}`}
-        body={
-          <>
-            {run.error ?? 'The read failed.'}
-            {guide && (
-              <>
-                {' '}
-                <ExternalLink href={guide.href} testId="bob-run-failed-guide">
-                  {guide.label}
-                </ExternalLink>
-              </>
-            )}
-          </>
-        }
-        action={startOver}
-        testId="bob-run-failed"
-      />
+      <BobStage centered>
+        <BobCenteredState
+          title={`Bob could not read ${siteHost(run.url)}`}
+          body={run.error ?? 'The read failed.'}
+          actions={
+            <>
+              {startOver}
+              {guide && (
+                <Box
+                  sx={{
+                    ...bobSecondaryButtonSx,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    '& a': { color: 'inherit', textDecoration: 'none' },
+                  }}
+                >
+                  <ExternalLink href={guide.href} testId="bob-run-failed-guide">
+                    {guide.label}
+                  </ExternalLink>
+                </Box>
+              )}
+            </>
+          }
+          testId="bob-run-failed"
+        />
+      </BobStage>
     );
   }
   return <BobReadingProgress run={run} stopped={stopped} onRetry={retry} />;
@@ -567,7 +660,9 @@ function BobRunView({
 
 type BobView = 'read' | 'panels' | 'readers';
 
-const tabPanelSx = { minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx };
+const tabPanelSx = { minHeight: 0, overflowY: 'auto', p: 0, ...thinScrollbarSx };
+
+const pageColumnSx = { maxWidth: BOB_WIDTH.page, mx: 'auto', px: 3, py: 5 };
 
 const COMPARE_PREFIX = 'compare:';
 
@@ -652,12 +747,9 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
   let body: ReactNode;
   if (pendingAtMount) {
     body = (
-      <Stack alignItems="center" spacing={1} sx={{ mt: 12 }} data-testid="bob-pending-start" role="status">
-        <CircularProgress size="sm" />
-        <Typography level="body-sm" textColor="text.tertiary">
-          Bob is starting your request
-        </Typography>
-      </Stack>
+      <BobStage centered>
+        <BobLoading label="Bob is starting your request" testId="bob-pending-start" />
+      </BobStage>
     );
   } else if (comparisonId) {
     body = <BobCompareView key={comparisonId} api={api} comparisonId={comparisonId} onStartOver={() => open(null)} />;
@@ -676,11 +768,15 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
     );
   } else {
     body = (
-      <Stack spacing={2}>
+      <Box>
         {startError && (
-          <Alert color="danger" variant="soft">
-            {startError}
-          </Alert>
+          <Box sx={{ px: 3, pt: 2 }}>
+            <FailureAlert
+              failure={{ ok: false, kind: 'failed', error: startError }}
+              fields={[]}
+              testId="bob-start-error-alert"
+            />
+          </Box>
         )}
         <BobStart
           api={api}
@@ -701,63 +797,63 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
             })
           }
         />
-      </Stack>
+      </Box>
     );
   }
   return (
-    <Stack
-      direction="row"
-      sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }}
-      data-testid="bob-place"
-    >
-      <BobSidebar
-        api={api}
-        openRunId={runId}
-        openComparisonId={comparisonId}
-        started={started}
-        settledRun={settledRun}
-        navigationDisabled={navigationDisabled}
-        onOpen={row => {
-          open(row.kind === 'run' ? row.runId : `${COMPARE_PREFIX}${row.comparisonId}`);
-          setView('read');
-        }}
-        onDeleted={onDeleted}
-      />
-      <Tabs
-        value={view}
-        onChange={(_event, value) => {
-          if (!navigationDisabled && (value === 'read' || value === 'panels' || value === 'readers')) {
-            setView(value);
-          }
-        }}
-        sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'transparent' }}
-      >
-        <TabList size="sm" disableUnderline sx={{ px: 3, pt: 1.5 }}>
-          <Tab value="read" data-testid="bob-tab-read">
-            Runs
-          </Tab>
-          <Tab value="panels" disabled={navigationDisabled} data-testid="bob-tab-panels">
-            Panels
-          </Tab>
-          <Tab value="readers" disabled={navigationDisabled} data-testid="bob-tab-readers">
-            Readers
-          </Tab>
-        </TabList>
-        <TabPanel value="read" keepMounted sx={tabPanelSx}>
-          {body}
-        </TabPanel>
-        <TabPanel value="panels" sx={tabPanelSx}>
-          <Box sx={{ maxWidth: '40rem', mx: 'auto' }}>
-            <BobPanels key={payer?.id} api={api} lists={lists} />
-          </Box>
-        </TabPanel>
-        <TabPanel value="readers" sx={tabPanelSx}>
-          <Box sx={{ maxWidth: '40rem', mx: 'auto' }}>
-            <BobReaders key={payer?.id} api={api} lists={lists} />
-          </Box>
-        </TabPanel>
-      </Tabs>
-    </Stack>
+    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 }} data-testid="bob-place">
+      <BobScope>
+        <Box sx={{ display: 'flex', flex: 1, minWidth: 0, minHeight: 0 }}>
+          <BobSidebar
+            api={api}
+            openRunId={runId}
+            openComparisonId={comparisonId}
+            started={started}
+            settledRun={settledRun}
+            navigationDisabled={navigationDisabled}
+            onOpen={row => {
+              open(row.kind === 'run' ? row.runId : `${COMPARE_PREFIX}${row.comparisonId}`);
+              setView('read');
+            }}
+            onDeleted={onDeleted}
+          />
+          <Tabs
+            value={view}
+            onChange={(_event, value) => {
+              if (!navigationDisabled && (value === 'read' || value === 'panels' || value === 'readers')) {
+                setView(value);
+              }
+            }}
+            sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'transparent' }}
+          >
+            <TabList size="sm" disableUnderline sx={{ ...bobUnderlineTabsSx, px: 3, pt: 1.5 }}>
+              <Tab value="read" data-testid="bob-tab-read">
+                Runs
+              </Tab>
+              <Tab value="panels" disabled={navigationDisabled} data-testid="bob-tab-panels">
+                Panels
+              </Tab>
+              <Tab value="readers" disabled={navigationDisabled} data-testid="bob-tab-readers">
+                Readers
+              </Tab>
+            </TabList>
+            <TabPanel value="read" keepMounted sx={tabPanelSx}>
+              {body}
+            </TabPanel>
+            <TabPanel value="panels" sx={tabPanelSx}>
+              <Box sx={pageColumnSx}>
+                <BobPanels key={payer?.id} api={api} lists={lists} />
+              </Box>
+            </TabPanel>
+            <TabPanel value="readers" sx={tabPanelSx}>
+              <Box sx={pageColumnSx}>
+                <BobReaders key={payer?.id} api={api} lists={lists} />
+              </Box>
+            </TabPanel>
+          </Tabs>
+        </Box>
+      </BobScope>
+    </Box>
   );
 }
 
