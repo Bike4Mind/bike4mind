@@ -1211,6 +1211,23 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
 }
 
 /**
+ * Whether a comment inside a command or process substitution starts right after a non-blank character
+ * (`$(:;# )`). Bash 3.2, the macOS `/bin/bash`, reads that `#` as an ordinary character, so a `)` in the
+ * "comment" ends the substitution and the rest of the line runs as code the parse never listed.
+ */
+function holdsGluedSubstitutionComment(root: Node, command: string): boolean {
+  return root.descendantsOfType('comment').some(comment => {
+    if (comment === null || comment.startIndex === 0 || !/[^\s]/.test(command.charAt(comment.startIndex - 1))) {
+      return false;
+    }
+    for (let up = comment.parent; up !== null; up = up.parent) {
+      if (up.type === 'command_substitution' || up.type === 'process_substitution') return true;
+    }
+    return false;
+  });
+}
+
+/**
  * Whether the script can assign a variable whose name the text does not spell out: an ANSI-C quote, the
  * alias and command hash tables, a nameref, or a computed or brace-expanded name given to a builtin that
  * assigns by name. `text` has its quotes and backslashes removed.
@@ -11622,7 +11639,7 @@ export async function scanShell(
       }
     }
     if (homeGuessed) return null;
-    if (holdsUncoveredSubstitutionText(tree.rootNode)) {
+    if (holdsUncoveredSubstitutionText(tree.rootNode) || holdsGluedSubstitutionComment(tree.rootNode, command)) {
       unreadCode = true;
       unreadOperands++;
     }
