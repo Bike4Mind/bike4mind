@@ -7,7 +7,8 @@ export interface AppUpdateController {
   blockedBy: UpdateBusyReport | null;
   /** A download this view watched fell back to the offer. Cleared by the next try or by `dismiss`. */
   downloadFailed: boolean;
-  check: () => void;
+  /** Resolves once main's check has settled, so a view can tell when its own press finished. */
+  check: () => Promise<void>;
   download: () => void;
   /** Asks main to restart. Returns true when the app is going; false means `blockedBy` is set. */
   install: (force: boolean) => Promise<boolean>;
@@ -42,7 +43,7 @@ export function useAppUpdate(): AppUpdateController {
     return window.b4m.update.onStateChanged(receive);
   }, []);
 
-  const check = useCallback(() => void window.b4m.update.check(), []);
+  const check = useCallback(() => window.b4m.update.check(), []);
   const download = useCallback(() => void window.b4m.update.download(), []);
 
   const install = useCallback(async (force: boolean) => {
