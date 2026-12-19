@@ -20,6 +20,29 @@ const locatedAt =
   async () => ({ path, real });
 
 describe('GitHubTokenCache', () => {
+  it('knows a missing login only from a current read, without reading', async () => {
+    let now = 0;
+    let login: GitHubCredentials | null = null;
+    const read = vi.fn(async () => login);
+    const cache = new GitHubTokenCache(
+      read,
+      () => now,
+      async () => AT,
+      async () => SIGNED_IN
+    );
+
+    expect(cache.knownMissing()).toBe(false);
+    expect(read).not.toHaveBeenCalled();
+    await cache.get();
+    expect(cache.knownMissing()).toBe(true);
+    now = 60_000;
+    expect(cache.knownMissing()).toBe(false);
+    login = LOGIN;
+    await cache.get();
+    expect(cache.knownMissing()).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('reads once, shares a read in flight, and reads again after ten minutes', async () => {
     let now = 0;
     const read = vi.fn(async () => LOGIN);

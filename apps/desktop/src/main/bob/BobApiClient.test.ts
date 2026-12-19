@@ -1,7 +1,7 @@
 import { SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
-import { BobApiClient, BobApiError } from './BobApiClient';
+import { BobApiClient, BobApiError, nextHistoryCursor } from './BobApiClient';
 
 const RUN_ID = '0b9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
 
@@ -20,7 +20,13 @@ const run = {
   visibility: null,
 };
 
-function clientWith(api: { get?: unknown; post?: unknown; getAxiosInstance?: unknown }) {
+function clientWith(api: {
+  get?: unknown;
+  post?: unknown;
+  put?: unknown;
+  delete?: unknown;
+  getAxiosInstance?: unknown;
+}) {
   return new BobApiClient(api as unknown as AuthenticatedApiClient);
 }
 
@@ -196,16 +202,14 @@ describe('BobApiClient', () => {
   });
 
   it("keeps a re-check's 409 and 429 refusals in Bob's words, with their limit and wait", async () => {
-    const crawl = vi
-      .fn()
-      .mockRejectedValue(
-        httpError(409, {
-          ok: false,
-          error: 'This site asks Bob to wait 30 seconds.',
-          limit: 'crawl-delay',
-          retryAfterMs: 30_000,
-        })
-      );
+    const crawl = vi.fn().mockRejectedValue(
+      httpError(409, {
+        ok: false,
+        error: 'This site asks Bob to wait 30 seconds.',
+        limit: 'crawl-delay',
+        retryAfterMs: 30_000,
+      })
+    );
     expect((await failureOf(clientWith({ post: crawl }).recheck({ runId: RUN_ID, checkId: 'x' }))).toFailure()).toEqual(
       {
         ok: false,
@@ -221,16 +225,14 @@ describe('BobApiClient', () => {
     expect(
       (await failureOf(clientWith({ post: notRecheckable }).recheck({ runId: RUN_ID, checkId: 'x' }))).toFailure()
     ).toEqual({ ok: false, kind: 'refused', error: 'Security checks cannot be re-checked.' });
-    const busy = vi
-      .fn()
-      .mockRejectedValue(
-        httpError(429, {
-          ok: false,
-          error: 'A re-check on this run is already running.',
-          limit: 'busy',
-          retryAfterMs: 2_000,
-        })
-      );
+    const busy = vi.fn().mockRejectedValue(
+      httpError(429, {
+        ok: false,
+        error: 'A re-check on this run is already running.',
+        limit: 'busy',
+        retryAfterMs: 2_000,
+      })
+    );
     expect(await failureOf(clientWith({ post: busy }).recheck({ runId: RUN_ID, checkId: 'x' }))).toMatchObject({
       kind: 'refused',
       limit: 'busy',
@@ -246,6 +248,173 @@ describe('BobApiClient', () => {
     );
   });
 
+  describe('history', () => {
+    const OTHER_ID = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+    const single = (runId: string, createdAt: string, favorite = false) => ({
+      kind: 'run',
+      runId,
+      url: 'https://acme.io',
+      createdAt,
+      favorite,
+    });
+    const comparison = {
+      kind: 'comparison',
+      comparisonId: OTHER_ID,
+      you: 'https://acme.io',
+      them: 'https://rival.io',
+      youRunId: RUN_ID,
+      themRunId: OTHER_ID,
+      createdAt: '2026-12-17T00:00:00.000Z',
+      favorite: false,
+    };
+
+    it('lists the recent page with favorites and builds the cursor past its oldest single', async () => {
+      const get = vi.fn().mockResolvedValue({
+        ok: true,
+        runs: [
+          single(OTHER_ID, '2026-12-01T00:00:00.000Z', true),
+          { ...single(RUN_ID, '2026-12-10T00:00:00.000Z'), secret: 'x' },
+          comparison,
+          { kind: 'mystery' },
+        ],
+        more: true,
+      });
+      const page = await clientWith({ get }).listHistory('recent');
+      expect(get.mock.calls[0][1].params).toEqual({ list: 'recent', limit: 20, favorites: 1 });
+      expect(page.rows.map(row => row.kind)).toEqual(['run', 'run', 'comparison']);
+      expect(page.rows[1]).not.toHaveProperty('secret');
+      expect(page.cursor).toEqual({ before: '2026-12-10T00:00:00.001Z', exclude: [RUN_ID] });
+    });
+
+    it('sends the cursor for an older page, and none once the server says no more', async () => {
+      const get = vi.fn().mockResolvedValue({ ok: true, runs: [], more: false });
+      const page = await clientWith({ get }).listHistory('recent', {
+        before: '2026-12-10T00:00:00.001Z',
+        exclude: [RUN_ID],
+      });
+      expect(get.mock.calls[0][1].params).toMatchObject({ before: '2026-12-10T00:00:00.001Z', exclude: RUN_ID });
+      expect(page.cursor).toBeNull();
+    });
+
+    it('reads the archived list whole, without favorites or a cursor', async () => {
+      const get = vi.fn().mockResolvedValue({ ok: true, runs: [single(RUN_ID, '2026-12-10T00:00:00.000Z')] });
+      const page = await clientWith({ get }).listHistory('archived');
+      expect(get.mock.calls[0][1].params).toEqual({ list: 'archived', limit: 200 });
+      expect(page.cursor).toBeNull();
+    });
+
+    it('fails a list answered in another shape', async () => {
+      const get = vi.fn().mockResolvedValue({ ok: true, items: [] });
+      expect((await failureOf(clientWith({ get }).listHistory('recent'))).kind).toBe('failed');
+    });
+
+    it('carries the excluded ids on when two pages share an edge', () => {
+      const prev = { before: '2026-12-10T00:00:00.001Z', exclude: [RUN_ID] };
+      const rows = [single(OTHER_ID, '2026-12-10T00:00:00.000Z')] as Parameters<typeof nextHistoryCursor>[1];
+      expect(nextHistoryCursor(prev, rows, true)).toEqual({ before: prev.before, exclude: [RUN_ID, OTHER_ID] });
+      expect(nextHistoryCursor(prev, [], true)).toBeNull();
+    });
+  });
+
+  it('patches a run and keeps a full Favorites as a refusal', async () => {
+    const patch = vi.fn().mockResolvedValue({ data: { ok: true, favorite: true } });
+    await clientWith({ getAxiosInstance: () => ({ patch }) }).updateRun(RUN_ID, { favorite: true });
+    expect(patch.mock.calls[0][0]).toBe('/api/premium-bob/bob-run');
+    expect(patch.mock.calls[0][1]).toEqual({ favorite: true });
+    expect(patch.mock.calls[0][2].params).toEqual({ id: RUN_ID });
+
+    const line = 'Favorites holds 50 reports and comparisons, archived ones included.';
+    const full = vi.fn().mockRejectedValue(httpError(409, { ok: false, error: line }));
+    const error = await failureOf(
+      clientWith({ getAxiosInstance: () => ({ patch: full }) }).updateRun(RUN_ID, { favorite: true })
+    );
+    expect(error.toFailure()).toEqual({ ok: false, kind: 'refused', error: line });
+  });
+
+  it('deletes a run, treats one already gone as done, and refuses one still reading', async () => {
+    const del = vi.fn().mockResolvedValue({ ok: true });
+    await clientWith({ delete: del }).deleteRun(RUN_ID);
+    expect(del.mock.calls[0][0]).toBe('/api/premium-bob/bob-run');
+    expect(del.mock.calls[0][1].params).toEqual({ id: RUN_ID });
+
+    const gone = vi.fn().mockRejectedValue(httpError(404, { ok: false, error: 'Run not found.' }));
+    await expect(clientWith({ delete: gone }).deleteRun(RUN_ID)).resolves.toBeUndefined();
+
+    const line = 'This report is still being read. Delete it once it is finished.';
+    const reading = vi.fn().mockRejectedValue(httpError(409, { ok: false, error: line }));
+    expect((await failureOf(clientWith({ delete: reading }).deleteRun(RUN_ID))).toFailure()).toEqual({
+      ok: false,
+      kind: 'refused',
+      error: line,
+    });
+    const absent = vi.fn().mockRejectedValue(hostUnmatchedRoute());
+    expect((await failureOf(clientWith({ delete: absent }).deleteRun(RUN_ID))).kind).toBe('unavailable');
+  });
+
+  it('publishes a report copy with a PUT to bob-republish, reading private for an unknown visibility', async () => {
+    const put = vi.fn().mockResolvedValue({
+      ok: true,
+      fullId: 'c1',
+      fullPath: '/p/u/u1/bob-report-c1',
+      fullVisibility: 'organization',
+      republished: true,
+    });
+    expect(await clientWith({ put }).publishReport(RUN_ID)).toEqual({
+      fullId: 'c1',
+      fullPath: '/p/u/u1/bob-report-c1',
+      fullVisibility: 'organization',
+      republished: true,
+    });
+    expect(put.mock.calls[0][0]).toBe('/api/premium-bob/bob-republish');
+    expect(put.mock.calls[0][1]).toBeUndefined();
+    expect(put.mock.calls[0][2].params).toEqual({ id: RUN_ID });
+    const odd = vi.fn().mockResolvedValue({ ok: true, fullId: 'c1', fullPath: '/p/x', fullVisibility: 'public' });
+    expect((await clientWith({ put: odd }).publishReport(RUN_ID)).fullVisibility).toBe('private');
+  });
+
+  it("keeps a report publish refusal in Bob's words, and fails an unreadable answer", async () => {
+    const line = 'This report has no published copy to publish again.';
+    const put = vi.fn().mockRejectedValue(httpError(409, { ok: false, error: line }));
+    expect((await failureOf(clientWith({ put }).publishReport(RUN_ID))).toFailure()).toEqual({
+      ok: false,
+      kind: 'refused',
+      error: line,
+    });
+    const limited = vi
+      .fn()
+      .mockRejectedValue(httpError(429, { ok: false, error: 'Slow down.' }, { 'retry-after': '30' }));
+    expect(await failureOf(clientWith({ put: limited }).publishReport(RUN_ID))).toMatchObject({
+      kind: 'refused',
+      retryAfterMs: 30_000,
+    });
+    const signedOut = vi.fn().mockRejectedValue(httpError(401, { ok: false, error: 'Authentication required.' }));
+    expect((await failureOf(clientWith({ put: signedOut }).publishReport(RUN_ID))).kind).toBe('signed-out');
+    const shapeless = vi.fn().mockResolvedValue({ ok: true, fullId: 'c1' });
+    expect((await failureOf(clientWith({ put: shapeless }).publishReport(RUN_ID))).kind).toBe('failed');
+  });
+
+  it('publishes a comparison with a PUT to bob-compare, and refuses one that has not finished', async () => {
+    const put = vi.fn().mockResolvedValue({ ok: true, publicId: 'p1', path: '/p/u/u1/bob-compare-x' });
+    expect(await clientWith({ put }).publishComparison(RUN_ID)).toEqual({
+      publicId: 'p1',
+      path: '/p/u/u1/bob-compare-x',
+    });
+    expect(put.mock.calls[0][0]).toBe('/api/premium-bob/bob-compare');
+    expect(put.mock.calls[0][2].params).toEqual({ id: RUN_ID });
+    const line = 'This comparison is not finished yet. Share it once both sides are done.';
+    const unfinished = vi.fn().mockRejectedValue(httpError(409, { ok: false, error: line }));
+    expect((await failureOf(clientWith({ put: unfinished }).publishComparison(RUN_ID))).toFailure()).toEqual({
+      ok: false,
+      kind: 'refused',
+      error: line,
+    });
+    const missing = vi.fn().mockRejectedValue(httpError(404, { ok: false, error: 'Comparison not found.' }));
+    expect(await failureOf(clientWith({ put: missing }).publishComparison(RUN_ID))).toMatchObject({
+      kind: 'failed',
+      message: 'Comparison not found.',
+    });
+  });
+
   it('probes availability without starting anything', async () => {
     const get = vi.fn().mockResolvedValue({ ok: true, reportCount: 0, fullReportCount: 0 });
     expect(await clientWith({ get }).probe()).toBe('available');
@@ -258,5 +427,111 @@ describe('BobApiClient', () => {
     expect(await clientWith({ get: otherMiss }).probe()).toBe('unavailable');
     const refused = vi.fn().mockRejectedValue(httpError(403, { ok: false, error: 'Bob is not enabled for you.' }));
     expect(await clientWith({ get: refused }).probe()).toBe('available');
+  });
+
+  describe('comparisons', () => {
+    const THEM_ID = '1c9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
+    const COMPARISON_ID = '2d9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
+    const ids = {
+      comparisonId: COMPARISON_ID,
+      you: { url: 'acme.io', runId: RUN_ID },
+      them: { url: 'rival.io', runId: THEM_ID },
+    };
+
+    it('starts a comparison with all three ids and the selected org', async () => {
+      const post = vi.fn().mockResolvedValue({ ok: true, comparisonId: COMPARISON_ID });
+      await clientWith({ post }).startComparison({ ...ids, organizationId: 'org1' });
+      await clientWith({ post }).startComparison({ ...ids, organizationId: null });
+      await clientWith({ post }).startComparison(ids);
+      expect(post.mock.calls[0][0]).toBe('/api/premium-bob/bob-compare');
+      expect(post.mock.calls[0][1]).toEqual({ ...ids, organizationId: 'org1' });
+      expect(post.mock.calls[1][1]).toEqual({ ...ids, organizationId: null });
+      expect(post.mock.calls[2][1]).toEqual(ids);
+    });
+
+    it('requires a positive comparison start acknowledgement', async () => {
+      const post = vi.fn().mockResolvedValue({ comparisonId: COMPARISON_ID });
+      await expect(clientWith({ post }).startComparison(ids)).rejects.toThrow('did not confirm the comparison start');
+    });
+
+    it("throws a refused start in Bob's words, and keeps the side a 400 names", async () => {
+      const post = vi.fn().mockResolvedValue({ ok: false, error: 'You have used your runs today.' });
+      expect((await failureOf(clientWith({ post }).startComparison(ids))).toFailure()).toEqual({
+        ok: false,
+        kind: 'refused',
+        error: 'You have used your runs today.',
+      });
+      const missing = vi
+        .fn()
+        .mockRejectedValue(httpError(400, { ok: false, error: "Bob couldn't find rival.invalid.", field: 'them' }));
+      expect((await failureOf(clientWith({ post: missing }).startComparison(ids))).toFailure()).toEqual({
+        ok: false,
+        kind: 'failed',
+        error: "Bob couldn't find rival.invalid.",
+        field: 'them',
+      });
+    });
+
+    it('reads a comparison through the agent view', async () => {
+      const comparison = {
+        comparisonId: COMPARISON_ID,
+        status: 'reading',
+        you: run,
+        them: null,
+        summaryMarkdown: null,
+        appPath: `/bob?compare=${COMPARISON_ID}`,
+        internal: 'x',
+      };
+      const get = vi.fn().mockResolvedValue({ ok: true, comparison });
+      const read = await clientWith({ get }).getComparison(COMPARISON_ID);
+      expect(get.mock.calls[0][0]).toBe('/api/premium-bob/bob-compare');
+      expect(get.mock.calls[0][1].params).toEqual({ id: COMPARISON_ID, view: 'agent' });
+      expect(read.comparisonId).toBe(COMPARISON_ID);
+      expect(read.them).toBeNull();
+      expect(read).not.toHaveProperty('internal');
+    });
+
+    it('fails a comparison answered in a shape it does not read', async () => {
+      const get = vi.fn().mockResolvedValue({ ok: true, comparison: { nope: 1 } });
+      expect((await failureOf(clientWith({ get }).getComparison(COMPARISON_ID))).kind).toBe('failed');
+    });
+
+    it('lists compare candidates for a run', async () => {
+      const candidate = {
+        runId: THEM_ID,
+        url: 'https://rival.io',
+        createdAt: '2026-12-17T00:00:00.000Z',
+        panel: true,
+        machineRead: true,
+      };
+      const get = vi.fn().mockResolvedValue({ ok: true, anchor: { createdAt: null }, candidates: [candidate] });
+      expect(await clientWith({ get }).getCompareCandidates(RUN_ID)).toEqual([candidate]);
+      expect(get.mock.calls[0][0]).toBe('/api/premium-bob/bob-run');
+      expect(get.mock.calls[0][1].params).toEqual({ compare: RUN_ID });
+
+      const bad = vi.fn().mockResolvedValue({ ok: true, candidates: [{ runId: 1 }] });
+      expect((await failureOf(clientWith({ get: bad }).getCompareCandidates(RUN_ID))).kind).toBe('failed');
+    });
+
+    it('lists recent rows with the limit, dropping rows of an unknown kind', async () => {
+      const get = vi.fn().mockResolvedValue({
+        ok: true,
+        runs: [
+          { runId: RUN_ID, url: 'https://acme.io', createdAt: '2026-12-17T00:00:00.000Z' },
+          { kind: 'comparison', comparisonId: COMPARISON_ID, you: 'acme.io', them: 'rival.io' },
+          { kind: 'mystery', id: 'x' },
+        ],
+      });
+      const rows = await clientWith({ get }).listRecent(5);
+      expect(get.mock.calls[0][1].params).toEqual({ list: 'recent', limit: 5 });
+      expect(rows).toHaveLength(2);
+      expect(rows[1]).toMatchObject({ kind: 'comparison', comparisonId: COMPARISON_ID });
+    });
+
+    it('omits the limit when none is given', async () => {
+      const get = vi.fn().mockResolvedValue({ ok: true, runs: [] });
+      await clientWith({ get }).listRecent();
+      expect(get.mock.calls[0][1].params).toEqual({ list: 'recent' });
+    });
   });
 });

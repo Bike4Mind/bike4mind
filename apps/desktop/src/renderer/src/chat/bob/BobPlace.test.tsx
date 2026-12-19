@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSelection } from '@shared/account';
-import type { BobApi, BobRun, BobRunChangedEvent } from '@shared/bob';
+import type { BobApi, BobHistoryRow, BobRun, BobRunChangedEvent } from '@shared/bob';
 import { BobMain } from './BobPlace';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -72,16 +72,28 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
     start: vi.fn<BobApi['start']>(async () => ({ ok: true, runId: RUN_ID })),
     read: vi.fn<BobApi['read']>(async () => ({ ok: true, run: run() })),
     quota: vi.fn<BobApi['quota']>(async () => ({ ok: true, quota: { limit: 10, left: 7, nextSlotAt: null } })),
-    screenshot: vi.fn(),
-    report: vi.fn(),
-    rechecks: vi.fn(),
-    recheck: vi.fn(),
+    screenshot: vi.fn<BobApi['screenshot']>(async () => ({ ok: false, kind: 'failed', error: 'No screenshot.' })),
+    report: vi.fn<BobApi['report']>(async () => ({ ok: false, kind: 'failed', error: 'No full report.' })),
+    rechecks: vi.fn<BobApi['rechecks']>(async () => ({ ok: false, kind: 'failed', error: 'No history.' })),
+    recheck: vi.fn<BobApi['recheck']>(async () => ({ ok: false, kind: 'failed', error: 'No re-check.' })),
+    publishReport: vi.fn<BobApi['publishReport']>(),
+    publishComparison: vi.fn<BobApi['publishComparison']>(),
+    downloadReport: vi.fn<BobApi['downloadReport']>(),
     watch: vi.fn<BobApi['watch']>(async () => ({ ok: true })),
     unwatch: vi.fn(async () => {}),
     onRunChanged: vi.fn((listener: (event: BobRunChangedEvent) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     }),
+    compareStart: vi.fn(),
+    compareRead: vi.fn(),
+    compareCandidates: vi.fn<BobApi['compareCandidates']>(async () => ({ ok: true, candidates: [] })),
+    compareWatch: vi.fn(),
+    compareUnwatch: vi.fn(async () => {}),
+    onComparisonChanged: vi.fn(() => () => {}),
+    history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [], cursor: null } })),
+    updateRun: vi.fn<BobApi['updateRun']>(async () => ({ ok: true })),
+    deleteRun: vi.fn<BobApi['deleteRun']>(async () => ({ ok: true })),
     ...overrides,
   };
   const push = (event: BobRunChangedEvent) => act(async () => listeners.forEach(listener => listener(event)));
@@ -256,6 +268,51 @@ describe('the Bob place', () => {
     expect(byTestId('bob-reading-stopped')?.textContent).toContain('The bridge went away.');
   });
 
+  it('shows the report view for a settled run and keeps start over reachable', async () => {
+    window.localStorage.setItem('b4m.bob.openRun', JSON.stringify({ a: RUN_ID }));
+    const { api } = fakeApi({
+      read: vi.fn(async () => ({ ok: true as const, run: run({ status: 'ok', reportMarkdown: 'Done.' }) })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await flush();
+    expect(byTestId('bob-report')).not.toBeNull();
+    expect(api.report).toHaveBeenCalledWith(RUN_ID);
+    await act(async () => byTestId('bob-start-over-btn')?.click());
+    expect(byTestId('bob-start')).not.toBeNull();
+  });
+
+  it('opens a settled report from history and reaches both actions with the Markdown fallback', async () => {
+    const link = 'https://app.example.com/p/u/u1/bob-report';
+    const row: BobHistoryRow = {
+      kind: 'run',
+      runId: RUN_ID,
+      url: 'https://acme.io/pricing',
+      createdAt: '2026-12-17T10:00:00.000Z',
+      favorite: false,
+    };
+    const { api } = fakeApi({
+      history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [row], cursor: null } })),
+      read: vi.fn<BobApi['read']>(async () => ({ ok: true, run: run({ status: 'ok', reportMarkdown: 'Done.' }) })),
+      publishReport: vi.fn<BobApi['publishReport']>(async () => ({
+        ok: true,
+        share: { url: link, visibility: 'private', republished: false },
+      })),
+      downloadReport: vi.fn<BobApi['downloadReport']>(async () => ({ ok: true, saved: true })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await flush();
+    await act(async () => byTestId('bob-history-row-open-btn')?.click());
+    expect(api.report).toHaveBeenCalledWith(RUN_ID);
+    expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
+    expect(api.publishReport).not.toHaveBeenCalled();
+    await act(async () => byTestId('bob-report-share-btn')?.click());
+    expect(api.publishReport).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+    expect(byTestId('bob-report-share-open')?.getAttribute('href')).toBe(link);
+    await act(async () => byTestId('bob-download-md-btn')?.click());
+    expect(api.downloadReport).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+    expect(byTestId('bob-download-saved')?.textContent).toBe('Saved');
+  });
+
   it('does not watch a run that has already settled', async () => {
     window.localStorage.setItem('b4m.bob.openRun', JSON.stringify({ a: RUN_ID }));
     const { api } = fakeApi({
@@ -265,5 +322,96 @@ describe('the Bob place', () => {
     await flush();
     expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
     expect(api.watch).not.toHaveBeenCalled();
+  });
+
+  it('files a newly started read that settles before the first status check', async () => {
+    const { api } = fakeApi({
+      read: vi.fn(async () => ({ ok: true as const, run: run({ status: 'ok', reportMarkdown: 'Done.' }) })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await start();
+
+    expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
+    expect(api.watch).not.toHaveBeenCalled();
+    expect(byTestId('bob-history-row-subtitle')).not.toBeNull();
+    expect(byTestId('bob-history-row-subtitle')?.textContent).not.toBe('Reading');
+  });
+
+  it('keeps a newer selection open when a previous report is deleted', async () => {
+    const otherId = 'f5bae2a3-493d-433f-86dc-f427397bfe16';
+    const rows: BobHistoryRow[] = [RUN_ID, otherId].map(runId => ({
+      kind: 'run',
+      runId,
+      url: 'https://acme.io',
+      createdAt: new Date().toISOString(),
+      favorite: false,
+    }));
+    let respond!: (result: Awaited<ReturnType<BobApi['deleteRun']>>) => void;
+    const { api } = fakeApi({
+      history: vi.fn(async () => ({ ok: true as const, page: { rows, cursor: null } })),
+      read: vi.fn(async (runId: string) => ({ ok: true as const, run: run({ runId, status: 'ok' }) })),
+      deleteRun: vi.fn<BobApi['deleteRun']>(() => new Promise(resolve => (respond = resolve))),
+    });
+    const clickRow = (id: string, element: string) =>
+      act(async () => document.querySelector<HTMLElement>(`[data-row-id="${id}"] [data-testid="${element}"]`)?.click());
+    await mount(<BobMain api={api} accountKey="a" />);
+    await clickRow(RUN_ID, 'bob-history-row-open-btn');
+    expect(api.report).toHaveBeenLastCalledWith(RUN_ID);
+    await clickRow(RUN_ID, 'bob-history-row-menu-btn');
+    await act(async () => byTestId('bob-history-menu-delete')?.click());
+    await act(async () => byTestId('bob-history-delete-confirm-btn')?.click());
+    await clickRow(otherId, 'bob-history-row-open-btn');
+    expect(api.report).toHaveBeenLastCalledWith(otherId);
+    await act(async () => respond({ ok: true }));
+
+    expect(api.deleteRun).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+    expect(byTestId('bob-report')).not.toBeNull();
+    expect(byTestId('bob-start')).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem('b4m.bob.openRun') ?? '{}')).toEqual({ a: otherId });
+  });
+
+  it('opens and deletes a history comparison by its comparison ID', async () => {
+    const comparisonId = '2d9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
+    const themRunId = 'f5bae2a3-493d-433f-86dc-f427397bfe16';
+    const row: BobHistoryRow = {
+      kind: 'comparison',
+      comparisonId,
+      you: 'https://acme.io',
+      them: 'https://rival.io',
+      youRunId: RUN_ID,
+      themRunId,
+      createdAt: new Date().toISOString(),
+      favorite: false,
+    };
+    const { api } = fakeApi({
+      history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [row], cursor: null } })),
+      compareRead: vi.fn<BobApi['compareRead']>(async () => ({
+        ok: true,
+        comparison: {
+          comparisonId,
+          status: 'ok',
+          summaryMarkdown: 'Comparison summary.',
+          you: run({ status: 'ok', url: row.you }),
+          them: run({ status: 'ok', runId: themRunId, url: row.them }),
+          appPath: `/bob?compare=${comparisonId}`,
+        },
+      })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await act(async () => byTestId('bob-history-row-open-btn')?.click());
+    expect(api.compareRead).toHaveBeenCalledExactlyOnceWith(comparisonId);
+    expect(api.read).not.toHaveBeenCalled();
+    expect(api.compareStart).not.toHaveBeenCalled();
+    expect(byTestId('bob-history-row-open-btn')?.getAttribute('aria-current')).toBe('true');
+    expect(byTestId('bob-compare-summary')?.textContent).toContain('Comparison summary.');
+
+    await act(async () => byTestId('bob-history-row-menu-btn')?.click());
+    await act(async () => byTestId('bob-history-menu-delete')?.click());
+    await act(async () => byTestId('bob-history-delete-confirm-btn')?.click());
+    expect(api.deleteRun).toHaveBeenCalledExactlyOnceWith(comparisonId);
+    expect(byTestId('bob-history-row-open-btn')).toBeNull();
+    expect(byTestId('bob-compare')).toBeNull();
+    expect(byTestId('bob-start')).not.toBeNull();
+    expect(JSON.parse(window.localStorage.getItem('b4m.bob.openRun') ?? '{}')).toEqual({});
   });
 });

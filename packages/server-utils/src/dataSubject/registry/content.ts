@@ -144,6 +144,20 @@ export const contentHolders = {
     kind: 'holder',
     references: [{ path: 'updatedBy', matchBy: 'userId', action: 'anonymize' }],
   },
+  // A bonus attached to a campaign; the people who created or activated it are only attribution.
+  GearPromotion: {
+    kind: 'holder',
+    references: [
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize' },
+      { path: 'activatedBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
+  GearPromotionCampaign: { kind: 'noUserData', note: 'Per-campaign bonus settings; no user reference.' },
+  // What one person earned from one campaign's bonuses. The credits themselves stay on the ledger.
+  GearPromotionEarning: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   GearStamp: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],

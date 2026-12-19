@@ -55,6 +55,63 @@ export const bobQuotaSchema = z.object({
 });
 export type BobQuota = z.infer<typeof bobQuotaSchema>;
 
+/** One two-site comparison as `GET bob-compare?id=&view=agent` answers it. */
+export const bobComparisonSchema = z.object({
+  comparisonId: z.string(),
+  status: bobRunStatusSchema,
+  you: bobRunSchema.nullable(),
+  them: bobRunSchema.nullable(),
+  summaryMarkdown: z.string().nullish(),
+  appPath: z.string(),
+});
+export type BobComparison = z.infer<typeof bobComparisonSchema>;
+
+/** Both sides read fine and Bob has not written the two up yet; the write-up lands a few minutes later. */
+export function bobComparisonAwaitsWriteUp(comparison: BobComparison): boolean {
+  return (
+    comparison.status === 'ok' &&
+    comparison.you?.status === 'ok' &&
+    comparison.them?.status === 'ok' &&
+    !comparison.summaryMarkdown
+  );
+}
+
+export const bobCompareStartRequestSchema = z
+  .object({ you: z.string().trim().min(1).max(2048), them: z.string().trim().min(1).max(2048) })
+  .strict();
+export type BobCompareStartRequest = z.infer<typeof bobCompareStartRequestSchema>;
+
+/** One of the caller's other runs `GET bob-run?compare=<runId>` offers to compare a report with. */
+export const bobCompareCandidateSchema = z.object({
+  runId: z.string(),
+  url: z.string(),
+  createdAt: z.string(),
+  panel: z.boolean(),
+  machineRead: z.boolean(),
+  label: z.string().nullish(),
+  panelName: z.string().nullish(),
+  noReport: z.boolean().nullish(),
+});
+export type BobCompareCandidate = z.infer<typeof bobCompareCandidateSchema>;
+
+/** One row of `GET bob-run?list=recent`: a single-site run, or a comparison with its two urls. */
+export const bobRecentRowSchema = z.union([
+  z.object({
+    kind: z.literal('comparison'),
+    comparisonId: z.string(),
+    you: z.string(),
+    them: z.string(),
+    createdAt: z.string().nullish(),
+  }),
+  z.object({
+    kind: z.literal('run').optional(),
+    runId: z.string(),
+    url: z.string(),
+    createdAt: z.string().nullish(),
+  }),
+]);
+export type BobRecentRow = z.infer<typeof bobRecentRowSchema>;
+
 const bobScreenAreaSchema = z.enum(['top', 'middle', 'bottom']);
 export type BobScreenArea = z.infer<typeof bobScreenAreaSchema>;
 
@@ -181,6 +238,105 @@ export type BobRecheckRequest = z.infer<typeof bobRecheckRequestSchema>;
 export const bobRecheckLimitSchema = z.enum(['cooldown', 'window', 'per-run', 'busy', 'crawl-delay']);
 export type BobRecheckLimit = z.infer<typeof bobRecheckLimitSchema>;
 
+export const bobComparisonIdSchema = bobRunIdSchema;
+
+/** Who can open a published copy signed in. Anything but `organization` reads as private, as on the web. */
+export type BobVisibility = 'private' | 'organization';
+const bobVisibilityOf = z
+  .string()
+  .nullish()
+  .transform((value): BobVisibility => (value === 'organization' ? 'organization' : 'private'));
+
+/** `PUT bob-republish?id=`: the run's live report copy, published again when it was gone. */
+export const bobReportCopySchema = z.object({
+  fullId: z.string().min(1),
+  fullPath: z.string().min(1),
+  fullVisibility: bobVisibilityOf,
+  republished: z.boolean().optional(),
+});
+export type BobReportCopy = z.infer<typeof bobReportCopySchema>;
+
+/** `PUT bob-compare?id=`: a comparison's private copy. */
+export const bobComparisonCopySchema = z.object({ publicId: z.string().min(1), path: z.string().min(1) });
+export type BobComparisonCopy = z.infer<typeof bobComparisonCopySchema>;
+
+/** A published copy as the renderer sees it: the web link main built from the server and the copy's path. */
+export interface BobShare {
+  url: string;
+  visibility: BobVisibility;
+  /** True when Bob published a fresh copy because the stored one was gone. */
+  republished: boolean;
+}
+
+export const bobHistoryListSchema = z.enum(['recent', 'archived']);
+export type BobHistoryList = z.infer<typeof bobHistoryListSchema>;
+
+/** Where the next older page of the recent list starts: before an instant, leaving out the runs already shown at it. */
+export const bobHistoryCursorSchema = z
+  .object({ before: z.iso.datetime(), exclude: z.array(bobRunIdSchema).max(100) })
+  .strict();
+export type BobHistoryCursor = z.infer<typeof bobHistoryCursorSchema>;
+
+/** Only the recent list pages; the archived list comes whole. */
+export const bobHistoryRequestSchema = z
+  .object({ list: bobHistoryListSchema, cursor: bobHistoryCursorSchema.optional() })
+  .strict()
+  .refine(request => request.list === 'recent' || request.cursor === undefined);
+export type BobHistoryRequest = z.infer<typeof bobHistoryRequestSchema>;
+
+const bobHistoryRowFields = {
+  createdAt: z.string(),
+  favorite: z.boolean(),
+  label: z.string().nullish(),
+  archivedAt: z.string().nullish(),
+  panelName: z.string().nullish(),
+};
+
+/** One row of `GET bob-run?list=`: a settled single-site run, or a comparison of two. Unknown fields are stripped. */
+export const bobHistoryRowSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('run'), runId: z.string(), url: z.string(), ...bobHistoryRowFields }),
+  z.object({
+    kind: z.literal('comparison'),
+    comparisonId: z.string(),
+    you: z.string(),
+    them: z.string(),
+    youRunId: z.string(),
+    themRunId: z.string(),
+    ...bobHistoryRowFields,
+  }),
+]);
+export type BobHistoryRow = z.infer<typeof bobHistoryRowSchema>;
+
+/** The id `bob-run?id=` takes to change or delete the row. */
+export function bobHistoryRowId(row: BobHistoryRow): string {
+  return row.kind === 'run' ? row.runId : row.comparisonId;
+}
+
+export interface BobHistoryPage {
+  rows: BobHistoryRow[];
+  /** Null when nothing older is left to ask for. */
+  cursor: BobHistoryCursor | null;
+}
+
+/** Bob's limit on a report's name, in characters. */
+export const BOB_LABEL_MAX = 80;
+
+/** A null or blank label clears the name. */
+export const bobRunUpdateSchema = z
+  .object({
+    id: bobRunIdSchema,
+    favorite: z.boolean().optional(),
+    label: z
+      .string()
+      .max(BOB_LABEL_MAX * 4)
+      .nullable()
+      .optional(),
+    archived: z.boolean().optional(),
+  })
+  .strict()
+  .refine(update => update.favorite !== undefined || update.label !== undefined || update.archived !== undefined);
+export type BobRunUpdate = z.infer<typeof bobRunUpdateSchema>;
+
 export type BobAvailability = 'available' | 'unavailable' | 'signed-out';
 
 /**
@@ -197,7 +353,7 @@ export interface BobFailure {
   retryAfterMs?: number;
   /** The re-check limit that refused the request, when it named one. */
   limit?: BobRecheckLimit;
-  /** The request field the server named as the problem (`url`), so the form shows it there. */
+  /** The request field the server named as the problem (`url`, or `you`/`them` for a comparison), so the form shows it there. */
   field?: string;
 }
 
@@ -218,6 +374,13 @@ export interface BobRunChangedEvent {
   stopped?: { reason: BobPollStopReason; error?: string };
 }
 
+/** Pushed on `bob:comparison-changed`, as BobRunChangedEvent is for a run. */
+export interface BobComparisonChangedEvent {
+  comparisonId: string;
+  comparison?: BobComparison;
+  stopped?: { reason: BobPollStopReason; error?: string };
+}
+
 export interface BobApi {
   /** Probed once per signed-in account and server, then cached. */
   availability(): Promise<BobAvailability>;
@@ -233,8 +396,29 @@ export interface BobApi {
   rechecks(runId: string): Promise<BobResult<{ rechecks: BobRecheck[] }>>;
   /** Re-check one check of a settled run. Free. */
   recheck(request: BobRecheckRequest): Promise<BobResult<{ recheck: BobRecheck }>>;
+  /** The run's report copy and its web link, publishing it again if it is gone. */
+  publishReport(runId: string): Promise<BobResult<{ share: BobShare }>>;
+  /** Publish a finished comparison and return its web link. */
+  publishComparison(comparisonId: string): Promise<BobResult<{ share: BobShare }>>;
+  /** Save the run's report as Markdown through a save dialog in main. `saved` is false when cancelled. */
+  downloadReport(runId: string): Promise<BobResult<{ saved: boolean }>>;
   /** Poll a run until it settles, pushing each change on onRunChanged. Watching twice is one poll. */
   watch(runId: string): Promise<BobResult<object>>;
   unwatch(runId: string): Promise<void>;
   onRunChanged(listener: (event: BobRunChangedEvent) => void): () => void;
+  /** Start a read of each site, linked as one comparison billed to the selected account. */
+  compareStart(request: BobCompareStartRequest): Promise<BobResult<{ comparisonId: string }>>;
+  compareRead(comparisonId: string): Promise<BobResult<{ comparison: BobComparison }>>;
+  /** The caller's other runs a report can be compared with, newest first. */
+  compareCandidates(runId: string): Promise<BobResult<{ candidates: BobCompareCandidate[] }>>;
+  /** Poll a comparison until both sides and the write-up settle, pushing each change on onComparisonChanged. */
+  compareWatch(comparisonId: string): Promise<BobResult<object>>;
+  compareUnwatch(comparisonId: string): Promise<void>;
+  onComparisonChanged(listener: (event: BobComparisonChangedEvent) => void): () => void;
+  /** One page of past runs and comparisons; the recent list carries every favorite on its first page. */
+  history(request: BobHistoryRequest): Promise<BobResult<{ page: BobHistoryPage }>>;
+  /** Label, favorite or archive a run or comparison. A full Favorites is a refusal. */
+  updateRun(update: BobRunUpdate): Promise<BobResult<object>>;
+  /** Delete a run or comparison. One still reading is a refusal; one already gone is done. */
+  deleteRun(id: string): Promise<BobResult<object>>;
 }

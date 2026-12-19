@@ -254,6 +254,21 @@ describe('renderSandboxedBundle', () => {
     });
   });
 
+  describe('theme bridge', () => {
+    it('appends the Page theme bridge after author content, inside the body', () => {
+      const html = `<html><head></head><body><h1 id="last">Hi</h1></body></html>`;
+      const { srcdoc } = renderSandboxedBundle({
+        indexHtml: html,
+        urlBase: URL_BASE,
+        origin: ORIGIN,
+        visibility: 'public',
+      });
+      expect(srcdoc).toContain(`b4m:'theme-ready'`);
+      expect(srcdoc.indexOf(`b4m:'theme-ready'`)).toBeGreaterThan(srcdoc.indexOf('id="last"'));
+      expect(srcdoc.indexOf(`b4m:'theme-ready'`)).toBeLessThan(srcdoc.indexOf('</body>'));
+    });
+  });
+
   describe('print bridge', () => {
     it('appends the bridge after author content, inside the body', () => {
       const html = `<html><head></head><body><h1 id="last">Hi</h1></body></html>`;

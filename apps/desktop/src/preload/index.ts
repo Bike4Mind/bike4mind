@@ -4,7 +4,7 @@ import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/a
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
-import type { BobRunChangedEvent } from '@shared/bob';
+import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
 import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
@@ -152,12 +152,28 @@ const api: DesktopApi = {
     report: runId => ipcRenderer.invoke(IPC_CHANNELS.bobReport, runId),
     rechecks: runId => ipcRenderer.invoke(IPC_CHANNELS.bobRechecks, runId),
     recheck: request => ipcRenderer.invoke(IPC_CHANNELS.bobRecheck, request),
+    publishReport: runId => ipcRenderer.invoke(IPC_CHANNELS.bobPublishReport, runId),
+    publishComparison: comparisonId => ipcRenderer.invoke(IPC_CHANNELS.bobPublishComparison, comparisonId),
+    downloadReport: runId => ipcRenderer.invoke(IPC_CHANNELS.bobDownloadReport, runId),
     watch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobWatch, runId),
     unwatch: runId => ipcRenderer.invoke(IPC_CHANNELS.bobUnwatch, runId),
+    history: request => ipcRenderer.invoke(IPC_CHANNELS.bobHistory, request),
+    updateRun: update => ipcRenderer.invoke(IPC_CHANNELS.bobUpdateRun, update),
+    deleteRun: id => ipcRenderer.invoke(IPC_CHANNELS.bobDeleteRun, id),
     onRunChanged: listener => {
       const handler = (_event: unknown, event: BobRunChangedEvent) => listener(event);
       ipcRenderer.on(IPC_CHANNELS.bobRunChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.bobRunChanged, handler);
+    },
+    compareStart: request => ipcRenderer.invoke(IPC_CHANNELS.bobCompareStart, request),
+    compareRead: comparisonId => ipcRenderer.invoke(IPC_CHANNELS.bobCompareRead, comparisonId),
+    compareCandidates: runId => ipcRenderer.invoke(IPC_CHANNELS.bobCompareCandidates, runId),
+    compareWatch: comparisonId => ipcRenderer.invoke(IPC_CHANNELS.bobCompareWatch, comparisonId),
+    compareUnwatch: comparisonId => ipcRenderer.invoke(IPC_CHANNELS.bobCompareUnwatch, comparisonId),
+    onComparisonChanged: listener => {
+      const handler = (_event: unknown, event: BobComparisonChangedEvent) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.bobComparisonChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.bobComparisonChanged, handler);
     },
   },
   productions: {
@@ -418,6 +434,8 @@ const api: DesktopApi = {
     confirmArchive: (question: ArchiveQuestion) => ipcRenderer.invoke(IPC_CHANNELS.chatConfirmArchive, question),
     exportSession: (sessionId: string, format: ChatSessionExportFormat) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatExportSession, sessionId, format),
+    exportReply: (sessionId: string, messageId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatExportReply, sessionId, messageId),
     revealExport: (path: string) => ipcRenderer.invoke(IPC_CHANNELS.chatRevealExport, path),
     sessionMarkdown: (sessionId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSessionMarkdown, sessionId),
     exportLocalData: () => ipcRenderer.invoke(IPC_CHANNELS.chatExportLocalData),

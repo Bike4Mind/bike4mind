@@ -14,6 +14,7 @@ export type ProfileAction =
   | 'tags'
   | 'mfaReset'
   | 'emailVerification'
+  | 'emailPreferences'
   | 'apiKeyTrust'
   | 'newAccountSpendCap'
   | 'fileEmbeddingWindowReset'

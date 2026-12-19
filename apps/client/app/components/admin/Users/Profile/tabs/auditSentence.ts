@@ -18,6 +18,8 @@ const ACTION_SENTENCES: Readonly<Record<string, string>> = {
   'user.email.verified': 'Marked email verified',
   'user.email.unverified': 'Marked email unverified',
   'user.email.verification_resent': 'Resent the verification email',
+  'user.email_preferences.reset': 'Reset email preferences',
+  'user.email_preferences.restored': 'Restored email preferences',
   'user.subscription.granted': 'Granted a subscription',
   'user.subscription.removed': 'Removed the subscription',
   'user.subscriptions.canceled': 'Canceled the Stripe subscriptions',

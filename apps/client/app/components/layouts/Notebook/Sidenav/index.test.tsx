@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -63,6 +63,7 @@ vi.mock('..', () => ({
 }));
 
 import NotebookSideNav from './index';
+import { SCROLLBAR_HIDE_DELAY_MS } from './autoHideScrollbar';
 import { premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
 
 vi.mock(
@@ -221,5 +222,25 @@ describe('NotebookSideNav coach cover', () => {
   it('leaves the closed drawer on a phone unmarked', () => {
     at(true, true, false);
     expect(cover()).toBeNull();
+  });
+});
+
+describe('sidebar scrollbar visibility', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['default body', '/other', () => screen.getByTestId('sidenav-default-body')],
+    ['overlay body', '/alpha', () => screen.getByTestId('overlay-alpha')],
+  ])('marks the shell while the %s scrolls, then clears it', (_name, path, body) => {
+    vi.useFakeTimers();
+    renderAt(path, TWO);
+    const shell = screen.getByTestId('sidenav-scroll-shell');
+    expect(shell.hasAttribute('data-scrolling')).toBe(false);
+
+    fireEvent.scroll(body());
+    expect(shell.hasAttribute('data-scrolling')).toBe(true);
+
+    act(() => vi.advanceTimersByTime(SCROLLBAR_HIDE_DELAY_MS));
+    expect(shell.hasAttribute('data-scrolling')).toBe(false);
   });
 });
