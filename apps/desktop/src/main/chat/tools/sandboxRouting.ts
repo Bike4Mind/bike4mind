@@ -1271,9 +1271,9 @@ export function namesGhAuth(scan: ShellScan): boolean {
  * call that needs the GitHub login waits until the app can hand it `GH_TOKEN`; `gh auth` always does, since it
  * manages the keychain login itself. `store-outside-roots`: a package install writes to a store the profile does
  * not let it. `store-unsafe` and `global-install`: an npm-family install that cannot run inside (sandboxInstalls.ts
- * `installDecision`). `gh-call-shape`: the call's shape is not one that gets the login (`githubLoginAllowed`), and
- * the app does not know the login to be missing; `gh-credentials` then means that no login could be read. Append-only:
- * the approval log records these.
+ * `installDecision`). `install-deferred`: every npm-family install while `installsRunInside` is off. `gh-call-shape`:
+ * the call's shape is not one that gets the login (`githubLoginAllowed`), and the app does not know the login to be
+ * missing; `gh-credentials` then means that no login could be read. Append-only: the approval log records these.
  */
 export type ProxyDeferral = 'gh-credentials' | 'gh-call-shape' | 'store-outside-roots' | InstallDeferral;
 
