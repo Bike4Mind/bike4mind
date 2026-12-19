@@ -1,5 +1,5 @@
 import { createRef, type ReactNode } from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -131,11 +131,18 @@ const typeInto = (testId: string, value: string, scope: HTMLElement = document.b
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // A bonus past its Ends reads as ended; pin the clock inside the fixtures' window.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-20T12:00:00.000Z'));
   user.current = { isAdmin: true, adminPermissions: [] };
   api.post.mockResolvedValue({ data: { id: 'b9', key: 'voice-b9', status: 'active', maxSpend: 0 } });
   api.patch.mockResolvedValue({ data: {} });
   api.put.mockResolvedValue({ data: {} });
   api.delete.mockResolvedValue({ data: undefined });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('RewardSection', () => {
@@ -350,14 +357,14 @@ describe('RewardSection', () => {
   });
 
   it('keeps the End dialog open with the server message when ending fails', async () => {
-    api.post.mockRejectedValueOnce(apiError(409, { error: 'A ended bonus cannot end.' }));
+    api.post.mockRejectedValueOnce(apiError(409, { error: "An ended bonus can't be ended." }));
     renderSection(listing([activeBonus]));
     const card = await openBonus('b1');
     fireEvent.click(within(card).getByTestId('email-job-reward-end-btn'));
     const dialog = await screen.findByTestId('email-job-reward-end-dialog');
     fireEvent.click(within(dialog).getByTestId('email-job-reward-end-dialog-confirm-btn'));
     expect(await within(dialog).findByTestId('email-job-reward-dialog-error')).toHaveTextContent(
-      'A ended bonus cannot end.'
+      "An ended bonus can't be ended."
     );
   });
 

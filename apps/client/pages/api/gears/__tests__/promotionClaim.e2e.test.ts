@@ -19,6 +19,7 @@ import {
   GearPromotionCampaign,
   GearPromotionEarning,
 } from '@bike4mind/database';
+import { USER_CREDIT_BALANCE_CAP } from '@bike4mind/common';
 import { gearPromotionRepository } from '@bike4mind/database/models/content/GearPromotionModel';
 import { promotionsByGear } from '@server/services/gears/promotions';
 
@@ -209,6 +210,48 @@ describe('POST /api/gears/claim with a promotion', () => {
       promotionState: 'claimed',
     });
     expect(await balanceOf(user.id)).toBe(500);
+  });
+
+  it('leaves the bonus claimable, uncounted, when the credit cap leaves no room', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP } });
+
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'credit_limit_reached' } });
+    expect(await balanceOf(user.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    expect(await bonusRows(user.id)).toBe(0);
+    expect(await GearPromotion.findOne({ key: 'voice-dec18' }).lean()).toMatchObject({
+      granted: { credits: 0, claims: 0 },
+    });
+    expect(await GearPromotionEarning.countDocuments({ userId: user.id })).toBe(0);
+
+    // Room again (spent below the cap): the same bonus pays in full.
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 1_000 } });
+    expect(await claim(user.id)).toMatchObject({
+      status: 200,
+      body: { creditsAwarded: 500, promotionState: 'claimed' },
+    });
+    expect(await granted()).toBe(250);
+  });
+
+  it('counts only what the credit cap let through when it credits part of the bonus', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    // Room for the gear's 250 and 50 of the bonus's 250.
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 300 } });
+
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 300, promotionState: 'claimed' },
+    });
+    expect(await balanceOf(user.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    expect(await GearPromotion.findOne({ key: 'voice-dec18' }).lean()).toMatchObject({
+      granted: { credits: 50, claims: 1 },
+    });
+    expect((await GearPromotionEarning.findOne({ userId: user.id }).lean())?.credits).toBe(50);
+    expect(
+      (await CreditTransaction.findOne({ transactionId: `gear-promo:voice-dec18:${user.id}` }).lean())?.credits
+    ).toBe(50);
   });
 
   it('pays concurrent claims from one user exactly once', async () => {

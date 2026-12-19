@@ -29,7 +29,7 @@ const SEND_PERMISSION_REASON = 'Needs the email send permission.';
 
 const bonusTitle = (row: PromotionListRow) => row.title ?? `${actionCopy(row.action).name} bonus`;
 const statusOfRow = (row: PromotionListRow) =>
-  statusOf({ status: row.status, stats: { fullyClaimed: row.fullyClaimed } });
+  statusOf({ status: row.status, endsAt: row.endsAt, stats: { fullyClaimed: row.fullyClaimed } });
 /** Pause, Resume and End apply to a running bonus with room left, as in the campaign's Reward section. */
 const canChange = (row: PromotionListRow) => isRunning(row.status) && !row.fullyClaimed;
 

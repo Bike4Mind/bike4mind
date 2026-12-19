@@ -341,6 +341,13 @@ const TRANSITIONS: Record<PromotionTransition, { from: GearPromotionStatus[]; to
   end: { from: ['active', 'paused'], to: 'ended' },
 };
 
+const TRANSITION_PAST: Record<PromotionTransition, string> = {
+  activate: 'activated',
+  pause: 'paused',
+  resume: 'resumed',
+  end: 'ended',
+};
+
 export type TransitionRequest = {
   id: string;
   transition: PromotionTransition;
@@ -366,7 +373,10 @@ export async function transitionGearPromotion(request: TransitionRequest): Promi
   }
   const before = await findPromotion(id);
   if (!from.includes(before.status)) {
-    throw new ConflictError(`A ${before.status} bonus cannot ${transition}.`, { status: before.status });
+    const article = /^[aeiou]/.test(before.status) ? 'An' : 'A';
+    throw new ConflictError(`${article} ${before.status} bonus can't be ${TRANSITION_PAST[transition]}.`, {
+      status: before.status,
+    });
   }
 
   const set: Record<string, unknown> = {};

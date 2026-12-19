@@ -40,6 +40,10 @@ const queuedAlready = (key: GearKey, promotion: string): PromotionClaimResponse 
 
 class PromotionPoolExhausted extends Error {}
 class CampaignLimitReached extends Error {}
+/** The account credit cap left no room for the bonus (addCredits clamps to it). */
+class AtCreditLimit extends Error {}
+
+const AT_CREDIT_LIMIT: PromotionClaimResponse = { status: 409, body: { error: 'credit_limit_reached' } };
 
 /** Answers for the states that refuse a claim. */
 const REFUSALS: Record<Exclude<GearPromotionState, 'ready' | 'claimed' | 'queued'>, PromotionClaimResponse> = {
@@ -92,6 +96,7 @@ export async function claimGearPromotion(
   } catch (err) {
     if (err instanceof PromotionPoolExhausted) return REFUSALS.exhausted;
     if (err instanceof CampaignLimitReached) return REFUSALS.limit_reached;
+    if (err instanceof AtCreditLimit) return AT_CREDIT_LIMIT;
     // Rolled back whole. The one outcome worth answering is a concurrent claim that won.
     const after = await evaluatePromotion(promotion, await loadPromotionContext(userId));
     if (after === 'claimed') return claimedAlready(gearKey, promotionKey);
@@ -155,11 +160,15 @@ async function payGearAndBonus(
     },
     adapters
   );
+  // The account credit cap can credit less than the bonus. Nothing credited rolls the claim back, so
+  // it stays claimable and is not counted; a partial credit counts only what landed.
+  if (bonus.outcome === 'paid' && bonus.creditsAdded <= 0) throw new AtCreditLimit();
+  const counted = bonus.outcome === 'paid' ? Math.min(bonus.creditsAdded, credits) : credits;
   // A queued bonus is owed, so it holds its share of the pool and the ceiling as a paid one does,
   // reserved once: by the claim that wrote its held row.
   if (bonus.outcome === 'paid' || (bonus.outcome === 'queued' && !alreadyHeld)) {
-    if (!(await gearPromotionRepository.reserve(String(promotion._id), credits))) throw new PromotionPoolExhausted();
-    const withinCeiling = await gearPromotionEarningRepository.reserve(promotion.campaignRef, userId, credits, ceiling);
+    if (!(await gearPromotionRepository.reserve(String(promotion._id), counted))) throw new PromotionPoolExhausted();
+    const withinCeiling = await gearPromotionEarningRepository.reserve(promotion.campaignRef, userId, counted, ceiling);
     if (!withinCeiling) throw new CampaignLimitReached();
   }
   return { gear, bonus };

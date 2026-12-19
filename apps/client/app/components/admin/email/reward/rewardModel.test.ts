@@ -126,11 +126,24 @@ describe('formFieldOf / statusOf', () => {
     fullyClaimed,
   });
 
+  const now = new Date('2026-12-20T12:00:00.000Z');
+  const future = '2026-12-25T12:00:00.000Z';
+  const past = '2026-12-20T11:59:00.000Z';
+
   it('labels a running bonus that has paid out its pool as fully claimed', () => {
-    expect(statusOf({ status: 'active', stats: stats(true) })).toEqual({
+    expect(statusOf({ status: 'active', endsAt: future, stats: stats(true) }, now)).toEqual({
       tone: 'neutral',
       label: 'Fully claimed',
     });
-    expect(statusOf({ status: 'paused', stats: stats(false) }).label).toBe('Paused');
+    expect(statusOf({ status: 'paused', endsAt: future, stats: stats(false) }, now).label).toBe('Paused');
+  });
+
+  it('labels a running bonus past its Ends as ended, as claims and the Gears page treat it', () => {
+    expect(statusOf({ status: 'active', endsAt: past, stats: stats(false) }, now)).toEqual({
+      tone: 'neutral',
+      label: 'Ended',
+    });
+    expect(statusOf({ status: 'paused', endsAt: past, stats: stats(true) }, now).label).toBe('Ended');
+    expect(statusOf({ status: 'active', endsAt: future, stats: stats(false) }, now).label).toBe('Active');
   });
 });

@@ -215,10 +215,18 @@ export const formatDay = (iso: string) => new Date(iso).toLocaleDateString('en-U
 
 export const formatWindow = (startsAt: string, endsAt: string) => `${formatDay(startsAt)} - ${formatDay(endsAt)}`;
 
-export function statusOf(bonus: { status: CampaignBonusStatus; stats: Pick<CampaignBonus['stats'], 'fullyClaimed'> }): {
+/**
+ * The chip for a bonus. A running bonus past its Ends reads as ended, since claims and the Gears page
+ * already treat it so (promotions.ts evaluates the window); its stored status only changes when ended.
+ */
+export function statusOf(
+  bonus: { status: CampaignBonusStatus; endsAt: string; stats: Pick<CampaignBonus['stats'], 'fullyClaimed'> },
+  now: Date = new Date()
+): {
   tone: AdminStatusTone;
   label: string;
 } {
+  if (isRunning(bonus.status) && new Date(bonus.endsAt) <= now) return { tone: 'neutral', label: 'Ended' };
   if (isRunning(bonus.status) && bonus.stats.fullyClaimed) return { tone: 'neutral', label: 'Fully claimed' };
   switch (bonus.status) {
     case 'active':

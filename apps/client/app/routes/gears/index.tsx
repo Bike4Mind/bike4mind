@@ -60,6 +60,7 @@ const PROMOTION_REFUSALS: Record<string, string> = {
   promotion_ended: 'This bonus has ended.',
   pool_exhausted: 'This bonus has been fully claimed.',
   campaign_limit_reached: "You've earned the most this newsletter offers.",
+  credit_limit_reached: "You're at your credit limit, so this bonus can't be added yet.",
   not_completed: 'Finish the action first, then claim.',
   not_eligible: "This bonus isn't available for your account.",
   account_blocked: "This bonus isn't available for your account.",

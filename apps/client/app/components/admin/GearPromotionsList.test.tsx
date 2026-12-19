@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -85,8 +85,23 @@ const lastSearch = () => {
 describe('GearPromotionsList', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Status depends on the clock (a bonus past its Ends reads as ended); pin it inside the fixtures' window.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-20T12:00:00.000Z'));
     user.current = { isAdmin: true, adminPermissions: [] };
     api.post.mockResolvedValue({ data: { status: 'paused' } });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows a running bonus past its Ends as ended', async () => {
+    listReturns([row({ id: 'p9', key: 'voice-over', endsAt: '2026-12-19T12:00:00.000Z' })]);
+    renderList();
+
+    await screen.findByTestId('manage-gears-promotion-row-voice-over');
+    expect(screen.getByTestId('manage-gears-promotion-status-voice-over')).toHaveTextContent('Ended');
   });
 
   it('shows one row per bonus with its campaign, window, limit, spend and status', async () => {
