@@ -349,6 +349,11 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '2b68b75cf6843e937ae8e8686a3eb7d2a5b68a5f3ff785b117d5cab8364b0a2f'
   ),
   hostedOnly(
+    'eventRule:infra/sesFeedback.ts:SesFeedbackRule',
+    '1a731154ea70939351dadb641eb4827e79923470ebf53bcec3b1b062cae8959a',
+    'Delivers SES bounce and complaint events to sesFeedbackQueue; self-host sends no mail through SES.'
+  ),
+  hostedOnly(
     'eventRule:infra/providerSpend.ts:ProviderAdminKeyChangeRule',
     '1b17cab0a6a5e409dd326026ecab80393a3ff6848949d797f4ad3662abc4e5d9',
     'Records access to the provider admin key store, which exists only on hosted stages that run scheduled jobs; self-host reads the keys from its own configuration.',
@@ -487,6 +492,15 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   broker(
     'queue:infra/emailMarketing.ts:emailJobQueueDLQ',
     '6d6a3df0afbdc622c4cac46865a7875da157e26a9f0d4295a491faf9ec1d2968'
+  ),
+  hostedOnly(
+    'queue:infra/sesFeedback.ts:sesFeedbackQueue',
+    'a518fdf0a7e040679a0b64ac165707bb8a6a19985031e3cab1292edb1ef0c045',
+    'Filled only by SES bounce and complaint events through an EventBridge rule, which self-host has no equivalent of. Listed as unreachable in b4m-core/resource/src/manifestCoverage.repo.test.ts.'
+  ),
+  broker(
+    'queue:infra/sesFeedback.ts:sesFeedbackQueueDLQ',
+    '00769f0f44b563cd14c455322a10300b8db7d734354194050a43b67a8d767884'
   ),
   broker(
     'queue:infra/eventBus.ts:billingEventsDLQ',

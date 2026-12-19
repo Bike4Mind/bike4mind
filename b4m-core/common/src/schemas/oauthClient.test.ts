@@ -7,6 +7,7 @@ import {
   updateOAuthClientSchema,
   oauthClientRoleSchema,
   oauthClientRoleAssignmentInputSchema,
+  mcpClientRegistrationRequestSchema,
 } from './oauthClient';
 import { FEDERATED_ADMIN_STATUS_SCOPE, OAUTH_CLIENT_SCOPES } from '../constants/oauthClients';
 
@@ -292,5 +293,38 @@ describe('resolveOAuthFederatedIdp remaining shapes', () => {
       providerName: 'p',
       jwksUri: 'https://idp.example.test/j',
     });
+  });
+});
+
+describe('mcpClientRegistrationRequestSchema', () => {
+  const base = { redirect_uris: ['cursor://anysphere.cursor-mcp/oauth/callback'] };
+
+  it('accepts a minimal request and drops unknown RFC 7591 fields', () => {
+    const parsed = mcpClientRegistrationRequestSchema.parse({ ...base, logo_uri: 'https://x.test/l.png', scope: 'a' });
+    expect(parsed).toEqual(base);
+  });
+
+  it('accepts the public-client code flow fields', () => {
+    expect(
+      mcpClientRegistrationRequestSchema.safeParse({
+        ...base,
+        client_name: ' Cursor ',
+        token_endpoint_auth_method: 'none',
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+      }).success
+    ).toBe(true);
+  });
+
+  it.each([
+    { token_endpoint_auth_method: 'client_secret_basic' },
+    { grant_types: ['client_credentials'] },
+    { response_types: ['token'] },
+    { redirect_uris: [] },
+    { redirect_uris: ['a', 'a'] },
+    { redirect_uris: Array.from({ length: 11 }, (_, i) => `http://localhost/${i}`) },
+    { client_name: 'x'.repeat(101) },
+  ])('refuses %o', override => {
+    expect(mcpClientRegistrationRequestSchema.safeParse({ ...base, ...override }).success).toBe(false);
   });
 });

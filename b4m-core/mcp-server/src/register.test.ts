@@ -114,7 +114,7 @@ describe('readOnlyToolsets', () => {
   });
 
   it('derives the shipped read-only toolsets from the annotations', () => {
-    expect(readOnlyToolsets()).toEqual(['about', 'account', 'lakes', 'notebooks']);
+    expect(readOnlyToolsets()).toEqual(['about', 'account', 'lakes', 'notebooks', 'search_fetch']);
   });
 });
 

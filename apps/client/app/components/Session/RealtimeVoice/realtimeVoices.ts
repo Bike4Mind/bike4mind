@@ -63,6 +63,11 @@ export function getPreferredVoiceId(): string | null {
   return REALTIME_VOICES.some(voice => voice.id === voiceId) ? voiceId : null;
 }
 
+/** The user's saved voice while it is still on the list; null means the agent's own. */
+export function resolveSavedVoiceId(saved: string | null | undefined): string | null {
+  return REALTIME_VOICES.some(voice => voice.id === saved) ? (saved ?? null) : null;
+}
+
 /**
  * Whether a live call can move to `voiceId` without hanging up. Text the agent leaves untagged keeps
  * the voice the call started with; any other voice needs its label among the agent's supported voices.

@@ -31,7 +31,7 @@ Counts are as of this audit; the table below is the current record and is checke
 150 handlers were declared. 144 were VPC-attached before this change.
 
 - **2 detached**: `ImageProcessor` and the WebSocket `heartbeat` route.
-- **142 stay attached**: 137 connect to MongoDB, 4 could not be traced because their source is not in this repository, and 1 (`mcpHandler`) reaches nothing private but is kept for the reason below.
+- **143 stay attached**: 138 connect to MongoDB, 4 could not be traced because their source is not in this repository, and 1 (`mcpHandler`) reaches nothing private but is kept for the reason below.
 - **6 were already outside the VPC** and are listed for completeness.
 
 The issue's premise that most Lambdas reach only public managed services does not hold for this codebase: nearly every handler opens the database, and the database is the private resource. The larger saving is therefore not in detaching more Lambdas but in the endpoint work below, or in a database access path that does not depend on the VPC.
@@ -202,6 +202,7 @@ The three handlers declared in `infra/queues.ts` whose source is generated outsi
 | `apps/workers/src/queueHandlers/driveLakeIngest.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `fabFileBucket`, `driveLakeIngestQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/emailBatch.dispatch` | `infra/emailMarketing.ts` | MongoDB; linked: `allSecrets`, `websocketApi`, `eventBus` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/emailJobOrchestrator.dispatch` | `infra/emailMarketing.ts` | MongoDB; linked: `allSecrets`, `websocketApi`, `emailBatchQueue`, `eventBus` | Yes | Connects to MongoDB. |
+| `apps/workers/src/queueHandlers/sesFeedback.dispatch` | `infra/sesFeedback.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/fabFileChunk.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `websocketApi`, `fabFileVectorizeQueue`, `fabFileBucket`, `generatedImagesBucket`, `appFilesBucket`, `dataLakeTaxonomyQueue`, `lakeMemoryQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/fabFileVectorize.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `websocketApi`, `fabFileBucket`, `generatedImagesBucket`, `appFilesBucket`, `dataLakeTaxonomyQueue`, `lakeMemoryQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/generatedMediaPurge.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `generatedImagesBucket`, `routerDistributionId`, `generatedMediaPurgeQueue` | Yes | Connects to MongoDB. |

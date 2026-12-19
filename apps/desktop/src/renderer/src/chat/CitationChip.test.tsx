@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { TurnSource } from '@shared/webSearch';
 import { TurnSourcesContext } from './CitationChip';
-import { ReplySources, citedSources, withSourcesBlock } from './ReplySources';
+import { ReplySources } from './ReplySources';
 import { ReplyMarkdown } from './markdown/ReplyMarkdown';
 
 const SOURCES: TurnSource[] = [
@@ -43,26 +43,10 @@ describe('citation chips in a reply', () => {
 });
 
 describe('the sources list', () => {
-  it('lists only cited sources, in number order, ignoring code', () => {
-    expect(citedSources('A [2] then [1] and `[3]`', SOURCES).map(source => source.n)).toEqual([1, 2]);
-    expect(citedSources('nothing', SOURCES)).toEqual([]);
-  });
-
-  it('skips link labels and reference definitions, as the chips do', () => {
-    expect(citedSources('[1](https://a.example) and\n\n[2]: https://b.example', SOURCES)).toEqual([]);
-  });
-
   it('draws a heading and one row per source', () => {
     const html = renderToStaticMarkup(<ReplySources sources={SOURCES.slice(0, 2)} />);
     expect(html).toContain('Sources');
     expect(html.match(/data-testid="reply-source-link"/g)).toHaveLength(2);
     expect(renderToStaticMarkup(<ReplySources sources={[]} />)).toBe('');
-  });
-
-  it('appends a Sources block to copied text only when something is cited', () => {
-    expect(withSourcesBlock('Fast [1].', SOURCES)).toBe(
-      'Fast [1].\n\nSources:\n[1] Vitest docs - https://vitest.dev/guide/'
-    );
-    expect(withSourcesBlock('Plain.', SOURCES)).toBe('Plain.');
   });
 });

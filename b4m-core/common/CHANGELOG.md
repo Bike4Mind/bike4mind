@@ -1,5 +1,21 @@
 # @bike4mind/common
 
+## 35.13.0
+
+### Minor Changes
+
+- [#10449](https://github.com/Bike4Mind/bike4mind/pull/10449) [`c93e57b`](https://github.com/Bike4Mind/bike4mind/commit/c93e57b3189752ced926b46450fdc3e2bf81ec63) Thanks [@jjmarfa](https://github.com/jjmarfa)! - dynamic client registration for MCP connectors
+
+- [#10704](https://github.com/Bike4Mind/bike4mind/pull/10704) [`7132441`](https://github.com/Bike4Mind/bike4mind/commit/7132441e74b56af517b5cb24c42cd95e491edc8a) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - configurable campaign sending domains and blocked domains
+
+- [#10714](https://github.com/Bike4Mind/bike4mind/pull/10714) [`c5a69f2`](https://github.com/Bike4Mind/bike4mind/commit/c5a69f25c837d66853f5baf7b6914d9c0f1e5ca7) Thanks [@julsanchez](https://github.com/julsanchez)! - decide containment from additional detector evidence
+
+- [#10716](https://github.com/Bike4Mind/bike4mind/pull/10716) [`aea6069`](https://github.com/Bike4Mind/bike4mind/commit/aea6069a0fcfa304e48cfe9e271693222c21bb9d) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - upload and check images in the email template editor
+
+- [#10728](https://github.com/Bike4Mind/bike4mind/pull/10728) [`181b3aa`](https://github.com/Bike4Mind/bike4mind/commit/181b3aa9a548c451cfc93100949794845753b99d) Thanks [@onoya](https://github.com/onoya)! - add the Explore page
+
+- [#10743](https://github.com/Bike4Mind/bike4mind/pull/10743) [`dcc1e7e`](https://github.com/Bike4Mind/bike4mind/commit/dcc1e7ed9476e5554ce0327519c359c4ce4b2432) Thanks [@onoya](https://github.com/onoya)! - let readers re-subscribe to email categories
+
 ## 35.12.0
 
 ### Minor Changes

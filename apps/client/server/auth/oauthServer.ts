@@ -16,6 +16,7 @@ import { oauthAuthorizationCodeRepository } from '@bike4mind/database/models/aut
 import { systemSecretRepository } from '@bike4mind/database/models/infra/security/SystemSecretsModel';
 import { decryptStoredSecret, encryptToken } from '@bike4mind/server-utils/security/tokenEncryption';
 import { PKCE_CODE_VERIFIER_RE, PKCE_S256_CHALLENGE_RE } from './pkce';
+import { redirectUriMatches } from './mcpConnector/redirectUri';
 import { Logger } from '@bike4mind/observability';
 
 const logger = new Logger({ metadata: { service: 'oauthServer' } });
@@ -298,11 +299,18 @@ export async function verifyIdTokenHint(
 
 // ─── Client validation ────────────────────────────────────────────────────────
 
+/**
+ * The active client with `redirectUri` registered. Exact match, except that an MCP connector's loopback redirect may
+ * use any port (RFC 8252 7.3): a native client binds whatever port is free at sign-in.
+ */
 export async function validateClient(clientId: string, redirectUri: string): Promise<IOAuthClientDocument | null> {
   const client = await oauthClientRepository.findByClientId(clientId);
   if (!client) return null;
-  if (!client.redirectUris.includes(redirectUri)) return null;
-  return client;
+  const matches =
+    client.clientType === 'mcp-connector'
+      ? redirectUriMatches(redirectUri, client.redirectUris)
+      : client.redirectUris.includes(redirectUri);
+  return matches ? client : null;
 }
 
 export async function validateClientSecret(

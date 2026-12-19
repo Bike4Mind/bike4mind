@@ -164,6 +164,26 @@ describe('GET /api/oauth/grants', () => {
     expect(app).toMatchObject({ kind: 'app', clientHost: null, exposureCeiling: null, lastUsedAt: null });
   });
 
+  it('shows the redirect host for a dynamically registered connector, but not for an admin-made one', async () => {
+    mockListActiveByUser.mockResolvedValue([
+      { clientId: 'mcp_dyn', source: 'mcp-connector', scopes: ['me:read'], updatedAt: new Date() },
+      { clientId: 'mcp_admin', source: 'mcp-connector', scopes: ['me:read'], updatedAt: new Date() },
+    ]);
+    mockFindByClientIds.mockResolvedValue(
+      new Map<string, unknown>([
+        ['mcp_dyn', { name: 'ChatGPT', redirectUris: ['https://example.org/cb'], registrationVerified: false }],
+        ['mcp_admin', { name: 'Admin app', redirectUris: ['https://admin.example/cb'] }],
+      ])
+    );
+    const { req, res } = createMocks({ method: 'GET' });
+    req.user = { id: 'u1' };
+    await mockRefs.getHandler!(req, res);
+    const [dynamic, admin] = JSON.parse(res._getData()).grants;
+
+    expect(dynamic).toMatchObject({ clientName: 'ChatGPT', clientHost: 'example.org' });
+    expect(admin).toMatchObject({ clientName: 'Admin app', clientHost: null });
+  });
+
   it('shows the private ceiling that is enforced once the account lacks paid standing', async () => {
     mockAccessTier.mockResolvedValue('nonSpending');
     mockListActiveByUser.mockResolvedValue([

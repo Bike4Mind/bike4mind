@@ -34,6 +34,7 @@ import {
   isVoiceLedgerKeyTaken,
   recordVoiceUsage,
   VOICE_TRANSACTION_OPTIONS,
+  recordVoiceCallEnded,
 } from '@bike4mind/server-utils/voice/settleVoiceHold';
 
 export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async (event, context, logger) => {
@@ -197,7 +198,8 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     // hold open for the sweep. Only a realtime hold: an ElevenLabs hold must not settle at the
     // realtime floor from this frame.
     // Logged after the transaction: its callback may run more than once (a transient retry).
-    type CloseSettlement = { credits: number; capped: boolean; floor: number | null };
+    // `total`: everything the call paid, the responses billed earlier plus this frame.
+    type CloseSettlement = { credits: number; total: number; capped: boolean; floor: number | null };
     let closed: CloseSettlement | null;
     const SIXTY_MIN_MS = 60 * 60 * 1000;
     const elapsedSeconds = Math.floor(elapsedMs / 1000);
@@ -248,7 +250,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
             ...(shortfall > 0 ? { metadata: { shortfallCredits: shortfall } } : {}),
           });
         }
-        return { credits: charged, capped, floor: floored ? floor : null };
+        return { credits: charged, total: billed + charged, capped, floor: floored ? floor : null };
       }, transactionOptions);
     } catch (err) {
       if (!isVoiceLedgerKeyTaken(err)) throw err;
@@ -272,6 +274,19 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
       });
     }
     actualCredits = closed.credits;
+    // Connected from the first billed response (recordVoiceActivity above), never the hold's start:
+    // a hold closed without a conversation still pays its floor but is not a finished call.
+    if (closed.total > 0 && session.voiceConnectedAt) {
+      await recordVoiceCallEnded({
+        userId: user.id,
+        sessionId,
+        provider: 'openai',
+        connectedAt: new Date(session.voiceConnectedAt),
+        endedAt: new Date(startedAt.getTime() + elapsedMs),
+        chargedCredits: closed.total,
+        holdStartedAt: startedAt,
+      });
+    }
   }
 
   // After the commit, with what the ledger row carries; a replayed frame returned above, so it never meters twice.

@@ -8,6 +8,7 @@ const {
   incrementCredits,
   createTransaction,
   recordUsageEvent,
+  recordVoiceCall,
   logInfo,
   logError,
 } = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ const {
   incrementCredits: vi.fn(),
   createTransaction: vi.fn(),
   recordUsageEvent: vi.fn(),
+  recordVoiceCall: vi.fn(),
   logInfo: vi.fn(),
   logError: vi.fn(),
 }));
@@ -53,6 +55,9 @@ vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({
 }));
 vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({
   usageEventRepository: { record: recordUsageEvent },
+}));
+vi.mock('@bike4mind/database/models/billing/VoiceCallModel', () => ({
+  voiceCallRepository: { recordEnded: recordVoiceCall },
 }));
 // No samples and no settings rows: the spend cap reads defaults and never refuses here.
 vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({
@@ -94,6 +99,7 @@ describe('settleVoiceHold', () => {
     incrementCredits.mockResolvedValue(undefined);
     createTransaction.mockImplementation(async (_type: string, row: object) => ({ id: 'tx', ...row }));
     recordUsageEvent.mockResolvedValue(null);
+    recordVoiceCall.mockResolvedValue(undefined);
     findSpendState.mockResolvedValue(null);
     incrementSpend.mockResolvedValue(undefined);
   });
@@ -185,6 +191,61 @@ describe('settleVoiceHold', () => {
 
     it('still settles when the usage event write fails', async () => {
       recordUsageEvent.mockRejectedValue(new Error('db down'));
+
+      const result = await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end');
+
+      expect(result).toMatchObject({ settled: true, chargedCredits: 120 });
+    });
+  });
+
+  describe('finished call record', () => {
+    it('records an agent call from its connect to the settlement, after the settlement commits', async () => {
+      claimVoiceHold.mockResolvedValue({ billedCredits: null, payerId: 'payer' });
+
+      await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(30) }, at(90), 'end');
+
+      expect(recordVoiceCall).toHaveBeenCalledWith({
+        userId: 'u1',
+        sessionId: 's1',
+        provider: 'elevenlabs',
+        connectedAt: at(30),
+        endedAt: at(90),
+        chargedCredits: 120,
+        holdStartedAt: STARTED,
+      });
+      expect(incrementCredits.mock.invocationCallOrder[0]).toBeLessThan(recordVoiceCall.mock.invocationCallOrder[0]);
+    });
+
+    it('records a swept realtime call from its first billed response, not from the hold start', async () => {
+      claimVoiceHold.mockResolvedValue({ billedCredits: 100 });
+
+      await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(5) }, at(60), 'sweep', at(60));
+
+      expect(recordVoiceCall).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: 'openai', connectedAt: at(5), endedAt: at(60) })
+      );
+    });
+
+    it('records nothing for a realtime hold that never connected, though it pays its open-time floor', async () => {
+      claimVoiceHold.mockResolvedValue({ billedCredits: 0 });
+
+      const result = await settleVoiceHold(HOLD, at(60), 'end', at(60));
+
+      expect(result).toMatchObject({ settled: true, chargedCredits: realtimeCreditsFloor(600, 60) });
+      expect(realtimeCreditsFloor(600, 60)).toBeGreaterThan(0);
+      expect(recordVoiceCall).not.toHaveBeenCalled();
+    });
+
+    it('records nothing for a call that never connected or a lost claim', async () => {
+      await settleVoiceHold(HOLD, at(60), 'end');
+      claimVoiceHold.mockResolvedValue(null);
+      await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end');
+
+      expect(recordVoiceCall).not.toHaveBeenCalled();
+    });
+
+    it('still settles when the record write fails', async () => {
+      recordVoiceCall.mockRejectedValue(new Error('db down'));
 
       const result = await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end');
 

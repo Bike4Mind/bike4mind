@@ -97,6 +97,23 @@ describe('renderCampaignEmail', () => {
     expect(out.text).not.toContain('/api/email/track/');
   });
 
+  it('keeps every query parameter of an entity-encoded href in both the tracked HTML and the text part', () => {
+    const href =
+      'https://app.example.com/?utm_source=newsletter&amp;utm_medium=email&amp;utm_campaign=c-2026-12&amp;utm_content=cta';
+    const intended =
+      'https://app.example.com/?utm_source=newsletter&utm_medium=email&utm_campaign=c-2026-12&utm_content=cta';
+    const out = render(
+      template('hi', `<p><a href="${href}">Open</a></p><p><a href="{{unsubscribeUrl}}">Unsubscribe</a></p>`),
+      {},
+      'tok-7'
+    );
+    const tracked = out.html.match(/href="([^"]*\/api\/email\/track\/click\/[^"]*)"/)?.[1];
+    expect(new URL(tracked ?? '').searchParams.get('url')).toBe(intended);
+    expect(out.html).not.toContain('amp%3B');
+    expect(out.html).toContain('href="https://app.example.com/email/unsubscribe#token=tok-7"');
+    expect(out.text).toBe(`Open (${intended})\n\nUnsubscribe (https://app.example.com/email/unsubscribe#token=tok-7)`);
+  });
+
   it('uses the subject override in place of the template subject', () => {
     const out = render(template('Template {{userName}}', '<p>x</p>'), { userName: 'Ada' });
     expect(out.subject).toBe('Template Ada');

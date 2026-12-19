@@ -10,6 +10,8 @@ const SENT_STATUSES = [
   EmailSendStatus.DELIVERED,
   EmailSendStatus.OPENED,
   EmailSendStatus.CLICKED,
+  // A complaint is about mail that arrived.
+  EmailSendStatus.COMPLAINED,
 ];
 const FAILED_STATUSES = [EmailSendStatus.FAILED, EmailSendStatus.BOUNCED];
 const IN_FLIGHT_STATUSES = [EmailSendStatus.PENDING, EmailSendStatus.PROCESSING];

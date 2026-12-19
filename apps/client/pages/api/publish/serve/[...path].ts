@@ -1302,6 +1302,13 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
 // with one set of vars; defaults are the project palette.
 const LIVERY_NAVY = process.env.NEXT_PUBLIC_SHARE_BRAND_NAVY || '#0d1830';
 const LIVERY_ORANGE = process.env.NEXT_PUBLIC_SHARE_BRAND_ORANGE || '#F26C1F';
+// Material Symbols paths (DesktopWindows, LightMode, DarkMode) for the bar's Page theme control.
+const THEME_ICON_SYSTEM =
+  'M20 3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h6v2H8v2h8v-2h-2v-2h6c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 13H4V5h16v11z';
+const THEME_ICON_LIGHT =
+  'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM2 13h2a1 1 0 0 0 0-2H2a1 1 0 0 0 0 2zm18 0h2a1 1 0 0 0 0-2h-2a1 1 0 0 0 0 2zM11 2v2a1 1 0 0 0 2 0V2a1 1 0 0 0-2 0zm0 18v2a1 1 0 0 0 2 0v-2a1 1 0 0 0-2 0zM5.99 4.58a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 0 0 1.41-1.41L5.99 4.58zm12.37 12.37a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 0 0 1.41-1.41l-1.06-1.06zm1.06-10.96a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 0 0 1.41 1.41l1.06-1.06zM7.05 18.36a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 0 0 1.41 1.41l1.06-1.06z';
+const THEME_ICON_DARK =
+  'M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z';
 // Whether to ship the project's OWN brand artwork (the bicycle-spoke wordmark) and
 // registered mark on the livery. Same opt-in as the baked share footer: a fork does
 // NOT ship the upstream logo, and its brand name is not the registered mark, so both
@@ -1429,11 +1436,29 @@ function renderBundleWrapper(
   // needs no re-authorization and rides along on every own-tab render. `hidden` until the
   // widget binds it - a button that does nothing without JS is worse than no button.
   const barPrint = `\n    <button class="b4m-bar-print" type="button" hidden>Save as PDF</button>`;
+  // Page theme (System / Light / Dark): `hidden` until the widget hears from the frame's theme
+  // bridge (packages/server-utils/src/services/publish/themeBridge.ts) that the artifact has
+  // prefers-color-scheme rules - an artifact with one theme gets no control that does nothing.
+  const themeIcon = (name: 'system' | 'light' | 'dark', path: string) =>
+    `<svg class="b4m-ti-${name}" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="${path}"/></svg>`;
+  const themeIcons = (
+    [
+      ['system', THEME_ICON_SYSTEM],
+      ['light', THEME_ICON_LIGHT],
+      ['dark', THEME_ICON_DARK],
+    ] as const
+  ).map(([name, path]) => themeIcon(name, path));
+  const themeItem = (mode: 'system' | 'light' | 'dark', label: string, icon: string) =>
+    `<button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-b4m-theme="${mode}">${icon}<span>${label}</span><span class="b4m-theme-check" aria-hidden="true">&#10003;</span></button>`;
+  const barTheme = `\n    <span class="b4m-theme" hidden>
+    <button class="b4m-bar-theme" type="button" aria-label="Page theme" title="Page theme" aria-haspopup="menu" aria-expanded="false" data-b4m-theme-mode="system">${themeIcons.join('')}</button>
+    <span class="b4m-theme-menu" role="menu" aria-label="Page theme" hidden>${themeItem('system', 'System', themeIcons[0])}${themeItem('light', 'Light', themeIcons[1])}${themeItem('dark', 'Dark', themeIcons[2])}</span>
+    </span>`;
   const bar = barPresent
     ? `\n<div class="b4m-bar">
   <span class="b4m-bar-l"><span class="b4m-bar-w">Built with </span>${liveryBarMark(brandName)}${LIVERY_REG}</span>
   <input type="checkbox" id="b4m-more" class="b4m-bar-toggle">
-  <span class="b4m-bar-r">
+  <span class="b4m-bar-r">${barTheme}
     <label for="b4m-more" class="b4m-bar-more" aria-label="More actions"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></label>
     <span class="b4m-bar-menu">${barPrint}${barExport}
     <a class="b4m-bar-report" href="${reportHref}" rel="nofollow" target="_top">Report</a>
@@ -1484,6 +1509,24 @@ function renderBundleWrapper(
 .b4m-bar-cta{padding:8px 14px;border-radius:9px;background:${LIVERY_ORANGE};color:#fff;font-weight:700;text-decoration:none;white-space:nowrap}
 .b4m-bar-cta:hover{filter:brightness(1.07)}
 .b4m-bar-menu{display:flex;align-items:center;gap:14px}
+.b4m-theme{position:relative;display:inline-flex}
+.b4m-theme[hidden],.b4m-theme-menu[hidden]{display:none}
+.b4m-bar-theme{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:8px;
+  background:none;color:#94a3b8;cursor:pointer}
+.b4m-bar-theme:hover,.b4m-bar-theme[aria-expanded="true"]{color:#fff;background:rgba(255,255,255,.08)}
+.b4m-bar-theme:focus-visible{outline:2px solid #fff;outline-offset:-2px}
+.b4m-bar-theme svg{width:18px;height:18px;display:none}
+.b4m-bar-theme[data-b4m-theme-mode="system"] .b4m-ti-system,.b4m-bar-theme[data-b4m-theme-mode="light"] .b4m-ti-light,
+.b4m-bar-theme[data-b4m-theme-mode="dark"] .b4m-ti-dark{display:block}
+.b4m-theme-menu{position:absolute;left:0;bottom:calc(100% + 10px);display:flex;flex-direction:column;min-width:160px;padding:4px 0;
+  background:${LIVERY_NAVY};border:1px solid rgba(255,255,255,.14);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.b4m-theme-menu button{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 16px;border:0;background:none;color:#cbd5e1;
+  font:500 13px/1 ui-sans-serif,system-ui,-apple-system,sans-serif;text-align:left;cursor:pointer}
+.b4m-theme-menu button:hover,.b4m-theme-menu button:focus-visible{background:rgba(255,255,255,.08);color:#fff;outline:none}
+.b4m-theme-menu svg{width:16px;height:16px;opacity:.8;flex:none}
+.b4m-theme-check{margin-left:auto;padding-left:12px;color:${LIVERY_ORANGE};visibility:hidden}
+.b4m-theme-menu [aria-checked="true"]{color:#fff}
+.b4m-theme-menu [aria-checked="true"] .b4m-theme-check{visibility:visible}
 .b4m-bar-more{display:none;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:#cbd5e1;cursor:pointer}
 .b4m-bar-toggle{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
 .b4m-bar-toggle:focus-visible~.b4m-bar-r .b4m-bar-more{outline:2px solid #fff;outline-offset:-2px}
@@ -1492,6 +1535,7 @@ function renderBundleWrapper(
 .b4m-bar-w{display:none}
 .b4m-bar-r{gap:6px}
 .b4m-bar-more{display:inline-flex}
+.b4m-bar-theme{width:40px;height:40px}
 .b4m-bar-menu{display:none;position:absolute;right:12px;bottom:calc(100% + 6px);flex-direction:column;align-items:stretch;gap:0;
   background:${LIVERY_NAVY};border:1px solid rgba(255,255,255,.14);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.35);padding:4px 0;min-width:160px}
 .b4m-bar-toggle:checked~.b4m-bar-r .b4m-bar-menu{display:flex}

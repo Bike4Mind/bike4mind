@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
-import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE, OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
 import type { ApprovalPrompt } from '../tools/types';
 import {
   askedParts,
@@ -77,6 +77,17 @@ describe('the decider order', () => {
     }
     expect(run([part(['session-code-outside'])], permission).verdict).toBe('ask');
     expect(run([part(['escape', 'session-code-outside'])], permission).verdict).toBe('ask');
+  });
+
+  it('lets the script rule cover session code and its sandbox exit while enforcing other decisions', () => {
+    const script = part(['session-code-outside', 'escape']);
+    const permission = { sessionScriptOutsideRule: OUTSIDE_SANDBOX_RULE };
+    expect(run([script], permission).verdict).toBe('allow');
+    expect(run([script, part(['protected'])], permission).verdict).toBe('ask');
+    expect(run([script, part(['write'])], { ...permission, mode: 'ask' }).verdict).toBe('ask');
+    expect(run([part(script.effects, { rule: { list: 'ask', text: 'Bash(bash:*)' } })], permission).verdict).toBe(
+      'ask'
+    );
   });
 
   it('offers the sandbox rule only on an escape whose script check did not fail', () => {

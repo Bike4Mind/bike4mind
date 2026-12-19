@@ -1,6 +1,7 @@
 import { askUser } from './askUserTool';
 import { applyPatch, usesApplyPatch } from './applyPatchTool';
 import { bashBackground, bashKill, bashList, bashOutput } from './backgroundTools';
+import { BOB_TOOLS } from './bobTools';
 import { BROWSER_TOOLS } from './browserTools';
 import { exploreTool } from './exploreTool';
 import { fileRead, globFiles, grepSearch } from './fileTools';
@@ -176,6 +177,7 @@ const BY_NAME = new Map(
     setSessionPullRequest,
     ...MCP_TOOLS,
     ...WEB_TOOLS,
+    ...BOB_TOOLS,
     ...PRODUCTION_TOOLS,
   ].map(tool => [tool.schema.name, tool])
 );
@@ -275,6 +277,8 @@ export function toolsForRequest(options: {
    * tools, the work happens on the server and touches no file the user owns.
    */
   web?: boolean;
+  /** Bob is served and available on the signed-in server; see BobContext. */
+  bob?: boolean;
   /**
    * A user is present to answer a card: every turn of a main conversation, and a turn the user
    * typed into a spawned one.
@@ -335,6 +339,7 @@ export function toolsForRequest(options: {
     ...(options.memory ? MEMORY_TOOLS : []),
     ...(options.skills ? SKILL_TOOLS : []),
     ...(options.web ? WEB_TOOLS : []),
+    ...(options.bob ? BOB_TOOLS : []),
     ...(options.mcpServers ? MCP_READ_TOOLS : []),
     ...(options.host ? SHARED_HOST_TOOLS : []),
   ];

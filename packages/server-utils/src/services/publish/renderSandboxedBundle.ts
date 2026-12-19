@@ -3,6 +3,7 @@ import type { PublishVisibility } from '@bike4mind/common';
 import { BLESSED_SCRIPT_PATHS, PUBLISH_HOST } from './validateBundle';
 import { buildFragmentNavScriptTag } from './fragmentNav';
 import { buildPrintBridgeTag } from './printBridge';
+import { buildThemeBridgeTag } from './themeBridge';
 
 /**
  * Publish - sandboxed-bundle serializer.
@@ -214,6 +215,7 @@ export function renderSandboxedBundle(input: RenderSandboxedBundleInput): Render
   }
 
   appendToBody($, buildPrintBridgeTag());
+  appendToBody($, buildThemeBridgeTag());
 
   return { srcdoc: $.html(), droppedAssets };
 }

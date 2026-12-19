@@ -478,23 +478,27 @@ const CombinedNotebooks = () => {
           overflowY: 'auto',
           flexGrow: 1,
           minHeight: 0,
+          scrollbarGutter: 'stable',
           ...scrollbarStyles,
         }}
         onScroll={debounceFetch}
       >
         {/* Pinned nav: New Chat + Files Manager stay put. A solid backdrop
             lets scrolling content pass under it without the labels merging into it. */}
-        <SidenavPinned ref={pinnedNavRef} sx={{ px: SIDENAV.railPadX }}>
+        <SidenavPinned ref={pinnedNavRef} sx={{ pl: SIDENAV.railPadX, pr: SIDENAV.railPadRight }}>
           <SidenavNav section="pinned" />
         </SidenavPinned>
-        <SidenavSection className="combined-notebooks-container" sx={{ px: SIDENAV.railPadX }}>
+        <SidenavSection
+          className="combined-notebooks-container"
+          sx={{ pl: SIDENAV.railPadX, pr: SIDENAV.railPadRight }}
+        >
           <SidenavNav section="scroll" />
         </SidenavSection>
 
         {/* Search bar — sticks just under the pinned nav once you scroll past it.
             Must be a DIRECT child of the scroll region (not the short nav container),
             otherwise sticky has no room and scrolls away with its parent. */}
-        <SidenavSearchBar top={pinnedNavHeight} sx={{ px: SIDENAV.railPadX }}>
+        <SidenavSearchBar top={pinnedNavHeight} sx={{ pl: SIDENAV.railPadX, pr: SIDENAV.railPadRight }}>
           {/* Search row */}
           <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
             <Box sx={{ flex: 1 }}>
@@ -617,7 +621,7 @@ const CombinedNotebooks = () => {
         <Stack
           className="combined-notebooks-list"
           gap={SIDENAV.groupGap}
-          sx={{ p: `${SIDENAV.listTop} ${SIDENAV.listRight} ${SIDENAV.listBottom} ${SIDENAV.railPadX}` }}
+          sx={{ pt: SIDENAV.listTop, pr: SIDENAV.railPadRight, pb: SIDENAV.listBottom, pl: SIDENAV.railPadX }}
         >
           {/* Favorites section */}
           {filteredFavoriteSession.length > 0 && (

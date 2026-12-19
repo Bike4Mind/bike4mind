@@ -204,7 +204,7 @@ The **Audience** step holds the recipients and test mode. Recipients and test mo
 | **All users and waitlist** | Both groups, deduplicated by email. |
 | **Specific Emails** | Addresses you enter in **Email Addresses (one per line)**, separated by commas or new lines. |
 
-A summary shows **Total**, **Eligible** and **Excluded** counts. Excluded recipients are those who unsubscribed from all email or from the template's category. An inline table lists the first five eligible recipients, with search; **View All N Recipients** opens the full list (the preview returns at most 100).
+A summary shows **Total**, **Eligible** and **Excluded** counts. Excluded recipients are those who unsubscribed from all email or from the template's category, plus addresses that hard-bounced or marked an earlier email as spam. Those addresses are suppressed automatically and get no more campaign email. An inline table lists the first five eligible recipients, with search; **View All N Recipients** opens the full list (the preview returns at most 100).
 
 ##### Test Mode
 
@@ -237,7 +237,7 @@ The preview shows the email as a selected recipient would see it:
 
 A saved campaign also shows:
 
-- **Email Status Summary**: Total, Sent, Failed, Pending and Processing counts (plus Cancelled once any email is cancelled), unique **Opened** and **Clicked** counts, and an **Exclude Test Emails** checkbox.
+- **Email Status Summary**: Total, Sent, Failed, Pending and Processing counts (plus Cancelled once any email is cancelled), unique **Opened** and **Clicked** counts, and an **Exclude Test Emails** checkbox. **Bounced** (counted inside Failed) and **Complained** (counted inside Sent) cards appear once any email bounces or is marked as spam. Bounces and complaints can arrive a few minutes after sending, so a campaign shown as complete can turn partial when a late bounce comes in.
 - **Activity History**: each email attempt, searchable by email or subject and filterable by status and date. By default it shows the last 30 days and excludes test emails. You can open an attempt to see the email that was sent.
 
 ## Related Articles

@@ -3,6 +3,7 @@ import type { EmailComputedVariable, IEmailTemplate } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { escapeHtml } from '../utils/mailer/emailHelpers';
 import { htmlToText } from '../utils/mailer/htmlToText';
+import { wrapLinksForTracking } from '../utils/mailer/trackedLinks';
 import { campaignUnsubscribePageUrl } from './campaignUnsubscribe';
 
 // The campaign render shared by the send worker (apps/workers emailBatch) and the admin preview route
@@ -195,19 +196,4 @@ export async function renderCampaignForRecipient(params: {
     trackingToken,
     baseUrl,
   });
-}
-
-function wrapLinksForTracking(html: string, token: string, baseUrl: string): string {
-  // href="url", href='url' or href=url; the original quote style is kept, unquoted becomes double.
-  return html.replace(
-    /href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi,
-    (match, doubleQuoted, singleQuoted, unquoted) => {
-      const url = doubleQuoted || singleQuoted || unquoted;
-      if (!url || !url.match(/^https?:\/\//i)) return match;
-      if (url.includes('/api/email/track/') || url.includes('/email/unsubscribe')) return match;
-
-      const trackingUrl = `${baseUrl}/api/email/track/click/${token}?url=${encodeURIComponent(url)}`;
-      return singleQuoted ? `href='${trackingUrl}'` : `href="${trackingUrl}"`;
-    }
-  );
 }

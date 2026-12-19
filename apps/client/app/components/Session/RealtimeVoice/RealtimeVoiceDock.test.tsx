@@ -6,13 +6,19 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const h = vi.hoisted(() => ({
   post: vi.fn(),
+  put: vi.fn(),
+  setCurrentUser: vi.fn(),
+  user: { current: null as { id: string; preferredRealtimeVoice: string | null } | null },
   startSession: vi.fn(),
   startCall: vi.fn(),
   enabled: { current: true },
   mobile: { current: true },
 }));
 
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post } }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post, put: h.put } }));
+vi.mock('@client/app/contexts/UserContext', () => ({
+  useUser: { getState: () => ({ currentUser: h.user.current, setCurrentUser: h.setCurrentUser }) },
+}));
 vi.mock('@elevenlabs/client', () => ({ Conversation: { startSession: h.startSession } }));
 vi.mock('./callCues', () => ({
   primeCallCues: vi.fn(),
@@ -28,7 +34,7 @@ vi.mock('./useStartRealtimeCall', () => ({
 vi.mock('./RealtimeVoiceGlow', () => ({ RealtimeVoiceGlow: () => <div data-testid="realtime-voice-glow" /> }));
 
 import { CALL_DOCK_ATTR } from './callBarState';
-import { RealtimeVoiceDock } from './RealtimeVoiceDock';
+import { RealtimeVoiceDock, resetRealtimeVoiceSaves } from './RealtimeVoiceDock';
 import { DOCK_EXIT_MS } from './RealtimeVoiceDockView';
 import { REALTIME_VOICES, useRealtimeVoicePreference } from './realtimeVoices';
 import { useRealtimeVoiceStore } from './useRealtimeVoice';
@@ -61,6 +67,11 @@ beforeEach(() => {
   h.enabled.current = true;
   h.mobile.current = true;
   h.startCall.mockClear();
+  h.setCurrentUser.mockClear();
+  h.put.mockReset();
+  h.put.mockResolvedValue({ data: { id: 'u-1', preferredRealtimeVoice: null } });
+  h.user.current = { id: 'u-1', preferredRealtimeVoice: null };
+  resetRealtimeVoiceSaves();
   useRealtimeVoiceStore.setState(IDLE);
 });
 
@@ -189,6 +200,150 @@ describe('RealtimeVoiceDock', () => {
     act(() => {
       useRealtimeVoiceStore.setState({ switchVoice: real.switchVoice });
       useRealtimeVoicePreference.getState().setVoiceId(null);
+    });
+  });
+
+  describe('saving the pick', () => {
+    const [, sarah, river] = REALTIME_VOICES;
+    const PUT_URL = '/api/users/u-1/update';
+    let switchVoice: ReturnType<typeof vi.fn>;
+    let real: ReturnType<typeof useRealtimeVoiceStore.getState>;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      real = useRealtimeVoiceStore.getState();
+      switchVoice = vi.fn(() => true);
+      useRealtimeVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), canPickVoice: true, switchVoice });
+      renderDock();
+      fireEvent.click(screen.getByTestId('realtime-voice-dock-settings-btn'));
+    });
+
+    afterEach(() => {
+      act(() => {
+        useRealtimeVoiceStore.setState({ switchVoice: real.switchVoice });
+        useRealtimeVoicePreference.getState().setVoiceId(null);
+      });
+    });
+
+    const rest = async (id: string | null, restMs: number) => {
+      fireEvent.click(screen.getByTestId(`realtime-voice-option-${id ?? 'default'}`));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(restMs);
+      });
+    };
+
+    it('saves the voice the picker rests on, not the cards swiped past', async () => {
+      await rest(sarah.id, 600);
+      await rest(river.id, 1200);
+
+      expect(h.put).toHaveBeenCalledTimes(1);
+      expect(h.put).toHaveBeenCalledWith(PUT_URL, { preferredRealtimeVoice: river.id });
+      expect(h.setCurrentUser).toHaveBeenCalledWith({ id: 'u-1', preferredRealtimeVoice: null });
+    });
+
+    it('saves the pick as the picker closes, without waiting out the rest', async () => {
+      await rest(sarah.id, 600);
+      expect(h.put).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape' });
+      });
+
+      expect(h.put).toHaveBeenCalledTimes(1);
+      expect(h.put).toHaveBeenCalledWith(PUT_URL, { preferredRealtimeVoice: sarah.id });
+    });
+
+    it('saves the agent voice as null', async () => {
+      h.user.current = { id: 'u-1', preferredRealtimeVoice: sarah.id };
+      await rest(sarah.id, 600);
+      await rest(null, 1200);
+
+      expect(h.put).toHaveBeenCalledWith(PUT_URL, { preferredRealtimeVoice: null });
+    });
+
+    it('does not save a voice that is already the saved one', async () => {
+      h.user.current = { id: 'u-1', preferredRealtimeVoice: sarah.id };
+      await rest(sarah.id, 1200);
+
+      expect(switchVoice).toHaveBeenCalledWith(sarah.id);
+      expect(h.put).not.toHaveBeenCalled();
+    });
+
+    it('saves nothing when the call refuses the voice', async () => {
+      switchVoice.mockReturnValue(false);
+
+      await rest(sarah.id, 1200);
+
+      expect(switchVoice).toHaveBeenCalledWith(sarah.id);
+      expect(h.put).not.toHaveBeenCalled();
+    });
+
+    it('saves a second pick made before the first save lands, and keeps the second as the user', async () => {
+      let landFirst!: (value: unknown) => void;
+      h.put.mockImplementationOnce(() => new Promise(resolve => (landFirst = resolve)));
+      h.put.mockResolvedValueOnce({ data: { id: 'u-1', preferredRealtimeVoice: null, from: 'second' } });
+
+      await rest(sarah.id, 1200);
+      await rest(null, 1200);
+
+      expect(h.put).toHaveBeenCalledTimes(2);
+      expect(h.put).toHaveBeenNthCalledWith(1, PUT_URL, { preferredRealtimeVoice: sarah.id });
+      expect(h.put).toHaveBeenNthCalledWith(2, PUT_URL, { preferredRealtimeVoice: null });
+
+      await act(async () => {
+        landFirst({ data: { id: 'u-1', preferredRealtimeVoice: sarah.id, from: 'first' } });
+      });
+
+      expect(h.setCurrentUser).toHaveBeenCalledTimes(1);
+      expect(h.setCurrentUser).toHaveBeenCalledWith({ id: 'u-1', preferredRealtimeVoice: null, from: 'second' });
+    });
+
+    it('ignores a response that lands after a newer pick was answered', async () => {
+      const lands: Array<(value: unknown) => void> = [];
+      h.put.mockImplementation(() => new Promise(resolve => lands.push(resolve)));
+
+      await rest(sarah.id, 1200);
+      await rest(river.id, 1200);
+      expect(lands).toHaveLength(2);
+
+      await act(async () => {
+        lands[1]({ data: { id: 'u-1', from: 'second' } });
+      });
+      await act(async () => {
+        lands[0]({ data: { id: 'u-1', from: 'first' } });
+      });
+
+      expect(h.setCurrentUser).toHaveBeenCalledTimes(1);
+      expect(h.setCurrentUser).toHaveBeenCalledWith({ id: 'u-1', from: 'second' });
+    });
+
+    it('saves the same pick again after its save was rejected', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      h.put.mockRejectedValueOnce(new Error('offline'));
+      await rest(sarah.id, 1200);
+      expect(h.put).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape' });
+      });
+
+      expect(h.put).toHaveBeenCalledTimes(2);
+      expect(h.put).toHaveBeenLastCalledWith(PUT_URL, { preferredRealtimeVoice: sarah.id });
+      expect(h.setCurrentUser).toHaveBeenCalledTimes(1);
+      logged.mockRestore();
+    });
+
+    it('still moves the call when the save is rejected', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      h.put.mockRejectedValue(new Error('offline'));
+
+      await rest(sarah.id, 1200);
+
+      expect(switchVoice).toHaveBeenCalledWith(sarah.id);
+      expect(h.put).toHaveBeenCalledTimes(1);
+      expect(h.setCurrentUser).not.toHaveBeenCalled();
+      expect(logged).toHaveBeenCalled();
+      logged.mockRestore();
     });
   });
 
