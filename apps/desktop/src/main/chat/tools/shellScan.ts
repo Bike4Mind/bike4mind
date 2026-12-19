@@ -1123,52 +1123,60 @@ function ansiCQuoted(root: Node, command: string): boolean {
 }
 
 /** Text that starts a command or process substitution. */
-const SUBSTITUTION_START = /\$\((?!\()|`|[<>]\(/;
+const SUBSTITUTION_START = /^(?:\$\(|`|[<>]\()/;
 
-/** Node types whose text bash never runs as a substitution, or that the parse already breaks down. */
-const COVERED_NODES = [
-  'command_substitution',
-  'process_substitution',
-  'raw_string',
-  'ansi_c_string',
-  'comment',
-] as const;
+/** Node types whose text bash never runs as a substitution. */
+const QUOTED_NODES = ['raw_string', 'ansi_c_string', 'comment'] as const;
 
 /**
- * Whether the script holds substitution text (`$(`, a backtick, `<(`, `>(`) that no substitution node, single-quoted
- * string, comment, quoted here-doc body or backslash escape covers. Bash may run such text while the scan lists no
- * command for it, so the call is not fully read.
+ * Whether the script holds substitution text (`$(`, a backtick, `<(`, `>(`) that no substitution node's own delimiters,
+ * single-quoted string, comment, quoted here-doc body or backslash escape covers. Bash may run such text while the
+ * scan lists no command for it, so the call is not fully read. A substitution node covers only its delimiters: its
+ * content is checked like any other text, so a substitution nested in it is found too.
  */
 function holdsUncoveredSubstitutionText(root: Node): boolean {
   const base = root.startIndex;
   const text = root.text;
   const covered = new Uint8Array(text.length);
-  const cover = (node: Node, from = node.startIndex, to = node.endIndex): void => {
+  const cover = (from: number, to: number): void => {
     covered.fill(1, Math.max(0, from - base), Math.max(0, to - base));
   };
-  for (const node of root.descendantsOfType([...COVERED_NODES])) {
-    if (node !== null) cover(node);
+  for (const node of root.descendantsOfType([...QUOTED_NODES])) {
+    if (node !== null) cover(node.startIndex, node.endIndex);
+  }
+  // A backtick substitution has one delimiter at each end; the others open with two characters.
+  const backticked = new Set<number>();
+  for (const node of root.descendantsOfType(['command_substitution', 'process_substitution'])) {
+    if (node === null) continue;
+    if (node.text.startsWith('`')) {
+      cover(node.startIndex, node.startIndex + 1);
+      cover(node.endIndex - 1, node.endIndex);
+      for (let at = node.startIndex + 1; at < node.endIndex - 1; at++) backticked.add(at - base);
+    } else {
+      cover(node.startIndex, node.startIndex + 2);
+    }
   }
   // `$((` opens arithmetic, whose own substitutions are nodes inside it.
   for (const node of root.descendantsOfType('arithmetic_expansion')) {
-    if (node !== null) cover(node, node.startIndex, node.startIndex + 3);
+    if (node !== null) cover(node.startIndex, node.startIndex + 3);
   }
   for (const redirect of root.descendantsOfType('heredoc_redirect')) {
     if (redirect === null) continue;
     const delimiter = redirect.descendantsOfType('heredoc_start')[0]?.text ?? '';
     if (!/['"\\]/.test(delimiter)) continue;
     for (const body of redirect.descendantsOfType('heredoc_body')) {
-      if (body !== null) cover(body);
+      if (body !== null) cover(body.startIndex, body.endIndex);
     }
   }
   for (let at = 0; at < text.length; at++) {
+    if (covered[at] === 1) continue;
     if (text[at] === '\\') {
+      // Inside backticks an escaped backtick opens a nested substitution.
+      if (backticked.has(at) && text[at + 1] === '`') return true;
       at++;
       continue;
     }
-    if (covered[at] === 1) continue;
-    const start = SUBSTITUTION_START.exec(text.slice(at, at + 3));
-    if (start !== null && start.index === 0) return true;
+    if (SUBSTITUTION_START.test(text.slice(at, at + 2))) return true;
   }
   return false;
 }

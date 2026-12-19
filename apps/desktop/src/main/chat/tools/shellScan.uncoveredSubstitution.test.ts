@@ -56,6 +56,22 @@ describe('shell scan: substitution text no node, quote, comment or escape covers
     'y=a; echo ${y%%`k1`}',
     'y=a; echo ${y:-`k1`}',
     'y=a; git commit -m "${y%$(k1)}"',
+    // Inside a substitution, whose content is checked like any other text.
+    'echo $([[ a =~ <(k1) ]])',
+    'echo "$([[ a =~ `k1` ]])"',
+    'echo `[[ a =~ <(k1) ]]`',
+    'y=ab; echo $(echo ${y#$(k1)})',
+    'y=ab; echo "$(echo ${y#$(k1)})"',
+    'y=ab; x=$(echo "${y%%`k1`}")',
+    'y=ab; x="$(echo "${y%%`k1`}")"',
+    'cat <(echo ${y#$(k1)})',
+    // A `$((` the parse does not read as arithmetic.
+    'y=ab; echo ${y#$((k1) )}',
+    'y=ab; echo "${y#$((k1) )}"',
+    // A nested backtick substitution.
+    'echo `echo \\`k1\\``',
+    // A backslash ending a covered node does not hide the text after it.
+    "echo 'a\\'; echo ${y#`k1`}",
   ];
 
   it.each(refused)('does not call the script fully read: %j', async command => {
@@ -82,6 +98,8 @@ describe('shell scan: substitution text no node, quote, comment or escape covers
     '[[ a =~ ^a(b|c)$ ]]',
     'echo "a (b)"',
     'y=a; echo ${y#a} ${HOME%/}',
+    'echo $(echo $((1 + 2)))',
+    "cat <<-'E'\n`x` $(y)\nE",
   ];
 
   it.each(readable)('still reads an ordinary command: %j', async command => {
