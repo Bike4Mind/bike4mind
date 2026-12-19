@@ -1211,9 +1211,10 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
 }
 
 /**
- * Node types a comment may sit under and still be a comment to every bash: statement containers and the
- * array literal. Any other ancestor (a subscript, an arithmetic expansion, a `[[ ]]` test) is a place where
- * bash may not honour the `#`, so the text after it may run unlisted.
+ * Node types a comment may sit under and still be a comment to every bash: statement containers, the words
+ * and redirects that carry a substitution, and the array literal. Any other ancestor (a subscript, an
+ * arithmetic expansion, a `[[ ]]` test) is text bash scans for its own closing bracket, so a `#` there may
+ * not be a comment and the text after it may run unlisted.
  */
 const COMMENT_CONTAINERS = new Set([
   'program',
@@ -1236,17 +1237,20 @@ const COMMENT_CONTAINERS = new Set([
   'array',
   'variable_assignment',
   'declaration_command',
+  'string',
+  'concatenation',
+  'file_redirect',
   'command_substitution',
   'process_substitution',
 ]);
 
 /**
- * Whether the script has a comment bash may not read as one. Allowlist: a comment is trusted only when every
- * ancestor up to its substitution or the script is a statement container and the character before its `#` is the start of the script, a blank
- * (space, tab, newline), or, outside a substitution, a printable ASCII character. Bash 3.2, the macOS
- * `/bin/bash`, takes a `#` glued to a character inside `$( )` or `<( )` as an ordinary character, and a
- * carriage return, vertical tab, form feed or non-ASCII character before it is never a blank to bash. In a
- * `${ }` operand the parse has no comment node; the operand-substitution rule reads those.
+ * Whether the script has a comment bash may not read as one. Allowlist: every ancestor up to the root must be
+ * a container above, a process substitution must sit directly under a command or a redirect, and the
+ * character before the `#` must be the start of the script or a blank (space, tab, newline), or, outside any
+ * substitution, one of `; & | (`. Bash starts a comment only where a word starts, and bash 3.2, the macOS
+ * `/bin/bash`, takes a `#` glued to a character inside `$( )` or `<( )` as an ordinary character. In a `${ }`
+ * operand the parse has no comment node; the operand-substitution rule reads those.
  */
 function holdsUntrustedComment(root: Node, command: string): boolean {
   return root.descendantsOfType('comment').some(comment => {
@@ -1254,16 +1258,16 @@ function holdsUntrustedComment(root: Node, command: string): boolean {
     let insideSubstitution = false;
     for (let up = comment.parent; up !== null; up = up.parent) {
       if (!COMMENT_CONTAINERS.has(up.type)) return true;
-      if (up.type === 'command_substitution' || up.type === 'process_substitution') {
-        // Its body is a fresh statement context, whatever word or expansion the substitution sits in.
+      if (up.type === 'command_substitution') insideSubstitution = true;
+      if (up.type === 'process_substitution') {
         insideSubstitution = true;
-        break;
+        if (up.parent?.type !== 'command' && up.parent?.type !== 'file_redirect') return true;
       }
     }
     if (comment.startIndex === 0) return false;
     const before = command.charAt(comment.startIndex - 1);
     if (' \t\n'.includes(before)) return false;
-    return insideSubstitution || !/^[\x21-\x7e]$/.test(before);
+    return insideSubstitution || !';&|('.includes(before);
   });
 }
 

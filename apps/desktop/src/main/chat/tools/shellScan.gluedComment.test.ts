@@ -44,6 +44,21 @@ describe('shell scan: a comment glued to the word before it inside a substitutio
   };
 
   const refused = [
+    '[ a ]# ; k1',
+    'a=( x )# ; k1',
+    'a=()# ; k1',
+    'a+=( x )# ; k1',
+    'declare -a a=( x )# ; k1',
+    'local a=( x )# ; k1',
+    '{# ; k1\n:; }',
+    '(( <(: # `k1`\n) ))',
+    'a=( <(: #) `k1`\n) )',
+    'declare -a a=( <(: #) `k1`\n) )',
+    'echo $(( a[$(: #]); k1\n)] ))',
+    '[[ <(: #) `k1`\n) ]]',
+    'case x in <(: \n#) `k1`\n)) :;; esac',
+    'echo ${#a[<(: #)]}; k1\n)]}',
+    'x=${a[$(: \n#]} `k1`\n)]}',
     'a[1 #$(k1)\n]=2',
     'a[1 # ]; k1\n]=1',
     '\uFEFF#`k1`',
@@ -78,6 +93,12 @@ describe('shell scan: a comment glued to the word before it inside a substitutio
   ];
 
   const readable = [
+    'echo $(: # c\n)',
+    'echo "$(: # c\n)"',
+    'x=$(: # c\n)',
+    'while read l; do :; done < <(: # c\n)',
+    ': ;# c',
+    '( # c\n : )',
     'case x in a) :;; # c\n b) :;; esac',
     'case x in # c\n a) :;; esac',
     'if true; then # c\n pwd; fi',
