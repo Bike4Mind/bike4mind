@@ -14,8 +14,8 @@ import {
   partitionEmailList,
   partitionPythonDataOrigins,
   PYTHON_ARTIFACT_DATA_ORIGINS_MAX,
-  FULL_ADMIN_SETTING_KEYS,
   isFullAdmin,
+  isFullAdminOnlySetting,
   isRegisteredSettingKey,
   resolveSettingDefinition,
   checkSignupGrantSave,
@@ -84,7 +84,7 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
         : SettingKeySchema.parse(req.body.key);
     // A contributed key lies outside the SettingKey registry, so IAdminSettings cannot type this filter.
     const keyFilter: Record<string, unknown> = { settingName: key };
-    if (FULL_ADMIN_SETTING_KEYS.has(key) && !isFullAdmin(req.user)) {
+    if (isFullAdminOnlySetting(key) && !isFullAdmin(req.user)) {
       throw new ForbiddenError('Only full administrators can change this setting');
     }
     const definition = resolveSettingDefinition(key)!;
