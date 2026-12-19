@@ -66,6 +66,34 @@ export const bobComparisonSchema = z.object({
 });
 export type BobComparison = z.infer<typeof bobComparisonSchema>;
 
+/** Both sides read fine and Bob has not written the two up yet; the write-up lands a few minutes later. */
+export function bobComparisonAwaitsWriteUp(comparison: BobComparison): boolean {
+  return (
+    comparison.status === 'ok' &&
+    comparison.you?.status === 'ok' &&
+    comparison.them?.status === 'ok' &&
+    !comparison.summaryMarkdown
+  );
+}
+
+export const bobCompareStartRequestSchema = z
+  .object({ you: z.string().trim().min(1).max(2048), them: z.string().trim().min(1).max(2048) })
+  .strict();
+export type BobCompareStartRequest = z.infer<typeof bobCompareStartRequestSchema>;
+
+/** One of the caller's other runs `GET bob-run?compare=<runId>` offers to compare a report with. */
+export const bobCompareCandidateSchema = z.object({
+  runId: z.string(),
+  url: z.string(),
+  createdAt: z.string(),
+  panel: z.boolean(),
+  machineRead: z.boolean(),
+  label: z.string().nullish(),
+  panelName: z.string().nullish(),
+  noReport: z.boolean().nullish(),
+});
+export type BobCompareCandidate = z.infer<typeof bobCompareCandidateSchema>;
+
 /** One row of `GET bob-run?list=recent`: a single-site run, or a comparison with its two urls. */
 export const bobRecentRowSchema = z.union([
   z.object({
@@ -325,7 +353,7 @@ export interface BobFailure {
   retryAfterMs?: number;
   /** The re-check limit that refused the request, when it named one. */
   limit?: BobRecheckLimit;
-  /** The request field the server named as the problem (`url`), so the form shows it there. */
+  /** The request field the server named as the problem (`url`, or `you`/`them` for a comparison), so the form shows it there. */
   field?: string;
 }
 
@@ -343,6 +371,13 @@ export type BobPollStopReason =
 export interface BobRunChangedEvent {
   runId: string;
   run?: BobRun;
+  stopped?: { reason: BobPollStopReason; error?: string };
+}
+
+/** Pushed on `bob:comparison-changed`, as BobRunChangedEvent is for a run. */
+export interface BobComparisonChangedEvent {
+  comparisonId: string;
+  comparison?: BobComparison;
   stopped?: { reason: BobPollStopReason; error?: string };
 }
 
@@ -371,6 +406,15 @@ export interface BobApi {
   watch(runId: string): Promise<BobResult<object>>;
   unwatch(runId: string): Promise<void>;
   onRunChanged(listener: (event: BobRunChangedEvent) => void): () => void;
+  /** Start a read of each site, linked as one comparison billed to the selected account. */
+  compareStart(request: BobCompareStartRequest): Promise<BobResult<{ comparisonId: string }>>;
+  compareRead(comparisonId: string): Promise<BobResult<{ comparison: BobComparison }>>;
+  /** The caller's other runs a report can be compared with, newest first. */
+  compareCandidates(runId: string): Promise<BobResult<{ candidates: BobCompareCandidate[] }>>;
+  /** Poll a comparison until both sides and the write-up settle, pushing each change on onComparisonChanged. */
+  compareWatch(comparisonId: string): Promise<BobResult<object>>;
+  compareUnwatch(comparisonId: string): Promise<void>;
+  onComparisonChanged(listener: (event: BobComparisonChangedEvent) => void): () => void;
   /** One page of past runs and comparisons; the recent list carries every favorite on its first page. */
   history(request: BobHistoryRequest): Promise<BobResult<{ page: BobHistoryPage }>>;
   /** Label, favorite or archive a run or comparison. A full Favorites is a refusal. */

@@ -85,6 +85,12 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     }),
+    compareStart: vi.fn(),
+    compareRead: vi.fn(),
+    compareCandidates: vi.fn<BobApi['compareCandidates']>(async () => ({ ok: true, candidates: [] })),
+    compareWatch: vi.fn(),
+    compareUnwatch: vi.fn(async () => {}),
+    onComparisonChanged: vi.fn(() => () => {}),
     history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [], cursor: null } })),
     updateRun: vi.fn<BobApi['updateRun']>(async () => ({ ok: true })),
     deleteRun: vi.fn<BobApi['deleteRun']>(async () => ({ ok: true })),
@@ -362,5 +368,50 @@ describe('the Bob place', () => {
     expect(byTestId('bob-report')).not.toBeNull();
     expect(byTestId('bob-start')).toBeNull();
     expect(JSON.parse(window.localStorage.getItem('b4m.bob.openRun') ?? '{}')).toEqual({ a: otherId });
+  });
+
+  it('opens and deletes a history comparison by its comparison ID', async () => {
+    const comparisonId = '2d9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
+    const themRunId = 'f5bae2a3-493d-433f-86dc-f427397bfe16';
+    const row: BobHistoryRow = {
+      kind: 'comparison',
+      comparisonId,
+      you: 'https://acme.io',
+      them: 'https://rival.io',
+      youRunId: RUN_ID,
+      themRunId,
+      createdAt: new Date().toISOString(),
+      favorite: false,
+    };
+    const { api } = fakeApi({
+      history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [row], cursor: null } })),
+      compareRead: vi.fn<BobApi['compareRead']>(async () => ({
+        ok: true,
+        comparison: {
+          comparisonId,
+          status: 'ok',
+          summaryMarkdown: 'Comparison summary.',
+          you: run({ status: 'ok', url: row.you }),
+          them: run({ status: 'ok', runId: themRunId, url: row.them }),
+          appPath: `/bob?compare=${comparisonId}`,
+        },
+      })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await act(async () => byTestId('bob-history-row-open-btn')?.click());
+    expect(api.compareRead).toHaveBeenCalledExactlyOnceWith(comparisonId);
+    expect(api.read).not.toHaveBeenCalled();
+    expect(api.compareStart).not.toHaveBeenCalled();
+    expect(byTestId('bob-history-row-open-btn')?.getAttribute('aria-current')).toBe('true');
+    expect(byTestId('bob-compare-summary')?.textContent).toContain('Comparison summary.');
+
+    await act(async () => byTestId('bob-history-row-menu-btn')?.click());
+    await act(async () => byTestId('bob-history-menu-delete')?.click());
+    await act(async () => byTestId('bob-history-delete-confirm-btn')?.click());
+    expect(api.deleteRun).toHaveBeenCalledExactlyOnceWith(comparisonId);
+    expect(byTestId('bob-history-row-open-btn')).toBeNull();
+    expect(byTestId('bob-compare')).toBeNull();
+    expect(byTestId('bob-start')).not.toBeNull();
+    expect(JSON.parse(window.localStorage.getItem('b4m.bob.openRun') ?? '{}')).toEqual({});
   });
 });

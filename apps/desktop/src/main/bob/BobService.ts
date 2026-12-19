@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { BillingPayer } from '@shared/account';
 import {
+  bobCompareStartRequestSchema,
   bobComparisonIdSchema,
   bobHistoryRequestSchema,
   bobRecheckRequestSchema,
@@ -9,6 +10,8 @@ import {
   bobScreenshotRequestSchema,
   bobStartRequestSchema,
   type BobAvailability,
+  type BobCompareCandidate,
+  type BobComparison,
   type BobFailure,
   type BobFullRun,
   type BobHistoryPage,
@@ -20,7 +23,14 @@ import {
   type BobShare,
   type BobVisibility,
 } from '@shared/bob';
-import { toBobError, type BobApiClient } from './BobApiClient';
+import {
+  BOB_COMPARISON_VISIBILITY_RETRIES,
+  BobApiError,
+  isBobComparisonNotFound,
+  toBobError,
+  type BobApiClient,
+} from './BobApiClient';
+import type { BobComparisonPoller } from './BobComparisonPoller';
 import type { BobRunPoller } from './BobRunPoller';
 
 export interface BobServiceDeps {
@@ -30,6 +40,7 @@ export interface BobServiceDeps {
   scopeKey: () => string | null;
   payer: () => Promise<BillingPayer>;
   poller: BobRunPoller;
+  comparisonPoller: BobComparisonPoller;
   /** Captures the authenticated client and a guard for the report's local side effects. */
   reportSession: () => { client: BobApiClient; webBase: string; isCurrent: () => boolean } | null;
 }
@@ -48,6 +59,10 @@ const SESSION_CHANGED: BobFailure = {
   kind: 'signed-out',
   error: 'Your Bob session changed. Open the report again to continue.',
 };
+const FRESH_COMPARISON_MS = 10_000;
+const COMPARISON_VISIBILITY_RETRY_MS = 1_000;
+
+type FreshComparison = { expiresAt: number; read?: Promise<BobComparison> };
 
 function failureOf(error: unknown, action: string): BobFailure {
   return toBobError(error, action).toFailure();
@@ -101,6 +116,7 @@ export class BobService {
   private availabilityCache: { scope: string; value: BobAvailability } | null = null;
 
   private probing: Promise<BobAvailability> | null = null;
+  private readonly freshComparisons = new Map<string, FreshComparison>();
 
   constructor(private readonly deps: BobServiceDeps) {}
 
@@ -327,9 +343,105 @@ export class BobService {
     if (runId.success) this.deps.poller.unwatch(runId.data);
   }
 
+  /** Mints the comparison and both run ids, then starts both reads. Like start, the view owns the poll. */
+  async compareStart(raw: unknown): Promise<BobResult<{ comparisonId: string }>> {
+    const request = bobCompareStartRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    const scope = this.deps.scopeKey();
+    const comparisonId = randomUUID();
+    try {
+      const { organization_id } = await this.deps.payer();
+      await client.startComparison({
+        comparisonId,
+        you: { url: request.data.you, runId: randomUUID() },
+        them: { url: request.data.them, runId: randomUUID() },
+        organizationId: organization_id,
+      });
+    } catch (error) {
+      return failureOf(error, 'Starting the comparison');
+    }
+    if (scope && this.deps.scopeKey() === scope) {
+      const now = Date.now();
+      for (const [id, fresh] of this.freshComparisons) {
+        if (!fresh.read && fresh.expiresAt <= now) this.freshComparisons.delete(id);
+      }
+      this.freshComparisons.set(comparisonId, { expiresAt: now + FRESH_COMPARISON_MS });
+    }
+    return { ok: true, comparisonId };
+  }
+
+  async compareRead(raw: unknown): Promise<BobResult<{ comparison: BobComparison }>> {
+    const comparisonId = bobRunIdSchema.safeParse(raw);
+    if (!comparisonId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    const id = comparisonId.data;
+    try {
+      const fresh = this.freshComparisons.get(id);
+      if (fresh && (fresh.read || Date.now() < fresh.expiresAt)) {
+        fresh.read ??= this.readFreshComparison(id, client, fresh).finally(() => this.freshComparisons.delete(id));
+        return { ok: true, comparison: await fresh.read };
+      }
+      this.freshComparisons.delete(id);
+      return { ok: true, comparison: await client.getComparison(id) };
+    } catch (error) {
+      return failureOf(error, 'Reading the comparison');
+    }
+  }
+
+  private async readFreshComparison(id: string, client: BobApiClient, fresh: FreshComparison): Promise<BobComparison> {
+    for (let retries = 0; ; retries += 1) {
+      if (this.freshComparisons.get(id) !== fresh) throw new BobApiError('signed-out', SESSION_CHANGED.error);
+      try {
+        const comparison = await client.getComparison(id);
+        if (this.freshComparisons.get(id) !== fresh) throw new BobApiError('signed-out', SESSION_CHANGED.error);
+        return comparison;
+      } catch (error) {
+        if (
+          !isBobComparisonNotFound(error) ||
+          retries >= BOB_COMPARISON_VISIBILITY_RETRIES ||
+          Date.now() + COMPARISON_VISIBILITY_RETRY_MS >= fresh.expiresAt
+        ) {
+          throw error;
+        }
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, COMPARISON_VISIBILITY_RETRY_MS));
+    }
+  }
+
+  async compareCandidates(raw: unknown): Promise<BobResult<{ candidates: BobCompareCandidate[] }>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, candidates: await client.getCompareCandidates(runId.data) };
+    } catch (error) {
+      return failureOf(error, 'Finding your other runs');
+    }
+  }
+
+  async compareWatch(raw: unknown): Promise<BobResult<object>> {
+    const comparisonId = bobRunIdSchema.safeParse(raw);
+    if (!comparisonId.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    void this.deps.comparisonPoller.watch(comparisonId.data, client);
+    return { ok: true };
+  }
+
+  compareUnwatch(raw: unknown): void {
+    const comparisonId = bobRunIdSchema.safeParse(raw);
+    if (comparisonId.success) this.deps.comparisonPoller.unwatch(comparisonId.data);
+  }
+
   /** Sign-out or an account switch: stop every poll and forget the probe. */
   scopeChanged(reason: 'signed-out' | 'account-switched'): void {
     this.availabilityCache = null;
+    this.freshComparisons.clear();
     this.deps.poller.stopAll(reason);
+    this.deps.comparisonPoller.stopAll(reason);
   }
 }

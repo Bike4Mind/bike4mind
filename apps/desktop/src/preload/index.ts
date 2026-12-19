@@ -4,7 +4,7 @@ import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/a
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
-import type { BobRunChangedEvent } from '@shared/bob';
+import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
 import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
@@ -164,6 +164,16 @@ const api: DesktopApi = {
       const handler = (_event: unknown, event: BobRunChangedEvent) => listener(event);
       ipcRenderer.on(IPC_CHANNELS.bobRunChanged, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.bobRunChanged, handler);
+    },
+    compareStart: request => ipcRenderer.invoke(IPC_CHANNELS.bobCompareStart, request),
+    compareRead: comparisonId => ipcRenderer.invoke(IPC_CHANNELS.bobCompareRead, comparisonId),
+    compareCandidates: runId => ipcRenderer.invoke(IPC_CHANNELS.bobCompareCandidates, runId),
+    compareWatch: comparisonId => ipcRenderer.invoke(IPC_CHANNELS.bobCompareWatch, comparisonId),
+    compareUnwatch: comparisonId => ipcRenderer.invoke(IPC_CHANNELS.bobCompareUnwatch, comparisonId),
+    onComparisonChanged: listener => {
+      const handler = (_event: unknown, event: BobComparisonChangedEvent) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.bobComparisonChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.bobComparisonChanged, handler);
     },
   },
   productions: {
