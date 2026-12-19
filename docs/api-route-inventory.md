@@ -492,6 +492,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/users/tags` | GET | jwt | - | GET: `support:read` or `settings:manage` | no | - | 1: `hooks/data/adminModels.ts` |
 | `/api/admin/voice-agents` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
 | `/api/admin/voice-agents/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*` | GET: `settings:manage`; PATCH: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
+| `/api/admin/voice-realtime/agent-voices` | GET | jwt | - | GET: `settings:manage` | no | - | 1: `components/admin/RealtimeVoicesSetting.tsx` |
 | `/api/admin/webhook-logs` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
 | `/api/admin/webhook-logs/[deliveryId]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
 | `/api/admin/webhook-logs/stats` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
@@ -2061,6 +2062,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/voice/realtime/sessions` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoice.ts` |
 | `/api/voice/realtime/sessions/[id]/turns` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/callTranscript.ts` |
+| `/api/voice/realtime/voices` | GET | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoices.ts` |
 | `/api/voice/v2/agents` | GET | jwt+key | `ai:generate` | - | no | - | 0 |
 | `/api/voice/v2/llm-proxy/chat/completions` | POST | handler | - | - | no | - | 0 |
 | `/api/voice/v2/sessions` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/sessions` | 1: `components/Session/ConversationalVoice/useConversationalVoice.ts` |

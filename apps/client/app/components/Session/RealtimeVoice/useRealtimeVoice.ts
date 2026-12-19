@@ -12,13 +12,14 @@ import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './call
 import { createCallTranscript, type CallTranscript } from './callTranscript';
 import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
 import {
-  REALTIME_VOICES,
   canSwitchMidCall,
+  getRealtimeVoices,
   missesVoice,
   resolveSavedVoiceId,
   stripVoiceTags,
   useRealtimeVoicePreference,
   voiceSwitchNote,
+  type RealtimeVoiceOption,
 } from './realtimeVoices';
 import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
 
@@ -153,6 +154,8 @@ let voiceReminders = 0;
 let pendingVoiceId: string | null = null;
 // The opening greeting is static text, so it can never carry a voice tag.
 let agentHasSpoken = false;
+// The voice list as the call started; a refetch mid-call must not change which tags the call knows.
+let callVoices: readonly RealtimeVoiceOption[] = getRealtimeVoices();
 let capTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Tools the agent declares as client tools run here, as the caller, so they are billed and rate-limited
@@ -241,6 +244,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     primeCallCues();
     hangUp();
     beginConnectProbe();
+    callVoices = getRealtimeVoices();
     const mine = generation;
     const stale = () => mine !== generation;
     set({ ...NO_CALL, open: true, phase: 'connecting', requesting: true });
@@ -271,7 +275,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     transcript = createCallTranscript(boot.sessionId);
     options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
     // Every call opens in the agent's own voice; the caller's saved voice is applied once the call is live.
-    const savedVoiceId = resolveSavedVoiceId(useUser.getState().currentUser?.preferredRealtimeVoice);
+    const savedVoiceId = resolveSavedVoiceId(useUser.getState().currentUser?.preferredRealtimeVoice, callVoices);
     useRealtimeVoicePreference.getState().setVoiceId(savedVoiceId);
     set({
       canPickVoice: boot.voiceOverride === true,
@@ -339,7 +343,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         },
         onMessage: ({ source, message }) => {
           if (stale()) return;
-          const text = source === 'user' ? message.trim() : stripVoiceTags(message);
+          const text = source === 'user' ? message.trim() : stripVoiceTags(message, callVoices);
           if (!text) return;
           // The provider reports a silence that prompts the agent to check in as a caller line of dots.
           if (source === 'user' && /^[.\u2026]+$/.test(text)) transcript?.pause();
@@ -349,12 +353,12 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
             const greeting = !agentHasSpoken;
             agentHasSpoken = true;
             const { callVoiceId, callStartVoiceId } = get();
-            const voice = REALTIME_VOICES.find(option => option.id === callVoiceId);
+            const voice = callVoices.find(option => option.id === callVoiceId);
             if (
               !greeting &&
               voice &&
               voiceReminders < MAX_VOICE_REMINDERS &&
-              missesVoice(message, voice.id, callStartVoiceId)
+              missesVoice(message, voice.id, callStartVoiceId, callVoices)
             ) {
               voiceReminders += 1;
               conversation?.sendContextualUpdate(
@@ -365,12 +369,15 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         },
         onAgentResponseCorrection: ({ original_agent_response, corrected_agent_response }) => {
           if (stale()) return;
-          transcript?.correct(stripVoiceTags(original_agent_response), stripVoiceTags(corrected_agent_response));
+          transcript?.correct(
+            stripVoiceTags(original_agent_response, callVoices),
+            stripVoiceTags(corrected_agent_response, callVoices)
+          );
         },
         onAgentSpeakerChange: speakerVoiceId => {
           if (stale()) return;
           // A voice off the list is the one the agent is set up with.
-          const known = REALTIME_VOICES.some(voice => voice.id === speakerVoiceId);
+          const known = callVoices.some(voice => voice.id === speakerVoiceId);
           if (!known && pendingVoiceId !== null) return;
           if (speakerVoiceId === pendingVoiceId) pendingVoiceId = null;
           set({ callVoiceId: known ? speakerVoiceId : null });
@@ -421,9 +428,9 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
 
   switchVoice: voiceId => {
     const { phase, callStartVoiceId, callVoiceId, liveVoiceLabels } = get();
-    const voice = REALTIME_VOICES.find(option => option.id === voiceId);
+    const voice = callVoices.find(option => option.id === voiceId);
     if (phase !== 'connected' || !conversation || !voice) return false;
-    if (!canSwitchMidCall(voice.id, callStartVoiceId, liveVoiceLabels)) return false;
+    if (!canSwitchMidCall(voice.id, callStartVoiceId, liveVoiceLabels, callVoices)) return false;
     pendingVoiceId = voice.id === callStartVoiceId ? null : voice.id;
     if (voice.id !== callVoiceId) {
       conversation.sendContextualUpdate(voiceSwitchNote(voice, callStartVoiceId));

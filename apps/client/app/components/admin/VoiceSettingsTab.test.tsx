@@ -17,6 +17,10 @@ vi.mock('@client/app/hooks/data/elevenLabsVoices', () => ({
   useElevenLabsVoices: () => ({ data: [], isLoading: false }),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+// Covered by RealtimeVoicesSetting.test.tsx; stubbed so this file needs no router or settings providers.
+vi.mock('./RealtimeVoicesSetting', () => ({
+  RealtimeVoicesSection: () => <div data-testid="admin-realtime-voices-section" />,
+}));
 
 import VoiceSettingsTab from './VoiceSettingsTab';
 
@@ -88,6 +92,18 @@ describe('VoiceSettingsTab', () => {
     agentsResponse = [agent];
     fireEvent.click(screen.getByTestId('admin-error-retry-btn'));
     expect(await screen.findByTestId('voice-settings-row-agent-1')).toBeTruthy();
+  });
+
+  it.each([
+    ['the agent list loads', () => undefined],
+    ['the agent list fails, as it does with Voice v2 off', () => (agentsResponse = new Error('boom'))],
+    ['there are no agents', () => (agentsResponse = [])],
+  ])('shows the live call voices section when %s', async (_, arrange) => {
+    arrange();
+    renderTab();
+
+    await waitFor(() => expect(mocks.apiGet).toHaveBeenCalled());
+    expect(screen.getByTestId('admin-realtime-voices-section')).toBeTruthy();
   });
 
   it('lists agents in one table with the agent ID and default switch', async () => {

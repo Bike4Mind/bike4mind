@@ -5,12 +5,13 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { CALL_DOCK_ATTR, getCallBarKind, getDockState } from './callBarState';
-import { REALTIME_VOICES, getPreferredVoiceId, useRealtimeVoicePreference } from './realtimeVoices';
+import { getPreferredVoiceId, useRealtimeVoicePreference, type RealtimeVoiceOption } from './realtimeVoices';
 import { DOCK_EXIT_MS, RealtimeVoiceDockView, type RealtimeVoiceDockViewProps } from './RealtimeVoiceDockView';
 import { usePresence } from './usePresence';
 import { useRealtimeVoiceStore } from './useRealtimeVoice';
 import { useCallElapsed } from './useCallElapsed';
 import { useStartRealtimeCall } from './useStartRealtimeCall';
+import { useRealtimeVoices } from './useRealtimeVoices';
 
 type CallLook = Pick<RealtimeVoiceDockViewProps, 'state' | 'micMuted' | 'agentMuted' | 'elapsed'>;
 
@@ -53,7 +54,7 @@ async function saveRealtimeVoice(id: string | null): Promise<void> {
   }
 }
 
-const Dock: React.FC = () => {
+const Dock: React.FC<{ voices: readonly RealtimeVoiceOption[] }> = ({ voices }) => {
   const phase = useRealtimeVoiceStore(s => s.phase);
   const dropped = useRealtimeVoiceStore(s => s.dropped);
   const droppedSessionId = useRealtimeVoiceStore(s => s.droppedSessionId);
@@ -119,15 +120,15 @@ const Dock: React.FC = () => {
             voice={
               canPickVoice
                 ? {
-                    options: REALTIME_VOICES,
-                    selectedId: getPreferredVoiceId(),
+                    options: voices,
+                    selectedId: getPreferredVoiceId(voices),
                     onSelect: id => {
                       setVoiceId(id);
                       if (switchTimerRef.current) clearTimeout(switchTimerRef.current);
                       switchTimerRef.current = setTimeout(() => switchVoiceNow(id), VOICE_SWITCH_SETTLE_MS);
                     },
                     onPickerOpenChange: open => {
-                      if (!open) switchVoiceNow(getPreferredVoiceId());
+                      if (!open) switchVoiceNow(getPreferredVoiceId(voices));
                     },
                     onSamplePlaying: setSamplePlaying,
                   }
@@ -148,5 +149,8 @@ const Dock: React.FC = () => {
 export const RealtimeVoiceDock: React.FC = () => {
   const enabled = !!useGetSettingsValue('voiceRealtimeEnabled');
   const isMobile = useIsMobile();
-  return enabled && isMobile ? <Dock /> : null;
+  // Here rather than in Dock: this mounts on every screen size, so a call started from the composer bar
+  // also starts with the server's list.
+  const voices = useRealtimeVoices();
+  return enabled && isMobile ? <Dock voices={voices} /> : null;
 };
