@@ -243,3 +243,25 @@ describe('text part', () => {
     expect(late.problems).toContainEqual(expect.objectContaining({ code: 'layout_drops', where: 'hero.position' }));
   });
 });
+
+describe('readiness problems', () => {
+  it('lists a relative hero image and an unfilled slot as errors, ahead of the warnings', () => {
+    const out = render({
+      subject: 'A subject line that runs well past the sixty characters most inboxes show',
+      hero: { ...SAMPLE.hero, image: 'hero.png' },
+      intro: ['Hello [NAME: reader]'],
+    });
+    const errors = out.problems.filter(p => p.severity === 'error').map(p => `${p.code}:${p.where}`);
+    expect(errors).toEqual(expect.arrayContaining(['relative_image:html', 'unfilled_slot:html', 'unfilled_slot:text']));
+    const severities = out.problems.map(p => p.severity);
+    expect(severities).toContain('warning');
+    expect(severities).toEqual([...severities].sort());
+  });
+
+  it('checks tokens against the caller variables', () => {
+    const out = render({}, { knownVariables: ['unsubscribeUrl'] });
+    expect(out.problems).toContainEqual(
+      expect.objectContaining({ code: 'unknown_token', message: expect.stringContaining('{{offerEndsAt}}') })
+    );
+  });
+});

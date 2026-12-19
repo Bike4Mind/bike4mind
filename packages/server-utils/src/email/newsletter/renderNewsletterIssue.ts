@@ -1,4 +1,5 @@
 import type { NewsletterIssue, NewsletterProblem } from '@bike4mind/common';
+import { campaignReadiness } from './campaignReadiness';
 import { plainField } from './markdown';
 import { briefHtml } from './layouts/brief';
 import { dispatchHtml } from './layouts/dispatch';
@@ -100,7 +101,7 @@ function dedupe(problems: NewsletterProblem[]): NewsletterProblem[] {
 
 /**
  * Renders a validated issue into a campaign template (subject, preheader, htmlContent, textContent).
- * Pure string building: no I/O. `problems` carries render warnings; errors mean do not send.
+ * Pure string building: no I/O. `problems` lists campaign readiness errors first, then render warnings; any error means do not send.
  */
 export function renderNewsletterIssue(issue: NewsletterIssue, options: NewsletterRenderOptions): RenderedNewsletter {
   const ctx = createContext(issue, options);
@@ -110,5 +111,9 @@ export function renderNewsletterIssue(issue: NewsletterIssue, options: Newslette
   const text = fillOfferEnds(renderNewsletterText(ctx));
   const subject = fillOfferEnds(plainField(ctx.issue.subject).trim());
   const preheader = fillOfferEnds(plainField(ctx.issue.preheader).trim());
-  return { subject, preheader, html, text, problems: dedupe([...ctx.problems, ...advise(ctx.issue)]) };
+  const readiness = campaignReadiness(
+    { subject, html, text },
+    { assetUrlPrefix: options.assetUrlPrefix, knownVariables: options.knownVariables }
+  );
+  return { subject, preheader, html, text, problems: dedupe([...readiness, ...ctx.problems, ...advise(ctx.issue)]) };
 }
