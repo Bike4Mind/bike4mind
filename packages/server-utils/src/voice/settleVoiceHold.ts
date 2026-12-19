@@ -146,13 +146,28 @@ export async function recordVoiceCallEnded(call: VoiceCallEnded): Promise<void> 
 const secondsBetween = (from: Date, to: Date) => Math.max(0, Math.floor((to.getTime() - from.getTime()) / 1000));
 
 /**
+ * When an agent call's billing starts: its first connect signal, but no later than the hold's
+ * connect deadline (VOICE_CONNECT_GRACE_SECONDS after it opened), so a call whose connect is never
+ * reported is still billed from there. Null when there is neither.
+ */
+export function agentBillingStart(
+  connectedAt: Date | null | undefined,
+  connectBy: Date | null | undefined
+): Date | null {
+  const times = [connectedAt, connectBy].filter((time): time is Date => time != null).map(time => new Date(time));
+  if (times.length === 0) return null;
+  return new Date(Math.min(...times.map(time => time.getTime())));
+}
+
+/**
  * Settle a voice credit hold for a call that ended at `endedAt`. The one settlement rule shared by
  * POST /api/v1/voice/sessions/{id}/end, the stale hold sweep (apps/workers/src/cron/voiceHoldSweep.ts)
  * and a fresh bootstrap over an open hold; the realtime closing frame
  * (server/websocket/voiceSessionEnded.ts) applies the same realtime rule inline.
  *
- * An ElevenLabs hold is billed connected time, from voiceConnectedAt to `endedAt`, capped at the
- * hold and no less than the minimum it opened with; a call that never connected costs nothing. A realtime hold (billed per response) keeps at
+ * An ElevenLabs hold is billed connected time, from voiceConnectedAt (or its connect deadline, if
+ * that is earlier: agentBillingStart) to `endedAt`, capped at the hold and no less than the minimum
+ * it opened with; a call that ends before its billing starts costs nothing. A realtime hold (billed per response) keeps at
  * least what its responses drew from it and never less than the hold's own rate over the time it
  * was open by the server's clock, up to `now` (capped at the hold's window): a realtime client
  * drives its own activity markers, so a silent one must not settle at its last frame for free.
@@ -195,6 +210,9 @@ export async function settleVoiceHold(
       const payerId = claimed.payerId ?? hold.userId;
       let chargedCredits: number;
       let connected: boolean;
+      // The claim's own copy is current; the caller's read can predate the call's connect signal.
+      const connectedAt = claimed.connectedAt ?? hold.voiceConnectedAt ?? null;
+      let billedFrom: Date | null = connectedAt ? new Date(connectedAt) : null;
       if (billedCredits !== null) {
         chargedCredits = Math.max(
           Math.min(billedCredits, reserved),
@@ -202,8 +220,13 @@ export async function settleVoiceHold(
         );
         connected = chargedCredits > 0;
       } else {
-        connected = hold.voiceConnectedAt != null;
-        const connectedSeconds = hold.voiceConnectedAt ? secondsBetween(new Date(hold.voiceConnectedAt), endedAt) : 0;
+        billedFrom = agentBillingStart(connectedAt, claimed.connectBy);
+        // Only an /end sees the call stop, so only it can show a call ended before its billing
+        // started; a sweep or bootstrap with no connect signal ends at the hold's own start.
+        const endedBeforeBilling =
+          source === 'end' && claimed.connectBy != null && claimed.connectBy.getTime() >= endedAt.getTime();
+        connected = connectedAt != null || (billedFrom != null && !endedBeforeBilling);
+        const connectedSeconds = connected && billedFrom ? secondsBetween(billedFrom, endedAt) : 0;
         const minimum = Math.min(reserved, claimed.minimumCredits ?? 0);
         chargedCredits = connected ? Math.max(minimum, creditsForElapsed(reserved, connectedSeconds)) : 0;
         agentCall = connected ? { payerId, connectedSeconds, apiKeyId: claimed.apiKeyId ?? undefined } : null;
@@ -211,14 +234,14 @@ export async function settleVoiceHold(
 
       // From the first connected signal on either path (an agent ping, a realtime billed response),
       // not the hold's start: a realtime hold pays its open-time floor even if it never connected.
-      if (recordRow && hold.voiceConnectedAt && chargedCredits > 0) {
+      if (recordRow && billedFrom && chargedCredits > 0) {
         try {
           await recordVoiceCallEnded({
             userId: hold.userId,
             sessionId: hold.id,
             provider: billedCredits !== null ? 'openai' : 'elevenlabs',
-            connectedAt: new Date(hold.voiceConnectedAt),
-            endedAt,
+            connectedAt: billedFrom,
+            endedAt: endedAt.getTime() < billedFrom.getTime() ? billedFrom : endedAt,
             chargedCredits,
             holdStartedAt: new Date(hold.voiceSessionStartedAt),
           });
@@ -303,10 +326,10 @@ export async function reserveVoiceHold(args: {
   reservedCredits: number | null;
   startedAt: Date;
   realtime: boolean;
-  /** Counts the call as connected from `startedAt`, for a call whose audio never reaches our servers. */
-  connectedFromStart?: boolean;
   /** The least the hold settles for once connected. */
   minimumCredits?: number | null;
+  /** Billing starts no later than this long after `startedAt`, connect signal or not. */
+  connectGraceSeconds?: number;
   /** The UserApiKey that authenticated the bootstrap; every ledger row billed against the hold names it. */
   apiKeyId?: string;
   unaffordable: () => Error;
@@ -343,8 +366,10 @@ export async function reserveVoiceHold(args: {
       voiceSessionStartedAt: args.startedAt,
       realtime: args.realtime,
       payerId: args.userId,
-      ...(args.connectedFromStart ? { connectedAt: args.startedAt } : {}),
       minimumCredits: args.minimumCredits,
+      ...(args.connectGraceSeconds != null
+        ? { connectBy: new Date(args.startedAt.getTime() + args.connectGraceSeconds * 1000) }
+        : {}),
       ...(args.apiKeyId ? { apiKeyId: args.apiKeyId } : {}),
     });
     if (!opened) return false;

@@ -362,6 +362,8 @@ describe('useRealtimeVoiceStore', () => {
     const removed = vi.spyOn(window, 'removeEventListener');
     await store.getState().start('nb-1');
     callbacks().onConnect({ conversationId: 'conv-1' });
+    // The connect report was answered; one still in flight is resent instead (callHold.test.ts).
+    await flush();
     const onPageHide = added.mock.calls.find(([type]) => type === 'pagehide')?.[1] as EventListener;
 
     onPageHide(new Event('pagehide'));
