@@ -1,11 +1,6 @@
-import { memoryLedgerRepository } from '@bike4mind/database/models/ai/MemoryLedgerEventModel';
-import { memoryPrincipalKeyRepository } from '@bike4mind/database/models/ai/MemoryPrincipalKeyModel';
-import { mementoRepository } from '@bike4mind/database/models/content/MementoModel';
-import { embeddingScorer, mergeStores, recall } from '@bike4mind/memory';
+import { embeddingScorer, recall } from '@bike4mind/memory';
 import { MEMENTO_MIN_SIMILARITY } from '@bike4mind/common';
-import { createKeyProvider } from './factCipher';
-import { createLedgerMemoryStore } from './ledgerMemoryStore';
-import { createUserMementoMemoryStore } from './userMementoMemoryStore';
+import { createUserMemoryStore } from './userMemoryStore';
 import { isMementosV2Enabled } from './mementoLedgerMirror';
 import { embedMementoQuery } from './mementoQueryEmbedding';
 import { Logger } from '@bike4mind/observability';
@@ -55,14 +50,7 @@ export async function recallMementosV2(
   const enabled = opts.enabled ?? (await isMementosV2Enabled(userId));
   if (!enabled) return null;
 
-  const store = mergeStores([
-    createLedgerMemoryStore({
-      ledger: memoryLedgerRepository,
-      keys: createKeyProvider(memoryPrincipalKeyRepository),
-      ownerUserId: userId,
-    }),
-    createUserMementoMemoryStore({ mementos: mementoRepository, ownerUserId: userId }),
-  ]);
+  const store = createUserMemoryStore(userId);
 
   // The profile read and the query embedding are INDEPENDENT - one hits Mongo, the other an
   // embedding provider - so they run concurrently. Serially they cost their sum (~330ms + ~370ms);
