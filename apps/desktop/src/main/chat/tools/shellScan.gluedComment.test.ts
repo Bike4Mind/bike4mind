@@ -14,6 +14,7 @@ vi.mock('./userPath', async importOriginal => ({
   resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
 }));
 
+// A `#` inside a `${ }` operand has no comment node in the parse; the operand-substitution rule reads those.
 describe('shell scan: a comment glued to the word before it inside a substitution', () => {
   let project: string;
 
@@ -43,6 +44,10 @@ describe('shell scan: a comment glued to the word before it inside a substitutio
   };
 
   const refused = [
+    ':\r# $(k1)',
+    ':\v# $(k1)',
+    ':\f# $(k1)',
+    'echo $(( 1 # `k1`\n))',
     'x=$(:;# ); k1\n)',
     'echo $(:;# ); k1\n)',
     'echo `echo $(:;# ); k1\n)`',
