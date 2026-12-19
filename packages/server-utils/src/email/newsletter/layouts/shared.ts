@@ -127,6 +127,7 @@ function normalize(issue: NewsletterIssue) {
     subtitle: s(issue.subtitle),
     hero: {
       image: isImageSrc(hero.image) ? hero.image : null,
+      rejected: hasText(hero.image) && !isImageSrc(hero.image),
       alt: s(hero.alt),
       caption: s(hero.caption),
       videoUrl: hasText(hero.videoUrl) ? hero.videoUrl : null,
@@ -226,13 +227,31 @@ export function unsafeLinkProblem(url: string, slot: string): NewsletterProblem 
   };
 }
 
+/** An image src the renderer leaves out (script or text data URL); readiness only scans the html, so report it here. */
+function rejectedImageProblems(issue: NewsletterIssue): NewsletterProblem[] {
+  const problems: NewsletterProblem[] = [];
+  const check = (src: string | null | undefined, where: string) => {
+    if (hasText(src) && !isImageSrc(src))
+      problems.push({
+        severity: 'error',
+        code: 'relative_image',
+        message: `Image "${src}" uses an unsupported scheme and is left out; images must be absolute https URLs`,
+        where,
+      });
+  };
+  check(issue.hero?.image, 'hero.image');
+  (issue.anchorSteps ?? []).forEach((st, i) => check(st.image, `anchorSteps.${i}.image`));
+  (issue.features ?? []).forEach((f, i) => check(f.image, `features.${i}.image`));
+  return problems;
+}
+
 export function createContext(issue: NewsletterIssue, options: NewsletterRenderOptions): RenderContext {
   const n = normalize(issue);
   const month = (options.month ?? '').match(MONTH_RE)?.[0] ?? n.id.match(MONTH_RE)?.[0] ?? '';
   const campaign = options.campaign ?? slugifyCampaign([n.product, n.take, month].filter(Boolean).join('-'));
   const theme = getNewsletterTheme(options.theme);
   const dark = theme.scheme === 'dark';
-  const problems: NewsletterProblem[] = [];
+  const problems: NewsletterProblem[] = rejectedImageProblems(issue);
   const tag = (url: string, slot: string) => addUtm(url, { campaign, content: slot });
   return {
     issue: n,

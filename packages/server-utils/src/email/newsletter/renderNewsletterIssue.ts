@@ -58,7 +58,7 @@ function advise(n: NormalizedIssue): NewsletterProblem[] {
         'preheader'
       )
     );
-  if (!n.hero.image)
+  if (!n.hero.image && !n.hero.rejected)
     notes.push(
       warn('hero_placeholder', 'No hero image yet; the labelled placeholder box renders instead', 'hero.image')
     );

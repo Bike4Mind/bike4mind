@@ -228,6 +228,19 @@ describe('readiness problems', () => {
     expect(offerEnds(render({}, { knownVariables: known }))).toEqual([]);
   });
 
+  it('reports an image src it leaves out instead of calling the hero a placeholder', () => {
+    const out = render({ hero: { ...SAMPLE.hero, image: 'javascript:alert(1)' } });
+    expect(out.html).not.toContain('javascript:');
+    expect(out.problems.filter(p => p.code === 'relative_image')).toEqual([
+      expect.objectContaining({
+        severity: 'error',
+        where: 'hero.image',
+        message: expect.stringContaining('javascript:alert(1)'),
+      }),
+    ]);
+    expect(out.problems.some(p => p.code === 'hero_placeholder')).toBe(false);
+  });
+
   it('drops an unsafe CTA link from both parts and reports it as an error', () => {
     const out = render({ cta: { ...SAMPLE.cta, url: 'javascript:alert(1)' } });
     expect(out.html).not.toContain('javascript:');
