@@ -23,6 +23,8 @@ export type GitHubCredentialSource = {
   get: (writable?: readonly string[]) => Promise<GitHubCredentials | null>;
   /** Drops what is cached, so the next `get` reads again. */
   forget?: () => void;
+  /** Whether the cached answer, still current, is that there is no login. No I/O. */
+  knownMissing?: () => boolean;
 };
 
 /** How long a read token is reused (ms): a token gh refreshed or the user revoked is picked up within this. */
@@ -100,6 +102,10 @@ export class GitHubTokenCache implements GitHubCredentialSource {
   forget(): void {
     this.value = null;
     this.reading = null;
+  }
+
+  knownMissing(): boolean {
+    return this.value !== null && this.value.credentials === null && this.now() < this.value.until;
   }
 
   async get(writable: readonly string[] = []): Promise<GitHubCredentials | null> {

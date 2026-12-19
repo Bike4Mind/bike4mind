@@ -4,8 +4,9 @@ import type { EmailComputedVariable, EmailWebVersionSnapshot, IEmailTemplate } f
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { escapeHtml } from '../utils/mailer/emailHelpers';
 import { htmlToText } from '../utils/mailer/htmlToText';
+import { wrapLinksForTracking } from '../utils/mailer/trackedLinks';
 import { campaignUnsubscribePageUrl } from './campaignUnsubscribe';
-import { CAMPAIGN_WEB_VERSION_PATH, campaignPreferencesSettingsUrl, campaignWebVersionUrl } from './campaignWebVersion';
+import { campaignPreferencesSettingsUrl, campaignWebVersionUrl } from './campaignWebVersion';
 
 // The campaign render shared by the send worker (apps/workers emailBatch) and the admin preview route
 // (apps/client pages/api/admin/email/jobs/[id]/preview-for-user), so a preview shows what is sent. The public
@@ -267,21 +268,4 @@ export function renderCampaignWebVersion(params: {
     unsubscribeUrl: campaignPreferencesSettingsUrl(baseUrl),
     webVersionUrl: webVersionUrlFor(baseUrl, params.webVersionToken),
   });
-}
-
-function wrapLinksForTracking(html: string, token: string, baseUrl: string): string {
-  // href="url", href='url' or href=url; the original quote style is kept, unquoted becomes double.
-  return html.replace(
-    /href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi,
-    (match, doubleQuoted, singleQuoted, unquoted) => {
-      const url = doubleQuoted || singleQuoted || unquoted;
-      if (!url || !url.match(/^https?:\/\//i)) return match;
-      if (url.includes('/api/email/track/') || url.includes('/email/unsubscribe')) return match;
-      // Wrapped, the web-version token would sit in the click URL's query string, which WAF logs keep verbatim.
-      if (url.startsWith(`${baseUrl}${CAMPAIGN_WEB_VERSION_PATH}/`)) return match;
-
-      const trackingUrl = `${baseUrl}/api/email/track/click/${token}?url=${encodeURIComponent(url)}`;
-      return singleQuoted ? `href='${trackingUrl}'` : `href="${trackingUrl}"`;
-    }
-  );
 }

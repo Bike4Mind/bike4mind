@@ -1,4 +1,4 @@
-import { findCitationMarkers } from '@bike4mind/common';
+import { findChipMarkers } from '@shared/replySources';
 
 interface HastNode {
   type: string;
@@ -10,14 +10,6 @@ interface HastNode {
 
 /** The attribute ReplyMarkdown's `span` component reads: the marker's numbers, comma-joined. */
 export const CITATION_PROPERTY = 'dataCitation';
-
-/** Markers that render as chips: not a link label `[1](url)` or a reference definition `[1]: url`. */
-export function findChipMarkers(value: string): ReturnType<typeof findCitationMarkers> {
-  return findCitationMarkers(value).filter(marker => {
-    const next = value[marker.start + marker.text.length];
-    return next !== '(' && next !== ':';
-  });
-}
 
 function splitMarkers(value: string): HastNode[] | null {
   const markers = findChipMarkers(value);

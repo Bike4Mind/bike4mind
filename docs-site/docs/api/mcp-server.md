@@ -13,7 +13,7 @@ To serve your own live functions as MCP tools instead, see [Functions over MCP](
 
 ## Before you connect
 
-You need an **MCP key**. It is a Bike4Mind API key made for MCP clients, and it is the credential this page covers: the endpoint refuses sessions, other API keys and a key sent anywhere but the `Authorization` header. A client that supports MCP OAuth can instead sign in from the endpoint's `401` challenge, which names the OAuth metadata; that sign-in is listed under Connected apps in your profile and is not covered here.
+You need an **MCP key**, or a client that signs you in (see [Sign in from ChatGPT, Cursor or VS Code](#sign-in-from-chatgpt-cursor-or-vs-code)). An MCP key is a Bike4Mind API key made for MCP clients. The endpoint refuses sessions, other API keys and a key sent anywhere but the `Authorization` header.
 
 1. Sign in to Bike4Mind and open **Profile**, then **API Keys**.
 2. Create a key and choose the **MCP** access level.
@@ -75,6 +75,18 @@ Send the key only in the `Authorization` header. A key in the URL or in an `x-ap
 
 The `b4m mcp serve` command of the Bike4Mind command line tool serves the same core tools from your machine, over stdio by default, plus tools of its own that this page does not cover. Its `--toolsets` option takes the toolset ids on this page.
 
+### Sign in from ChatGPT, Cursor or VS Code
+
+Clients that support MCP sign-in need no key. Add `https://app.bike4mind.com/mcp` as a server, and the client opens a Bike4Mind page where you sign in and approve it:
+
+- **ChatGPT**: add the URL as a connector (developer mode) and choose OAuth.
+- **Cursor**: add the URL as a remote MCP server.
+- **VS Code**: add the URL as an HTTP MCP server.
+
+The approval page names the client, lists what it is asking for, and lets you pick its [exposure ceiling](#exposure-ceiling-and-confirmation). Scopes that spend credits and ceilings above private need a paid plan. To disconnect a client, open **Profile**, then **Connected apps**.
+
+These clients register themselves with Bike4Mind the first time they connect. A client is verified when every address it asks Bike4Mind to send you back to is one of ChatGPT's, Cursor's, VS Code's or your own computer's. A client with an `https` address outside that list can still connect, but the approval page marks it as not verified and shows where it sends you back to. It is not given scopes that spend credits, even if it asks for them, and cannot publish beyond private, whatever your plan. Any other address, such as another app's own link scheme or `http` to another computer, is refused. A registration that never completes a sign-in is removed after 24 hours.
+
 ### Self-hosted deployments
 
 A self-hosted deployment serves the endpoint at its own origin: `https://<your-host>/mcp`. Use that URL in place of the hosted one in every example on this page.
@@ -99,6 +111,7 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | Tool | Toolset | Scope | What it does |
 | --- | --- | --- | --- |
 | `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                           |
+| `fetch`                           | `search_fetch`   | `notebooks:read`    | Reads one `search` result by its id: a notebook's latest turns or an artifact's content.        |
 | `generate_image`                  | `generate`       | `ai:generate`       | Generates one image from a prompt and saves it to your Files. Spends credits.                   |
 | `get_artifact`                    | `notebooks`      | `notebooks:read`    | Reads one artifact and its content, the current version or one you name.                        |
 | `get_live_artifact` | `live_artifacts` | `artifacts:publish` | Reads one of your pages: settings, open comment count, versions, files and share-link view counts. |
@@ -113,6 +126,7 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.           |
 | `read_notebook`                   | `notebooks`      | `notebooks:read`    | Reads the turns of a notebook, newest first.                                                    |
 | `reply_to_live_artifact_comment` | `live_artifacts` | `artifacts:publish` | Replies to a comment on your page, resolves it or reopens it. |
+| `search`                          | `search_fetch`   | `notebooks:read`    | Searches your notebooks and artifacts for `fetch`. The notebook part spends credits.            |
 | `search_lakes`                    | `lakes`          | `datalake:query`    | Searches up to two data lakes for matching passages. Spends credits.                            |
 | `search_notebooks`                | `notebooks`      | `notebooks:read`    | Lists your notebooks, or ranks them against a query. A query spends credits.                    |
 | `send_message`                    | `chat`           | `ai:chat`           | Sends a message to an AI model and returns its reply. Spends credits.                           |
@@ -158,6 +172,8 @@ The client also gets the `triage-comments` prompt, which walks through the comme
 
 The client also gets the `b4m://notebook/{id}` resource, the most recent turns of a notebook as Markdown, and the `continue-notebook` prompt, which picks a notebook up where it left off. Both need `notebooks:read`.
 
+`search` and `fetch` are the pair ChatGPT calls for connectors and deep research. `search` returns `{ "results": [{ "id", "title", "url" }] }` across your notebooks and artifacts, and `fetch` takes one of those ids and returns `{ "id", "title", "text", "url", "metadata" }`. The notebook part of `search` spends credits; without a paid plan, or from a client that is not verified, `search` returns artifacts only. If one half of the search fails for another reason, `search` returns the other half's results with a note naming the failure. When notebooks fail for too few credits, a reached spend cap or too many requests and no artifact matches, `search` reports that instead, and it reports an error when neither half can be searched. A long notebook is cut to its newest text. Data lakes are not included.
+
 `list_lakes` lists the data lakes your key can reach. `search_lakes` searches one or two of them by id or slug and returns the best passages from each. Each lake searched spends credits and counts toward a limit of 10 lake searches a minute, shared with the app. An id and a slug of the same lake are searched, and billed, twice, so name each lake once.
 
 ### Generate images and chat
@@ -202,9 +218,10 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | `lakes`          | `list_lakes`, `search_lakes`                                          |
 | `live_artifacts` | The nine Live Artifact tools                                          |
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
+| `search_fetch`   | `search`, `fetch`                                                     |
 | `skills`         | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the nine opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool in the enabled toolsets. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the ten toolsets above; the nine opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool in the enabled toolsets. An unknown id answers `400` and names the valid ids.
 
 ### Opt-in toolsets
 
@@ -233,7 +250,7 @@ These toolsets are never in the default set. Name them, or use `all`, to enable 
 A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The other tools need:
 
 - `artifacts:publish` for the nine Live Artifact tools.
-- `notebooks:read` for the `notebooks` tools, the notebook resource and the `continue-notebook` prompt.
+- `notebooks:read` for the `notebooks` and `search_fetch` tools, the notebook resource and the `continue-notebook` prompt.
 - `datalake:read` for `list_lakes`, and `datalake:query` for `search_lakes`.
 - `ai:generate` for `generate_image`, and `ai:chat` for `send_message`.
 - `skills:write` for the four skill tools.

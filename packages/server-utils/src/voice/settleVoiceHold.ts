@@ -8,6 +8,7 @@ import { creditTransactionRepository } from '@bike4mind/database/models/billing/
 import { newAccountSpendCapAdapters } from '@bike4mind/database/models/billing/newAccountSpendCapAdapters';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
+import { voiceCallRepository, type VoiceCallEnded } from '@bike4mind/database/models/billing/VoiceCallModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { warmExchangeAttribution } from '@bike4mind/database/models/billing/exchangeAttribution';
 import { withTransaction } from '@bike4mind/db-core';
@@ -132,6 +133,18 @@ async function recordAgentCallUsage(hold: VoiceHold, call: AgentCallUsage, charg
   }
 }
 
+/**
+ * Records the finished call (VoiceCallModel.ts) once its settlement has committed. Never throws:
+ * the credits moved, and a missing row only withholds a completion-based reward.
+ */
+export async function recordVoiceCallEnded(call: VoiceCallEnded): Promise<void> {
+  try {
+    await voiceCallRepository.recordEnded(call);
+  } catch (err) {
+    logger.warn('failed to record finished voice call', { sessionId: call.sessionId, err });
+  }
+}
+
 const secondsBetween = (from: Date, to: Date) => Math.max(0, Math.floor((to.getTime() - from.getTime()) / 1000));
 
 /**
@@ -163,6 +176,8 @@ export async function settleVoiceHold(
   let settlement: VoiceHoldSettlement;
   // Set by the claimer of an ElevenLabs hold, for the usage event written after the transaction commits.
   let agentCall: AgentCallUsage | null = null;
+  // Set by the claimer of a connected hold, for the finished-call row written after the transaction commits.
+  let finishedCall: VoiceCallEnded | null = null;
   // The ledger row this settlement wrote, metered onto its API key once the transaction commits.
   // A holder, not a `let`: control-flow analysis does not see the assignment inside the callback.
   const metered: { keySpend?: { apiKeyId: string | null | undefined; credits: number } } = {};
@@ -170,6 +185,7 @@ export async function settleVoiceHold(
   try {
     settlement = await withTransaction(async (): Promise<VoiceHoldSettlement> => {
       agentCall = null;
+      finishedCall = null;
       delete metered.keySpend;
       const claimed = await sessionRepository.claimVoiceHold(hold.id, hold.voiceSessionStartedAt);
       if (!claimed) return { settled: false };
@@ -190,6 +206,20 @@ export async function settleVoiceHold(
         const minimum = Math.min(reserved, claimed.minimumCredits ?? 0);
         chargedCredits = connected ? Math.max(minimum, creditsForElapsed(reserved, connectedSeconds)) : 0;
         agentCall = connected ? { payerId, connectedSeconds, apiKeyId: claimed.apiKeyId ?? undefined } : null;
+      }
+
+      // From the first connected signal on either path (an agent ping, a realtime billed response),
+      // not the hold's start: a realtime hold pays its open-time floor even if it never connected.
+      if (hold.voiceConnectedAt && chargedCredits > 0) {
+        finishedCall = {
+          userId: hold.userId,
+          sessionId: hold.id,
+          provider: billedCredits !== null ? 'openai' : 'elevenlabs',
+          connectedAt: new Date(hold.voiceConnectedAt),
+          endedAt,
+          chargedCredits,
+          holdStartedAt: new Date(hold.voiceSessionStartedAt),
+        };
       }
 
       // Responses billed past the hold already left the balance, so a settlement only ever refunds.
@@ -222,6 +252,9 @@ export async function settleVoiceHold(
   }
   if (settlement.settled && agentCall) {
     await recordAgentCallUsage(hold, agentCall, settlement.chargedCredits);
+  }
+  if (settlement.settled && finishedCall) {
+    await recordVoiceCallEnded(finishedCall);
   }
   if (settlement.settled) {
     logger.info(VOICE_HOLD_SETTLED_LOG, {

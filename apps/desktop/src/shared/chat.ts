@@ -2033,6 +2033,16 @@ export interface ChatSessionExportResult {
   warnings?: string[];
 }
 
+/** The formats one assistant reply can be exported as; the save dialog lists them in this order. */
+export type ChatReplyExportFormat = 'md' | 'docx';
+
+/** What exporting one reply did; `failed` names the format when conversion or the write threw. */
+export interface ChatReplyExportResult {
+  saved: boolean;
+  path?: string;
+  failed?: ChatReplyExportFormat;
+}
+
 /** A worktree being cut ahead of a session's first turn. `since` is epoch ms. */
 export interface WorkspacePreparation {
   since: number;

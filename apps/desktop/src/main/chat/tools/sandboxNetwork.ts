@@ -329,6 +329,8 @@ export type SandboxNetworkAccess = {
   allowedHosts?: (project: string) => Promise<readonly AllowedHost[] | null>;
   /** Drops the cached GitHub login, so the next call reads it again (after a `gh auth` call). */
   forgetGithubLogin?: () => void;
+  /** Whether the last login read, still current, found none. Reads nothing and runs nothing; logging only. */
+  githubLoginKnownMissing?: () => boolean;
   /**
    * Fixes a chat's read-grant scope (design 4.11): the GitHub repositories of its project's remotes, read once, at
    * the chat's first turn in this run of the app. Later calls to it for the same chat change nothing, so a remote
@@ -426,6 +428,10 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     this.github.forget?.();
   }
 
+  githubLoginKnownMissing(): boolean {
+    return this.github.knownMissing?.() ?? false;
+  }
+
   allowedHosts(project: string): Promise<readonly AllowedHost[] | null> {
     return this.source.effectiveAllowlist(project).catch(() => null);
   }
@@ -458,9 +464,7 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     this.calls.set(call.callId, record);
     const url = proxy.registerCall(call);
     const socket =
-      grant === 'read'
-        ? await this.openSocket(call, url, allowlist, identity, options, record, requests)
-        : undefined;
+      grant === 'read' ? await this.openSocket(call, url, allowlist, identity, options, record, requests) : undefined;
     if (socket === null) {
       proxy.revokeCall(call.callId);
       if (this.calls.get(call.callId) === record) this.calls.delete(call.callId);
@@ -511,7 +515,10 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     options: SandboxCallOptions,
     record: CallRecord,
     requests: GitHubRequestRecord[]
-  ): Promise<{ launch: Pick<SandboxNetworkLaunch, 'env' | 'gitConfig' | 'sockets'>; close: () => Promise<void> } | null> {
+  ): Promise<{
+    launch: Pick<SandboxNetworkLaunch, 'env' | 'gitConfig' | 'sockets'>;
+    close: () => Promise<void>;
+  } | null> {
     const writable = options.writable ?? [];
     let server: GitHubSocket | undefined;
     try {

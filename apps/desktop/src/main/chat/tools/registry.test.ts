@@ -84,6 +84,25 @@ describe('toolsForRequest', () => {
     }
   });
 
+  it('declares the seven Bob tools only when Bob is available', () => {
+    const bobNames = [
+      'bob_read_site',
+      'bob_compare_sites',
+      'bob_recheck',
+      'get_bob_report',
+      'get_bob_comparison',
+      'list_bob_reports',
+      'bob_runs_left',
+    ];
+    const declared = names({ roots: [], media: false, host: false, bob: true });
+    expect(declared).toEqual(expect.arrayContaining(bobNames));
+    for (const options of [{ bob: false }, {}]) {
+      const none = names({ roots: [], media: false, host: false, ...options });
+      for (const name of bobNames) expect(none).not.toContain(name);
+    }
+    for (const name of bobNames) expect(findTool(name)).toBeDefined();
+  });
+
   it('declares generate_video only when the server offers a video model', () => {
     const gemini = publicVideoModel('gemini-omni-1.1-flash');
     expect(names({ roots: [], media: true, host: false })).not.toContain('generate_video');

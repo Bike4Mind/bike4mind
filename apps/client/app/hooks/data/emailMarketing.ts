@@ -335,6 +335,8 @@ interface JobSummary {
   sent: number;
   failed: number;
   cancelled: number;
+  bounced: number;
+  complained: number;
   testEmails: {
     total: number;
     pending: number;
@@ -342,6 +344,8 @@ interface JobSummary {
     sent: number;
     failed: number;
     cancelled: number;
+    bounced: number;
+    complained: number;
   };
   jobMetrics: {
     recipientCount: number;

@@ -1,5 +1,14 @@
 # @bike4mind/voice
 
+## 0.12.11
+
+### Patch Changes
+
+- Updated dependencies [[`c93e57b`](https://github.com/Bike4Mind/bike4mind/commit/c93e57b3189752ced926b46450fdc3e2bf81ec63), [`7132441`](https://github.com/Bike4Mind/bike4mind/commit/7132441e74b56af517b5cb24c42cd95e491edc8a), [`c5a69f2`](https://github.com/Bike4Mind/bike4mind/commit/c5a69f25c837d66853f5baf7b6914d9c0f1e5ca7), [`aea6069`](https://github.com/Bike4Mind/bike4mind/commit/aea6069a0fcfa304e48cfe9e271693222c21bb9d), [`181b3aa`](https://github.com/Bike4Mind/bike4mind/commit/181b3aa9a548c451cfc93100949794845753b99d), [`dcc1e7e`](https://github.com/Bike4Mind/bike4mind/commit/dcc1e7ed9476e5554ce0327519c359c4ce4b2432)]:
+  - @bike4mind/common@35.13.0
+  - @bike4mind/llm-adapters@2.15.6
+  - @bike4mind/utils@13.4.13
+
 ## 0.12.10
 
 ### Patch Changes

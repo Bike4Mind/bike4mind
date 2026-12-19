@@ -548,6 +548,7 @@ apps/client/pages/api/oauth/jwks.ts
 apps/client/pages/api/oauth/openid-configuration.ts
 apps/client/pages/api/oauth/protected-resource.ts  # public RFC 9728 metadata (auth: false), named by the /mcp 401 challenge
 apps/client/pages/api/oauth/refresh.ts
+apps/client/pages/api/oauth/register.ts  # RFC 7591 dynamic client registration (auth: false): MCP clients register before any sign-in exists; rate limited per IP and globally
 apps/client/pages/api/oauth/token.ts
 apps/client/pages/api/oauth/userinfo.ts
 apps/client/pages/api/organizations/[id]/addUser.ts

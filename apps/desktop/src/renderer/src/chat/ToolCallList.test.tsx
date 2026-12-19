@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatToolCall, ChatImageActionResult, ChatMedia, ChatDiff, ChatToolStatus } from '@shared/chat';
-import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE, OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { ToolCallList } from './ToolCallList';
 import { useExportApprovalLogRequest } from './exportApprovalLogRequests';
@@ -885,6 +885,11 @@ describe('the approval split button', () => {
       { approvalOnceOnly: true, approvalRules: [SANDBOX_ESCAPE_RULE, OUTBOUND_WRITE_RULE] },
       { decision: 'always', everywhere: true, everywhereRule: OUTBOUND_WRITE_RULE },
     ],
+    [
+      `everywhere-${OUTSIDE_SANDBOX_RULE}`,
+      { approvalOnceOnly: true, approvalRules: [OUTBOUND_WRITE_RULE, OUTSIDE_SANDBOX_RULE] },
+      { decision: 'always', everywhere: true, everywhereRule: OUTSIDE_SANDBOX_RULE },
+    ],
   ] satisfies Array<[string, Partial<ChatToolCall> | undefined, object]>)(
     'answers %s with the matching approval scope',
     async (action, rules, answer) => {
@@ -912,9 +917,13 @@ describe('the approval split button', () => {
           );
           if (call.approvalOnceOnly) {
             expect(get('chat-tool-approve-once').textContent).toBe('Allow once');
-            expect(get(`chat-tool-approve-${action}`).textContent).toBe(
-              separateRules ? 'Always allow sending data' : 'Always allow'
-            );
+            const label =
+              action === `everywhere-${OUTSIDE_SANDBOX_RULE}`
+                ? 'Always allow outside the sandbox'
+                : separateRules
+                  ? 'Always allow sending data'
+                  : 'Always allow';
+            expect(get(`chat-tool-approve-${action}`).textContent).toBe(label);
           }
         }
         await act(async () => get(`chat-tool-approve-${action}`).click());
