@@ -134,15 +134,12 @@ async function recordAgentCallUsage(hold: VoiceHold, call: AgentCallUsage, charg
 }
 
 /**
- * Records the finished call (VoiceCallModel.ts) once its settlement has committed. Never throws:
- * the credits moved, and a missing row only withholds a completion-based reward.
+ * Records the finished call (VoiceCallModel.ts). Call it inside the settlement transaction: a failed
+ * write throws and aborts the settlement, leaving the hold open for the sweep to settle again, so a
+ * settled call always has its row. Idempotent by call id, so a retried transaction writes one row.
  */
 export async function recordVoiceCallEnded(call: VoiceCallEnded): Promise<void> {
-  try {
-    await voiceCallRepository.recordEnded(call);
-  } catch (err) {
-    logger.warn('failed to record finished voice call', { sessionId: call.sessionId, err });
-  }
+  await voiceCallRepository.recordEnded(call);
 }
 
 const secondsBetween = (from: Date, to: Date) => Math.max(0, Math.floor((to.getTime() - from.getTime()) / 1000));
@@ -162,9 +159,9 @@ const secondsBetween = (from: Date, to: Date) => Math.max(0, Math.floor((to.getT
  * Refunds and the ledger row go to the user who paid the hold's reserve (voiceHoldUserId), falling
  * back to `hold.userId` for a hold opened before that was recorded.
  *
- * The claim, the refund and the ledger row commit in one transaction. The claim matches the hold's
- * start, so of concurrent or repeated settlers exactly one moves credits and the others get
- * `settled: false`; a failure leaves the hold open, unchanged, for the sweep to settle.
+ * The claim, the refund, the ledger row and the finished-call row commit in one transaction. The
+ * claim matches the hold's start, so of concurrent or repeated settlers exactly one moves credits and
+ * the others get `settled: false`; a failure leaves the hold open, unchanged, for the sweep to settle.
  */
 export async function settleVoiceHold(
   hold: VoiceHold,
@@ -176,8 +173,6 @@ export async function settleVoiceHold(
   let settlement: VoiceHoldSettlement;
   // Set by the claimer of an ElevenLabs hold, for the usage event written after the transaction commits.
   let agentCall: AgentCallUsage | null = null;
-  // Set by the claimer of a connected hold, for the finished-call row written after the transaction commits.
-  let finishedCall: VoiceCallEnded | null = null;
   // The ledger row this settlement wrote, metered onto its API key once the transaction commits.
   // A holder, not a `let`: control-flow analysis does not see the assignment inside the callback.
   const metered: { keySpend?: { apiKeyId: string | null | undefined; credits: number } } = {};
@@ -185,7 +180,6 @@ export async function settleVoiceHold(
   try {
     settlement = await withTransaction(async (): Promise<VoiceHoldSettlement> => {
       agentCall = null;
-      finishedCall = null;
       delete metered.keySpend;
       const claimed = await sessionRepository.claimVoiceHold(hold.id, hold.voiceSessionStartedAt);
       if (!claimed) return { settled: false };
@@ -211,7 +205,7 @@ export async function settleVoiceHold(
       // From the first connected signal on either path (an agent ping, a realtime billed response),
       // not the hold's start: a realtime hold pays its open-time floor even if it never connected.
       if (hold.voiceConnectedAt && chargedCredits > 0) {
-        finishedCall = {
+        await recordVoiceCallEnded({
           userId: hold.userId,
           sessionId: hold.id,
           provider: billedCredits !== null ? 'openai' : 'elevenlabs',
@@ -219,7 +213,7 @@ export async function settleVoiceHold(
           endedAt,
           chargedCredits,
           holdStartedAt: new Date(hold.voiceSessionStartedAt),
-        };
+        });
       }
 
       // Responses billed past the hold already left the balance, so a settlement only ever refunds.
@@ -252,9 +246,6 @@ export async function settleVoiceHold(
   }
   if (settlement.settled && agentCall) {
     await recordAgentCallUsage(hold, agentCall, settlement.chargedCredits);
-  }
-  if (settlement.settled && finishedCall) {
-    await recordVoiceCallEnded(finishedCall);
   }
   if (settlement.settled) {
     logger.info(VOICE_HOLD_SETTLED_LOG, {

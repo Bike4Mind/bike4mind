@@ -281,14 +281,22 @@ describe('voiceSessionEnded realtime billing', () => {
     expect(recordVoiceCall).not.toHaveBeenCalled();
   });
 
-  it('still settles the close when the finished-call write fails', async () => {
-    recordVoiceCall.mockRejectedValue(new Error('mongo blip'));
-
+  it('leaves the hold open, with nothing moved, when the finished-call write fails, so it settles again', async () => {
     await send(30, 'resp-1');
+    const startedAt = state.session.voiceSessionStartedAt;
+    recordVoiceCall.mockRejectedValueOnce(new Error('mongo blip'));
+
+    await expect(send(30)).rejects.toThrow('mongo blip');
+
+    expect(state.session.voiceSessionStartedAt).toEqual(startedAt);
+    expect(state.session.voiceBilledCredits).toBe(30);
+    expect(charged()).toBe(HOLD);
+
     await send(30);
 
     expect(state.session.voiceSessionStartedAt).toBeNull();
-    expect(charged()).toBeGreaterThan(0);
+    expect(recordVoiceCall).toHaveBeenCalledTimes(2);
+    expect(state.transactions.filter(t => t.transactionId?.startsWith('realtime-voice-close:'))).toHaveLength(1);
   });
 
   it('reads fresh credit enforcement for each settlement frame', async () => {

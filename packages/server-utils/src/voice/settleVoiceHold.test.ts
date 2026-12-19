@@ -199,7 +199,7 @@ describe('settleVoiceHold', () => {
   });
 
   describe('finished call record', () => {
-    it('records an agent call from its connect to the settlement, after the settlement commits', async () => {
+    it('records an agent call from its connect to the settlement, inside the settlement transaction', async () => {
       claimVoiceHold.mockResolvedValue({ billedCredits: null, payerId: 'payer' });
 
       await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(30) }, at(90), 'end');
@@ -213,7 +213,8 @@ describe('settleVoiceHold', () => {
         chargedCredits: 120,
         holdStartedAt: STARTED,
       });
-      expect(incrementCredits.mock.invocationCallOrder[0]).toBeLessThan(recordVoiceCall.mock.invocationCallOrder[0]);
+      expect(claimVoiceHold.mock.invocationCallOrder[0]).toBeLessThan(recordVoiceCall.mock.invocationCallOrder[0]);
+      expect(recordVoiceCall.mock.invocationCallOrder[0]).toBeLessThan(logInfo.mock.invocationCallOrder[0]);
     });
 
     it('records a swept realtime call from its first billed response, not from the hold start', async () => {
@@ -244,12 +245,28 @@ describe('settleVoiceHold', () => {
       expect(recordVoiceCall).not.toHaveBeenCalled();
     });
 
-    it('still settles when the record write fails', async () => {
+    it('fails the settlement, so the hold stays open for the sweep, when the record write fails', async () => {
       recordVoiceCall.mockRejectedValue(new Error('db down'));
 
-      const result = await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end');
+      await expect(settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end')).rejects.toThrow('db down');
 
-      expect(result).toMatchObject({ settled: true, chargedCredits: 120 });
+      expect(logInfo).not.toHaveBeenCalled();
+      expect(recordUsageEvent).not.toHaveBeenCalled();
+      expect(findSpendState).not.toHaveBeenCalled();
+    });
+
+    it('writes one row and moves credits once when the same hold is settled again', async () => {
+      const hold = { ...HOLD, voiceConnectedAt: at(0) };
+      claimVoiceHold.mockResolvedValueOnce({ billedCredits: null }).mockResolvedValue(null);
+
+      const first = await settleVoiceHold(hold, at(60), 'end');
+      const repeat = await settleVoiceHold(hold, at(60), 'sweep');
+
+      expect(first).toMatchObject({ settled: true, chargedCredits: 120 });
+      expect(repeat).toEqual({ settled: false });
+      expect(recordVoiceCall).toHaveBeenCalledTimes(1);
+      expect(incrementCredits).toHaveBeenCalledTimes(1);
+      expect(createTransaction).toHaveBeenCalledTimes(1);
     });
   });
 

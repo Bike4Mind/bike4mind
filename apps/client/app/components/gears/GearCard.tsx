@@ -92,6 +92,14 @@ export const GearCard = ({ gear, ctaLabel, onActivate, onClaim, cardRef }: GearC
       {/* Campaign bonuses need a claim, so the discovery modal (no onClaim) leaves them out. */}
       {onClaim && <GearPromotionNotes gear={gear} />}
       {reward === 'pending' && <PendingRewardNote gear={gear} />}
+      {/* A call counts once its credit hold settles, which can trail the hang-up (a closed tab
+        is settled by the stale-hold sweep), so say so before someone retries the call. Gears page
+        only: the discovery modal passes no onClaim and counts nothing. */}
+      {onClaim && gear.key === 'voice' && (
+        <Typography level="body-xs" data-testid="gear-voice-delay-note" sx={{ mt: '12px', opacity: 0.7 }}>
+          Just finished a call? It can take a few minutes to count here.
+        </Typography>
+      )}
       {/* Pinned to the bottom so the CTAs line up across a row of uneven cards. */}
       <Typography
         level="body-sm"
