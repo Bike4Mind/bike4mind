@@ -146,6 +146,9 @@ export const useEmailJobs = (params: ListJobsParams = {}) => {
       return response.data;
     },
     placeholderData: keepPreviousData,
+    // A row shown as sending keeps polling, so its chip and Cancel button follow the job once it finishes.
+    refetchInterval: query =>
+      query.state.data?.data.some(job => job.overallStatus === EmailJobOverallStatus.SENDING) ? 5000 : false,
   });
 };
 
@@ -168,6 +171,8 @@ interface CreateJobData {
   recipientFilter?: EmailRecipientFilter;
   isTestMode?: boolean;
   testEmailAddresses?: string[];
+  /** Generated once per unsaved form; a repeated create with it returns the job the first one made. */
+  draftKey?: string;
 }
 
 export const useCreateEmailJob = () => {
@@ -222,7 +227,8 @@ export const useCancelEmailJob = () => {
       const response = await api.post(`/api/admin/email/jobs/${id}/cancel`);
       return response.data;
     },
-    onSuccess: (_, id) => {
+    // A refused cancel usually means the row was stale (the send already finished), so refresh it either way.
+    onSettled: (_, __, id) => {
       queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
       queryClient.invalidateQueries({ queryKey: ['email-job', id] });
     },
