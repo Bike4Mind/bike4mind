@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   settlePrior: vi.fn(),
   refusal: vi.fn(),
   frozen: vi.fn(),
+  admitCall: vi.fn(),
+  releaseSlot: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/baseApi', () => {
@@ -35,6 +37,11 @@ vi.mock('@bike4mind/database/models/ai/AgentModel', () => ({ agentRepository: {}
 vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepository: {} }));
 vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
 vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: { cache: true } }));
+vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/voice/voiceCallCapacity')>()),
+  admitVoiceCall: h.admitCall,
+}));
 vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
   sessionRepository: { findByIdAndUserId: h.findSession, countActiveVoiceSessionsByUserId: h.activeCalls },
 }));
@@ -76,12 +83,13 @@ vi.mock('@server/voice/realtimeVoiceAgent', () => {
 
 await import('../sessions');
 const { RealtimeAgentNotReadyError } = await import('@server/voice/realtimeVoiceAgent');
+const { voiceCapacityReachedError } = await import('@bike4mind/server-utils/voice/voiceCallCapacity');
 
 const post = async (body: Record<string, unknown> = { sessionId: SESSION_ID }, credits = 1000) => {
   const { req, res } = createMocks({ method: 'POST', body });
   Object.assign(req, {
     user: { id: 'user-1', currentCredits: credits },
-    logger: { info: vi.fn(), error: vi.fn() },
+    logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
   });
   await h.postHandler!(req, res);
   return res;
@@ -95,7 +103,10 @@ describe('POST /api/voice/realtime/sessions', () => {
       voiceRealtimeAgentId: 'agent-1',
       enforceCredits: true,
       elevenLabsServerApiKey: 'el-key',
+      voicePlatformMaxConcurrentCalls: 10,
+      voicePaidReservedCalls: 2,
     };
+    h.admitCall.mockResolvedValue(h.releaseSlot);
     h.findSession.mockResolvedValue({ id: SESSION_ID, voiceSessionStartedAt: null });
     h.activeCalls.mockResolvedValue(0);
     h.mintToken.mockResolvedValue('conv-token');
@@ -171,7 +182,7 @@ describe('POST /api/voice/realtime/sessions', () => {
 
   it('makes no notebook for a call the provider refuses', async () => {
     h.mintToken.mockRejectedValue(new Error('refused'));
-    await expect(post({})).rejects.toMatchObject({ statusCode: 502 });
+    await expect(post({})).rejects.toMatchObject({ statusCode: 503 });
     expect(h.createSession).not.toHaveBeenCalled();
   });
 
@@ -203,7 +214,43 @@ describe('POST /api/voice/realtime/sessions', () => {
 
   it('refuses a third concurrent call', async () => {
     h.activeCalls.mockResolvedValue(2);
-    await expect(post()).rejects.toMatchObject({ statusCode: 403 });
+    await expect(post()).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'voice_user_limit' },
+    });
+    expect(h.admitCall).not.toHaveBeenCalled();
+  });
+
+  it('takes a platform call slot named after the hold, with the admin limits, and keeps it for the call', async () => {
+    await post();
+    expect(h.admitCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user: expect.objectContaining({ id: 'user-1' }),
+        limits: { maxConcurrentCalls: 10, paidReservedCalls: 2 },
+        store: { cache: true },
+        route: 'realtime',
+      })
+    );
+    const { holdStartedAt } = h.admitCall.mock.calls[0][0];
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ startedAt: holdStartedAt }));
+    expect(h.releaseSlot).not.toHaveBeenCalled();
+  });
+
+  it('refuses a full platform with 503 voice_capacity_reached before the provider, the notebook and the hold', async () => {
+    h.admitCall.mockRejectedValue(voiceCapacityReachedError());
+    await expect(post({})).rejects.toMatchObject({
+      statusCode: 503,
+      additionalInfo: { errorCode: 'voice_capacity_reached' },
+    });
+    expect(h.mintToken).not.toHaveBeenCalled();
+    expect(h.assertAgent).not.toHaveBeenCalled();
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('takes no slot for a caller refused for credits', async () => {
+    await expect(post(undefined, 99)).rejects.toMatchObject({ statusCode: 422 });
+    expect(h.admitCall).not.toHaveBeenCalled();
   });
 
   it("answers 404 for a malformed id and for someone else's notebook", async () => {
@@ -219,16 +266,23 @@ describe('POST /api/voice/realtime/sessions', () => {
       message: expect.not.stringContaining('authentication'),
     });
     expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.releaseSlot).toHaveBeenCalledTimes(1);
   });
 
-  it('answers 502 and reserves nothing when the token cannot be minted', async () => {
-    h.mintToken.mockRejectedValue(new Error('ElevenLabs conversation token fetch failed: 401 secret detail'));
-    await expect(post()).rejects.toMatchObject({ statusCode: 502, message: expect.not.stringContaining('secret') });
+  it('answers 503 voice_provider_unavailable, reserves nothing and frees the slot when the token cannot be minted', async () => {
+    h.mintToken.mockRejectedValue(new Error('ElevenLabs conversation token fetch failed: 429 secret detail'));
+    await expect(post()).rejects.toMatchObject({
+      statusCode: 503,
+      message: 'Voice is busy right now. Try again in a few minutes.',
+      additionalInfo: { errorCode: 'voice_provider_unavailable' },
+    });
     expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.releaseSlot).toHaveBeenCalledTimes(1);
   });
 
-  it('answers 409 when another call opened the hold first', async () => {
+  it('answers 409 and frees the slot when another call opened the hold first', async () => {
     h.reserve.mockResolvedValue(false);
     await expect(post()).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.releaseSlot).toHaveBeenCalledTimes(1);
   });
 });
