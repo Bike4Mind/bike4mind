@@ -3,7 +3,7 @@ import { Conversation } from '@elevenlabs/client';
 import type { Mode } from '@elevenlabs/client';
 import { api } from '@client/app/contexts/ApiContext';
 import { settleHoldAsPageCloses } from '@client/app/components/Session/RealtimeVoice/callHold';
-import axios from 'axios';
+import { formatVoiceStartError } from '@client/app/components/Session/RealtimeVoice/voiceStartError';
 
 export interface ConversationalClientBootstrap {
   transport: 'elevenlabs-conversational';
@@ -205,23 +205,6 @@ async function ensureMicrophone(): Promise<void> {
   stream.getTracks().forEach(track => track.stop());
 }
 
-function formatSessionsError(err: unknown): string {
-  if (axios.isAxiosError(err)) {
-    const status = err.response?.status;
-    const data = err.response?.data as { error?: string; detail?: string } | string | undefined;
-    let detail: string;
-    if (typeof data === 'string') {
-      detail = data;
-    } else if (data && typeof data === 'object') {
-      detail = data.detail ? `${data.error ?? ''} — ${data.detail}` : (data.error ?? JSON.stringify(data));
-    } else {
-      detail = '(no body)';
-    }
-    return `Sessions endpoint returned ${status}: ${detail}`;
-  }
-  return err instanceof Error ? err.message : String(err);
-}
-
 function formatConnectError(err: unknown): string {
   const name = (err as { name?: string })?.name;
   if (name === 'NotAllowedError') {
@@ -315,7 +298,7 @@ async function establishConnection(
     settleDeferredHolds();
     set({
       phase: 'error',
-      errorMessage: `Failed to ${isReconnect ? 'reconnect' : 'create'} voice session: ${formatSessionsError(err)}`,
+      errorMessage: formatVoiceStartError(err),
     });
     void queueSettle(sid);
     return;
