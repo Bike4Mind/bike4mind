@@ -23,5 +23,7 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(libs.ktor.client.mock)
+    // The app's engine, for the test that checks a send does not wait out a turn stream over a real socket.
+    testImplementation(libs.ktor.client.okhttp)
     testImplementation(libs.kotlinx.coroutines.test)
 }
