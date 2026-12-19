@@ -19,15 +19,22 @@ export function slugifyCampaign(campaign: string): string {
     .replace(/^-|-$/g, '');
 }
 
+// Same token shape campaignReadiness flags; kept literal so the campaign send can still fill it.
+const TOKEN_RE = /\{\{[^{}\n]{0,200}\}\}/g;
+const TOKEN_MARK = 'b4mutmtoken';
+
 /**
  * Tags an absolute http(s) URL: source, medium and campaign are set and replace inherited values,
  * utm_content is the slot unless the URL already has one. Tokens, mailto: and anything
- * unparseable come back unchanged.
+ * unparseable come back unchanged; a `{{token}}` inside the URL stays literal, not percent-encoded.
  */
 export function addUtm(url: string, options: UtmOptions = {}): string {
+  if (url.includes(TOKEN_MARK)) return url;
+  const tokens: string[] = [];
+  const masked = url.replace(TOKEN_RE, token => `${TOKEN_MARK}${tokens.push(token) - 1}x`);
   let parsed: URL;
   try {
-    parsed = new URL(url);
+    parsed = new URL(masked);
   } catch {
     return url;
   }
@@ -39,7 +46,7 @@ export function addUtm(url: string, options: UtmOptions = {}): string {
   else parsed.searchParams.delete('utm_campaign');
   const content = slugifyCampaign(options.content ?? '');
   if (content && !parsed.searchParams.has('utm_content')) parsed.searchParams.set('utm_content', content);
-  return parsed.toString();
+  return parsed.toString().replace(new RegExp(`${TOKEN_MARK}(\\d+)x`, 'g'), (_m, i: string) => tokens[Number(i)]);
 }
 
 /** A URL as a reader should see it: no scheme, no utm_* parameters, no lone trailing slash. */

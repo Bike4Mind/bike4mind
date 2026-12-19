@@ -17,6 +17,8 @@ export interface MiniMarkdownOptions {
   tag?: LinkTagger;
   slot?: string;
   linkStyle?: string;
+  /** Called with each link target that is dropped to its label as unsafe. */
+  onUnsafeHref?: (href: string) => void;
 }
 
 const isSpace = (ch: string | undefined) => ch !== undefined && /\s/.test(ch);
@@ -135,11 +137,15 @@ export function stripEmphasis(text: string): string {
 
 /** Copy to HTML: escapes first, then applies the subset. Unsafe link targets render as their label. */
 export function renderMiniMarkdown(source: string, options: MiniMarkdownOptions = {}): string {
-  const { tag = identity, slot = '', linkStyle = '' } = options;
+  const { tag = identity, slot = '', linkStyle = '', onUnsafeHref } = options;
   return splitLinks(source)
     .map(seg => {
       const inner = emphasis(escapeHtml(seg.text), (t, x) => `<${t}>${x}</${t}>`);
-      if (!seg.href || !isSafeHref(seg.href)) return inner;
+      if (!seg.href) return inner;
+      if (!isSafeHref(seg.href)) {
+        onUnsafeHref?.(seg.href);
+        return inner;
+      }
       const href = escapeHtml(tag(seg.href, slot));
       return `<a href="${href}" target="_blank" style="${escapeHtml(linkStyle)}">${inner}</a>`;
     })
@@ -148,11 +154,15 @@ export function renderMiniMarkdown(source: string, options: MiniMarkdownOptions 
 
 /** Copy to plain text: emphasis markers dropped, links written as `label <url>`. */
 export function toPlainText(source: string, options: Omit<MiniMarkdownOptions, 'linkStyle'> = {}): string {
-  const { tag = identity, slot = '' } = options;
+  const { tag = identity, slot = '', onUnsafeHref } = options;
   return splitLinks(source)
     .map(seg => {
       const label = stripEmphasis(seg.text);
-      if (!seg.href || !isSafeHref(seg.href)) return label;
+      if (!seg.href) return label;
+      if (!isSafeHref(seg.href)) {
+        onUnsafeHref?.(seg.href);
+        return label;
+      }
       const href = tag(seg.href, slot);
       return label === seg.href ? `<${href}>` : `${label} <${href}>`;
     })

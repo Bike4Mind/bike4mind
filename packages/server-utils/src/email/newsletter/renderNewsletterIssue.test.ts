@@ -217,10 +217,48 @@ describe('readiness problems', () => {
     expect(severities).toEqual([...severities].sort());
   });
 
-  it('checks tokens against the caller variables', () => {
-    const out = render({}, { knownVariables: ['unsubscribeUrl'] });
-    expect(out.problems).toContainEqual(
-      expect.objectContaining({ code: 'unknown_token', message: expect.stringContaining('{{offerEndsAt}}') })
-    );
+  it('warns on the offer-end variable unless the caller says the job fills it', () => {
+    const offerEnds = (out: { problems: Array<{ message: string }> }) =>
+      out.problems.filter(p => p.message.includes('{{offerEndsAt}}'));
+    expect(offerEnds(render())).toEqual([
+      expect.objectContaining({ severity: 'warning', code: 'conditional_token', where: 'html' }),
+      expect.objectContaining({ severity: 'warning', code: 'conditional_token', where: 'text' }),
+    ]);
+    const known = ['unsubscribeUrl', 'userFirstName', 'offerEndsAt'];
+    expect(offerEnds(render({}, { knownVariables: known }))).toEqual([]);
+  });
+
+  it('drops an unsafe CTA link from both parts and reports it as an error', () => {
+    const out = render({ cta: { ...SAMPLE.cta, url: 'javascript:alert(1)' } });
+    expect(out.html).not.toContain('javascript:');
+    expect(out.text).not.toContain('javascript:');
+    expect(out.html).toContain('Sample button label');
+    expect(out.problems.filter(p => p.code === 'relative_link')).toEqual([
+      expect.objectContaining({
+        severity: 'error',
+        where: 'cta',
+        message: expect.stringContaining('javascript:alert(1)'),
+      }),
+    ]);
+  });
+
+  it('reports every relative link the renderer drops, in fields and in copy', () => {
+    const out = render({
+      features: [{ ...SAMPLE.features[0], url: '/pricing' }],
+      intro: ['See [the docs](/docs) for more'],
+    });
+    const dropped = out.problems.filter(p => p.code === 'relative_link');
+    expect(dropped.map(p => p.severity)).toEqual(['error', 'error']);
+    expect(dropped.some(p => p.message.includes('"/pricing"'))).toBe(true);
+    expect(dropped.some(p => p.message.includes('"/docs"'))).toBe(true);
+    expect(hrefs(out.html)).not.toContain('/pricing');
+    expect(out.text).not.toContain('/pricing');
+    expect(out.text).not.toContain('/docs');
+  });
+
+  it('checks the preheader for unfilled slots and unknown tokens', () => {
+    const out = render({ preheader: 'Out this week [TBD] for {{first_name}} and everyone else' });
+    const errors = out.problems.filter(p => p.severity === 'error').map(p => `${p.code}:${p.where}`);
+    expect(errors).toEqual(expect.arrayContaining(['unfilled_slot:preheader', 'unknown_token:preheader']));
   });
 });

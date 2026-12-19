@@ -1,4 +1,4 @@
-import { isSafeHref, plainField, toPlainText } from '../markdown';
+import { plainField, toPlainText } from '../markdown';
 import {
   BRIEF_LABELS,
   NOT_STATED,
@@ -12,6 +12,7 @@ import {
   type NewsletterLabels,
   type NormalizedIssue,
   type RenderContext,
+  unsafeLinkProblem,
 } from './shared';
 
 const WIDTH = 72;
@@ -138,11 +139,12 @@ const textHeading = (text: string) => {
 /** The plain-text MIME part: title, the In brief block, then the issue, wrapped at 72 columns. */
 export function renderNewsletterText(ctx: RenderContext): string {
   const { issue: n, labels } = ctx;
-  const t = (source: string, slot: string) => toPlainText(source, { tag: ctx.tag, slot });
+  const t = (source: string, slot: string) =>
+    toPlainText(source, { tag: ctx.tag, slot, onUnsafeHref: href => ctx.problems.push(unsafeLinkProblem(href, slot)) });
   // The credit and its URL stay on one line, as other unbreakable URLs do.
   const creditLine = () => {
     const p = n.poweredBy!;
-    const url = hasText(p.url) && isSafeHref(p.url) ? ctx.tag(p.url, 'powered-by') : '';
+    const url = (hasText(p.url) && ctx.href(p.url, 'powered-by')) || '';
     const text = `${plainField(p.label)} ${plainField(p.name)}`;
     return url ? `${text} (${url})` : wrap(text);
   };
@@ -156,7 +158,9 @@ export function renderNewsletterText(ctx: RenderContext): string {
   const brief = BRIEF_LABELS.map(([key, label]) => {
     const raw = n.brief[key];
     const value =
-      key === 'link' && hasText(raw) ? ctx.tag(raw, 'in-brief') : t(hasText(raw) ? raw : NOT_STATED, 'in-brief');
+      key === 'link' && hasText(raw)
+        ? (ctx.href(raw, 'in-brief') ?? plainField(raw))
+        : t(hasText(raw) ? raw : NOT_STATED, 'in-brief');
     return wrap(value, { first: `${label}:`.padEnd(pad), indent: ' '.repeat(pad) });
   });
   out.push(`IN BRIEF\n${brief.join('\n')}`, '-'.repeat(WIDTH));
@@ -164,7 +168,7 @@ export function renderNewsletterText(ctx: RenderContext): string {
 
   const listItem = (item: ListItem, style: string) => {
     const head = t(item.title, item.slot);
-    const url = hasText(item.url) ? ctx.tag(item.url, item.slot) : '';
+    const url = (hasText(item.url) && ctx.href(item.url, item.slot)) || '';
     if (style === 'title') return wrap(`- ${head}${url ? ` <${url}>` : ''}`, { indent: '  ' });
     if (style === 'full') {
       const lines = [wrap(head), wrap(t(item.body, item.slot))];
@@ -185,7 +189,10 @@ export function renderNewsletterText(ctx: RenderContext): string {
         out.push(wrap(t(block.text, 'subtitle')));
         break;
       case 'image':
-        if (block.videoUrl) out.push(`${labels.watchVideo}: ${ctx.tag(block.videoUrl, 'hero-video')}`);
+        if (block.videoUrl) {
+          const video = ctx.href(block.videoUrl, 'hero-video');
+          if (video) out.push(`${labels.watchVideo}: ${video}`);
+        }
         break;
       case 'poweredBy':
         out.push(creditLine());
@@ -205,7 +212,8 @@ export function renderNewsletterText(ctx: RenderContext): string {
         );
         break;
       case 'cta': {
-        const lines = [`[ ${plainField(n.cta.label)} ]`, ctx.tag(n.cta.url, 'cta')];
+        const ctaUrl = ctx.href(n.cta.url, 'cta');
+        const lines = [`[ ${plainField(n.cta.label)} ]`, ...(ctaUrl ? [ctaUrl] : [])];
         if (hasText(n.cta.note)) lines.push(wrap(t(n.cta.note, 'cta')));
         out.push(lines.join('\n'));
         break;
@@ -217,7 +225,8 @@ export function renderNewsletterText(ctx: RenderContext): string {
         break;
       case 'oneMore': {
         const { item } = block;
-        const url = hasText(item.url) ? ` <${ctx.tag(item.url, item.slot)}>` : '';
+        const href = hasText(item.url) ? ctx.href(item.url, item.slot) : undefined;
+        const url = href ? ` <${href}>` : '';
         out.push(
           wrap(
             `${labels.oneMoreThing}: ${t(item.title, item.slot)}${sentenceEnd(item.title)} ${t(item.body, item.slot)}${url}`

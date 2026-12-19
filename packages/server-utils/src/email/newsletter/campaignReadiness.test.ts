@@ -5,7 +5,8 @@ const PREFIX = 'https://cdn.example.com/email-assets';
 const IMG = `${PREFIX}/newsletters/2026-12/a.png`;
 const CLEAN = {
   subject: 'Sample subject',
-  html: `<html><body><img src="${IMG}" alt="a"><a href="https://example.com/?a=1&amp;b=2">x</a><a href="mailto:hi@example.com">m</a><a href="{{unsubscribeUrl}}">Unsubscribe</a> Ends {{offerEndsAt}}</body></html>`,
+  preheader: 'Sample preview text',
+  html: `<html><body><img src="${IMG}" alt="a"><a href="https://example.com/?a=1&amp;b=2">x</a><a href="mailto:hi@example.com">m</a><a href="{{unsubscribeUrl}}">Unsubscribe</a></body></html>`,
   text: 'Body\nUnsubscribe: {{unsubscribeUrl}}\n',
 };
 const check = (over: Partial<typeof CLEAN> = {}, prefix = PREFIX) =>
@@ -35,6 +36,23 @@ describe('campaignReadiness', () => {
         { assetUrlPrefix: PREFIX, knownVariables: ['unsubscribeUrl', 'offerEndsAt', 'custom'] }
       )
     ).toEqual([]);
+  });
+
+  it('warns on {{offerEndsAt}} unless the caller says the sending job fills it', () => {
+    const html = `${CLEAN.html}Ends {{offerEndsAt}}`;
+    expect(codes({ html })).toEqual(['warning:conditional_token:html']);
+    expect(
+      campaignReadiness(
+        { ...CLEAN, html },
+        { assetUrlPrefix: PREFIX, knownVariables: ['unsubscribeUrl', 'offerEndsAt'] }
+      )
+    ).toEqual([]);
+  });
+
+  it('flags unfilled slots and unknown tokens in the preheader', () => {
+    expect(codes({ preheader: 'Out now [TBD]' })).toEqual(['error:unfilled_slot:preheader']);
+    expect(codes({ preheader: 'Hi {{first_name}}' })).toEqual(['error:unknown_token:preheader']);
+    expect(codes({ preheader: '' })).toEqual([]);
   });
 
   it('flags relative links and relative, insecure or off-CDN images', () => {

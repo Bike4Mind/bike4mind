@@ -247,7 +247,9 @@ describe('emailBatch delivery through the event bus', () => {
     const job = {
       id: 'job-1',
       status: EmailJobStatus.PROCESSING,
-      variables: new Map([['offerEndsAt', '31 December']]),
+      variables: new Map<string, string>(),
+      computedVariables: [{ key: 'offerEndsAt', kind: 'offerEndsAt' as const, offsetHours: 48 }],
+      startedAt: new Date('2026-03-01T10:15:00Z'),
     };
     mockFindJobById.mockResolvedValue(job);
     mockFindTemplateById.mockResolvedValue(template);
@@ -270,7 +272,7 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sent.body).toBe(swap(preview.html));
     expect(sent.text).toBe(swap(preview.text));
     expect(sent.body + sent.text).not.toContain('{{');
-    expect(sent.body).toContain('31 December');
+    expect(sent.body).toContain('2026-03-03 10:15 UTC');
     expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1"');
     expect(sent.body.split(issue.preheader)).toHaveLength(2);
   });

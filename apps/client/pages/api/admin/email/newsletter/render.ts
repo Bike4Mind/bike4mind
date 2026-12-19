@@ -1,4 +1,4 @@
-import { ApiKeyScope, EMAIL_CAMPAIGNS_READ, NewsletterIssueSchema } from '@bike4mind/common';
+import { EMAIL_CAMPAIGNS_READ, NewsletterIssueSchema } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { emailAssetPublicUrl } from '@bike4mind/server-utils/utils/emailAssetUrl';
@@ -11,7 +11,7 @@ import { renderNewsletterIssue } from '@bike4mind/server-utils/email/newsletter/
  */
 const handler = adminApi({
   adminPermissions: { POST: EMAIL_CAMPAIGNS_READ },
-  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
+  auth: 'jwtOnly',
 }).post(async (req, res) => {
   const parsed = NewsletterIssueSchema.safeParse(req.body);
   if (!parsed.success) {

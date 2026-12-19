@@ -89,14 +89,18 @@ function advise(n: NormalizedIssue): NewsletterProblem[] {
   return notes;
 }
 
+/** Drops repeats (a dropped link is reported by both parts) and puts errors first, otherwise in order. */
 function dedupe(problems: NewsletterProblem[]): NewsletterProblem[] {
   const seen = new Set<string>();
-  return problems.filter(p => {
-    const key = `${p.severity}|${p.code}|${p.where ?? ''}|${p.message}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const rank = (p: NewsletterProblem) => (p.severity === 'error' ? 0 : 1);
+  return problems
+    .filter(p => {
+      const key = `${p.severity}|${p.code}|${p.where ?? ''}|${p.message}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => rank(a) - rank(b));
 }
 
 /**
@@ -112,7 +116,7 @@ export function renderNewsletterIssue(issue: NewsletterIssue, options: Newslette
   const subject = fillOfferEnds(plainField(ctx.issue.subject).trim());
   const preheader = fillOfferEnds(plainField(ctx.issue.preheader).trim());
   const readiness = campaignReadiness(
-    { subject, html, text },
+    { subject, preheader, html, text },
     { assetUrlPrefix: options.assetUrlPrefix, knownVariables: options.knownVariables }
   );
   return { subject, preheader, html, text, problems: dedupe([...readiness, ...ctx.problems, ...advise(ctx.issue)]) };

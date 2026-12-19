@@ -3,8 +3,14 @@ import { RESERVED_EMAIL_VARIABLE_KEYS, type NewsletterProblem } from '@bike4mind
 /** Gmail hides everything past about 102 KB of HTML, footer and unsubscribe link included. */
 export const NEWSLETTER_SIZE_WARN_BYTES = 100 * 1024;
 
-/** Variables a campaign send fills by default: the per-recipient ones plus the offer-end computed variable. */
-export const DEFAULT_NEWSLETTER_VARIABLES: readonly string[] = [...RESERVED_EMAIL_VARIABLE_KEYS, 'offerEndsAt'];
+/** Variables every campaign send fills: the per-recipient ones. */
+export const DEFAULT_NEWSLETTER_VARIABLES: readonly string[] = RESERVED_EMAIL_VARIABLE_KEYS;
+
+/**
+ * Filled only when the sending job has an offer-end computed variable under this key (renderCampaign
+ * computedVariables), so it is a warning unless the caller lists it in knownVariables.
+ */
+export const OFFER_ENDS_VARIABLE = 'offerEndsAt';
 
 // Copy still to be written: `[POSTAL ADDRESS: owner to supply]`, `[TBD]`. Every repeat is bounded,
 // and the classes exclude `]` and newline, so each `[` costs at most ~550 steps.
@@ -14,6 +20,8 @@ const URL_ATTR_RE = /\b(src|href|background|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'
 
 export interface CampaignReadinessInput {
   subject: string;
+  /** Inbox preview text; the campaign send substitutes variables in it like the subject. */
+  preheader?: string;
   html: string;
   text: string;
 }
@@ -69,6 +77,7 @@ export function campaignReadiness(
   const known = new Set((options.knownVariables ?? DEFAULT_NEWSLETTER_VARIABLES).map(name => `{{${name}}}`));
   const parts: Array<[keyof CampaignReadinessInput, string]> = [
     ['subject', input.subject],
+    ['preheader', input.preheader ?? ''],
     ['html', input.html],
     ['text', input.text],
   ];
@@ -78,9 +87,18 @@ export function campaignReadiness(
     for (const m of body.matchAll(SLOT_RE))
       problems.push(error('unfilled_slot', `Unfilled slot ${m[0].replace(/\s+/g, ' ')}`, where));
     // Matches renderCampaign, which fills only an exact `{{name}}`: `{{ name }}` is sent as typed.
-    for (const m of body.matchAll(TOKEN_RE))
-      if (!known.has(m[0]))
+    for (const m of body.matchAll(TOKEN_RE)) {
+      if (known.has(m[0])) continue;
+      if (m[0] === `{{${OFFER_ENDS_VARIABLE}}}`)
+        problems.push({
+          severity: 'warning',
+          code: 'conditional_token',
+          message: `${m[0]} is filled only when the sending job has an offer end rule named ${OFFER_ENDS_VARIABLE}; without one it is sent as typed`,
+          where,
+        });
+      else
         problems.push(error('unknown_token', `${m[0]} is not a campaign variable and would be sent as typed`, where));
+    }
   }
 
   for (const m of input.html.matchAll(URL_ATTR_RE)) {
@@ -99,7 +117,7 @@ export function campaignReadiness(
     }
   }
 
-  for (const [where, body] of parts.slice(1))
+  for (const [where, body] of parts.slice(2))
     if (!body.includes('{{unsubscribeUrl}}'))
       problems.push(
         error(

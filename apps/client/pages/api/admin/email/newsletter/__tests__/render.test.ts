@@ -1,10 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { ApiKeyScope, type AdminPermissionId } from '@bike4mind/common';
+import { EMAIL_CAMPAIGNS_READ, type AdminPermissionId } from '@bike4mind/common';
 
-vi.mock('@server/middlewares/adminApi', async () =>
-  (await import('@server/middlewares/__tests__/adminApiMock')).adminApiMock()
-);
+const h = vi.hoisted(() => ({ adminOptions: undefined as unknown }));
+
+vi.mock('@server/middlewares/adminApi', async () => {
+  const mock = await (await import('@server/middlewares/__tests__/adminApiMock')).adminApiMock();
+  return {
+    ...mock,
+    adminApi: (options: Parameters<typeof mock.adminApi>[0]) => {
+      h.adminOptions = options;
+      return mock.adminApi(options);
+    },
+  };
+});
 
 import { SAMPLE_ISSUE } from '@bike4mind/server-utils/email/newsletter/__fixtures__/sampleIssue';
 import handler from '../render';
@@ -69,9 +78,8 @@ describe('POST /api/admin/email/newsletter/render', () => {
     await expect(call(SAMPLE_ISSUE, { user: delegate('users:moderate') })).rejects.toMatchObject({ statusCode: 403 });
   });
 
-  it('403s an API key without the admin scope', async () => {
-    await expect(
-      call(SAMPLE_ISSUE, { user: ADMIN, apiKeyInfo: { scopes: [ApiKeyScope.EMAIL_CAMPAIGNS_WRITE] } })
-    ).rejects.toMatchObject({ statusCode: 403 });
+  it('is a signed-in-only admin route that no API key can call', () => {
+    expect(h.adminOptions).toMatchObject({ adminPermissions: { POST: EMAIL_CAMPAIGNS_READ }, auth: 'jwtOnly' });
+    expect(h.adminOptions).not.toHaveProperty('requiredScopes');
   });
 });

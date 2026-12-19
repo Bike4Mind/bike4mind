@@ -34,6 +34,13 @@ describe('addUtm', () => {
     expect(tagged.hash).toBe('#f');
   });
 
+  it('keeps template tokens in the path, query and fragment literal', () => {
+    const out = addUtm('https://example.com/u/{{userFirstName}}?ref={{userEmail}}#{{ x }}', { content: 'cta' });
+    expect(out).toContain('/u/{{userFirstName}}?ref={{userEmail}}&utm_source=newsletter');
+    expect(out).toContain('utm_content=cta#{{ x }}');
+    expect(out).not.toContain('%7B');
+  });
+
   it('drops an inherited campaign when none is given', () => {
     expect(new URL(addUtm('https://example.com/?utm_campaign=old')).searchParams.has('utm_campaign')).toBe(false);
   });

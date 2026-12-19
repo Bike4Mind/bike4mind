@@ -26,7 +26,7 @@ export interface NewsletterRenderOptions {
   /** Measured image sizes by src, so portrait art is framed and every image gets a height. */
   images?: Readonly<Record<string, NewsletterImageSize>>;
   logos?: LogoRegistry;
-  /** Template variables the campaign send fills; any other `{{token}}` is a readiness error. */
+  /** Every variable the sending job fills (default: the per-recipient ones); add `offerEndsAt` when the job has that offer end rule. */
   knownVariables?: readonly string[];
 }
 
@@ -210,8 +210,20 @@ export interface RenderContext {
   images: Readonly<Record<string, NewsletterImageSize>>;
   problems: NewsletterProblem[];
   tag: (url: string, slot: string) => string;
+  /** The tagged link target, or undefined (with a `relative_link` error) when `url` cannot be a link. */
+  href: (url: string, slot: string) => string | undefined;
   /** The slot's logo, or undefined (with an `unknown_logo` warning) so the slot falls back to text. */
   logo: (key: string, options?: { mark?: boolean }) => ResolvedLogo | undefined;
+}
+
+/** A link target the renderer drops to plain text; renderNewsletterIssue dedupes the html and text reports. */
+export function unsafeLinkProblem(url: string, slot: string): NewsletterProblem {
+  return {
+    severity: 'error',
+    code: 'relative_link',
+    message: `Link "${url}" is relative or unsupported and renders as plain text; links must be absolute https URLs`,
+    where: slot,
+  };
 }
 
 export function createContext(issue: NewsletterIssue, options: NewsletterRenderOptions): RenderContext {
@@ -221,6 +233,7 @@ export function createContext(issue: NewsletterIssue, options: NewsletterRenderO
   const theme = getNewsletterTheme(options.theme);
   const dark = theme.scheme === 'dark';
   const problems: NewsletterProblem[] = [];
+  const tag = (url: string, slot: string) => addUtm(url, { campaign, content: slot });
   return {
     issue: n,
     theme,
@@ -229,7 +242,12 @@ export function createContext(issue: NewsletterIssue, options: NewsletterRenderO
     dark,
     images: options.images ?? {},
     problems,
-    tag: (url, slot) => addUtm(url, { campaign, content: slot }),
+    tag,
+    href: (url, slot) => {
+      if (isSafeHref(url)) return tag(url, slot);
+      problems.push(unsafeLinkProblem(url, slot));
+      return undefined;
+    },
     logo: (key, { mark = true } = {}) => {
       if (!key) return undefined;
       const found = resolveLogo(key, { assetUrlPrefix: options.assetUrlPrefix, dark, mark, registry: options.logos });
@@ -318,14 +336,16 @@ export function inline(ctx: RenderContext, source: string, slot: string, { color
   return renderMiniMarkdown(source, {
     tag: ctx.tag,
     slot,
+    onUnsafeHref: href => ctx.problems.push(unsafeLinkProblem(href, slot)),
     linkStyle: `color:${color ?? ctx.theme.link};text-decoration:underline;`,
   });
 }
 
 /** `inner` wrapped in a tagged link, or bare when there is no usable URL. */
 export function anchor(ctx: RenderContext, url: string | null, slot: string, inner: string, style: string): string {
-  if (!hasText(url) || !isSafeHref(url)) return inner;
-  return `<a href="${escapeHtml(ctx.tag(url, slot))}" target="_blank" style="${style}">${inner}</a>`;
+  const href = hasText(url) ? ctx.href(url, slot) : undefined;
+  if (!href) return inner;
+  return `<a href="${escapeHtml(href)}" target="_blank" style="${style}">${inner}</a>`;
 }
 
 export function row(
@@ -369,9 +389,10 @@ export function sectionLabel(
 export function button(ctx: RenderContext, { full = false, size = 16, align = 'left' } = {}): string {
   const t = ctx.theme;
   const { cta } = ctx.issue;
-  const href = escapeHtml(ctx.tag(cta.url, 'cta'));
+  const href = ctx.href(cta.url, 'cta');
+  const hrefAttrs = href ? `href="${escapeHtml(href)}" target="_blank" ` : '';
   const pad = full ? '18px 24px' : '15px 30px';
-  const link = `<a href="${href}" target="_blank" style="display:${full ? 'block' : 'inline-block'};padding:${pad};font-family:${t.fontBody};font-size:${px(size)};line-height:${px(size + 4)};font-weight:700;color:${t.onAccent};text-decoration:none;border-radius:${px(t.buttonRadius)};text-align:center;">${escapeHtml(plainField(cta.label))}</a>`;
+  const link = `<a ${hrefAttrs}style="display:${full ? 'block' : 'inline-block'};padding:${pad};font-family:${t.fontBody};font-size:${px(size)};line-height:${px(size + 4)};font-weight:700;color:${t.onAccent};text-decoration:none;border-radius:${px(t.buttonRadius)};text-align:center;">${escapeHtml(plainField(cta.label))}</a>`;
   const cell = `<tr><td align="center" bgcolor="${t.accent}" style="background-color:${t.accent};border-radius:${px(t.buttonRadius)};">${link}</td></tr>`;
   // No align="left": on a table it floats, and the note below would wrap beside the button.
   const alignAttr = align === 'center' ? 'align="center" ' : '';
