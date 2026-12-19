@@ -389,6 +389,46 @@ final class CaptureEngineTests: XCTestCase {
       ], "the turn the server already holds is not posted (or charged) twice")
   }
 
+  func testABrokenTurnStreamIsReconciledBeforeAnyResend() async throws {
+    let transport = FakeTransport { request in
+      switch request.url?.path() {
+      case "/api/v1/client-config": return (200, TurnFixtures.config())
+      case "/api/v1/turns": return (200, Data(#"data: {"type":"meta","requestId":"r"}"#.utf8))
+      default: return (404, Data())
+      }
+    }
+    let client = CaptureClient(
+      baseURL: TurnFixtures.base, tokens: ScriptedTokens([TurnFixtures.jwt(user: "u1")]), transport: transport)
+    let store = FileUploadJobStore(directory: temp.url)
+    let clock = clock
+    let engine = CaptureEngine(
+      store: store, api: client, ownIdentifier: BackgroundSessionIdentifier.app,
+      makeUploader: { _ in FakeUploader() }, now: { clock.now }, sleep: { _ in }, configuration: Self.fastConfiguration)
+
+    let job = try only(await engine.submit([.text("hi")], to: session, note: nil))
+
+    XCTAssertEqual(job.stage, .registering, "a broken stream is transient: the job waits for the next pass")
+    XCTAssertNotNil(job.sendAttemptedAt)
+    var turns = await transport.requests(to: "/api/v1/turns")
+    XCTAssertEqual(turns.count, 1)
+
+    await transport.respond { request in
+      switch request.url?.path() {
+      case "/api/v1/client-config": (200, TurnFixtures.config())
+      case "/api/v1/sessions/sess-1/quests":
+        (200, Data(#"{"data":[{"id":"q-1","prompt":"hi"}],"nextCursor":null}"#.utf8))
+      default: (404, Data())
+      }
+    }
+    await engine.resume()
+
+    XCTAssertEqual(try store.load(id: job.id)?.stage, .done)
+    turns = await transport.requests(to: "/api/v1/turns")
+    XCTAssertEqual(turns.count, 1, "the turn the server already holds is looked up, not posted again")
+    let lookups = await transport.requests(to: "/api/v1/sessions/sess-1/quests")
+    XCTAssertEqual(lookups.count, 1)
+  }
+
   func testAnAmbiguousSendThatNeverLandedIsSentAgain() async throws {
     let api = FakeCaptureAPI()
     await api.setAttachError(APIError.offline)

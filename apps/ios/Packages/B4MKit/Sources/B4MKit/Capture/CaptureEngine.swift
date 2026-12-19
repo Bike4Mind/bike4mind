@@ -318,7 +318,7 @@ public actor CaptureEngine {
     }
   }
 
-  /// `POST /api/chat` is not idempotent: a timeout or 5xx after the server accepted the turn would, on a
+  /// `POST /api/v1/turns` is not idempotent: a timeout or 5xx after the server accepted the turn would, on a
   /// blind retry, post it twice and charge for it twice. So the attempt is recorded before the request, and
   /// any later pass first looks for the turn on the server.
   private func sendTurn(_ job: inout UploadJob, sessionID: String, fileIDs: [String]) async throws {

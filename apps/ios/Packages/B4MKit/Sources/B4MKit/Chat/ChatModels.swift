@@ -1,11 +1,11 @@
 import Foundation
 
-/// One message to send with `POST /api/chat`. The server answers immediately with the queued quest; the
+/// One message to send with `POST /api/v1/turns`. The app reads only up to the stream's `turn` event; the
 /// reply streams over the realtime socket as `streamed_chat_completion` frames.
 public struct ChatSendRequest: Hashable, Sendable {
   public enum Target: Hashable, Sendable {
     case session(String)
-    /// The server creates a new session and returns its id in the receipt.
+    /// The app creates the session first; its id comes back in the receipt.
     case newConversation
   }
 
@@ -21,7 +21,7 @@ public struct ChatSendRequest: Hashable, Sendable {
   }
 }
 
-/// The server's acknowledgement of a queued message.
+/// The server's acknowledgement that a turn exists.
 public struct ChatSendReceipt: Hashable, Sendable {
   public let questID: String
   public let sessionID: String?

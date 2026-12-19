@@ -6,14 +6,14 @@ import OpenAPIRuntime
 /// generated response enums to domain models and `APIError`.
 public struct APIClient: B4MAPI {
   let client: Client
-  private let requester: AuthorizedRequester
+  private let sender: TurnSender
 
   public init(
     baseURL: URL,
     tokens: any AccessTokenProviding,
     transport: any HTTPTransport = URLSessionTransport()
   ) {
-    requester = AuthorizedRequester(baseURL: baseURL, tokens: tokens, transport: transport)
+    sender = TurnSender(requester: AuthorizedRequester(baseURL: baseURL, tokens: tokens, transport: transport))
     client = Client(
       serverURL: baseURL,
       configuration: Configuration(dateTranscoder: LenientISO8601DateTranscoder()),
@@ -148,9 +148,8 @@ public struct APIClient: B4MAPI {
   }
 
   public func sendChatMessage(_ request: ChatSendRequest) async throws -> ChatSendReceipt {
-    let response = try await requester.send(
-      method: "POST", path: "api/chat", jsonBody: try ChatSendWire.body(for: request))
-    return try ChatSendWire.receipt(status: response.status, body: response.body)
+    let (sessionID, response) = try await sender.send(request)
+    return try ChatSendWire.receipt(status: response.status, body: response.body, sessionID: sessionID)
   }
 
   /// Runs one generated call and folds every failure into `APIError`.
