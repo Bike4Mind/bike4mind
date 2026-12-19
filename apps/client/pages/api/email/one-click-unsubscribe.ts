@@ -50,11 +50,11 @@ const handler = baseApi({ auth: false })
 
     const job = await emailJobRepository.findById(attempt.jobId);
     if (job?.category) {
-      await emailPreferencesRepository.unsubscribeFromCategory(attempt.recipientEmail, job.category);
+      await emailPreferencesRepository.unsubscribeFromCategory(attempt.recipientEmail, job.category, attempt.id);
     } else {
       // The campaign is gone, so its category is unknown; stop every campaign rather than ignore the request.
       Logger.warn('One-click unsubscribe for a deleted campaign: unsubscribing the recipient from all campaigns');
-      await emailPreferencesRepository.globalUnsubscribe(attempt.recipientEmail);
+      await emailPreferencesRepository.globalUnsubscribe(attempt.recipientEmail, attempt.id);
     }
     return res.status(200).end();
   })

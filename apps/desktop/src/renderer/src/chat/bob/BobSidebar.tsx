@@ -36,6 +36,7 @@ import {
   type BobHistoryList,
   type BobHistoryRow,
   type BobResult,
+  type BobRun,
 } from '@shared/bob';
 import { ArchiveIcon, CloseIcon, MoreIcon, PenIcon, ReloadIcon, StarIcon, TrashIcon } from '../icons';
 import { thinScrollbarSx } from '../layout';
@@ -61,6 +62,7 @@ interface HistoryList {
 }
 
 type Lists = Record<BobHistoryList, HistoryList>;
+type BobRunHistoryRow = Extract<BobHistoryRow, { kind: 'run' }>;
 
 type RowChange = { favorite?: boolean; label?: string | null; archived?: boolean };
 
@@ -196,7 +198,7 @@ function HistoryRow({
   row: BobHistoryRow;
   reading: boolean;
   selected: boolean;
-  onOpen: () => void;
+  onOpen?: () => void;
   onMenu: (anchor: HTMLElement) => void;
 }) {
   const title = rowTitle(row);
@@ -219,13 +221,14 @@ function HistoryRow({
         component="button"
         type="button"
         onClick={onOpen}
+        disabled={!onOpen}
         aria-current={selected ? 'true' : undefined}
         data-testid="bob-history-row-open-btn"
         sx={{
           all: 'unset',
           flex: 1,
           minWidth: 0,
-          cursor: 'pointer',
+          cursor: onOpen ? 'pointer' : 'default',
           px: 1,
           '&:focus-visible': { outline: '2px solid', outlineColor: 'focusVisible', borderRadius: 'sm' },
         }}
@@ -234,7 +237,7 @@ function HistoryRow({
           {title}
         </Typography>
         <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="bob-history-row-subtitle">
-          {rowSubtitle(row, reading)}
+          {onOpen ? rowSubtitle(row, reading) : 'Comparison view unavailable'}
         </Typography>
       </Box>
       {row.favorite && (
@@ -277,13 +280,15 @@ export function BobSidebar({
   api,
   openRunId,
   started,
+  settledRun,
   onOpen,
   onDeleted,
 }: {
   api: BobApi;
   openRunId: string | null;
   started: BobStartedRun | null;
-  onOpen: (row: BobHistoryRow) => void;
+  settledRun?: BobRun | null;
+  onOpen: (row: BobRunHistoryRow) => void;
   /** The run ids a confirmed delete removed, so the place can close the one it shows. */
   onDeleted: (runIds: string[]) => void;
 }) {
@@ -304,6 +309,7 @@ export function BobSidebar({
   const readingRef = useRef(reading);
   readingRef.current = reading;
   const inflight = useRef(new Set<BobHistoryList>());
+  const pendingDeletes = useRef(new Set<string>());
   const live = useRef(false);
   const anchor = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -341,7 +347,7 @@ export function BobSidebar({
       if (!result.ok) {
         const { error } = result;
         patchList(list, () => (more ? { loadingMore: false } : { loading: false, error }));
-        if (more) setNotice(error);
+        if (more || listsRef.current[list].loaded) setNotice(error);
         return;
       }
       const { page } = result;
@@ -387,24 +393,31 @@ export function BobSidebar({
     setReading(prev => (prev.some(item => bobHistoryRowId(item) === started.runId) ? prev : [row, ...prev]));
   }, [started]);
 
-  // Listens only while a read started here is still reading.
+  const settle = useCallback((run: BobRun) => {
+    if (run.status === 'reading') return;
+    const row = readingRef.current.find(item => bobHistoryRowId(item) === run.runId);
+    if (!row) return;
+    setReading(prev => without(prev, run.runId));
+    if (run.status === 'ok') {
+      setLists(prev => ({
+        ...prev,
+        recent: { ...prev.recent, rows: [row, ...without(prev.recent.rows, run.runId)] },
+      }));
+    }
+  }, []);
+
+  // The initial read can already be settled, so its view may never start a watcher.
   const anyReading = reading.length > 0;
+  useEffect(() => {
+    if (settledRun && reading.some(row => bobHistoryRowId(row) === settledRun.runId)) settle(settledRun);
+  }, [settledRun, reading, settle]);
+
   useEffect(() => {
     if (!anyReading) return;
     return api.onRunChanged(event => {
-      const run = event.run;
-      if (!run || run.status === 'reading') return;
-      const row = readingRef.current.find(item => bobHistoryRowId(item) === event.runId);
-      if (!row) return;
-      setReading(prev => without(prev, event.runId));
-      if (run.status === 'ok') {
-        setLists(prev => ({
-          ...prev,
-          recent: { ...prev.recent, rows: [row, ...without(prev.recent.rows, event.runId)] },
-        }));
-      }
+      if (event.run) settle(event.run);
     });
-  }, [api, anyReading]);
+  }, [api, anyReading, settle]);
 
   const change = async (row: BobHistoryRow, list: BobHistoryList, fields: RowChange) => {
     const id = bobHistoryRowId(row);
@@ -466,26 +479,35 @@ export function BobSidebar({
 
   const remove = async (row: BobHistoryRow, list: BobHistoryList) => {
     const id = bobHistoryRowId(row);
-    const readingIndex = readingRef.current.findIndex(item => bobHistoryRowId(item) === id);
+    if (pendingDeletes.current.has(id)) return;
+    pendingDeletes.current.add(id);
+    // An active read can settle before the delete is refused. Keep its status
+    // listener attached until the request actually removes the read.
+    const wasReading = readingRef.current.some(item => bobHistoryRowId(item) === id);
     const index = listsRef.current[list].rows.findIndex(item => bobHistoryRowId(item) === id);
-    setReading(prev => without(prev, id));
-    setLists(prev => ({
-      recent: { ...prev.recent, rows: without(prev.recent.rows, id) },
-      archived: { ...prev.archived, rows: without(prev.archived.rows, id) },
-    }));
+    const removeFromLists = () =>
+      setLists(prev => ({
+        recent: { ...prev.recent, rows: without(prev.recent.rows, id) },
+        archived: { ...prev.archived, rows: without(prev.archived.rows, id) },
+      }));
+    if (!wasReading) removeFromLists();
     let result: BobResult<object>;
     try {
       result = await api.deleteRun(id);
     } catch (error) {
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
+    pendingDeletes.current.delete(id);
     if (!live.current) return;
     if (result.ok) {
+      setReading(prev => without(prev, id));
+      removeFromLists();
       onDeleted(row.kind === 'run' ? [row.runId] : [row.youRunId, row.themRunId]);
       return;
     }
-    if (readingIndex >= 0) setReading(prev => insertAt(without(prev, id), row, readingIndex));
-    else if (index >= 0) patchList(list, current => ({ rows: insertAt(without(current.rows, id), row, index) }));
+    if (!wasReading && index >= 0) {
+      patchList(list, current => ({ rows: insertAt(without(current.rows, id), row, index) }));
+    }
     setNotice(result.error);
   };
 
@@ -504,8 +526,7 @@ export function BobSidebar({
   const canPage = tab === 'recent' && current.cursor !== null;
   const loadOlder = useCallback(() => void load('recent', true), [load]);
 
-  const isOpen = (row: BobHistoryRow) =>
-    openRunId !== null && (row.kind === 'run' ? row.runId === openRunId : row.youRunId === openRunId);
+  const isOpen = (row: BobHistoryRow) => row.kind === 'run' && row.runId === openRunId;
 
   const menuRow = menu?.row ?? null;
   const menuIsReading = menuRow ? readingIds.has(bobHistoryRowId(menuRow)) : false;
@@ -562,7 +583,7 @@ export function BobSidebar({
         <CircularProgress size="sm" />
       </Stack>
     );
-  } else if (shown.length === 0) {
+  } else if (shown.length === 0 && !canPage) {
     body = (
       <Typography level="body-sm" textColor="text.tertiary" sx={{ p: 2 }} data-testid="bob-history-empty">
         {tab === 'favorites' ? 'No favorites yet.' : tab === 'archived' ? 'Nothing archived.' : 'No reads yet.'}
@@ -578,7 +599,7 @@ export function BobSidebar({
             row={row}
             reading={readingIds.has(bobHistoryRowId(row))}
             selected={isOpen(row)}
-            onOpen={() => onOpen(row)}
+            onOpen={row.kind === 'run' ? () => onOpen(row) : undefined}
             onMenu={element => {
               anchor.current = element;
               setMenu(open => (open && bobHistoryRowId(open.row) === bobHistoryRowId(row) ? null : { row, list }));

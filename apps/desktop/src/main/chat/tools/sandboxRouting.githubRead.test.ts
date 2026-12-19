@@ -66,7 +66,8 @@ describe('githubReadGrant', () => {
     ['another unrecorded read', 'gh label list'],
     ['issue status', 'gh issue status'],
     ['a fitted read beside an unrecorded one', 'gh pr view 12 && gh gist list'],
-    ['another program beside gh', 'gh pr view 12 --json title | head -1'],
+    // Text filters (head, grep, ...) now take the grant beside gh; sandboxRouting.githubLogin.test.ts has their table.
+    ['another program beside gh', "gh pr view 12 --json title | sed 's/a/b/'"],
     ['jq reading a filter file', 'gh pr view 12 --json title | jq -f filter.jq'],
     ['jq reading a file operand', 'gh pr view 12 --json title | jq . other.json'],
     ['jq with an unknown option', 'gh pr view 12 --json title | jq --seq .'],
@@ -245,7 +246,9 @@ describe('githubReadGrant: git', () => {
   async function gitGrant(command: string, urls: readonly string[] = ORIGIN) {
     const scan = await scanShell(command, process.cwd(), [process.cwd()]);
     if (!scan) return false;
-    const remotes = new Map(scan.commands.filter(entry => programOf(entry.text)?.program === 'git').map(e => [e, urls]));
+    const remotes = new Map(
+      scan.commands.filter(entry => programOf(entry.text)?.program === 'git').map(e => [e, urls])
+    );
     return githubReadGrant(scan, command, SCOPE, 'darwin', remotes);
   }
 

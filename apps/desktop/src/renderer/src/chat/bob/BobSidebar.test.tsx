@@ -115,11 +115,24 @@ describe('the Bob history sidebar', () => {
         },
       })),
     });
-    await mount(api);
+    const onOpen = vi.fn();
+    await mount(api, { onOpen });
     expect(api.history).toHaveBeenCalledExactlyOnceWith({ list: 'recent' });
     expect(titles()).toEqual(['acme.io vs rival.io', 'Pricing', 'site2.io']);
+    const comparisonRow = rowEl(comparison.comparisonId);
+    const comparisonOpener = comparisonRow?.querySelector<HTMLButtonElement>(
+      '[data-testid="bob-history-row-open-btn"]'
+    );
+    expect(comparisonOpener?.disabled).toBe(true);
+    expect(comparisonRow?.textContent).toContain('Comparison view unavailable');
+    await click(comparisonOpener);
+    expect(onOpen).not.toHaveBeenCalled();
     await click(byTestId('bob-history-tab-favorites'));
     expect(titles()).toEqual(['site5.io']);
+    await click(byTestId('bob-history-tab-recent'));
+    await rowMenu(comparison.comparisonId);
+    await click(byTestId('bob-history-menu-favorite'));
+    expect(api.updateRun).toHaveBeenCalledExactlyOnceWith({ id: comparison.comparisonId, favorite: true });
   });
 
   it('pages older runs with the cursor and appends them without refetching the first page', async () => {
@@ -145,6 +158,23 @@ describe('the Bob history sidebar', () => {
     });
     await mount(api);
     expect(allByTestId('bob-history-row').length).toBeLessThan(100);
+  });
+
+  it('keeps older reads reachable after moving the last visible recent row to Favorites', async () => {
+    const cursor = { before: '2026-11-30T00:00:00.001Z', exclude: [idOf(1)] };
+    const history = vi
+      .fn<BobApi['history']>()
+      .mockResolvedValueOnce({ ok: true, page: { rows: [runRow(1)], cursor } })
+      .mockResolvedValueOnce({ ok: true, page: { rows: [runRow(2)], cursor: null } });
+    const { api } = fakeApi({ history });
+    await mount(api);
+    await rowMenu(idOf(1));
+    await click(byTestId('bob-history-menu-favorite'));
+    expect(titles()).toEqual([]);
+    expect(byTestId('bob-history-older-btn')).not.toBeNull();
+    await click(byTestId('bob-history-older-btn'));
+    expect(history).toHaveBeenLastCalledWith({ list: 'recent', cursor });
+    expect(titles()).toEqual(['site2.io']);
   });
 
   it('opens a row', async () => {
@@ -292,6 +322,38 @@ describe('the Bob history sidebar', () => {
     expect(rowEl(idOf(7))?.textContent).not.toContain('Reading');
     await rowMenu(idOf(7));
     expect(byTestId('bob-history-menu-favorite')).not.toBeNull();
+  });
+
+  it('retains the settled state if a delete of an in-progress read is refused after settlement', async () => {
+    let respond!: (result: Awaited<ReturnType<BobApi['deleteRun']>>) => void;
+    const deleteRun = vi.fn<BobApi['deleteRun']>(() => new Promise(resolve => (respond = resolve)));
+    const { api, push } = fakeApi({ deleteRun });
+    const started = { runId: idOf(7), url: 'https://acme.io', createdAt: new Date().toISOString() };
+    await mount(api, { started });
+    await rowMenu(started.runId);
+    await click(byTestId('bob-history-menu-delete'));
+    await click(byTestId('bob-history-delete-confirm-btn'));
+    await push({
+      runId: started.runId,
+      run: { ...started, status: 'ok', appPath: '/' },
+      stopped: { reason: 'settled' },
+    });
+    await act(async () => respond({ ok: false, kind: 'refused', error: 'This report is still being read.' }));
+    expect(rowEl(started.runId)).not.toBeNull();
+    expect(rowEl(started.runId)?.textContent).not.toContain('Reading');
+    expect(byTestId('bob-history-notice')?.textContent).toContain('This report is still being read.');
+  });
+
+  it('reports a failed refresh and keeps the previously loaded history', async () => {
+    const history = vi
+      .fn<BobApi['history']>()
+      .mockResolvedValueOnce({ ok: true, page: { rows: [runRow(1)], cursor: null } })
+      .mockResolvedValueOnce({ ok: false, kind: 'failed', error: 'Listing past reads failed.' });
+    const { api } = fakeApi({ history });
+    await mount(api);
+    await click(byTestId('bob-history-refresh-btn'));
+    expect(titles()).toEqual(['site1.io']);
+    expect(byTestId('bob-history-notice')?.textContent).toContain('Listing past reads failed.');
   });
 
   it('shows a list failure with a retry', async () => {

@@ -77,6 +77,7 @@ import type {
   ChatSessionMode,
   ChatSessionExportFormat,
   ChatSessionExportResult,
+  ChatReplyExportResult,
   ChatSessionSummary,
   OrchestratorLabel,
   RaiseRunBudgetResult,
@@ -353,6 +354,7 @@ export const IPC_CHANNELS = {
   chatSetRolePolicy: 'chat:set-role-policy',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
+  chatExportReply: 'chat:export-reply',
   chatRevealExport: 'chat:reveal-export',
   chatSessionMarkdown: 'chat:session-markdown',
   chatExportLocalData: 'chat:export-local-data',
@@ -1187,7 +1189,9 @@ export interface DesktopApi {
     confirmArchive(question: ArchiveQuestion): Promise<ArchiveAnswer | null>;
     /** Save a conversation in `format` to a path picked in a save dialog. Rejects on a write failure. */
     exportSession(sessionId: string, format: ChatSessionExportFormat): Promise<ChatSessionExportResult>;
-    /** Show a file `exportSession` just saved in the OS file manager. Rejects for any other path. */
+    /** Save one assistant reply, with its Sources block, as Markdown or Word picked in a save dialog. */
+    exportReply(sessionId: string, messageId: string): Promise<ChatReplyExportResult>;
+    /** Show a file `exportSession` or `exportReply` just saved in the OS file manager. Rejects for any other path. */
     revealExport(path: string): Promise<void>;
     /** The conversation as Markdown, the same text the Markdown export saves. */
     sessionMarkdown(sessionId: string): Promise<string>;

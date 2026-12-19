@@ -943,6 +943,73 @@ describe('rewind', () => {
       expect(onRegenerate).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('export a reply in the thread', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+    const onExportReply = vi.fn<(messageId: string) => void>();
+
+    beforeEach(() => {
+      Element.prototype.scrollIntoView = () => undefined;
+      onExportReply.mockReset();
+      container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+    });
+
+    afterEach(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    const render = (messages: ChatMessage[], { streaming = false, exportable = true } = {}) =>
+      act(() =>
+        root.render(
+          <CssVarsProvider>
+            <MessageThread
+              messages={messages}
+              sessionId="s1"
+              streaming={streaming}
+              onRespond={() => undefined}
+              onRegenerate={() => undefined}
+              {...(exportable ? { onExportReply } : {})}
+            />
+          </CssVarsProvider>
+        )
+      );
+
+    const all = (testId: string) => [...container.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)];
+
+    it('offers Export on every finished reply, between Copy and Regenerate, for that reply', () => {
+      render([user('u1'), reply('a1'), user('u2'), reply('a2')]);
+      const exports = all('chat-message-assistant-export-btn');
+      expect(exports).toHaveLength(2);
+      const row = exports[1].closest('span')!.parentElement!;
+      expect([...row.querySelectorAll('[data-testid]')].map(node => node.getAttribute('data-testid'))).toEqual([
+        'chat-message-assistant-copy-btn',
+        'chat-message-assistant-copy-btn-status',
+        'chat-message-assistant-export-btn',
+        'chat-message-assistant-regenerate-btn',
+      ]);
+      act(() => exports[0].click());
+      expect(onExportReply).toHaveBeenCalledWith('a1');
+    });
+
+    it('offers no Export on a prompt, an empty reply, a failed reply, a streaming reply, or without a handler', () => {
+      render([user('u1'), { ...reply('a1'), content: '  ' }]);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), reply('a1')], { streaming: true });
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), { ...reply('a1'), error: 'Something failed.' }]);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), reply('a1')], { exportable: false });
+      expect(all('chat-message-assistant-copy-btn')).toHaveLength(1);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+    });
+  });
 });
 
 describe('message actions', () => {

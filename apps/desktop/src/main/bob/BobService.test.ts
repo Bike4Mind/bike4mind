@@ -33,6 +33,24 @@ describe('BobService', () => {
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
+  it('peeks without waiting on a slow probe, and answers from the cache once it lands', async () => {
+    let finish: (value: string) => void = () => undefined;
+    const probe = vi.fn(() => new Promise<string>(resolve => (finish = resolve)));
+    const { service } = serviceWith({ probe }, { key: 'srv|u1' });
+    expect(service.peekAvailability()).toBeUndefined();
+    expect(service.peekAvailability()).toBeUndefined();
+    expect(probe).toHaveBeenCalledTimes(1);
+    finish('available');
+    await vi.waitFor(() => expect(service.peekAvailability()).toBe('available'));
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+
+  it('peeks signed-out without probing', () => {
+    const probe = vi.fn();
+    expect(serviceWith({ probe }, { key: null }).service.peekAvailability()).toBe('signed-out');
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it('starts a run billed to the selected account and leaves watching to the view', async () => {
     const startRun = vi.fn().mockResolvedValue(undefined);
     const { service, poller } = serviceWith({ startRun }, { key: 'srv|u1' });

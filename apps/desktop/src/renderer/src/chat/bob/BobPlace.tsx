@@ -14,7 +14,7 @@ import type { BobApi, BobFailure, BobQuota, BobRun } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
-import { BobReportPlaceholder } from './BobReportPlaceholder';
+import { BobReport } from './BobReport';
 import { BobSidebar, type BobStartedRun } from './BobSidebar';
 import { readOpenRun, writeOpenRun } from './runMemory';
 import { formatElapsed, siteHost } from './siteHost';
@@ -253,8 +253,21 @@ function BobReadingProgress({
   );
 }
 
-function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; onStartOver: () => void }) {
+function BobRunView({
+  api,
+  runId,
+  onStartOver,
+  onSettled,
+}: {
+  api: BobApi;
+  runId: string;
+  onStartOver: () => void;
+  onSettled?: (run: BobRun) => void;
+}) {
   const { run, error, stopped, retry } = useBobRun(api, runId);
+  useEffect(() => {
+    if (run && run.status !== 'reading') onSettled?.(run);
+  }, [run, onSettled]);
   const startOver = (
     <Button size="sm" variant="outlined" color="neutral" onClick={onStartOver} data-testid="bob-start-over-btn">
       Read another site
@@ -287,7 +300,19 @@ function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; o
       </Stack>
     );
   }
-  if (run.status === 'ok') return <BobReportPlaceholder run={run} onStartOver={onStartOver} />;
+  if (run.status === 'ok') {
+    return (
+      <Stack sx={{ height: '100%', minHeight: 0, mx: -3, my: -2.5 }}>
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 3, pt: 2.5 }}>
+          <Typography level="title-md" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+            {siteHost(run.url)}
+          </Typography>
+          {startOver}
+        </Stack>
+        <BobReport runId={run.runId} api={api} reportMarkdown={run.reportMarkdown} />
+      </Stack>
+    );
+  }
   if (run.status === 'failed') {
     const guide = run.errorGuide && /^https?:\/\//.test(run.errorGuide.href) ? run.errorGuide : null;
     return (
@@ -316,16 +341,20 @@ function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; o
 
 function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) {
   const [runId, setRunId] = useState<string | null>(() => readOpenRun(accountKey));
+  const openRun = useRef(runId);
+  const [started, setStarted] = useState<BobStartedRun | null>(null);
+  const [settledRun, setSettledRun] = useState<BobRun | null>(null);
   const open = useCallback(
     (next: string | null) => {
+      openRun.current = next;
       writeOpenRun(accountKey, next);
       setRunId(next);
     },
     [accountKey]
   );
-  const [started, setStarted] = useState<BobStartedRun | null>(null);
   const onStarted = useCallback(
     (next: string, url: string) => {
+      setSettledRun(null);
       setStarted({ runId: next, url, createdAt: new Date().toISOString() });
       open(next);
     },
@@ -333,9 +362,9 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
   );
   const onDeleted = useCallback(
     (runIds: string[]) => {
-      if (runId && runIds.includes(runId)) open(null);
+      if (openRun.current && runIds.includes(openRun.current)) open(null);
     },
-    [runId, open]
+    [open]
   );
   return (
     <Stack
@@ -347,12 +376,19 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
         api={api}
         openRunId={runId}
         started={started}
-        onOpen={row => open(row.kind === 'run' ? row.runId : row.youRunId)}
+        settledRun={settledRun}
+        onOpen={row => open(row.runId)}
         onDeleted={onDeleted}
       />
-      <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>
         {runId ? (
-          <BobRunView key={runId} api={api} runId={runId} onStartOver={() => open(null)} />
+          <BobRunView
+            key={runId}
+            api={api}
+            runId={runId}
+            onStartOver={() => open(null)}
+            onSettled={runId === started?.runId ? setSettledRun : undefined}
+          />
         ) : (
           <BobStart api={api} onStarted={onStarted} />
         )}
