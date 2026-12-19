@@ -225,6 +225,40 @@ describe('runLakeDigest', () => {
     expect(html).toContain('/lakes/A?tab=new');
   });
 
+  it('counts research-found files over every file, including those past the display limit', async () => {
+    const research = (id: string, at: Date, foundByResearch: boolean) => ({
+      ...fileItem(id, at),
+      source: { foundByResearch, admission: 'auto' as const },
+    });
+    feed.mockResolvedValue({
+      items: Array.from({ length: 14 }, (_, i) => research(`f${i}`, minutesAgo(10 + i), i === 0 || i >= 11)),
+      hasMore: false,
+    });
+    const t = setup({ subs: [sub('u1', 'A')] });
+    await runLakeDigest(t.deps);
+    const html = (t.sendEmail.mock.calls[0][1] as { html: string }).html;
+    expect(html).toContain('Research found 4 of these files.');
+  });
+
+  it('shows no research line when no file came from research, and says at least when capped', async () => {
+    feed.mockResolvedValue({ items: [fileItem('f0', minutesAgo(10))], hasMore: false });
+    const none = setup({ subs: [sub('u1', 'A')] });
+    await runLakeDigest(none.deps);
+    expect((none.sendEmail.mock.calls[0][1] as { html: string }).html).not.toContain('Research found');
+
+    feed.mockResolvedValue({
+      items: Array.from({ length: 50 }, (_, i) => ({
+        ...fileItem(`g${i}`, minutesAgo(10 + i)),
+        source: { foundByResearch: true, admission: 'auto' as const },
+      })),
+      hasMore: true,
+      nextCursor: `1000_${'a'.repeat(24)}`,
+    });
+    const capped = setup({ subs: [sub('u2', 'B')] });
+    await runLakeDigest(capped.deps);
+    expect((capped.sendEmail.mock.calls[0][1] as { html: string }).html).toContain('Research found at least');
+  });
+
   it('ignores run_finished items', async () => {
     feed.mockResolvedValue({
       items: [{ kind: 'run_finished', id: 'r', at: minutesAgo(30).toISOString(), addedCount: 4 }],
