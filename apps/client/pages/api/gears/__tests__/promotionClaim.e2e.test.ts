@@ -293,9 +293,12 @@ describe('POST /api/gears/claim with a promotion', () => {
 
     expect(results[0]).toEqual({
       status: 200,
-      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500 },
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500, promotionState: 'claimed' },
     });
-    expect(results[1]).toEqual({ status: 200, body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true } });
+    expect(results[1]).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true, promotionState: 'claimed' },
+    });
     expect(await balanceOf(user.id)).toBe(500);
     expect(await granted()).toBe(250);
   });
