@@ -13,6 +13,7 @@ import SmartToyIcon from '@mui/icons-material/SmartToy';
 import ExtensionIcon from '@mui/icons-material/Extension';
 import KeyboardIcon from '@mui/icons-material/Keyboard';
 import WidgetsOutlinedIcon from '@mui/icons-material/WidgetsOutlined';
+import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
 import { useCommandPalette } from '@client/app/hooks/useCommandPalette';
 import { openHelpPanel } from '@client/app/hooks/useHelpPanel';
 import { useTranslation } from 'react-i18next';
@@ -69,6 +70,14 @@ const CommandPalette = () => {
         icon: <WidgetsOutlinedIcon />,
         keywords: ['artifacts', 'library', 'html', 'diagram', 'saved'],
         onSelect: () => navigate({ to: '/artifacts' }),
+      },
+      {
+        id: 'explore',
+        label: t('sidenav.explore', 'Explore'),
+        description: t('explore.command_palette_description', 'Browse pages people have shared'),
+        icon: <ExploreOutlinedIcon />,
+        keywords: ['explore', 'gallery', 'community', 'discover', 'trending', 'pages'],
+        onSelect: () => navigate({ to: '/explore' }),
       },
       {
         id: 'agents',

@@ -10,6 +10,7 @@ import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import CastleOutlinedIcon from '@mui/icons-material/CastleOutlined';
 import Diversity3OutlinedIcon from '@mui/icons-material/Diversity3Outlined';
 import WidgetsOutlinedIcon from '@mui/icons-material/WidgetsOutlined';
+import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
 import FunctionsIcon from '@mui/icons-material/Functions';
 import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
@@ -33,6 +34,7 @@ import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunc
 import { useFileBrowser } from '@client/app/components/Files/Browser';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { useGearsNavSignal } from '@client/app/hooks/useVisibleGears';
+import { useHasVisitedExplore } from '@client/app/stores/useExploreVisited';
 import { firstUsableStudioModality } from '@client/app/components/Studio/studioModality';
 import { useAudioProviders } from '@client/app/hooks/data/audioProviders';
 import { useMusicModels } from '@client/app/hooks/data/musicGenerations';
@@ -163,6 +165,7 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
   // Gears page, so its row could never appear on its own.
 
   const gearsSignal = useGearsNavSignal();
+  const hasVisitedExplore = useHasVisitedExplore(currentUser?.id ? String(currentUser.id) : undefined);
   useEffect(() => {
     if (section === 'pinned' || !gearsSignal.startHere || gearsSignal.claimableCount > 0 || startHereShownRef.current) {
       return;
@@ -367,6 +370,34 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
       onClick: () => {
         closeOnMobile();
         navigate({ to: '/artifacts' });
+      },
+    },
+    {
+      // Other people's listed pages. Directly under Artifacts and never folded, so the gallery is found.
+      key: 'explore',
+      priority: 0,
+      label: t('sidenav.explore', 'Explore'),
+      icon: (
+        <NavIcon>
+          <ExploreOutlinedIcon sx={{ fontSize: '18px' }} />
+        </NavIcon>
+      ),
+      isActive: location.pathname === '/explore' || location.pathname.startsWith('/explore/'),
+      // Until the first visit, which the /explore route records.
+      trailing: hasVisitedExplore ? undefined : (
+        <Chip
+          size="sm"
+          variant="soft"
+          color="neutral"
+          data-testid="sidenav-explore-new"
+          sx={{ ...navTagSx, ...inviteTagSx(theme) }}
+        >
+          {t('sidenav.exploreNew', 'NEW')}
+        </Chip>
+      ),
+      onClick: () => {
+        closeOnMobile();
+        navigate({ to: '/explore' });
       },
     },
     ...(callableFunctionsEnabled
