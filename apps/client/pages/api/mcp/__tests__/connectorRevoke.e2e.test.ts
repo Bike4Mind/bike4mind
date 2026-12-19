@@ -72,7 +72,7 @@ async function mcpAuth(token: string): Promise<{ admitted: boolean; error?: unkn
   try {
     await connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true })(
       req as never,
-      {} as never,
+      { once: vi.fn() } as never,
       next
     );
     return { admitted: next.mock.calls.length > 0 };

@@ -3,8 +3,14 @@ import {
   CreditHolderType,
   MCP_CONNECTOR_RATE_LIMIT,
   MCP_DCR_UNVERIFIED_CLIENT_MESSAGE,
+  resolveApiCompletionSource,
   type ApiKeyScopeValue,
 } from '@bike4mind/common';
+import { ApiKeyUsageManager } from '@bike4mind/server-utils/managers/apiKeyUsageManager';
+import { getClientIp } from '@bike4mind/server-utils/utils/ip';
+import { flattenHeaders } from '@bike4mind/server-utils/utils/flattenHeaders';
+import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
+import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRouteTemplate';
 import { ForbiddenError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 import { decideScopeGate } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
@@ -28,6 +34,33 @@ const presentedConnectorToken = (req: Request): string | null => {
   const match = BEARER.exec(req.headers.authorization?.trim() ?? '');
   return match && isConnectorAccessToken(match[1]) ? match[1] : null;
 };
+
+/**
+ * The usage row apiKeyAuth writes for a key, written for a connector's MCP request so report:mcp-usage counts it.
+ * Attribution only: nothing bills or limits from it. `keyId` is the grant id; the MCP fields are read at finish.
+ */
+function logConnectorUsage(req: Request, res: Response, grantId: string, userId: string) {
+  const startTime = Date.now();
+  res.once('finish', () => {
+    ApiKeyUsageManager.logUsage({
+      keyId: grantId,
+      userId,
+      ipAddress: getClientIp(req),
+      endpoint: resolveRouteTemplate(req),
+      method: req.method ?? 'POST',
+      responseTime: Date.now() - startTime,
+      statusCode: res.statusCode || 200,
+      source: resolveApiCompletionSource(flattenHeaders(req.headers)),
+      mcpClient: resolveRequestMcpClient(req),
+      ownerType: CreditHolderType.User,
+      mcpTool: req.mcpTool,
+      mcpOutcome: req.mcpOutcome,
+      mcpErrorCause: req.mcpErrorCause,
+      mcpPage: req.mcpPage,
+      logger: req.logger,
+    }).catch(err => req.logger?.warn('Failed to log connector MCP usage', err));
+  });
+}
 
 export type ConnectorGrantAuthOptions = {
   requiredScopes?: ApiKeyScopeValue[];
@@ -56,7 +89,7 @@ export const connectorGrantAuth =
     acceptConnectorTokens = false,
     spendsCredits = false,
   }: ConnectorGrantAuthOptions = {}) =>
-  async (req: Request, _res: Response, next: NextFunction) => {
+  async (req: Request, res: Response, next: NextFunction) => {
     if (req.user) return next();
     const token = presentedConnectorToken(req);
     if (!token) return next();
@@ -155,6 +188,7 @@ export const connectorGrantAuth =
       oauthGrantRepository
         .touchLastUsed(grant.grantId)
         .catch(error => req.logger?.warn('Failed to record connector grant use', { error, clientId: grant.clientId }));
+      logConnectorUsage(req, res, grant.grantId, user.id);
     }
     next();
   };

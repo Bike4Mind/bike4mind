@@ -11,6 +11,10 @@ import {
   IEndpointUsageDay,
   IMongoDocument,
   IPlatformEndpointUsage,
+  MCP_CALL_OUTCOMES,
+  MCP_ERROR_CAUSES,
+  type McpCallOutcome,
+  type McpErrorCause,
   PAYER_STANDINGS,
   type PayerStanding,
 } from '@bike4mind/common';
@@ -36,6 +40,12 @@ export interface IApiKeyUsageLogDocument extends IMongoDocument {
   mcpClient?: string;
   /** The tool a hosted MCP `tools/call` ran (pages/api/mcp/index.ts), so responseTime groups per tool. */
   mcpTool?: string;
+  /** How that `tools/call` ended; a tool failure is a JSON-RPC 200, so statusCode cannot say. */
+  mcpOutcome?: McpCallOutcome;
+  /** Why it failed, from the last failing route it dispatched; set only with a failing outcome. */
+  mcpErrorCause?: McpErrorCause;
+  /** Public id of the live-artifact page the call acted on, joined to Annotation.publicId by report:mcp-usage. */
+  mcpPage?: string;
   /** The key's billing owner when the request was made (same rule as reserveRequestCredits). */
   ownerType?: ApiKeyBillingOwnerType;
   /** Connected app of a federated exchange key; absent for every other key. */
@@ -73,6 +83,9 @@ const ApiKeyUsageLogSchema = new mongoose.Schema<IApiKeyUsageLogDocument>(
     source: { type: String, enum: API_KEY_COMPLETION_SOURCES },
     mcpClient: { type: String, maxlength: 32 },
     mcpTool: { type: String, maxlength: 128 },
+    mcpOutcome: { type: String, enum: MCP_CALL_OUTCOMES },
+    mcpErrorCause: { type: String, enum: MCP_ERROR_CAUSES },
+    mcpPage: { type: String, maxlength: 128 },
     ownerType: { type: String, enum: [CreditHolderType.User, CreditHolderType.Organization] },
     oauthClientId: { type: String },
     payerStanding: { type: String, enum: [...PAYER_STANDINGS] },

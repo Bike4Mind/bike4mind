@@ -436,3 +436,48 @@ differences, 2 error.
 |---|---|
 | `--count-tolerance <n>` | Ignore a document count change of up to `n` documents (default 0). |
 | `--count-tolerance-percent <p>` | Ignore a document count change of up to `p` percent of the before count (default 0). A change within either tolerance is ignored. |
+
+## Hosted MCP smoke run and usage report
+
+`smoke:mcp-release` runs the live-artifact flow on the hosted MCP server of a deployment, step by
+step: connect, publish a private page, widen it to the organization, a second account comments,
+the comment shows in the owner's inbox with its anchor text, republish with edits, reply and
+resolve, restore, and unpublish. It prints `PASS <step>` per step, or `FAIL <step>: <reason>` and
+exits 1. Bad configuration exits 2. After a failure the run withdraws any confirmation it left
+waiting and unpublishes its page. That unpublish needs a confirmation too: with
+`B4M_SMOKE_OWNER_TOKEN` it is approved through the API, and otherwise the owner must approve it on
+the confirm page within two minutes, or the run names the page to remove by hand. Each HTTP request
+waits at most `REQUEST_TIMEOUT_MS` (default 30 s), and the cleanup's requests share its two minutes.
+
+```bash
+BASE_URL=https://<deployment> B4M_SMOKE_MCP_KEY=b4m_... B4M_SMOKE_COMMENTER_KEY=b4m_... \
+  pnpm --filter @bike4mind/scripts smoke:mcp-release
+```
+
+- `B4M_SMOKE_MCP_KEY`: an MCP key with `artifacts:publish` and a private exposure ceiling, owned by
+  an organization member. The private ceiling makes each widen, republish, comment write, restore
+  and unpublish wait for the owner's confirmation.
+- `B4M_SMOKE_COMMENTER_KEY`: an API key with `artifacts:publish` of a second member of the same
+  organization.
+- Confirmations: by default the run prints each confirm page URL and waits (`CONFIRM_TIMEOUT_MS`,
+  default 10 minutes) while the owner approves it there. With `B4M_SMOKE_OWNER_TOKEN`, a signed-in
+  owner's access token, the run approves through the API instead and needs no one at the keyboard.
+
+Keys and tokens are read from the environment and never printed.
+
+`report:mcp-usage` is the saved query for the hosted MCP server's usage: weekly active users,
+calls per day by tool, the republish-after-comment rate, confirmation approve and decline rates,
+error rate by tool and cause (missing-scope errors split out), and p95 latency per tool. It reads
+`ApiKeyUsageLog`, `Annotation` and `McpConfirmation` with `MONGODB_URI` (use a read-only user) and
+leaves out the keys the smoke run used. It counts calls made with an API key and through a connector,
+and leaves out `tasks/*` polling. A week the window covers only in part is marked `partial`. The
+republish-after-comment rate counts other people's comments (thread roots, not replies) on any page
+its owner, the page record's `ownerId`, published or edited through MCP in the last 90 days (the
+log's retention), and only the owner's republish answers one: an org manager or admin working on
+someone else's page is neither. Comments less than 7 days old are still inside their answer window,
+so they are reported as `notYetDue` and left out of the rate. `--print-query` prints
+the pipelines without connecting; `--help` lists the window and output flags.
+
+```bash
+MONGODB_URI=<read-only uri> pnpm --filter @bike4mind/scripts report:mcp-usage --days 28
+```
