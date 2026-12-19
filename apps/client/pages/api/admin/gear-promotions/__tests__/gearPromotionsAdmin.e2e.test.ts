@@ -70,7 +70,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const VOICE = 'b4m.voice.call_completed';
 
 let replSet: MongoMemoryReplSet;
-const route = {} as Record<'list' | 'item' | 'activate' | 'pause' | 'resume' | 'end' | 'ceiling' | 'preview', Route>;
+const route = {} as Record<
+  'list' | 'item' | 'activate' | 'pause' | 'resume' | 'end' | 'ceiling' | 'channel' | 'preview',
+  Route
+>;
 
 const importRoute = async (name: keyof typeof route, load: () => Promise<unknown>) => {
   await load();
@@ -87,6 +90,7 @@ beforeAll(async () => {
   await importRoute('resume', () => import('../[id]/resume'));
   await importRoute('end', () => import('../[id]/end'));
   await importRoute('ceiling', () => import('../campaigns/[channel]/[id]'));
+  await importRoute('channel', () => import('../campaigns/[channel]/index'));
   await importRoute('preview', () => import('../../email/jobs/[id]/preview-for-user'));
   await settleAutoIndexBuilds(mongoose);
 });
@@ -192,7 +196,7 @@ const activate = (id: string, confirmMaxSpend: number, as: Caller = SENDER) =>
 
 describe('sign-in only', () => {
   it('declares every route jwtOnly, so an API key is never a credential for it', () => {
-    for (const name of ['list', 'item', 'activate', 'pause', 'resume', 'end', 'ceiling'] as const) {
+    for (const name of ['list', 'item', 'activate', 'pause', 'resume', 'end', 'ceiling', 'channel'] as const) {
       expect(route[name].options.auth, name).toBe('jwtOnly');
     }
   });
@@ -625,6 +629,78 @@ describe('state transitions', () => {
       maxSpend: 1_000,
       fullyClaimed: true,
     });
+  });
+});
+
+describe('bonuses across campaigns', () => {
+  type Row = {
+    key: string;
+    campaignRef: { id: string };
+    campaignName: string | null;
+    status: string;
+    firstN: number | null;
+    claims: number;
+    paidCredits: number;
+    maxSpend: number;
+    fullyClaimed: boolean;
+  };
+  const listChannel = async (as: Caller = SENDER) => {
+    const response = await call(route.channel, 'GET', { query: { channel: 'email' }, as });
+    return { status: response.status, rows: (response.body.promotions ?? []) as Row[] };
+  };
+
+  it('lists every bonus on the channel, newest window first, one row per bonus', async () => {
+    const older = await seedCampaign();
+    const newer = await seedCampaign();
+    await EmailJob.updateOne({ _id: newer.id }, { $set: { name: 'Holiday update' } });
+    const early = await createDraft(older, { startsAt: new Date(Date.now() - 3 * DAY_MS).toISOString() });
+    const capped = await createDraft(newer, { firstN: 2 });
+    await createDraft(newer, { startsAt: new Date(Date.now() + DAY_MS).toISOString() });
+    await activate(capped.id, 1_000);
+    await GearPromotion.updateOne({ _id: capped.id }, { $set: { 'granted.claims': 2, 'granted.credits': 1_000 } });
+
+    const { status, rows } = await listChannel();
+    expect(status).toBe(200);
+    expect(rows).toHaveLength(3);
+    expect(rows.map(row => row.campaignRef.id)).toEqual([newer.id, newer.id, older.id]);
+    expect(rows[2]).toMatchObject({ key: early.key, campaignName: 'Weekly newsletter', status: 'draft' });
+    expect(rows[1]).toMatchObject({
+      key: capped.key,
+      campaignName: 'Holiday update',
+      status: 'active',
+      firstN: 2,
+      claims: 2,
+      paidCredits: 1_000,
+      maxSpend: 1_000,
+      fullyClaimed: true,
+    });
+  });
+
+  it('keeps a bonus whose campaign was deleted, with no campaign name', async () => {
+    const campaign = await seedCampaign();
+    await createDraft(campaign);
+    await EmailJob.deleteOne({ _id: campaign.id });
+    const { rows } = await listChannel();
+    expect(rows).toEqual([expect.objectContaining({ campaignName: null })]);
+  });
+
+  it('still lists every bonus when one names a campaign id that is not an ObjectId', async () => {
+    const campaign = await seedCampaign();
+    const kept = await createDraft(campaign);
+    const odd = await createDraft(campaign, { startsAt: new Date(Date.now() - 2 * DAY_MS).toISOString() });
+    await GearPromotion.updateOne({ _id: odd.id }, { $set: { 'campaignRef.id': 'legacy-campaign' } });
+
+    const { status, rows } = await listChannel();
+    expect(status).toBe(200);
+    expect(rows).toEqual([
+      expect.objectContaining({ key: kept.key, campaignName: 'Weekly newsletter' }),
+      expect.objectContaining({ key: odd.key, campaignName: null }),
+    ]);
+  });
+
+  it('lets a support reader list, and refuses a caller without a campaign permission', async () => {
+    expect((await listChannel(READER)).status).toBe(200);
+    expect((await listChannel({ permissions: ['users:read'] })).status).toBe(403);
   });
 });
 

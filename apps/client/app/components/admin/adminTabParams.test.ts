@@ -10,6 +10,7 @@ import {
   ADMIN_TAB_PARAMS,
   adminSearchForTab,
   parseAdminSearch,
+  campaignRewardSearch,
   usersCountrySearch,
 } from './adminTabParams';
 import { adminTabFromSlug } from './adminTabSlugs';
@@ -223,6 +224,7 @@ describe('record id params', () => {
     AUDIT_ENTRY_ID_PARAM,
     MODERATION_INCIDENT_ID_PARAM,
     CAMPAIGN_WATCH_SEARCH_PARAM,
+    'emailCampaign',
   ] as const;
 
   it.each(idParams)('accepts a %s that is an ObjectId, normalized to lower case', key => {
@@ -567,5 +569,35 @@ describe('usersCountrySearch', () => {
     const search = usersCountrySearch({ range: '30d', status: 'active', country: 'US' }, 'jp');
     expect(search).toMatchObject({ tab: 'users', country: 'JP', status: undefined, range: undefined });
     expect(parseAdminSearch(search).country).toBe('JP');
+  });
+});
+
+describe('Email marketing tab params', () => {
+  const campaignId = '6b254087d5b2aa070365855c';
+
+  it("opens one campaign at its Reward section, dropping the previous tab's params", () => {
+    expect(campaignRewardSearch({ tab: 'admin-settings', section: 'billing' }, campaignId)).toMatchObject({
+      tab: 'email-marketing',
+      emailView: 'campaigns',
+      emailCampaign: campaignId,
+      campaignSection: 'reward',
+      section: undefined,
+    });
+  });
+
+  it('keeps only a known view and section', () => {
+    expect(parseAdminSearch({ emailView: 'campaigns', campaignSection: 'reward' })).toMatchObject({
+      emailView: 'campaigns',
+      campaignSection: 'reward',
+    });
+    const unknown = parseAdminSearch({ emailView: 'drafts', campaignSection: 'audience' });
+    expect(unknown.emailView).toBeUndefined();
+    expect(unknown.campaignSection).toBeUndefined();
+  });
+
+  it('drops the campaign params on a switch to another tab', () => {
+    const search = adminSearchForTab({ emailView: 'campaigns', emailCampaign: campaignId }, 'manage-gears');
+    expect(search.emailView).toBeUndefined();
+    expect(search.emailCampaign).toBeUndefined();
   });
 });

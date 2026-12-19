@@ -26,10 +26,22 @@ import { EmailJobStatus, EmailJobOverallStatus, IEmailJobDocument } from '@bike4
 import { DataTable, type DataColumn, EmptyState, ErrorState, LoadingState } from '../shared';
 import { ADMIN_REGION_GAP } from '../shared/adminStyles';
 import EmailJobDetail from './EmailJobDetail';
+import type { EmailCampaignSection } from './emailMarketingSearch';
 
-export default function EmailJobsPanel() {
+export default function EmailJobsPanel({
+  initialJobId,
+  initialSection,
+}: {
+  /** A campaign to open on mount, from a link (see emailMarketingSearch.ts). */
+  initialJobId?: string;
+  initialSection?: EmailCampaignSection;
+} = {}) {
   // View state: 'list' or job ID for detail view
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(initialJobId ?? null);
+  // Only the linked campaign opens at a section; any campaign opened afterwards starts at the top.
+  const [focusSection, setFocusSection] = useState<EmailCampaignSection | undefined>(
+    initialJobId ? initialSection : undefined
+  );
   const [isCreating, setIsCreating] = useState(false);
 
   // Filter state
@@ -72,11 +84,13 @@ export default function EmailJobsPanel() {
 
   const handleOpenEdit = (job: IEmailJobDocument) => {
     setActionError(null);
+    setFocusSection(undefined);
     setSelectedJobId(job.id);
     setIsCreating(false);
   };
 
   const handleBackToList = () => {
+    setFocusSection(undefined);
     setSelectedJobId(null);
     setIsCreating(false);
   };
@@ -277,7 +291,7 @@ export default function EmailJobsPanel() {
 
   // Show detail view when editing or creating
   if (selectedJobId || isCreating) {
-    return <EmailJobDetail jobId={selectedJobId || undefined} onBack={handleBackToList} />;
+    return <EmailJobDetail jobId={selectedJobId || undefined} onBack={handleBackToList} focusSection={focusSection} />;
   }
 
   // Show list view - simple layout, scrolls with page

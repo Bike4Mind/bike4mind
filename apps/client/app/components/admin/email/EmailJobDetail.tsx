@@ -63,6 +63,8 @@ import {
 } from '@bike4mind/common';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 import { getErrorMessage } from '@client/app/utils/error';
+import { RewardSection, type RewardSectionHandle } from './reward/RewardSection';
+import type { EmailCampaignSection } from './emailMarketingSearch';
 import EmailStatusSummary from './EmailStatusSummary';
 import EmailActivityHistory from './EmailActivityHistory';
 import EmailPreviewModal from './EmailPreviewModal';
@@ -174,9 +176,11 @@ type ConfirmAction = { kind: 'send' | 'schedule'; recipientCount: number };
 interface EmailJobDetailProps {
   jobId?: string; // undefined for create mode
   onBack: () => void;
+  /** Opens the page scrolled to this section, for a link from elsewhere in the console. */
+  focusSection?: EmailCampaignSection;
 }
 
-export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
+export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJobDetailProps) {
   const isEditing = !!jobId;
   const { data: job, isLoading: isLoadingJob } = useEmailJob(jobId || '');
   const { data: templates } = useEmailTemplates({ limit: 100 });
@@ -192,6 +196,10 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
 
   const [formData, setFormData] = useState<JobFormData>(initialFormData);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  // The Reward section keeps its own forms; the page's Save commits them after the campaign.
+  const rewardRef = useRef<RewardSectionHandle>(null);
+  const [rewardDirty, setRewardDirty] = useState(false);
+  const [savingReward, setSavingReward] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
   const [showSchedule, setShowSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -357,15 +365,17 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
 
     try {
       if (isEditing && jobId) {
-        await updateMutation.mutateAsync({
-          id: jobId,
-          name: formData.name,
-          templateId: formData.templateId,
-          subject: formData.subject || undefined,
-          recipientFilter: audienceLocked ? undefined : recipientFilter,
-          isTestMode: audienceLocked ? undefined : formData.isTestMode,
-          testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
-        });
+        // A sending campaign takes no edits, but its bonuses still can (extend Ends, pause).
+        if (canEdit)
+          await updateMutation.mutateAsync({
+            id: jobId,
+            name: formData.name,
+            templateId: formData.templateId,
+            subject: formData.subject || undefined,
+            recipientFilter: audienceLocked ? undefined : recipientFilter,
+            isTestMode: audienceLocked ? undefined : formData.isTestMode,
+            testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
+          });
       } else {
         await createMutation.mutateAsync({
           name: formData.name,
@@ -378,6 +388,11 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
         onBack();
       }
       setHasUnsavedChanges(false);
+      if (rewardRef.current) {
+        setSavingReward(true);
+        const rewardSaved = await rewardRef.current.save().finally(() => setSavingReward(false));
+        if (!rewardSaved) setActionError('Some bonus changes were not saved. See the Reward section.');
+      }
     } catch (error) {
       console.error('Failed to save campaign:', error);
       setActionError(getErrorMessage(error));
@@ -533,7 +548,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
     job?.status === EmailJobStatus.QUEUED ||
     job?.status === EmailJobStatus.PROCESSING;
   const canEditAudience = canEdit && !audienceLocked;
-  const isSaving = createMutation.isPending || updateMutation.isPending;
+  const isSaving = createMutation.isPending || updateMutation.isPending || savingReward;
   const canSave =
     formData.name &&
     formData.templateId &&
@@ -687,7 +702,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
               TEST
             </Chip>
           )}
-          {hasUnsavedChanges && (
+          {(hasUnsavedChanges || rewardDirty) && (
             <Chip size="sm" color="warning">
               Unsaved
             </Chip>
@@ -695,7 +710,7 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
         </Stack>
 
         <Stack data-testid="email-job-detail-actions" direction="row" spacing={1} sx={{ flexShrink: 0 }}>
-          {canEdit && (
+          {(canEdit || rewardDirty) && (
             <Button
               data-testid="email-job-detail-save-btn"
               variant="solid"
@@ -1036,6 +1051,15 @@ export default function EmailJobDetail({ jobId, onBack }: EmailJobDetailProps) {
                 </Stack>
               </AccordionDetails>
             </Accordion>
+
+            <RewardSection
+              ref={rewardRef}
+              campaignId={jobId}
+              campaignName={formData.name || job?.name || ''}
+              recipientEstimate={recipientPreviewData?.eligibleCount}
+              onDirtyChange={setRewardDirty}
+              scrollIntoView={focusSection === 'reward'}
+            />
 
             {/* Send Campaign Section - Available in both create and edit modes */}
             <Accordion defaultExpanded>
