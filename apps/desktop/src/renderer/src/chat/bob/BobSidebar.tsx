@@ -21,12 +21,14 @@ import FormControl from '@mui/joy/FormControl';
 import FormHelperText from '@mui/joy/FormHelperText';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
+import ListDivider from '@mui/joy/ListDivider';
 import ListItemDecorator from '@mui/joy/ListItemDecorator';
 import Menu from '@mui/joy/Menu';
 import MenuItem from '@mui/joy/MenuItem';
 import Modal from '@mui/joy/Modal';
 import ModalDialog from '@mui/joy/ModalDialog';
 import Stack from '@mui/joy/Stack';
+import { useTheme } from '@mui/joy/styles';
 import Typography from '@mui/joy/Typography';
 import {
   BOB_LABEL_MAX,
@@ -41,6 +43,7 @@ import {
 import { ArchiveIcon, CloseIcon, MoreIcon, PenIcon, ReloadIcon, StarIcon, TrashIcon } from '../icons';
 import { thinScrollbarSx } from '../layout';
 import { useMenuDismiss } from '../rail/useMenuDismiss';
+import { BOB_RADIUS, bobScopeVars } from './bobStyles';
 import { siteHost } from './siteHost';
 
 export type BobHistoryTab = 'recent' | 'favorites' | 'archived';
@@ -174,7 +177,7 @@ function WindowedRows({
     <Box
       ref={scroller}
       onScroll={() => measure(true)}
-      sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 1, pb: 1, ...thinScrollbarSx }}
+      sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 1.25, pb: 2, ...thinScrollbarSx }}
       data-testid="bob-history-list"
     >
       <Box sx={{ height: `${range.start * ROW_REM}rem` }} />
@@ -191,6 +194,7 @@ function HistoryRow({
   row,
   reading,
   selected,
+  menuOpen,
   navigationDisabled,
   onOpen,
   onMenu,
@@ -198,6 +202,7 @@ function HistoryRow({
   row: BobHistoryRow;
   reading: boolean;
   selected: boolean;
+  menuOpen: boolean;
   navigationDisabled: boolean;
   onOpen: () => void;
   onMenu: (anchor: HTMLElement) => void;
@@ -208,16 +213,66 @@ function HistoryRow({
       direction="row"
       alignItems="center"
       sx={{
-        height: `${ROW_REM}rem`,
-        borderRadius: 'sm',
-        bgcolor: selected ? 'background.level1' : undefined,
-        '&:hover': { bgcolor: 'background.level1' },
-        '& .bob-history-more': { opacity: 0 },
-        '&:hover .bob-history-more, &:focus-within .bob-history-more': { opacity: 1 },
+        position: 'relative',
+        height: `calc(${ROW_REM}rem - 0.125rem)`,
+        mb: '0.125rem',
+        gap: 1.5,
+        pl: 1.5,
+        pr: 5,
+        borderRadius: BOB_RADIUS.md,
+        bgcolor: selected ? 'neutral.softBg' : undefined,
+        '&:hover': { bgcolor: 'neutral.softBg' },
+        '&::before': selected
+          ? {
+              content: '""',
+              position: 'absolute',
+              left: 0,
+              top: '10%',
+              height: '80%',
+              width: '2px',
+              borderRadius: '1px',
+              bgcolor: 'primary.500',
+            }
+          : undefined,
+        '& .bob-history-more': {
+          position: 'absolute',
+          right: '0.25rem',
+          top: '50%',
+          transform: 'translateY(-50%)',
+          opacity: selected ? 1 : 0,
+          transition: 'opacity 0.2s',
+        },
+        '&:hover .bob-history-more, &:focus-within .bob-history-more, & .bob-history-more[aria-expanded="true"]': {
+          opacity: 1,
+        },
+        '@media (hover: none)': { '& .bob-history-more': { opacity: 1 } },
       }}
       data-testid="bob-history-row"
       data-row-id={bobHistoryRowId(row)}
     >
+      <Box
+        aria-hidden
+        data-testid="bob-history-row-type-tag"
+        sx={{
+          flex: 'none',
+          width: '1.25rem',
+          height: '1.25rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: '0.25rem',
+          fontSize: '0.875rem',
+          fontWeight: 600,
+          lineHeight: 1,
+          color: 'text.secondary',
+          bgcolor:
+            row.kind === 'run'
+              ? 'color-mix(in srgb, var(--joy-palette-primary-500) 12%, transparent)'
+              : 'color-mix(in srgb, var(--bob-accent) 16%, transparent)',
+        }}
+      >
+        {row.kind === 'run' ? 'R' : 'C'}
+      </Box>
       <Box
         component="button"
         type="button"
@@ -230,11 +285,10 @@ function HistoryRow({
           flex: 1,
           minWidth: 0,
           cursor: navigationDisabled ? 'default' : 'pointer',
-          px: 1,
           '&:focus-visible': { outline: '2px solid', outlineColor: 'focusVisible', borderRadius: 'sm' },
         }}
       >
-        <Typography level="body-sm" noWrap data-testid="bob-history-row-title">
+        <Typography level="body-xs" textColor="text.primary" noWrap data-testid="bob-history-row-title">
           {title}
         </Typography>
         <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="bob-history-row-subtitle">
@@ -243,7 +297,7 @@ function HistoryRow({
       </Box>
       {row.favorite && (
         <Box
-          sx={{ display: 'flex', color: 'warning.400', px: 0.25 }}
+          sx={{ display: 'flex', color: 'var(--bob-accent)', px: 0.25 }}
           aria-label="Favorite"
           data-testid="bob-history-row-favorite"
         >
@@ -257,6 +311,7 @@ function HistoryRow({
         color="neutral"
         aria-label={`More actions for ${title}`}
         aria-haspopup="menu"
+        aria-expanded={menuOpen}
         onClick={event => onMenu(event.currentTarget)}
         data-testid="bob-history-row-menu-btn"
       >
@@ -565,16 +620,19 @@ export function BobSidebar({
     }
   };
 
+  const mode = useTheme().palette.mode === 'light' ? 'light' : 'dark';
+  const noteSx = { py: 1.5, px: 1.25 };
+
   let body: ReactNode;
   if (!current.loaded && current.error) {
     body = (
-      <Stack spacing={1} sx={{ p: 2 }} data-testid="bob-history-error">
-        <Typography level="body-sm" textColor="text.tertiary">
+      <Stack spacing={1} sx={noteSx} data-testid="bob-history-error">
+        <Typography level="body-xs" textColor="text.tertiary">
           {current.error}
         </Typography>
         <Button
           size="sm"
-          variant="outlined"
+          variant="plain"
           color="neutral"
           onClick={() => void load(list)}
           data-testid="bob-history-retry-btn"
@@ -585,13 +643,13 @@ export function BobSidebar({
     );
   } else if (!current.loaded && shown.length === 0) {
     body = (
-      <Stack alignItems="center" sx={{ p: 2 }} data-testid="bob-history-loading">
+      <Stack alignItems="center" sx={noteSx} data-testid="bob-history-loading">
         <CircularProgress size="sm" />
       </Stack>
     );
   } else if (shown.length === 0 && !canPage) {
     body = (
-      <Typography level="body-sm" textColor="text.tertiary" sx={{ p: 2 }} data-testid="bob-history-empty">
+      <Typography level="body-xs" textColor="text.tertiary" sx={noteSx} data-testid="bob-history-empty">
         {tab === 'favorites' ? 'No favorites yet.' : tab === 'archived' ? 'Nothing archived.' : 'No reads yet.'}
       </Typography>
     );
@@ -605,6 +663,7 @@ export function BobSidebar({
             row={row}
             reading={readingIds.has(bobHistoryRowId(row))}
             selected={isOpen(row)}
+            menuOpen={menu !== null && bobHistoryRowId(menu.row) === bobHistoryRowId(row)}
             navigationDisabled={navigationDisabled}
             onOpen={() => onOpen(row)}
             onMenu={element => {
@@ -634,10 +693,18 @@ export function BobSidebar({
 
   return (
     <Stack
-      sx={{ width: '16rem', flexShrink: 0, minHeight: 0, borderRight: '1px solid', borderColor: 'divider' }}
+      sx={{
+        ...bobScopeVars(mode),
+        width: '16rem',
+        flexShrink: 0,
+        minHeight: 0,
+        bgcolor: 'background.level1',
+        borderRight: '1px solid',
+        borderColor: 'divider',
+      }}
       data-testid="bob-history"
     >
-      <Stack direction="row" alignItems="center" sx={{ px: 2, pt: 1.5, pb: 1 }}>
+      <Stack direction="row" alignItems="center" sx={{ px: 2, pt: 1.25, pb: 1 }}>
         <Typography level="title-sm" sx={{ flex: 1 }}>
           History
         </Typography>
@@ -652,12 +719,24 @@ export function BobSidebar({
           <ReloadIcon />
         </IconButton>
       </Stack>
-      <ButtonGroup size="sm" variant="plain" sx={{ px: 1.5, pb: 1 }} aria-label="History lists">
+      <ButtonGroup
+        size="sm"
+        variant="plain"
+        sx={{
+          px: 1.5,
+          pb: 1,
+          gap: 0.5,
+          '--ButtonGroup-separatorSize': '0px',
+          '--ButtonGroup-radius': BOB_RADIUS.md,
+        }}
+        aria-label="History lists"
+      >
         {TABS.map(item => (
           <Button
             key={item.tab}
             variant={tab === item.tab ? 'soft' : 'plain'}
-            color={tab === item.tab ? 'primary' : 'neutral'}
+            color="neutral"
+            sx={{ fontSize: '0.8125rem', fontWeight: 500, color: 'text.primary', borderRadius: BOB_RADIUS.md }}
             aria-pressed={tab === item.tab}
             onClick={() => setTab(item.tab)}
             data-testid={`bob-history-tab-${item.tab}`}
@@ -671,7 +750,7 @@ export function BobSidebar({
           size="sm"
           color="warning"
           variant="soft"
-          sx={{ mx: 1.5, mb: 1 }}
+          sx={{ mx: 1.5, mb: 1, fontSize: '0.75rem', color: 'text.tertiary' }}
           data-testid="bob-history-notice"
           endDecorator={
             <IconButton
@@ -696,8 +775,9 @@ export function BobSidebar({
         anchorEl={anchor.current}
         placement="bottom-end"
         size="sm"
+        variant="outlined"
         data-testid="bob-history-menu"
-        sx={{ minWidth: '12rem', zIndex: 1300 }}
+        sx={{ minWidth: '12rem', zIndex: 1300, borderRadius: BOB_RADIUS.button }}
       >
         {menu &&
           !menuIsReading && [
@@ -707,6 +787,7 @@ export function BobSidebar({
               'bob-history-menu-favorite',
               <StarIcon filled={menu.row.favorite} />
             ),
+            <ListDivider key="bob-history-menu-divider" />,
             menuItem(
               'Rename',
               () => setRenaming({ row: menu.row, list: menu.list, value: menu.row.label ?? '', error: null }),
@@ -731,7 +812,10 @@ export function BobSidebar({
       </Menu>
       {renaming && (
         <Modal open onClose={() => setRenaming(null)}>
-          <ModalDialog data-testid="bob-history-rename-dialog" sx={{ width: '26rem', maxWidth: '100%' }}>
+          <ModalDialog
+            data-testid="bob-history-rename-dialog"
+            sx={{ width: '26rem', maxWidth: '100%', borderRadius: BOB_RADIUS.lg }}
+          >
             <DialogTitle>Rename</DialogTitle>
             <form onSubmit={saveName} noValidate>
               <DialogContent>
@@ -762,7 +846,10 @@ export function BobSidebar({
       )}
       {deleting && (
         <Modal open onClose={() => setDeleting(null)}>
-          <ModalDialog data-testid="bob-history-delete-dialog" sx={{ width: '26rem', maxWidth: '100%' }}>
+          <ModalDialog
+            data-testid="bob-history-delete-dialog"
+            sx={{ width: '26rem', maxWidth: '100%', borderRadius: BOB_RADIUS.lg }}
+          >
             <DialogTitle>Delete this report?</DialogTitle>
             <DialogContent>{`${rowTitle(deleting.row)} is removed for good, here and on the web.`}</DialogContent>
             <DialogActions>

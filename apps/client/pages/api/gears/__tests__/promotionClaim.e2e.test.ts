@@ -19,6 +19,7 @@ import {
   GearPromotionCampaign,
   GearPromotionEarning,
 } from '@bike4mind/database';
+import { USER_CREDIT_BALANCE_CAP } from '@bike4mind/common';
 import { gearPromotionRepository } from '@bike4mind/database/models/content/GearPromotionModel';
 import { promotionsByGear } from '@server/services/gears/promotions';
 
@@ -183,7 +184,7 @@ describe('POST /api/gears/claim with a promotion', () => {
 
     expect(await claim(user.id)).toEqual({
       status: 200,
-      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500 },
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500, promotionState: 'claimed' },
     });
     expect(await balanceOf(user.id)).toBe(500);
     expect(await bonusRows(user.id)).toBe(1);
@@ -191,10 +192,25 @@ describe('POST /api/gears/claim with a promotion', () => {
 
     expect(await claim(user.id)).toEqual({
       status: 200,
-      body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true },
+      body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true, promotionState: 'claimed' },
     });
     expect(await balanceOf(user.id)).toBe(500);
     expect(await granted()).toBe(250);
+  });
+
+  it('still pays the gear when the bonus loses the last pool slot in a race', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    // Another claim took the last slot between this claim's check and its reservation.
+    vi.spyOn(gearPromotionRepository, 'reserve').mockResolvedValueOnce(false);
+
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 250, promotionRefused: 'pool_exhausted' },
+    });
+    expect(await balanceOf(user.id)).toBe(250);
+    expect(await bonusRows(user.id)).toBe(0);
+    expect(await granted()).toBe(0);
   });
 
   it('pays only the bonus when the gear was claimed before', async () => {
@@ -202,8 +218,86 @@ describe('POST /api/gears/claim with a promotion', () => {
     const user = await seedReadyRecipient();
     expect((await claim(user.id, { key: 'voice' })).body).toEqual({ key: 'voice', creditsAwarded: 250 });
 
-    expect((await claim(user.id)).body).toEqual({ key: 'voice', promotion: 'voice-dec18', creditsAwarded: 250 });
+    expect((await claim(user.id)).body).toEqual({
+      key: 'voice',
+      promotion: 'voice-dec18',
+      creditsAwarded: 250,
+      promotionState: 'claimed',
+    });
     expect(await balanceOf(user.id)).toBe(500);
+  });
+
+  it('leaves the bonus claimable, uncounted, when the credit cap leaves no room', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP } });
+
+    // The gear's own reward settles as a gear-only claim would (clamped to 0 at the cap); the bonus waits.
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', promotionRefused: 'credit_limit_reached' },
+    });
+    expect(await balanceOf(user.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    expect(await bonusRows(user.id)).toBe(0);
+    expect(await GearPromotion.findOne({ key: 'voice-dec18' }).lean()).toMatchObject({
+      granted: { credits: 0, claims: 0 },
+    });
+    expect(await GearPromotionEarning.countDocuments({ userId: user.id })).toBe(0);
+
+    // Room again (spent below the cap): the same bonus pays in full.
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 1_000 } });
+    expect(await claim(user.id)).toMatchObject({
+      status: 200,
+      body: { creditsAwarded: 250, promotionState: 'claimed' },
+    });
+    expect(await granted()).toBe(250);
+  });
+
+  it('keeps the gear reward the cap let through and leaves the bonus claimable', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    // Room for 100: the gear's 250 clamps to 100, and nothing is left for the bonus.
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 100 } });
+
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 100, promotionRefused: 'credit_limit_reached' },
+    });
+    expect(await balanceOf(user.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    expect((await CreditTransaction.findOne({ transactionId: `gear-unlock:${user.id}:voice` }).lean())?.credits).toBe(
+      100
+    );
+    expect(await bonusRows(user.id)).toBe(0);
+    expect(await granted()).toBe(0);
+    expect((await promotionsByGear(user.id)).get('voice')?.[0]?.state).toBe('ready');
+
+    // The gear is not paid twice; the bonus pays once there is room.
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 1_000 } });
+    expect(await claim(user.id)).toMatchObject({
+      status: 200,
+      body: { creditsAwarded: 250, promotionState: 'claimed' },
+    });
+    expect(await CreditTransaction.countDocuments({ transactionId: `gear-unlock:${user.id}:voice` })).toBe(1);
+  });
+
+  it('counts only what the credit cap let through when it credits part of the bonus', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    // Room for the gear's 250 and 50 of the bonus's 250.
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 300 } });
+
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 300, promotionState: 'claimed' },
+    });
+    expect(await balanceOf(user.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    expect(await GearPromotion.findOne({ key: 'voice-dec18' }).lean()).toMatchObject({
+      granted: { credits: 50, claims: 1 },
+    });
+    expect((await GearPromotionEarning.findOne({ userId: user.id }).lean())?.credits).toBe(50);
+    expect(
+      (await CreditTransaction.findOne({ transactionId: `gear-promo:voice-dec18:${user.id}` }).lean())?.credits
+    ).toBe(50);
   });
 
   it('pays concurrent claims from one user exactly once', async () => {
@@ -245,9 +339,12 @@ describe('POST /api/gears/claim with a promotion', () => {
 
     expect(results[0]).toEqual({
       status: 200,
-      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500 },
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500, promotionState: 'claimed' },
     });
-    expect(results[1]).toEqual({ status: 200, body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true } });
+    expect(results[1]).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true, promotionState: 'claimed' },
+    });
     expect(await balanceOf(user.id)).toBe(500);
     expect(await granted()).toBe(250);
   });
@@ -259,7 +356,18 @@ describe('POST /api/gears/claim with a promotion', () => {
     const results = await Promise.all(users.map(user => claim(user.id)));
 
     expect(results.filter(r => r.body.creditsAwarded === 500)).toHaveLength(2);
-    expect(results.filter(r => r.status === 409 && r.body.error === 'pool_exhausted')).toHaveLength(2);
+    // A loser is refused at the check, or at the reservation, where its gear reward still pays alone.
+    const losers = results.filter(r => r.body.creditsAwarded !== 500);
+    expect(losers).toHaveLength(2);
+    for (const loser of losers) {
+      expect([
+        { status: 409, body: { error: 'pool_exhausted' } },
+        {
+          status: 200,
+          body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 250, promotionRefused: 'pool_exhausted' },
+        },
+      ]).toContainEqual(loser);
+    }
     expect(await granted()).toBe(500);
     expect(await CreditTransaction.countDocuments({ transactionId: /^gear-promo:/ })).toBe(2);
   });
@@ -368,14 +476,99 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'not_completed' } });
   });
 
-  it('refuses an ended or paused promotion and hides a draft or another gear', async () => {
+  it('pays a call finished inside the window when it is claimed after Ends, before claim-by', async () => {
+    const endsAt = new Date(Date.now() - 2 * DAY_MS);
+    await seedPromotion({ startsAt: new Date(Date.now() - 5 * DAY_MS), endsAt });
+    const user = await seedUser();
+    await sendTo(user.id);
+    await voiceCall(user.id, { endedAt: new Date(endsAt.getTime() - 60_000) });
+
+    expect((await promotionsByGear(user.id)).get('voice')?.[0]).toMatchObject({
+      state: 'ready',
+      claimBy: new Date(endsAt.getTime() + 7 * DAY_MS).toISOString(),
+    });
+    const result = await claim(user.id);
+    expect(result.status).toBe(200);
+    expect(await granted()).toBe(250);
+  });
+
+  it('refuses a claim after claim-by with its own reason, and lists the bonus no more', async () => {
+    const endsAt = new Date(Date.now() - 3 * DAY_MS);
+    await seedPromotion({ startsAt: new Date(Date.now() - 6 * DAY_MS), endsAt, claimGraceDays: 2 });
+    const user = await seedUser();
+    await sendTo(user.id);
+    await voiceCall(user.id, { endedAt: new Date(endsAt.getTime() - 60_000) });
+
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'claim_period_ended' } });
+    expect((await promotionsByGear(user.id)).get('voice')).toBeUndefined();
+    expect((await promotionsByGear(user.id, 'voice-dec18')).get('voice')?.[0].state).toBe('ended');
+    expect(await balanceOf(user.id)).toBe(0);
+  });
+
+  it('reserves only before claim-by, to the millisecond', async () => {
+    const promotion = await seedPromotion({
+      startsAt: new Date(Date.now() - 3 * DAY_MS),
+      endsAt: new Date(Date.now() - DAY_MS),
+      claimGraceDays: 2,
+    });
+    const claimBy = new Date(promotion.endsAt.getTime() + 2 * DAY_MS);
+    const id = String(promotion._id);
+
+    expect(await gearPromotionRepository.reserve(id, 250, claimBy)).toBe(false);
+    expect(await gearPromotionRepository.reserve(id, 250, new Date(claimBy.getTime() + 1))).toBe(false);
+    expect(await granted()).toBe(0);
+    expect(await gearPromotionRepository.reserve(id, 250, new Date(claimBy.getTime() - 1))).toBe(true);
+    expect(await granted()).toBe(250);
+  });
+
+  it('refuses a claim whose claim-by passes between its check and its payout', async () => {
+    const endsAt = new Date(Date.now() - DAY_MS);
+    await seedPromotion({ startsAt: new Date(Date.now() - 5 * DAY_MS), endsAt, claimGraceDays: 2 });
+    const user = await seedUser();
+    await sendTo(user.id);
+    await voiceCall(user.id, { endedAt: new Date(Date.now() - 2 * DAY_MS) });
+    const reserve = gearPromotionRepository.reserve.bind(gearPromotionRepository);
+    // The clock reaches claim-by after the claim was checked, just as its payout reserves.
+    vi.spyOn(gearPromotionRepository, 'reserve').mockImplementationOnce(async (id, credits) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(endsAt.getTime() + 2 * DAY_MS);
+      return reserve(id, credits);
+    });
+
+    try {
+      // The bonus is refused; the gear's own reward, earned by the same call, still pays.
+      expect(await claim(user.id)).toEqual({
+        status: 200,
+        body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 250, promotionRefused: 'claim_period_ended' },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await granted()).toBe(0);
+    expect(await balanceOf(user.id)).toBe(250);
+  });
+
+  it('refuses a not-started, paused or admin-ended promotion with its own reason', async () => {
     const user = await seedReadyRecipient();
 
-    await seedPromotion({ endsAt: new Date(Date.now() - 1000) });
-    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_ended' } });
+    await seedPromotion({ startsAt: new Date(Date.now() + DAY_MS), endsAt: new Date(Date.now() + 3 * DAY_MS) });
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_not_started' } });
+    expect((await promotionsByGear(user.id, 'voice-dec18')).get('voice')?.[0].state).toBe('not_started');
 
-    await GearPromotion.updateOne({ key: 'voice-dec18' }, { endsAt: new Date(Date.now() + DAY_MS), status: 'paused' });
+    await GearPromotion.updateOne(
+      { key: 'voice-dec18' },
+      { startsAt: new Date(Date.now() - DAY_MS), status: 'paused' }
+    );
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_paused' } });
+    expect((await promotionsByGear(user.id, 'voice-dec18')).get('voice')?.[0].state).toBe('paused');
+
+    await GearPromotion.updateOne({ key: 'voice-dec18' }, { status: 'ended' });
     expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_ended' } });
+  });
+
+  it('hides a draft or another gear', async () => {
+    const user = await seedReadyRecipient();
+    await seedPromotion();
 
     await GearPromotion.updateOne({ key: 'voice-dec18' }, { status: 'draft' });
     expect((await claim(user.id)).status).toBe(404);
@@ -392,12 +585,15 @@ describe('POST /api/gears/claim with a promotion', () => {
 
     const result = await claim(user.id);
 
-    expect(result).toEqual({ status: 202, body: { key: 'voice', promotion: 'voice-dec18', queued: true } });
+    expect(result).toEqual({
+      status: 202,
+      body: { key: 'voice', promotion: 'voice-dec18', queued: true, promotionState: 'queued' },
+    });
     expect(await balanceOf(user.id)).toBe(0);
     expect(await granted()).toBe(250);
     expect(await claim(user.id)).toEqual({
       status: 202,
-      body: { key: 'voice', promotion: 'voice-dec18', queued: true },
+      body: { key: 'voice', promotion: 'voice-dec18', queued: true, promotionState: 'queued' },
     });
   });
 
@@ -470,7 +666,11 @@ describe('several bonuses on one campaign', () => {
       claim(user.id, { key: 'voice', promotion: 'voice-dec18-extra' }),
     ]);
 
-    expect(results.filter(r => r.status === 409 && r.body.error === 'campaign_limit_reached')).toHaveLength(1);
+    expect(
+      results.filter(
+        r => r.body.error === 'campaign_limit_reached' || r.body.promotionRefused === 'campaign_limit_reached'
+      )
+    ).toHaveLength(1);
     const earning = await GearPromotionEarning.findOne({ userId: user.id }).lean();
     expect(earning?.credits).toBeLessThanOrEqual(300);
     expect((await promotionsByGear(user.id, 'voice-dec18-extra')).get('voice')?.[0]?.state).toMatch(

@@ -175,6 +175,14 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/feedback/[id]/reporter` | GET | jwt | - | GET: `support:read` or `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/[id]/status` | PATCH | jwt | - | PATCH: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/routing` | GET, POST, DELETE | jwt | - | GET: `users:moderate`; POST: `users:moderate`; DELETE: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
+| `/api/admin/gear-promotions` | GET, POST | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]` | PATCH, DELETE | jwt | `admin:*` | PATCH: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/activate` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/end` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/pause` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/resume` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/campaigns/[channel]` | GET | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/campaigns/[channel]/[id]` | GET, PUT | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gears` | GET, PUT | jwt+key | `admin:*` | GET: `support:read` or `settings:manage`; PUT: `settings:manage` | no | - | 1: `components/admin/ManageGearsTab.tsx` |
 | `/api/admin/gears/[key]` | DELETE | jwt+key | `admin:*` | DELETE: `settings:manage` | no | - | 1: `components/admin/ManageGearsTab.tsx` |
 | `/api/admin/generate-highlights` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/whatsNewModals.ts` |
@@ -492,6 +500,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/users/tags` | GET | jwt | - | GET: `support:read` or `settings:manage` | no | - | 1: `hooks/data/adminModels.ts` |
 | `/api/admin/voice-agents` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
 | `/api/admin/voice-agents/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*` | GET: `settings:manage`; PATCH: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
+| `/api/admin/voice-realtime/agent-voices` | GET | jwt | - | GET: `settings:manage` | no | - | 1: `components/admin/RealtimeVoicesSetting.tsx` |
 | `/api/admin/webhook-logs` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
 | `/api/admin/webhook-logs/[deliveryId]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
 | `/api/admin/webhook-logs/stats` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
@@ -2061,6 +2070,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/voice/realtime/sessions` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoice.ts` |
 | `/api/voice/realtime/sessions/[id]/turns` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/callTranscript.ts` |
+| `/api/voice/realtime/voices` | GET | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoices.ts` |
 | `/api/voice/v2/agents` | GET | jwt+key | `ai:generate` | - | no | - | 0 |
 | `/api/voice/v2/llm-proxy/chat/completions` | POST | handler | - | - | no | - | 0 |
 | `/api/voice/v2/sessions` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/sessions` | 1: `components/Session/ConversationalVoice/useConversationalVoice.ts` |

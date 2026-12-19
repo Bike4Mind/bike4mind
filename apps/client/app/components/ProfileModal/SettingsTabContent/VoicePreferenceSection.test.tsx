@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   setCurrentUser: vi.fn(),
   setSamplePlaying: vi.fn(),
   realtimeEnabled: { current: false },
+  realtimeVoices: { current: null as null | readonly RealtimeVoiceOption[] },
   currentUser: {
     current: {} as {
       id: string;
@@ -42,12 +43,19 @@ vi.mock('@client/app/components/Session/RealtimeVoice/useRealtimeVoice', () => (
     select({ setSamplePlaying: mocks.setSamplePlaying }),
 }));
 
+vi.mock('@client/app/components/Session/RealtimeVoice/useRealtimeVoices', () => ({
+  useRealtimeVoices: () => mocks.realtimeVoices.current,
+}));
+
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: (...args: unknown[]) => mocks.toastError(...args) },
 }));
 
 import VoicePreferenceSection from './VoicePreferenceSection';
-import { REALTIME_VOICES } from '@client/app/components/Session/RealtimeVoice/realtimeVoices';
+import {
+  DEFAULT_REALTIME_VOICES,
+  type RealtimeVoiceOption,
+} from '@client/app/components/Session/RealtimeVoice/realtimeVoices';
 import { cleanSpokenName } from '@client/app/components/Session/RealtimeVoice/callIntro';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -61,6 +69,7 @@ const renderSection = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.realtimeEnabled.current = false;
+  mocks.realtimeVoices.current = DEFAULT_REALTIME_VOICES;
   mocks.currentUser.current = { id: 'user-1', preferredVoice: 'echo', preferredRealtimeVoice: null };
   URL.createObjectURL = vi.fn(() => 'blob:audio');
   URL.revokeObjectURL = vi.fn();
@@ -239,6 +248,28 @@ describe('VoicePreferenceSection live call voice', () => {
     expect(mocks.put.mock.calls[0][1]).not.toHaveProperty('preferredVoice');
   });
 
+  it('offers the voices the server lists, in its order', () => {
+    const nova: RealtimeVoiceOption = { id: 'nova-id', name: 'Nova', label: 'Nova', description: 'Calm', hue: 300 };
+    mocks.realtimeVoices.current = [DEFAULT_REALTIME_VOICES[0], nova, DEFAULT_REALTIME_VOICES[1]];
+    renderSection();
+
+    fireEvent.click(select());
+    const options = screen.getAllByRole('option').map(option => option.getAttribute('data-testid'));
+    expect(options).toEqual([
+      'voice-realtime-option-default',
+      'voice-realtime-option-nova-id',
+      `voice-realtime-option-${SARAH}`,
+    ]);
+  });
+
+  it('shows the default for a saved voice the admin removed', () => {
+    mocks.realtimeVoices.current = [DEFAULT_REALTIME_VOICES[0]];
+    mocks.currentUser.current = { id: 'user-1', preferredVoice: 'echo', preferredRealtimeVoice: SARAH };
+    renderSection();
+
+    expect(screen.getByTestId('voice-realtime-select')).toHaveTextContent('Default (Roger)');
+  });
+
   it('tells the user when the save fails and leaves the user as it was', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.put.mockRejectedValue(new Error('offline'));
@@ -273,7 +304,7 @@ describe('VoicePreferenceSection live call voice sample', () => {
     }
   }
 
-  const [, SARAH, WILL] = REALTIME_VOICES;
+  const [, SARAH, WILL] = DEFAULT_REALTIME_VOICES;
   const sampleBtn = () => screen.getByTestId('voice-realtime-sample-btn');
 
   beforeEach(() => {
@@ -325,6 +356,18 @@ describe('VoicePreferenceSection live call voice sample', () => {
     expect(sampleBtn().parentElement).toHaveAttribute('title', 'No sample for this voice. Start a call to hear it.');
     fireEvent.click(sampleBtn());
     expect(FakeAudio.instances).toHaveLength(0);
+  });
+
+  it("plays the default voice's sample when the admin list gives it one", () => {
+    const sampleUrl = 'https://storage.googleapis.com/samples/roger.mp3';
+    mocks.realtimeVoices.current = [{ ...DEFAULT_REALTIME_VOICES[0], sampleUrl }, SARAH];
+    renderSection();
+
+    expect(sampleBtn()).toBeEnabled();
+    fireEvent.click(sampleBtn());
+
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(FakeAudio.instances[0].src).toBe(sampleUrl);
   });
 
   it('carries no hint when the voice has a sample', () => {

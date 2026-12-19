@@ -1,4 +1,5 @@
 import { FC, lazy, LazyExoticComponent, Suspense, useState } from 'react';
+import { GEAR_PROMOTION_KEY_PATTERN } from '@client/lib/gears/promotion';
 import { captureUtmParams } from '@client/app/utils/utmCapture';
 import { holdDiscoveryForCampaign } from '@client/lib/gears/discovery';
 import { beaconVisit } from '@client/app/utils/visitBeacon';
@@ -441,6 +442,11 @@ const notebookRoute = createRoute({
 const gearsRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/gears',
+  // `gear`: the campaign bonus a newsletter link names. A malformed key is dropped, not refused,
+  // so a mangled link still opens the page.
+  validateSearch: (search: Record<string, unknown>): { gear?: string } => ({
+    gear: typeof search.gear === 'string' && GEAR_PROMOTION_KEY_PATTERN.test(search.gear) ? search.gear : undefined,
+  }),
   component: () => (
     <Suspense fallback={<RouteLoadingFallback />}>
       <GearsPage />

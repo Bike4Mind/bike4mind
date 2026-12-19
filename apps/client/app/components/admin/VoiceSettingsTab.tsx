@@ -37,6 +37,7 @@ import {
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { RowActionsMenu } from './shared/RowActionsMenu';
+import { RealtimeVoicesSection } from './RealtimeVoicesSetting';
 
 interface VoiceAgentsListResponse {
   agents: IAgent[];
@@ -366,6 +367,9 @@ const VoiceSettingsTab: FC = () => {
           />
         </Box>
       )}
+
+      {/* Outside the agent states above: realtime calls work without Voice v2 or any agent listed here. */}
+      <RealtimeVoicesSection />
 
       {deleting && (
         <AdminDialog

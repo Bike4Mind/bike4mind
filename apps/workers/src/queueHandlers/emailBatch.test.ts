@@ -67,6 +67,12 @@ vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => (
   resolveSendingPolicy,
 }));
 
+// Bonus links are read from the campaign's gear promotions (campaignPools.ts); none here.
+vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/gearPromotions/campaignPools')>()),
+  gearLinkVariables: vi.fn().mockResolvedValue({}),
+}));
+
 // The run summary has its own tests; here it only has to be the one Slack post a run makes.
 const mockPostSummary = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/email/campaignSlackSummary', () => ({ postCampaignRunSummary: mockPostSummary }));

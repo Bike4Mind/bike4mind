@@ -3,14 +3,12 @@ import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Checkbox from '@mui/joy/Checkbox';
-import CircularProgress from '@mui/joy/CircularProgress';
 import FormControl from '@mui/joy/FormControl';
 import FormHelperText from '@mui/joy/FormHelperText';
 import FormLabel from '@mui/joy/FormLabel';
 import Input from '@mui/joy/Input';
 import Option from '@mui/joy/Option';
 import Select from '@mui/joy/Select';
-import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { BobApi, BobCustomPanel, BobFailure } from '@shared/bob';
@@ -27,7 +25,18 @@ import {
   readerNamesOf,
   shippedReaderName,
 } from './bobCatalog';
+import { BobLoading } from './BobFrame';
 import { FailureAlert, fieldErrorOf } from './bobForms';
+import {
+  BOB_RADIUS,
+  BOB_TYPE,
+  BOB_WIDTH,
+  bobCardGridSx,
+  bobDangerButtonSx,
+  bobPageCardSx,
+  bobPrimaryButtonSx,
+  bobSecondaryButtonSx,
+} from './bobStyles';
 import { messageOf, type BobLists } from './useBobLists';
 
 interface PanelDraft {
@@ -46,6 +55,16 @@ const sameList = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id, index) => id === b[index]);
 
 const failed = (error: unknown): BobFailure => ({ ok: false, kind: 'failed', error: messageOf(error) });
+
+const checkboxSx = {
+  '& .MuiCheckbox-checkbox.Mui-checked, &.Mui-checked .MuiCheckbox-checkbox': {
+    bgcolor: 'var(--bob-accent-fill)',
+    borderColor: 'var(--bob-accent-fill)',
+    color: 'var(--bob-accent-ink)',
+  },
+};
+
+const smallButtonSx = { minHeight: '1.75rem', fontSize: '0.875rem' };
 
 function PanelEditor({
   api,
@@ -132,8 +151,10 @@ function PanelEditor({
   const readersError = fieldErrorOf(failure, 'readers');
 
   return (
-    <Stack spacing={2} data-testid="bob-panel-editor">
-      <Typography level="title-lg">{draft.id ? 'Edit panel' : 'New panel'}</Typography>
+    <Stack spacing={2} data-testid="bob-panel-editor" sx={{ maxWidth: BOB_WIDTH.prose, mx: 'auto', width: '100%' }}>
+      <Box component="h2" sx={{ ...BOB_TYPE.noticeTitle, m: 0 }}>
+        {draft.id ? 'Edit panel' : 'New panel'}
+      </Box>
       <FormControl error={!!nameError}>
         <FormLabel>Name</FormLabel>
         <Input
@@ -163,7 +184,11 @@ function PanelEditor({
       </FormControl>
       <Stack spacing={0.5} role="group" aria-label="Readers">
         <Typography level="title-sm">Readers</Typography>
-        <Typography level="body-xs" textColor="text.tertiary" data-testid="bob-panel-reader-count">
+        <Typography
+          level="body-xs"
+          sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--bob-ink-2)' }}
+          data-testid="bob-panel-reader-count"
+        >
           {`${count} of ${PANEL_READERS_MAX} readers. A panel takes ${PANEL_READERS_MIN} to ${PANEL_READERS_MAX}.`}
         </Typography>
         <Input
@@ -174,13 +199,24 @@ function PanelEditor({
           sx={{ my: 1 }}
           slotProps={{ input: { 'data-testid': 'bob-panel-reader-filter', 'aria-label': 'Find a reader' } }}
         />
-        <Box sx={{ maxHeight: '16rem', overflowY: 'auto', ...thinScrollbarSx }}>
+        <Box
+          sx={{
+            maxHeight: '16rem',
+            overflowY: 'auto',
+            bgcolor: 'var(--bob-panel-2)',
+            borderRadius: BOB_RADIUS.button,
+            py: 1.5,
+            px: 1.75,
+            ...thinScrollbarSx,
+          }}
+        >
           <Stack spacing={0.75}>
             {shown.map(option => (
               <Checkbox
                 key={option.id}
                 size="sm"
                 checked={chosen.has(option.id)}
+                sx={checkboxSx}
                 disabled={saving || (!chosen.has(option.id) && count >= PANEL_READERS_MAX)}
                 onChange={() => toggle(option.id)}
                 label={`${option.name} - ${option.note}`}
@@ -190,9 +226,9 @@ function PanelEditor({
           </Stack>
         </Box>
         {readersError && (
-          <Typography level="body-xs" color="danger">
-            {readersError}
-          </Typography>
+          <FormControl error>
+            <FormHelperText>{readersError}</FormHelperText>
+          </FormControl>
         )}
       </Stack>
       <FailureAlert failure={failure} fields={['name', 'basedOn', 'readers']} testId="bob-panel-save-error" />
@@ -228,28 +264,46 @@ const PanelRow = memo(function PanelRow({
   onKeep: () => void;
 }) {
   return (
-    <Sheet variant="outlined" sx={{ borderRadius: 'sm', p: 1.5 }} data-testid={`bob-panel-row-${panel.id}`}>
-      <Stack direction="row" spacing={1.5} alignItems="center">
-        <Stack sx={{ flex: 1, minWidth: 0 }}>
-          <Typography level="title-sm" noWrap>
-            {panel.name}
-          </Typography>
-          <Typography level="body-xs" textColor="text.tertiary">
-            {`${baseLabel(panel.basedOn)}. ${panel.readers.map(id => readerNameOf(id, names)).join(', ')}`}
-          </Typography>
-        </Stack>
+    <Box sx={bobPageCardSx} data-testid={`bob-panel-row-${panel.id}`}>
+      <Box sx={{ minWidth: 0 }}>
+        <Box sx={{ ...BOB_TYPE.cardTitle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {panel.name}
+        </Box>
+        <Box
+          sx={{
+            ...BOB_TYPE.small,
+            color: 'var(--bob-ink-2)',
+            mt: 0.5,
+            display: '-webkit-box',
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+          }}
+        >
+          {`${baseLabel(panel.basedOn)}. ${panel.readers.map(id => readerNameOf(id, names)).join(', ')}`}
+        </Box>
+      </Box>
+      <Stack direction="row" spacing={1} sx={{ mt: 'auto' }}>
         {confirming ? (
           <>
             <Button
               size="sm"
               color="danger"
               loading={deleting}
+              sx={{ ...bobDangerButtonSx, ...smallButtonSx }}
               onClick={() => onDelete(panel.id)}
               data-testid={`bob-panel-delete-confirm-btn-${panel.id}`}
             >
               Delete
             </Button>
-            <Button size="sm" variant="plain" color="neutral" disabled={deleting} onClick={onKeep}>
+            <Button
+              size="sm"
+              variant="plain"
+              color="neutral"
+              disabled={deleting}
+              onClick={onKeep}
+              data-testid={`bob-panel-delete-keep-btn-${panel.id}`}
+            >
               Keep
             </Button>
           </>
@@ -257,8 +311,9 @@ const PanelRow = memo(function PanelRow({
           <>
             <Button
               size="sm"
-              variant="outlined"
+              variant="plain"
               color="neutral"
+              sx={{ ...bobSecondaryButtonSx, ...smallButtonSx }}
               onClick={() => onEdit(panel)}
               data-testid={`bob-panel-edit-btn-${panel.id}`}
             >
@@ -268,6 +323,7 @@ const PanelRow = memo(function PanelRow({
               size="sm"
               variant="plain"
               color="danger"
+              sx={{ color: 'var(--bob-error)', ...smallButtonSx }}
               onClick={() => onAskDelete(panel.id)}
               data-testid={`bob-panel-delete-btn-${panel.id}`}
             >
@@ -276,7 +332,7 @@ const PanelRow = memo(function PanelRow({
           </>
         )}
       </Stack>
-    </Sheet>
+    </Box>
   );
 });
 
@@ -318,25 +374,34 @@ export function BobPanels({ api, lists }: { api: BobApi; lists: BobLists }) {
   }
 
   return (
-    <Stack spacing={2} data-testid="bob-panels">
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Stack>
-          <Typography level="title-lg">Your panels</Typography>
-          <Typography level="body-sm" textColor="text.tertiary">
+    <Stack spacing={2} data-testid="bob-panels" sx={{ width: '100%' }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Box component="h1" sx={{ ...BOB_TYPE.pageTitle, m: 0 }}>
+            Your panels
+          </Box>
+          <Box sx={{ ...BOB_TYPE.bodyLg, color: 'var(--bob-ink-2)', mt: 1 }}>
             Saved for the selected account. Pick one on the start screen to read a site with it.
-          </Typography>
-        </Stack>
-        <Button size="sm" onClick={() => setEditing(draftOf())} data-testid="bob-panels-new-btn">
+          </Box>
+        </Box>
+        <Button sx={bobPrimaryButtonSx} onClick={() => setEditing(draftOf())} data-testid="bob-panels-new-btn">
           New panel
         </Button>
-      </Stack>
+      </Box>
       {lists.error && (
         <Alert
           color="danger"
-          variant="soft"
+          variant="outlined"
+          sx={{ bgcolor: 'var(--bob-panel)', color: 'var(--bob-ink)', borderRadius: BOB_RADIUS.lg }}
           data-testid="bob-panels-error"
           endDecorator={
-            <Button size="sm" variant="soft" color="danger" onClick={lists.reload}>
+            <Button
+              size="sm"
+              variant="plain"
+              color="danger"
+              onClick={lists.reload}
+              data-testid="bob-panels-error-retry-btn"
+            >
               Try again
             </Button>
           }
@@ -346,13 +411,25 @@ export function BobPanels({ api, lists }: { api: BobApi; lists: BobLists }) {
       )}
       <FailureAlert failure={failure} fields={[]} testId="bob-panel-delete-error" />
       {lists.panels === null ? (
-        <CircularProgress size="sm" data-testid="bob-panels-loading" />
+        <BobLoading label="Loading panels" testId="bob-panels-loading" />
       ) : lists.panels.length === 0 ? (
-        <Typography level="body-sm" textColor="text.tertiary" data-testid="bob-panels-empty">
-          No panels yet. A panel is your own roster of readers on one of Bob's panels.
-        </Typography>
+        <Box
+          sx={{
+            ...bobPageCardSx,
+            alignItems: 'center',
+            textAlign: 'center',
+            border: '1px dashed var(--bob-line)',
+          }}
+        >
+          <Box sx={{ ...BOB_TYPE.body, color: 'var(--bob-ink-2)' }} data-testid="bob-panels-empty">
+            No panels yet. A panel is your own roster of readers on one of Bob's panels.
+          </Box>
+          <Button sx={bobPrimaryButtonSx} onClick={() => setEditing(draftOf())} data-testid="bob-panels-empty-new-btn">
+            New panel
+          </Button>
+        </Box>
       ) : (
-        <Stack spacing={1}>
+        <Box sx={bobCardGridSx('18.75rem')}>
           {lists.panels.map(panel => (
             <PanelRow
               key={panel.id}
@@ -366,7 +443,7 @@ export function BobPanels({ api, lists }: { api: BobApi; lists: BobLists }) {
               onKeep={onKeep}
             />
           ))}
-        </Stack>
+        </Box>
       )}
     </Stack>
   );

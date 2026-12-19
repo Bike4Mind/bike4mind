@@ -1,6 +1,7 @@
 import { emailJobRepository, emailSendAttemptRepository } from '@bike4mind/database';
 import { EmailJobOverallStatus, EmailJobStatus, EmailSendStatus } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
+import { recomputeCampaignPoolsSafely } from '../gearPromotions/campaignPools';
 import { postCampaignRunSummary } from './campaignSlackSummary';
 
 // Must stay in sync with getJobSummary in packages/database/src/models/infra/email/EmailSendAttemptModel.ts.
@@ -87,6 +88,8 @@ export async function reconcileEmailJob(jobId: string): Promise<void> {
           // The summary is best-effort: a failed run count falls back to the lifetime counts.
           const runCounts = job.lastSentAt ? await countRun(jobId, job.lastSentAt).catch(() => counts) : counts;
           await postCampaignRunSummary(job, { ...runCounts, overallStatus });
+          // The campaign's bonuses are capped on its audience estimate until now; re-cap them on who it reached.
+          await recomputeCampaignPoolsSafely({ channel: 'email', id: jobId });
         }
         return;
       }

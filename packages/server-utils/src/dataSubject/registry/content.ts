@@ -151,6 +151,8 @@ export const contentHolders = {
       { path: 'createdBy', matchBy: 'userId', action: 'anonymize' },
       { path: 'activatedBy', matchBy: 'userId', action: 'anonymize' },
     ],
+    // A count of the campaign's recipients, not a person.
+    unrelatedPaths: ['pool.recipients'],
   },
   GearPromotionCampaign: { kind: 'noUserData', note: 'Per-campaign bonus settings; no user reference.' },
   // What one person earned from one campaign's bonuses. The credits themselves stay on the ledger.

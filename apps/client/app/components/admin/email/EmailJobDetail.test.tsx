@@ -1,3 +1,4 @@
+import { useImperativeHandle, type Ref } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -88,6 +89,26 @@ vi.mock('@client/app/contexts/UserContext', () => ({
 vi.mock('./EmailStatusSummary', () => ({ default: () => <div data-testid="status-summary-stub" /> }));
 vi.mock('./EmailActivityHistory', () => ({ default: () => <div data-testid="activity-history-stub" /> }));
 vi.mock('./EmailPreviewModal', () => ({ default: () => null }));
+// The Reward section has its own suite (reward/RewardSection.test.tsx); here only its seam with the page's Save.
+const reward = vi.hoisted(() => ({ save: vi.fn<() => Promise<boolean>>() }));
+vi.mock('./reward/RewardSection', () => ({
+  RewardSection: ({
+    ref,
+    campaignId,
+    onDirtyChange,
+  }: {
+    ref?: Ref<{ save: () => Promise<boolean> }>;
+    campaignId?: string;
+    onDirtyChange?: (dirty: boolean) => void;
+  }) => {
+    useImperativeHandle(ref, () => ({ save: reward.save }));
+    return (
+      <button data-testid="reward-section-stub" data-campaign-id={campaignId} onClick={() => onDirtyChange?.(true)}>
+        edit reward
+      </button>
+    );
+  },
+}));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const renderDetail = (jobId?: string) =>
@@ -150,6 +171,7 @@ describe('EmailJobDetail', () => {
     vi.clearAllMocks();
     m.job = draftJob();
     m.preview.mockResolvedValue(previewResult());
+    reward.save.mockResolvedValue(true);
   });
 
   it('renders an empty create form with no status summary and no recipient fetch', () => {
@@ -345,6 +367,41 @@ describe('EmailJobDetail', () => {
     expect(m.schedule).not.toHaveBeenCalled();
     expect(m.create).not.toHaveBeenCalled();
     expect(m.update).not.toHaveBeenCalled();
+  });
+
+  describe('Reward section', () => {
+    it("saves the campaign's bonuses with the page's Save, after the campaign", async () => {
+      renderDetail('job1');
+      expect(await screen.findByTestId('reward-section-stub')).toHaveAttribute('data-campaign-id', 'job1');
+
+      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+
+      await waitFor(() => expect(reward.save).toHaveBeenCalled());
+      expect(m.update).toHaveBeenCalled();
+      expect(m.update.mock.invocationCallOrder[0]).toBeLessThan(reward.save.mock.invocationCallOrder[0]);
+      expect(screen.queryByTestId('email-job-action-error')).not.toBeInTheDocument();
+    });
+
+    it('says so when a bonus change was refused', async () => {
+      reward.save.mockResolvedValueOnce(false);
+      renderDetail('job1');
+      fireEvent.click(await screen.findByRole('button', { name: /^Save$/ }));
+
+      expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent(
+        'Some bonus changes were not saved. See the Reward section.'
+      );
+    });
+
+    it('lets a sending campaign save its bonuses without touching the campaign', async () => {
+      m.job = draftJob(EmailJobOverallStatus.SENDING);
+      renderDetail('job1');
+      fireEvent.click(await screen.findByTestId('reward-section-stub'));
+
+      fireEvent.click(await screen.findByRole('button', { name: /^Save$/ }));
+
+      await waitFor(() => expect(reward.save).toHaveBeenCalled());
+      expect(m.update).not.toHaveBeenCalled();
+    });
   });
 
   describe('schedule and send actions', () => {
