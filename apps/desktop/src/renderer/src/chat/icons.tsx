@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { markShapes, symbolCutoutPath } from './bob/bobMarkGeometry';
 
 /**
  * The handful of 16px glyphs the sidebar needs.
@@ -1107,15 +1108,13 @@ export function RailLibraryIcon() {
   );
 }
 
-/** A lens over a page: Bob reading a site. */
+/** The official Bob tile with the eyes cut out, tinted like the neighbouring rail glyphs. */
 export function RailBobIcon() {
+  const shapes = markShapes(RAIL_GLYPH);
   return (
-    <Glyph size={RAIL_GLYPH}>
-      <path d="M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3" />
-      <path d="M5 5.5h4M5 8h2" />
-      <circle cx="10.5" cy="10" r="2.5" />
-      <path d="m12.3 11.8 1.7 1.7" />
-    </Glyph>
+    <svg width={RAIL_GLYPH} height={RAIL_GLYPH} viewBox="-1.25 -1.25 18.5 18.5" aria-hidden="true" focusable="false">
+      <path d={symbolCutoutPath(shapes)} fill="currentColor" fillRule="evenodd" />
+    </svg>
   );
 }
 

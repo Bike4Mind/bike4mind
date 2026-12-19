@@ -1,20 +1,30 @@
 import { memo, useCallback, useState } from 'react';
 import Alert from '@mui/joy/Alert';
+import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
-import CircularProgress from '@mui/joy/CircularProgress';
 import FormControl from '@mui/joy/FormControl';
 import FormHelperText from '@mui/joy/FormHelperText';
 import FormLabel from '@mui/joy/FormLabel';
 import Input from '@mui/joy/Input';
 import Option from '@mui/joy/Option';
 import Select from '@mui/joy/Select';
-import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
 import Typography from '@mui/joy/Typography';
 import type { BobApi, BobConnection, BobCustomReader, BobFailure, BobReaderFields } from '@shared/bob';
+import { BobLoading } from './BobFrame';
 import { SHIPPED_READERS, shippedReaderName } from './bobCatalog';
 import { FailureAlert, fieldErrorOf } from './bobForms';
+import {
+  BOB_RADIUS,
+  BOB_TYPE,
+  BOB_WIDTH,
+  bobCardGridSx,
+  bobDangerButtonSx,
+  bobPageCardSx,
+  bobPrimaryButtonSx,
+  bobSecondaryButtonSx,
+} from './bobStyles';
 import { messageOf, type BobLists } from './useBobLists';
 
 const TEXT_FIELDS = [
@@ -74,6 +84,8 @@ function fieldsOf(draft: ReaderDraft): BobReaderFields {
 
 const failed = (error: unknown): BobFailure => ({ ok: false, kind: 'failed', error: messageOf(error) });
 
+const smallButtonSx = { minHeight: '1.75rem', fontSize: '0.875rem' };
+
 function ReaderEditor({
   api,
   lists,
@@ -120,8 +132,10 @@ function ReaderEditor({
   const copyError = fieldErrorOf(failure, 'copiedFrom');
 
   return (
-    <Stack spacing={2} data-testid="bob-reader-editor">
-      <Typography level="title-lg">{editing ? 'Edit reader' : 'New reader'}</Typography>
+    <Stack spacing={2} data-testid="bob-reader-editor" sx={{ maxWidth: BOB_WIDTH.prose, mx: 'auto', width: '100%' }}>
+      <Box component="h2" sx={{ ...BOB_TYPE.noticeTitle, m: 0 }}>
+        {editing ? 'Edit reader' : 'New reader'}
+      </Box>
       <FormControl error={!!copyError}>
         <FormLabel>Copied from</FormLabel>
         {editing ? (
@@ -242,28 +256,64 @@ const ReaderRow = memo(function ReaderRow({
   onKeep: () => void;
 }) {
   return (
-    <Sheet variant="outlined" sx={{ borderRadius: 'sm', p: 1.5 }} data-testid={`bob-reader-row-${reader.id}`}>
-      <Stack direction="row" spacing={1.5} alignItems="center">
-        <Stack sx={{ flex: 1, minWidth: 0 }}>
-          <Typography level="title-sm" noWrap>
+    <Box sx={{ ...bobPageCardSx, p: 2.25, gap: 1.5 }} data-testid={`bob-reader-row-${reader.id}`}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
+        <Box
+          aria-hidden
+          sx={{
+            flex: 'none',
+            width: '2.5rem',
+            height: '2.5rem',
+            borderRadius: '50%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            bgcolor: 'var(--bob-panel-2)',
+            fontSize: '1rem',
+            fontWeight: 700,
+          }}
+        >
+          {[...reader.name.trim()][0]?.toUpperCase() ?? '?'}
+        </Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Box sx={{ ...BOB_TYPE.cardTitle, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {reader.name}
-          </Typography>
-          <Typography level="body-xs" textColor="text.tertiary" noWrap>
+          </Box>
+          <Box
+            sx={{
+              ...BOB_TYPE.small,
+              color: 'var(--bob-ink-2)',
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+              overflow: 'hidden',
+            }}
+          >
             {[reader.role, `copied from ${shippedReaderName(reader.copiedFrom)}`].filter(Boolean).join('. ')}
-          </Typography>
-        </Stack>
+          </Box>
+        </Box>
+      </Box>
+      <Stack direction="row" spacing={1} sx={{ mt: 'auto' }}>
         {confirming ? (
           <>
             <Button
               size="sm"
               color="danger"
               loading={deleting}
+              sx={{ ...bobDangerButtonSx, ...smallButtonSx }}
               onClick={() => onDelete(reader.id)}
               data-testid={`bob-reader-delete-confirm-btn-${reader.id}`}
             >
               Delete
             </Button>
-            <Button size="sm" variant="plain" color="neutral" disabled={deleting} onClick={onKeep}>
+            <Button
+              size="sm"
+              variant="plain"
+              color="neutral"
+              disabled={deleting}
+              onClick={onKeep}
+              data-testid={`bob-reader-delete-keep-btn-${reader.id}`}
+            >
               Keep
             </Button>
           </>
@@ -271,8 +321,9 @@ const ReaderRow = memo(function ReaderRow({
           <>
             <Button
               size="sm"
-              variant="outlined"
+              variant="plain"
               color="neutral"
+              sx={{ ...bobSecondaryButtonSx, ...smallButtonSx }}
               onClick={() => onEdit(reader)}
               data-testid={`bob-reader-edit-btn-${reader.id}`}
             >
@@ -282,6 +333,7 @@ const ReaderRow = memo(function ReaderRow({
               size="sm"
               variant="plain"
               color="danger"
+              sx={{ color: 'var(--bob-error)', ...smallButtonSx }}
               onClick={() => onAskDelete(reader.id)}
               data-testid={`bob-reader-delete-btn-${reader.id}`}
             >
@@ -290,7 +342,7 @@ const ReaderRow = memo(function ReaderRow({
           </>
         )}
       </Stack>
-    </Sheet>
+    </Box>
   );
 });
 
@@ -342,25 +394,34 @@ export function BobReaders({ api, lists }: { api: BobApi; lists: BobLists }) {
   }
 
   return (
-    <Stack spacing={2} data-testid="bob-readers">
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Stack>
-          <Typography level="title-lg">Your readers</Typography>
-          <Typography level="body-sm" textColor="text.tertiary">
+    <Stack spacing={2} data-testid="bob-readers" sx={{ width: '100%' }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2 }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Box component="h1" sx={{ ...BOB_TYPE.pageTitle, m: 0 }}>
+            Your readers
+          </Box>
+          <Box sx={{ ...BOB_TYPE.bodyLg, color: 'var(--bob-ink-2)', mt: 1 }}>
             Copies of Bob's readers with your edits, saved for the selected account.
-          </Typography>
-        </Stack>
-        <Button size="sm" onClick={() => setEditing(draftOf())} data-testid="bob-readers-new-btn">
+          </Box>
+        </Box>
+        <Button sx={bobPrimaryButtonSx} onClick={() => setEditing(draftOf())} data-testid="bob-readers-new-btn">
           New reader
         </Button>
-      </Stack>
+      </Box>
       {lists.error && (
         <Alert
           color="danger"
-          variant="soft"
+          variant="outlined"
+          sx={{ bgcolor: 'var(--bob-panel)', color: 'var(--bob-ink)', borderRadius: BOB_RADIUS.lg }}
           data-testid="bob-readers-error"
           endDecorator={
-            <Button size="sm" variant="soft" color="danger" onClick={lists.reload}>
+            <Button
+              size="sm"
+              variant="plain"
+              color="danger"
+              onClick={lists.reload}
+              data-testid="bob-readers-error-retry-btn"
+            >
               Try again
             </Button>
           }
@@ -375,13 +436,25 @@ export function BobReaders({ api, lists }: { api: BobApi; lists: BobLists }) {
         </Alert>
       )}
       {lists.readers === null ? (
-        <CircularProgress size="sm" data-testid="bob-readers-loading" />
+        <BobLoading label="Loading readers" testId="bob-readers-loading" />
       ) : lists.readers.length === 0 ? (
-        <Typography level="body-sm" textColor="text.tertiary" data-testid="bob-readers-empty">
-          No readers yet. Copy one of Bob's readers and change who they are.
-        </Typography>
+        <Box
+          sx={{
+            ...bobPageCardSx,
+            alignItems: 'center',
+            textAlign: 'center',
+            border: '1px dashed var(--bob-line)',
+          }}
+        >
+          <Box sx={{ ...BOB_TYPE.body, color: 'var(--bob-ink-2)' }} data-testid="bob-readers-empty">
+            No readers yet. Copy one of Bob's readers and change who they are.
+          </Box>
+          <Button sx={bobPrimaryButtonSx} onClick={() => setEditing(draftOf())} data-testid="bob-readers-empty-new-btn">
+            New reader
+          </Button>
+        </Box>
       ) : (
-        <Stack spacing={1}>
+        <Box sx={bobCardGridSx('17.5rem')}>
           {lists.readers.map(reader => (
             <ReaderRow
               key={reader.id}
@@ -394,7 +467,7 @@ export function BobReaders({ api, lists }: { api: BobApi; lists: BobLists }) {
               onKeep={onKeep}
             />
           ))}
-        </Stack>
+        </Box>
       )}
     </Stack>
   );
