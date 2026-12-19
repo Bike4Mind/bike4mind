@@ -21,7 +21,7 @@ export function ExploreLensChips({ lens, onLensChange }: { lens: Lens; onLensCha
       role="group"
       aria-label="Lens"
       data-testid="explore-lens-chips"
-      sx={{ display: 'flex', gap: 0.75, overflowX: 'auto', scrollbarWidth: 'none', flexWrap: 'nowrap' }}
+      sx={{ display: 'flex', flexShrink: 0, gap: 0.75, overflowX: 'auto', scrollbarWidth: 'none', flexWrap: 'nowrap' }}
     >
       {LENSES.map(({ value, label, testId }) => {
         const selected = lens === value;
