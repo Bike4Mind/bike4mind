@@ -1125,17 +1125,28 @@ function ansiCQuoted(root: Node, command: string): boolean {
 /** Text that starts a command or process substitution. */
 const SUBSTITUTION_START = /^(?:\$\(|`|[<>]\()/;
 
+const isBacktickSubstitution = (node: Node): boolean =>
+  node.type === 'command_substitution' && node.text.startsWith('`');
+
+/** Whether a backtick substitution sits somewhere above `node`. */
+function insideBackticks(node: Node): boolean {
+  for (let up = node.parent; up !== null; up = up.parent) {
+    if (isBacktickSubstitution(up)) return true;
+  }
+  return false;
+}
+
 /**
  * Whether bash reads a single-quoted or ANSI-C string node as quoted text. Inside double quotes, or a here-doc body,
- * its quotes are not quoting for every parameter-expansion operator, and inside backticks a backslash in it is
- * consumed before the inner shell reads it, so neither counts.
+ * its quotes are not quoting for every parameter-expansion operator. Inside backticks bash removes backslashes and
+ * ends a substitution at the next backtick before the inner shell reads the text, so the parse does not say where a
+ * quote ends and none counts.
  */
 function quotedText(node: Node): boolean {
+  if (insideBackticks(node)) return false;
   for (let up = node.parent; up !== null; up = up.parent) {
     if (up.type === 'string' || up.type === 'heredoc_body') return false;
-    if (up.type === 'command_substitution' || up.type === 'process_substitution') {
-      return !(up.text.startsWith('`') && node.text.includes('\\'));
-    }
+    if (up.type === 'command_substitution' || up.type === 'process_substitution') return true;
   }
   return true;
 }
@@ -1164,8 +1175,11 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
   for (const node of root.descendantsOfType(['command_substitution', 'process_substitution'])) {
     if (node === null) continue;
     if (node.text.startsWith('`')) {
-      cover(node.startIndex, node.startIndex + 1);
-      cover(node.endIndex - 1, node.endIndex);
+      // A backtick inside a backtick substitution ends it for bash, so the parse's nesting is not trusted.
+      if (!insideBackticks(node)) {
+        cover(node.startIndex, node.startIndex + 1);
+        cover(node.endIndex - 1, node.endIndex);
+      }
       for (let at = node.startIndex + 1; at < node.endIndex - 1; at++) backticked.add(at - base);
     } else {
       cover(node.startIndex, node.startIndex + 2);
