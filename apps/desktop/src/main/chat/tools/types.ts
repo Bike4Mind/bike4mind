@@ -440,6 +440,7 @@ export interface ToolContext {
    * A shell scan counts them as inside the shared folders for a command that only reads.
    */
   linkedRoots?: readonly string[];
+  checkedSkillHelper?: { command: string; program: string };
   /**
    * Where this session's work happens: a Code session's resolved working directory, which is
    * its worktree when the workspace toggle is on. Commands default to running here and
@@ -832,6 +833,8 @@ export interface SpawnSuggestionHost {
 
 /** What the user is asked to allow before a tool runs, for tools that declare `approval`. */
 export interface ApprovalPrompt {
+  /** An outside-sandbox run of a directly named script confirmed written in this chat. */
+  sessionScriptOutside?: true;
   /** Shown to the user verbatim. */
   detail: string;
   /** Effects that hold for the call as a whole, not for one sub-command. */
