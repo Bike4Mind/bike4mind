@@ -287,7 +287,16 @@ export async function updateGearPromotion(
   }
   if (patch.startsAt) set.startsAt = patch.startsAt;
   if (patch.endsAt) set.endsAt = patch.endsAt;
-  if (patch.claimGraceDays !== undefined) set.claimGraceDays = patch.claimGraceDays;
+  if (patch.claimGraceDays !== undefined) {
+    const claimBy = promotionClaimBy({ endsAt: new Date(endsAt), claimGraceDays: patch.claimGraceDays });
+    if (running && claimBy < promotionClaimBy(before)) {
+      throw fieldError(
+        'claimGraceDays',
+        'The claim period can be extended while the bonus runs, not shortened. End it instead.'
+      );
+    }
+    set.claimGraceDays = patch.claimGraceDays;
+  }
   if (patch.firstN !== undefined) {
     if (patch.firstN !== null && patch.firstN < before.granted.claims) {
       throw fieldError('firstN', `Can't be lower than the ${before.granted.claims} people who already claimed it.`);

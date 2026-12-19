@@ -479,6 +479,45 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(await balanceOf(user.id)).toBe(0);
   });
 
+  it('reserves only before claim-by, to the millisecond', async () => {
+    const promotion = await seedPromotion({
+      startsAt: new Date(Date.now() - 3 * DAY_MS),
+      endsAt: new Date(Date.now() - DAY_MS),
+      claimGraceDays: 2,
+    });
+    const claimBy = new Date(promotion.endsAt.getTime() + 2 * DAY_MS);
+    const id = String(promotion._id);
+
+    expect(await gearPromotionRepository.reserve(id, 250, claimBy)).toBe(false);
+    expect(await gearPromotionRepository.reserve(id, 250, new Date(claimBy.getTime() + 1))).toBe(false);
+    expect(await granted()).toBe(0);
+    expect(await gearPromotionRepository.reserve(id, 250, new Date(claimBy.getTime() - 1))).toBe(true);
+    expect(await granted()).toBe(250);
+  });
+
+  it('refuses a claim whose claim-by passes between its check and its payout', async () => {
+    const endsAt = new Date(Date.now() - DAY_MS);
+    await seedPromotion({ startsAt: new Date(Date.now() - 5 * DAY_MS), endsAt, claimGraceDays: 2 });
+    const user = await seedUser();
+    await sendTo(user.id);
+    await voiceCall(user.id, { endedAt: new Date(Date.now() - 2 * DAY_MS) });
+    const reserve = gearPromotionRepository.reserve.bind(gearPromotionRepository);
+    // The clock reaches claim-by after the claim was checked, just as its payout reserves.
+    vi.spyOn(gearPromotionRepository, 'reserve').mockImplementationOnce(async (id, credits) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(endsAt.getTime() + 2 * DAY_MS);
+      return reserve(id, credits);
+    });
+
+    try {
+      expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'claim_period_ended' } });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await granted()).toBe(0);
+    expect(await balanceOf(user.id)).toBe(0);
+  });
+
   it('refuses a not-started, paused or admin-ended promotion with its own reason', async () => {
     const user = await seedReadyRecipient();
 

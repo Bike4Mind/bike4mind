@@ -699,6 +699,17 @@ describe('state transitions', () => {
     expect((await call(route.item, 'PATCH', { query: { id }, body: { claimGraceDays: 14 } })).status).toBe(200);
     expect((await bonusOf()).claimGraceDays).toBe(14);
     expect((await call(route.item, 'PATCH', { query: { id }, body: { claimGraceDays: 61 } })).status).toBe(400);
+
+    // Shortening it on a running bonus would take the claim from readers who already qualified.
+    const shorter = await call(route.item, 'PATCH', { query: { id }, body: { claimGraceDays: 3 } });
+    expect(shorter.status).toBe(400);
+    expect(shorter.body.field).toBe('claimGraceDays');
+    expect((await bonusOf()).claimGraceDays).toBe(14);
+    // A later Ends keeps the claim-by where it was, so the period can shrink by the same amount.
+    const { endsAt } = await bonusOf();
+    const laterEnds = new Date(new Date(endsAt).getTime() + 7 * DAY_MS).toISOString();
+    const moved = await call(route.item, 'PATCH', { query: { id }, body: { endsAt: laterEnds, claimGraceDays: 7 } });
+    expect(moved.status).toBe(200);
   });
 
   it('refuses raising a running bonus over the safety ceiling', async () => {

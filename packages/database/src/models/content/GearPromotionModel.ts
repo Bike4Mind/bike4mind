@@ -289,16 +289,20 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
 
   /**
    * Reserves one claim worth `credits` against the pool, unless that would pass any of its
-   * ceilings. Returns false when the pool cannot cover it. Run it inside the payout's
-   * transaction so a rollback releases the reservation.
+   * ceilings or `now` is at or past its claim-by (the same bound as promotionClaimBy). Returns false
+   * when it cannot. Run it inside the payout's transaction so a rollback releases the reservation.
    */
-  async reserve(id: string, credits: number): Promise<boolean> {
+  async reserve(id: string, credits: number, now: Date = new Date()): Promise<boolean> {
+    const claimBy = {
+      $add: ['$endsAt', { $multiply: [{ $ifNull: ['$claimGraceDays', DEFAULT_CLAIM_GRACE_DAYS] }, DAY_MS] }],
+    };
     const updated = await this.model.findOneAndUpdate(
       {
         _id: id,
         status: 'active',
         $expr: {
           $and: [
+            { $lt: [now, claimBy] },
             withinRequiredCeiling('$granted.credits', credits, '$pool.maxCredits'),
             withinOptionalCeiling('$granted.claims', 1, '$pool.maxClaims'),
           ],

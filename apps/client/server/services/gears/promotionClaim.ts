@@ -100,7 +100,11 @@ export async function claimGearPromotion(
     );
     return respond(gearKey, promotionKey, outcomes);
   } catch (err) {
-    if (err instanceof PromotionPoolExhausted) return REFUSALS.exhausted;
+    if (err instanceof PromotionPoolExhausted) {
+      // reserve also refuses once claim-by has passed, which can happen after the check above.
+      if (new Date() >= promotionClaimBy(promotion)) return { status: 409, body: { error: 'claim_period_ended' } };
+      return REFUSALS.exhausted;
+    }
     if (err instanceof CampaignLimitReached) return REFUSALS.limit_reached;
     if (err instanceof AtCreditLimit)
       return gearCredits > 0 ? payGearAlone(userId, gearKey, gearCredits, promotionKey) : AT_CREDIT_LIMIT;
