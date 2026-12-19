@@ -1,9 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
-import CircularProgress from '@mui/joy/CircularProgress';
-import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type {
   BobApi,
@@ -19,7 +18,18 @@ import type {
 } from '@shared/bob';
 import { thinScrollbarSx } from '../layout';
 import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
+import { BobCenteredState, BobLoading, BobSection } from './BobFrame';
 import { BobDownloadButton, BobShareMenu } from './BobShareMenu';
+import {
+  BOB_RADIUS,
+  BOB_TYPE,
+  BOB_WIDTH,
+  bobCardGridSx,
+  bobCardSx,
+  bobSecondaryButtonSx,
+  bobToneChipSx,
+  type BobTone,
+} from './bobStyles';
 
 export type BobReportApi = Pick<
   BobApi,
@@ -30,6 +40,19 @@ export type BobReportApi = Pick<
 const offscreenSx = { contentVisibility: 'auto', containIntrinsicSize: 'auto 8rem' } as const;
 
 const ATTENTION = new Set(['fail', 'warn']);
+
+const text = (type: object, color = 'var(--bob-ink)') => ({ ...type, color, m: 0 });
+const bodyInk = text(BOB_TYPE.body);
+const bodyQuiet = text(BOB_TYPE.body, 'var(--bob-ink-2)');
+const smallQuiet = text(BOB_TYPE.small, 'var(--bob-ink-2)');
+const smallFaint = text(BOB_TYPE.small, 'var(--bob-ink-3)');
+const cardTitleSx = text(BOB_TYPE.cardTitle);
+
+const RESULT_TONE: Record<string, { glyph: string; color: string }> = {
+  pass: { glyph: '\u2713', color: 'var(--bob-good)' },
+  fail: { glyph: '\u00d7', color: 'var(--bob-bad)' },
+  warn: { glyph: '!', color: 'var(--bob-warn-ink)' },
+};
 
 /** One object URL per screenshot view for the whole report, fetched on first ask and revoked on unmount. */
 function useShotUrls(api: Pick<BobApi, 'screenshot'>, runId: string) {
@@ -110,22 +133,26 @@ function FindingShot({
     <Box ref={ref} sx={{ minHeight: src ? undefined : '1px' }}>
       {src && !broken && (
         <Box component="figure" sx={{ m: 0, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-          <img
-            src={src}
-            alt={`The ${visual.screenshot} screenshot: ${visual.what}`}
-            loading="lazy"
-            decoding="async"
-            onError={() => setBroken(true)}
-            style={{
-              display: 'block',
+          <Box
+            sx={{
+              border: '1px solid var(--bob-line)',
+              borderRadius: BOB_RADIUS.sm,
+              overflow: 'clip',
               maxWidth: visual.screenshot === 'phone' ? '15rem' : '100%',
-              height: 'auto',
-              border: '1px solid var(--joy-palette-divider)',
-              borderRadius: '0.375rem',
             }}
-            data-testid={`bob-report-shot-${visual.screenshot}`}
-          />
-          <Typography component="figcaption" level="body-xs" textColor="text.tertiary">
+          >
+            <Box
+              component="img"
+              src={src}
+              alt={`The ${visual.screenshot} screenshot: ${visual.what}`}
+              loading="lazy"
+              decoding="async"
+              onError={() => setBroken(true)}
+              sx={{ display: 'block', width: '100%', height: 'auto' }}
+              data-testid={`bob-report-shot-${visual.screenshot}`}
+            />
+          </Box>
+          <Typography component="figcaption" level="inherit" sx={{ ...BOB_TYPE.caption, m: 0 }}>
             {`Seen in the ${AREA_WORDS[visual.area]} third of the ${visual.screenshot} view.`}
           </Typography>
         </Box>
@@ -146,28 +173,25 @@ function Section({
   testId: string;
 }) {
   return (
-    <Stack spacing={1} component="section" data-testid={testId}>
-      <Typography level="title-md" component="h2">
-        {title}
-      </Typography>
-      {note && (
-        <Typography level="body-sm" textColor="text.tertiary">
-          {note}
-        </Typography>
-      )}
-      {children}
-    </Stack>
+    <BobSection title={title} note={note} testId={testId}>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mt: 2 }}>{children}</Box>
+    </BobSection>
   );
 }
 
 const Card = ({ children, testId }: { children: ReactNode; testId?: string }) => (
-  <Box
-    sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 'md', p: 1.5, ...offscreenSx }}
-    data-testid={testId}
-  >
+  <Box sx={{ ...bobCardSx, ...offscreenSx }} data-testid={testId}>
     {children}
   </Box>
 );
+
+const ToneChip = ({ tone, children }: { tone: BobTone; children: ReactNode }) => (
+  <Chip size="sm" variant="outlined" sx={bobToneChipSx(tone)}>
+    {children}
+  </Chip>
+);
+
+const WOULD_ACT_TONE: Record<string, BobTone> = { yes: 'good', no: 'bad', conditional: 'warn' };
 
 const FindingCard = memo(function FindingCard({
   finding,
@@ -185,27 +209,27 @@ const FindingCard = memo(function FindingCard({
   const names = finding.personas.map(readerName);
   return (
     <Card testId={`bob-report-finding-${index}`}>
-      <Stack spacing={0.75}>
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Chip size="sm" variant="soft">
-            {finding.tag}
-          </Chip>
-          <Typography level="body-xs" textColor="text.tertiary">
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+          <ToneChip tone="quiet">{finding.tag}</ToneChip>
+          <Typography level="inherit" sx={smallFaint}>
             {names.length === 1 ? `${names[0]} only` : names.join(', ')}
           </Typography>
-        </Stack>
-        <Typography level="title-sm">{finding.title}</Typography>
+        </Box>
+        <Typography level="inherit" sx={cardTitleSx}>
+          {finding.title}
+        </Typography>
         {finding.quote ? (
-          <Typography level="body-sm" sx={{ fontStyle: 'italic' }}>{`"${finding.quote}"`}</Typography>
+          <Typography level="inherit" sx={{ ...bodyInk, fontStyle: 'italic' }}>{`"${finding.quote}"`}</Typography>
         ) : null}
         {finding.verified_absent ? (
-          <Typography level="body-sm">{`Not on the page: ${finding.verified_absent}`}</Typography>
+          <Typography level="inherit" sx={bodyInk}>{`Not on the page: ${finding.verified_absent}`}</Typography>
         ) : null}
         {finding.visual ? <FindingShot visual={finding.visual} src={shotUrl} want={want} /> : null}
-        <Typography level="body-sm" textColor="text.secondary">
+        <Typography level="inherit" sx={bodyQuiet}>
           {`Where it broke: ${finding.whereItBroke}`}
         </Typography>
-      </Stack>
+      </Box>
     </Card>
   );
 });
@@ -214,43 +238,47 @@ function PanelSection({ report, readerName }: { report: BobRunReport; readerName
   const { wouldAct } = report;
   return (
     <Section title="The panel" note="How each reader took the page, in their own words." testId="bob-report-panel">
-      <Typography level="body-sm" data-testid="bob-report-would-act">
+      <Typography level="inherit" sx={bodyInk} data-testid="bob-report-would-act">
         {`${wouldAct.yes} of ${wouldAct.of} would act, ${wouldAct.conditional} with conditions, ${wouldAct.no} would not.`}
       </Typography>
       {report.failedPersonas.length > 0 && (
-        <Typography level="body-sm" color="warning" data-testid="bob-report-failed-readers">
+        <Typography
+          level="inherit"
+          sx={text(BOB_TYPE.body, 'var(--bob-warn-ink)')}
+          data-testid="bob-report-failed-readers"
+        >
           {`${report.failedPersonas.map(readerName).join(', ')} could not finish reading, so the panel is smaller.`}
         </Typography>
       )}
-      {report.personaCards.map(card => (
-        <Card key={card.personaId} testId={`bob-report-reader-${card.personaId}`}>
-          <Stack spacing={0.5}>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Typography level="title-sm" sx={{ flex: 1 }}>
-                {readerName(card.personaId)}
+      <Box sx={bobCardGridSx('13rem')}>
+        {report.personaCards.map(card => (
+          <Card key={card.personaId} testId={`bob-report-reader-${card.personaId}`}>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Typography level="inherit" sx={{ ...cardTitleSx, flex: 1 }}>
+                  {readerName(card.personaId)}
+                </Typography>
+                <ToneChip tone={WOULD_ACT_TONE[card.read.would_act] ?? 'warn'}>
+                  {card.read.would_act === 'conditional' ? 'maybe' : card.read.would_act}
+                </ToneChip>
+              </Box>
+              <Typography level="inherit" sx={bodyInk}>
+                {card.read.understood_offer}
               </Typography>
-              <Chip
-                size="sm"
-                variant="soft"
-                color={card.read.would_act === 'yes' ? 'success' : card.read.would_act === 'no' ? 'danger' : 'warning'}
-              >
-                {card.read.would_act === 'conditional' ? 'maybe' : card.read.would_act}
-              </Chip>
-            </Stack>
-            <Typography level="body-sm">{card.read.understood_offer}</Typography>
-            {card.read.confused.map((item, index) => (
-              <Typography key={index} level="body-xs" textColor="text.secondary">
-                {`Confused by "${item.quote}": ${item.why}`}
-              </Typography>
-            ))}
-            {card.read.missing.length > 0 && (
-              <Typography level="body-xs" textColor="text.secondary">
-                {`Missing: ${card.read.missing.join('; ')}`}
-              </Typography>
-            )}
-          </Stack>
-        </Card>
-      ))}
+              {card.read.confused.map((item, index) => (
+                <Typography key={index} level="inherit" sx={smallQuiet}>
+                  {`Confused by "${item.quote}": ${item.why}`}
+                </Typography>
+              ))}
+              {card.read.missing.length > 0 && (
+                <Typography level="inherit" sx={smallQuiet}>
+                  {`Missing: ${card.read.missing.join('; ')}`}
+                </Typography>
+              )}
+            </Box>
+          </Card>
+        ))}
+      </Box>
     </Section>
   );
 }
@@ -270,6 +298,36 @@ function stopsBatch(failure: BobFailure): boolean {
   return true;
 }
 
+const recheckButtonSx = {
+  width: '1.5rem',
+  height: '1.5rem',
+  minWidth: 0,
+  minHeight: 0,
+  p: 0,
+  flex: 'none',
+  borderRadius: BOB_RADIUS.sm,
+  bgcolor: 'var(--bob-panel-2)',
+  boxShadow: 'inset 0 0 0 1px var(--bob-line)',
+  color: 'var(--bob-ink-2)',
+  fontSize: '0.875rem',
+  '&:hover': { bgcolor: 'var(--bob-panel-2)', color: 'var(--bob-ink)', boxShadow: 'inset 0 0 0 1px var(--bob-ink-3)' },
+  '&:focus-visible': { outline: '2px solid var(--bob-accent)', outlineOffset: '2px' },
+} as const;
+
+const recheckResultSx = {
+  ...BOB_TYPE.small,
+  fontFamily: 'var(--bob-mono)',
+  fontSize: '0.75rem',
+  py: 0.25,
+  px: 0.75,
+  borderRadius: BOB_RADIUS.sm,
+  bgcolor: 'var(--bob-panel-2)',
+  boxShadow: 'inset 0 0 0 1px var(--bob-line)',
+  color: 'var(--bob-ink)',
+  alignSelf: 'flex-start',
+  wordBreak: 'break-word',
+} as const;
+
 const CheckRow = memo(function CheckRow({
   check,
   latest,
@@ -284,64 +342,89 @@ const CheckRow = memo(function CheckRow({
   onRecheck: (checkId: string) => void;
 }) {
   const pending = row?.status === 'pending';
+  const glyph = RESULT_TONE[check.status] ?? RESULT_TONE.warn;
+  const result = latest ? (RESULT_TONE[latest.state] ?? { glyph: '-', color: 'var(--bob-ink-3)' }) : null;
   return (
     <Box
       sx={{
         py: 1,
-        borderBottom: '1px solid',
-        borderColor: 'divider',
+        px: 2,
+        borderTop: '1px solid var(--bob-line-soft)',
+        '&:first-of-type': { borderTop: 'none' },
         ...offscreenSx,
         containIntrinsicSize: 'auto 4rem',
       }}
       data-testid={`bob-report-check-${check.id}`}
     >
-      <Stack direction="row" spacing={1} alignItems="flex-start">
-        <Chip size="sm" variant="soft" color={check.status === 'fail' ? 'danger' : 'warning'}>
-          {check.status}
-        </Chip>
-        <Stack sx={{ flex: 1, minWidth: 0 }} spacing={0.25}>
-          <Typography level="body-sm" sx={{ wordBreak: 'break-word' }}>
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25 }}>
+        <Box
+          component="span"
+          role="img"
+          aria-label={check.status}
+          sx={{ width: '0.875rem', flex: 'none', textAlign: 'center', fontWeight: 700, color: glyph.color }}
+        >
+          {glyph.glyph}
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+          <Typography level="inherit" sx={{ ...bodyInk, wordBreak: 'break-word' }}>
             {check.value}
           </Typography>
-          <Typography level="body-xs" textColor="text.tertiary" sx={{ wordBreak: 'break-word' }}>
+          <Typography
+            level="inherit"
+            sx={{
+              ...text(BOB_TYPE.small, 'var(--bob-ink-2)'),
+              fontFamily: 'var(--bob-mono)',
+              fontSize: '0.75rem',
+              wordBreak: 'break-word',
+            }}
+          >
             {`${check.id} - ${check.evidence}`}
           </Typography>
-          {latest && !pending && (
-            <Typography level="body-xs" data-testid={`bob-report-recheck-result-${check.id}`}>
+          {latest && result && !pending && (
+            <Box sx={recheckResultSx} data-testid={`bob-report-recheck-result-${check.id}`}>
+              <Box component="span" aria-hidden sx={{ color: result.color, fontWeight: 700, mr: 0.75 }}>
+                {result.glyph}
+              </Box>
               {`Re-checked: ${latest.was === latest.state ? 'still' : 'now'} ${latest.state}. ${latest.value}${
                 latest.ruleChanged ? " (this check's rule changed since this report ran)" : ''
               }`}
-            </Typography>
+            </Box>
           )}
           {pending && (
-            <Typography level="body-xs" role="status" data-testid={`bob-report-recheck-pending-${check.id}`}>
+            <Typography
+              level="inherit"
+              sx={smallQuiet}
+              role="status"
+              data-testid={`bob-report-recheck-pending-${check.id}`}
+            >
               Re-checking...
             </Typography>
           )}
           {row?.status === 'refused' && (
             <Typography
-              level="body-xs"
-              color="warning"
+              level="inherit"
+              sx={text(BOB_TYPE.small, 'var(--bob-warn-ink)')}
               role="status"
               data-testid={`bob-report-recheck-refused-${check.id}`}
             >
               {row.waitMs !== undefined ? `${row.message} Try again in ${Math.ceil(row.waitMs / 1000)}s.` : row.message}
             </Typography>
           )}
-        </Stack>
+        </Box>
         <Button
           size="sm"
-          variant="outlined"
-          color="neutral"
+          variant="plain"
           loading={pending}
           disabled={disabled}
           onClick={() => onRecheck(check.id)}
           title="Fixed it? Re-check just this one. Free."
+          aria-label="Re-check this check"
+          sx={recheckButtonSx}
           data-testid={`bob-report-recheck-btn-${check.id}`}
         >
-          Re-check
+          {'\u21bb'}
         </Button>
-      </Stack>
+      </Box>
     </Box>
   );
 });
@@ -419,14 +502,17 @@ function MachineReadSection({
   if (read.kind !== 'scanned') {
     return (
       <Section title="Search optimization" testId="bob-report-machine">
-        <Typography level="body-sm">{`Bob's scanner did not read this site: ${read.reason}.`}</Typography>
+        <Typography level="inherit" sx={bodyInk}>{`Bob's scanner did not read this site: ${read.reason}.`}</Typography>
       </Section>
     );
   }
   if (read.row.unreachable) {
     return (
       <Section title="Search optimization" testId="bob-report-machine">
-        <Typography level="body-sm">{`The site did not answer: ${read.row.unreachable.reason}.`}</Typography>
+        <Typography
+          level="inherit"
+          sx={bodyInk}
+        >{`The site did not answer: ${read.row.unreachable.reason}.`}</Typography>
       </Section>
     );
   }
@@ -467,34 +553,44 @@ function MachineReadSection({
       testId="bob-report-machine"
     >
       {attention.length === 0 ? (
-        <Typography level="body-sm">Nothing needs attention.</Typography>
+        <Typography level="inherit" sx={bodyInk}>
+          Nothing needs attention.
+        </Typography>
       ) : (
         <>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography level="title-sm" sx={{ flex: 1 }}>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+            <Typography level="inherit" sx={{ ...cardTitleSx, flex: 1 }}>
               {`Needs attention (${attention.length})`}
             </Typography>
             {toRecheck.length >= 2 && (
               <Button
                 size="sm"
-                variant="soft"
+                variant="plain"
                 disabled={busy}
                 onClick={() => void checkMyFixes()}
+                sx={bobSecondaryButtonSx}
                 data-testid="bob-report-check-fixes-btn"
               >
                 Check my fixes
               </Button>
             )}
-          </Stack>
+          </Box>
           {batchNote && (
-            <Typography level="body-xs" role="status" data-testid="bob-report-batch-note">
+            <Typography level="inherit" sx={smallQuiet} role="status" data-testid="bob-report-batch-note">
               {batchNote}
             </Typography>
           )}
-          <Typography level="body-xs" textColor="text.tertiary">
+          <Typography level="inherit" sx={smallFaint}>
             Re-checks are free.
           </Typography>
-          <Box>
+          <Box
+            sx={{
+              bgcolor: 'var(--bob-panel)',
+              border: '1px solid var(--bob-line)',
+              borderRadius: BOB_RADIUS.lg,
+              overflow: 'hidden',
+            }}
+          >
             {attention.map(check => (
               <CheckRow
                 key={check.id}
@@ -523,23 +619,29 @@ function FullReport({ run, report, api }: { run: BobFullRun; report: BobRunRepor
   const { findings, splits } = report.merge;
 
   return (
-    <Stack spacing={3}>
-      <Stack spacing={0.5} data-testid="bob-report-overview">
-        <Typography level="h3" component="h1">
+    <Box>
+      <Box sx={{ mb: 9 }} data-testid="bob-report-overview">
+        <Box component="h1" sx={{ ...BOB_TYPE.reportTitle, m: 0, overflowWrap: 'anywhere' }}>
           {report.header.url}
-        </Typography>
-        <Typography level="body-xs" textColor="text.tertiary">
+        </Box>
+        <Typography level="inherit" sx={{ ...bodyQuiet, mt: 0.5 }}>
           {[report.header.panel?.label, report.header.date].filter(Boolean).join(' - ')}
         </Typography>
-        <Typography level="body-md" data-testid="bob-report-verdict">
+        <Typography
+          level="inherit"
+          sx={{ ...text(BOB_TYPE.bodyLg), mt: 2.5, maxWidth: BOB_WIDTH.prose }}
+          data-testid="bob-report-verdict"
+        >
           {report.merge.verdict_summary}
         </Typography>
-      </Stack>
+      </Box>
       {!report.scanOnly && <PanelSection report={report} readerName={readerName} />}
       {!report.scanOnly && (
         <Section title="What the readers found" testId="bob-report-findings">
           {findings.length === 0 ? (
-            <Typography level="body-sm">The readers raised no findings.</Typography>
+            <Typography level="inherit" sx={bodyInk}>
+              The readers raised no findings.
+            </Typography>
           ) : (
             findings.map((finding, index) => (
               <FindingCard
@@ -558,13 +660,20 @@ function FullReport({ run, report, api }: { run: BobFullRun; report: BobRunRepor
         <Section title="Where they split" testId="bob-report-splits">
           {splits.map((split, index) => (
             <Card key={index}>
-              <Typography level="body-xs" textColor="text.tertiary">
-                {`${split.personas_a.map(readerName).join(', ')} vs ${split.personas_b.map(readerName).join(', ')}`}
-              </Typography>
-              <Typography level="body-sm">{split.insight}</Typography>
-              {split.receipt ? (
-                <Typography level="body-xs" sx={{ fontStyle: 'italic' }}>{`"${split.receipt}"`}</Typography>
-              ) : null}
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                <Typography level="inherit" sx={smallFaint}>
+                  {`${split.personas_a.map(readerName).join(', ')} vs ${split.personas_b.map(readerName).join(', ')}`}
+                </Typography>
+                <Typography level="inherit" sx={bodyInk}>
+                  {split.insight}
+                </Typography>
+                {split.receipt ? (
+                  <Typography
+                    level="inherit"
+                    sx={{ ...smallQuiet, fontStyle: 'italic' }}
+                  >{`"${split.receipt}"`}</Typography>
+                ) : null}
+              </Box>
             </Card>
           ))}
         </Section>
@@ -573,13 +682,13 @@ function FullReport({ run, report, api }: { run: BobFullRun; report: BobRunRepor
       {report.limits.length > 0 && (
         <Section title="Limits of this read" testId="bob-report-limits">
           {report.limits.map((limit, index) => (
-            <Typography key={index} level="body-xs" textColor="text.tertiary">
+            <Typography key={index} level="inherit" sx={{ ...smallFaint, maxWidth: BOB_WIDTH.prose }}>
               {limit}
             </Typography>
           ))}
         </Section>
       )}
-    </Stack>
+    </Box>
   );
 }
 
@@ -593,11 +702,14 @@ export function BobReport({
   runId,
   api,
   reportMarkdown,
+  actionsTarget,
 }: {
   runId: string;
   api: BobReportApi;
   /** The run's markdown from the agent view, shown when the full report is not ready. */
   reportMarkdown?: string | null;
+  /** When set, the share and download actions render into this element (the page header) instead of above the title. */
+  actionsTarget?: HTMLElement | null;
 }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -619,25 +731,22 @@ export function BobReport({
 
   let body: ReactNode;
   if (load.status === 'loading') {
-    body = (
-      <Stack alignItems="center" sx={{ mt: 12 }} data-testid="bob-report-loading">
-        <CircularProgress size="sm" />
-      </Stack>
-    );
+    body = <BobLoading label="Loading the report" testId="bob-report-loading" />;
   } else if (load.status === 'ready' && load.run.status === 'failed') {
     const machineRead = load.run.machineRead;
     body = (
-      <Stack spacing={3}>
-        <Stack spacing={0.75} data-testid="bob-report-failed">
-          <Typography level="title-lg">{"Bob couldn't finish this read"}</Typography>
-          <Typography level="body-sm">{load.run.error || 'The read stopped before it finished.'}</Typography>
-        </Stack>
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <BobCenteredState
+          testId="bob-report-failed"
+          title="Bob couldn't finish this read"
+          body={load.run.error || 'The read stopped before it finished.'}
+        />
         {machineRead && <MachineReadSection runId={load.run._id} read={machineRead} api={api} />}
-      </Stack>
+      </Box>
     );
   } else if (load.status === 'ready' && load.run.status === 'reading') {
     body = (
-      <Typography level="body-sm" data-testid="bob-report-reading">
+      <Typography level="inherit" sx={bodyInk} data-testid="bob-report-reading">
         Bob is still reading this site. The report appears here once it finishes.
       </Typography>
     );
@@ -651,36 +760,57 @@ export function BobReport({
     );
   } else {
     body = (
-      <Stack spacing={1} alignItems="center" sx={{ mt: 12, textAlign: 'center' }} data-testid="bob-report-error">
-        <Typography level="title-md">Could not open this report</Typography>
-        <Typography level="body-sm" textColor="text.tertiary">
-          {load.status === 'error' ? load.message : 'This report is not ready yet.'}
-        </Typography>
-        <Button
-          size="sm"
-          variant="outlined"
-          color="neutral"
-          onClick={() => setAttempt(n => n + 1)}
-          data-testid="bob-report-retry-btn"
-        >
-          Try again
-        </Button>
-      </Stack>
+      <Box sx={{ pt: 6 }}>
+        <BobCenteredState
+          testId="bob-report-error"
+          title="Could not open this report"
+          body={load.status === 'error' ? load.message : 'This report is not ready yet.'}
+          actions={
+            <Button
+              size="sm"
+              variant="plain"
+              onClick={() => setAttempt(n => n + 1)}
+              sx={bobSecondaryButtonSx}
+              data-testid="bob-report-retry-btn"
+            >
+              Try again
+            </Button>
+          }
+        />
+      </Box>
     );
   }
 
   const canUseReportActions =
     (load.status === 'ready' && load.run.status === 'ok') || (load.status === 'error' && Boolean(reportMarkdown));
 
+  const actions = canUseReportActions ? (
+    <Box
+      sx={{
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 1.5,
+        ...(actionsTarget ? {} : { justifyContent: 'flex-end', mb: 2 }),
+      }}
+      data-testid="bob-report-actions"
+    >
+      <BobShareMenu publish={() => api.publishReport(runId)} testId="bob-report-share" />
+      <BobDownloadButton runId={runId} api={api} />
+    </Box>
+  ) : null;
+
   return (
-    <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }} data-testid="bob-report">
-      {canUseReportActions && (
-        <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mb: 2 }} data-testid="bob-report-actions">
-          <BobShareMenu publish={() => api.publishReport(runId)} testId="bob-report-share" />
-          <BobDownloadButton runId={runId} api={api} />
-        </Stack>
-      )}
-      {body}
+    <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', ...thinScrollbarSx }} data-testid="bob-report">
+      <Box
+        sx={{
+          width: { xs: 'min(60rem, calc(100% - 2rem))', sm: BOB_WIDTH.report },
+          mx: 'auto',
+          py: { xs: 3, sm: 4 },
+        }}
+      >
+        {actions && (actionsTarget ? createPortal(actions, actionsTarget) : actions)}
+        {body}
+      </Box>
     </Box>
   );
 }
