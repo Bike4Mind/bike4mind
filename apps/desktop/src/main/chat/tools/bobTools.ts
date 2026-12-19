@@ -6,7 +6,7 @@ import {
   type BobRecentRow,
   type BobRun,
 } from '@shared/bob';
-import { BobApiError } from '../../bob/BobApiClient';
+import { BOB_COMPARISON_VISIBILITY_RETRIES, BobApiError, isBobComparisonNotFound } from '../../bob/BobApiClient';
 import type { ApprovalPrompt, BobContext, ToolContext, ToolDefinition } from './types';
 import { optionalNumber, requireString } from './types';
 
@@ -108,11 +108,18 @@ const isRateLimited = (error: unknown) => error instanceof BobApiError && error.
 
 /** Poll until `isFinished`, the wait budget, a permanent failure, or an abort. A transient failure is retried. */
 async function pollUntil<T>(
-  target: { read: () => Promise<T>; isFinished: (value: T) => boolean; ref: string; task: string },
+  target: {
+    read: () => Promise<T>;
+    isFinished: (value: T) => boolean;
+    ref: string;
+    task: string;
+    awaitComparisonVisibility?: true;
+  },
   options: { timeoutMs: number; signal: AbortSignal; sleep: BobContext['sleep']; onProgress: (latest?: T) => void }
 ): Promise<PollOutcome<T>> {
   const started = Date.now();
   let failures = 0;
+  let missingRetries = 0;
   let retryAfterMs = 0;
   let latest: T | undefined;
   for (;;) {
@@ -125,6 +132,13 @@ async function pollUntil<T>(
     } catch (error) {
       if (isRateLimited(error)) {
         retryAfterMs = (error as BobApiError).retryAfterMs ?? 0;
+      } else if (
+        target.awaitComparisonVisibility &&
+        latest === undefined &&
+        missingRetries < BOB_COMPARISON_VISIBILITY_RETRIES &&
+        isBobComparisonNotFound(error)
+      ) {
+        missingRetries += 1;
       } else {
         failures += 1;
         if (isPermanent(error) || failures >= MAX_CONSECUTIVE_FAILURES) {
@@ -251,6 +265,7 @@ export const bobCompareSitesTool: ToolDefinition = {
         isFinished: comparison => comparison.status !== 'reading' && !bobComparisonAwaitsWriteUp(comparison),
         ref,
         task: 'comparison',
+        awaitComparisonVisibility: true,
       },
       {
         timeoutMs: seconds * 1000,

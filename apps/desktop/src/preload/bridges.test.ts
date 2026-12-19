@@ -66,9 +66,12 @@ describe('the main preload Bob bridge', () => {
       'compareUnwatch',
       'compareWatch',
       'deleteRun',
+      'downloadReport',
       'history',
       'onComparisonChanged',
       'onRunChanged',
+      'publishComparison',
+      'publishReport',
       'quota',
       'read',
       'recheck',
@@ -94,6 +97,9 @@ describe('the main preload Bob bridge', () => {
     await bob.report('r');
     await bob.rechecks('r');
     await bob.recheck(recheck);
+    await bob.publishReport('r');
+    await bob.publishComparison('c');
+    await bob.downloadReport('r');
     await bob.watch('r');
     await bob.unwatch('r');
     const pair = { you: 'acme.io', them: 'rival.io' };
@@ -116,6 +122,9 @@ describe('the main preload Bob bridge', () => {
       [IPC_CHANNELS.bobReport, 'r'],
       [IPC_CHANNELS.bobRechecks, 'r'],
       [IPC_CHANNELS.bobRecheck, recheck],
+      [IPC_CHANNELS.bobPublishReport, 'r'],
+      [IPC_CHANNELS.bobPublishComparison, 'c'],
+      [IPC_CHANNELS.bobDownloadReport, 'r'],
       [IPC_CHANNELS.bobWatch, 'r'],
       [IPC_CHANNELS.bobUnwatch, 'r'],
       [IPC_CHANNELS.bobCompareStart, pair],

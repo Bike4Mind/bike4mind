@@ -9,6 +9,7 @@ import {
   bobRecheckTool,
   bobRunsLeftTool,
   getBobReportTool,
+  getBobComparisonTool,
   listBobReportsTool,
 } from './bobTools';
 import { toolsForRequest } from './registry';
@@ -150,6 +151,51 @@ describe('bob_compare_sites', () => {
     expect(result).toContain('SUMMARY');
     expect(getComparison).toHaveBeenCalledTimes(2);
     expect(progress).toHaveBeenCalledWith('Bob is writing up the comparison');
+  });
+
+  it('retries visibility lag after an accepted comparison without restarting it', async () => {
+    const startComparison = vi.fn().mockResolvedValue(undefined);
+    const getComparison = vi
+      .fn()
+      .mockRejectedValueOnce(new BobApiError('failed', 'Comparison not found.', 404))
+      .mockResolvedValueOnce(comparison('ok'));
+    const { context } = harness({ startComparison, getComparison });
+    const result = await bobCompareSitesTool.run({ yourUrl: 'a.io', theirUrl: 'b.io' }, context);
+    expect(result).toContain('SUMMARY');
+    expect(startComparison).toHaveBeenCalledTimes(1);
+    expect(getComparison).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns an accepted comparison ID immediately when its wait budget is zero', async () => {
+    const startComparison = vi.fn().mockResolvedValue(undefined);
+    const getComparison = vi.fn().mockRejectedValue(new BobApiError('failed', 'Comparison not found.', 404));
+    const { context } = harness({ startComparison, getComparison });
+    const result = await bobCompareSitesTool.run({ yourUrl: 'a.io', theirUrl: 'b.io', waitSeconds: 0 }, context);
+    expect(result).toContain(startComparison.mock.calls[0][0].comparisonId);
+    expect(result).toContain('get_bob_comparison');
+    expect(getComparison).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a missing resumed comparison terminal', async () => {
+    const getComparison = vi.fn().mockRejectedValue(new BobApiError('failed', 'Comparison not found.', 404));
+    const { context } = harness({ getComparison });
+    await expect(getBobComparisonTool.run({ comparisonId: RUN_ID }, context)).rejects.toThrow('Comparison not found.');
+    expect(getComparison).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [new BobApiError('failed', 'Comparison not found.', 404), 4],
+    [new BobApiError('signed-out', 'You are signed out.', 401), 1],
+    [new BobApiError('unavailable', 'Bob is not available on this server.', 404), 1],
+  ] as const)('bounds visibility retries and preserves other permanent errors (%s)', async (error, calls) => {
+    const startComparison = vi.fn().mockResolvedValue(undefined);
+    const getComparison = vi.fn().mockRejectedValue(error);
+    const { context } = harness({ startComparison, getComparison });
+    await expect(bobCompareSitesTool.run({ yourUrl: 'a.io', theirUrl: 'b.io' }, context)).rejects.toThrow(
+      error.message
+    );
+    expect(getComparison).toHaveBeenCalledTimes(calls);
+    expect(startComparison).toHaveBeenCalledTimes(1);
   });
 
   it("refuses in Bob's words and fails when neither side reads", async () => {

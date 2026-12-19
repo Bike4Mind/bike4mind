@@ -94,6 +94,9 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
     report: vi.fn<BobApi['report']>(async () => ({ ok: false, kind: 'failed', error: 'No full report.' })),
     rechecks: vi.fn<BobApi['rechecks']>(async () => ({ ok: false, kind: 'failed', error: 'No history.' })),
     recheck: vi.fn(),
+    publishReport: vi.fn<BobApi['publishReport']>(),
+    publishComparison: vi.fn<BobApi['publishComparison']>(),
+    downloadReport: vi.fn<BobApi['downloadReport']>(),
     watch: vi.fn<BobApi['watch']>(async () => ({ ok: true })),
     unwatch: vi.fn(async () => {}),
     onRunChanged: vi.fn(() => () => {}),
@@ -274,10 +277,15 @@ describe('comparing two sites in the Bob place', () => {
     expect(byTestId('bob-compare-report-them')).toBeNull();
   });
 
-  it('shows the finished comparison with the write-up and both reports', async () => {
-    const { api, push } = fakeApi();
+  it('shows the write-up and prepares a private web copy once the comparison is ready', async () => {
+    const publishComparison = vi.fn<BobApi['publishComparison']>(async () => ({
+      ok: true,
+      share: { url: 'https://app.example.com/p/comparison', visibility: 'private', republished: false },
+    }));
+    const { api, push } = fakeApi({ publishComparison });
     await mount(<BobMain api={api} accountKey="a" />);
     await startComparison();
+    expect(byTestId('bob-compare-share')).toBeNull();
     await push({
       comparisonId: COMPARISON_ID,
       comparison: comparison({
@@ -287,6 +295,7 @@ describe('comparing two sites in the Bob place', () => {
       }),
     });
     expect(byTestId('bob-compare-writeup-note')?.textContent).toContain('still coming');
+    expect(byTestId('bob-compare-share')).toBeNull();
 
     await push({
       comparisonId: COMPARISON_ID,
@@ -302,6 +311,10 @@ describe('comparing two sites in the Bob place', () => {
     expect(byTestId('bob-compare-report-you')?.textContent).toContain('Acme report.');
     expect(byTestId('bob-compare-report-them')?.textContent).toContain('Rival report.');
     expect(byTestId('bob-compare-writeup-note')).toBeNull();
+    expect(publishComparison).not.toHaveBeenCalled();
+    await click('bob-compare-share-btn');
+    expect(publishComparison).toHaveBeenCalledExactlyOnceWith(COMPARISON_ID);
+    expect(byTestId('bob-compare-share-visibility')?.textContent).toBe('Private');
   });
 
   it('says when both sides failed', async () => {
@@ -314,6 +327,7 @@ describe('comparing two sites in the Bob place', () => {
     await mount(<BobMain api={api} accountKey="a" />);
     await startComparison();
     expect(byTestId('bob-compare-failed')).not.toBeNull();
+    expect(byTestId('bob-compare-share')).toBeNull();
     expect(api.compareWatch).not.toHaveBeenCalled();
   });
 
@@ -375,6 +389,7 @@ describe('comparing two sites in the Bob place', () => {
     expect(byTestId('bob-pair-title')?.textContent).toBe('acme.io vs rival.io');
     expect(byTestId('bob-compare-report-them')?.textContent).toContain('Rival report.');
     expect(api.compareStart).not.toHaveBeenCalled();
+    expect(byTestId('bob-compare-share')).toBeNull();
     await click('bob-pair-back-btn');
     expect(byTestId('bob-report')).not.toBeNull();
     expect(api.report).toHaveBeenCalledTimes(2);

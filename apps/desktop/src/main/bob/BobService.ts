@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { BillingPayer } from '@shared/account';
 import {
   bobCompareStartRequestSchema,
+  bobComparisonIdSchema,
   bobHistoryRequestSchema,
   bobRecheckRequestSchema,
   bobRunIdSchema,
@@ -19,8 +20,16 @@ import {
   type BobResult,
   type BobRun,
   type BobScreenshot,
+  type BobShare,
+  type BobVisibility,
 } from '@shared/bob';
-import { toBobError, type BobApiClient } from './BobApiClient';
+import {
+  BOB_COMPARISON_VISIBILITY_RETRIES,
+  BobApiError,
+  isBobComparisonNotFound,
+  toBobError,
+  type BobApiClient,
+} from './BobApiClient';
 import type { BobComparisonPoller } from './BobComparisonPoller';
 import type { BobRunPoller } from './BobRunPoller';
 
@@ -32,7 +41,12 @@ export interface BobServiceDeps {
   payer: () => Promise<BillingPayer>;
   poller: BobRunPoller;
   comparisonPoller: BobComparisonPoller;
+  /** Captures the authenticated client and a guard for the report's local side effects. */
+  reportSession: () => { client: BobApiClient; webBase: string; isCurrent: () => boolean } | null;
 }
+
+/** Ask where to save and return a writer for the chosen destination, or null when cancelled. */
+export type BobChooseSaveFile = (defaultName: string) => Promise<((content: string) => Promise<void>) | null>;
 
 const SIGNED_OUT: BobFailure = {
   ok: false,
@@ -40,9 +54,61 @@ const SIGNED_OUT: BobFailure = {
   error: 'You are signed out. Sign in again to use Bob.',
 };
 const INVALID: BobFailure = { ok: false, kind: 'failed', error: 'That request is not one Bob takes.' };
+const SESSION_CHANGED: BobFailure = {
+  ok: false,
+  kind: 'signed-out',
+  error: 'Your Bob session changed. Open the report again to continue.',
+};
+const FRESH_COMPARISON_MS = 10_000;
+const COMPARISON_VISIBILITY_RETRY_MS = 1_000;
+
+type FreshComparison = { expiresAt: number; read?: Promise<BobComparison> };
 
 function failureOf(error: unknown, action: string): BobFailure {
   return toBobError(error, action).toFailure();
+}
+
+/** The copy's path on the signed-in server, or null when the path would leave it. */
+export function bobWebLink(base: string, path: string): string | null {
+  if (!path.startsWith('/') || path.startsWith('//')) return null;
+  try {
+    const origin = new URL(base);
+    const link = new URL(path, origin);
+    return link.origin === origin.origin ? link.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+const slug = (text: string, max: number) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, max)
+    .replace(/^-+|-+$/g, '');
+
+/** `bob-report-<host and path>-<date>.md`, as the web download names it. */
+export function bobReportFileName(url: string, createdAt: string): string {
+  let site = url.trim();
+  try {
+    const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(site) ? site : `https://${site}`);
+    site = `${parsed.hostname.replace(/^www\./, '')}${parsed.pathname}`;
+  } catch {
+    // Not a URL: slug the text as written.
+  }
+  return ['bob-report', slug(site, 60) || 'site', slug(createdAt, 10)].filter(Boolean).join('-') + '.md';
+}
+
+/** The base is read when the call starts, so an account switch mid-call cannot pair one server's path with another's host. */
+function shareOf(
+  base: string,
+  path: string,
+  visibility: BobVisibility,
+  republished: boolean
+): BobResult<{ share: BobShare }> {
+  const url = bobWebLink(base, path);
+  if (!url) return { ok: false, kind: 'failed', error: 'Bob answered with a link this app does not open.' };
+  return { ok: true, share: { url, visibility, republished } };
 }
 
 /** What the `bob:*` IPC handlers answer. Every payload is parsed here; nothing here throws. */
@@ -50,6 +116,7 @@ export class BobService {
   private availabilityCache: { scope: string; value: BobAvailability } | null = null;
 
   private probing: Promise<BobAvailability> | null = null;
+  private readonly freshComparisons = new Map<string, FreshComparison>();
 
   constructor(private readonly deps: BobServiceDeps) {}
 
@@ -169,6 +236,60 @@ export class BobService {
     }
   }
 
+  async publishReport(raw: unknown): Promise<BobResult<{ share: BobShare }>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const session = this.deps.reportSession();
+    if (!session) return SIGNED_OUT;
+    try {
+      const copy = await session.client.publishReport(runId.data);
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      return shareOf(session.webBase, copy.fullPath, copy.fullVisibility, copy.republished === true);
+    } catch (error) {
+      return failureOf(error, 'Publishing the report');
+    }
+  }
+
+  async publishComparison(raw: unknown): Promise<BobResult<{ share: BobShare }>> {
+    const comparisonId = bobComparisonIdSchema.safeParse(raw);
+    if (!comparisonId.success) return INVALID;
+    const session = this.deps.reportSession();
+    if (!session) return SIGNED_OUT;
+    try {
+      const copy = await session.client.publishComparison(comparisonId.data);
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      return shareOf(session.webBase, copy.path, 'private', false);
+    } catch (error) {
+      return failureOf(error, 'Publishing the comparison');
+    }
+  }
+
+  async downloadReport(raw: unknown, chooseSaveFile: BobChooseSaveFile): Promise<BobResult<{ saved: boolean }>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const session = this.deps.reportSession();
+    if (!session) return SIGNED_OUT;
+    let run: BobRun;
+    try {
+      run = await session.client.getRun(runId.data);
+    } catch (error) {
+      return failureOf(error, 'Reading the report');
+    }
+    if (!session.isCurrent()) return SESSION_CHANGED;
+    if (run.status !== 'ok' || !run.reportMarkdown) {
+      return { ok: false, kind: 'failed', error: 'This report has nothing to download yet.' };
+    }
+    try {
+      const write = await chooseSaveFile(bobReportFileName(run.url, run.createdAt));
+      if (!write) return { ok: true, saved: false };
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      await write(run.reportMarkdown);
+      return { ok: true, saved: true };
+    } catch {
+      return { ok: false, kind: 'failed', error: 'The report could not be saved.' };
+    }
+  }
+
   async history(raw: unknown): Promise<BobResult<{ page: BobHistoryPage }>> {
     const request = bobHistoryRequestSchema.safeParse(raw);
     if (!request.success) return INVALID;
@@ -228,6 +349,7 @@ export class BobService {
     if (!request.success) return INVALID;
     const client = this.deps.client();
     if (!client) return SIGNED_OUT;
+    const scope = this.deps.scopeKey();
     const comparisonId = randomUUID();
     try {
       const { organization_id } = await this.deps.payer();
@@ -240,6 +362,13 @@ export class BobService {
     } catch (error) {
       return failureOf(error, 'Starting the comparison');
     }
+    if (scope && this.deps.scopeKey() === scope) {
+      const now = Date.now();
+      for (const [id, fresh] of this.freshComparisons) {
+        if (!fresh.read && fresh.expiresAt <= now) this.freshComparisons.delete(id);
+      }
+      this.freshComparisons.set(comparisonId, { expiresAt: now + FRESH_COMPARISON_MS });
+    }
     return { ok: true, comparisonId };
   }
 
@@ -248,10 +377,37 @@ export class BobService {
     if (!comparisonId.success) return INVALID;
     const client = this.deps.client();
     if (!client) return SIGNED_OUT;
+    const id = comparisonId.data;
     try {
-      return { ok: true, comparison: await client.getComparison(comparisonId.data) };
+      const fresh = this.freshComparisons.get(id);
+      if (fresh && (fresh.read || Date.now() < fresh.expiresAt)) {
+        fresh.read ??= this.readFreshComparison(id, client, fresh).finally(() => this.freshComparisons.delete(id));
+        return { ok: true, comparison: await fresh.read };
+      }
+      this.freshComparisons.delete(id);
+      return { ok: true, comparison: await client.getComparison(id) };
     } catch (error) {
       return failureOf(error, 'Reading the comparison');
+    }
+  }
+
+  private async readFreshComparison(id: string, client: BobApiClient, fresh: FreshComparison): Promise<BobComparison> {
+    for (let retries = 0; ; retries += 1) {
+      if (this.freshComparisons.get(id) !== fresh) throw new BobApiError('signed-out', SESSION_CHANGED.error);
+      try {
+        const comparison = await client.getComparison(id);
+        if (this.freshComparisons.get(id) !== fresh) throw new BobApiError('signed-out', SESSION_CHANGED.error);
+        return comparison;
+      } catch (error) {
+        if (
+          !isBobComparisonNotFound(error) ||
+          retries >= BOB_COMPARISON_VISIBILITY_RETRIES ||
+          Date.now() + COMPARISON_VISIBILITY_RETRY_MS >= fresh.expiresAt
+        ) {
+          throw error;
+        }
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, COMPARISON_VISIBILITY_RETRY_MS));
     }
   }
 
@@ -284,6 +440,7 @@ export class BobService {
   /** Sign-out or an account switch: stop every poll and forget the probe. */
   scopeChanged(reason: 'signed-out' | 'account-switched'): void {
     this.availabilityCache = null;
+    this.freshComparisons.clear();
     this.deps.poller.stopAll(reason);
     this.deps.comparisonPoller.stopAll(reason);
   }

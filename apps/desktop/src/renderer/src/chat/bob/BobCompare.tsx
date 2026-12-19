@@ -25,6 +25,7 @@ import {
 } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
+import { BobShareMenu } from './BobShareMenu';
 import type { OpenRun, OpenRunResult } from './runMemory';
 import { siteHost } from './siteHost';
 import { quotaLine, useBobQuota } from './useBobQuota';
@@ -293,6 +294,14 @@ export function BobCompareView({
     );
   }
   const reading = comparison.status === 'reading';
+  // The local watch can stop before Bob finishes the write-up.
+  const canPrepareCopy =
+    comparison.status === 'ok' &&
+    comparison.you !== null &&
+    comparison.them !== null &&
+    comparison.you.status !== 'reading' &&
+    comparison.them.status !== 'reading' &&
+    !bobComparisonAwaitsWriteUp(comparison);
   return (
     <Stack spacing={2.5} sx={{ maxWidth: '56rem', mx: 'auto', width: '100%' }} data-testid="bob-compare">
       <Stack direction="row" alignItems="center" spacing={1}>
@@ -306,6 +315,9 @@ export function BobCompareView({
         </Box>
         {startOver}
       </Stack>
+      {canPrepareCopy && (
+        <BobShareMenu publish={() => api.publishComparison(comparisonId)} testId="bob-compare-share" />
+      )}
       <Stack direction="row" spacing={3} data-testid="bob-compare-sides">
         <CompareSide side="you" run={comparison.you} />
         <CompareSide side="them" run={comparison.them} />
