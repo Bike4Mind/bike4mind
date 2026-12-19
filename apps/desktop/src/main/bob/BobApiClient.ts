@@ -7,10 +7,12 @@ import {
   type AuthenticatedApiClient,
 } from '@bike4mind/client-auth';
 import {
+  bobComparisonCopySchema,
   bobComparisonSchema,
   bobCustomPanelSchema,
   bobCustomReaderSchema,
   bobFullRunSchema,
+  bobReportCopySchema,
   bobHistoryRowSchema,
   bobQuotaSchema,
   bobRecentRowSchema,
@@ -21,6 +23,7 @@ import {
   type BobComparison,
   type BobCustomPanel,
   type BobCustomReader,
+  type BobComparisonCopy,
   type BobFailure,
   type BobFailureKind,
   type BobFieldError,
@@ -37,6 +40,7 @@ import {
   type BobRecheck,
   type BobRecheckLimit,
   type BobRecheckRequest,
+  type BobReportCopy,
   type BobRun,
   type BobScreenshot,
   type BobScreenshotView,
@@ -62,7 +66,7 @@ const bobRefusalSchema = z.object({ ok: z.literal(false), error: z.string() });
 const SCREENSHOT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
 // A re-check answers on the request thread within about 20 s; a gateway gives up near 30 s.
-const TIMEOUT_MS = { read: 30_000, start: 90_000, screenshot: 60_000, recheck: 35_000 };
+const TIMEOUT_MS = { read: 30_000, start: 90_000, screenshot: 60_000, recheck: 35_000, publish: 60_000 };
 
 /** The server's per-kind cap on each list: recent pages by 20, archived comes whole up to 200. */
 const HISTORY_LIMIT: Record<BobHistoryList, number> = { recent: 20, archived: 200 };
@@ -471,6 +475,54 @@ export class BobApiClient {
   private async patch(url: string, body: unknown): Promise<unknown> {
     const response = await this.api.getAxiosInstance().patch<unknown>(url, body, { timeout: TIMEOUT_MS.read });
     return response.data;
+  }
+
+  /**
+   * PUT bob-republish?id=: the run's report copy, published again only when the stored one is gone.
+   * A 409 (no copy to publish) or 429 is Bob refusing in its own words.
+   */
+  async publishReport(runId: string): Promise<BobReportCopy> {
+    const response = await this.publish('Publishing the report', () =>
+      this.api.put<unknown>(`${BOB_ROUTE}/bob-republish`, undefined, {
+        params: { id: runId },
+        timeout: TIMEOUT_MS.publish,
+      })
+    );
+    const parsed = bobReportCopySchema.safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the publish in a shape this app does not read.');
+    }
+    return parsed.data;
+  }
+
+  /** PUT bob-compare?id=: publish a comparison's private copy. A 409 means it has not finished yet. */
+  async publishComparison(comparisonId: string): Promise<BobComparisonCopy> {
+    const response = await this.publish('Publishing the comparison', () =>
+      this.api.put<unknown>(`${BOB_ROUTE}/bob-compare`, undefined, {
+        params: { id: comparisonId },
+        timeout: TIMEOUT_MS.publish,
+      })
+    );
+    const parsed = bobComparisonCopySchema.safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the publish in a shape this app does not read.');
+    }
+    return parsed.data;
+  }
+
+  private async publish(action: string, send: () => Promise<unknown>): Promise<unknown> {
+    let response: unknown;
+    try {
+      response = await send();
+    } catch (error) {
+      const failure = toBobError(error, action);
+      if (failure.kind === 'failed' && (failure.status === 409 || failure.status === 429)) {
+        throw new BobApiError('refused', failure.message, failure.status, failure.retryAfterMs);
+      }
+      throw failure;
+    }
+    throwBobRefusal(response);
+    return response;
   }
 
   private async call<T>(action: string, send: () => Promise<T>): Promise<T> {

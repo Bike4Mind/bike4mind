@@ -76,6 +76,9 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
     report: vi.fn<BobApi['report']>(async () => ({ ok: false, kind: 'failed', error: 'No full report.' })),
     rechecks: vi.fn<BobApi['rechecks']>(async () => ({ ok: false, kind: 'failed', error: 'No history.' })),
     recheck: vi.fn<BobApi['recheck']>(async () => ({ ok: false, kind: 'failed', error: 'No re-check.' })),
+    publishReport: vi.fn<BobApi['publishReport']>(),
+    publishComparison: vi.fn<BobApi['publishComparison']>(),
+    downloadReport: vi.fn<BobApi['downloadReport']>(),
     watch: vi.fn<BobApi['watch']>(async () => ({ ok: true })),
     unwatch: vi.fn(async () => {}),
     panels: vi.fn<BobApi['panels']>(async () => ({ ok: true, panels: [] })),
@@ -622,6 +625,38 @@ describe('the Bob place', () => {
     expect(api.report).toHaveBeenCalledWith(RUN_ID);
     await act(async () => byTestId('bob-start-over-btn')?.click());
     expect(byTestId('bob-start')).not.toBeNull();
+  });
+
+  it('opens a settled report from history and reaches both actions with the Markdown fallback', async () => {
+    const link = 'https://app.example.com/p/u/u1/bob-report';
+    const row: BobHistoryRow = {
+      kind: 'run',
+      runId: RUN_ID,
+      url: 'https://acme.io/pricing',
+      createdAt: '2026-12-17T10:00:00.000Z',
+      favorite: false,
+    };
+    const { api } = fakeApi({
+      history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [row], cursor: null } })),
+      read: vi.fn<BobApi['read']>(async () => ({ ok: true, run: run({ status: 'ok', reportMarkdown: 'Done.' }) })),
+      publishReport: vi.fn<BobApi['publishReport']>(async () => ({
+        ok: true,
+        share: { url: link, visibility: 'private', republished: false },
+      })),
+      downloadReport: vi.fn<BobApi['downloadReport']>(async () => ({ ok: true, saved: true })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await flush();
+    await act(async () => byTestId('bob-history-row-open-btn')?.click());
+    expect(api.report).toHaveBeenCalledWith(RUN_ID);
+    expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
+    expect(api.publishReport).not.toHaveBeenCalled();
+    await act(async () => byTestId('bob-report-share-btn')?.click());
+    expect(api.publishReport).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+    expect(byTestId('bob-report-share-open')?.getAttribute('href')).toBe(link);
+    await act(async () => byTestId('bob-download-md-btn')?.click());
+    expect(api.downloadReport).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+    expect(byTestId('bob-download-saved')?.textContent).toBe('Saved');
   });
 
   it('does not watch a run that has already settled', async () => {

@@ -308,6 +308,36 @@ export type BobRecheckRequest = z.infer<typeof bobRecheckRequestSchema>;
 export const bobRecheckLimitSchema = z.enum(['cooldown', 'window', 'per-run', 'busy', 'crawl-delay']);
 export type BobRecheckLimit = z.infer<typeof bobRecheckLimitSchema>;
 
+export const bobComparisonIdSchema = bobRunIdSchema;
+
+/** Who can open a published copy signed in. Anything but `organization` reads as private, as on the web. */
+export type BobVisibility = 'private' | 'organization';
+const bobVisibilityOf = z
+  .string()
+  .nullish()
+  .transform((value): BobVisibility => (value === 'organization' ? 'organization' : 'private'));
+
+/** `PUT bob-republish?id=`: the run's live report copy, published again when it was gone. */
+export const bobReportCopySchema = z.object({
+  fullId: z.string().min(1),
+  fullPath: z.string().min(1),
+  fullVisibility: bobVisibilityOf,
+  republished: z.boolean().optional(),
+});
+export type BobReportCopy = z.infer<typeof bobReportCopySchema>;
+
+/** `PUT bob-compare?id=`: a comparison's private copy. */
+export const bobComparisonCopySchema = z.object({ publicId: z.string().min(1), path: z.string().min(1) });
+export type BobComparisonCopy = z.infer<typeof bobComparisonCopySchema>;
+
+/** A published copy as the renderer sees it: the web link main built from the server and the copy's path. */
+export interface BobShare {
+  url: string;
+  visibility: BobVisibility;
+  /** True when Bob published a fresh copy because the stored one was gone. */
+  republished: boolean;
+}
+
 export const bobHistoryListSchema = z.enum(['recent', 'archived']);
 export type BobHistoryList = z.infer<typeof bobHistoryListSchema>;
 
@@ -447,6 +477,12 @@ export interface BobApi {
   rechecks(runId: string): Promise<BobResult<{ rechecks: BobRecheck[] }>>;
   /** Re-check one check of a settled run. Free. */
   recheck(request: BobRecheckRequest): Promise<BobResult<{ recheck: BobRecheck }>>;
+  /** The run's report copy and its web link, publishing it again if it is gone. */
+  publishReport(runId: string): Promise<BobResult<{ share: BobShare }>>;
+  /** Publish a finished comparison and return its web link. */
+  publishComparison(comparisonId: string): Promise<BobResult<{ share: BobShare }>>;
+  /** Save the run's report as Markdown through a save dialog in main. `saved` is false when cancelled. */
+  downloadReport(runId: string): Promise<BobResult<{ saved: boolean }>>;
   /** Poll a run until it settles, pushing each change on onRunChanged. Watching twice is one poll. */
   watch(runId: string): Promise<BobResult<object>>;
   unwatch(runId: string): Promise<void>;

@@ -7,6 +7,7 @@ import {
   bobQuotaRequestSchema,
   bobReaderDeleteRequestSchema,
   bobReaderSaveRequestSchema,
+  bobComparisonIdSchema,
   bobHistoryRequestSchema,
   bobRecheckRequestSchema,
   bobRunIdSchema,
@@ -25,6 +26,8 @@ import {
   type BobRun,
   type BobScreenshot,
   type BobSuggestion,
+  type BobShare,
+  type BobVisibility,
 } from '@shared/bob';
 import { toBobError, type BobApiClient } from './BobApiClient';
 import type { BobRunPoller } from './BobRunPoller';
@@ -36,7 +39,12 @@ export interface BobServiceDeps {
   scopeKey: () => string | null;
   payer: () => Promise<BillingPayer>;
   poller: BobRunPoller;
+  /** Captures the authenticated client and a guard for the report's local side effects. */
+  reportSession: () => { client: BobApiClient; webBase: string; isCurrent: () => boolean } | null;
 }
+
+/** Ask where to save and return a writer for the chosen destination, or null when cancelled. */
+export type BobChooseSaveFile = (defaultName: string) => Promise<((content: string) => Promise<void>) | null>;
 
 const SIGNED_OUT: BobFailure = {
   ok: false,
@@ -44,9 +52,57 @@ const SIGNED_OUT: BobFailure = {
   error: 'You are signed out. Sign in again to use Bob.',
 };
 const INVALID: BobFailure = { ok: false, kind: 'failed', error: 'That request is not one Bob takes.' };
+const SESSION_CHANGED: BobFailure = {
+  ok: false,
+  kind: 'signed-out',
+  error: 'Your Bob session changed. Open the report again to continue.',
+};
 
 function failureOf(error: unknown, action: string): BobFailure {
   return toBobError(error, action).toFailure();
+}
+
+/** The copy's path on the signed-in server, or null when the path would leave it. */
+export function bobWebLink(base: string, path: string): string | null {
+  if (!path.startsWith('/') || path.startsWith('//')) return null;
+  try {
+    const origin = new URL(base);
+    const link = new URL(path, origin);
+    return link.origin === origin.origin ? link.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+const slug = (text: string, max: number) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, max)
+    .replace(/^-+|-+$/g, '');
+
+/** `bob-report-<host and path>-<date>.md`, as the web download names it. */
+export function bobReportFileName(url: string, createdAt: string): string {
+  let site = url.trim();
+  try {
+    const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(site) ? site : `https://${site}`);
+    site = `${parsed.hostname.replace(/^www\./, '')}${parsed.pathname}`;
+  } catch {
+    // Not a URL: slug the text as written.
+  }
+  return ['bob-report', slug(site, 60) || 'site', slug(createdAt, 10)].filter(Boolean).join('-') + '.md';
+}
+
+/** The base is read when the call starts, so an account switch mid-call cannot pair one server's path with another's host. */
+function shareOf(
+  base: string,
+  path: string,
+  visibility: BobVisibility,
+  republished: boolean
+): BobResult<{ share: BobShare }> {
+  const url = bobWebLink(base, path);
+  if (!url) return { ok: false, kind: 'failed', error: 'Bob answered with a link this app does not open.' };
+  return { ok: true, share: { url, visibility, republished } };
 }
 
 /** What the `bob:*` IPC handlers answer. Every payload is parsed here; nothing here throws. */
@@ -259,6 +315,60 @@ export class BobService {
       return { ok: true, recheck: await client.recheck(request.data) };
     } catch (error) {
       return failureOf(error, 'Re-checking');
+    }
+  }
+
+  async publishReport(raw: unknown): Promise<BobResult<{ share: BobShare }>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const session = this.deps.reportSession();
+    if (!session) return SIGNED_OUT;
+    try {
+      const copy = await session.client.publishReport(runId.data);
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      return shareOf(session.webBase, copy.fullPath, copy.fullVisibility, copy.republished === true);
+    } catch (error) {
+      return failureOf(error, 'Publishing the report');
+    }
+  }
+
+  async publishComparison(raw: unknown): Promise<BobResult<{ share: BobShare }>> {
+    const comparisonId = bobComparisonIdSchema.safeParse(raw);
+    if (!comparisonId.success) return INVALID;
+    const session = this.deps.reportSession();
+    if (!session) return SIGNED_OUT;
+    try {
+      const copy = await session.client.publishComparison(comparisonId.data);
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      return shareOf(session.webBase, copy.path, 'private', false);
+    } catch (error) {
+      return failureOf(error, 'Publishing the comparison');
+    }
+  }
+
+  async downloadReport(raw: unknown, chooseSaveFile: BobChooseSaveFile): Promise<BobResult<{ saved: boolean }>> {
+    const runId = bobRunIdSchema.safeParse(raw);
+    if (!runId.success) return INVALID;
+    const session = this.deps.reportSession();
+    if (!session) return SIGNED_OUT;
+    let run: BobRun;
+    try {
+      run = await session.client.getRun(runId.data);
+    } catch (error) {
+      return failureOf(error, 'Reading the report');
+    }
+    if (!session.isCurrent()) return SESSION_CHANGED;
+    if (run.status !== 'ok' || !run.reportMarkdown) {
+      return { ok: false, kind: 'failed', error: 'This report has nothing to download yet.' };
+    }
+    try {
+      const write = await chooseSaveFile(bobReportFileName(run.url, run.createdAt));
+      if (!write) return { ok: true, saved: false };
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      await write(run.reportMarkdown);
+      return { ok: true, saved: true };
+    } catch {
+      return { ok: false, kind: 'failed', error: 'The report could not be saved.' };
     }
   }
 

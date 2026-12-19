@@ -25,7 +25,13 @@ const READER_ID = 'custom-0123456789abcdef01234567';
 const panel = { id: PANEL_ID, name: 'Mine', basedOn: 'panel-v2', readers: ['dex', 'raj', READER_ID] };
 const reader = { id: READER_ID, copiedFrom: 'esi', name: 'Ezra', role: 'Nurse', extra: 1 };
 
-function clientWith(api: { get?: unknown; post?: unknown; delete?: unknown; getAxiosInstance?: unknown }) {
+function clientWith(api: {
+  get?: unknown;
+  post?: unknown;
+  put?: unknown;
+  delete?: unknown;
+  getAxiosInstance?: unknown;
+}) {
   return new BobApiClient(api as unknown as AuthenticatedApiClient);
 }
 
@@ -484,6 +490,70 @@ describe('BobApiClient', () => {
     });
     const absent = vi.fn().mockRejectedValue(hostUnmatchedRoute());
     expect((await failureOf(clientWith({ delete: absent }).deleteRun(RUN_ID))).kind).toBe('unavailable');
+  });
+
+  it('publishes a report copy with a PUT to bob-republish, reading private for an unknown visibility', async () => {
+    const put = vi.fn().mockResolvedValue({
+      ok: true,
+      fullId: 'c1',
+      fullPath: '/p/u/u1/bob-report-c1',
+      fullVisibility: 'organization',
+      republished: true,
+    });
+    expect(await clientWith({ put }).publishReport(RUN_ID)).toEqual({
+      fullId: 'c1',
+      fullPath: '/p/u/u1/bob-report-c1',
+      fullVisibility: 'organization',
+      republished: true,
+    });
+    expect(put.mock.calls[0][0]).toBe('/api/premium-bob/bob-republish');
+    expect(put.mock.calls[0][1]).toBeUndefined();
+    expect(put.mock.calls[0][2].params).toEqual({ id: RUN_ID });
+    const odd = vi.fn().mockResolvedValue({ ok: true, fullId: 'c1', fullPath: '/p/x', fullVisibility: 'public' });
+    expect((await clientWith({ put: odd }).publishReport(RUN_ID)).fullVisibility).toBe('private');
+  });
+
+  it("keeps a report publish refusal in Bob's words, and fails an unreadable answer", async () => {
+    const line = 'This report has no published copy to publish again.';
+    const put = vi.fn().mockRejectedValue(httpError(409, { ok: false, error: line }));
+    expect((await failureOf(clientWith({ put }).publishReport(RUN_ID))).toFailure()).toEqual({
+      ok: false,
+      kind: 'refused',
+      error: line,
+    });
+    const limited = vi
+      .fn()
+      .mockRejectedValue(httpError(429, { ok: false, error: 'Slow down.' }, { 'retry-after': '30' }));
+    expect(await failureOf(clientWith({ put: limited }).publishReport(RUN_ID))).toMatchObject({
+      kind: 'refused',
+      retryAfterMs: 30_000,
+    });
+    const signedOut = vi.fn().mockRejectedValue(httpError(401, { ok: false, error: 'Authentication required.' }));
+    expect((await failureOf(clientWith({ put: signedOut }).publishReport(RUN_ID))).kind).toBe('signed-out');
+    const shapeless = vi.fn().mockResolvedValue({ ok: true, fullId: 'c1' });
+    expect((await failureOf(clientWith({ put: shapeless }).publishReport(RUN_ID))).kind).toBe('failed');
+  });
+
+  it('publishes a comparison with a PUT to bob-compare, and refuses one that has not finished', async () => {
+    const put = vi.fn().mockResolvedValue({ ok: true, publicId: 'p1', path: '/p/u/u1/bob-compare-x' });
+    expect(await clientWith({ put }).publishComparison(RUN_ID)).toEqual({
+      publicId: 'p1',
+      path: '/p/u/u1/bob-compare-x',
+    });
+    expect(put.mock.calls[0][0]).toBe('/api/premium-bob/bob-compare');
+    expect(put.mock.calls[0][2].params).toEqual({ id: RUN_ID });
+    const line = 'This comparison is not finished yet. Share it once both sides are done.';
+    const unfinished = vi.fn().mockRejectedValue(httpError(409, { ok: false, error: line }));
+    expect((await failureOf(clientWith({ put: unfinished }).publishComparison(RUN_ID))).toFailure()).toEqual({
+      ok: false,
+      kind: 'refused',
+      error: line,
+    });
+    const missing = vi.fn().mockRejectedValue(httpError(404, { ok: false, error: 'Comparison not found.' }));
+    expect(await failureOf(clientWith({ put: missing }).publishComparison(RUN_ID))).toMatchObject({
+      kind: 'failed',
+      message: 'Comparison not found.',
+    });
   });
 
   it('probes availability without starting anything', async () => {

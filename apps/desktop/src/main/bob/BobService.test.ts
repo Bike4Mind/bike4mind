@@ -1,18 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BobApiError, type BobApiClient } from './BobApiClient';
 import type { BobRunPoller } from './BobRunPoller';
-import { BobService } from './BobService';
+import { BobService, bobReportFileName, bobWebLink, type BobChooseSaveFile } from './BobService';
 
 const RUN_ID = '0b9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
 
 function serviceWith(client: Partial<Record<keyof BobApiClient, unknown>> | null, scope: { key: string | null }) {
   const poller = { watch: vi.fn(async () => undefined), unwatch: vi.fn(), stopAll: vi.fn() };
   const payer = vi.fn(async () => ({ organization_id: 'org1' as string | null }));
+  const api = client as unknown as BobApiClient | null;
   const service = new BobService({
-    client: () => client as unknown as BobApiClient | null,
+    client: () => api,
     scopeKey: () => scope.key,
     payer,
     poller: poller as unknown as BobRunPoller,
+    reportSession: () => {
+      const key = scope.key;
+      return key && api
+        ? { client: api, webBase: 'https://app.example.com', isCurrent: () => scope.key === key }
+        : null;
+    },
   });
   return { service, poller, payer };
 }
@@ -137,6 +144,106 @@ describe('BobService', () => {
     expect(saveReader).not.toHaveBeenCalled();
     expect(deletePanel).not.toHaveBeenCalled();
     expect(classify).not.toHaveBeenCalled();
+  });
+
+  it('builds the web link for a published report on the signed-in server', async () => {
+    const publishReport = vi
+      .fn()
+      .mockResolvedValue({ fullId: 'c1', fullPath: '/p/o/org1/bob-report-c1', fullVisibility: 'organization' });
+    const { service } = serviceWith({ publishReport }, { key: 'srv|u1' });
+    expect(await service.publishReport(RUN_ID)).toEqual({
+      ok: true,
+      share: { url: 'https://app.example.com/p/o/org1/bob-report-c1', visibility: 'organization', republished: false },
+    });
+    expect(publishReport).toHaveBeenCalledWith(RUN_ID);
+  });
+
+  it('builds a private link for a published comparison', async () => {
+    const publishComparison = vi.fn().mockResolvedValue({ publicId: 'p1', path: '/p/u/u1/bob-compare-x' });
+    const { service } = serviceWith({ publishComparison }, { key: 'srv|u1' });
+    expect(await service.publishComparison(RUN_ID)).toEqual({
+      ok: true,
+      share: { url: 'https://app.example.com/p/u/u1/bob-compare-x', visibility: 'private', republished: false },
+    });
+  });
+
+  it('discards a web copy result when its session has since closed', async () => {
+    const scope = { key: 'srv|u1' as string | null };
+    let finish: (copy: unknown) => void = () => {};
+    const publishReport = vi.fn(() => new Promise(resolve => (finish = resolve)));
+    const { service } = serviceWith({ publishReport }, scope);
+    const pending = service.publishReport(RUN_ID);
+    scope.key = null;
+    finish({ fullId: 'c1', fullPath: '/p/u/u1/r', fullVisibility: 'private' });
+    expect(await pending).toMatchObject({ ok: false, kind: 'signed-out' });
+  });
+
+  it('refuses a published path that leaves the server', async () => {
+    const publishComparison = vi.fn().mockResolvedValue({ publicId: 'p1', path: '//evil.example/x' });
+    const { service } = serviceWith({ publishComparison }, { key: 'srv|u1' });
+    expect((await service.publishComparison(RUN_ID)).ok).toBe(false);
+    expect(bobWebLink('https://app.example.com', 'https://evil.example/x')).toBeNull();
+  });
+
+  it('saves the report markdown under the web file name, and reports a cancel', async () => {
+    const getRun = vi.fn().mockResolvedValue({
+      runId: RUN_ID,
+      url: 'https://www.acme.io/pricing',
+      status: 'ok',
+      createdAt: '2026-12-17T10:00:00.000Z',
+      appPath: '/bob',
+      reportMarkdown: '# Report',
+    });
+    const { service } = serviceWith({ getRun }, { key: 'srv|u1' });
+    const write = vi.fn(async (_content: string) => {});
+    const choose = vi.fn<BobChooseSaveFile>().mockResolvedValueOnce(write).mockResolvedValueOnce(null);
+    expect(await service.downloadReport(RUN_ID, choose)).toEqual({ ok: true, saved: true });
+    expect(choose).toHaveBeenCalledWith('bob-report-acme-io-pricing-2026-12-17.md');
+    expect(write).toHaveBeenCalledExactlyOnceWith('# Report');
+    expect(await service.downloadReport(RUN_ID, choose)).toEqual({ ok: true, saved: false });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(bobReportFileName('acme.io', '2026-12-17')).toBe('bob-report-acme-io-2026-12-17.md');
+  });
+
+  it('requires the report session to remain current when it offers and completes a save', async () => {
+    const report = { status: 'ok', url: 'https://site.example', createdAt: '2026-12-17', reportMarkdown: '# Report' };
+    const scope = { key: 'srv|u1' as string | null };
+    const getRun = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        scope.key = null;
+        return report;
+      })
+      .mockResolvedValue(report);
+    const write = vi.fn(async () => {});
+    const choose = vi.fn<BobChooseSaveFile>(async () => {
+      scope.key = null;
+      return write;
+    });
+    const { service } = serviceWith({ getRun }, scope);
+
+    expect(await service.downloadReport(RUN_ID, choose)).toMatchObject({ ok: false, kind: 'signed-out' });
+    expect(choose).not.toHaveBeenCalled();
+
+    scope.key = 'srv|u1';
+    expect(await service.downloadReport(RUN_ID, choose)).toMatchObject({ ok: false, kind: 'signed-out' });
+    expect(choose).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('validates share and download payloads before any request', async () => {
+    const publishReport = vi.fn();
+    const publishComparison = vi.fn();
+    const getRun = vi.fn();
+    const save = vi.fn();
+    const { service } = serviceWith({ publishReport, publishComparison, getRun }, { key: 'srv|u1' });
+    expect((await service.publishReport('nope')).ok).toBe(false);
+    expect((await service.publishComparison({ id: RUN_ID })).ok).toBe(false);
+    expect((await service.downloadReport('../x', save)).ok).toBe(false);
+    expect(publishReport).not.toHaveBeenCalled();
+    expect(publishComparison).not.toHaveBeenCalled();
+    expect(getRun).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('validates history, change and delete payloads before any request', async () => {
