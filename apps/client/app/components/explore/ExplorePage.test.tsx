@@ -398,6 +398,25 @@ describe('ExplorePage', () => {
       }
     );
 
+    it('closes when the open page leaves the list, and stays closed when it comes back', () => {
+      mockQuery({ data: pages([item('a'), item('b')]) });
+      const onSearchChange = vi.fn();
+      const view = render(<ExplorePage search={{ tab: 'new' }} onSearchChange={onSearchChange} />, {
+        wrapper: TestWrapper,
+      });
+      const opener = screen.getAllByTestId('explore-card')[1];
+      fireEvent.click(opener);
+      expect(quickLook()?.getAttribute('aria-label')).toBe('Quick look: Page b');
+
+      mockQuery({ data: pages([item('a')]) });
+      view.rerender(<ExplorePage search={{ tab: 'new', lens: 'hot' }} onSearchChange={onSearchChange} />);
+      expect(quickLook()).toBeNull();
+
+      mockQuery({ data: pages([item('a'), item('b')]) });
+      view.rerender(<ExplorePage search={{ tab: 'new' }} onSearchChange={onSearchChange} />);
+      expect(quickLook()).toBeNull();
+    });
+
     it('steps through the whole list, spotlight included, with the arrow keys', () => {
       mockQuery({ data: pages([item('a'), item('b')]) });
       renderPage();

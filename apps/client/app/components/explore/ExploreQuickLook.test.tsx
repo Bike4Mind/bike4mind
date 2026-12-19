@@ -119,6 +119,16 @@ describe('ExploreQuickLook', () => {
       expect(h.navigate).toHaveBeenCalledWith({ to: '/report/$id', params: { id: 'a' } });
     });
 
+    it('Esc closes only the menu, not the dialog', async () => {
+      const { onClose } = renderQuickLook(0);
+      fireEvent.click(screen.getByTestId('explore-quicklook-more-btn'));
+      const copy = await screen.findByTestId('explore-quicklook-copy-link-btn');
+      fireEvent.keyDown(copy, { key: 'Escape' });
+      expect(onClose).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByTestId('explore-quicklook-copy-link-btn')).toBeNull());
+      expect(screen.getByTestId('explore-quicklook')).toBeTruthy();
+    });
+
     it('leaves out View profile for an organization page with no named author', async () => {
       renderQuickLook(0, [
         item('a', {

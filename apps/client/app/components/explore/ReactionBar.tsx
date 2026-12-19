@@ -48,7 +48,7 @@ function ReactionButton({ type, count, pressed, disabled, onToggle }: ReactionBu
 
 /** All four reactions as toggles, in lens order. Disabled on the viewer's own page. */
 export function ReactionBar({ item }: { item: ExploreItem }) {
-  const { mutate } = useToggleReaction();
+  const { mutate } = useToggleReaction(item.publicId);
   return (
     <Box role="group" aria-label="Reactions" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
       {REACTION_ORDER.map(type => {
@@ -60,7 +60,7 @@ export function ReactionBar({ item }: { item: ExploreItem }) {
             count={item.reactionCounts[type]}
             pressed={pressed}
             disabled={item.isOwn}
-            onToggle={() => mutate({ publicId: item.publicId, type, on: !pressed })}
+            onToggle={() => mutate({ type, on: !pressed })}
           />
         );
       })}

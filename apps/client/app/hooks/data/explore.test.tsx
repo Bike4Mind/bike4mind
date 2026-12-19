@@ -43,60 +43,130 @@ function setup() {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  const { result } = renderHook(() => useToggleReaction(), { wrapper });
+  const { result } = renderHook(() => useToggleReaction('a'), { wrapper });
   const cached = (key: unknown[], publicId: string) =>
     client
       .getQueryData<InfiniteData<ExploreResponse>>(key)
       ?.pages.flatMap(page => page.items)
       .find(entry => entry.publicId === publicId);
-  return { result, cached };
+  return { client, result, cached };
 }
+
+type Deferred = { promise: Promise<unknown>; resolve: (value: unknown) => void; reject: (error: unknown) => void };
+function deferred(): Deferred {
+  let resolve: Deferred['resolve'] = () => undefined;
+  let reject: Deferred['reject'] = () => undefined;
+  const promise = new Promise((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+const counts = (useful: number) => ({ hot: 0, useful, beautiful: 0, mindblown: 0 });
 
 describe('useToggleReaction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('PUTs a new reaction and updates every cached list at once', async () => {
-    let resolve: (value: unknown) => void = () => undefined;
-    h.put.mockReturnValue(new Promise(done => (resolve = done)));
+  it('updates every cached list before the PUT answers, then takes the server totals', async () => {
+    const put = deferred();
+    h.put.mockReturnValue(put.promise);
     const { result, cached } = setup();
 
-    act(() => result.current.mutate({ publicId: 'a', type: 'useful', on: true }));
+    act(() => result.current.mutate({ type: 'useful', on: true }));
 
-    await waitFor(() => expect(cached(KEY_A, 'a')?.reactionCounts.useful).toBe(4));
+    expect(cached(KEY_A, 'a')?.reactionCounts.useful).toBe(4);
     expect(cached(KEY_A, 'a')?.myReactions).toEqual(['useful']);
     expect(cached(KEY_B, 'a')?.reactionCounts.useful).toBe(4);
     expect(cached(KEY_A, 'b')?.reactionCounts.useful).toBe(3);
-    expect(h.put).toHaveBeenCalledWith('/api/publish/artifacts/a/reactions/useful');
+    await waitFor(() => expect(h.put).toHaveBeenCalledWith('/api/publish/artifacts/a/reactions/useful'));
 
-    act(() =>
-      resolve({
-        data: { reactionCounts: { hot: 0, useful: 9, beautiful: 0, mindblown: 0 }, myReactions: ['useful'] },
-      })
-    );
+    act(() => put.resolve({ data: { reactionCounts: counts(9), myReactions: ['useful'] } }));
     await waitFor(() => expect(cached(KEY_A, 'a')?.reactionCounts.useful).toBe(9));
     expect(h.toastError).not.toHaveBeenCalled();
   });
 
+  it('does not cancel an in-flight Explore fetch', async () => {
+    h.put.mockReturnValue(new Promise(() => undefined));
+    const { client, result } = setup();
+    const cancel = vi.spyOn(client, 'cancelQueries');
+    act(() => result.current.mutate({ type: 'useful', on: true }));
+    await waitFor(() => expect(h.put).toHaveBeenCalled());
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
   it('DELETEs a reaction the viewer takes back', async () => {
-    h.del.mockResolvedValue({
-      data: { reactionCounts: { hot: 0, useful: 2, beautiful: 0, mindblown: 0 }, myReactions: [] },
-    });
+    h.del.mockResolvedValue({ data: { reactionCounts: counts(2), myReactions: [] } });
     const { result } = setup();
-    await act(() => result.current.mutateAsync({ publicId: 'a', type: 'useful', on: false }));
+    await act(() => result.current.mutateAsync({ type: 'useful', on: false }));
     expect(h.del).toHaveBeenCalledWith('/api/publish/artifacts/a/reactions/useful');
   });
 
-  it('rolls back and shows the toast when saving fails', async () => {
-    h.put.mockRejectedValue(new Error('boom'));
-    const { result, cached } = setup();
+  it('rolls back only the failed toggle and shows the toast', async () => {
+    const put = deferred();
+    h.put.mockReturnValue(put.promise);
+    const { client, result, cached } = setup();
 
-    act(() => result.current.mutate({ publicId: 'a', type: 'hot', on: true }));
+    act(() => result.current.mutate({ type: 'hot', on: true }));
+    expect(cached(KEY_A, 'a')?.reactionCounts.hot).toBe(1);
+    expect(cached(KEY_A, 'a')?.myReactions).toEqual(['hot']);
+
+    // Meanwhile another page's count moves and a new page of results loads.
+    act(() => {
+      client.setQueryData<InfiniteData<ExploreResponse>>(KEY_A, pages =>
+        pages
+          ? {
+              pageParams: [0, 24],
+              pages: [
+                {
+                  ...pages.pages[0],
+                  items: pages.pages[0].items.map(entry =>
+                    entry.publicId === 'b' ? { ...entry, reactionCounts: counts(7) } : entry
+                  ),
+                },
+                { items: [item('c')], nextSkip: null },
+              ],
+            }
+          : pages
+      );
+    });
+
+    await act(async () => {
+      put.reject(new Error('boom'));
+      await put.promise.catch(() => undefined);
+    });
 
     await waitFor(() => expect(h.toastError).toHaveBeenCalledWith("Couldn't save your reaction. Try again."));
     expect(cached(KEY_A, 'a')?.reactionCounts.hot).toBe(0);
     expect(cached(KEY_A, 'a')?.myReactions).toEqual([]);
     expect(cached(KEY_B, 'a')?.reactionCounts.hot).toBe(0);
+    expect(cached(KEY_A, 'b')?.reactionCounts.useful).toBe(7);
+    expect(cached(KEY_A, 'c')).toBeTruthy();
+  });
+
+  it('sends toggles on one page in order, and the last answer wins', async () => {
+    const put = deferred();
+    h.put.mockReturnValue(put.promise);
+    const del = deferred();
+    h.del.mockReturnValue(del.promise);
+    const { result, cached } = setup();
+
+    act(() => result.current.mutate({ type: 'useful', on: true }));
+    act(() => result.current.mutate({ type: 'useful', on: false }));
+    expect(cached(KEY_A, 'a')?.reactionCounts.useful).toBe(3);
+    await waitFor(() => expect(h.put).toHaveBeenCalled());
+    expect(h.del).not.toHaveBeenCalled();
+
+    act(() => put.resolve({ data: { reactionCounts: counts(4), myReactions: ['useful'] } }));
+    await waitFor(() => expect(h.del).toHaveBeenCalled());
+    // The PUT's answer is not written while the DELETE is still out.
+    expect(cached(KEY_A, 'a')?.reactionCounts.useful).toBe(3);
+    expect(cached(KEY_A, 'a')?.myReactions).toEqual([]);
+
+    act(() => del.resolve({ data: { reactionCounts: counts(2), myReactions: [] } }));
+    await waitFor(() => expect(cached(KEY_A, 'a')?.reactionCounts.useful).toBe(2));
+    expect(cached(KEY_A, 'a')?.myReactions).toEqual([]);
   });
 });

@@ -48,7 +48,7 @@ export function useExplorePages(search: ExploreSearch) {
   });
 }
 
-export type ToggleReactionInput = { publicId: string; type: ExploreReactionType; on: boolean };
+export type ToggleReactionInput = { type: ExploreReactionType; on: boolean };
 type ReactionState = { reactionCounts: ExploreReactionCounts; myReactions: ExploreReactionType[] };
 type ExplorePages = InfiniteData<ExploreResponse>;
 
@@ -56,7 +56,7 @@ export const REACTION_FAILED_MESSAGE = "Couldn't save your reaction. Try again."
 
 function toggled(item: ExploreItem, type: ExploreReactionType, on: boolean): ReactionState {
   const had = item.myReactions.includes(type);
-  if (had === on) return item;
+  if (had === on) return { reactionCounts: item.reactionCounts, myReactions: item.myReactions };
   const delta = on ? 1 : -1;
   return {
     reactionCounts: { ...item.reactionCounts, [type]: Math.max(0, item.reactionCounts[type] + delta) },
@@ -75,34 +75,45 @@ function patchItem(pages: ExplorePages | undefined, publicId: string, patch: (it
   };
 }
 
+const reactionMutationKey = (publicId: string) => ['explore-reaction', publicId];
+
 /**
- * Give (`on`) or take back a reaction. Every cached Explore list shows it at once; a failure restores
- * them and says so. The server's answer replaces the guess, without a refetch that would reorder the list.
+ * Give (`on`) or take back a reaction on one page. Every cached Explore list shows it at once; a failure
+ * undoes just that toggle and says so. Requests for one page run in order (the mutation scope), so a
+ * slow PUT can never land after the DELETE that followed it. The last answer replaces the guess,
+ * without a refetch that would reorder the list.
  */
-export function useToggleReaction() {
+export function useToggleReaction(publicId: string) {
   const queryClient = useQueryClient();
+  const mutationKey = reactionMutationKey(publicId);
+  const patchAll = (patch: (item: ExploreItem) => ReactionState) =>
+    queryClient.setQueriesData<ExplorePages>({ queryKey: [EXPLORE_KEY] }, pages => patchItem(pages, publicId, patch));
+
   return useMutation({
-    mutationFn: async ({ publicId, type, on }: ToggleReactionInput) => {
+    mutationKey,
+    scope: { id: `explore-reaction:${publicId}` },
+    mutationFn: async ({ type, on }: ToggleReactionInput) => {
       const path = `/api/publish/artifacts/${encodeURIComponent(publicId)}/reactions/${type}`;
       const response = on ? await api.put<ReactionState>(path) : await api.delete<ReactionState>(path);
       return response.data;
     },
-    onMutate: async ({ publicId, type, on }) => {
-      await queryClient.cancelQueries({ queryKey: [EXPLORE_KEY] });
-      const snapshot = queryClient.getQueriesData<ExplorePages>({ queryKey: [EXPLORE_KEY] });
-      queryClient.setQueriesData<ExplorePages>({ queryKey: [EXPLORE_KEY] }, pages =>
-        patchItem(pages, publicId, item => toggled(item, type, on))
-      );
-      return { snapshot };
+    // No cancelQueries: it would also cancel a next-page fetch, and the answer is written back anyway.
+    onMutate: ({ type, on }) => {
+      let changed = false;
+      patchAll(item => {
+        changed ||= item.myReactions.includes(type) !== on;
+        return toggled(item, type, on);
+      });
+      return { changed };
     },
-    onError: (_error, _input, context) => {
-      context?.snapshot.forEach(([key, pages]) => queryClient.setQueryData(key, pages));
+    onError: (_error, { type, on }, context) => {
+      if (context?.changed) patchAll(item => toggled(item, type, !on));
       toast.error(REACTION_FAILED_MESSAGE);
     },
-    onSuccess: (state, { publicId }) => {
-      queryClient.setQueriesData<ExplorePages>({ queryKey: [EXPLORE_KEY] }, pages =>
-        patchItem(pages, publicId, () => ({ reactionCounts: state.reactionCounts, myReactions: state.myReactions }))
-      );
+    onSuccess: state => {
+      // A later toggle on this page is still queued: its own answer will be the final word.
+      if (queryClient.isMutating({ mutationKey }) > 1) return;
+      patchAll(() => ({ reactionCounts: state.reactionCounts, myReactions: state.myReactions }));
     },
   });
 }

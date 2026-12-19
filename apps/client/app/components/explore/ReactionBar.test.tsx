@@ -54,9 +54,9 @@ describe('ReactionBar', () => {
   it('gives a reaction the viewer has not given, and takes back one they have', () => {
     render(<ReactionBar item={item()} />, { wrapper: TestWrapper });
     fireEvent.click(screen.getByTestId('reaction-bar-hot-btn'));
-    expect(h.mutate).toHaveBeenLastCalledWith({ publicId: 'a', type: 'hot', on: true });
+    expect(h.mutate).toHaveBeenLastCalledWith({ type: 'hot', on: true });
     fireEvent.click(screen.getByTestId('reaction-bar-useful-btn'));
-    expect(h.mutate).toHaveBeenLastCalledWith({ publicId: 'a', type: 'useful', on: false });
+    expect(h.mutate).toHaveBeenLastCalledWith({ type: 'useful', on: false });
   });
 
   it('disables every reaction on the viewer own page, with the tooltip', async () => {

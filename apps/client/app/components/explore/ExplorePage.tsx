@@ -282,6 +282,10 @@ function useQuickLook(items: ExploreItem[]) {
   const close = useCallback(() => setOpenId(null), []);
   const step = useCallback((next: number) => setOpenId(items[next]?.publicId ?? null), [items]);
 
+  // The open page left the list (Back changed the lens or tag): close for good, so it cannot reopen
+  // by itself when the page comes back. Set during render, React's pattern for state that follows props.
+  if (openId !== null && index < 0) setOpenId(null);
+
   useEffect(() => {
     if (openId !== null) return;
     if (openerRef.current?.isConnected) openerRef.current.focus();

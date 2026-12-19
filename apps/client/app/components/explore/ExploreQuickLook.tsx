@@ -52,7 +52,15 @@ function QuickLookMenu({ item }: { item: ExploreItem }) {
       >
         <MoreHorizIcon />
       </MenuButton>
-      <Menu placement="bottom-end" size="sm" sx={{ zIndex: 'var(--joy-zIndex-modal)' }}>
+      <Menu
+        placement="bottom-end"
+        size="sm"
+        // The menu is portalled, but React still bubbles its keys to the Modal: Esc must close the menu only.
+        onKeyDown={event => {
+          if (event.key === 'Escape') event.stopPropagation();
+        }}
+        sx={{ zIndex: 'var(--joy-zIndex-modal)' }}
+      >
         <MenuItem
           onClick={() => void copyTextWithToast(new URL(item.url, window.location.origin).href, 'Link copied')}
           data-testid="explore-quicklook-copy-link-btn"
