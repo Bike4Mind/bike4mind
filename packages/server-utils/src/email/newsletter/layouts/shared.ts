@@ -61,7 +61,7 @@ export const PORTRAIT_MAX = { hero: 280, inline: 220 };
 const NEWS_LOGO_SIDE_MAX = 48;
 const DEFAULT_POWERED_BY_LABEL = 'Powered by';
 export const MONO = "'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace";
-export const DOT = '&nbsp;&middot;&nbsp;';
+export const DOT = ' &nbsp;&middot;&nbsp; ';
 
 const MONTH_NAMES = [
   'January',
@@ -710,7 +710,7 @@ function footerRows(ctx: RenderContext): string {
       `<a href="{{unsubscribeUrl}}" target="_blank" style="color:${t.muted};text-decoration:underline;">Unsubscribe</a>`,
       small
     ),
-    paragraph(ctx, `${quiet(f.entity)}${DOT}${quiet(f.postalAddress)}`, { ...small, margin: '0' }),
+    paragraph(ctx, `${quiet(f.entity)} &middot; ${quiet(f.postalAddress)}`, { ...small, margin: '0' }),
   ].join('');
   return row(inner, { padding: '30px 40px 44px', align: 'center' });
 }

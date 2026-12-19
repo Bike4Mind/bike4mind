@@ -1,52 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { NewsletterIssueSchema, type NewsletterIssue } from '@bike4mind/common';
 import { renderNewsletterIssue, type NewsletterRenderOptions } from './renderNewsletterIssue';
+import { SAMPLE_ASSET_URL_PREFIX as PREFIX, SAMPLE_HERO_IMAGE as HERO, SAMPLE_ISSUE } from './__fixtures__/sampleIssue';
 
-const PREFIX = 'https://cdn.example.com/email-assets';
 const OPTS: NewsletterRenderOptions = { assetUrlPrefix: PREFIX, month: '2026-12' };
-const HERO = `${PREFIX}/newsletters/2026-12/hero.png`;
 
-const SAMPLE: NewsletterIssue = NewsletterIssueSchema.parse({
-  id: 'acme-a-2026-12',
-  product: 'acme',
-  take: 'a',
-  layout: 'dispatch',
-  subject: 'Sample subject line',
-  preheader: 'Sample preheader that runs long enough to fill the inbox preview.',
-  title: 'Sample title',
-  subtitle: 'Sample subtitle',
-  hero: { image: null, alt: 'Sample alt text', caption: 'Sample caption', placeholder: 'Hero art wanted' },
-  poweredBy: { label: 'Voice by', name: 'Example Voice', url: 'https://voice.example.com/' },
-  intro: ['Sample paragraph one with a [link](https://example.com/a).', 'Sample paragraph two.'],
-  anchorSteps: [
-    { title: '1. Sample step: start here', body: 'Step body one.' },
-    { title: 'Sample step: then this', body: 'Step body two.' },
-  ],
-  brief: {
-    whatsNew: 'Sample: the new thing',
-    whoFor: 'Everyone',
-    link: 'https://example.com/brief',
-    expires: '[OFFER ENDS?]',
-  },
-  cta: { label: 'Sample button label', url: 'https://example.com/start', note: 'No card needed.' },
-  features: [{ title: 'Feature one', body: 'Feature body.', url: 'https://example.com/f1' }],
-  siblings: [
-    { name: 'Sibling one', blurb: 'Blurb one.', url: 'https://one.example.com/' },
-    { name: 'Sibling two', blurb: 'Blurb two.', url: 'https://two.example.com/' },
-  ],
-  industry: [
-    { headline: 'News headline', body: 'News body.', url: 'https://news.example.com/story', source: 'Example News' },
-  ],
-  longform: { title: 'Long read', blurb: 'Long blurb.', url: 'https://example.com/long' },
-  fofPick: { name: 'Pick', blurb: 'Pick blurb.', url: 'https://pick.example.com/', licence: 'MIT' },
-  signoff: { text: 'Thanks for reading.', name: 'The Team', role: 'Example Co' },
-  footer: {
-    entity: 'Example Co',
-    postalAddress: '1 Example Street, Example City',
-    whySubscribed: 'You signed up at example.com.',
-    missionLine: 'Tools for thinking.',
-  },
-});
+const SAMPLE: NewsletterIssue = NewsletterIssueSchema.parse(SAMPLE_ISSUE);
 const LAYOUTS = ['dispatch', 'letter', 'brief'] as const;
 
 const issue = (overrides: Partial<NewsletterIssue> = {}): NewsletterIssue => ({
@@ -99,7 +58,7 @@ describe('renderNewsletterIssue', () => {
   });
 
   it('renders a labelled placeholder box, with a warning, when the hero image is null', () => {
-    const out = render();
+    const out = render({ hero: { ...SAMPLE.hero, image: null } });
     expect(out.html).toContain('Image placeholder');
     expect(out.html).toContain('Hero art wanted');
     expect(out.problems).toContainEqual(expect.objectContaining({ severity: 'warning', code: 'hero_placeholder' }));
