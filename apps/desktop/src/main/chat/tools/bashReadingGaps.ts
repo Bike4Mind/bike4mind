@@ -265,9 +265,10 @@ function closesUnlikeBash(root: Node, source: string): boolean {
 const TEXT_ONLY = new Set(['raw_string', 'string', 'heredoc_body', 'comment', 'ansi_c_string']);
 
 /**
- * Whether a backslash-newline begins a line (the script's first or after a newline) outside quoted text and a
- * here-doc body. The parse joins the two lines into one command, while bash removes the pair and runs the second
- * line as a command of its own (`:\n\\\nk1` runs `k1`). Inside `$( )` it is still a command position, so it counts.
+ * Whether a backslash begins a line (the script's first or after a newline), or is followed by a CR anywhere, outside
+ * quoted text and a here-doc body. At a line start bash removes a backslash-newline and runs the next line as its own
+ * command (`:\n\\\nk1` runs `k1`), or reads `\k1` as the command `k1`, while the parse keeps one command. Before a CR
+ * bash escapes the CR and the LF ends the command, while the parse joins the lines. Inside `$( )` it still counts.
  */
 function continuationStartsLine(root: Node, source: string): boolean {
   // Read from the source, as heredocBodyMisread does: the parse can hand a body line that starts with a backslash
@@ -279,8 +280,8 @@ function continuationStartsLine(root: Node, source: string): boolean {
     return [{ from: source.indexOf('\n', start.endIndex), to: close ? close.startIndex : redirect.endIndex }];
   });
   for (let at = source.indexOf('\\'); at !== -1; at = source.indexOf('\\', at + 1)) {
-    if (at > 0 && source[at - 1] !== '\n') continue;
-    if (!endsLine(source, at)) continue;
+    // A backslash that starts a line, or that precedes a CR anywhere: the parse joins or splits these unlike bash.
+    if (!(at === 0 || source[at - 1] === '\n' || source[at + 1] === '\r')) continue;
     if (bodies.some(body => body.from < at && at < body.to)) continue;
     let node: Node | null = root.descendantForIndex(at);
     while (node && !TEXT_ONLY.has(node.type) && node.type !== 'command_substitution') node = node.parent;
