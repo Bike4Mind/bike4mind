@@ -99,7 +99,16 @@ export function ExploreSpotlight({
             {tags.length > 0 && ` \u00b7 ${tags.join(', ')}`}
           </Typography>
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, whiteSpace: 'nowrap' }}>
+        <Box
+          sx={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            columnGap: 1.5,
+            rowGap: 0.75,
+            whiteSpace: 'nowrap',
+          }}
+        >
           <Typography
             level="body-sm"
             textColor="text.secondary"
