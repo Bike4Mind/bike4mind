@@ -341,7 +341,11 @@ describe('delivery outcome write-back', () => {
 
   it('records a delivered send against its ref', async () => {
     await sendWithRef();
-    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(ref, { ok: true, at: expect.any(Date) });
+    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(ref, {
+      ok: true,
+      at: expect.any(Date),
+      messageId: 'synthetic-id',
+    });
   });
 
   it('records a failed send and still throws so the event is retried', async () => {
@@ -384,7 +388,11 @@ describe('delivery outcome write-back', () => {
   it('routes an incident alert ref to the write-back unchanged', async () => {
     const incidentRef = { kind: 'incidentAlert', incidentId: 'incident-1', alert: 'escalation' };
     await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref: incidentRef });
-    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(incidentRef, { ok: true, at: expect.any(Date) });
+    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(incidentRef, {
+      ok: true,
+      at: expect.any(Date),
+      messageId: 'synthetic-id',
+    });
   });
 
   it('writes nothing back for mail published without a ref', async () => {

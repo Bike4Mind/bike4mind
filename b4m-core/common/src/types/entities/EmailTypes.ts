@@ -4,11 +4,26 @@ import type { EmailRecipientFilter } from '../../schemas/emailRecipientFilter';
 
 // ================== ENUMS ==================
 
-/** What the transport did with one message: `at` is when it accepted it. */
-export type EmailDeliveryOutcome = { ok: true; at: Date } | { ok: false; error: string };
+/**
+ * What the transport did with one message: `at` is when it accepted it. `messageId` is the
+ * provider's id for the message, the key SES bounce and complaint events are matched back by.
+ */
+export type EmailDeliveryOutcome = { ok: true; at: Date; messageId?: string } | { ok: false; error: string };
 
 /** Why an address stopped receiving campaign mail without the reader asking (SES feedback). */
 export type EmailSuppressionReason = 'bounce' | 'complaint';
+
+/** A bounce or complaint SES reported for one sent message. */
+export interface EmailSendFeedback {
+  kind: 'bounce' | 'complaint';
+  /** SES bounceType (Permanent, Transient, Undetermined) or complaintFeedbackType. */
+  type?: string;
+  /** SES bounceSubType, e.g. General, NoEmail, MailboxFull. */
+  subType?: string;
+  /** SES feedbackId; one per bounce or complaint report. */
+  feedbackId: string;
+  at: Date;
+}
 
 export enum EmailJobStatus {
   DRAFT = 'draft',
@@ -237,6 +252,10 @@ export interface IEmailSendAttempt {
   // Batch send lease and sent marker (apps/workers/src/queueHandlers/emailBatch.ts)
   claimedAt?: Date;
   sendAccepted?: { at: Date; queued: boolean };
+
+  // SES feedback (apps/workers/src/queueHandlers/sesFeedback.ts)
+  providerMessageId?: string;
+  feedback?: EmailSendFeedback;
 }
 
 /**
@@ -276,6 +295,11 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
   markSendAccepted: (id: string, accepted: { at: Date; queued: boolean }) => Promise<boolean>;
   markOpened: (trackingToken: string) => Promise<IEmailSendAttemptDocument | null>;
   recordClick: (trackingToken: string, link: string) => Promise<IEmailSendAttemptDocument | null>;
+  recordFeedback: (
+    providerMessageId: string,
+    feedback: EmailSendFeedback,
+    status?: EmailSendStatus.BOUNCED | EmailSendStatus.COMPLAINED
+  ) => Promise<{ jobId: string; applied: boolean } | null>;
   getJobSummary: (jobId: string) => Promise<{
     total: number;
     pending: number;
@@ -283,6 +307,10 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
     sent: number;
     failed: number;
     cancelled: number;
+    /** Subset of `failed`. */
+    bounced: number;
+    /** Subset of `sent`: a complaint is about mail that arrived. */
+    complained: number;
     testEmails: {
       total: number;
       pending: number;
@@ -290,6 +318,8 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
       sent: number;
       failed: number;
       cancelled: number;
+      bounced: number;
+      complained: number;
     };
   }>;
   cancelPendingAttempts: (jobId: string, userIds?: string[]) => Promise<number>;
@@ -383,6 +413,8 @@ export interface IEmailPreferencesRepository extends IBaseRepository<IEmailPrefe
    * re-subscribing must never undo a suppression.
    */
   clearGlobalUnsubscribe: (email: string, link?: ResubscribeLink) => Promise<ClearGlobalUnsubscribeResult>;
+  /** Stops all campaign mail to `email` after a permanent bounce or a complaint. Idempotent. */
+  suppress: (email: string, reason: EmailSuppressionReason, at: Date) => Promise<void>;
   /** The subset of `emails` (any case) whose address has a global unsubscribe set, lowercased. */
   findGloballyUnsubscribedEmails: (emails: string[]) => Promise<string[]>;
 }

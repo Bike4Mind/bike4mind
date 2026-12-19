@@ -103,7 +103,7 @@ export class EmailPreferencesRepository
       const updates: Record<string, string> = {};
       if (userId && !prefs.userId) updates.userId = userId;
       if (subscriberId && !prefs.subscriberId) updates.subscriberId = subscriberId;
-      prefs = await this.model.findByIdAndUpdate(prefs._id, updates, { returnDocument: 'after' });
+      prefs = await this.model.findByIdAndUpdate(prefs._id, updates, { returnDocument: 'after', runValidators: true });
     }
 
     return prefs!.toJSON();
@@ -128,7 +128,7 @@ export class EmailPreferencesRepository
         // Upserts skip validators, and unsubscribeToken is unique and not sparse: a missing one collides.
         $setOnInsert: { unsubscribeToken: randomUUID() },
       },
-      { upsert: true, setDefaultsOnInsert: true }
+      { upsert: true, setDefaultsOnInsert: true, runValidators: true }
     );
   }
 
@@ -141,13 +141,43 @@ export class EmailPreferencesRepository
       {
         upsert: true,
         setDefaultsOnInsert: true,
+        runValidators: true,
       }
     );
 
     // Ensure token exists for upserted documents
     await this.model.findOneAndUpdate(
       { email: normalizedEmail, unsubscribeToken: { $exists: false } },
-      { $set: { unsubscribeToken: randomUUID() } }
+      { $set: { unsubscribeToken: randomUUID() } },
+      { runValidators: true }
+    );
+  }
+
+  /**
+   * Suppression rides on globalUnsubscribe, so it takes effect where the audience is resolved (the
+   * campaign orchestrator, the audience preview and recipient lists); attempts already queued are
+   * not re-checked. suppressedAt/suppressionReason record why; the first reason is kept, and a
+   * reader's own unsubscribedAt is never overwritten.
+   */
+  async suppress(email: string, reason: EmailSuppressionReason, at: Date): Promise<void> {
+    const normalizedEmail = email.toLowerCase();
+    await this.model.updateOne(
+      { email: normalizedEmail },
+      {
+        $set: { globalUnsubscribe: true },
+        $setOnInsert: { unsubscribedCategories: [], unsubscribeToken: randomUUID() },
+      },
+      { upsert: true, runValidators: true }
+    );
+    await this.model.updateOne(
+      { email: normalizedEmail, suppressedAt: { $exists: false } },
+      { $set: { suppressedAt: at, suppressionReason: reason } },
+      { runValidators: true }
+    );
+    await this.model.updateOne(
+      { email: normalizedEmail, unsubscribedAt: { $exists: false } },
+      { $set: { unsubscribedAt: at } },
+      { runValidators: true }
     );
   }
 

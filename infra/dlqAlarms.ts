@@ -83,6 +83,7 @@ import {
 } from './eventBus';
 import { emailIngestionQueueDLQ, emailAnalysisQueueDLQ } from './emailIngestion';
 import { emailBatchQueueDLQ, emailJobQueueDLQ } from './emailMarketing';
+import { sesFeedbackQueueDLQ } from './sesFeedback';
 import {
   isMonitoredStage as _isMonitoredStage,
   bindDlqAlarmDimensions,
@@ -684,6 +685,16 @@ if (isMonitoredStage) {
       displayName: 'Young Account Spend Alert',
       application: 'Signup',
       queue: youngAccountSpendAlertDeadLetter.queue,
+    });
+  }
+
+  // Exists only on stages that send campaign mail (infra/sesFeedback.ts).
+  if (sesFeedbackQueueDLQ) {
+    createDlqAlarms({
+      label: 'ses-feedback',
+      displayName: 'SES Feedback',
+      application: 'EmailMarketing',
+      queue: sesFeedbackQueueDLQ,
     });
   }
 
