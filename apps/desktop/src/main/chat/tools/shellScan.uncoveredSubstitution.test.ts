@@ -68,6 +68,19 @@ describe('shell scan: substitution text no node, quote, comment or escape covers
     // A `$((` the parse does not read as arithmetic.
     'y=ab; echo ${y#$((k1) )}',
     'y=ab; echo "${y#$((k1) )}"',
+    // Single quotes inside double quotes are not quoting for the word operators.
+    `echo "\${y:-'$(k1)'}"`,
+    `echo "\${y-'$(k1)'}"`,
+    `y=; echo "\${y+'$(k1)'}"`,
+    `git commit -m "\${x:-'$(k1)'}"`,
+    `echo "\${y/a/'$(k1)'}"`,
+    `echo "\${y#'$(k1)'}"`,
+    'echo "${y:-\'`k1`\'}"',
+    // A backslash inside backticks is removed before the inner shell reads the text.
+    'x=`echo "\\$(k1)"`',
+    'echo "`echo "\\$(k1)"`"',
+    'echo "`echo "\\\\\\$(k1)"`"',
+    "x=`echo '\\$(k1)'`",
     // A nested backtick substitution.
     'echo `echo \\`k1\\``',
     // A backslash ending a covered node does not hide the text after it.

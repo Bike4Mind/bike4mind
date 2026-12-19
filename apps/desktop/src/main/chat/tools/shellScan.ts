@@ -1125,12 +1125,24 @@ function ansiCQuoted(root: Node, command: string): boolean {
 /** Text that starts a command or process substitution. */
 const SUBSTITUTION_START = /^(?:\$\(|`|[<>]\()/;
 
-/** Node types whose text bash never runs as a substitution. */
-const QUOTED_NODES = ['raw_string', 'ansi_c_string', 'comment'] as const;
+/**
+ * Whether bash reads a single-quoted or ANSI-C string node as quoted text. Inside double quotes, or a here-doc body,
+ * its quotes are not quoting for every parameter-expansion operator, and inside backticks a backslash in it is
+ * consumed before the inner shell reads it, so neither counts.
+ */
+function quotedText(node: Node): boolean {
+  for (let up = node.parent; up !== null; up = up.parent) {
+    if (up.type === 'string' || up.type === 'heredoc_body') return false;
+    if (up.type === 'command_substitution' || up.type === 'process_substitution') {
+      return !(up.text.startsWith('`') && node.text.includes('\\'));
+    }
+  }
+  return true;
+}
 
 /**
  * Whether the script holds substitution text (`$(`, a backtick, `<(`, `>(`) that no substitution node's own delimiters,
- * single-quoted string, comment, quoted here-doc body or backslash escape covers. Bash may run such text while the
+ * quoted string, comment, quoted here-doc body or backslash escape covers. Bash may run such text while the
  * scan lists no command for it, so the call is not fully read. A substitution node covers only its delimiters: its
  * content is checked like any other text, so a substitution nested in it is found too.
  */
@@ -1141,7 +1153,10 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
   const cover = (from: number, to: number): void => {
     covered.fill(1, Math.max(0, from - base), Math.max(0, to - base));
   };
-  for (const node of root.descendantsOfType([...QUOTED_NODES])) {
+  for (const node of root.descendantsOfType(['raw_string', 'ansi_c_string'])) {
+    if (node !== null && quotedText(node)) cover(node.startIndex, node.endIndex);
+  }
+  for (const node of root.descendantsOfType('comment')) {
     if (node !== null) cover(node.startIndex, node.endIndex);
   }
   // A backtick substitution has one delimiter at each end; the others open with two characters.
@@ -1171,9 +1186,8 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
   for (let at = 0; at < text.length; at++) {
     if (covered[at] === 1) continue;
     if (text[at] === '\\') {
-      // Inside backticks an escaped backtick opens a nested substitution.
-      if (backticked.has(at) && text[at + 1] === '`') return true;
-      at++;
+      // Inside backticks bash removes the backslash first, so what follows it is read as written.
+      if (!backticked.has(at)) at++;
       continue;
     }
     if (SUBSTITUTION_START.test(text.slice(at, at + 2))) return true;
