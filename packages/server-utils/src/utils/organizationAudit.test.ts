@@ -4,7 +4,7 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationAuditEventModel', ()
   ORGANIZATION_AUDIT_ACTIONS: ['policy.updated', 'api_key.created', 'api_key.revoked'],
   OrganizationAuditEventModel: { create },
 }));
-import { recordOrganizationAuditEvent } from './organizationAudit';
+import { organizationLifecycleAuditActions, recordOrganizationAuditEvent } from './organizationAudit';
 
 describe('organization audit writer contract', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -40,5 +40,15 @@ describe('organization audit writer contract', () => {
     await expect(
       recordOrganizationAuditEvent({ organizationId: 'org', actorUserId: 'actor', action: 'api_key.created' })
     ).rejects.toThrow('unavailable');
+  });
+});
+
+describe('organizationLifecycleAuditActions', () => {
+  it('files publisher list changes as a team-visible role change', () => {
+    expect(organizationLifecycleAuditActions['org.publishers.updated']).toBe('member.role_changed');
+  });
+
+  it('keeps the platform-only official publishing action out of the team log', () => {
+    expect(organizationLifecycleAuditActions['org.official_publishing.changed']).toBeUndefined();
   });
 });
