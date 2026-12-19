@@ -328,6 +328,9 @@ import { findStaleResults, historyRounds, sentHistory, toolResultContent } from 
 import { stalePlanReminder, unfinishedPlanReminder } from './planReminder';
 import { buildExploreContext, shouldOfferExplore } from './explore';
 import { MediaApiClient, type MediaRun } from './media/MediaApiClient';
+import type { BobApiClient } from '../bob/BobApiClient';
+import type { BobAvailability } from '@shared/bob';
+import { bobSleep } from './tools/bobTools';
 import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
@@ -477,6 +480,7 @@ import {
   type ToolReporter,
   type ToolSchema,
   type WebContext,
+  type BobContext,
 } from './tools/types';
 import {
   appendLiveToolChange,
@@ -824,6 +828,12 @@ export interface ChatServiceDeps {
   dependencies?: DependencyInstaller;
   /** A checkout kept ready per recently used project, so cutting a worktree is a switch. */
   spareWorktrees?: SpareWorktrees;
+  /** Bob for agents. Absent in tests; the Bob tools are then not offered. */
+  bob?: {
+    peekAvailability(): BobAvailability | undefined;
+    client(): BobApiClient | null;
+    baseUrl(): string;
+  };
   /** Where generated images and audio land. Absent in tests, which then have no generation tools. */
   media?: MediaStore;
   /**
@@ -4789,6 +4799,7 @@ export class ChatService {
         memory: undefined,
         skills: undefined,
         web: undefined,
+        bob: undefined,
         patchEdits: false,
         ask: false,
         attended: true,
@@ -6060,6 +6071,7 @@ export class ChatService {
             log: line => this.deps.logger.warn(line),
           })
         : undefined;
+      const bob = this.buildBobContext();
       // Started now and awaited where the tool list is built, so it overlaps the reads below.
       // Asked every turn that can generate, from a short cache: a server with no video model gets
       // no generate_video at all rather than one that fails when called.
@@ -6222,6 +6234,7 @@ export class ChatService {
               memory: !!memory,
               skills: !!skills,
               web: !!web,
+              bob: !!bob,
               // See ToolDefinition.interactive.
               ask,
               suggestions: !session.origin && !orchestrating,
@@ -6789,6 +6802,7 @@ export class ChatService {
                 memory,
                 skills,
                 web,
+                bob,
                 patchEdits,
                 ask,
                 attended,
@@ -7517,6 +7531,7 @@ export class ChatService {
       memory: MemoryStore | undefined;
       skills: SkillContext | undefined;
       web: WebContext | undefined;
+      bob: BobContext | undefined;
       /** Whether this turn's model edits with apply_patch rather than file_edit and file_write. */
       patchEdits: boolean;
       /** Whether a user is present to answer an ask_user card. */
@@ -7562,6 +7577,7 @@ export class ChatService {
       memory,
       skills,
       web,
+      bob,
       patchEdits,
       ask,
       attended,
@@ -7748,6 +7764,7 @@ export class ChatService {
           ...(memory ? { memory } : {}),
           ...(skills ? { skills } : {}),
           ...(web ? { web } : {}),
+          ...(bob ? { bob } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn
           // the user did not type nobody can have asked for the change.
@@ -10072,6 +10089,19 @@ export class ChatService {
       listVideoModels: async () => (await models?.listVideoModels()) ?? [],
       ...(this.deps.videoJobs ? { videoJobs: this.deps.videoJobs } : {}),
     };
+  }
+
+  /**
+   * The Bob tools' door, only when this server serves Bob for the signed-in account. Reads the
+   * cached answer and never waits on the probe, so a reply is not held up; the tools appear from
+   * the turn after the probe lands.
+   */
+  private buildBobContext(): BobContext | undefined {
+    const bob = this.deps.bob;
+    if (!bob || bob.peekAvailability() !== 'available') return undefined;
+    const client = bob.client();
+    if (!client) return undefined;
+    return { client, baseUrl: bob.baseUrl(), payer: currentBillingPayer, sleep: bobSleep };
   }
 
   /** The conversation's approval mode, or undefined (with a warning) when it cannot be read. */

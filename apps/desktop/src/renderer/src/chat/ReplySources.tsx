@@ -4,30 +4,9 @@ import Link from '@mui/joy/Link';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { TurnSource } from '@shared/webSearch';
-import { CODE_SPAN } from '@shared/webCitations';
 import { CitationChip, sourceTitle } from './CitationChip';
 import { routePrLink } from './prLinks';
 import { WebLinkContext } from './WebResults';
-import { findChipMarkers } from './markdown/citations';
-
-/** The sources a reply's text cites, in number order. Markers in code do not count. */
-export function citedSources(text: string, sources: readonly TurnSource[]): TurnSource[] {
-  if (sources.length === 0) return [];
-  const cited = new Set<number>();
-  for (const prose of text.split(CODE_SPAN)) {
-    for (const marker of findChipMarkers(prose)) {
-      for (const number of marker.numbers) cited.add(number.value);
-    }
-  }
-  return sources.filter(source => cited.has(source.n));
-}
-
-/** `text` with a trailing Sources block when it cites anything. */
-export function withSourcesBlock(text: string, sources: readonly TurnSource[]): string {
-  const cited = citedSources(text, sources);
-  if (cited.length === 0) return text;
-  return `${text}\n\nSources:\n${cited.map(source => `[${source.n}] ${source.title} - ${source.url}`).join('\n')}`;
-}
 
 function SourceRow({ source }: { source: TurnSource }) {
   const opener = useContext(WebLinkContext);

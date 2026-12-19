@@ -93,9 +93,11 @@ describe('loadLinkRuleFacts', () => {
       paying: false,
       partnerDomain: false,
       creditsSpent: 30,
+      spendKnown: true,
       ownedDomainCluster: { domain: 'corp-example.com', accounts: 3, spenders: 2 },
       adminHeldDomain: null,
       bannedSameDevice: 0,
+      campaign: null,
     });
   });
 
@@ -203,7 +205,7 @@ describe('loadLinkRuleFacts', () => {
       }),
     });
     const [facts] = await loadLinkRuleFacts(['u1'], config, deps, { warn: vi.fn() });
-    expect(facts).toMatchObject({ creditsSpent: 0, bannedSameDevice: null });
+    expect(facts).toMatchObject({ creditsSpent: 0, spendKnown: false, bannedSameDevice: null });
   });
 
   it('reads at most maxAccountsPerDetection accounts', async () => {
@@ -231,9 +233,11 @@ describe('loadLinkRuleFacts', () => {
       paying: true,
       partnerDomain: true,
       creditsSpent: 0,
+      spendKnown: false,
       ownedDomainCluster: null,
       adminHeldDomain: null,
       bannedSameDevice: null,
+      campaign: null,
     });
     expect(logger.warn).toHaveBeenCalled();
     expect(new Set(vi.mocked(deps.recordFactFailure).mock.calls.map(([fact]) => fact))).toEqual(
