@@ -192,7 +192,7 @@ export function BonusCard({
         <Typography level="title-sm" sx={{ flex: 1, minWidth: 0, color: 'admin.ink' }}>
           {copy.name}
           <Typography component="span" level="body-sm" sx={{ color: 'admin.inkMuted', fontWeight: 'normal' }}>
-            {meta.map(part => ` · ${part}`).join('')}
+            {meta.map(part => ` \u00b7 ${part}`).join('')}
           </Typography>
         </Typography>
         {dirty && (

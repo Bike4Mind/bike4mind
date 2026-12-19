@@ -431,6 +431,8 @@ describe('computed max spend and campaign totals', () => {
         }))
       );
     await deliver(5);
+    // The recount runs when the send completes, so the delivered count is final.
+    await EmailJob.updateOne({ _id: campaign.id }, { $set: { status: 'completed' } });
     // The recount lists the bonus while it is still a draft; then activation confirms 5 x 500 and
     // three more deliveries land before the recount writes its (now stale) draft cap of 8 x 500.
     const draftSnapshot = await gearPromotionRepository.listByCampaign(campaign);
@@ -676,7 +678,7 @@ describe('state transitions', () => {
     expect(mocks.audit).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({
-        action: 'settings.gear_promotion.updated',
+        action: 'settings.gear_promotion.max_spend_raised',
         changes: expect.arrayContaining([{ field: 'firstN', before: 10, after: 20 }]),
       })
     );
@@ -710,6 +712,89 @@ describe('state transitions', () => {
     const laterEnds = new Date(new Date(endsAt).getTime() + 7 * DAY_MS).toISOString();
     const moved = await call(route.item, 'PATCH', { query: { id }, body: { endsAt: laterEnds, claimGraceDays: 7 } });
     expect(moved.status).toBe(200);
+  });
+
+  it('writes the raise and its strict audit together, so a failed audit leaves the cap as it was', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign, { firstN: 10 });
+    await activate(id, 5_000);
+
+    mocks.audit.mockRejectedValueOnce(new Error('audit store down'));
+    await expect(call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 } })).rejects.toThrow(
+      'audit store down'
+    );
+    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({ maxClaims: 10, maxCredits: 5_000 });
+
+    // A lower first N spends no more than was confirmed: an ordinary best-effort edit.
+    expect((await call(route.item, 'PATCH', { query: { id }, body: { firstN: 8 } })).status).toBe(200);
+    expect(mocks.audit).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ action: 'settings.gear_promotion.updated' })
+    );
+  });
+
+  it('locks the claim window once claim-by has passed', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign);
+    await activate(id, 100_000);
+    await GearPromotion.updateOne(
+      { _id: id },
+      { $set: { endsAt: new Date(Date.now() - 3 * DAY_MS), claimGraceDays: 1 } }
+    );
+
+    const grace = await call(route.item, 'PATCH', { query: { id }, body: { claimGraceDays: 30 } });
+    expect(grace.status).toBe(400);
+    expect(grace.body.field).toBe('claimGraceDays');
+    const ends = await call(route.item, 'PATCH', {
+      query: { id },
+      body: { endsAt: new Date(Date.now() + DAY_MS).toISOString() },
+    });
+    expect(ends.status).toBe(400);
+    expect(ends.body.field).toBe('endsAt');
+    expect((await call(route.item, 'PATCH', { query: { id }, body: { title: 'Renamed' } })).status).toBe(200);
+  });
+
+  it('keeps a draft key and the draft itself once the campaign has delivered its links', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign, { key: 'voice-sent' });
+    await EmailSendAttempt.create({
+      jobId: campaign.id,
+      recipientId: randomUUID(),
+      recipientType: 'user',
+      recipientEmail: `${randomUUID()}@example.com`,
+      trackingToken: randomUUID(),
+      status: 'delivered',
+    });
+
+    const renamed = await call(route.item, 'PATCH', { query: { id }, body: { key: 'voice-other' } });
+    expect(renamed.status).toBe(409);
+    expect(renamed.body).toMatchObject({ errorCode: 'gear_promotion_field_locked', fields: ['key'] });
+    expect((await call(route.item, 'DELETE', { query: { id } })).status).toBe(409);
+    expect((await GearPromotion.findById(id).lean())?.key).toBe('voice-sent');
+  });
+
+  it('counts the audience estimate mid-send, and distinct delivered users once the send finished', async () => {
+    mocks.audience = 10;
+    const campaign = await seedCampaign();
+    await EmailJob.updateOne({ _id: campaign.id }, { $set: { status: 'processing' } });
+    const userId = randomUUID();
+    const attempt = () => ({
+      jobId: campaign.id,
+      recipientId: userId,
+      recipientType: 'user',
+      recipientEmail: `${randomUUID()}@example.com`,
+      trackingToken: randomUUID(),
+      status: 'delivered',
+    });
+    // One person delivered twice (a re-run), out of an audience of 10 still being sent to.
+    await EmailSendAttempt.insertMany([attempt(), attempt()]);
+    const { id } = await createDraft(campaign);
+    expect((await activate(id, 500)).body.maxSpend).toBe(5_000);
+    expect((await activate(id, 5_000)).status).toBe(200);
+
+    await EmailJob.updateOne({ _id: campaign.id }, { $set: { status: 'completed' } });
+    const second = await createDraft(campaign, { key: 'voice-after' });
+    expect((await GearPromotion.findById(second.id).lean())?.pool).toMatchObject({ recipients: 1, maxCredits: 500 });
   });
 
   it('refuses raising a running bonus over the safety ceiling', async () => {

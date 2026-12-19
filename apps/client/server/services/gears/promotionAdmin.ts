@@ -4,6 +4,7 @@ import {
   BadRequestError,
   ConflictError,
   EMAIL_CAMPAIGNS_BROAD_SEND,
+  EmailJobStatus,
   ForbiddenError,
   NotFoundError,
 } from '@bike4mind/common';
@@ -128,22 +129,33 @@ async function loadCampaign(ref: CampaignRef): Promise<Campaign> {
   return { ref, name: job.name, date: new Date(job.scheduledAt ?? job.createdAt ?? Date.now()) };
 }
 
+/** A run in these statuses has stopped sending, so its delivered count is final. */
+const SEND_FINISHED: ReadonlySet<string> = new Set([
+  EmailJobStatus.COMPLETED,
+  EmailJobStatus.FAILED,
+  EmailJobStatus.CANCELLED,
+]);
+
 /**
- * Who could claim a bonus on the campaign: the signed-in users it reached once sent, the eligible
- * users of its audience before that. Subscribers without an account cannot claim, so are not counted.
+ * Who could claim a bonus on the campaign: the signed-in users it reached once the send finished,
+ * the eligible users of its audience before that. Mid-send it takes the larger of the two, so a bonus
+ * activated then is not capped at a partial count; the completion recount (campaignPools.ts) lowers it.
+ * Subscribers without an account cannot claim, so are not counted.
  */
 export async function campaignRecipientCount(ref: CampaignRef): Promise<number> {
-  if (await emailSendAttemptRepository.hasDeliveredToRealRecipients(ref.id)) {
-    return emailSendAttemptRepository.countDeliveredUsers(ref.id);
-  }
   const job = await emailJobRepository.findById(ref.id);
-  if (!job?.recipientFilter) return 0;
+  const delivered = (await emailSendAttemptRepository.hasDeliveredToRealRecipients(ref.id))
+    ? await emailSendAttemptRepository.countDeliveredUsers(ref.id)
+    : null;
+  if (delivered !== null && (!job || SEND_FINISHED.has(job.status))) return delivered;
+  if (!job?.recipientFilter) return delivered ?? 0;
   const recipients = await resolveEligibleRecipients({
     filter: job.recipientFilter,
     category: job.category,
     staffDomains: configuredInternalStaffDomains(),
   });
-  return recipients.filter(recipient => recipient.type === 'user').length;
+  const estimate = recipients.filter(recipient => recipient.type === 'user').length;
+  return Math.max(estimate, delivered ?? 0);
 }
 
 /** Checks the trigger names a registered action with valid params, filling the voice default. */
@@ -247,6 +259,21 @@ const EDITABLE_FIELDS: Record<GearPromotionStatus, ReadonlySet<keyof UpdateGearP
 
 export type PromotionChange = { before: IGearPromotionDocument; after: IGearPromotionDocument };
 
+export type UpdateResult = PromotionChange & {
+  /** The edit raised a running bonus's max spend; its strict audit ran inside the write's transaction. */
+  raisedMaxSpend: boolean;
+};
+
+/** A sent `?gear=<key>` link and a sent `{{gearLink}}` would stop resolving if the bonus were renamed or removed. */
+async function assertLinksNotSent(promotion: IGearPromotionDocument, what: string) {
+  if (await emailSendAttemptRepository.hasDeliveredToRealRecipients(promotion.campaignRef.id)) {
+    throw new ConflictError(`The campaign has been sent, so its bonus links are out: ${what}.`, {
+      errorCode: GEAR_PROMOTION_FIELD_LOCKED,
+      fields: ['key'],
+    });
+  }
+}
+
 /**
  * `sender`: who edits. Raising a running bonus's max spend commits more credits than were confirmed at
  * activation, so it needs the same person-with-email:send that activation does.
@@ -254,8 +281,10 @@ export type PromotionChange = { before: IGearPromotionDocument; after: IGearProm
 export async function updateGearPromotion(
   id: string,
   patch: UpdateGearPromotionInput,
-  sender: CampaignSender
-): Promise<PromotionChange> {
+  sender: CampaignSender,
+  /** Records a raise of a running bonus's max spend; runs in the write's transaction, so a failure rolls it back. */
+  auditRaise: (change: PromotionChange) => Promise<unknown>
+): Promise<UpdateResult> {
   const before = await findPromotion(id);
   const editable = EDITABLE_FIELDS[before.status];
   const locked = (Object.keys(patch) as (keyof UpdateGearPromotionInput)[]).filter(field => !editable.has(field));
@@ -276,8 +305,16 @@ export async function updateGearPromotion(
     set.reward = patch.reward;
   }
   if (patch.key !== undefined && patch.key !== before.key) {
+    await assertLinksNotSent(before, 'rename it and those links would find no bonus');
     await assertKeyFree(patch.key, idOf(before));
     set.key = patch.key;
+  }
+  // Past claim-by nothing more can be claimed; a later Ends or claim period would re-open payouts.
+  if (running && (patch.endsAt || patch.claimGraceDays !== undefined) && new Date() >= promotionClaimBy(before)) {
+    throw fieldError(
+      patch.endsAt ? 'endsAt' : 'claimGraceDays',
+      'The time to claim this bonus has passed, so its window can no longer change.'
+    );
   }
   const startsAt = patch.startsAt ?? before.startsAt;
   const endsAt = patch.endsAt ?? before.endsAt;
@@ -306,6 +343,7 @@ export async function updateGearPromotion(
   if (patch.title !== undefined) set.title = patch.title;
   if (patch.blurb !== undefined) set.blurb = patch.blurb;
 
+  let raisedMaxSpend = false;
   if (patch.reward || patch.firstN !== undefined) {
     const next = {
       reward: (set.reward as IGearPromotionDocument['reward'] | undefined) ?? before.reward,
@@ -321,19 +359,25 @@ export async function updateGearPromotion(
         );
       }
       assertWithinSafetyCeiling(maxCredits, limits.maxPool);
+      raisedMaxSpend = true;
     }
     set['pool.recipients'] = recipients;
     set['pool.maxCredits'] = maxCredits;
   }
 
-  if (Object.keys(set).length === 0) return { before, after: before };
+  if (Object.keys(set).length === 0) return { before, after: before, raisedMaxSpend: false };
   // The status filter keeps an edit from landing on a bonus that changed status since it was read. An
   // edit that re-validated the cap also needs the pool and grants it checked to be unchanged: a claim
   // committing in between would otherwise leave first N or the cap below what was already granted.
   const validatedPool = patch.reward || patch.firstN !== undefined ? before : undefined;
-  const after = await gearPromotionRepository.transition(id, [before.status], before.status, set, validatedPool);
-  if (!after) throw new ConflictError('The bonus changed while it was being edited. Reload and try again.');
-  return { before, after };
+  const write = async (): Promise<UpdateResult> => {
+    const after = await gearPromotionRepository.transition(id, [before.status], before.status, set, validatedPool);
+    if (!after) throw new ConflictError('The bonus changed while it was being edited. Reload and try again.');
+    const change = { before, after };
+    if (raisedMaxSpend) await auditRaise(change);
+    return { ...change, raisedMaxSpend };
+  };
+  return raisedMaxSpend ? withTransaction(write) : write();
 }
 
 export async function removeGearPromotion(id: string): Promise<IGearPromotionDocument> {
@@ -341,6 +385,7 @@ export async function removeGearPromotion(id: string): Promise<IGearPromotionDoc
   if (promotion.status !== 'draft') {
     throw new ConflictError('Only a draft bonus can be removed. End it instead.', { status: promotion.status });
   }
+  await assertLinksNotSent(promotion, 'remove it and those links would find no bonus');
   if (!(await gearPromotionRepository.deleteDraft(id)))
     throw new ConflictError('The bonus changed while it was being removed. Reload and try again.');
   return promotion;

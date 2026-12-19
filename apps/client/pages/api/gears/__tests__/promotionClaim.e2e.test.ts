@@ -198,6 +198,21 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(await granted()).toBe(250);
   });
 
+  it('still pays the gear when the bonus loses the last pool slot in a race', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    // Another claim took the last slot between this claim's check and its reservation.
+    vi.spyOn(gearPromotionRepository, 'reserve').mockResolvedValueOnce(false);
+
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 250, promotionRefused: 'pool_exhausted' },
+    });
+    expect(await balanceOf(user.id)).toBe(250);
+    expect(await bonusRows(user.id)).toBe(0);
+    expect(await granted()).toBe(0);
+  });
+
   it('pays only the bonus when the gear was claimed before', async () => {
     await seedPromotion();
     const user = await seedReadyRecipient();
@@ -341,7 +356,18 @@ describe('POST /api/gears/claim with a promotion', () => {
     const results = await Promise.all(users.map(user => claim(user.id)));
 
     expect(results.filter(r => r.body.creditsAwarded === 500)).toHaveLength(2);
-    expect(results.filter(r => r.status === 409 && r.body.error === 'pool_exhausted')).toHaveLength(2);
+    // A loser is refused at the check, or at the reservation, where its gear reward still pays alone.
+    const losers = results.filter(r => r.body.creditsAwarded !== 500);
+    expect(losers).toHaveLength(2);
+    for (const loser of losers) {
+      expect([
+        { status: 409, body: { error: 'pool_exhausted' } },
+        {
+          status: 200,
+          body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 250, promotionRefused: 'pool_exhausted' },
+        },
+      ]).toContainEqual(loser);
+    }
     expect(await granted()).toBe(500);
     expect(await CreditTransaction.countDocuments({ transactionId: /^gear-promo:/ })).toBe(2);
   });
@@ -510,12 +536,16 @@ describe('POST /api/gears/claim with a promotion', () => {
     });
 
     try {
-      expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'claim_period_ended' } });
+      // The bonus is refused; the gear's own reward, earned by the same call, still pays.
+      expect(await claim(user.id)).toEqual({
+        status: 200,
+        body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 250, promotionRefused: 'claim_period_ended' },
+      });
     } finally {
       vi.useRealTimers();
     }
     expect(await granted()).toBe(0);
-    expect(await balanceOf(user.id)).toBe(0);
+    expect(await balanceOf(user.id)).toBe(250);
   });
 
   it('refuses a not-started, paused or admin-ended promotion with its own reason', async () => {
@@ -636,7 +666,11 @@ describe('several bonuses on one campaign', () => {
       claim(user.id, { key: 'voice', promotion: 'voice-dec18-extra' }),
     ]);
 
-    expect(results.filter(r => r.status === 409 && r.body.error === 'campaign_limit_reached')).toHaveLength(1);
+    expect(
+      results.filter(
+        r => r.body.error === 'campaign_limit_reached' || r.body.promotionRefused === 'campaign_limit_reached'
+      )
+    ).toHaveLength(1);
     const earning = await GearPromotionEarning.findOne({ userId: user.id }).lean();
     expect(earning?.credits).toBeLessThanOrEqual(300);
     expect((await promotionsByGear(user.id, 'voice-dec18-extra')).get('voice')?.[0]?.state).toMatch(

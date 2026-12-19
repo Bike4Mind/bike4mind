@@ -100,20 +100,31 @@ export async function claimGearPromotion(
     );
     return respond(gearKey, promotionKey, outcomes);
   } catch (err) {
-    if (err instanceof PromotionPoolExhausted) {
-      // reserve also refuses once claim-by has passed, which can happen after the check above.
-      if (new Date() >= promotionClaimBy(promotion)) return { status: 409, body: { error: 'claim_period_ended' } };
-      return REFUSALS.exhausted;
+    const refusal = bonusRefusalOf(err, promotion);
+    if (refusal) {
+      // The bonus alone was refused (lost the last pool slot, hit a limit or the deadline in the race
+      // after the check above): the gear's own reward still pays, as a claim without the bonus would.
+      return gearCredits > 0 ? payGearAlone(userId, gearKey, gearCredits, promotionKey, refusal) : refusal;
     }
-    if (err instanceof CampaignLimitReached) return REFUSALS.limit_reached;
-    if (err instanceof AtCreditLimit)
-      return gearCredits > 0 ? payGearAlone(userId, gearKey, gearCredits, promotionKey) : AT_CREDIT_LIMIT;
     // Rolled back whole. The one outcome worth answering is a concurrent claim that won.
     const after = await evaluatePromotion(promotion, await loadPromotionContext(userId));
     if (after === 'claimed') return claimedAlready(gearKey, promotionKey);
     if (after === 'queued') return queuedAlready(gearKey, promotionKey);
     throw err;
   }
+}
+
+/** The answer for an error that refused the bonus alone, or null for any other error. */
+function bonusRefusalOf(err: unknown, promotion: IGearPromotionDocument): PromotionClaimResponse | null {
+  if (err instanceof PromotionPoolExhausted) {
+    // reserve also refuses once claim-by has passed.
+    return new Date() >= promotionClaimBy(promotion)
+      ? { status: 409, body: { error: 'claim_period_ended' } }
+      : REFUSALS.exhausted;
+  }
+  if (err instanceof CampaignLimitReached) return REFUSALS.limit_reached;
+  if (err instanceof AtCreditLimit) return AT_CREDIT_LIMIT;
+  return null;
 }
 
 /** The gear's own reward, as the gear-only claim pays it (pages/api/gears/claim.ts). */
@@ -127,15 +138,16 @@ const gearReward = (userId: string, gearKey: GearKey, credits: number) => ({
 });
 
 /**
- * The bonus found no room under the credit cap, which rolled the whole claim back. The gear's own
- * reward still pays, exactly as a claim without the bonus would (clamped to the cap like any credit);
- * only the bonus stays claimable, named in `promotionRefused` so the Gears page can say it is waiting.
+ * The bonus was refused (`refusal`), which rolled the whole claim back. The gear's own reward still
+ * pays, exactly as a claim without the bonus would (clamped to the credit cap like any credit); the
+ * bonus's refusal code goes in `promotionRefused` so the Gears page can say why it did not pay.
  */
 async function payGearAlone(
   userId: string,
   gearKey: GearKey,
   gearCredits: number,
-  promotionKey: string
+  promotionKey: string,
+  refusal: PromotionClaimResponse
 ): Promise<PromotionClaimResponse> {
   let gear: creditService.PayCreditRewardOutcome;
   try {
@@ -153,7 +165,7 @@ async function payGearAlone(
     const {
       evaluations: [after],
     } = await evaluateGears(userId, [gearKey]);
-    if (after?.alreadyRewarded) return AT_CREDIT_LIMIT;
+    if (after?.alreadyRewarded) return refusal;
     throw err;
   }
   if (gear.outcome === 'blocked') return { status: 403, body: { error: 'account_blocked' } };
@@ -166,7 +178,7 @@ async function payGearAlone(
       promotion: promotionKey,
       ...(creditsAwarded > 0 && { creditsAwarded }),
       ...(queued && { queued: true }),
-      promotionRefused: 'credit_limit_reached',
+      promotionRefused: refusal.body.error,
     },
   };
 }

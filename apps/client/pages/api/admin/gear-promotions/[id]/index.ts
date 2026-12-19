@@ -13,7 +13,7 @@ import { auditPromotionChange, parseBody, promotionAuditTarget } from '@server/s
  * PATCH  /api/admin/gear-promotions/:id
  *   Edits a bonus. A draft takes any field; a running (active or paused) one only a later Ends, a
  *   first-N no lower than its claims, and its texts (409 gear_promotion_field_locked otherwise).
- *   Raising a running bonus's max spend also needs email:send.
+ *   Raising a running bonus's max spend also needs email:send, and is audited strictly in its transaction.
  * DELETE /api/admin/gear-promotions/:id
  *   Removes a draft. A bonus that ran is ended instead, so its claims keep their record.
  */
@@ -25,8 +25,10 @@ const handler = adminApi({
   .patch(async (req, res) => {
     const { id } = req.query as { id: string };
     const patch = parseBody(UpdateGearPromotionSchema, req.body);
-    const change = await updateGearPromotion(id, patch, campaignSenderOf(req));
-    if (change.after !== change.before) {
+    const change = await updateGearPromotion(id, patch, campaignSenderOf(req), raise =>
+      auditPromotionChange(req, 'settings.gear_promotion.max_spend_raised', 'raised max spend of', raise)
+    );
+    if (change.after !== change.before && !change.raisedMaxSpend) {
       await auditPromotionChange(req, 'settings.gear_promotion.updated', 'updated', change);
     }
     return res.json({

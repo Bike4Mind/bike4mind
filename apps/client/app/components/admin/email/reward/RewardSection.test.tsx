@@ -124,7 +124,7 @@ const renderSection = (
     />,
     { wrapper: Wrapper }
   );
-  return { ref, onDirtyChange };
+  return { ref, onDirtyChange, queryClient };
 };
 
 const openBonus = async (id: string) => {
@@ -190,7 +190,7 @@ describe('RewardSection', () => {
     renderSection(listing([activeBonus, draftBonus], 300));
 
     expect(await screen.findByTestId('email-job-reward-total-value')).toHaveTextContent('650,000 credits');
-    expect(screen.getByTestId('email-job-reward-total')).toHaveTextContent('2 bonuses · 2,400 recipients');
+    expect(screen.getByTestId('email-job-reward-total')).toHaveTextContent('2 bonuses \u00b7 2,400 recipients');
     expect(screen.getByTestId('email-job-reward-total-breakdown')).toHaveTextContent(
       'Voice call 600,000 + Voice call 50,000'
     );
@@ -199,7 +199,7 @@ describe('RewardSection', () => {
     expect(screen.getByTestId('email-job-reward-draft-chip')).toHaveTextContent('1 draft');
     expect(screen.getByTestId('email-job-reward-ceiling-input')).toHaveValue(300);
     expect(screen.getByTestId('email-job-reward-bonus-b2-header')).toHaveTextContent(
-      'Voice call · 100 credits · first 500 people · max 50,000'
+      'Voice call \u00b7 100 credits \u00b7 first 500 people \u00b7 max 50,000'
     );
   });
 
@@ -447,6 +447,23 @@ describe('RewardSection', () => {
       await ref.current?.save();
     });
     expect(api.patch).toHaveBeenCalledWith('/api/admin/gear-promotions/b1', { claimGraceDays: 14 });
+  });
+
+  it("sends only this admin's changes when another admin edited the same bonus meanwhile", async () => {
+    const { ref, queryClient } = renderSection(listing([activeBonus]));
+    const card = await openBonus('b1');
+    typeInto('email-job-reward-blurb-input', 'New text', card);
+
+    // Another admin raised first N while this edit was open; the list refetches with it.
+    api.get.mockResolvedValue({ data: listing([{ ...activeBonus, firstN: 900 }]) });
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+
+    await act(async () => {
+      await ref.current?.save();
+    });
+    expect(api.patch).toHaveBeenCalledWith('/api/admin/gear-promotions/b1', { blurb: 'New text' });
   });
 
   it('shows a refused field under its input and reports the save as failed', async () => {

@@ -189,6 +189,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'settings.gear_promotion.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.gear_promotion.removed': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.gear_promotion.activated': { category: 'settings', severity: 'critical', write: 'strict' },
+  // Raising a running bonus's max spend commits credits past what activation confirmed.
+  'settings.gear_promotion.max_spend_raised': { category: 'settings', severity: 'critical', write: 'strict' },
   'settings.gear_promotion.paused': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.gear_promotion.resumed': { category: 'settings', severity: 'notice', write: 'strict' },
   'settings.gear_promotion.ended': { category: 'settings', severity: 'notice', write: 'bestEffort' },

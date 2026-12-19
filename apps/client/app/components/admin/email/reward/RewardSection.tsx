@@ -122,6 +122,13 @@ export function RewardSection({
   const canSend = meetsAdminPermissionRequirement(currentUser, EMAIL_CAMPAIGNS_BROAD_SEND);
 
   const [edits, setEdits] = useState<Record<string, BonusForm>>({});
+  // Each edited bonus's form as it was when editing began. Save sends what changed since then, so a
+  // field another admin changed meanwhile is not sent back as its stale value.
+  const [editBases, setEditBases] = useState<Record<string, BonusForm>>({});
+  const dropEdit = (id: string) => {
+    setEdits(({ [id]: _dropped, ...rest }) => rest);
+    setEditBases(({ [id]: _dropped, ...rest }) => rest);
+  };
   const [drafts, setDrafts] = useState<NewDraft[]>([]);
   const [ceiling, setCeilingInput] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -227,9 +234,9 @@ export function RewardSection({
         continue;
       }
       try {
-        const patch = patchBody(formFromBonus(bonus), form, bonus.status);
+        const patch = patchBody(editBases[bonus.id] ?? formFromBonus(bonus), form, bonus.status);
         if (Object.keys(patch).length > 0) await updateBonus.mutateAsync({ id: bonus.id, patch });
-        setEdits(({ [bonus.id]: _saved, ...rest }) => rest);
+        dropEdit(bonus.id);
       } catch (error) {
         recordError(bonus.id, error);
         ok = false;
@@ -293,7 +300,7 @@ export function RewardSection({
     clearErrors(bonus.id);
     try {
       await removeBonus.mutateAsync(bonus.id);
-      setEdits(({ [bonus.id]: _removed, ...rest }) => rest);
+      dropEdit(bonus.id);
       showUndoToast({
         message: 'Bonus removed.',
         // Re-creates the draft as it was saved, key included, so a template's {{gearLink:<key>}} still resolves.
@@ -426,7 +433,7 @@ export function RewardSection({
           </Stack>
           <Stack gap={0.25} sx={{ textAlign: { sm: 'right' } }}>
             <Typography level="body-sm" sx={{ color: 'admin.inkSecondary' }}>
-              {`${count} ${count === 1 ? 'bonus' : 'bonuses'} · ${formatNumber(campaignRecipients)} recipients`}
+              {`${count} ${count === 1 ? 'bonus' : 'bonuses'} \u00b7 ${formatNumber(campaignRecipients)} recipients`}
             </Typography>
             {rows.length > 0 && (
               <Typography
@@ -480,7 +487,10 @@ export function RewardSection({
             dirty={isDirtyBonus(bonus)}
             expanded={expanded.has(bonus.id)}
             onToggle={() => toggle(bonus.id)}
-            onChange={form => setEdits(current => ({ ...current, [bonus.id]: form }))}
+            onChange={form => {
+              setEditBases(current => (current[bonus.id] ? current : { ...current, [bonus.id]: formFromBonus(bonus) }));
+              setEdits(current => ({ ...current, [bonus.id]: form }));
+            }}
             errors={fieldErrors[bonus.id] ?? {}}
             error={bonusErrors[bonus.id]}
             recipients={campaignRecipients}
