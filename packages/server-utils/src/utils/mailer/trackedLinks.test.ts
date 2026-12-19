@@ -45,7 +45,33 @@ describe('wrapLinksForTracking', () => {
     const html =
       '<a href="https://app.example.com/email/unsubscribe#token=t">u</a>' +
       '<a href="https://app.example.com/api/email/track/click/x?url=y">t</a>' +
-      '<a href="mailto:hi@example.com">m</a><a href="#top">a</a>';
+      '<a href="mailto:hi@example.com">m</a><a href="tel:+15551234567">p</a><a href="#top">a</a>';
     expect(wrapLinksForTracking(html, TOKEN, BASE)).toBe(html);
+  });
+
+  it.each([
+    ['repeated keys', 'https://e.org/?a=1&amp;a=2', 'https://e.org/?a=1&a=2'],
+    ['empty and valueless params', 'https://e.org/?a=&amp;b', 'https://e.org/?a=&b'],
+    ['percent-encoded values', 'https://e.org/?q=a%20b&amp;r=x%26y', 'https://e.org/?q=a%20b&r=x%26y'],
+    ['non-ASCII values', 'https://e.org/?q=caf\u00e9&amp;r=1', 'https://e.org/?q=caf\u00e9&r=1'],
+    ['a fragment', 'https://e.org/p?a=1&amp;b=2#part', 'https://e.org/p?a=1&b=2#part'],
+    [
+      'a double-escaped ampersand, decoded once as a browser does',
+      'https://e.org/?a=1&amp;amp;b=2',
+      'https://e.org/?a=1&amp;b=2',
+    ],
+    ['a tab and newline, stripped as a browser does', 'https://e.org/?a=1&amp;\n\tb=2', 'https://e.org/?a=1&b=2'],
+  ])('lands on the URL a browser would follow for %s', (_case, href, landing) => {
+    expect(landingUrls(wrapLinksForTracking(`<a href="${href}">x</a>`, TOKEN, BASE))).toEqual([landing]);
+  });
+
+  it('wraps only the href of <a> tags', () => {
+    const html =
+      '<link rel="stylesheet" href="https://e.org/s.css">' +
+      '<div data-href="https://e.org/d">Read href=https://e.org/text</div>' +
+      '<a title="see href=https://e.org/t" data-href="https://e.org/d" href="https://e.org/real?a=1&amp;b=2">x</a>';
+    const wrapped = wrapLinksForTracking(html, TOKEN, BASE);
+    const tracked = `${BASE}/api/email/track/click/${TOKEN}?url=${encodeURIComponent('https://e.org/real?a=1&b=2')}`;
+    expect(wrapped).toBe(html.replace('href="https://e.org/real?a=1&amp;b=2"', `href="${tracked}"`));
   });
 });
