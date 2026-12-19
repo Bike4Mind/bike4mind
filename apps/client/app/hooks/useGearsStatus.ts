@@ -4,7 +4,7 @@ import { isAxiosError } from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import type { GearKey, GearKind, GearPendingReason } from '@client/lib/gears/keys';
-import type { GearPromotionView } from '@client/lib/gears/promotion';
+import type { GearPromotionState, GearPromotionView } from '@client/lib/gears/promotion';
 
 /**
  * Gears - each gear's unlock and reward state (see pages/api/gears/status.ts and server/services/gears/catalog.ts).
@@ -85,9 +85,14 @@ export interface ClaimGearResponse {
   /** Set only on the response that actually paid - see pages/api/gears/claim.ts. */
   creditsAwarded?: number;
   alreadyClaimed?: boolean;
-  /** 202: held for the reward budget and paid later; the card reads as claimed. */
+  /** 202: held for the reward budget and paid later. Also set when only the gear's own reward was held. */
   queued?: boolean;
+  /** With a promotion: the bonus's own state, which `queued` alone cannot tell apart from the gear's. */
+  promotionState?: SettledPromotionState;
 }
+
+/** The states a bonus can settle in on a claim that went through. */
+export type SettledPromotionState = Extract<GearPromotionState, 'claimed' | 'queued'>;
 
 export interface ClaimGearRequest {
   key: GearKey;
@@ -100,8 +105,8 @@ export interface ClaimGearOutcome {
   creditsAwarded: number;
   /** Some of the claim was queued for the reward budget rather than paid. */
   queued: boolean;
-  /** The bonuses whose claim requests went through (paid, queued or already claimed). */
-  claimedPromotions: string[];
+  /** The bonuses whose claim requests went through, each with the state it settled in. */
+  settledPromotions: { key: string; state: SettledPromotionState }[];
   /** The error code of a bonus refused after an earlier request already paid. */
   laterRefusal?: string;
 }
@@ -124,15 +129,15 @@ const errorCode = (error: unknown): string | undefined => {
 async function claimGearAndBonuses({ key, promotions = [] }: ClaimGearRequest): Promise<ClaimGearOutcome> {
   if (promotions.length === 0) {
     const result = await postClaim(key);
-    return { creditsAwarded: result.creditsAwarded ?? 0, queued: !!result.queued, claimedPromotions: [] };
+    return { creditsAwarded: result.creditsAwarded ?? 0, queued: !!result.queued, settledPromotions: [] };
   }
-  const outcome: ClaimGearOutcome = { creditsAwarded: 0, queued: false, claimedPromotions: [] };
+  const outcome: ClaimGearOutcome = { creditsAwarded: 0, queued: false, settledPromotions: [] };
   for (const [index, promotion] of promotions.entries()) {
     try {
       const result = await postClaim(key, promotion);
       outcome.creditsAwarded += result.creditsAwarded ?? 0;
       outcome.queued ||= !!result.queued;
-      outcome.claimedPromotions.push(promotion);
+      outcome.settledPromotions.push({ key: promotion, state: result.promotionState ?? 'claimed' });
     } catch (error) {
       if (index === 0) throw error;
       outcome.laterRefusal = errorCode(error) ?? 'unknown';
@@ -156,7 +161,7 @@ export function useClaimGear() {
     mutationFn: claimGearAndBonuses,
     onSuccess: (outcome, { key }) => {
       // Only the bonuses that went through flip; a refused one and any after it keep their state.
-      const settled = new Set(outcome.claimedPromotions);
+      const settled = new Map(outcome.settledPromotions.map(({ key: promotion, state }) => [promotion, state]));
       queryClient.setQueriesData<GearsStatusResponse>(
         { queryKey: GEARS_STATUS_QUERY_KEY },
         prev =>
@@ -167,7 +172,10 @@ export function useClaimGear() {
                 ? {
                     ...g,
                     claimable: false,
-                    promotions: g.promotions?.map(p => (settled.has(p.key) ? { ...p, state: 'claimed' as const } : p)),
+                    promotions: g.promotions?.map(p => {
+                      const state = settled.get(p.key);
+                      return state ? { ...p, state } : p;
+                    }),
                   }
                 : g
             ),

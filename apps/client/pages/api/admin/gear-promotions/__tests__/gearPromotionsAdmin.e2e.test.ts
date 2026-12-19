@@ -547,6 +547,31 @@ describe('state transitions', () => {
     expect((await call(route.item, 'PATCH', { query: { id }, body: { title: 'x' } })).status).toBe(409);
   });
 
+  it('refuses an edit when a claim granted between its read and its write', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign);
+    await activate(id, 100_000);
+    // The edit reads the bonus with no claims yet; six claims commit before it writes first N = 5.
+    const readSpy = vi.spyOn(gearPromotionRepository, 'findById').mockImplementationOnce(async promotionId => {
+      const stale = await GearPromotion.findById(promotionId).lean();
+      await GearPromotion.updateOne({ _id: id }, { $set: { 'granted.credits': 3_000, 'granted.claims': 6 } });
+      return stale;
+    });
+
+    let raced: Awaited<ReturnType<typeof call>>;
+    try {
+      raced = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 5 } });
+    } finally {
+      readSpy.mockRestore();
+    }
+
+    expect(raced.status).toBe(409);
+    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({ maxClaims: null, maxCredits: 100_000 });
+    // Re-read, the same edit is checked against the claims that landed.
+    const retried = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 5 } });
+    expect(retried).toMatchObject({ status: 400, body: { field: 'firstN' } });
+  });
+
   it('removes a draft and audits it', async () => {
     const campaign = await seedCampaign();
     const { id } = await createDraft(campaign);

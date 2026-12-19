@@ -183,7 +183,7 @@ describe('POST /api/gears/claim with a promotion', () => {
 
     expect(await claim(user.id)).toEqual({
       status: 200,
-      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500 },
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500, promotionState: 'claimed' },
     });
     expect(await balanceOf(user.id)).toBe(500);
     expect(await bonusRows(user.id)).toBe(1);
@@ -191,7 +191,7 @@ describe('POST /api/gears/claim with a promotion', () => {
 
     expect(await claim(user.id)).toEqual({
       status: 200,
-      body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true },
+      body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true, promotionState: 'claimed' },
     });
     expect(await balanceOf(user.id)).toBe(500);
     expect(await granted()).toBe(250);
@@ -202,7 +202,12 @@ describe('POST /api/gears/claim with a promotion', () => {
     const user = await seedReadyRecipient();
     expect((await claim(user.id, { key: 'voice' })).body).toEqual({ key: 'voice', creditsAwarded: 250 });
 
-    expect((await claim(user.id)).body).toEqual({ key: 'voice', promotion: 'voice-dec18', creditsAwarded: 250 });
+    expect((await claim(user.id)).body).toEqual({
+      key: 'voice',
+      promotion: 'voice-dec18',
+      creditsAwarded: 250,
+      promotionState: 'claimed',
+    });
     expect(await balanceOf(user.id)).toBe(500);
   });
 
@@ -392,12 +397,15 @@ describe('POST /api/gears/claim with a promotion', () => {
 
     const result = await claim(user.id);
 
-    expect(result).toEqual({ status: 202, body: { key: 'voice', promotion: 'voice-dec18', queued: true } });
+    expect(result).toEqual({
+      status: 202,
+      body: { key: 'voice', promotion: 'voice-dec18', queued: true, promotionState: 'queued' },
+    });
     expect(await balanceOf(user.id)).toBe(0);
     expect(await granted()).toBe(250);
     expect(await claim(user.id)).toEqual({
       status: 202,
-      body: { key: 'voice', promotion: 'voice-dec18', queued: true },
+      body: { key: 'voice', promotion: 'voice-dec18', queued: true, promotionState: 'queued' },
     });
   });
 

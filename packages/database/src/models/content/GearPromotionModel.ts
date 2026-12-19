@@ -210,17 +210,25 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
 
   /**
    * Moves a promotion from one of `from` to `to`, with `set` applied in the same write, only if its
-   * status is still one of `from`. Returns the updated promotion, or null when the status moved first.
+   * status is still one of `from` and, when `unchanged` is given, its pool and grant totals still
+   * match it (a claim can grant in between). Returns the updated promotion, or null when either moved first.
    */
   async transition(
     id: string,
     from: readonly GearPromotionStatus[],
     to: GearPromotionStatus,
-    set: Record<string, unknown> = {}
+    set: Record<string, unknown> = {},
+    unchanged?: Pick<IGearPromotionDocument, 'pool' | 'granted'>
   ): Promise<IGearPromotionDocument | null> {
+    const poolAndGrants = unchanged && {
+      'pool.maxCredits': unchanged.pool.maxCredits ?? null,
+      'pool.maxClaims': unchanged.pool.maxClaims ?? null,
+      'granted.credits': unchanged.granted.credits,
+      'granted.claims': unchanged.granted.claims,
+    };
     return this.model
       .findOneAndUpdate(
-        { _id: id, status: { $in: [...from] } },
+        { _id: id, status: { $in: [...from] }, ...poolAndGrants },
         { $set: { ...set, status: to } },
         { new: true, runValidators: true }
       )

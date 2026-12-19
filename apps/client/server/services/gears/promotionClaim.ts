@@ -24,6 +24,20 @@ export interface PromotionClaimResponse {
   body: Record<string, unknown>;
 }
 
+/**
+ * Every answer to a claim that went through says the bonus's own state in `promotionState`, so the
+ * Gears card shows a queued bonus as queued (useGearsStatus.ts). A duplicate that lost a race reads
+ * as claimed; the status refetch after a claim corrects it if the winner was queued.
+ */
+const claimedAlready = (key: GearKey, promotion: string): PromotionClaimResponse => ({
+  status: 200,
+  body: { key, promotion, alreadyClaimed: true, promotionState: 'claimed' },
+});
+const queuedAlready = (key: GearKey, promotion: string): PromotionClaimResponse => ({
+  status: 202,
+  body: { key, promotion, queued: true, promotionState: 'queued' },
+});
+
 class PromotionPoolExhausted extends Error {}
 class CampaignLimitReached extends Error {}
 
@@ -57,9 +71,8 @@ export async function claimGearPromotion(
     return { status: 404, body: { error: 'Promotion not found' } };
   }
   const state = await evaluatePromotion(promotion, await loadPromotionContext(userId));
-  if (state === 'claimed')
-    return { status: 200, body: { key: gearKey, promotion: promotionKey, alreadyClaimed: true } };
-  if (state === 'queued') return { status: 202, body: { key: gearKey, promotion: promotionKey, queued: true } };
+  if (state === 'claimed') return claimedAlready(gearKey, promotionKey);
+  if (state === 'queued') return queuedAlready(gearKey, promotionKey);
   if (state !== 'ready') return REFUSALS[state];
 
   const [
@@ -81,10 +94,8 @@ export async function claimGearPromotion(
     if (err instanceof CampaignLimitReached) return REFUSALS.limit_reached;
     // Rolled back whole. The one outcome worth answering is a concurrent claim that won.
     const after = await evaluatePromotion(promotion, await loadPromotionContext(userId));
-    if (after === 'claimed') {
-      return { status: 200, body: { key: gearKey, promotion: promotionKey, alreadyClaimed: true } };
-    }
-    if (after === 'queued') return { status: 202, body: { key: gearKey, promotion: promotionKey, queued: true } };
+    if (after === 'claimed') return claimedAlready(gearKey, promotionKey);
+    if (after === 'queued') return queuedAlready(gearKey, promotionKey);
     throw err;
   }
 }
@@ -156,9 +167,7 @@ async function payGearAndBonus(
 
 function respond(gearKey: GearKey, promotionKey: string, { gear, bonus }: ClaimOutcomes): PromotionClaimResponse {
   if (bonus.outcome === 'blocked') return { status: 403, body: { error: 'account_blocked' } };
-  if (bonus.outcome === 'duplicate') {
-    return { status: 200, body: { key: gearKey, promotion: promotionKey, alreadyClaimed: true } };
-  }
+  if (bonus.outcome === 'duplicate') return claimedAlready(gearKey, promotionKey);
   const creditsAwarded = [gear, bonus].reduce(
     (sum, outcome) => sum + (outcome?.outcome === 'paid' ? outcome.creditsAdded : 0),
     0
@@ -171,6 +180,8 @@ function respond(gearKey: GearKey, promotionKey: string, { gear, bonus }: ClaimO
       promotion: promotionKey,
       ...(creditsAwarded > 0 && { creditsAwarded }),
       ...(queued && { queued: true }),
+      // `queued` above also covers the gear's own reward; this is the bonus's own state.
+      promotionState: bonus.outcome === 'queued' ? 'queued' : 'claimed',
     },
   };
 }

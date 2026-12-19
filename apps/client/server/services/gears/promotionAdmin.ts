@@ -307,8 +307,11 @@ export async function updateGearPromotion(
   }
 
   if (Object.keys(set).length === 0) return { before, after: before };
-  // The status filter keeps an edit from landing on a bonus that changed status since it was read.
-  const after = await gearPromotionRepository.transition(id, [before.status], before.status, set);
+  // The status filter keeps an edit from landing on a bonus that changed status since it was read. An
+  // edit that re-validated the cap also needs the pool and grants it checked to be unchanged: a claim
+  // committing in between would otherwise leave first N or the cap below what was already granted.
+  const validatedPool = patch.reward || patch.firstN !== undefined ? before : undefined;
+  const after = await gearPromotionRepository.transition(id, [before.status], before.status, set, validatedPool);
   if (!after) throw new ConflictError('The bonus changed while it was being edited. Reload and try again.');
   return { before, after };
 }

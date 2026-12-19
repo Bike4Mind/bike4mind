@@ -232,8 +232,12 @@ describe('useClaimGear', () => {
 
     it('posts one claim per ready bonus, in order, and sums what was paid', async () => {
       apiPost
-        .mockResolvedValueOnce({ data: { key: 'projects', promotion: 'a', creditsAwarded: 500 } })
-        .mockResolvedValueOnce({ data: { key: 'projects', promotion: 'b', creditsAwarded: 250 } });
+        .mockResolvedValueOnce({
+          data: { key: 'projects', promotion: 'a', creditsAwarded: 500, promotionState: 'claimed' },
+        })
+        .mockResolvedValueOnce({
+          data: { key: 'projects', promotion: 'b', creditsAwarded: 250, promotionState: 'claimed' },
+        });
       const { result } = renderHook(() => useClaimGear(), { wrapper });
 
       const outcome = await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b'] }));
@@ -242,7 +246,14 @@ describe('useClaimGear', () => {
         ['/api/gears/claim', { key: 'projects', promotion: 'a' }],
         ['/api/gears/claim', { key: 'projects', promotion: 'b' }],
       ]);
-      expect(outcome).toEqual({ creditsAwarded: 750, queued: false, claimedPromotions: ['a', 'b'] });
+      expect(outcome).toEqual({
+        creditsAwarded: 750,
+        queued: false,
+        settledPromotions: [
+          { key: 'a', state: 'claimed' },
+          { key: 'b', state: 'claimed' },
+        ],
+      });
       expect(cachedPromotionStates()).toEqual(['claimed', 'claimed']);
     });
 
@@ -262,7 +273,7 @@ describe('useClaimGear', () => {
       expect(outcome).toEqual({
         creditsAwarded: 500,
         queued: false,
-        claimedPromotions: ['a'],
+        settledPromotions: [{ key: 'a', state: 'claimed' }],
         laterRefusal: 'campaign_limit_reached',
       });
       expect(cachedPromotionStates()).toEqual(['claimed', 'ready']);
@@ -283,7 +294,7 @@ describe('useClaimGear', () => {
       const outcome = await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b', 'c'] }));
 
       expect(apiPost).toHaveBeenCalledTimes(2);
-      expect(outcome.claimedPromotions).toEqual(['a']);
+      expect(outcome.settledPromotions).toEqual([{ key: 'a', state: 'claimed' }]);
       expect(cachedPromotionStates()).toEqual(['claimed', 'ready', 'ready']);
     });
 
@@ -299,10 +310,28 @@ describe('useClaimGear', () => {
     });
 
     it('reports a queued bonus', async () => {
-      apiPost.mockResolvedValueOnce({ data: { key: 'projects', promotion: 'a', queued: true } });
+      apiPost.mockResolvedValueOnce({
+        data: { key: 'projects', promotion: 'a', queued: true, promotionState: 'queued' },
+      });
       const { result } = renderHook(() => useClaimGear(), { wrapper });
       const outcome = await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a'] }));
-      expect(outcome).toEqual({ creditsAwarded: 0, queued: true, claimedPromotions: ['a'] });
+      expect(outcome).toEqual({ creditsAwarded: 0, queued: true, settledPromotions: [{ key: 'a', state: 'queued' }] });
+    });
+
+    it('shows a queued bonus as queued beside a paid one, before the status refetch', async () => {
+      // The first answer pays the gear's own reward but holds its bonus, so `queued` alone can't tell.
+      apiPost
+        .mockResolvedValueOnce({
+          data: { key: 'projects', promotion: 'a', creditsAwarded: 250, queued: true, promotionState: 'queued' },
+        })
+        .mockResolvedValueOnce({
+          data: { key: 'projects', promotion: 'b', creditsAwarded: 500, promotionState: 'claimed' },
+        });
+      const { result } = renderHook(() => useClaimGear(), { wrapper });
+
+      await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b'] }));
+
+      expect(cachedPromotionStates()).toEqual(['queued', 'claimed']);
     });
   });
 });
