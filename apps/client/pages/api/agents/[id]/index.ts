@@ -248,7 +248,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     const { id } = req.query;
 
     const agent = await agentRepository.findById(id as string);
-    assertAgentAccess(agent, req.user!.id, 'view');
+    assertAgentAccess(agent, req.user!, 'view');
 
     const [presented] = await presentAgentsForViewer([agent], req.user!.id);
 
@@ -266,7 +266,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
 
     // Find the agent
     const agent = await agentRepository.findById(id as string);
-    assertAgentAccess(agent, req.user!.id, 'own', "You don't have permission to update this agent");
+    assertAgentAccess(agent, req.user!, 'own', "You don't have permission to update this agent");
 
     // The edit form resubmits the stored models on every save; re-checking an unchanged model against a
     // possibly partial catalog listing would reject a rename when that provider is briefly down.
@@ -312,7 +312,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
 
     // Find the agent
     const agent = await agentRepository.findById(id as string);
-    assertAgentAccess(agent, req.user!.id, 'own', "You don't have permission to delete this agent");
+    assertAgentAccess(agent, req.user!, 'own', "You don't have permission to delete this agent");
 
     await deleteAgent(agent, req.user!.id);
 

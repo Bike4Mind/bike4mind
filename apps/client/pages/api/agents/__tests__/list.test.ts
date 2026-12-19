@@ -39,7 +39,13 @@ describe('GET /api/agents', () => {
     h.searchAccessible.mockResolvedValue({
       data: [
         { id: 'mine', userId: 'viewer', ...OWNER_ONLY_FIELDS },
-        { id: 'shared', userId: 'other', name: 'Shared', ...OWNER_ONLY_FIELDS, users: [{ userId: 'viewer' }] },
+        {
+          id: 'shared',
+          userId: 'other',
+          name: 'Shared',
+          ...OWNER_ONLY_FIELDS,
+          users: [{ userId: 'viewer', permissions: ['read'] }],
+        },
       ],
       total: 2,
     });
@@ -64,7 +70,7 @@ describe('GET /api/agents', () => {
     await h.handler!({ user: { id: 'viewer' }, query: { orderBy: 'tavernSessionId' } }, { json });
 
     expect(h.searchAccessible).toHaveBeenCalledWith(
-      'viewer',
+      expect.objectContaining({ id: 'viewer' }),
       '',
       {},
       { page: 1, limit: 10 },
@@ -78,7 +84,7 @@ describe('GET /api/agents', () => {
     await h.handler!({ user: { id: 'viewer' }, query: { orderBy, orderDirection: 'asc' } }, { json });
 
     expect(h.searchAccessible).toHaveBeenCalledWith(
-      'viewer',
+      expect.objectContaining({ id: 'viewer' }),
       '',
       {},
       { page: 1, limit: 10 },

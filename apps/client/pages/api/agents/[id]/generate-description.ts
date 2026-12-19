@@ -30,7 +30,7 @@ const handler = baseApi({ requiredScopes: AGENTS_WRITE_SCOPES }).post<
 
     // Find the agent
     const agent = await agentRepository.findById(id);
-    assertAgentAccess(agent, userId, 'own');
+    assertAgentAccess(agent, { id: userId }, 'own');
 
     try {
       const description = await generateAgentDescription(
