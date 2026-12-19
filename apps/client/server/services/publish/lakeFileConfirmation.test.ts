@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { IUserDocument } from '@bike4mind/common';
+import type { addFileToWritableLake } from '@server/dataLakes/lakeMembershipWrite';
 
 const m = vi.hoisted(() => ({
   createConfirmation: vi.fn(),
@@ -6,6 +8,7 @@ const m = vi.hoisted(() => ({
   assertAccess: vi.fn(),
   isOwner: vi.fn(),
   addFile: vi.fn(),
+  writeMembership: vi.fn(),
   memberCtx: vi.fn(),
   findFile: vi.fn(),
   findRemoval: vi.fn(),
@@ -50,6 +53,7 @@ const KEY = '64b7f0c2a1b2c3d4e5f60718';
 const LAKE = '74b7f0c2a1b2c3d4e5f60719';
 const FILE = '84b7f0c2a1b2c3d4e5f6071a';
 const OWNER = 'owner-1';
+const user = { id: OWNER } as IUserDocument;
 const logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() } as never;
 const ctx = { userId: OWNER } as never;
 const lake = (over: Record<string, unknown> = {}) => ({ id: LAKE, name: 'Research', isPublic: false, ...over });
@@ -67,13 +71,28 @@ beforeEach(() => {
   m.findRemoval.mockResolvedValue(null);
   m.ownerIds.mockReturnValue([OWNER]);
   m.featureOn.mockResolvedValue(true);
-  m.addFile.mockResolvedValue({ lake: { id: LAKE }, fileId: FILE, result: { fileCount: 2, totalSizeBytes: 9 } });
+  m.addFile.mockImplementation(async ({ checkLake }: Parameters<typeof addFileToWritableLake>[0]) => {
+    const { lake, grants } = await m.assertAccess();
+    checkLake?.(lake, grants);
+    m.writeMembership();
+    return { lake: { id: LAKE }, fileId: FILE, result: { fileCount: 2, totalSizeBytes: 9 } };
+  });
 });
 
 describe('gateMcpKeyLakeAdd', () => {
   it('lets an add to a private lake of the owner through', async () => {
-    await expect(gate()).resolves.toBeUndefined();
+    const checkLake = await gate();
+    expect(() => checkLake(lake() as never, [])).not.toThrow();
     expect(m.isOwner).toHaveBeenCalledWith(lake(), { userId: OWNER }, []);
+    expect(m.createConfirmation).not.toHaveBeenCalled();
+  });
+
+  it('rechecks private eligibility when the membership is written', async () => {
+    const checkLake = await gate();
+    expect(() => checkLake(lake({ organizationId: 'org-1' }) as never, [])).toThrow(/request the add again/i);
+
+    m.isOwner.mockReturnValue(false);
+    expect(() => checkLake(lake() as never, [])).toThrow(MCP_KEY_LAKE_NOT_OWNED);
     expect(m.createConfirmation).not.toHaveBeenCalled();
   });
 
@@ -94,7 +113,7 @@ describe('gateMcpKeyLakeAdd', () => {
       credentialKeyId: KEY,
       operation: 'addDataLakeFile',
       publicId: null,
-      frozen: { params: { lakeId: LAKE, fileId: FILE } },
+      frozen: { params: { lakeId: LAKE, fileId: FILE, audience: expect.any(String) } },
       summary: { title: 'Research', subject: 'contract.pdf', to: 'public' },
     });
   });
@@ -149,35 +168,68 @@ describe('gateMcpKeyLakeAdd', () => {
 });
 
 describe('replayLakeFileConfirmation', () => {
-  it('re-checks ownership, then adds as the key', async () => {
-    const result = await replayLakeFileConfirmation(
-      { id: OWNER },
-      { lakeId: LAKE, fileId: FILE },
-      { keyId: KEY },
-      logger
-    );
+  const orgLake = lake({ organizationId: 'org-1' });
+  const park = async (approvedLake = orgLake, approvedGrants: object[] = []) => {
+    m.assertAccess.mockResolvedValue({ lake: approvedLake, grants: approvedGrants });
+    await expect(gate()).rejects.toMatchObject({ statusCode: 202 });
+    return m.createConfirmation.mock.lastCall?.[0].frozen.params as Record<string, unknown>;
+  };
+  const replay = (params: Record<string, unknown>) => replayLakeFileConfirmation(user, params, { keyId: KEY }, logger);
+
+  it('re-checks ownership and the approved audience, then adds as the key', async () => {
+    const first = { principalType: 'user', principalId: 'alice', role: 'reader' };
+    const second = { principalType: 'user', principalId: 'jules', role: 'reader' };
+    const params = await park(orgLake, [first, second]);
+    m.assertAccess.mockResolvedValue({ lake: { ...orgLake, name: 'Renamed' }, grants: [second, first] });
+
+    await expect(replay(params)).resolves.toEqual({
+      lake_id: LAKE,
+      file_id: FILE,
+      file_count: 2,
+      total_size_bytes: 9,
+    });
     expect(m.addFile).toHaveBeenCalledWith(
       expect.objectContaining({
         lakeIdOrSlug: LAKE,
         actor: expect.objectContaining({ auditPrincipal: { kind: 'api_key', keyId: KEY } }),
       })
     );
-    expect(result).toEqual({ lake_id: LAKE, file_id: FILE, file_count: 2, total_size_bytes: 9 });
+    expect(m.writeMembership).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['public visibility', lake({ organizationId: 'org-1', isPublic: true }), []],
+    ['a different organization', lake({ organizationId: 'org-2' }), []],
+    ['an additional grant', orgLake, [{ principalType: 'user', principalId: 'jules', role: 'reader' }]],
+  ])('makes an approval stale if the current audience has %s', async (_label, currentLake, grants) => {
+    const params = await park();
+    m.assertAccess.mockResolvedValue({ lake: currentLake, grants });
+
+    await expect(replay(params)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'confirmation_stale' },
+    });
+    expect(m.writeMembership).not.toHaveBeenCalled();
+  });
+
+  it('refuses a pending add without an audience snapshot', async () => {
+    await expect(replay({ lakeId: LAKE, fileId: FILE })).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'confirmation_stale' },
+    });
+    expect(m.addFile).not.toHaveBeenCalled();
   });
 
   it('adds nothing when data lakes were turned off since the key asked', async () => {
     m.featureOn.mockResolvedValue(false);
-    await expect(
-      replayLakeFileConfirmation({ id: OWNER }, { lakeId: LAKE, fileId: FILE }, { keyId: KEY }, logger)
-    ).rejects.toMatchObject({ statusCode: 404 });
+    await expect(replay({ lakeId: LAKE, fileId: FILE })).rejects.toMatchObject({ statusCode: 404 });
     expect(m.addFile).not.toHaveBeenCalled();
   });
 
   it('adds nothing when the lake changed hands since the key asked', async () => {
+    const params = await park();
     m.isOwner.mockReturnValue(false);
-    await expect(
-      replayLakeFileConfirmation({ id: OWNER }, { lakeId: LAKE, fileId: FILE }, { keyId: KEY }, logger)
-    ).rejects.toMatchObject({ statusCode: 403 });
-    expect(m.addFile).not.toHaveBeenCalled();
+    await expect(replay(params)).rejects.toMatchObject({ statusCode: 403 });
+    expect(m.writeMembership).not.toHaveBeenCalled();
   });
 });

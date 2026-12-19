@@ -80,25 +80,27 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
     const { id, fabFileId } = req.query;
     const ctx = await toAccessContext(req);
     // Same MCP-key gate as the public twin (lakeFileConfirmation.ts): owned lakes only, a shared one held for approval.
-    if (req.apiKeyInfo?.exposureCeiling) {
-      const { gateMcpKeyLakeAdd } = await import('@server/services/publish/lakeFileConfirmation');
-      await gateMcpKeyLakeAdd({
-        lakeIdOrSlug: id,
-        rawFileId: fabFileId,
-        ctx,
-        userId: String(req.user!.id),
-        credentialKeyId: req.apiKeyInfo.keyId,
-        logger: req.logger,
-      });
-    }
+    const checkLake = req.apiKeyInfo?.exposureCeiling
+      ? await (
+          await import('@server/services/publish/lakeFileConfirmation')
+        ).gateMcpKeyLakeAdd({
+          lakeIdOrSlug: id,
+          rawFileId: fabFileId,
+          ctx,
+          userId: String(req.user!.id),
+          credentialKeyId: req.apiKeyInfo.keyId,
+          logger: req.logger,
+        })
+      : undefined;
 
     const actor = { ...ctx, auditPrincipal: lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo) };
 
     const result = await withTransaction(async () => {
-      const lake = await dataLakeService.assertLakeAccessById(id, ctx, {
+      const { lake, grants } = await dataLakeService.assertLakeAccessWithGrantsById(id, ctx, {
         db: { dataLakes: dataLakeRepository, dataLakeAccessGrants: dataLakeAccessGrantRepository },
       });
       dataLakeService.assertLakeWritable(lake);
+      checkLake?.(lake, grants);
 
       const addition = await dataLakeService.addFileToDataLake(actor, lake.id, fabFileId, {
         db: {

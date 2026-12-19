@@ -76,17 +76,18 @@ const addRouter = nextRouteForContract(addDataLakeFileContract, { rateLimit: per
     const ctx = await toMemberAccessContext(req);
     // An MCP key or connector adds only to a lake its owner owns, and to one others read only with the owner's
     // approval (lakeFileConfirmation.ts).
-    if (req.apiKeyInfo?.exposureCeiling) {
-      const { gateMcpKeyLakeAdd } = await import('@server/services/publish/lakeFileConfirmation');
-      await gateMcpKeyLakeAdd({
-        lakeIdOrSlug: req.validatedParams.id,
-        rawFileId: req.validatedParams.file_id,
-        ctx,
-        userId: String(req.user.id),
-        credentialKeyId: req.apiKeyInfo.keyId,
-        logger: req.logger,
-      });
-    }
+    const checkLake = req.apiKeyInfo?.exposureCeiling
+      ? await (
+          await import('@server/services/publish/lakeFileConfirmation')
+        ).gateMcpKeyLakeAdd({
+          lakeIdOrSlug: req.validatedParams.id,
+          rawFileId: req.validatedParams.file_id,
+          ctx,
+          userId: String(req.user.id),
+          credentialKeyId: req.apiKeyInfo.keyId,
+          logger: req.logger,
+        })
+      : undefined;
     const actor = { ...ctx, auditPrincipal: lakeConfigAuditPrincipal(req.user, req.apiKeyInfo) };
     const { lake, fileId, result } = await addFileToWritableLake({
       lakeIdOrSlug: req.validatedParams.id,
@@ -94,6 +95,7 @@ const addRouter = nextRouteForContract(addDataLakeFileContract, { rateLimit: per
       actor,
       resolveFileId: () => fileIdOrNotFound(req.validatedParams.file_id),
       logger: req.logger,
+      checkLake,
     });
     const body: DataLakeFileMembershipResponse = {
       lake_id: lake.id,

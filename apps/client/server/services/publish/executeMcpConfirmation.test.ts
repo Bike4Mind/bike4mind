@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACCOUNT_TRUST_REQUIRED_ERROR_CODE, ApiKeyScope, HTTPError } from '@bike4mind/common';
+import { ACCOUNT_TRUST_REQUIRED_ERROR_CODE, ApiKeyScope, ConflictError, HTTPError } from '@bike4mind/common';
 import { MCP_CONFIRMATION_OPERATIONS } from '@bike4mind/database/models/content/McpConfirmationModel';
 
 const m = vi.hoisted(() => ({
@@ -743,7 +743,7 @@ describe('approveMcpConfirmation for a function delete', () => {
 });
 
 describe('approveMcpConfirmation for a lake file add', () => {
-  const params = { lakeId: 'lake-1', fileId: 'file-1' };
+  const params = { lakeId: 'lake-1', fileId: 'file-1', audience: 'frozen reader configuration' };
   const lakeRow = (over: Row = {}) =>
     row({ operation: 'addDataLakeFile', publicId: null, frozen: { params }, allowanceActionId: null, ...over });
 
@@ -764,6 +764,22 @@ describe('approveMcpConfirmation for a lake file add', () => {
     );
     expect(m.assertOutbound).not.toHaveBeenCalled();
     expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'approved', result: added });
+  });
+
+  it('records a stale approval without marking it approved', async () => {
+    m.validateById.mockResolvedValue({ ...freshKey, scopes: ['datalake:write'] });
+    m.replayLakeFile.mockRejectedValue(
+      new ConflictError('The lake audience changed', { errorCode: 'confirmation_stale' })
+    );
+    rows(lakeRow());
+    m.repo.claim.mockResolvedValue(lakeRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.repo.settle).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ status: 'failed', errorCode: 'confirmation_stale' })
+    );
   });
 
   it('fails with credential_revoked when the key lost datalake:write, adding nothing', async () => {
