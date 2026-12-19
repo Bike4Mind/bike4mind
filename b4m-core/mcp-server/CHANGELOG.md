@@ -1,5 +1,12 @@
 # @bike4mind/mcp-server
 
+## 0.10.1
+
+### Patch Changes
+
+- Updated dependencies [[`982e318`](https://github.com/Bike4Mind/bike4mind/commit/982e3182eaa893bcb6ec1c14346660deb7ad4a6a), [`dfce0b5`](https://github.com/Bike4Mind/bike4mind/commit/dfce0b563f040b6f807f7cc468ad6b150fd60c52), [`263ede2`](https://github.com/Bike4Mind/bike4mind/commit/263ede2fa7ccf4690a87c127efd869e320ac1e11), [`f147abf`](https://github.com/Bike4Mind/bike4mind/commit/f147abfa71324ce01467be67d964ab937ba5ffa0), [`78febda`](https://github.com/Bike4Mind/bike4mind/commit/78febda0a3cedc5d2a18bd12b4d94e02bfe041f9), [`84fb4d5`](https://github.com/Bike4Mind/bike4mind/commit/84fb4d571b1989496f60c0a1896798c30d4136e8)]:
+  - @bike4mind/common@35.14.0
+
 ## 0.10.0
 
 ### Minor Changes
