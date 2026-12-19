@@ -9,6 +9,9 @@ import { EmailCategory } from '@bike4mind/common';
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api }));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  usePublicConfig: () => ({ data: { supportEmail: 'help@example.com' } }),
+}));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const TestWrapper = ({ children }: { children: ReactNode }) => (
@@ -238,6 +241,90 @@ describe('UnsubscribePage', () => {
 
       await screen.findByText('Product updates');
       expect(screen.queryByTestId('unsubscribe-this-email-chip')).toBeNull();
+    });
+  });
+
+  describe('re-subscribe', () => {
+    const TOKEN_HEADER = { headers: { 'x-unsubscribe-token': 'good-token' } };
+
+    beforeEach(() => {
+      api.post.mockReset();
+    });
+
+    it('swaps an unsubscribed row to Re-subscribe and posts the re-subscribe', async () => {
+      api.get.mockReset().mockResolvedValue({
+        data: {
+          ...PREFERENCES_WITH_CATEGORY,
+          preferences: { ...PREFERENCES.preferences, unsubscribedCategories: [EmailCategory.MARKETING] },
+        },
+      });
+      api.post.mockResolvedValue({ data: { success: true, message: "You're re-subscribed to Marketing." } });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      expect(await screen.findByTestId('unsubscribed-chip-marketing')).toBeTruthy();
+      expect(screen.queryByTestId('unsubscribe-marketing')).toBeNull();
+      fireEvent.click(screen.getByTestId('resubscribe-marketing'));
+
+      expect(await screen.findByText("You're re-subscribed to Marketing.")).toBeTruthy();
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/email/unsubscribe',
+        { category: EmailCategory.MARKETING, action: 'resubscribe' },
+        TOKEN_HEADER
+      );
+      await waitFor(() => expect(screen.getByTestId('unsubscribe-marketing')).toBeTruthy());
+      expect(screen.queryByTestId('unsubscribed-chip-marketing')).toBeNull();
+    });
+
+    it('offers a way back after Unsubscribe from All, returning to the category list', async () => {
+      api.get.mockReset().mockResolvedValue({
+        data: { ...PREFERENCES_WITH_CATEGORY, preferences: { ...PREFERENCES.preferences, globalUnsubscribe: true } },
+      });
+      api.post.mockResolvedValue({
+        data: { success: true, message: "You're subscribed again. Choose which emails you get below." },
+      });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      fireEvent.click(await screen.findByTestId('global-resubscribe'));
+
+      expect(await screen.findByText("You're subscribed again. Choose which emails you get below.")).toBeTruthy();
+      expect(api.post).toHaveBeenCalledWith('/api/email/unsubscribe', { globalUnsubscribe: false }, TOKEN_HEADER);
+      expect(screen.getByTestId('unsubscribe-marketing')).toBeTruthy();
+    });
+
+    it("keeps the global card and shows the server's reason when re-subscribing fails", async () => {
+      api.get.mockReset().mockResolvedValue({
+        data: { ...PREFERENCES_WITH_CATEGORY, preferences: { ...PREFERENCES.preferences, globalUnsubscribe: true } },
+      });
+      api.post.mockRejectedValue(serverRejection(envelope('Emails to this address were stopped'), 409));
+      await openLink('/email/unsubscribe#token=good-token');
+
+      fireEvent.click(await screen.findByTestId('global-resubscribe'));
+
+      expect(await screen.findByText('Emails to this address were stopped')).toBeTruthy();
+      expect(screen.getByTestId('global-resubscribe')).toBeTruthy();
+    });
+
+    it.each([
+      ['complaint', 'because a message was reported as spam'],
+      ['bounce', 'because a message bounced'],
+    ])('shows a suppressed (%s) address as stopped, with no way to re-subscribe', async (reason, cause) => {
+      api.get.mockReset().mockResolvedValue({
+        data: {
+          ...PREFERENCES_WITH_CATEGORY,
+          preferences: {
+            ...PREFERENCES.preferences,
+            globalUnsubscribe: true,
+            suppression: { reason, at: '2026-01-02T00:00:00.000Z' },
+          },
+        },
+      });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      expect(await screen.findByText('Emails to this address are stopped')).toBeTruthy();
+      expect(screen.getByText(new RegExp(cause))).toBeTruthy();
+      expect(screen.getByText('To get emails again, contact support. Support: help@example.com')).toBeTruthy();
+      expect(screen.queryByTestId('global-resubscribe')).toBeNull();
+      expect(screen.queryByRole('button')).toBeNull();
     });
   });
 });
