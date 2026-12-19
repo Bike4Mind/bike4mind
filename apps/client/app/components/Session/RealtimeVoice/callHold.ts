@@ -13,6 +13,8 @@ let settled: Promise<unknown> = Promise.resolve();
 // The last activity beat sent; a settle waits for it, so a connect report still in flight when the
 // call ends lands before /end claims the hold and is billed from.
 let lastBeat: Promise<unknown> = Promise.resolve();
+// The notebook whose connect report (the call's first beat) has not been answered yet.
+let connectReportPending: string | null = null;
 
 /** Settles the credit hold a call opened on `sessionId`, after every settle issued before it. */
 export function settleHold(sessionId: string | null): void {
@@ -27,12 +29,21 @@ export function settleHold(sessionId: string | null): void {
 /**
  * Settles the hold on `sessionId` with a request the browser finishes after the page is gone. It
  * cannot refresh an expired token; the stale-hold sweep settles the hold if this one is refused.
+ *
+ * While the call's connect report is unanswered, /end could claim the hold before that report
+ * lands and settle a connected call as unconnected. Then the report goes out again instead, as
+ * the one request, and the stale-hold sweep settles the call up to it.
  */
 export function settleHoldAsPageCloses(sessionId: string | null): void {
   if (!sessionId) return;
+  const action = connectReportPending === sessionId ? 'activity' : 'end';
+  sendAsPageCloses(`/api/voice/v2/sessions/${encodeURIComponent(sessionId)}/${action}`);
+}
+
+function sendAsPageCloses(url: string): void {
   const token = useAccessToken.getState().accessToken;
   try {
-    void fetch(`/api/voice/v2/sessions/${encodeURIComponent(sessionId)}/end`, {
+    void fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: '{}',
@@ -53,6 +64,10 @@ function reportActivity(sessionId: string, connectTimings?: ConnectTimings | nul
   const body = connectTimings ? { connectTimings } : {};
   lastBeat = api
     .post(`/api/voice/v2/sessions/${sessionId}/activity`, body)
+    .then(() => {
+      // Any answered beat marked the hold connected.
+      if (connectReportPending === sessionId) connectReportPending = null;
+    })
     .catch((err: unknown) => console.warn('Could not report voice call activity', { sessionId, err }));
 }
 
@@ -61,6 +76,7 @@ function reportActivity(sessionId: string, connectTimings?: ConnectTimings | nul
  * returned function is called.
  */
 export function startActivityBeats(sessionId: string, connectTimings: ConnectTimings | null): () => void {
+  connectReportPending = sessionId;
   reportActivity(sessionId, connectTimings);
   const timer = setInterval(() => reportActivity(sessionId), VOICE_HEARTBEAT_MS);
   return () => clearInterval(timer);

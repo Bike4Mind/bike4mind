@@ -83,6 +83,53 @@ describe('callHold', () => {
     });
   });
 
+  describe('settleHoldAsPageCloses', () => {
+    const fetchMock = vi.fn();
+    const keptAliveTo = () => fetchMock.mock.calls.map(([url, init]) => ({ url, keepalive: init?.keepalive }));
+    beforeEach(() => {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+      vi.stubGlobal('fetch', fetchMock);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('ends the hold as the page goes once the connect report was answered', async () => {
+      hold.startActivityBeats('nb-1', null)();
+      await flush();
+
+      hold.settleHoldAsPageCloses('nb-1');
+
+      expect(keptAliveTo()).toEqual([{ url: endUrl('nb-1'), keepalive: true }]);
+    });
+
+    it('sends the connect report again instead of /end while it is still unanswered', async () => {
+      h.post.mockImplementationOnce(() => new Promise(() => {}));
+      hold.startActivityBeats('nb-1', null)();
+
+      hold.settleHoldAsPageCloses('nb-1');
+
+      // One request, so /end can never claim the hold before the connect lands; the sweep settles it.
+      expect(keptAliveTo()).toEqual([{ url: activityUrl('nb-1'), keepalive: true }]);
+    });
+
+    it('sends the connect report again when the first one failed', async () => {
+      h.post.mockRejectedValueOnce(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      hold.startActivityBeats('nb-1', null)();
+      await flush();
+
+      hold.settleHoldAsPageCloses('nb-1');
+
+      expect(keptAliveTo()).toEqual([{ url: activityUrl('nb-1'), keepalive: true }]);
+    });
+
+    it('ends a call that never connected', () => {
+      hold.settleHoldAsPageCloses('nb-1');
+
+      expect(keptAliveTo()).toEqual([{ url: endUrl('nb-1'), keepalive: true }]);
+    });
+  });
+
   describe('holdsSettled', () => {
     it('waits for the settles issued so far', async () => {
       let answer!: (value: unknown) => void;
