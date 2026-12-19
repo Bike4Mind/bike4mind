@@ -44,6 +44,11 @@ describe('shell scan: a comment glued to the word before it inside a substitutio
   };
 
   const refused = [
+    'cat <(pwd # note\n)',
+    'k0 <(: #)`k1`\n)',
+    'k0 >(: #)`k1`\n)',
+    'echo $(k0 <(: #)`k1`\n)',
+    'while read l; do :; done < <(: # c\n)',
     '[ a ]# ; k1',
     'a=( x )# ; k1',
     'a=()# ; k1',
@@ -96,7 +101,6 @@ describe('shell scan: a comment glued to the word before it inside a substitutio
     'echo $(: # c\n)',
     'echo "$(: # c\n)"',
     'x=$(: # c\n)',
-    'while read l; do :; done < <(: # c\n)',
     ': ;# c',
     '( # c\n : )',
     'case x in a) :;; # c\n b) :;; esac',
@@ -112,7 +116,6 @@ describe('shell scan: a comment glued to the word before it inside a substitutio
     'echo $(pwd;\t# note\n)',
     'echo $(pwd\n\t# note\n)',
     'echo $(pwd; # note\n)',
-    'cat <(pwd # note\n)',
     'echo hi # note',
     'echo $(echo "a;#b")',
     "echo $(echo 'a;# )')",

@@ -1241,12 +1241,11 @@ const COMMENT_CONTAINERS = new Set([
   'concatenation',
   'file_redirect',
   'command_substitution',
-  'process_substitution',
 ]);
 
 /**
  * Whether the script has a comment bash may not read as one. Allowlist: every ancestor up to the root must be
- * a container above, a process substitution must sit directly under a command or a redirect, and the
+ * a container above, none may be a process substitution, and the
  * character before the `#` must be the start of the script or a blank (space, tab, newline), or, outside any
  * substitution, one of `; & | (`. Bash starts a comment only where a word starts, and bash 3.2, the macOS
  * `/bin/bash`, takes a `#` glued to a character inside `$( )` or `<( )` as an ordinary character. In a `${ }`
@@ -1259,10 +1258,8 @@ function holdsUntrustedComment(root: Node, command: string): boolean {
     for (let up = comment.parent; up !== null; up = up.parent) {
       if (!COMMENT_CONTAINERS.has(up.type)) return true;
       if (up.type === 'command_substitution') insideSubstitution = true;
-      if (up.type === 'process_substitution') {
-        insideSubstitution = true;
-        if (up.parent?.type !== 'command' && up.parent?.type !== 'file_redirect') return true;
-      }
+      // Bash 3.2 ends a process substitution at the first `)`, even inside a comment.
+      if (up.type === 'process_substitution') return true;
     }
     if (comment.startIndex === 0) return false;
     const before = command.charAt(comment.startIndex - 1);
