@@ -408,7 +408,11 @@ describe('send-rate cap', () => {
 
   it('takes a send slot on the shared key before handing the mail to the transport', async () => {
     await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', category: 'otc' });
-    expect(mocks.acquire).toHaveBeenCalledExactlyOnceWith({ key: 'email-send-rate', maxWaitMs: 8_000 });
+    expect(mocks.acquire).toHaveBeenCalledExactlyOnceWith({
+      key: 'email-send-rate',
+      maxWaitMs: 8_000,
+      retryForMs: 4_000,
+    });
     expect(mocks.acquire.mock.invocationCallOrder[0]).toBeLessThan(mocks.send.mock.invocationCallOrder[0]);
   });
 
@@ -422,13 +426,20 @@ describe('send-rate cap', () => {
     expect(CAMPAIGN_SEND_SLOT_HORIZON_MS).toBeLessThan(8_000);
   });
 
-  it('rethrows a deferred slot without sending or writing an outcome, so the event retries', async () => {
+  it('rethrows a deferred transactional slot without sending or writing an outcome, so the event retries', async () => {
     mocks.acquire.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
-    await expect(deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref })).rejects.toBeInstanceOf(
+    await expect(deliver({ to: 'test@example.org', subject: 'Test', body: 'Body' })).rejects.toBeInstanceOf(
       SendRateDeferredError
     );
     expect(mocks.send).not.toHaveBeenCalled();
     expect(mocks.recordOutcome).not.toHaveBeenCalled();
+  });
+
+  it('fails a campaign attempt that is still deferred after its retry window instead of leaving it queued', async () => {
+    mocks.acquire.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+    await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref });
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(ref, { ok: false, error: expect.any(String) });
   });
 
   it('takes no slot for a sink-domain recipient', async () => {

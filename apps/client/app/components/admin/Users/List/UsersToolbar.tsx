@@ -308,7 +308,9 @@ export function UsersToolbar({
             onChange={tags => update({ tags })}
           />
         )}
-        {ACTIVITY_WINDOWS.filter(window => isShown(window.from) || isSet(window.from)).map(window => {
+        {ACTIVITY_WINDOWS.filter(
+          window => isShown(window.from) || isSet(window.from) || params[window.to] !== undefined
+        ).map(window => {
           const from = params[window.from];
           const to = params[window.to];
           const isWindowSet = from !== undefined || to !== undefined;

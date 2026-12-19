@@ -20,6 +20,7 @@ import {
 
 // Under the function's 20s default timeout, leaving room for the body read and the send itself.
 const SEND_SLOT_MAX_WAIT_MS = 8_000;
+const SEND_SLOT_RETRY_MS = 4_000;
 // Campaign mail only takes a slot at most this far out and keeps asking for up to the retry window,
 // so the send-key backlog ahead of a sign-in code never holds more than ~1s of campaign mail.
 export const CAMPAIGN_SEND_SLOT_HORIZON_MS = 1_000;
@@ -112,12 +113,26 @@ const deliver = withEventContext(async (event, logger) => {
     }));
   }
 
-  // A deferred slot throws with no outcome written, so the event retries and the attempt stays queued.
-  const waitedMs = await acquireSendSlot(
-    ref?.kind === 'emailAttempt'
-      ? { key: EMAIL_SEND_RATE_KEY, maxWaitMs: CAMPAIGN_SEND_SLOT_HORIZON_MS, retryForMs: CAMPAIGN_SEND_SLOT_RETRY_MS }
-      : { key: EMAIL_SEND_RATE_KEY, maxWaitMs: SEND_SLOT_MAX_WAIT_MS }
-  );
+  // A campaign attempt still deferred after its retry window is failed rather than left queued, which
+  // reconciliation counts as sent; other deferrals throw so the event retries.
+  let waitedMs: number;
+  try {
+    waitedMs = await acquireSendSlot(
+      ref?.kind === 'emailAttempt'
+        ? {
+            key: EMAIL_SEND_RATE_KEY,
+            maxWaitMs: CAMPAIGN_SEND_SLOT_HORIZON_MS,
+            retryForMs: CAMPAIGN_SEND_SLOT_RETRY_MS,
+          }
+        : { key: EMAIL_SEND_RATE_KEY, maxWaitMs: SEND_SLOT_MAX_WAIT_MS, retryForMs: SEND_SLOT_RETRY_MS }
+    );
+  } catch (error) {
+    if (!(error instanceof SendRateDeferredError)) throw error;
+    logger.error('Email send deferred by the send-rate cap', { to: loggedTo, subject, kind: ref?.kind });
+    if (ref?.kind !== 'emailAttempt') throw error;
+    await recordEmailDeliveryOutcome(ref, { ok: false, error: 'Deferred by the send-rate cap; not sent' });
+    return;
+  }
   if (waitedMs > 0) logger.info('Email send paced by the send-rate cap', { waitedMs });
 
   // The transport picks the SES configuration set for the category (packages/server-utils/src/utils/mailer).
