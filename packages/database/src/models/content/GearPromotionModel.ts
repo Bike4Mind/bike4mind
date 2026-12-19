@@ -241,7 +241,7 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
       .findOneAndUpdate(
         { _id: id, status: { $in: [...from] }, ...poolAndGrants },
         { $set: { ...set, status: to } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .lean<IGearPromotionDocument>();
   }
@@ -309,7 +309,7 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
         },
       },
       { $inc: { 'granted.credits': credits, 'granted.claims': 1 } },
-      { new: true, projection: { _id: 1 }, runValidators: true }
+      { returnDocument: 'after', projection: { _id: 1 }, runValidators: true }
     );
     return updated !== null;
   }
