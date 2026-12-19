@@ -244,7 +244,7 @@ describe('readiness problems', () => {
 
   it('reports every relative link the renderer drops, in fields and in copy', () => {
     const out = render({
-      features: [{ ...SAMPLE.features[0], url: '/pricing' }],
+      features: [{ title: 'Feature one', body: 'Feature body.', url: '/pricing' }],
       intro: ['See [the docs](/docs) for more'],
     });
     const dropped = out.problems.filter(p => p.code === 'relative_link');

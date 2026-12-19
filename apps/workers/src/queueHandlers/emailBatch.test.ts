@@ -265,6 +265,7 @@ describe('emailBatch delivery through the event bus', () => {
       email: 'to@example.org',
       trackingToken: PREVIEW_TRACKING_TOKEN,
       baseUrl: 'https://app.example.com',
+      sendStartedAt: job.startedAt,
     });
     const swap = (value: string) => value.split(PREVIEW_TRACKING_TOKEN).join('tok-1');
 
