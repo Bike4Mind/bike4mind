@@ -1217,7 +1217,7 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
  */
 function holdsGluedSubstitutionComment(root: Node, command: string): boolean {
   return root.descendantsOfType('comment').some(comment => {
-    if (comment === null || comment.startIndex === 0 || !/[^\s]/.test(command.charAt(comment.startIndex - 1))) {
+    if (comment === null || comment.startIndex === 0 || ' \t\n'.includes(command.charAt(comment.startIndex - 1))) {
       return false;
     }
     for (let up = comment.parent; up !== null; up = up.parent) {
