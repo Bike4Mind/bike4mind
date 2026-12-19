@@ -18,6 +18,11 @@ const h = vi.hoisted(() => ({
   findFreeze: vi.fn(),
   reserve: vi.fn(),
   findKeySpendState: vi.fn(),
+  admitCall: vi.fn(),
+  releaseSlot: vi.fn(),
+  assertCallLength: vi.fn(),
+  transportCreate: vi.fn(),
+  findSession: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/defineNextRoute', () => ({
@@ -30,7 +35,11 @@ vi.mock('@bike4mind/database', () => ({
   },
   fabFileRepository: {},
   projectRepository: {},
-  sessionRepository: { countActiveVoiceSessionsByUserId: vi.fn().mockResolvedValue(0) },
+  cacheRepository: { cache: true },
+  sessionRepository: {
+    countActiveVoiceSessionsByUserId: vi.fn().mockResolvedValue(0),
+    findByIdAndUserId: h.findSession,
+  },
   usageEventRepository: { userTokensSince: h.tokensSince },
   spendFreezeRepository: { findActiveForSubject: h.findFreeze },
 }));
@@ -70,7 +79,7 @@ vi.mock('@bike4mind/utils', () => ({
 vi.mock('@bike4mind/voice', () => ({
   createElevenLabsConversationalTransport: () => ({
     estimateCost: () => ({ creditsToReserve: 1 }),
-    createSession: vi.fn().mockResolvedValue({ clientBootstrap: {} }),
+    createSession: h.transportCreate,
   }),
 }));
 vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
@@ -78,9 +87,21 @@ vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
   settlePriorVoiceHold: vi.fn(),
 }));
 vi.mock('@server/voice/voiceSessionToken', () => ({ signVoiceSessionToken: h.signToken }));
+vi.mock('@server/voice/realtimeVoiceAgent', () => ({ assertVoiceAgentCallLengthCapped: h.assertCallLength }));
+vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/voice/voiceCallCapacity')>()),
+  admitVoiceCall: h.admitCall,
+}));
 vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => ({ channel: 'api' }) }));
 
 import handler from '../index';
+import { voiceCapacityReachedError } from '@bike4mind/server-utils/voice/voiceCallCapacity';
+
+beforeEach(() => {
+  h.admitCall.mockResolvedValue(h.releaseSlot);
+  h.assertCallLength.mockResolvedValue(undefined);
+  h.transportCreate.mockResolvedValue({ clientBootstrap: {} });
+});
 
 const run = (apiKeyInfo?: {
   keyId: string;
@@ -94,7 +115,7 @@ const run = (apiKeyInfo?: {
     validated: {},
     user: { id: 'owner-1', isAdmin: true, organizationId: 'home-org' },
     apiKeyInfo,
-    logger: { error: vi.fn() },
+    logger: { error: vi.fn(), warn: vi.fn() },
   };
   return (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, {
     status: () => ({ json }),
@@ -333,5 +354,82 @@ describe('POST /api/v1/voice/sessions - monthly key spend cap', () => {
     await run();
 
     expect(h.findKeySpendState).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/v1/voice/sessions - platform call cap', () => {
+  const SESSION_ID = '0123456789abcdef01234567';
+  const start = (validated: Record<string, unknown> = {}) =>
+    (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(
+      {
+        validated,
+        user: { id: 'owner-1', organizationId: 'home-org' },
+        logger: { error: vi.fn(), warn: vi.fn() },
+      },
+      { status: () => ({ json: vi.fn() }) }
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.admitCall.mockResolvedValue(h.releaseSlot);
+    h.assertCallLength.mockResolvedValue(undefined);
+    h.transportCreate.mockResolvedValue({ clientBootstrap: {} });
+    h.findKeySpendState.mockResolvedValue(null);
+    h.signToken.mockReturnValue('signed');
+    h.createSession.mockResolvedValue({ id: 'session-1', name: 'Voice' });
+    h.findFreeze.mockResolvedValue(null);
+    h.reserve.mockResolvedValue(true);
+  });
+
+  it('takes a slot named after the hold before the notebook, and keeps it for the call', async () => {
+    await start();
+    expect(h.admitCall).toHaveBeenCalledWith(expect.objectContaining({ route: 'v2', store: { cache: true } }));
+    const { holdStartedAt } = h.admitCall.mock.calls[0][0];
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ startedAt: holdStartedAt }));
+    expect(h.releaseSlot).not.toHaveBeenCalled();
+  });
+
+  it('refuses a full platform with 503 voice_capacity_reached before a notebook, the provider or a hold', async () => {
+    h.admitCall.mockRejectedValue(voiceCapacityReachedError());
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 503,
+      additionalInfo: { errorCode: 'voice_capacity_reached' },
+    });
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.transportCreate).not.toHaveBeenCalled();
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('admits a reconnect of an open call without taking another slot', async () => {
+    h.findSession.mockResolvedValue({
+      id: SESSION_ID,
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: new Date(),
+    });
+    h.admitCall.mockRejectedValue(voiceCapacityReachedError());
+    await start({ sessionId: SESSION_ID, isReconnect: true });
+    expect(h.admitCall).not.toHaveBeenCalled();
+    expect(h.transportCreate).toHaveBeenCalledOnce();
+  });
+
+  it('answers 503 voice_provider_unavailable and frees the slot when ElevenLabs refuses the call', async () => {
+    h.transportCreate.mockRejectedValue(new Error('signed url 429'));
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 503,
+      additionalInfo: { errorCode: 'voice_provider_unavailable' },
+    });
+    expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.releaseSlot).toHaveBeenCalledOnce();
+  });
+
+  it('refuses with 503 voice_provider_unavailable when the agent lets a call outlast its hold', async () => {
+    h.assertCallLength.mockRejectedValue(new Error('agent allows conversations of unlimited seconds'));
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 503,
+      additionalInfo: { errorCode: 'voice_provider_unavailable' },
+    });
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.transportCreate).not.toHaveBeenCalled();
+    expect(h.releaseSlot).toHaveBeenCalledOnce();
   });
 });
