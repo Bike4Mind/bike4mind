@@ -303,8 +303,6 @@ export async function reserveVoiceHold(args: {
   reservedCredits: number | null;
   startedAt: Date;
   realtime: boolean;
-  /** Counts the call as connected from `startedAt`, for a call whose audio never reaches our servers. */
-  connectedFromStart?: boolean;
   /** The least the hold settles for once connected. */
   minimumCredits?: number | null;
   /** The UserApiKey that authenticated the bootstrap; every ledger row billed against the hold names it. */
@@ -343,7 +341,6 @@ export async function reserveVoiceHold(args: {
       voiceSessionStartedAt: args.startedAt,
       realtime: args.realtime,
       payerId: args.userId,
-      ...(args.connectedFromStart ? { connectedAt: args.startedAt } : {}),
       minimumCredits: args.minimumCredits,
       ...(args.apiKeyId ? { apiKeyId: args.apiKeyId } : {}),
     });

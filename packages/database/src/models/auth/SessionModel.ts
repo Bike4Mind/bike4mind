@@ -961,8 +961,6 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       realtime: boolean;
       payerId: string;
       apiKeyId?: string;
-      /** Counts the call as connected from this moment, for a call whose audio never reaches us. */
-      connectedAt?: Date;
       /** The least the hold settles for once connected. */
       minimumCredits?: number | null;
     }
@@ -990,7 +988,8 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
         $set: {
           voiceReservedCredits: hold.voiceReservedCredits,
           voiceSessionStartedAt: hold.voiceSessionStartedAt,
-          voiceConnectedAt: hold.connectedAt ?? null,
+          // A fresh hold is connected only by its call's first activity signal (recordVoiceActivity).
+          voiceConnectedAt: null,
           voiceLastActivityAt: null,
           voiceHoldUserId: hold.payerId,
           ...(hold.minimumCredits ? { voiceMinimumCredits: hold.minimumCredits } : {}),

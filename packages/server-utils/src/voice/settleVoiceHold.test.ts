@@ -324,6 +324,17 @@ describe('settleVoiceHold', () => {
     expect(claimVoiceHold.mock.invocationCallOrder[0]).toBeLessThan(incrementCredits.mock.invocationCallOrder[0]);
   });
 
+  it('bills a 45 s call that waited minutes to connect at its minimum, not the whole hold', async () => {
+    // A 2,000-credit hold covers five minutes; its minimum is one minute of it.
+    claimVoiceHold.mockResolvedValue({ billedCredits: null, minimumCredits: 400 });
+    const waited = { ...HOLD, voiceReservedCredits: 2000, voiceConnectedAt: at(4 * 60) };
+
+    const result = await settleVoiceHold(waited, at(4 * 60 + 45), 'end');
+
+    expect(result).toEqual({ settled: true, connected: true, chargedCredits: 400, refundedCredits: 1600 });
+    expect(incrementCredits).toHaveBeenCalledWith('u1', 1600);
+  });
+
   it('charges nothing for a call that never connected', async () => {
     const result = await settleVoiceHold(HOLD, at(MAX_SESSION_SECONDS), 'end');
 

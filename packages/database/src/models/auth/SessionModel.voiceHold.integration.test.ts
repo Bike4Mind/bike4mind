@@ -224,7 +224,7 @@ describe('sessionRepository voice holds', () => {
     expect(await Session.findById(id).lean()).not.toHaveProperty('voiceHoldUserId');
   });
 
-  it('opens an agent call connected from its start, and hands its minimum charge to the one claim', async () => {
+  it('opens an agent call not yet connected, and hands its minimum charge to the one claim', async () => {
     const id = await seed('call', null, null);
     const startedAt = minutesAgo(0);
 
@@ -233,10 +233,10 @@ describe('sessionRepository voice holds', () => {
       voiceSessionStartedAt: startedAt,
       realtime: false,
       payerId: 'payer-1',
-      connectedAt: startedAt,
       minimumCredits: 20,
     });
-    expect(await Session.findById(id).lean()).toMatchObject({ voiceConnectedAt: startedAt, voiceMinimumCredits: 20 });
+    // Only the call's first activity signal marks it connected, so time before it is never billed.
+    expect(await Session.findById(id).lean()).toMatchObject({ voiceConnectedAt: null, voiceMinimumCredits: 20 });
 
     expect(await sessionRepository.claimVoiceHold(id, startedAt)).toEqual({
       billedCredits: null,

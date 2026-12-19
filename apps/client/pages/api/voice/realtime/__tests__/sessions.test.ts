@@ -123,13 +123,13 @@ describe('POST /api/voice/realtime/sessions', () => {
     );
   });
 
-  it('bills the call from the token it hands out, at no less than a minute of the reserve', async () => {
+  it('opens the hold not yet connected, at no less than a minute of the reserve once it connects', async () => {
     await post();
 
-    // The call runs between the browser and the provider, so its start is the only moment the server sees.
-    expect(h.reserve).toHaveBeenCalledWith(
-      expect.objectContaining({ reservedCredits: 100, connectedFromStart: true, minimumCredits: 20 })
-    );
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ reservedCredits: 100, minimumCredits: 20 }));
+    // The microphone prompt and the provider handshake come after this; the browser's connect beat
+    // marks the call connected, so the wait before it is never billed.
+    expect(h.reserve.mock.calls[0][0]).not.toHaveProperty('connectedFromStart');
   });
 
   it('tells the browser the agent accepts a caller-chosen voice and which voices it can move to', async () => {

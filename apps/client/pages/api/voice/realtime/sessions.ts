@@ -184,8 +184,9 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     startedAt: new Date(),
     // `realtime` there means the per-response billing of the OpenAI transport; this call bills connected time.
     realtime: false,
-    // The call runs between the browser and the provider, so the token going out is the one moment we see.
-    connectedFromStart: true,
+    // Not connected yet: the browser still has to get the microphone and finish the provider
+    // handshake, which can take minutes. Its first activity beat, sent from the SDK's onConnect
+    // (RealtimeVoice/callHold.ts), marks the hold connected, so only connected time is billed.
     minimumCredits: enforceCredits ? creditsForElapsed(reservedCredits, AGENT_CALL_MINIMUM_SECONDS) : null,
     unaffordable: () => {
       void recordVoiceRefusal(user.id, reservedCredits);
