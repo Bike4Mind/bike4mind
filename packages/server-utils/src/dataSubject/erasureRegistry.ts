@@ -1,4 +1,4 @@
-import { mongoose, purgeOrgFeedbackSummaryAttempts } from '@bike4mind/database';
+import { mongoose, purgeOrgFeedbackSummaryAttempts, purgeEmailAnalysisAttempts } from '@bike4mind/database';
 import { purgeActivityReportAdmissions } from '../services/activityInsightsReportAdmission';
 import { retainDeletedSignupTraces } from '../auth/signupNetworkLimits';
 import { deleteReviewsOfOwnedCallableFunctions } from '../callableFunctions/reviews';
@@ -20,6 +20,7 @@ export const BEFORE_ERASURE_HOOKS: Readonly<Record<string, (userId: string) => P
   retainDeletedSignupTraces,
   purgeActivityReportAdmissions,
   purgeOrgFeedbackSummaryAttempts,
+  purgeEmailAnalysisAttempts,
   deleteReviewsOfOwnedCallableFunctions,
   purgeUserInstalledAppFiles,
 };

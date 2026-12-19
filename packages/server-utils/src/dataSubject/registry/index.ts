@@ -13,6 +13,7 @@ import { contentHolders } from './content';
 import { hearthHolders } from './hearth';
 import { infraHolders } from './infra';
 import { socialHolders } from './social';
+import { emailRecoveryHolders } from './emailRecovery';
 
 // One file per `@bike4mind/database` model domain. A model registered outside that package is
 // classified with its domain, and that domain file imports the module that registers it:
@@ -26,6 +27,7 @@ const DOMAIN_REGISTRIES: readonly DataHolderRegistry[] = [
   hearthHolders,
   infraHolders,
   socialHolders,
+  emailRecoveryHolders,
 ];
 
 export function mergeRegistries(registries: readonly DataHolderRegistry[]): DataHolderRegistry {

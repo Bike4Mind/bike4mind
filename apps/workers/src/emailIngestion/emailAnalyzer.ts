@@ -1,25 +1,5 @@
-/**
- * Email Analyzer Lambda Handler
- *
- * Queue-based handler that performs AI analysis on ingested emails.
- * Triggered by SQS messages containing { emailId }
- *
- * Flow:
- * 1. Receives emailId from SQS queue
- * 2. Fetches email from IngestedEmailModel
- * 3. Calls emailAnalysisService.analyzeEmail() from b4m-core
- * 4. Updates email document with analysis results
- * 5. Handles errors with DLQ retry logic
- *
- * Architecture:
- * - Decoupled from email ingestion for faster initial response
- * - Uses existing LLM service layer (Claude via Bedrock)
- * - Idempotent: can be re-run safely if it fails
- */
-
-import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { SQSEvent, SQSHandler } from 'aws-lambda';
+import type { SQSEvent, SQSHandler } from 'aws-lambda';
 import {
   adminSettingsRepository,
   apiKeyRepository,
@@ -28,43 +8,219 @@ import {
   IngestedEmailModel,
   emailTriageItemRepository,
   assistantBriefRepository,
-  usageEventRepository,
-  organizationRepository,
+  emailAnalysisAttemptStore as attempts,
+  EmailAnalysisRecoveryError,
+  type EmailAnalysisStage,
+  type EmailAnalysisStageResult,
+  type EmailAnalysisUsageFact,
 } from '@bike4mind/database';
-import { emailAnalysisService, apiKeyService, recordOperationalUsage } from '@bike4mind/services';
-import { latchUsage, type CompletionUsage } from '@bike4mind/services/billing/completionMeter';
+import { emailAnalysisService, apiKeyService } from '@bike4mind/services';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
-import { NotFoundError, getSettingsByNames } from '@bike4mind/utils';
+import { BadRequestError, NotFoundError, getSettingsByNames } from '@bike4mind/utils';
 import {
   getLlmByModel,
   getAvailableModels,
+  isLlmTimeoutError,
+  SafetyRefusalError,
   type CompletionInfo,
   type ICompletionBackend,
 } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
+import { ChatModels, ModelBackend, type ModelInfo } from '@bike4mind/common';
+import { triageEmail, EmailTriageReplyError } from './emailTriage';
 import {
-  ChatModels,
-  buildUsagePriceStamp,
-  getTextModelCost,
-  getTurnsCost,
-  type IUserDocument,
-  type IOrganizationDocument,
-  type ModelInfo,
-} from '@bike4mind/common';
-import { triageEmail } from './emailTriage';
+  latchUsage,
+  priceCompletionUsage,
+  timedOutCompletionUsageFields,
+  type CompletionUsage,
+} from '@bike4mind/services/billing/completionMeter';
 
-/**
- * SQS Message payload schema
- */
-const EmailAnalysisPayload = z.object({
-  emailId: z.string().min(1, 'emailId is required'),
-});
+type EmailUsage = CompletionUsage & Pick<CompletionInfo, 'cacheWrite1hInputTokens' | 'stopReason'>;
+export type EmailRecoveryOwner = { emailId: string; userId: string; organizationId?: string };
+export type EmailRecoveryDependencies = {
+  resolveBackend(): Promise<{ backend: ICompletionBackend; modelInfo: ModelInfo }>;
+  remainingTime(): number;
+  canDispatch(stage: EmailAnalysisStage): Promise<boolean>;
+};
 
-type EmailAnalysisPayload = z.infer<typeof EmailAnalysisPayload>;
+class EmailDispatchBlocked extends Error {}
 
-/**
- * Calculate estimated cost for LLM API call
- */
+// A confirmed rejection before inference can be retried. Missing usage alone also occurs when an
+// accepted request loses its acknowledgement, so keep ambiguous failures on the durable path.
+const providerRejections = new Map<ModelBackend, z.ZodType>([
+  [
+    ModelBackend.Bedrock,
+    z.object({
+      name: z.enum(['ThrottlingException', 'ModelNotReadyException']),
+      $metadata: z.object({ httpStatusCode: z.literal(429) }),
+    }),
+  ],
+  [ModelBackend.Anthropic, z.object({ status: z.literal(429), type: z.literal('rate_limit_error') })],
+  [ModelBackend.OpenAI, z.object({ status: z.literal(429), code: z.literal('rate_limit_exceeded') })],
+]);
+const PERSISTENCE_RESERVE_MS = 55_000;
+const MIN_DISPATCH_BUDGET_MS = 70_000;
+const MAX_PROVIDER_MS = 25_000;
+
+export function meterEmailBackend(
+  stage: EmailAnalysisStage,
+  owner: EmailRecoveryOwner,
+  deps: EmailRecoveryDependencies
+): ICompletionBackend {
+  const complete: ICompletionBackend['complete'] = async (_model, messages, options, callback) => {
+    let attempt = await attempts.get(owner.emailId, stage);
+    if (!attempt) attempt = await attempts.register({ ...owner, stage });
+    if (attempt.state === 'completed' || attempt.state === 'erased')
+      throw new EmailAnalysisRecoveryError('Email stage is terminal; inference will not be repeated');
+    if (attempt.state === 'outcome_known') {
+      await recordEmailCompletionUsage(owner.emailId, stage);
+      const result = await attempts.getResult(attempt);
+      if (!result)
+        throw new EmailAnalysisRecoveryError('Retained email result has expired; inference will not be repeated');
+      if (result.failure) throw savedFailure(result);
+      await callback([result.reply], result.info);
+      return;
+    }
+    if (attempt.state === 'dispatched')
+      throw new EmailAnalysisRecoveryError('Email dispatch outcome is unresolved; inference will not be repeated');
+    if (deps.remainingTime() < MIN_DISPATCH_BUDGET_MS)
+      throw new EmailAnalysisRecoveryError('Email stage deferred to preserve recording time');
+    const { backend, modelInfo: configuredModel } = await deps.resolveBackend();
+    const modelInfo = structuredClone(configuredModel);
+    const providerRejection = providerRejections.get(modelInfo.backend);
+    if (!providerRejection)
+      throw new EmailAnalysisRecoveryError('Email model does not support single-attempt recovery');
+    // The stage receipt and policy can both change after the handler first read them.
+    if (!(await deps.canDispatch(stage))) {
+      throw new EmailDispatchBlocked('Email inference is disabled or at capacity');
+    }
+    if (deps.remainingTime() < MIN_DISPATCH_BUDGET_MS)
+      throw new EmailAnalysisRecoveryError('Email stage deferred after model setup to preserve recording time');
+    const token = await attempts.claimDispatch(attempt, modelInfo);
+    if (!token) throw new EmailAnalysisRecoveryError('Another delivery owns this email stage');
+    const providerBudget = Math.min(MAX_PROVIDER_MS, deps.remainingTime() - PERSISTENCE_RESERVE_MS);
+    if (providerBudget <= 0) {
+      await attempts.releaseUnsentClaim(attempt, token);
+      throw new EmailAnalysisRecoveryError('Email stage deferred before provider dispatch');
+    }
+    const controller = new AbortController();
+    const signal = options.abortSignal ? AbortSignal.any([controller.signal, options.abortSignal]) : controller.signal;
+    const timeoutError = new Error('Email model completion timed out');
+    const timer = setTimeout(() => controller.abort(timeoutError), providerBudget);
+    const startedAt = performance.now();
+    const usage: EmailUsage = {};
+    let reply = '';
+    let failure: unknown;
+    let timedOut = false;
+    let receivedCallback = false;
+    try {
+      await backend.complete(
+        modelInfo.id,
+        messages,
+        { ...options, retryMode: 'single-attempt', abortSignal: signal },
+        async (chunks, info) => {
+          receivedCallback = true;
+          latchUsage(usage, info);
+          if (info?.cacheWrite1hInputTokens !== undefined) usage.cacheWrite1hInputTokens = info.cacheWrite1hInputTokens;
+          if (info?.stopReason !== undefined) usage.stopReason = info.stopReason;
+          if (!info?.channel) reply += chunks.filter(Boolean).join('');
+          await callback(info?.channel ? [] : chunks, info);
+        }
+      );
+      signal.throwIfAborted();
+    } catch (error) {
+      failure = error;
+      const adapterTimeout = isLlmTimeoutError(error);
+      timedOut = signal.aborted || adapterTimeout;
+      if ((adapterTimeout || error instanceof SafetyRefusalError) && error.usage) {
+        const { turnUsage, ...counts } = error.usage;
+        latchUsage(usage, { ...counts, turnUsage: turnUsage?.slice() });
+      }
+      if (error instanceof SafetyRefusalError) usage.stopReason = 'refusal';
+      if (controller.signal.aborted) failure = timeoutError;
+    } finally {
+      clearTimeout(timer);
+    }
+    const priced = priceCompletionUsage(modelInfo, usage);
+    const hasUsage = priced.inputTokens + priced.outputTokens + priced.cachedInputTokens + priced.cacheWriteTokens > 0;
+    if (
+      failure instanceof Error &&
+      !receivedCallback &&
+      !hasUsage &&
+      !timedOut &&
+      providerRejection.safeParse(failure).success
+    ) {
+      await attempts.releaseUnsentClaim(attempt, token);
+      throw failure;
+    }
+    const fact: EmailAnalysisUsageFact | undefined = hasUsage
+      ? {
+          feature: 'operations',
+          source: 'system',
+          provider: modelInfo.backend,
+          model: modelInfo.id,
+          ...priced,
+          ...priced.priceStamp,
+          settledBasis: 'provider',
+          creditsCharged: 0,
+          status: usage.stopReason === 'refusal' ? 'refusal' : failure ? 'error' : 'ok',
+          latencyMs: Math.round(performance.now() - startedAt),
+          requestMeta: { stopReason: usage.stopReason?.slice(0, 64) },
+          ...(timedOut ? timedOutCompletionUsageFields(priced) : {}),
+        }
+      : undefined;
+    try {
+      await attempts.stageOutcome(attempt, token, {
+        usage: fact,
+        result: {
+          reply,
+          info: { inputTokens: priced.inputTokens, outputTokens: priced.outputTokens },
+          ...(failure
+            ? {
+                failure: {
+                  name: failure instanceof Error ? failure.name : 'Error',
+                  message: failure instanceof Error ? failure.message : 'Email model failed',
+                },
+              }
+            : {}),
+        },
+      });
+    } catch (error) {
+      const saved = await attempts.get(owner.emailId, stage);
+      if (saved?.state !== 'outcome_known' || saved.dispatchToken !== token) throw error;
+    }
+    await recordEmailCompletionUsage(owner.emailId, stage);
+    if (failure) throw failure;
+  };
+  return { complete } as ICompletionBackend;
+}
+function savedFailure(result: EmailAnalysisStageResult): Error {
+  const error = new Error(result.failure!.message);
+  error.name = result.failure!.name;
+  return error;
+}
+
+async function recordEmailCompletionUsage(emailId: string, stage: EmailAnalysisStage) {
+  return attempts.flushUsage(emailId, stage);
+}
+
+function logTerminalModelFailure(
+  logger: Logger,
+  stage: EmailAnalysisStage,
+  accounting: 'recorded' | 'unresolved',
+  error: unknown
+): void {
+  if (accounting === 'unresolved') {
+    logger.error('Email model stage ended with unresolved provider accounting', { stage });
+    return;
+  }
+  logger.warn(`Email ${stage} ended after a recorded model outcome`, {
+    error: error instanceof Error ? error.name : 'Error',
+  });
+}
+
+const EmailAnalysisPayload = z.object({ emailId: z.string().min(1, 'emailId is required') });
+const TRIAGE_MAX_TOKENS = 1200;
 function calculateLLMCost(model: string, inputTokens: number, outputTokens: number): number {
   // Pricing per 1M tokens (USD)
   const pricing: Record<string, { input: number; output: number }> = {
@@ -110,383 +266,214 @@ function parseTemperature(value: unknown, logger: Logger): number {
   return 0.3;
 }
 
-type EmailCompletionUsage = CompletionUsage & Pick<CompletionInfo, 'cacheWrite1hInputTokens' | 'stopReason'>;
-type EmailUsageOwner = { user: IUserDocument; organization?: IOrganizationDocument };
+async function hasReachedDailyAnalysisLimit(userId: string): Promise<boolean> {
+  const limit = Number((await adminSettingsRepository.getSettingsValue('MaxDailyEmailAnalyses')) ?? 100);
+  const count = await IngestedEmailModel.countDocuments({
+    userId,
+    'aiAnalysis.summary': { $exists: true },
+    ingestedAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+  });
+  return count >= limit;
+}
 
-async function recordEmailCompletionUsage({
-  usage,
-  resolveOwner,
-  modelInfo,
-  providerFailed,
-  latencyMs,
-  logger,
-}: {
-  usage: EmailCompletionUsage;
-  resolveOwner: () => Promise<EmailUsageOwner | undefined>;
-  modelInfo: ModelInfo;
-  providerFailed: boolean;
-  latencyMs: number;
-  logger: Logger;
-}): Promise<void> {
-  const turns = usage.turnUsage?.some(
-    turn => turn.inputTokens || turn.outputTokens || turn.cacheReadInputTokens || turn.cacheCreationInputTokens
-  )
-    ? usage.turnUsage
-    : undefined;
-  const zeroTokens = { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
-  const totals = turns?.reduce<typeof zeroTokens>(
-    (total, turn) => ({
-      inputTokens: total.inputTokens + turn.inputTokens,
-      outputTokens: total.outputTokens + turn.outputTokens,
-      cacheReadInputTokens: total.cacheReadInputTokens + (turn.cacheReadInputTokens ?? 0),
-      cacheCreationInputTokens: total.cacheCreationInputTokens + (turn.cacheCreationInputTokens ?? 0),
-    }),
-    zeroTokens
-  );
-  const { inputTokens = 0, outputTokens = 0, cacheReadInputTokens = 0, cacheCreationInputTokens = 0 } = totals ?? usage;
-  const promptTokens = inputTokens + cacheReadInputTokens + cacheCreationInputTokens;
-  if (promptTokens + outputTokens <= 0) {
-    logger.warn('Email model did not report token usage', { model: modelInfo.id });
+export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, context, logger: Logger) => {
+  const { emailId } = EmailAnalysisPayload.parse(JSON.parse(event.Records[0].body));
+  const remainingTime = () => context.getRemainingTimeInMillis?.() ?? 120_000;
+  logger.updateMetadata({ emailId });
+  const receipt = async (stage: EmailAnalysisStage) => {
+    const attempt = await attempts.get(emailId, stage);
+    if (attempt?.state === 'outcome_known' && attempt.accounting === 'pending')
+      return attempts.flushUsage(emailId, stage);
+    return attempt;
+  };
+  const email = await ingestedEmailRepository.findById(emailId);
+  if (!email) {
+    await attempts.eraseEmail(emailId);
     return;
   }
+  const analysisAttempt = await receipt('analysis');
+  const triageAttempt = await receipt('triage');
+  if (analysisAttempt?.state === 'erased' || triageAttempt?.state === 'erased') return;
+  if (email.aiAnalysis?.summary && !analysisAttempt) return;
+  if (triageAttempt?.state === 'completed') return;
+  if (analysisAttempt?.state === 'completed' && !email.aiAnalysis?.summary) return;
 
-  const owner = await resolveOwner();
-  if (!owner) return;
-
-  if (providerFailed) logger.warn('Recording reported usage after email model failure', { model: modelInfo.id });
-  const cacheWrite1hTokens = usage.cacheWrite1hInputTokens;
-  const costUsd = turns
-    ? getTurnsCost(modelInfo, turns)
-    : getTextModelCost(
-        modelInfo,
-        inputTokens,
-        outputTokens,
-        cacheReadInputTokens,
-        cacheCreationInputTokens,
-        promptTokens,
-        cacheWrite1hTokens
-      );
-  await recordOperationalUsage(
-    {
-      requestId: randomUUID(),
-      ...owner,
-      feature: 'operations',
-      source: 'system',
-      bypassCreditBilling: true,
-      provider: modelInfo.backend,
-      model: modelInfo.id,
-      inputTokens,
-      outputTokens,
-      cachedInputTokens: cacheReadInputTokens,
-      cacheWriteTokens: cacheCreationInputTokens,
-      costUsd,
-      priceStamp: buildUsagePriceStamp(modelInfo, { turns, tierBasisTokens: promptTokens, cacheWrite1hTokens }),
-      finishReason: usage.stopReason,
-      latencyMs,
-    },
-    { db: { adminSettings: adminSettingsRepository, usageEvents: usageEventRepository }, logger }
-  );
-}
-
-function meterEmailBackend(
-  backend: ICompletionBackend,
-  modelInfo: ModelInfo,
-  user: IUserDocument,
-  logger: Logger
-): ICompletionBackend {
-  let ownerPromise: Promise<EmailUsageOwner | undefined> | undefined;
-  const resolveOwner = () =>
-    (ownerPromise ??= (async () => {
-      if (!user.organizationId) return { user };
-      try {
-        const organization = await organizationRepository.findById(user.organizationId);
-        if (!organization) {
-          logger.warn('Email model usage organization is missing');
-          return undefined;
-        }
-        return { user, organization };
-      } catch {
-        logger.warn('Could not look up email model usage organization');
-        return undefined;
-      }
-    })());
-  const complete: ICompletionBackend['complete'] = async (model, messages, options, callback) => {
-    const usage: EmailCompletionUsage = {};
-    const startedAt = Date.now();
-    let providerFailed = false;
-    try {
-      await backend.complete(model, messages, options, async (chunks, info) => {
-        latchUsage(usage, info);
-        if (info?.cacheWrite1hInputTokens !== undefined) usage.cacheWrite1hInputTokens = info.cacheWrite1hInputTokens;
-        if (info?.stopReason !== undefined) usage.stopReason = info.stopReason;
-        await callback(chunks, info);
-      });
-    } catch (error) {
-      providerFailed = true;
-      throw error;
-    } finally {
-      await recordEmailCompletionUsage({
-        usage,
-        resolveOwner,
-        modelInfo,
-        providerFailed,
-        latencyMs: Date.now() - startedAt,
-        logger,
-      }).catch(error => logger.warn('Could not record email model usage', error));
-    }
+  const user = await User.findById(email.userId);
+  if (!user) throw new NotFoundError('Email owner is unavailable');
+  const owner = {
+    emailId,
+    userId: email.userId,
+    ...(user.organizationId ? { organizationId: String(user.organizationId) } : {}),
   };
-
-  return new Proxy(backend, {
-    get(target, property) {
-      if (property === 'complete') return complete;
-      const value = Reflect.get(target, property);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
-}
-
-const TRIAGE_MAX_TOKENS = 1200;
-
-/**
- * Main dispatch function with logger integration
- */
-export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, context, logger: Logger) => {
-  const body = event.Records[0].body;
-  const payload = EmailAnalysisPayload.parse(JSON.parse(body));
-
-  logger.updateMetadata({
-    emailId: payload.emailId,
-  });
-
-  logger.log('====================================');
-  logger.log('Started email AI analysis queue handler');
-  logger.log('====================================');
-
-  try {
-    // 1. Fetch email from database
-    const email = await ingestedEmailRepository.findById(payload.emailId);
-
-    if (!email) {
-      logger.warn(`Email not found: ${payload.emailId}, skipping analysis`);
-      return; // Email may have been deleted
-    }
-
-    logger.info('Email fetched for analysis', {
-      emailId: payload.emailId,
-      userId: email.userId,
-    });
-
-    // 2. Check if analysis already exists (idempotency)
-    if (email.aiAnalysis?.summary) {
-      logger.info('Email already analyzed, skipping re-analysis');
-      return;
-    }
-
-    // 3. Fetch user for LLM API keys
-    const user = await User.findById(email.userId);
-    if (!user) {
-      throw new NotFoundError(`User not found: ${email.userId}`);
-    }
-
-    // 4. Check rate limiting before processing
-    const dailyAnalysisLimit = Number(
-      (await adminSettingsRepository.getSettingsValue('MaxDailyEmailAnalyses')) || '100'
-    );
-
-    const analysisCount = await IngestedEmailModel.countDocuments({
-      userId: email.userId,
-      'aiAnalysis.summary': { $exists: true },
-      ingestedAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }, // Last 24h
-    });
-
-    if (analysisCount >= dailyAnalysisLimit) {
-      logger.warn('Daily analysis limit reached', {
-        userId: email.userId,
-        count: analysisCount,
-        limit: dailyAnalysisLimit,
-      });
-      return; // Skip analysis without failing
-    }
-
-    logger.info('Rate limit check passed', {
-      analysisCount,
-      limit: dailyAnalysisLimit,
-    });
-
-    // 5. Get effective LLM API keys
-    const apiKeyTable = await apiKeyService.getEffectiveLLMApiKeys(
-      email.userId,
-      { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository }, getSettingsByNames },
+  const enabled = Boolean(await adminSettingsRepository.getSettingsValue('EnableEmailAnalysis'));
+  // Skip registering idle attempts while analysis is disabled or already at the limit.
+  if (!analysisAttempt && (!enabled || (await hasReachedDailyAnalysisLimit(owner.userId)))) return;
+  const configuredModel =
+    (await adminSettingsRepository.getSettingsValue('EmailAnalysisModel')) || ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
+  const temperature = parseTemperature(
+    (await adminSettingsRepository.getSettingsValue('EmailAnalysisTemperature')) || 0.3,
+    logger
+  );
+  const customMetaPrompt = await adminSettingsRepository.getSettingsValue('EmailAnalysisPrompt');
+  let resolveBackend: EmailRecoveryDependencies['resolveBackend'];
+  resolveBackend = async () => {
+    const keys = await apiKeyService.getEffectiveLLMApiKeys(
+      email!.userId,
+      {
+        db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
+        getSettingsByNames,
+      },
       { logger }
     );
-
-    if (!apiKeyTable) {
-      throw new Error('No API keys available for LLM analysis');
-    }
-
-    // 6. Get available models
-    const availableModels = await getAvailableModels(apiKeyTable);
-
-    // 7. Get email analysis configuration from AdminSettings
-    const emailAnalysisEnabled = await adminSettingsRepository.getSettingsValue('EnableEmailAnalysis');
-    if (!emailAnalysisEnabled) {
-      logger.info('Email analysis disabled in AdminSettings, skipping');
-      return;
-    }
-
-    // Get model configuration (default to Claude Haiku 5.5 via Bedrock)
-    const emailAnalysisModel =
-      (await adminSettingsRepository.getSettingsValue('EmailAnalysisModel')) || ChatModels.CLAUDE_5_5_HAIKU_BEDROCK;
-
-    const temperature = (await adminSettingsRepository.getSettingsValue('EmailAnalysisTemperature')) || 0.3;
-
-    // Get custom meta-prompt if configured
-    const customMetaPrompt = await adminSettingsRepository.getSettingsValue('EmailAnalysisPrompt');
-
-    logger.info('Email analysis configuration loaded', {
-      model: emailAnalysisModel,
-      temperature,
-      hasCustomPrompt: !!customMetaPrompt,
-    });
-
-    // 8. Create LLM backend
-    const modelInfo = availableModels.find(m => m.id === emailAnalysisModel);
-    if (!modelInfo) {
-      throw new Error(`Model not available: ${emailAnalysisModel}`);
-    }
-
-    const backend = getLlmByModel(apiKeyTable, { modelInfo, logger, endUserId: email.userId });
-    if (!backend) {
-      throw new Error(`Failed to create LLM backend for model: ${emailAnalysisModel}`);
-    }
-
-    const llmBackend = meterEmailBackend(backend, modelInfo, user, logger);
-
-    // 9. Prepare email input for analysis
-    const emailInput = emailAnalysisService.emailDocumentToAnalysisInput(email);
-
-    // 10. Call AI analysis service
-    logger.info('Starting AI analysis...');
-
-    const analysisResult = await emailAnalysisService.analyzeEmail(
-      emailInput,
-      {
-        llm: {
-          backend: llmBackend,
-        },
-      },
-      {
-        model: emailAnalysisModel,
-        temperature: parseTemperature(temperature, logger),
-        metaPrompt: typeof customMetaPrompt === 'string' ? customMetaPrompt : undefined,
-        context: {
-          userEmail: email.to[0],
-        },
-      }
-    );
-
-    logger.info('AI analysis completed', {
-      summary: analysisResult.summary.substring(0, 100),
-      sentiment: analysisResult.sentiment,
-      entityCount:
-        analysisResult.entities.companies.length +
-        analysisResult.entities.people.length +
-        analysisResult.entities.products.length +
-        analysisResult.entities.technologies.length,
-      actionItemCount: analysisResult.actionItems.length,
-      tagCount: analysisResult.suggestedTags.length,
-    });
-
-    // 11. Calculate cost
-    const inputTokens = analysisResult.tokensUsed?.input || 0;
-    const outputTokens = analysisResult.tokensUsed?.output || 0;
-    const estimatedCost = calculateLLMCost(emailAnalysisModel, inputTokens, outputTokens);
-
-    logger.info('Analysis cost calculated', {
-      emailId: payload.emailId,
-      model: emailAnalysisModel,
-      inputTokens,
-      outputTokens,
-      costUSD: estimatedCost,
-    });
-
-    // 12. Update email with analysis results and metadata
-    await ingestedEmailRepository.update({
-      id: payload.emailId,
-      aiAnalysis: {
-        ...analysisResult,
+    if (!keys) throw new Error('No API keys available for email analysis');
+    const models = await getAvailableModels(keys);
+    const modelInfo = models.find(model => model.id === configuredModel);
+    if (!modelInfo) throw new Error('Configured email model is unavailable');
+    const backend = getLlmByModel(keys, { modelInfo, logger, endUserId: email!.userId });
+    if (!backend) throw new Error('Could not initialize email model');
+    const selection = { backend, modelInfo };
+    resolveBackend = async () => selection;
+    return selection;
+  };
+  const deps: EmailRecoveryDependencies = {
+    resolveBackend: () => resolveBackend(),
+    remainingTime,
+    async canDispatch(stage) {
+      if (!(await adminSettingsRepository.getSettingsValue('EnableEmailAnalysis'))) return false;
+      if (stage === 'triage') return Boolean(await adminSettingsRepository.getSettingsValue('EnableEmailTriage'));
+      return !(await hasReachedDailyAnalysisLimit(owner.userId));
+    },
+  };
+  let analysis = email.aiAnalysis;
+  if (!analysis?.summary) {
+    try {
+      const result = await emailAnalysisService.analyzeEmail(
+        emailAnalysisService.emailDocumentToAnalysisInput(email),
+        { llm: { backend: meterEmailBackend('analysis', owner, deps) } },
+        {
+          model: configuredModel,
+          temperature,
+          metaPrompt: typeof customMetaPrompt === 'string' ? customMetaPrompt : undefined,
+          context: { userEmail: email.to[0] },
+        }
+      );
+      const saved = await attempts.get(emailId, 'analysis');
+      const executedModel = saved?.model ?? configuredModel;
+      const inputTokens = result.tokensUsed?.input ?? 0;
+      const outputTokens = result.tokensUsed?.output ?? 0;
+      analysis = {
+        ...result,
         analyzedAt: new Date(),
-        model: emailAnalysisModel,
-        tokensUsed: {
-          input: inputTokens,
-          output: outputTokens,
-        },
-        costUSD: estimatedCost,
-      },
-    });
-
-    logger.info('Email analysis saved to database');
-
-    // 12b. Triage for the owner's assistant brief. triageEmail never throws, so the analysis above stands.
-    await triageEmail(
+        model: executedModel,
+        tokensUsed: { input: inputTokens, output: outputTokens },
+        costUSD: calculateLLMCost(executedModel, inputTokens, outputTokens),
+      };
+      await attempts.projectAnalysis(emailId, analysis);
+    } catch (error) {
+      if (error instanceof EmailDispatchBlocked) return;
+      const saved = await attempts.get(emailId, 'analysis');
+      if (
+        saved?.state === 'outcome_known' &&
+        saved.accounting !== 'pending' &&
+        (saved.failed || error instanceof BadRequestError)
+      ) {
+        await attempts.failResult(emailId, 'analysis');
+        await attempts.retire(emailId, 'analysis');
+        logTerminalModelFailure(logger, 'analysis', saved.accounting, error);
+        return;
+      }
+      throw error;
+    }
+  }
+  const currentAnalysis = await attempts.get(emailId, 'analysis');
+  if (currentAnalysis?.state === 'outcome_known') {
+    if (!currentAnalysis.projected) await attempts.projectAnalysis(emailId, analysis);
+    await attempts.retire(emailId, 'analysis');
+  }
+  if (!enabled || !(await adminSettingsRepository.getSettingsValue('EnableEmailTriage'))) {
+    // Finish projecting a durable outcome even when new triage inference is disabled.
+    if ((await receipt('triage'))?.state !== 'outcome_known') return;
+  }
+  if (await emailTriageItemRepository.existsForEmail(emailId)) {
+    const saved = await attempts.get(emailId, 'triage');
+    if (saved?.state === 'outcome_known') {
+      await attempts.retire(emailId, 'triage');
+    }
+    return;
+  }
+  let reply = '';
+  let tokensUsed: number | null = null;
+  let outcome;
+  try {
+    outcome = await triageEmail(
       {
-        enabled: async () => Boolean(await adminSettingsRepository.getSettingsValue('EnableEmailTriage')),
-        items: emailTriageItemRepository,
-        emailExists: async emailId => (await ingestedEmailRepository.findById(emailId)) !== null,
+        throwOnFailure: true,
+        enabled: async () => true,
+        items: {
+          existsForEmail: emailTriageItemRepository.existsForEmail,
+          storeForLiveEmail: input => attempts.projectTriage(emailId, input),
+          deleteByEmailIds: emailTriageItemRepository.deleteByEmailIds,
+        },
+        emailExists: async id => (await ingestedEmailRepository.findById(id)) !== null,
         removeBriefItems: (userId, ids) => assistantBriefRepository.removeEmailSourcedItems(userId, ids),
         complete: async prompt => {
-          let reply = '';
-          let tokensUsed: number | null = null;
+          const llmBackend = meterEmailBackend('triage', owner, deps);
           await llmBackend.complete(
-            emailAnalysisModel,
+            configuredModel,
             [{ role: 'user', content: prompt }],
-            { maxTokens: TRIAGE_MAX_TOKENS, temperature: parseTemperature(temperature, logger) },
+            { maxTokens: TRIAGE_MAX_TOKENS, temperature, stream: false },
             async (chunks: (string | null | undefined)[], info?: CompletionInfo) => {
-              // Reasoning and tool chunks carry a channel; only the reply text is parsed.
               if (!info?.channel) reply += chunks.filter(Boolean).join('');
-              if (info?.inputTokens !== undefined || info?.outputTokens !== undefined) {
+              if (info?.inputTokens !== undefined || info?.outputTokens !== undefined)
                 tokensUsed = (info.inputTokens ?? 0) + (info.outputTokens ?? 0);
-              }
             }
           );
-          return { reply, model: emailAnalysisModel, tokensUsed };
+          const saved = await attempts.get(emailId, 'triage');
+          return { reply, model: saved?.model ?? configuredModel, tokensUsed };
         },
         logger,
       },
       {
         email: {
-          id: payload.emailId,
+          id: emailId,
           userId: email.userId,
           from: email.from,
           subject: email.subject,
           date: email.date,
           bodyText: email.bodyText,
         },
-        analysis: analysisResult,
+        analysis: analysis!,
       }
     );
-
-    // 13. Send real-time update to client via WebSocket (if needed in future)
-    // Note: Skipping WebSocket notification for now - would need to add 'email_analysis_completed'
-    // to WebSocket action types first
-    logger.info('Email analysis completed successfully', {
-      emailId: payload.emailId,
-      userId: email.userId,
-      sentiment: analysisResult.sentiment,
-      tagCount: analysisResult.suggestedTags.length,
-      actionItemCount: analysisResult.actionItems.length,
-    });
-
-    logger.log('====================================');
-    logger.log('Completed email AI analysis queue handler');
-    logger.log('====================================');
   } catch (error) {
-    logger.error('Email analysis failed', {
-      error: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined,
-    });
-
-    // Re-throw to trigger DLQ retry
+    if (error instanceof EmailDispatchBlocked) return;
+    const attempt = await attempts.get(emailId, 'triage');
+    if (
+      attempt?.state === 'outcome_known' &&
+      attempt.accounting !== 'pending' &&
+      (attempt.failed || error instanceof EmailTriageReplyError)
+    ) {
+      await attempts.failResult(emailId, 'triage');
+      await attempts.retire(emailId, 'triage');
+      logTerminalModelFailure(logger, 'triage', attempt.accounting, error);
+      return;
+    }
     throw error;
   }
+  const saved = await attempts.get(emailId, 'triage');
+  if (saved?.state === 'outcome_known') {
+    if (saved.accounting === 'pending') throw new EmailAnalysisRecoveryError();
+    if (saved.failed) {
+      await attempts.retire(emailId, 'triage');
+      return;
+    }
+    if (saved.projected) {
+      await attempts.retire(emailId, 'triage');
+      return;
+    }
+    if (outcome === 'failed') throw new EmailAnalysisRecoveryError('Email triage projection requires recovery');
+  }
+  if (saved?.state === 'dispatched')
+    throw new EmailAnalysisRecoveryError('Email triage dispatch outcome is unresolved');
+  if (outcome === 'email_deleted' || outcome === 'source_unavailable') await attempts.eraseEmail(emailId);
 });

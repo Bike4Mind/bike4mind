@@ -2,13 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import mongoose from 'mongoose';
 
-const { mockDeleteMany, mockFind, mockCountDocuments, mockDeleteTriage, mockRemoveBriefItems } = vi.hoisted(() => ({
-  mockDeleteMany: vi.fn(),
-  mockFind: vi.fn(),
-  mockCountDocuments: vi.fn(),
-  mockDeleteTriage: vi.fn(),
-  mockRemoveBriefItems: vi.fn(),
-}));
+const { mockDeleteMany, mockFind, mockCountDocuments, mockDeleteTriage, mockRemoveBriefItems, mockEraseRecovery } =
+  vi.hoisted(() => ({
+    mockDeleteMany: vi.fn(),
+    mockFind: vi.fn(),
+    mockCountDocuments: vi.fn(),
+    mockDeleteTriage: vi.fn(),
+    mockRemoveBriefItems: vi.fn(),
+    mockEraseRecovery: vi.fn(),
+  }));
 
 // baseApi mock: creates a callable chain that routes by req.method
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -33,6 +35,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
+  emailAnalysisAttemptStore: { eraseEmails: (...args: unknown[]) => mockEraseRecovery(...args) },
   IngestedEmailModel: {
     find: (...args: unknown[]) => mockFind(...args),
     countDocuments: (...args: unknown[]) => mockCountDocuments(...args),
@@ -60,6 +63,7 @@ function deleteReq(userId: string, emailIds: unknown, user = { id: userId, isAdm
 describe('DELETE /api/users/[id]/ingested-emails', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockEraseRecovery.mockReset().mockResolvedValue(undefined);
     mockDeleteMany.mockResolvedValue({ deletedCount: 2 });
   });
 
@@ -110,6 +114,15 @@ describe('DELETE /api/users/[id]/ingested-emails', () => {
     expect(filter._id.$in).toEqual([id1.toHexString(), id2.toHexString()]);
   });
 
+  it('does not delete the source when recovery fencing fails', async () => {
+    mockEraseRecovery.mockRejectedValueOnce(new Error('fencing failed'));
+    const ids = [new mongoose.Types.ObjectId().toHexString()];
+    const { req, res } = deleteReq('user-1', ids);
+    await expect(invoke(req, res)).rejects.toThrow('fencing failed');
+    expect(mockDeleteMany).not.toHaveBeenCalled();
+    expect(mockDeleteTriage).not.toHaveBeenCalled();
+  });
+
   it('removes the triage items and brief items derived from the deleted emails, scoped to the owner', async () => {
     const ids = [new mongoose.Types.ObjectId().toHexString()];
     const { req, res } = deleteReq('user-1', ids);
@@ -118,6 +131,8 @@ describe('DELETE /api/users/[id]/ingested-emails', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(mockDeleteTriage).toHaveBeenCalledWith('user-1', ids);
     expect(mockRemoveBriefItems).toHaveBeenCalledWith('user-1', ids);
+    expect(mockEraseRecovery).toHaveBeenCalledWith(ids, 'user-1');
+    expect(mockEraseRecovery.mock.invocationCallOrder[0]).toBeLessThan(mockDeleteMany.mock.invocationCallOrder[0]);
     expect(mockDeleteMany.mock.invocationCallOrder[0]).toBeLessThan(mockDeleteTriage.mock.invocationCallOrder[0]);
     expect(mockDeleteTriage.mock.invocationCallOrder[0]).toBeLessThan(mockRemoveBriefItems.mock.invocationCallOrder[0]);
   });

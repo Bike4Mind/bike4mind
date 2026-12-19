@@ -1,6 +1,11 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
-import { assistantBriefRepository, emailTriageItemRepository, IngestedEmailModel } from '@bike4mind/database';
+import {
+  assistantBriefRepository,
+  emailTriageItemRepository,
+  IngestedEmailModel,
+  emailAnalysisAttemptStore,
+} from '@bike4mind/database';
 import mongoose from 'mongoose';
 
 /**
@@ -77,6 +82,8 @@ const handler = baseApi()
       if (invalid.length > 0) {
         return res.status(400).json({ error: 'Invalid emailIds', invalid });
       }
+
+      await emailAnalysisAttemptStore.eraseEmails(emailIds, userId);
 
       // Soft-delete emails that belong to this user (deleteMany is overridden by soft-delete plugin)
       const result = await IngestedEmailModel.deleteMany({ _id: { $in: emailIds }, userId });
