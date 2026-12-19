@@ -36,8 +36,10 @@ export function settleHold(sessionId: string | null): void {
  */
 export function settleHoldAsPageCloses(sessionId: string | null): void {
   if (!sessionId) return;
-  const action = connectReportPending === sessionId ? 'activity' : 'end';
-  sendAsPageCloses(`/api/voice/v2/sessions/${encodeURIComponent(sessionId)}/${action}`);
+  const id = encodeURIComponent(sessionId);
+  sendAsPageCloses(
+    connectReportPending === sessionId ? `/api/voice/v2/sessions/${id}/activity` : `/api/voice/v2/sessions/${id}/end`
+  );
 }
 
 function sendAsPageCloses(url: string): void {
