@@ -3,6 +3,10 @@
  * The rules behind each state live in apps/client/server/services/gears/promotions.ts.
  */
 export const GEAR_PROMOTION_STATES = [
+  /** Active but its window has not opened yet. */
+  'not_started',
+  /** Paused by an admin: no claims until it resumes. */
+  'paused',
   /** Eligible; the action is not done inside the window yet. */
   'not_done',
   /** Eligible and the action is done: claimable. */
@@ -10,7 +14,7 @@ export const GEAR_PROMOTION_STATES = [
   'claimed',
   /** Claimed while the daily reward budget was dry: paid by the hourly release. */
   'queued',
-  /** Past its window, or paused or ended by an admin. */
+  /** Ended by an admin, past its window without the action done, or past its claim-by time. */
   'ended',
   /** The promotion's pool cannot cover another bonus. */
   'exhausted',
@@ -26,8 +30,10 @@ export interface GearPromotionView {
   key: string;
   credits: number;
   state: GearPromotionState;
-  /** ISO timestamp. */
+  /** ISO timestamps. The action must finish in [startsAt, endsAt); a finished one can be claimed until claimBy. */
+  startsAt: string;
   endsAt: string;
+  claimBy: string;
   title: string | null;
   blurb: string | null;
 }

@@ -196,6 +196,9 @@ export const FULL_ADMIN_SETTING_KEYS: ReadonlySet<string> = new Set([
   'statusPageSyntheticLlmEnabled',
   // The kill switch for relay tickets (apps/client/server/remoteHosts).
   'remoteAccessEnabled',
+  // Ceilings on what a campaign bonus may pay; `settings:manage` can also activate bonuses.
+  'gearPromotionMaxCredits',
+  'gearPromotionMaxPool',
 ]);
 
 export type AdminIdentity = {

@@ -527,6 +527,9 @@ export const SettingKeySchema = z.enum([
   'apiKeyUntrustedTokensPerMin',
   'apiKeyUntrustedMaxConcurrent',
   'gearRewardMinAccountAgeDays',
+  'gearPromotionMaxCredits',
+  'gearPromotionMaxPool',
+  'gearPromotionDefaultMinSeconds',
   'usagePatternSignalsEnabled',
   'usagePatternSignalsConfig',
   'abuseAssessmentEnabled',
@@ -5539,6 +5542,38 @@ export const settingsMap = {
     int: true,
     description:
       'Account age, in days, before a verified account can claim Gears credit rewards. 0 lets new accounts claim at once. The Gears page quotes this value.',
+    category: 'Users',
+  }),
+  // Campaign bonuses (gear promotions): limits the admin API checks when a bonus is written or
+  // activated. See apps/client/server/services/gears/promotionAdmin.ts.
+  gearPromotionMaxCredits: makeNumberSetting({
+    key: 'gearPromotionMaxCredits',
+    name: 'Campaign Bonus Maximum per Person (credits)',
+    defaultValue: 10_000,
+    min: 1,
+    max: 1_000_000,
+    int: true,
+    description: 'The most credits one campaign bonus can pay one person.',
+    category: 'Users',
+  }),
+  gearPromotionMaxPool: makeNumberSetting({
+    key: 'gearPromotionMaxPool',
+    name: 'Campaign Bonus Maximum Spend (credits)',
+    defaultValue: 0,
+    min: 0,
+    int: true,
+    description:
+      "Optional safety ceiling on one campaign bonus's computed max spend (recipients x bonus). A bonus over it cannot be activated. 0 turns it off.",
+    category: 'Users',
+  }),
+  gearPromotionDefaultMinSeconds: makeNumberSetting({
+    key: 'gearPromotionDefaultMinSeconds',
+    name: 'Campaign Bonus Default Minimum Call Length (seconds)',
+    defaultValue: 30,
+    min: 1,
+    max: 3600,
+    int: true,
+    description: 'The minimum call length a new voice-call campaign bonus starts with.',
     category: 'Users',
   }),
   allowOpenRegistration: makeBooleanSetting({

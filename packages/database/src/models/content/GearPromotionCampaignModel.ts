@@ -41,6 +41,15 @@ export class GearPromotionCampaignRepository extends BaseRepository<IGearPromoti
       .findOne({ 'campaignRef.channel': campaignRef.channel, 'campaignRef.id': campaignRef.id })
       .lean<IGearPromotionCampaignDocument>();
   }
+
+  /** Sets (or clears, with null) the campaign's per-person ceiling, creating its row on first use. */
+  async setPerPersonMaxCredits(campaignRef: CampaignRef, perPersonMaxCredits: number | null): Promise<void> {
+    await this.model.updateOne(
+      { 'campaignRef.channel': campaignRef.channel, 'campaignRef.id': campaignRef.id },
+      { $set: { perPersonMaxCredits }, $setOnInsert: { campaignRef } },
+      { upsert: true, runValidators: true }
+    );
+  }
 }
 
 export const gearPromotionCampaignRepository = new GearPromotionCampaignRepository(GearPromotionCampaign);
