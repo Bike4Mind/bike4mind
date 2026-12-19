@@ -250,7 +250,7 @@ function PanelSection({ report, readerName }: { report: BobRunReport; readerName
           {`${report.failedPersonas.map(readerName).join(', ')} could not finish reading, so the panel is smaller.`}
         </Typography>
       )}
-      <Box sx={bobCardGridSx('13rem')}>
+      <Box sx={{ ...bobCardGridSx('16rem'), gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))' }}>
         {report.personaCards.map(card => (
           <Card key={card.personaId} testId={`bob-report-reader-${card.personaId}`}>
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
@@ -703,6 +703,7 @@ export function BobReport({
   api,
   reportMarkdown,
   actionsTarget,
+  footer,
 }: {
   runId: string;
   api: BobReportApi;
@@ -710,6 +711,8 @@ export function BobReport({
   reportMarkdown?: string | null;
   /** When set, the share and download actions render into this element (the page header) instead of above the title. */
   actionsTarget?: HTMLElement | null;
+  /** Rendered in the report column, after the report body. */
+  footer?: ReactNode;
 }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -810,6 +813,7 @@ export function BobReport({
       >
         {actions && (actionsTarget ? createPortal(actions, actionsTarget) : actions)}
         {body}
+        {footer}
       </Box>
     </Box>
   );

@@ -606,21 +606,17 @@ function BobRunView({
           title={siteHost(run.url)}
           endRef={setActionsEl}
         />
-        <Box
-          sx={{
-            ...bobCardSx,
-            width: BOB_WIDTH.report,
-            mx: 'auto',
-            mt: 2,
-            maxHeight: '40vh',
-            overflowY: 'auto',
-            flex: 'none',
-            ...thinScrollbarSx,
-          }}
-        >
-          <BobComparePicker api={api} runId={run.runId} onPick={candidate => onCompareWith(candidate.runId)} />
-        </Box>
-        <BobReport runId={run.runId} api={api} reportMarkdown={run.reportMarkdown} actionsTarget={actionsEl} />
+        <BobReport
+          runId={run.runId}
+          api={api}
+          reportMarkdown={run.reportMarkdown}
+          actionsTarget={actionsEl}
+          footer={
+            <Box sx={{ ...bobCardSx, mt: 6, maxHeight: '40vh', overflowY: 'auto', ...thinScrollbarSx }}>
+              <BobComparePicker api={api} runId={run.runId} onPick={candidate => onCompareWith(candidate.runId)} />
+            </Box>
+          }
+        />
       </Box>
     );
   }

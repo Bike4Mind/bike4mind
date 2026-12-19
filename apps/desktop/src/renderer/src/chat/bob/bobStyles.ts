@@ -348,7 +348,8 @@ export const bobUnderlineTabsSx = {
     borderBottom: '2px solid transparent',
     '&:hover': { bgcolor: 'transparent', color: v('ink') },
     '&[aria-selected="true"]': { bgcolor: 'transparent', color: v('accent'), borderBottomColor: v('accent') },
-    '&:focus-visible': { outline: `2px solid ${v('accent')}`, outlineOffset: '2px' },
+    '&:focus:not(:focus-visible)': { outline: 'none', boxShadow: 'none' },
+    '&:focus-visible, &.Mui-focusVisible': { outline: `2px solid ${v('accent')}`, outlineOffset: '2px' },
   },
   '& .bob-tab-count': {
     ml: 0.75,
