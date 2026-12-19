@@ -17,6 +17,7 @@ import {
   GearPromotionCampaign,
   User,
 } from '@bike4mind/database';
+import { gearPromotionRepository } from '@bike4mind/database/models/content/GearPromotionModel';
 import { recomputeCampaignPools } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import { HUMAN_ACTIVATION_REQUIRED, transitionGearPromotion } from '@server/services/gears/promotionAdmin';
 
@@ -408,6 +409,61 @@ describe('computed max spend and campaign totals', () => {
     // A draft follows the delivered count; activating it confirms the new number.
     expect((await GearPromotion.findById(draft.id).lean())?.pool).toMatchObject({ recipients: 5, maxCredits: 2_500 });
     expect((await activate(draft.id, 2_500)).status).toBe(200);
+  });
+
+  it('keeps the confirmed cap when activation commits between a recount read and its write', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign);
+    const deliver = (count: number) =>
+      EmailSendAttempt.insertMany(
+        Array.from({ length: count }, () => ({
+          jobId: campaign.id,
+          recipientId: randomUUID(),
+          recipientType: 'user',
+          recipientEmail: `${randomUUID()}@example.com`,
+          trackingToken: randomUUID(),
+          status: 'delivered',
+        }))
+      );
+    await deliver(5);
+    // The recount lists the bonus while it is still a draft; then activation confirms 5 x 500 and
+    // three more deliveries land before the recount writes its (now stale) draft cap of 8 x 500.
+    const draftSnapshot = await gearPromotionRepository.listByCampaign(campaign);
+    let interleaved = false;
+    const listSpy = vi.spyOn(gearPromotionRepository, 'listByCampaign').mockImplementationOnce(async () => {
+      interleaved = true;
+      expect((await activate(id, 2_500)).status).toBe(200);
+      await deliver(3);
+      return draftSnapshot;
+    });
+
+    try {
+      await recomputeCampaignPools(campaign);
+    } finally {
+      listSpy.mockRestore();
+    }
+
+    expect(interleaved).toBe(true);
+    expect(draftSnapshot[0]?.status).toBe('draft');
+    expect(await GearPromotion.findById(id).lean()).toMatchObject({
+      status: 'active',
+      pool: { recipients: 8, maxCredits: 2_500 },
+    });
+  });
+
+  it('leaves an ended bonus as it was and keeps the granted floor on a running one', async () => {
+    const campaign = await seedCampaign();
+    const ended = await createDraft(campaign);
+    const running = await createDraft(campaign, { key: 'image-dec20' });
+    await activate(ended.id, 100_000);
+    await activate(running.id, 100_000);
+    await GearPromotion.updateOne({ _id: ended.id }, { $set: { status: 'ended' } });
+    await GearPromotion.updateOne({ _id: running.id }, { $set: { 'granted.credits': 4_000, 'granted.claims': 8 } });
+
+    await recomputeCampaignPools(campaign);
+
+    expect((await GearPromotion.findById(ended.id).lean())?.pool?.maxCredits).toBe(100_000);
+    expect((await GearPromotion.findById(running.id).lean())?.pool).toMatchObject({ recipients: 0, maxCredits: 4_000 });
   });
 });
 

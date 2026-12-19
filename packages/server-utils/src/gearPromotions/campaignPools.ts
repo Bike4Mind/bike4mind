@@ -39,10 +39,12 @@ export async function recomputeCampaignPools(campaignRef: CampaignRef): Promise<
   const recipients = await emailSendAttemptRepository.countDeliveredUsers(campaignRef.id);
   for (const promotion of promotions) {
     if (promotionCredits(promotion) === 0) continue;
-    const delivered = poolMaxCreditsFor(promotion, recipients);
-    const confirmed = promotion.status === 'draft' ? null : (promotion.pool?.maxCredits ?? null);
-    const maxCredits = confirmed === null ? delivered : Math.min(delivered, confirmed);
-    await gearPromotionRepository.setPoolCap(String(promotion._id), recipients, maxCredits);
+    // setPoolCap applies the draft/running rule against the row at write time, not this snapshot.
+    await gearPromotionRepository.setPoolCap(
+      String(promotion._id),
+      recipients,
+      poolMaxCreditsFor(promotion, recipients)
+    );
   }
 }
 

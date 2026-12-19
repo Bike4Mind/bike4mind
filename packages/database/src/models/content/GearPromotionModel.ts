@@ -225,18 +225,33 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
   }
 
   /**
-   * Re-caps a promotion on a new recipient count without ever dropping `pool.maxCredits` below what
-   * it has already granted. `maxCredits` is computed by the caller from the same `recipients`.
+   * Re-caps a promotion on a new recipient count. `deliveredMaxCredits` is the cap the caller computed
+   * from the same `recipients`. Decided against the row as it is at write time, so a recount that read
+   * the promotion before an activation committed cannot undo it:
+   * - a draft takes `deliveredMaxCredits`;
+   * - an active or paused promotion only ever goes down to it, never above the cap a person confirmed;
+   * - an ended promotion is left alone;
+   * - the cap never drops below what has already been granted.
    */
-  async setPoolCap(id: string, recipients: number, maxCredits: number): Promise<void> {
+  async setPoolCap(id: string, recipients: number, deliveredMaxCredits: number): Promise<void> {
+    const current = { $ifNull: ['$pool.maxCredits', null] };
     // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; both values are computed numbers
     await this.model.updateOne(
-      { _id: id },
+      { _id: id, status: { $ne: 'ended' } },
       [
         {
           $set: {
             'pool.recipients': recipients,
-            'pool.maxCredits': { $max: [maxCredits, '$granted.credits'] },
+            'pool.maxCredits': {
+              $switch: {
+                branches: [
+                  { case: { $eq: ['$status', 'draft'] }, then: { $max: [deliveredMaxCredits, '$granted.credits'] } },
+                  // A running promotion with no confirmed cap cannot pay (reserve needs a number); keep it so.
+                  { case: { $eq: [current, null] }, then: current },
+                ],
+                default: { $max: [{ $min: [deliveredMaxCredits, current] }, '$granted.credits'] },
+              },
+            },
           },
         },
       ],
