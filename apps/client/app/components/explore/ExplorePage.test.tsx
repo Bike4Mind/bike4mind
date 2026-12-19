@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { ExploreItem, ExploreRail, ExploreResponse } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -9,13 +9,17 @@ import type { ExploreSearch } from './exploreSearch';
 
 const h = vi.hoisted(() => ({ useExplorePages: vi.fn() }));
 
-vi.mock('@client/app/hooks/data/explore', () => ({ useExplorePages: h.useExplorePages }));
+vi.mock('@client/app/hooks/data/explore', () => ({
+  useExplorePages: h.useExplorePages,
+  useToggleReaction: () => ({ mutate: vi.fn() }),
+}));
 vi.mock('@tanstack/react-router', async () => {
   const ReactModule = await import('react');
   return {
     Link: ReactModule.forwardRef<HTMLAnchorElement, { to: string } & Record<string, unknown>>(
       ({ to, ...rest }, ref) => <a ref={ref} href={to} {...rest} />
     ),
+    useNavigate: () => vi.fn(),
   };
 });
 vi.mock('@client/app/components/BottomScrollObserver', () => ({
@@ -231,6 +235,26 @@ describe('ExplorePage', () => {
       expect(screen.getByRole('link', { name: 'Page a' })).toBe(card);
     });
 
+    it('shows the top reaction as a pill, and none at zero', () => {
+      mockQuery({
+        data: pages([item('a', { reactionCounts: { hot: 1, useful: 4, beautiful: 0, mindblown: 0 } }), item('b')]),
+      });
+      renderPage({ tab: 'new' });
+      const [first, second] = screen.getAllByTestId('explore-card');
+      expect(within(first).getByTestId('explore-reaction-pill-useful')).toBeTruthy();
+      expect(within(first).queryByTestId('explore-reaction-pill-hot')).toBeNull();
+      expect(within(second).queryByTestId(/explore-reaction-pill-/)).toBeNull();
+    });
+
+    it('shows the top two reactions on the spotlight', () => {
+      mockQuery({ data: pages([item('a', { reactionCounts: { hot: 1, useful: 4, beautiful: 2, mindblown: 0 } })]) });
+      renderPage();
+      const spotlight = screen.getByTestId('explore-spotlight');
+      expect(within(spotlight).getByTestId('explore-reaction-pill-useful')).toBeTruthy();
+      expect(within(spotlight).getByTestId('explore-reaction-pill-beautiful')).toBeTruthy();
+      expect(within(spotlight).queryByTestId('explore-reaction-pill-hot')).toBeNull();
+    });
+
     it('renders a page repeated across two pages once', () => {
       mockQuery({ data: pages([item('a'), item('b')], [item('b'), item('c')]) });
       renderPage({ tab: 'new' });
@@ -317,6 +341,74 @@ describe('ExplorePage', () => {
       rerender(<ExplorePage search={{}} onSearchChange={onSearchChange} />);
       expect(input.value).toBe('');
       expect(onSearchChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('lens chips', () => {
+    it.each(['trending', 'new', 'views'] as const)('shows on %s with All selected by default', tab => {
+      mockQuery({ data: pages([item('a')]) });
+      renderPage({ tab });
+      expect(screen.getByTestId('explore-lens-all-btn').getAttribute('aria-pressed')).toBe('true');
+      expect(screen.getByTestId('explore-lens-useful-btn').textContent).toBe('\u{1F4A1} Most useful');
+    });
+
+    it('writes the lens to the URL and keeps the tab and period', () => {
+      mockQuery({ data: pages([item('a')]) });
+      const onSearchChange = renderPage({ tab: 'views', period: 'week' });
+      fireEvent.click(screen.getByTestId('explore-lens-mindblown-btn'));
+      expect(onSearchChange).toHaveBeenCalledWith({ tab: 'views', period: 'week', lens: 'mindblown' });
+    });
+
+    it('All drops the lens', () => {
+      mockQuery({ data: pages([item('a')]) });
+      const onSearchChange = renderPage({ tab: 'views', lens: 'hot' });
+      expect(screen.getByTestId('explore-lens-hot-btn').getAttribute('aria-pressed')).toBe('true');
+      fireEvent.click(screen.getByTestId('explore-lens-all-btn'));
+      expect(onSearchChange).toHaveBeenCalledWith({ tab: 'views', lens: undefined });
+    });
+  });
+
+  describe('quick look', () => {
+    const quickLook = () => screen.queryByTestId('explore-quicklook');
+
+    it('opens on a plain click of a card, and focus returns to that card on close', () => {
+      mockQuery({ data: pages([item('a'), item('b')]) });
+      renderPage({ tab: 'new' });
+      const card = screen.getAllByTestId('explore-card')[1];
+      const event = createEvent.click(card, { button: 0 });
+      fireEvent(card, event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(quickLook()?.getAttribute('aria-label')).toBe('Quick look: Page b');
+
+      fireEvent.keyDown(quickLook() as HTMLElement, { key: 'Escape' });
+      expect(quickLook()).toBeNull();
+      expect(document.activeElement).toBe(card);
+    });
+
+    it.each([{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }])(
+      'leaves a modified click (%o) to open the page in a new tab',
+      modifier => {
+        mockQuery({ data: pages([item('a')]) });
+        renderPage({ tab: 'new' });
+        const card = screen.getByTestId('explore-card');
+        const event = createEvent.click(card, { button: 0, ...modifier });
+        fireEvent(card, event);
+        expect(event.defaultPrevented).toBe(false);
+        expect(quickLook()).toBeNull();
+      }
+    );
+
+    it('steps through the whole list, spotlight included, with the arrow keys', () => {
+      mockQuery({ data: pages([item('a'), item('b')]) });
+      renderPage();
+      fireEvent.click(screen.getByTestId('explore-spotlight-preview-link'));
+      expect(quickLook()?.getAttribute('aria-label')).toBe('Quick look: Page a');
+      fireEvent.keyDown(quickLook() as HTMLElement, { key: 'ArrowLeft' });
+      expect(quickLook()?.getAttribute('aria-label')).toBe('Quick look: Page a');
+      fireEvent.keyDown(quickLook() as HTMLElement, { key: 'ArrowRight' });
+      expect(quickLook()?.getAttribute('aria-label')).toBe('Quick look: Page b');
+      fireEvent.keyDown(quickLook() as HTMLElement, { key: 'ArrowRight' });
+      expect(quickLook()?.getAttribute('aria-label')).toBe('Quick look: Page b');
     });
   });
 });

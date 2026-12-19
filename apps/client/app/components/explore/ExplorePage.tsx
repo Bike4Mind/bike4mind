@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Button,
@@ -24,7 +24,9 @@ import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { useSlashToFocus } from '@client/app/hooks/useSlashToFocus';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import { getBrandName } from '@client/config/general';
-import { ExploreCard } from './ExploreCard';
+import { ExploreCard, type OpenQuickLook } from './ExploreCard';
+import { ExploreLensChips } from './ExploreLensChips';
+import { ExploreQuickLook } from './ExploreQuickLook';
 import { ExploreRail } from './ExploreRail';
 import { ExploreSpotlight } from './ExploreSpotlight';
 import { BAR_ROW_QUERY, EXPLORE_CONTAINER, TWO_COLUMN_QUERY } from './exploreLayout';
@@ -266,6 +268,29 @@ function SkeletonCards({ count }: { count: number }) {
   );
 }
 
+/** Which page Quick look shows, by id so it survives list refetches, and the element to refocus on close. */
+function useQuickLook(items: ExploreItem[]) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const index = openId === null ? -1 : items.findIndex(item => item.publicId === openId);
+
+  const open = useCallback<OpenQuickLook>(opener => {
+    openerRef.current = opener;
+    const id = opener.dataset.exploreId;
+    if (id) setOpenId(id);
+  }, []);
+  const close = useCallback(() => setOpenId(null), []);
+  const step = useCallback((next: number) => setOpenId(items[next]?.publicId ?? null), [items]);
+
+  useEffect(() => {
+    if (openId !== null) return;
+    if (openerRef.current?.isConnected) openerRef.current.focus();
+    openerRef.current = null;
+  }, [openId]);
+
+  return { index: index < 0 ? null : index, open, close, step };
+}
+
 /** The gallery of pages their owners listed in Explore: Trending, New and Most viewed, with search and tags. */
 export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
   const tab = search.tab ?? DEFAULT_EXPLORE_TAB;
@@ -290,6 +315,7 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
   const gridItems = spotlight ? items.slice(1) : items;
   const rankOffset = spotlight ? 2 : 1;
   const hasFilters = Boolean(search.q || search.tag || search.lens);
+  const quickLook = useQuickLook(items);
 
   const clearFilters = () => onSearchChange({ tab: search.tab, period: search.period });
   const loadNextPage = () => {
@@ -329,12 +355,18 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
       <TwoColumns
         main={
           <>
-            {spotlight && <ExploreSpotlight item={spotlight} period={period} />}
+            {spotlight && <ExploreSpotlight item={spotlight} period={period} onOpen={quickLook.open} />}
             {(gridItems.length > 0 || isFetchingNextPage) && (
               <Box component="ul" sx={gridSx} data-testid="explore-grid">
                 {gridItems.map((item, index) => (
                   <li key={item.publicId}>
-                    <ExploreCard item={item} rank={ranked ? index + rankOffset : null} tab={tab} period={period} />
+                    <ExploreCard
+                      item={item}
+                      rank={ranked ? index + rankOffset : null}
+                      tab={tab}
+                      period={period}
+                      onOpen={quickLook.open}
+                    />
                   </li>
                 ))}
                 {isFetchingNextPage && <SkeletonCards count={NEXT_PAGE_SKELETONS} />}
@@ -390,6 +422,7 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
         onTabChange={next => onSearchChange({ ...search, tab: next })}
         onPeriodChange={next => onSearchChange({ ...search, period: next })}
       />
+      <ExploreLensChips lens={search.lens} onLensChange={lens => onSearchChange({ ...search, lens })} />
       {search.tag && (
         <Box>
           <Chip
@@ -416,6 +449,12 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
       >
         {renderBody()}
       </Box>
+      <ExploreQuickLook
+        items={items}
+        index={quickLook.index}
+        onIndexChange={quickLook.step}
+        onClose={quickLook.close}
+      />
     </Box>
   );
 }
