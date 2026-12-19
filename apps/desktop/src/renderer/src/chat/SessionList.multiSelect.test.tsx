@@ -161,7 +161,9 @@ const menuItems = () =>
   Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]'), node => node.dataset.testid);
 
 beforeEach(() => {
-  Object.assign(window, { b4m: { host: chatBackedHostBridge() } });
+  Object.assign(window, {
+    b4m: { host: chatBackedHostBridge(), chat: { inspectWorktreeRemoval: vi.fn(async () => null) } },
+  });
   onSelect = vi.fn();
   onTogglePin = vi.fn();
   onToggleArchived = vi.fn();

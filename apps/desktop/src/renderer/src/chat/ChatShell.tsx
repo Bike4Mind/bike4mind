@@ -1,3 +1,4 @@
+import type { BulkDeleteRequest } from './BulkDeleteDialog';
 import { draftCanStartOnWeb, isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
@@ -2237,7 +2238,7 @@ export function ChatShell({
       removeWorktree: boolean,
       nestedIds: readonly string[] = [],
       nestedWorktreeIds: readonly string[] = [],
-      { quiet = false }: { quiet?: boolean } = {}
+      { quiet = false, allowDiscard = true }: { quiet?: boolean; allowDiscard?: boolean } = {}
     ): Promise<boolean> => {
       const ids = [sessionId, ...nestedIds];
       const pending = pendingDeletions.current;
@@ -2263,7 +2264,7 @@ export function ChatShell({
         }
         setActiveId(current => (current && deleted.includes(current) ? null : current));
       };
-      return remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds)
+      return remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds, allowDiscard)
         .then(deleted => {
           settle(deleted);
           return true;
@@ -2283,13 +2284,21 @@ export function ChatShell({
 
   // Each id is deleted alone, so a selected parent's nested sessions move to the top level.
   const onDeleteMany = useCallback(
-    async (requests: readonly { id: string; removeWorktree: boolean }[]) => {
+    async (requests: readonly BulkDeleteRequest[]) => {
       // An id already being deleted is skipped, not counted as a failure: its own delete settles it.
       const starting = requests.filter(({ id }) => !pendingDeletions.current.has(id));
-      const results = await Promise.allSettled(
-        starting.map(({ id, removeWorktree }) => onDelete(id, removeWorktree, [], [], { quiet: true }))
-      );
-      return starting.filter((_, index) => !isFulfilledTrue(results[index])).map(({ id }) => id);
+      const deleteGroup = async (removeWorktree: boolean) => {
+        const group = starting.filter(request => request.removeWorktree === removeWorktree);
+        const results = await Promise.allSettled(
+          group.map(({ id, allowDiscard = false }) =>
+            onDelete(id, removeWorktree, [], [], { quiet: true, allowDiscard })
+          )
+        );
+        return group.filter((_, index) => !isFulfilledTrue(results[index])).map(({ id }) => id);
+      };
+      // A shared checkout can only be removed after its other selected owners are deleted.
+      const failed = await deleteGroup(false);
+      return [...failed, ...(await deleteGroup(true))];
     },
     [onDelete]
   );

@@ -3861,7 +3861,7 @@ export class ChatService {
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
   }
 
-  /** `alsoDeleting` are nested sessions deleted with this one, so they do not count as owners. */
+  /** `alsoDeleting` are other chats selected for deletion, so they do not count as owners in the preview. */
   async inspectSessionWorktreeRemoval(sessionId: string, alsoDeleting: readonly string[] = []) {
     const session = await this.deps.store.get(sessionId);
     // The scan parses every stored conversation; most deletes have no app worktree to inspect.
