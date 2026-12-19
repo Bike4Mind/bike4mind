@@ -89,9 +89,9 @@ describe('the director in the estimate', () => {
 describe('directBalanceWarning', () => {
   const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
 
-  it('says a run cannot start when the balance is below the director hold', () => {
+  it('warns when the balance is below the estimated director hold', () => {
     expect(directBalanceWarning(761, { credits: 808 }, director)).toEqual({
-      kind: 'cannot-start',
+      kind: 'below-director-estimate',
       balance: 761,
       needed: 808,
     });

@@ -254,11 +254,15 @@ export function directEstimate(
   };
 }
 
-export type DirectBalanceWarning = { kind: 'cannot-start' | 'may-run-out'; balance: number; needed: number } | null;
+export type DirectBalanceWarning = {
+  kind: 'below-director-estimate' | 'may-run-out';
+  balance: number;
+  needed: number;
+} | null;
 
 /**
- * `cannot-start` when the balance is below the director's per-request hold, so the server refuses its first turn;
- * `may-run-out` when it only covers part of the estimate. A null balance could not be read and warns of nothing.
+ * Compare the payer's balance with the estimated first director request and the combined estimate.
+ * The server determines the actual hold from the request. An unknown balance produces no warning.
  */
 export function directBalanceWarning(
   balance: number | null,
@@ -267,7 +271,7 @@ export function directBalanceWarning(
 ): DirectBalanceWarning {
   if (balance === null) return null;
   const start = director && !director.local ? (director.holdCredits ?? 0) : 0;
-  if (start > 0 && balance < start) return { kind: 'cannot-start', balance, needed: start };
+  if (start > 0 && balance < start) return { kind: 'below-director-estimate', balance, needed: start };
   if (estimate && balance < estimate.credits) {
     return { kind: 'may-run-out', balance, needed: Math.round(estimate.credits) };
   }

@@ -170,7 +170,7 @@ function StepsPicker({
             : `The director (storyboard and orchestration) runs on ${director.model} and is not free: ` +
               (director.holdCredits === null
                 ? 'its cost could not be priced.'
-                : `each request needs about ${formatDirectCredits(director.holdCredits)} credits available.`)}
+                : `allow about ${formatDirectCredits(director.holdCredits)} credits per request.`)}
         </Typography>
       )}
       {warning && (
@@ -179,9 +179,9 @@ function StepsPicker({
           sx={{ color: studioColor('danger') }}
           data-testid="studio-production-direct-balance-warning"
         >
-          {warning.kind === 'cannot-start'
-            ? `${holder(warning.balance)}, but the director needs about ` +
-              `${formatDirectCredits(warning.needed)} to start. Add credits or pick a cheaper or local chat model.`
+          {warning.kind === 'below-director-estimate'
+            ? `${holder(warning.balance)}. The director’s first request is estimated to need ` +
+              `${formatDirectCredits(warning.needed)} credits. Add credits or pick a cheaper or local chat model.`
             : `${holder(warning.balance)}, less than the estimate; the run may stop ` + 'part way.'}
         </Typography>
       )}
@@ -247,6 +247,7 @@ export function useDirectLauncher({
 
   const open = async ({ fresh = false }: { fresh?: boolean } = {}) => {
     setError(null);
+    setPayer(null);
     setContextFiles([]);
     setDialog({ status: 'loading' });
     const result = await api.state({ id: productionId }).catch((cause: unknown) => ({
