@@ -654,6 +654,7 @@ describe('useRealtimeVoiceStore', () => {
       expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
       expect(handle.sendContextualUpdate.mock.calls[0][0]).toContain('<Sarah></Sarah>');
       expect(store.getState()).toMatchObject({ callStartVoiceId: null, callVoiceId: SARAH });
+      expect(await storedPick()).toBe(SARAH);
     });
 
     it('applies the saved voice once, however often the SDK reports a connect', async () => {
@@ -695,6 +696,7 @@ describe('useRealtimeVoiceStore', () => {
 
       expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
       expect(store.getState()).toMatchObject({ phase: 'connected', callVoiceId: null, errorMessage: null });
+      expect(await storedPick()).toBeNull();
     });
 
     it.each(['removed-voice', ''])('treats a saved voice that is not on the list (%j) as none', async saved => {
@@ -768,6 +770,7 @@ describe('useRealtimeVoiceStore', () => {
         store.getState().switchVoice(SARAH);
         store.getState().switchVoice(null);
 
+        callbacks().onMessage({ source: 'ai', message: 'Hello.' });
         callbacks().onMessage({ source: 'ai', message: '<Sarah>Still Sarah.</Sarah>' });
 
         expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(3);
@@ -860,6 +863,142 @@ describe('useRealtimeVoiceStore', () => {
         callbacks().onAgentSpeakerChange(ROGER);
         expect(store.getState().callVoiceId).toBeNull();
       });
+    });
+  });
+
+  describe('the saved voice against what the agent is heard in', () => {
+    const SARAH = 'EXAVITQu4vr4xnSDxMaL';
+    const ROGER = 'CwhRBWXzGAHq8TQ4Fs17';
+    const goLiveWithSavedVoice = async () => {
+      h.currentUser.current = { preferredRealtimeVoice: SARAH };
+      h.post.mockImplementation(async (url: string) =>
+        url === SESSIONS
+          ? {
+              data: {
+                sessionId: 'nb-1',
+                isNewSession: false,
+                conversationToken: 'tok',
+                voiceOverride: true,
+                liveVoiceLabels: ['Sarah'],
+              },
+            }
+          : { data: {} }
+      );
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+    };
+    const agentSays = (message: string) => callbacks().onMessage({ source: 'ai', message });
+
+    it('keeps the saved voice when the greeting plays in the agent voice', async () => {
+      await goLiveWithSavedVoice();
+      expect(store.getState().callVoiceId).toBe(SARAH);
+
+      callbacks().onAgentSpeakerChange(ROGER);
+
+      expect(store.getState().callVoiceId).toBe(SARAH);
+    });
+
+    it('sends nothing for a reply in the saved voice that follows the greeting', async () => {
+      await goLiveWithSavedVoice();
+      callbacks().onAgentSpeakerChange(ROGER);
+      agentSays('Hi, how can I help?');
+
+      callbacks().onAgentSpeakerChange(SARAH);
+      agentSays('<Sarah>Sure.</Sarah>');
+
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+      expect(store.getState().callVoiceId).toBe(SARAH);
+    });
+
+    it('also sends nothing for a tagged reply before the agent is heard in the saved voice', async () => {
+      await goLiveWithSavedVoice();
+      callbacks().onAgentSpeakerChange(ROGER);
+      agentSays('Hi, how can I help?');
+
+      agentSays('<Sarah>Sure.</Sarah>');
+
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('reminds the agent of the saved voice when a reply after the greeting is untagged', async () => {
+      await goLiveWithSavedVoice();
+      callbacks().onAgentSpeakerChange(ROGER);
+      agentSays('Hi, how can I help?');
+
+      agentSays('Plain reply.');
+
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(2);
+      expect(handle.sendContextualUpdate.mock.calls[1][0]).toContain('<Sarah></Sarah>');
+    });
+
+    it('goes back to following the speaker once the agent has been heard in the saved voice', async () => {
+      await goLiveWithSavedVoice();
+      callbacks().onAgentSpeakerChange(ROGER);
+      expect(store.getState().callVoiceId).toBe(SARAH);
+
+      callbacks().onAgentSpeakerChange(SARAH);
+      expect(store.getState().callVoiceId).toBe(SARAH);
+      callbacks().onAgentSpeakerChange(ROGER);
+
+      expect(store.getState().callVoiceId).toBeNull();
+    });
+
+    it('holds a voice picked during the call against the agent voice the same way', async () => {
+      await goLiveWithSavedVoice();
+      callbacks().onAgentSpeakerChange(SARAH);
+      store.getState().switchVoice(null);
+      store.getState().switchVoice(SARAH);
+
+      callbacks().onAgentSpeakerChange(ROGER);
+
+      expect(store.getState().callVoiceId).toBe(SARAH);
+    });
+
+    it('lets the agent voice stand once the call has moved back to it', async () => {
+      await goLiveWithSavedVoice();
+      store.getState().switchVoice(null);
+
+      callbacks().onAgentSpeakerChange(ROGER);
+
+      expect(store.getState().callVoiceId).toBeNull();
+    });
+
+    it('never reminds the agent about the opening greeting, only about later replies', async () => {
+      h.post.mockImplementation(async (url: string) =>
+        url === SESSIONS
+          ? {
+              data: {
+                sessionId: 'nb-1',
+                isNewSession: false,
+                conversationToken: 'tok',
+                voiceOverride: true,
+                liveVoiceLabels: ['Sarah'],
+              },
+            }
+          : { data: {} }
+      );
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      store.getState().switchVoice(SARAH);
+
+      agentSays('Hello, how can I help?');
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(1);
+
+      agentSays('Untagged again.');
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(2);
+    });
+
+    it('treats the first agent message of the next call as its greeting too', async () => {
+      await goLiveWithSavedVoice();
+      agentSays('Hello.');
+      agentSays('Untagged.');
+      expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(2);
+
+      await goLiveWithSavedVoice();
+      handle.sendContextualUpdate.mockClear();
+      agentSays('Hello again.');
+
+      expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
     });
   });
 

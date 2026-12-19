@@ -148,6 +148,11 @@ let generation = 0;
 let stopBeats: (() => void) | null = null;
 let agentHoldTimer: ReturnType<typeof setInterval> | null = null;
 let voiceReminders = 0;
+// The voice the caller moved the call to, until the agent is heard in it. The agent's greeting and any
+// reply it gives in its own voice come first, and must not read as the call having left that voice.
+let pendingVoiceId: string | null = null;
+// The opening greeting is static text, so it can never carry a voice tag.
+let agentHasSpoken = false;
 let capTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Tools the agent declares as client tools run here, as the caller, so they are billed and rate-limited
@@ -187,6 +192,8 @@ function hangUp(): void {
   agentHoldTimer = null;
   stopBeats = null;
   capTimer = null;
+  pendingVoiceId = null;
+  agentHasSpoken = false;
   const ended = conversation;
   conversation = null;
   void ended?.endSession().catch(() => {});
@@ -274,6 +281,8 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       callSessionId: boot.sessionId,
     });
     voiceReminders = 0;
+    pendingVoiceId = null;
+    agentHasSpoken = false;
     window.addEventListener('pagehide', settleOnPageHide);
 
     // The SDK reports the connect before startSession resolves with the handle, so the call is set up
@@ -283,7 +292,10 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     const applySavedVoice = () => {
       if (savedVoiceTried || get().phase !== 'connected' || !conversation) return;
       savedVoiceTried = true;
-      if (savedVoiceId && get().canPickVoice) get().switchVoice(savedVoiceId);
+      if (!savedVoiceId) return;
+      // The picker must not show a voice this call is not using.
+      const applied = get().canPickVoice && get().switchVoice(savedVoiceId);
+      if (!applied) useRealtimeVoicePreference.getState().setVoiceId(null);
     };
     // Sent before the saved voice so the voice instruction stays the most recent one.
     let introTried = false;
@@ -334,9 +346,16 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           else if (source === 'user') transcript?.user(text);
           else {
             transcript?.agent(text);
+            const greeting = !agentHasSpoken;
+            agentHasSpoken = true;
             const { callVoiceId, callStartVoiceId } = get();
             const voice = REALTIME_VOICES.find(option => option.id === callVoiceId);
-            if (voice && voiceReminders < MAX_VOICE_REMINDERS && missesVoice(message, voice.id, callStartVoiceId)) {
+            if (
+              !greeting &&
+              voice &&
+              voiceReminders < MAX_VOICE_REMINDERS &&
+              missesVoice(message, voice.id, callStartVoiceId)
+            ) {
               voiceReminders += 1;
               conversation?.sendContextualUpdate(
                 `Your last reply was not in the voice the caller chose. ${voiceSwitchNote(voice, callStartVoiceId)}`
@@ -352,6 +371,8 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           if (stale()) return;
           // A voice off the list is the one the agent is set up with.
           const known = REALTIME_VOICES.some(voice => voice.id === speakerVoiceId);
+          if (!known && pendingVoiceId !== null) return;
+          if (speakerVoiceId === pendingVoiceId) pendingVoiceId = null;
           set({ callVoiceId: known ? speakerVoiceId : null });
         },
         onModeChange: ({ mode }) => {
@@ -403,6 +424,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     const voice = REALTIME_VOICES.find(option => option.id === voiceId);
     if (phase !== 'connected' || !conversation || !voice) return false;
     if (!canSwitchMidCall(voice.id, callStartVoiceId, liveVoiceLabels)) return false;
+    pendingVoiceId = voice.id === callStartVoiceId ? null : voice.id;
     if (voice.id !== callVoiceId) {
       conversation.sendContextualUpdate(voiceSwitchNote(voice, callStartVoiceId));
       voiceReminders = 0;

@@ -34,7 +34,7 @@ vi.mock('./useStartRealtimeCall', () => ({
 vi.mock('./RealtimeVoiceGlow', () => ({ RealtimeVoiceGlow: () => <div data-testid="realtime-voice-glow" /> }));
 
 import { CALL_DOCK_ATTR } from './callBarState';
-import { RealtimeVoiceDock } from './RealtimeVoiceDock';
+import { RealtimeVoiceDock, resetRealtimeVoiceSaves } from './RealtimeVoiceDock';
 import { DOCK_EXIT_MS } from './RealtimeVoiceDockView';
 import { REALTIME_VOICES, useRealtimeVoicePreference } from './realtimeVoices';
 import { useRealtimeVoiceStore } from './useRealtimeVoice';
@@ -71,6 +71,7 @@ beforeEach(() => {
   h.put.mockReset();
   h.put.mockResolvedValue({ data: { id: 'u-1', preferredRealtimeVoice: null } });
   h.user.current = { id: 'u-1', preferredRealtimeVoice: null };
+  resetRealtimeVoiceSaves();
   useRealtimeVoiceStore.setState(IDLE);
 });
 
@@ -266,6 +267,70 @@ describe('RealtimeVoiceDock', () => {
 
       expect(switchVoice).toHaveBeenCalledWith(sarah.id);
       expect(h.put).not.toHaveBeenCalled();
+    });
+
+    it('saves nothing when the call refuses the voice', async () => {
+      switchVoice.mockReturnValue(false);
+
+      await rest(sarah.id, 1200);
+
+      expect(switchVoice).toHaveBeenCalledWith(sarah.id);
+      expect(h.put).not.toHaveBeenCalled();
+    });
+
+    it('saves a second pick made before the first save lands, and keeps the second as the user', async () => {
+      let landFirst!: (value: unknown) => void;
+      h.put.mockImplementationOnce(() => new Promise(resolve => (landFirst = resolve)));
+      h.put.mockResolvedValueOnce({ data: { id: 'u-1', preferredRealtimeVoice: null, from: 'second' } });
+
+      await rest(sarah.id, 1200);
+      await rest(null, 1200);
+
+      expect(h.put).toHaveBeenCalledTimes(2);
+      expect(h.put).toHaveBeenNthCalledWith(1, PUT_URL, { preferredRealtimeVoice: sarah.id });
+      expect(h.put).toHaveBeenNthCalledWith(2, PUT_URL, { preferredRealtimeVoice: null });
+
+      await act(async () => {
+        landFirst({ data: { id: 'u-1', preferredRealtimeVoice: sarah.id, from: 'first' } });
+      });
+
+      expect(h.setCurrentUser).toHaveBeenCalledTimes(1);
+      expect(h.setCurrentUser).toHaveBeenCalledWith({ id: 'u-1', preferredRealtimeVoice: null, from: 'second' });
+    });
+
+    it('ignores a response that lands after a newer pick was answered', async () => {
+      const lands: Array<(value: unknown) => void> = [];
+      h.put.mockImplementation(() => new Promise(resolve => lands.push(resolve)));
+
+      await rest(sarah.id, 1200);
+      await rest(river.id, 1200);
+      expect(lands).toHaveLength(2);
+
+      await act(async () => {
+        lands[1]({ data: { id: 'u-1', from: 'second' } });
+      });
+      await act(async () => {
+        lands[0]({ data: { id: 'u-1', from: 'first' } });
+      });
+
+      expect(h.setCurrentUser).toHaveBeenCalledTimes(1);
+      expect(h.setCurrentUser).toHaveBeenCalledWith({ id: 'u-1', from: 'second' });
+    });
+
+    it('saves the same pick again after its save was rejected', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      h.put.mockRejectedValueOnce(new Error('offline'));
+      await rest(sarah.id, 1200);
+      expect(h.put).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        fireEvent.keyDown(window, { key: 'Escape' });
+      });
+
+      expect(h.put).toHaveBeenCalledTimes(2);
+      expect(h.put).toHaveBeenLastCalledWith(PUT_URL, { preferredRealtimeVoice: sarah.id });
+      expect(h.setCurrentUser).toHaveBeenCalledTimes(1);
+      logged.mockRestore();
     });
 
     it('still moves the call when the save is rejected', async () => {

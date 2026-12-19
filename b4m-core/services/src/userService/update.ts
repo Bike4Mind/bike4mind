@@ -33,7 +33,15 @@ export const updateUserSchema = z.object({
   preferredVoice: z.string().nullable().optional(),
   voiceOverrideId: z.string().nullable().optional(),
   preferredRealtimeVoice: z.string().max(64).nullable().optional(),
-  assistantName: z.string().trim().max(40).nullable().optional(),
+  // Same character set the client's cleanSpokenName keeps, so a name cannot carry markup or instructions
+  // into the call agent's context.
+  assistantName: z
+    .string()
+    .trim()
+    .max(40)
+    .regex(/^[\p{L}\p{N} '.\u2019-]*$/u)
+    .nullable()
+    .optional(),
   voiceSystemPromptOverride: z.string().nullable().optional(),
   preferredReasoningEffort: z.enum(['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh']).nullable().optional(),
   tshirtSize: z.string().nullable().optional(),

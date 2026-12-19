@@ -32,9 +32,17 @@ export function useVoiceSample(onSamplePlaying?: (playing: boolean) => void) {
     void audio.play().catch(finish);
   };
 
+  // Unmounting mid-sample must hand the call back its mic and its agent.
+  const onSamplePlayingRef = useRef(onSamplePlaying);
+  useEffect(() => {
+    onSamplePlayingRef.current = onSamplePlaying;
+  });
   useEffect(
     () => () => {
-      audioRef.current?.pause();
+      const audio = audioRef.current;
+      if (!audio) return;
+      audio.pause();
+      onSamplePlayingRef.current?.(false);
     },
     []
   );

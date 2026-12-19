@@ -27,6 +27,8 @@ import { AVAILABLE_TTS_VOICES, type TtsBase64Response } from '@bike4mind/common'
 import { toPlayableAudio } from '@client/app/utils/generatedAudio';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { REALTIME_VOICES, resolveSavedVoiceId } from '@client/app/components/Session/RealtimeVoice/realtimeVoices';
+import { cleanSpokenName } from '@client/app/components/Session/RealtimeVoice/callIntro';
+import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
 import { optionKey, useVoiceSample } from '@client/app/components/Session/RealtimeVoice/useVoiceSample';
 
 const NO_SAMPLE_HINT = 'No sample for this voice. Start a call to hear it.';
@@ -41,7 +43,12 @@ const VoicePreferenceSection = () => {
   const [isSavingRealtime, setIsSavingRealtime] = useState(false);
   const [isSavingName, setIsSavingName] = useState(false);
   const [assistantNameDraft, setAssistantNameDraft] = useState(currentUser?.assistantName ?? '');
-  const { playingKey: playingSampleKey, play: playSample, stop: stopSample } = useVoiceSample();
+  const draftRef = useRef(assistantNameDraft);
+  const savingNameRef = useRef(false);
+  const latestUserRef = useRef({ currentUser, setCurrentUser });
+  // A sample must not play into the mic of a call that is up.
+  const setSamplePlaying = useRealtimeVoiceStore(s => s.setSamplePlaying);
+  const { playingKey: playingSampleKey, play: playSample, stop: stopSample } = useVoiceSample(setSamplePlaying);
   const realtimeEnabled = !!useGetSettingsValue('voiceRealtimeEnabled');
   const [sampleText, setSampleText] = useState(DEFAULT_SAMPLE_TEXT);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -108,14 +115,21 @@ const VoicePreferenceSection = () => {
     }
   };
 
+  const updateAssistantNameDraft = (value: string) => {
+    draftRef.current = value;
+    setAssistantNameDraft(value);
+  };
+
   const handleAssistantNameCommit = async () => {
     if (!currentUser) return;
 
-    const next = assistantNameDraft.trim() || null;
-    setAssistantNameDraft(next ?? '');
+    // The saved name is what a call will use, so it is cleaned the same way.
+    const next = cleanSpokenName(assistantNameDraft);
+    updateAssistantNameDraft(next ?? '');
     if (next === (currentUser.assistantName ?? null)) return;
 
     setIsSavingName(true);
+    savingNameRef.current = true;
     try {
       const response = await api.put(`/api/users/${currentUser.id}/update`, { assistantName: next });
 
@@ -126,6 +140,7 @@ const VoicePreferenceSection = () => {
       toast.error('Failed to update assistant name');
     } finally {
       setIsSavingName(false);
+      savingNameRef.current = false;
     }
   };
 
@@ -308,8 +323,29 @@ const VoicePreferenceSection = () => {
   }, [selectedRealtimeVoice, stopSample]);
 
   useEffect(() => {
-    setAssistantNameDraft(currentUser?.assistantName ?? '');
+    const saved = currentUser?.assistantName ?? '';
+    draftRef.current = saved;
+    setAssistantNameDraft(saved);
   }, [currentUser?.assistantName]);
+
+  useEffect(() => {
+    latestUserRef.current = { currentUser, setCurrentUser };
+  });
+
+  // Closing the modal does not blur the input, so an edit still in the field is saved here.
+  useEffect(
+    () => () => {
+      if (savingNameRef.current) return;
+      const { currentUser: user, setCurrentUser: updateUser } = latestUserRef.current;
+      const next = cleanSpokenName(draftRef.current);
+      if (!user || next === (user.assistantName ?? null)) return;
+      api
+        .put(`/api/users/${user.id}/update`, { assistantName: next })
+        .then(response => updateUser(response.data))
+        .catch(error => console.error('Failed to update assistant name:', error));
+    },
+    []
+  );
 
   return (
     <SectionContainer title="Voice Preferences" subtitle="Customize your preferred voice for voice sessions">
@@ -498,8 +534,10 @@ const VoicePreferenceSection = () => {
                   <Input
                     data-testid="voice-assistant-name-input"
                     value={assistantNameDraft}
-                    onChange={event => setAssistantNameDraft(event.target.value)}
+                    onChange={event => updateAssistantNameDraft(event.target.value)}
                     onBlur={handleAssistantNameCommit}
+                    // Not disabled, which would drop focus; readOnly keeps a save response from replacing new typing.
+                    readOnly={isSavingName}
                     slotProps={{
                       input: {
                         maxLength: ASSISTANT_NAME_MAX_LENGTH,

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   put: vi.fn(),
   toastError: vi.fn(),
   setCurrentUser: vi.fn(),
+  setSamplePlaying: vi.fn(),
   realtimeEnabled: { current: false },
   currentUser: {
     current: {} as {
@@ -36,12 +37,18 @@ vi.mock('@client/app/hooks/data/settings', () => ({
   useGetSettingsValue: (key: string) => key === 'voiceRealtimeEnabled' && mocks.realtimeEnabled.current,
 }));
 
+vi.mock('@client/app/components/Session/RealtimeVoice/useRealtimeVoice', () => ({
+  useRealtimeVoiceStore: (select: (state: { setSamplePlaying: typeof mocks.setSamplePlaying }) => unknown) =>
+    select({ setSamplePlaying: mocks.setSamplePlaying }),
+}));
+
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: (...args: unknown[]) => mocks.toastError(...args) },
 }));
 
 import VoicePreferenceSection from './VoicePreferenceSection';
 import { REALTIME_VOICES } from '@client/app/components/Session/RealtimeVoice/realtimeVoices';
+import { cleanSpokenName } from '@client/app/components/Session/RealtimeVoice/callIntro';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const renderSection = () =>
@@ -366,6 +373,40 @@ describe('VoicePreferenceSection live call voice sample', () => {
     expect(FakeAudio.instances[0].pause).toHaveBeenCalled();
   });
 
+  it('silences a live call while the sample plays and gives it back when the sample stops', () => {
+    mocks.currentUser.current = { id: 'user-1', preferredVoice: 'echo', preferredRealtimeVoice: SARAH.id };
+    renderSection();
+    expect(mocks.setSamplePlaying).not.toHaveBeenCalled();
+
+    fireEvent.click(sampleBtn());
+    expect(mocks.setSamplePlaying).toHaveBeenLastCalledWith(true);
+
+    fireEvent.click(sampleBtn());
+    expect(mocks.setSamplePlaying).toHaveBeenLastCalledWith(false);
+    expect(mocks.setSamplePlaying).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives the call back when the sample ends on its own', () => {
+    mocks.currentUser.current = { id: 'user-1', preferredVoice: 'echo', preferredRealtimeVoice: SARAH.id };
+    renderSection();
+    fireEvent.click(sampleBtn());
+
+    act(() => FakeAudio.instances[0].fire('ended'));
+
+    expect(mocks.setSamplePlaying).toHaveBeenLastCalledWith(false);
+  });
+
+  it('gives the call back when the section unmounts mid-sample', () => {
+    mocks.currentUser.current = { id: 'user-1', preferredVoice: 'echo', preferredRealtimeVoice: SARAH.id };
+    const { unmount } = renderSection();
+    fireEvent.click(sampleBtn());
+
+    unmount();
+
+    expect(mocks.setSamplePlaying).toHaveBeenLastCalledWith(false);
+    expect(mocks.setSamplePlaying).toHaveBeenCalledTimes(2);
+  });
+
   it('is hidden while live voice calls are off', () => {
     mocks.realtimeEnabled.current = false;
     renderSection();
@@ -478,5 +519,106 @@ describe('VoicePreferenceSection assistant name', () => {
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith('Failed to update assistant name'));
     expect(mocks.setCurrentUser).not.toHaveBeenCalled();
     logged.mockRestore();
+  });
+
+  it('keeps the field read-only, and focusable, while the save is out', async () => {
+    let land!: (value: unknown) => void;
+    mocks.put.mockReturnValue(new Promise(resolve => (land = resolve)));
+    renderSection();
+
+    act(() => input().focus());
+    type('Nova');
+    fireEvent.blur(input());
+
+    await waitFor(() => expect(input()).toHaveAttribute('readonly'));
+    expect(input()).not.toBeDisabled();
+
+    await act(async () => {
+      land({ data: { id: 'user-1' } });
+    });
+    await waitFor(() => expect(input()).not.toHaveAttribute('readonly'));
+  });
+
+  it('saves the name the call will use and shows it in the field', async () => {
+    renderSection();
+    const cleaned = cleanSpokenName('<b>Max!</b>');
+    expect(cleaned).toBeTruthy();
+
+    type('<b>Max!</b>');
+    fireEvent.blur(input());
+
+    await waitFor(() => expect(mocks.put).toHaveBeenCalledWith('/api/users/user-1/update', { assistantName: cleaned }));
+    expect(input()).toHaveValue(cleaned);
+  });
+
+  it('saves null for a name with nothing speakable in it', async () => {
+    mocks.currentUser.current = { id: 'user-1', preferredVoice: 'echo', assistantName: 'Nova' };
+    renderSection();
+
+    type('<>!');
+    fireEvent.blur(input());
+
+    await waitFor(() => expect(mocks.put).toHaveBeenCalledWith('/api/users/user-1/update', { assistantName: null }));
+    expect(input()).toHaveValue('');
+  });
+
+  describe('closing the modal with the field still being edited', () => {
+    it('saves the edit', async () => {
+      const { unmount } = renderSection();
+      type('Nova');
+
+      unmount();
+
+      expect(mocks.put).toHaveBeenCalledTimes(1);
+      expect(mocks.put).toHaveBeenCalledWith('/api/users/user-1/update', { assistantName: 'Nova' });
+      await waitFor(() => expect(mocks.setCurrentUser).toHaveBeenCalledWith({ id: 'user-1' }));
+      expect(mocks.toastError).not.toHaveBeenCalled();
+    });
+
+    it('saves the cleaned name', () => {
+      const { unmount } = renderSection();
+      type('<b>Max!</b>');
+
+      unmount();
+
+      expect(mocks.put).toHaveBeenCalledWith('/api/users/user-1/update', {
+        assistantName: cleanSpokenName('<b>Max!</b>'),
+      });
+    });
+
+    it('sends nothing when the field matches the saved name', () => {
+      mocks.currentUser.current = { id: 'user-1', preferredVoice: 'echo', assistantName: 'Nova' };
+      const { unmount } = renderSection();
+
+      unmount();
+
+      expect(mocks.put).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing for an edit that was already saved on blur and is still out', async () => {
+      mocks.put.mockReturnValue(new Promise(() => {}));
+      const { unmount } = renderSection();
+      type('Nova');
+      fireEvent.blur(input());
+      await waitFor(() => expect(mocks.put).toHaveBeenCalledTimes(1));
+
+      unmount();
+
+      expect(mocks.put).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not say anything when the save fails', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      mocks.put.mockRejectedValue(new Error('offline'));
+      const { unmount } = renderSection();
+      type('Nova');
+
+      unmount();
+
+      await waitFor(() => expect(logged).toHaveBeenCalled());
+      expect(mocks.toastError).not.toHaveBeenCalled();
+      expect(mocks.setCurrentUser).not.toHaveBeenCalled();
+      logged.mockRestore();
+    });
   });
 });
