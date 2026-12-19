@@ -1122,6 +1122,28 @@ function ansiCQuoted(root: Node, command: string): boolean {
   return root.descendantsOfType('ansi_c_string').length > 0;
 }
 
+/** Text that starts a command or process substitution. */
+const SUBSTITUTION_TEXT = /\$\(|`|[<>]\(/;
+
+/**
+ * Whether a parameter expansion in the script holds substitution text the parse gave no substitution node for, as in
+ * the operand of `${v#$(cmd)}` or a backtick inside `${v:-...}`. Bash runs that command and the scan does not list it.
+ */
+function holdsUnlistedOperandSubstitution(root: Node): boolean {
+  return root.descendantsOfType('expansion').some(expansion => {
+    if (expansion === null) return false;
+    let at = expansion.startIndex;
+    let outside = '';
+    for (const inner of expansion.descendantsOfType(['command_substitution', 'process_substitution'])) {
+      if (inner === null || inner.startIndex < at) continue;
+      outside += expansion.text.slice(at - expansion.startIndex, inner.startIndex - expansion.startIndex);
+      at = inner.endIndex;
+    }
+    outside += expansion.text.slice(at - expansion.startIndex);
+    return SUBSTITUTION_TEXT.test(outside);
+  });
+}
+
 /**
  * Whether the script can assign a variable whose name the text does not spell out: an ANSI-C quote, the
  * alias and command hash tables, a nameref, or a computed or brace-expanded name given to a builtin that
@@ -11531,6 +11553,10 @@ export async function scanShell(
       }
     }
     if (homeGuessed) return null;
+    if (holdsUnlistedOperandSubstitution(tree.rootNode)) {
+      unreadCode = true;
+      unreadOperands++;
+    }
     const unreadScript = unreadOperands > claimedUnread || (unreadOperands > 0 && ranLost);
     // Anywhere in the script, whatever statement it is on, or in a script it runs.
     const argumentsAfterRedirect =
