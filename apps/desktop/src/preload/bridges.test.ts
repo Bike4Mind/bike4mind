@@ -60,7 +60,9 @@ describe('the main preload Bob bridge', () => {
     const bob = (exposed.get('b4m') as { bob: Record<string, (...args: unknown[]) => unknown> }).bob;
     expect(Object.keys(bob).sort()).toEqual([
       'availability',
+      'deleteRun',
       'downloadReport',
+      'history',
       'onRunChanged',
       'publishComparison',
       'publishReport',
@@ -72,6 +74,7 @@ describe('the main preload Bob bridge', () => {
       'screenshot',
       'start',
       'unwatch',
+      'updateRun',
       'watch',
     ]);
 
@@ -93,6 +96,11 @@ describe('the main preload Bob bridge', () => {
     await bob.downloadReport('r');
     await bob.watch('r');
     await bob.unwatch('r');
+    const history = { list: 'recent' };
+    const update = { id: 'r', favorite: true };
+    await bob.history(history);
+    await bob.updateRun(update);
+    await bob.deleteRun('r');
     expect(invoke.mock.calls).toEqual([
       [IPC_CHANNELS.bobAvailability],
       [IPC_CHANNELS.bobStart, request],
@@ -107,6 +115,9 @@ describe('the main preload Bob bridge', () => {
       [IPC_CHANNELS.bobDownloadReport, 'r'],
       [IPC_CHANNELS.bobWatch, 'r'],
       [IPC_CHANNELS.bobUnwatch, 'r'],
+      [IPC_CHANNELS.bobHistory, history],
+      [IPC_CHANNELS.bobUpdateRun, update],
+      [IPC_CHANNELS.bobDeleteRun, 'r'],
     ]);
 
     const listener = vi.fn();

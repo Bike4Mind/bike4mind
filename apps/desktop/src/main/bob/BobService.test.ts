@@ -16,7 +16,9 @@ function serviceWith(client: Partial<Record<keyof BobApiClient, unknown>> | null
     poller: poller as unknown as BobRunPoller,
     reportSession: () => {
       const key = scope.key;
-      return key && api ? { client: api, webBase: 'https://app.example.com', isCurrent: () => scope.key === key } : null;
+      return key && api
+        ? { client: api, webBase: 'https://app.example.com', isCurrent: () => scope.key === key }
+        : null;
     },
   });
   return { service, poller, payer };
@@ -154,10 +156,13 @@ describe('BobService', () => {
   it('requires the report session to remain current when it offers and completes a save', async () => {
     const report = { status: 'ok', url: 'https://site.example', createdAt: '2026-12-17', reportMarkdown: '# Report' };
     const scope = { key: 'srv|u1' as string | null };
-    const getRun = vi.fn().mockImplementationOnce(async () => {
-      scope.key = null;
-      return report;
-    }).mockResolvedValue(report);
+    const getRun = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        scope.key = null;
+        return report;
+      })
+      .mockResolvedValue(report);
     const write = vi.fn(async () => {});
     const choose = vi.fn<BobChooseSaveFile>(async () => {
       scope.key = null;
@@ -187,6 +192,47 @@ describe('BobService', () => {
     expect(publishComparison).not.toHaveBeenCalled();
     expect(getRun).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('validates history, change and delete payloads before any request', async () => {
+    const listHistory = vi.fn();
+    const updateRun = vi.fn();
+    const deleteRun = vi.fn();
+    const { service } = serviceWith({ listHistory, updateRun, deleteRun }, { key: 'srv|u1' });
+    expect((await service.history({ list: 'all' })).ok).toBe(false);
+    expect(
+      (await service.history({ list: 'archived', cursor: { before: '2026-12-10T00:00:00.000Z', exclude: [] } })).ok
+    ).toBe(false);
+    expect((await service.history({ list: 'recent', cursor: { before: 'yesterday', exclude: [] } })).ok).toBe(false);
+    expect((await service.history({ list: 'recent', token: 't' })).ok).toBe(false);
+    expect((await service.updateRun({ id: RUN_ID })).ok).toBe(false);
+    expect((await service.updateRun({ id: 'nope', favorite: true })).ok).toBe(false);
+    expect((await service.updateRun({ id: RUN_ID, favorite: 'yes' })).ok).toBe(false);
+    expect((await service.deleteRun('nope')).ok).toBe(false);
+    expect(listHistory).not.toHaveBeenCalled();
+    expect(updateRun).not.toHaveBeenCalled();
+    expect(deleteRun).not.toHaveBeenCalled();
+  });
+
+  it('passes valid history, change and delete calls through, and answers failures as results', async () => {
+    const page = { rows: [], cursor: null };
+    const listHistory = vi.fn().mockResolvedValue(page);
+    const updateRun = vi.fn().mockRejectedValue(new BobApiError('refused', 'Favorites is full.', 409));
+    const deleteRun = vi.fn().mockResolvedValue(undefined);
+    const { service } = serviceWith({ listHistory, updateRun, deleteRun }, { key: 'srv|u1' });
+    expect(await service.history({ list: 'recent' })).toEqual({ ok: true, page });
+    expect(listHistory).toHaveBeenCalledWith('recent', undefined);
+    expect(await service.updateRun({ id: RUN_ID, favorite: true })).toEqual({
+      ok: false,
+      kind: 'refused',
+      error: 'Favorites is full.',
+    });
+    expect(updateRun).toHaveBeenCalledWith(RUN_ID, { favorite: true });
+    expect(await service.deleteRun(RUN_ID)).toEqual({ ok: true });
+    expect(await serviceWith(null, { key: null }).service.history({ list: 'recent' })).toMatchObject({
+      ok: false,
+      kind: 'signed-out',
+    });
   });
 
   it('stops every poll on a scope change', () => {

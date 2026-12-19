@@ -254,6 +254,9 @@ export const IPC_CHANNELS = {
   bobDownloadReport: 'bob:download-report',
   bobWatch: 'bob:watch',
   bobUnwatch: 'bob:unwatch',
+  bobHistory: 'bob:history',
+  bobUpdateRun: 'bob:update-run',
+  bobDeleteRun: 'bob:delete-run',
   /** main -> renderer push of a watched run's progress. */
   bobRunChanged: 'bob:run-changed',
   productionsList: 'productions:list',

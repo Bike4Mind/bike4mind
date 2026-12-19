@@ -1890,6 +1890,15 @@ export class ChatService {
     return this.deps.store.create(await this.startModel(catalog.models), { productionId, title });
   }
 
+  /** The model createDirectedSession would start on now, with its catalog entry, for the Direct estimate. */
+  async directorModel(): Promise<{ id: string; option?: ChatModelOption } | null> {
+    const catalog = await this.listModels();
+    const id = await this.startModel(catalog.models);
+    if (!id) return null;
+    const option = findModelOption(catalog.models, id);
+    return option ? { id, option } : { id };
+  }
+
   /**
    * Whether a new chat's first send can only run here (an attachment or a skill, which
    * linkedSendBlocker would refuse in a synced chat), so the chat cannot start on the web. Read
