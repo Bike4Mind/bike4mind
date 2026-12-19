@@ -47,6 +47,7 @@ export type Recipient = EmailRecipient;
 interface SendAttemptOptions {
   isTestEmail: boolean;
   testSubjectIndicator: boolean;
+  isStaffOnly: boolean;
   sentBy?: string;
 }
 
@@ -189,6 +190,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     const attempts = await createSendAttempts(jobId, eligibleRecipients, {
       isTestEmail: testMode || false,
       testSubjectIndicator: testSubjectIndicator || false,
+      isStaffOnly: staffOnly ?? false,
       sentBy: triggeredBy,
     });
     logger.info(`Created ${attempts.length} send attempts`);
@@ -302,6 +304,7 @@ async function createSendAttempts(
       isTestEmail: recipient.isTestEmail || options.isTestEmail,
       originalRecipient: recipient.originalRecipient,
       testSubjectIndicator: options.testSubjectIndicator,
+      isStaffOnly: options.isStaffOnly,
       sentBy: options.sentBy,
     });
     attempts.push({ id: attempt.id });

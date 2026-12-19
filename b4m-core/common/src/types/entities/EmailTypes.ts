@@ -246,6 +246,7 @@ export interface IEmailSendAttempt {
   isTestEmail?: boolean; // Was this a test send?
   originalRecipient?: string; // If test, the original intended recipient email
   testSubjectIndicator?: boolean; // Whether [TEST] was added to subject
+  isStaffOnly?: boolean; // Sent by a run restricted to staff domains; absent on attempts that predate the marker
 
   // Send metadata
   sentBy?: string; // User who triggered this send
@@ -272,6 +273,7 @@ export interface IEmailSendAttemptDocument extends IEmailSendAttempt, IMongoDocu
 export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendAttemptDocument> {
   findByTrackingToken: (token: string) => Promise<IEmailSendAttemptDocument | null>;
   hasDeliveredToRealRecipients: (jobId: string) => Promise<boolean>;
+  hasDeliveredToPublicRecipients: (jobId: string) => Promise<boolean>;
   findByJob: (
     jobId: string,
     options: {

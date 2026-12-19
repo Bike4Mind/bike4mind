@@ -103,6 +103,7 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     await run({ staffOnly: true });
 
     expect(h.createAttempt).toHaveBeenCalledTimes(1);
+    expect(h.createAttempt).toHaveBeenCalledWith(expect.objectContaining({ isStaffOnly: true }));
     expect(h.sqsSend).toHaveBeenCalledTimes(1);
   });
 
@@ -112,6 +113,7 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     await run({});
 
     expect(h.createAttempt).toHaveBeenCalledTimes(1);
+    expect(h.createAttempt).toHaveBeenCalledWith(expect.objectContaining({ isStaffOnly: false }));
   });
 });
 

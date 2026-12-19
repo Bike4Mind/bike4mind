@@ -212,6 +212,24 @@ describe('GET /email/view/<token>', () => {
     expect(res._getStatusCode()).toBe(404);
   });
 
+  it('404s when the real run delivered nothing and only a later staff-only run delivered', async () => {
+    const { job } = await seed({ delivered: false });
+    await EmailSendAttempt.create({
+      jobId: job.id,
+      recipientId: 'staff-1',
+      recipientType: 'direct',
+      recipientEmail: 'ann@staff.example',
+      trackingToken: 'staff-run-tok',
+      isStaffOnly: true,
+      status: EmailSendStatus.SENT,
+    });
+
+    const res = await view(WEB_VERSION_TOKEN);
+
+    expect(res._getStatusCode()).toBe(404);
+    expect(res._getData()).not.toContain('Spring sale');
+  });
+
   it('404s for a campaign whose runs never froze a web version (staff-only or test runs only)', async () => {
     await seed({ delivered: true, snapshot: false });
 

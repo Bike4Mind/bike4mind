@@ -28,11 +28,14 @@ const handler = baseApi({ auth: false })
       if (typeof token !== 'string' || !WEB_VERSION_TOKEN_PATTERN.test(token)) return notFound();
 
       const job = await emailJobRepository.findByWebVersionToken(token);
-      // Test and staff-only runs never write the snapshot. A campaign counts as sent once one non-test email
-      // of it left for the transport; its status alone cannot say so (a reusable campaign is SENDING while
-      // recipients already read it, and a completed run may have delivered nothing).
+      // Test and staff-only runs never write the snapshot. A campaign counts as sent once one email of it to
+      // someone outside staff left for the transport; its status alone cannot say so (a reusable campaign is
+      // SENDING while recipients already read it, and a completed run may have delivered nothing). Staff-only
+      // deliveries do not count: a real run that delivered nothing still froze the snapshot. Attempts from
+      // before the staff marker read as non-staff, which is safe: a snapshot comes only from a real run, and
+      // the send safeguard refuses any run once an earlier one, staff-only included, has delivered.
       if (!job?.webVersionSnapshot) return notFound();
-      if (!(await emailSendAttemptRepository.hasDeliveredToRealRecipients(job.id))) return notFound();
+      if (!(await emailSendAttemptRepository.hasDeliveredToPublicRecipients(job.id))) return notFound();
 
       const rendered = renderCampaignWebVersion({
         snapshot: job.webVersionSnapshot,
