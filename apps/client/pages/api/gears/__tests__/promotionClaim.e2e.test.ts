@@ -19,6 +19,7 @@ import {
   GearPromotionCampaign,
   GearPromotionEarning,
 } from '@bike4mind/database';
+import { gearPromotionRepository } from '@bike4mind/database/models/content/GearPromotionModel';
 import { promotionsByGear } from '@server/services/gears/promotions';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -214,6 +215,39 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(results.filter(r => r.body.creditsAwarded !== undefined)).toHaveLength(1);
     expect(results.every(r => r.status === 200)).toBe(true);
     expect(await bonusRows(user.id)).toBe(1);
+    expect(await balanceOf(user.id)).toBe(500);
+    expect(await granted()).toBe(250);
+  });
+
+  it('pays a claim whose transaction a second claim from the same user overlaps', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    // Holds the first claim open after its budget draw, before it writes the promotion, while a
+    // second claim runs: the interleaving that once left both rewards held and nobody paid.
+    const reserve = gearPromotionRepository.reserve.bind(gearPromotionRepository);
+    let reached!: () => void;
+    const firstReachedPool = new Promise<void>(resolve => (reached = resolve));
+    let release!: () => void;
+    const released = new Promise<void>(resolve => (release = resolve));
+    vi.spyOn(gearPromotionRepository, 'reserve').mockImplementationOnce(async (id, credits) => {
+      reached();
+      await released;
+      return reserve(id, credits);
+    });
+
+    const first = claim(user.id);
+    await firstReachedPool;
+    const second = claim(user.id);
+    // The second claim must wait for the first, so give it time to finish if it does not.
+    await Promise.race([second, new Promise(resolve => setTimeout(resolve, 1000))]);
+    release();
+    const results = await Promise.all([first, second]);
+
+    expect(results[0]).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 500 },
+    });
+    expect(results[1]).toEqual({ status: 200, body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true } });
     expect(await balanceOf(user.id)).toBe(500);
     expect(await granted()).toBe(250);
   });
