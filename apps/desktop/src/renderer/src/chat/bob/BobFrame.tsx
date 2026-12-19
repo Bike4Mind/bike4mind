@@ -13,7 +13,7 @@ import jetbrainsMono400 from './fonts/jetbrains-mono-latin-400-normal.woff2';
 import jetbrainsMono500 from './fonts/jetbrains-mono-latin-500-normal.woff2';
 import jetbrainsMono600 from './fonts/jetbrains-mono-latin-600-normal.woff2';
 import jetbrainsMono700 from './fonts/jetbrains-mono-latin-700-normal.woff2';
-import { BobGlyphPaths } from '../icons';
+import { markShapes } from './bobMarkGeometry';
 import { BOB_RADIUS, BOB_TYPE, BOB_WIDTH, bobCardSx, bobScopeVars, type BobMode } from './bobStyles';
 
 const face = (family: string, weight: number, url: string, style = 'normal') => ({
@@ -68,20 +68,19 @@ export function BobScope({ children, testId }: { children: ReactNode; testId?: s
 }
 
 export function BobMark({ size = '1.5rem' }: { size?: string }) {
+  const s = markShapes(96);
+  const sq = s.square;
   return (
     <Box
       component="svg"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.5}
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      viewBox={`0 0 ${s.viewBox} ${s.viewBox}`}
       aria-hidden
       focusable="false"
       sx={{ width: size, height: size, flex: 'none', display: 'inline-block', verticalAlign: 'middle' }}
     >
-      <BobGlyphPaths />
+      <rect width={s.viewBox} height={s.viewBox} rx={s.tile.radius} fill="var(--bob-ink)" />
+      <circle cx={s.round.cx} cy={s.round.cy} r={s.round.r} fill="var(--bob-app)" />
+      <rect x={sq.x} y={sq.y} width={sq.size} height={sq.size} rx={sq.radius || undefined} fill="var(--bob-app)" />
     </Box>
   );
 }
