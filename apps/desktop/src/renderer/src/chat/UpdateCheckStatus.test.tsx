@@ -2,11 +2,12 @@
 import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialUpdateState, type UpdateState } from '@shared/update';
+import { initialUpdateState, type UpdateCheckResult, type UpdateState } from '@shared/update';
 import { type CheckRun, MIN_SCAN_MS, OUTCOME_HOLD_MS, UpdateCheckStatus, useCheckRun } from './UpdateCheckStatus';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const checked = async (): Promise<UpdateCheckResult> => 'checked';
 const base = (patch: Partial<UpdateState>): UpdateState => ({ ...initialUpdateState('1.0.0', true), ...patch });
 
 type Reading = ReturnType<typeof useCheckRun>;
@@ -30,7 +31,7 @@ function Probe({
   onRender,
 }: {
   state: UpdateState;
-  check: () => Promise<void>;
+  check: () => Promise<UpdateCheckResult>;
   onRender(value: Reading): void;
 }) {
   onRender(useCheckRun(state, check));
@@ -38,7 +39,7 @@ function Probe({
 }
 
 /** Mounts the hook; `rerender` swaps the state the way a push from main would. */
-function renderHook(state: UpdateState, check: () => Promise<void>, { strict = false } = {}) {
+function renderHook(state: UpdateState, check: () => Promise<UpdateCheckResult>, { strict = false } = {}) {
   const result = {} as { current: Reading };
   const paint = (next: UpdateState) => {
     const probe = <Probe state={next} check={check} onRender={value => (result.current = value)} />;
@@ -50,7 +51,7 @@ function renderHook(state: UpdateState, check: () => Promise<void>, { strict = f
 
 describe('useCheckRun', () => {
   it('scans for at least MIN_SCAN_MS even when the check settles at once', async () => {
-    const { result } = renderHook(base({ status: 'up-to-date' }), async () => {});
+    const { result } = renderHook(base({ status: 'up-to-date' }), checked);
 
     act(() => result.current.start());
     expect(result.current.run.phase).toBe('scanning');
@@ -63,7 +64,7 @@ describe('useCheckRun', () => {
   });
 
   it("settles under StrictMode's mount-unmount-mount, as the dev app runs it", async () => {
-    const { result } = renderHook(base({ status: 'up-to-date' }), async () => {}, { strict: true });
+    const { result } = renderHook(base({ status: 'up-to-date' }), checked, { strict: true });
 
     act(() => result.current.start());
     await act(async () => vi.advanceTimersByTimeAsync(MIN_SCAN_MS));
@@ -72,7 +73,7 @@ describe('useCheckRun', () => {
 
   it('shows a press as scanning while an offer is on screen, where the status never changes', async () => {
     const offered = base({ status: 'available', version: '2.0.0' });
-    const { result } = renderHook(offered, async () => {});
+    const { result } = renderHook(offered, checked);
 
     act(() => result.current.start());
     expect(result.current.run.phase).toBe('scanning');
@@ -82,13 +83,22 @@ describe('useCheckRun', () => {
   });
 
   it('reports a version the check found, read from the state after it settled', async () => {
-    const { result, rerender } = renderHook(base({ status: 'up-to-date' }), async () => {});
+    const { result, rerender } = renderHook(base({ status: 'up-to-date' }), checked);
 
     act(() => result.current.start());
     rerender(base({ status: 'available', version: '2.1.0' }));
 
     await act(async () => vi.advanceTimersByTimeAsync(MIN_SCAN_MS));
     expect(result.current.run).toEqual({ phase: 'settled', outcome: { kind: 'found', version: '2.1.0' } });
+  });
+
+  it('reports a failed check as unreachable even though main kept the offer in state', async () => {
+    const offered = base({ status: 'available', version: '2.0.0' });
+    const { result } = renderHook(offered, async () => 'unreachable');
+
+    act(() => result.current.start());
+    await act(async () => vi.advanceTimersByTimeAsync(MIN_SCAN_MS));
+    expect(result.current.run).toEqual({ phase: 'settled', outcome: { kind: 'unreachable' } });
   });
 
   it('treats a rejected check as unreachable', async () => {
@@ -100,7 +110,7 @@ describe('useCheckRun', () => {
   });
 
   it('drops the outcome after OUTCOME_HOLD_MS', async () => {
-    const { result } = renderHook(base({ status: 'up-to-date' }), async () => {});
+    const { result } = renderHook(base({ status: 'up-to-date' }), checked);
 
     act(() => result.current.start());
     await act(async () => vi.advanceTimersByTimeAsync(MIN_SCAN_MS));
@@ -111,7 +121,7 @@ describe('useCheckRun', () => {
   });
 
   it("shows main's own timed check as scanning without a press", () => {
-    const { result } = renderHook(base({ status: 'checking' }), async () => {});
+    const { result } = renderHook(base({ status: 'checking' }), checked);
     expect(result.current.run.phase).toBe('scanning');
   });
 });

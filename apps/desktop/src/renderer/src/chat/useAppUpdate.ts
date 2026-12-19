@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { initialUpdateState, type UpdateBusyReport, type UpdateState, type UpdateStatus } from '@shared/update';
+import {
+  initialUpdateState,
+  type UpdateBusyReport,
+  type UpdateCheckResult,
+  type UpdateState,
+  type UpdateStatus,
+} from '@shared/update';
 
 export interface AppUpdateController {
   state: UpdateState;
@@ -7,8 +13,8 @@ export interface AppUpdateController {
   blockedBy: UpdateBusyReport | null;
   /** A download this view watched fell back to the offer. Cleared by the next try or by `dismiss`. */
   downloadFailed: boolean;
-  /** Resolves once main's check has settled, so a view can tell when its own press finished. */
-  check: () => Promise<void>;
+  /** Resolves once main's check has settled, with whether it reached the feed. */
+  check: () => Promise<UpdateCheckResult>;
   download: () => void;
   /** Asks main to restart. Returns true when the app is going; false means `blockedBy` is set. */
   install: (force: boolean) => Promise<boolean>;

@@ -4,7 +4,7 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { UpdateState } from '@shared/update';
+import type { UpdateCheckResult, UpdateState } from '@shared/update';
 
 /**
  * A check against a fast feed settles in a few hundred ms, which reads as a flicker or, when the
@@ -26,7 +26,10 @@ export type CheckRun = { phase: 'idle' } | { phase: 'scanning' } | { phase: 'set
 
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-function outcomeOf(before: UpdateState, after: UpdateState): CheckOutcome {
+function outcomeOf(result: UpdateCheckResult, before: UpdateState, after: UpdateState): CheckOutcome {
+  // Checked first: a failed check keeps any offer in state, so the state cannot tell it apart
+  // from a check that found the same version again.
+  if (result === 'unreachable') return { kind: 'unreachable' };
   if (after.status === 'available' && after.version) {
     return before.status === 'available' && before.version === after.version
       ? { kind: 'unchanged', version: after.version }
@@ -41,7 +44,10 @@ function outcomeOf(before: UpdateState, after: UpdateState): CheckOutcome {
  * MIN_SCAN_MS), then the outcome for OUTCOME_HOLD_MS. A check started by main's timer shows as
  * scanning too, through `state.status === 'checking'`, but never earns an outcome chip.
  */
-export function useCheckRun(state: UpdateState, check: () => Promise<void>): { run: CheckRun; start: () => void } {
+export function useCheckRun(
+  state: UpdateState,
+  check: () => Promise<UpdateCheckResult>
+): { run: CheckRun; start: () => void } {
   const [run, setRun] = useState<CheckRun>({ phase: 'idle' });
   const latest = useRef(state);
   latest.current = state;
@@ -65,16 +71,16 @@ export function useCheckRun(state: UpdateState, check: () => Promise<void>): { r
     const before = latest.current;
     setRun({ phase: 'scanning' });
     void (async () => {
-      let failed = false;
+      let result: UpdateCheckResult;
       try {
-        await Promise.all([check(), wait(MIN_SCAN_MS)]);
+        [result] = await Promise.all([check(), wait(MIN_SCAN_MS)]);
       } catch {
         // Main already logs and folds a failed check into 'unreachable'; a rejected invoke (the
         // channel itself failing) is the same outcome from here.
-        failed = true;
+        result = 'unreachable';
       }
       if (!alive.current) return;
-      setRun({ phase: 'settled', outcome: failed ? { kind: 'unreachable' } : outcomeOf(before, latest.current) });
+      setRun({ phase: 'settled', outcome: outcomeOf(result, before, latest.current) });
     })();
   }, [check]);
 
