@@ -35,7 +35,7 @@ describe('POST /api/admin/email/newsletter/render', () => {
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it('renders the sample issue into campaign parts with no problems', async () => {
+  it('renders the sample issue into campaign parts with no errors', async () => {
     const { status, body } = await call(SAMPLE_ISSUE, { user: delegate('support:read') });
     expect(status).toBe(200);
     expect(body.subject).toBe(SAMPLE_ISSUE.subject);
@@ -43,6 +43,10 @@ describe('POST /api/admin/email/newsletter/render', () => {
     expect(body.html).toContain('href="{{unsubscribeUrl}}"');
     expect(body.text).toContain('{{unsubscribeUrl}}');
     expect(body.problems.filter((p: { severity: string }) => p.severity === 'error')).toEqual([]);
+    // The route cannot know the sending job, so the offer-end token stays a warning, never an error.
+    expect(body.problems).toEqual(
+      expect.arrayContaining([expect.objectContaining({ severity: 'warning', code: 'conditional_token' })])
+    );
   });
 
   it('returns readiness errors in a 200 for a relative image and an unfilled slot', async () => {
