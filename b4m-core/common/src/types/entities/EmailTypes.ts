@@ -156,6 +156,9 @@ export interface IEmailJob {
   isTestMode?: boolean;
   testEmailAddresses?: string[]; // emails to send to when in test mode
 
+  /** Generated once per unsaved campaign form, so a repeated create from that form returns the same job. */
+  draftKey?: string;
+
   // Scheduling
   scheduledAt?: Date;
   /** The count an admin typed when scheduling a non-internal audience; null when it was internal-only. */
@@ -189,6 +192,7 @@ export interface IEmailJobDocument extends IEmailJob, IMongoDocument {}
  * Repository interface for email job operations
  */
 export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> {
+  findByDraftKey: (draftKey: string) => Promise<IEmailJobDocument | null>;
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
   findDueScheduledJobs: () => Promise<IEmailJobDocument[]>;
   listJobs: (options: {
