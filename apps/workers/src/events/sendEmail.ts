@@ -69,12 +69,11 @@ const deliver = withEventContext(async (event, logger) => {
   const sinkDomain = sinkDomainFor(to);
   if (sinkDomain) {
     logger.info('Email skipped: recipient is on a sink domain', { to: loggedTo, subject, sinkDomain });
-    // Nothing was sent, so a failed write rethrows and the event retries instead of leaving the attempt queued.
     if (ref)
       await recordEmailDeliveryOutcome(
         ref,
         { ok: false, error: 'Recipient domain is not delivered on this stage' },
-        { throwOnWriteError: true }
+        { requirePersistence: true }
       );
     return;
   }
@@ -119,7 +118,7 @@ const deliver = withEventContext(async (event, logger) => {
   }
 
   // A campaign attempt still deferred after its retry window is failed rather than left queued, which
-  // reconciliation counts as sent; other deferrals, and a failed outcome write, throw so the event retries.
+  // reconciliation counts as sent; other deferrals throw so the event retries.
   let waitedMs: number;
   try {
     waitedMs = await acquireSendSlot(
@@ -138,7 +137,7 @@ const deliver = withEventContext(async (event, logger) => {
     await recordEmailDeliveryOutcome(
       ref,
       { ok: false, error: 'Deferred by the send-rate cap; not sent' },
-      { throwOnWriteError: true }
+      { requirePersistence: true }
     );
     return;
   }

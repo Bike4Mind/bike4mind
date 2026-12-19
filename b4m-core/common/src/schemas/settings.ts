@@ -5369,7 +5369,7 @@ export const settingsMap = {
     max: 50,
     int: true,
     description:
-      'The most emails the platform hands to the mail provider in any one second, across every worker. Keep it below the provider account sending rate. Campaign batches are paced to the same rate before they are queued. Changes apply within a minute.',
+      'Target maximum email send rate across hosted email workers. Keep it below the provider account sending rate to leave room for delivery jitter. Campaign batches are paced below this rate to leave room for transactional mail. Changes apply within a minute. This setting does not affect self-hosted SMTP.',
     category: 'Admin',
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 11,

@@ -26,10 +26,7 @@ import {
   acquireSendSlot,
   CAMPAIGN_RATE_SHARE,
   EMAIL_PUBLISH_RATE_KEY,
-  SendRateDeferredError,
 } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
-import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
-import { Resource } from 'sst';
 import type { Context, SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
@@ -50,37 +47,16 @@ const RETRY_DELAY_MS = 1000; // 1 second delay between retries
 export const SEND_LEASE_MS = 150_000;
 // The furthest out a publish slot is taken; also capped by the invocation's remaining time.
 const PUBLISH_SLOT_MAX_WAIT_MS = 20_000;
-// Time kept back from slot waits for the publishes, status writes and the requeue (ms).
+// Time kept back from slot waits for the publishes, status writes and the reconciliation (ms).
 const INVOCATION_TAIL_MS = 30_000;
-// SQS DelaySeconds ceiling.
-const MAX_REQUEUE_DELAY_S = 900;
 
-type AttemptOutcome = 'sent' | 'failed' | 'busy' | 'skipped' | 'deferred';
+type AttemptOutcome = 'sent' | 'failed' | 'busy' | 'skipped';
 
 /** Longest slot wait this invocation can still afford; 0 or less means stop taking slots. */
 function publishWaitBudgetMs(context: Partial<Context> | undefined): number {
   const remaining =
     typeof context?.getRemainingTimeInMillis === 'function' ? context.getRemainingTimeInMillis() : Infinity;
   return Math.min(PUBLISH_SLOT_MAX_WAIT_MS, remaining - INVOCATION_TAIL_MS);
-}
-
-/**
- * Sends attempts the send-rate cap deferred back to the batch queue as a new, delayed message. A new
- * message starts at receive count 0, so pacing a large campaign never walks a record into the DLQ.
- */
-async function requeuePaced(payload: z.infer<typeof BatchPayload>, nextSlotInMs: number): Promise<number> {
-  const delaySeconds = Math.min(
-    MAX_REQUEUE_DELAY_S,
-    Math.max(1, Math.ceil((nextSlotInMs - PUBLISH_SLOT_MAX_WAIT_MS) / 1000))
-  );
-  await new SQSClient({}).send(
-    new SendMessageCommand({
-      QueueUrl: Resource.emailBatchQueue.url,
-      MessageBody: JSON.stringify(payload),
-      DelaySeconds: delaySeconds,
-    })
-  );
-  return delaySeconds;
 }
 
 export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, context, logger) => {
@@ -141,25 +117,21 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       let sentCount = 0;
       let failedCount = 0;
       let unresolvedCount = 0;
-      const deferredIds: string[] = [];
-      const pacing = { nextSlotInMs: 0 };
 
       for (let i = 0; i < openAttempts.length; i += PARALLEL_SEND_SIZE) {
         const publishMaxWaitMs = publishWaitBudgetMs(context);
         if (publishMaxWaitMs <= 0) {
-          deferredIds.push(...openAttempts.slice(i).map(a => a.id));
+          unresolvedCount += openAttempts.length - i;
           break;
         }
         const chunk = openAttempts.slice(i, i + PARALLEL_SEND_SIZE);
 
         const results = await Promise.allSettled(
-          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs, pacing))
+          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs))
         );
 
-        for (const [k, result] of results.entries()) {
-          if (result.status === 'fulfilled' && result.value === 'deferred') {
-            deferredIds.push(chunk[k].id);
-          } else if (result.status === 'rejected') {
+        for (const result of results) {
+          if (result.status === 'rejected') {
             logger.error(`Email attempt left unresolved: ${errorMessage(result.reason)}`);
             unresolvedCount++;
           } else if (result.value === 'sent') {
@@ -179,18 +151,9 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       await reconcileEmailJob(jobId);
 
       if (unresolvedCount > 0) {
-        // Redelivery picks the unresolved attempts up again (see claimForSend). It also carries the
-        // deferred ones, so they are not requeued too: a second copy would race the redelivery for them.
+        // Redeliver the original record. Attempts that already published are skipped on the next
+        // invocation, and SQS bounds retries for batches that repeatedly run out of time or fail.
         throw new Error(`${unresolvedCount} attempt(s) unresolved in this batch`);
-      }
-
-      // Last, so any failure above redelivers the record without a requeued copy already in flight.
-      if (deferredIds.length > 0) {
-        const delaySeconds = await requeuePaced(
-          { jobId, attemptIds: deferredIds, templateId, batchIndex, totalBatches },
-          pacing.nextSlotInMs
-        );
-        logger.info(`${deferredIds.length} attempt(s) paced by the send-rate cap; requeued in ${delaySeconds}s`);
       }
     } catch (error) {
       logger.error('Failed to process batch record', error);
@@ -213,8 +176,7 @@ async function processAttempt(
   template: IEmailTemplateDocument,
   sender: { from?: string; replyTo?: string },
   logger: { error: (msg: string) => void; info: (msg: string) => void },
-  publishMaxWaitMs: number,
-  pacing: { nextSlotInMs: number }
+  publishMaxWaitMs: number
 ): Promise<AttemptOutcome> {
   const startRetryCount = attempt.retryCount || 0;
 
@@ -247,19 +209,13 @@ async function processAttempt(
 
   const finalSubject = attempt.testSubjectIndicator ? `[TEST] ${rendered.subject}` : rendered.subject;
 
-  // Paced before the claim, so a deferred attempt holds no lease and its requeued message can take it
-  // at once. Campaigns get CAMPAIGN_RATE_SHARE of the cap; the rest is left for transactional mail.
-  try {
-    await acquireSendSlot({
-      key: EMAIL_PUBLISH_RATE_KEY,
-      maxWaitMs: publishMaxWaitMs,
-      rateShare: CAMPAIGN_RATE_SHARE,
-    });
-  } catch (error) {
-    if (!(error instanceof SendRateDeferredError)) throw error;
-    pacing.nextSlotInMs = Math.max(pacing.nextSlotInMs, error.nextSlotInMs);
-    return 'deferred';
-  }
+  // Pace before the claim so a deferred attempt holds no lease. The bounded number of consumers
+  // normally lets every attempt take a slot; any refusal leaves the original record for redelivery.
+  await acquireSendSlot({
+    key: EMAIL_PUBLISH_RATE_KEY,
+    maxWaitMs: publishMaxWaitMs,
+    rateShare: CAMPAIGN_RATE_SHARE,
+  });
 
   // Written before the publish because the worker's outcome write can land before markQueued.
   const now = new Date();

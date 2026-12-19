@@ -53,28 +53,20 @@ describe('recordEmailDeliveryOutcome', () => {
     expect(mocks.logError).toHaveBeenCalledWith(expect.stringContaining('incidentAlert inc-1: db down'));
   });
 
-  it('resolves when the recount throws', async () => {
-    mocks.reconcile.mockRejectedValue(new Error('db down'));
-    await expect(recordEmailDeliveryOutcome(ref, ok)).resolves.toBeUndefined();
-  });
-
-  it('rethrows a failed attempt write when asked, after logging it', async () => {
-    mocks.record.mockRejectedValue(new Error('db down'));
-    await expect(recordEmailDeliveryOutcome(ref, ok, { throwOnWriteError: true })).rejects.toThrow('db down');
-    expect(mocks.logError).toHaveBeenCalledWith(expect.stringContaining('emailAttempt attempt-1: db down'));
-  });
-
-  it('rethrows a failed incident write when asked', async () => {
-    mocks.recordAlert.mockRejectedValue(new Error('db down'));
+  it('surfaces a required outcome write failure without running a recount', async () => {
+    const unavailable = new Error('db down');
+    mocks.record.mockRejectedValueOnce(unavailable);
     await expect(
-      recordEmailDeliveryOutcome({ kind: 'incidentAlert', incidentId: 'inc-1', alert: 'review' }, ok, {
-        throwOnWriteError: true,
-      })
-    ).rejects.toThrow('db down');
+      recordEmailDeliveryOutcome(ref, { ok: false, error: 'unsent' }, { requirePersistence: true })
+    ).rejects.toBe(unavailable);
+    expect(mocks.reconcile).not.toHaveBeenCalled();
   });
 
-  it('still resolves when only the recount throws, since the outcome is already written', async () => {
-    mocks.reconcile.mockRejectedValue(new Error('db down'));
-    await expect(recordEmailDeliveryOutcome(ref, ok, { throwOnWriteError: true })).resolves.toBeUndefined();
+  it('keeps a saved outcome final when the recount throws', async () => {
+    mocks.reconcile.mockRejectedValueOnce(new Error('db down'));
+    await expect(
+      recordEmailDeliveryOutcome(ref, { ok: false, error: 'unsent' }, { requirePersistence: true })
+    ).resolves.toBeUndefined();
+    expect(mocks.logError).toHaveBeenCalledWith(expect.stringContaining('recount failed for email job job-1'));
   });
 });

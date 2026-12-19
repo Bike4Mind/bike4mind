@@ -365,14 +365,15 @@ describe('delivery outcome write-back', () => {
     expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(
       ref,
       { ok: false, error: 'Recipient domain is not delivered on this stage' },
-      { throwOnWriteError: true }
+      { requirePersistence: true }
     );
   });
 
-  it('throws when the sink-domain skip cannot be recorded, so the event retries', async () => {
+  it('lets a sink-domain event retry if its skip cannot be recorded', async () => {
     vi.stubEnv('MAIL_SINK_DOMAINS', 'test.com');
-    mocks.recordOutcome.mockRejectedValueOnce(new Error('db down'));
-    await expect(sendWithRef('qa@test.com')).rejects.toThrow('db down');
+    const unavailable = new Error('database unavailable');
+    mocks.recordOutcome.mockRejectedValueOnce(unavailable);
+    await expect(sendWithRef('qa@test.com')).rejects.toBe(unavailable);
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
@@ -450,14 +451,16 @@ describe('send-rate cap', () => {
     expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(
       ref,
       { ok: false, error: expect.any(String) },
-      { throwOnWriteError: true }
+      { requirePersistence: true }
     );
   });
 
-  it('throws when a deferred campaign attempt cannot be recorded as failed, so the event retries', async () => {
+  it('lets an unsent campaign event retry if its pacing failure cannot be recorded', async () => {
+    const unavailable = new Error('database unavailable');
     mocks.acquire.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
-    mocks.recordOutcome.mockRejectedValueOnce(new Error('db down'));
-    await expect(deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref })).rejects.toThrow('db down');
+    mocks.recordOutcome.mockRejectedValueOnce(unavailable);
+
+    await expect(deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref })).rejects.toBe(unavailable);
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
