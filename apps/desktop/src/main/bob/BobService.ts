@@ -27,12 +27,12 @@ export interface BobServiceDeps {
   scopeKey: () => string | null;
   payer: () => Promise<BillingPayer>;
   poller: BobRunPoller;
-  /** The signed-in server's web origin, or null when signed out. */
-  webBase: () => string | null;
+  /** Captures the authenticated client and a guard for the report's local side effects. */
+  reportSession: () => { client: BobApiClient; webBase: string; isCurrent: () => boolean } | null;
 }
 
-/** Ask where to save through a native dialog, then write. False when the user cancelled. */
-export type BobSaveFile = (file: { defaultName: string; content: string }) => Promise<boolean>;
+/** Ask where to save and return a writer for the chosen destination, or null when cancelled. */
+export type BobChooseSaveFile = (defaultName: string) => Promise<((content: string) => Promise<void>) | null>;
 
 const SIGNED_OUT: BobFailure = {
   ok: false,
@@ -40,6 +40,11 @@ const SIGNED_OUT: BobFailure = {
   error: 'You are signed out. Sign in again to use Bob.',
 };
 const INVALID: BobFailure = { ok: false, kind: 'failed', error: 'That request is not one Bob takes.' };
+const SESSION_CHANGED: BobFailure = {
+  ok: false,
+  kind: 'signed-out',
+  error: 'Your Bob session changed. Open the report again to continue.',
+};
 
 function failureOf(error: unknown, action: string): BobFailure {
   return toBobError(error, action).toFailure();
@@ -92,7 +97,23 @@ function shareOf(
 export class BobService {
   private availabilityCache: { scope: string; value: BobAvailability } | null = null;
 
+  private probing: Promise<BobAvailability> | null = null;
+
   constructor(private readonly deps: BobServiceDeps) {}
+
+  /**
+   * Availability without waiting: the cached answer, or undefined while a probe runs in the
+   * background. For callers on a hot path, which then offer Bob from the next call on.
+   */
+  peekAvailability(): BobAvailability | undefined {
+    const scope = this.deps.scopeKey();
+    if (!scope || !this.deps.client()) return 'signed-out';
+    if (this.availabilityCache?.scope === scope) return this.availabilityCache.value;
+    this.probing ??= this.availability().finally(() => {
+      this.probing = null;
+    });
+    return undefined;
+  }
 
   async availability(): Promise<BobAvailability> {
     const scope = this.deps.scopeKey();
@@ -199,12 +220,12 @@ export class BobService {
   async publishReport(raw: unknown): Promise<BobResult<{ share: BobShare }>> {
     const runId = bobRunIdSchema.safeParse(raw);
     if (!runId.success) return INVALID;
-    const client = this.deps.client();
-    const base = this.deps.webBase();
-    if (!client || !base) return SIGNED_OUT;
+    const session = this.deps.reportSession();
+    if (!session) return SIGNED_OUT;
     try {
-      const copy = await client.publishReport(runId.data);
-      return shareOf(base, copy.fullPath, copy.fullVisibility, copy.republished === true);
+      const copy = await session.client.publishReport(runId.data);
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      return shareOf(session.webBase, copy.fullPath, copy.fullVisibility, copy.republished === true);
     } catch (error) {
       return failureOf(error, 'Publishing the report');
     }
@@ -213,37 +234,38 @@ export class BobService {
   async publishComparison(raw: unknown): Promise<BobResult<{ share: BobShare }>> {
     const comparisonId = bobComparisonIdSchema.safeParse(raw);
     if (!comparisonId.success) return INVALID;
-    const client = this.deps.client();
-    const base = this.deps.webBase();
-    if (!client || !base) return SIGNED_OUT;
+    const session = this.deps.reportSession();
+    if (!session) return SIGNED_OUT;
     try {
-      const copy = await client.publishComparison(comparisonId.data);
-      return shareOf(base, copy.path, 'private', false);
+      const copy = await session.client.publishComparison(comparisonId.data);
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      return shareOf(session.webBase, copy.path, 'private', false);
     } catch (error) {
       return failureOf(error, 'Publishing the comparison');
     }
   }
 
-  async downloadReport(raw: unknown, saveFile: BobSaveFile): Promise<BobResult<{ saved: boolean }>> {
+  async downloadReport(raw: unknown, chooseSaveFile: BobChooseSaveFile): Promise<BobResult<{ saved: boolean }>> {
     const runId = bobRunIdSchema.safeParse(raw);
     if (!runId.success) return INVALID;
-    const client = this.deps.client();
-    if (!client) return SIGNED_OUT;
+    const session = this.deps.reportSession();
+    if (!session) return SIGNED_OUT;
     let run: BobRun;
     try {
-      run = await client.getRun(runId.data);
+      run = await session.client.getRun(runId.data);
     } catch (error) {
       return failureOf(error, 'Reading the report');
     }
-    if (!run.reportMarkdown) {
+    if (!session.isCurrent()) return SESSION_CHANGED;
+    if (run.status !== 'ok' || !run.reportMarkdown) {
       return { ok: false, kind: 'failed', error: 'This report has nothing to download yet.' };
     }
     try {
-      const saved = await saveFile({
-        defaultName: bobReportFileName(run.url, run.createdAt),
-        content: run.reportMarkdown,
-      });
-      return { ok: true, saved };
+      const write = await chooseSaveFile(bobReportFileName(run.url, run.createdAt));
+      if (!write) return { ok: true, saved: false };
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      await write(run.reportMarkdown);
+      return { ok: true, saved: true };
     } catch {
       return { ok: false, kind: 'failed', error: 'The report could not be saved.' };
     }

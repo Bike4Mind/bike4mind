@@ -669,9 +669,12 @@ export function BobReport({
     );
   }
 
+  const canUseReportActions =
+    (load.status === 'ready' && load.run.status === 'ok') || (load.status === 'error' && Boolean(reportMarkdown));
+
   return (
     <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }} data-testid="bob-report">
-      {load.status === 'ready' && load.run.status === 'ok' && (
+      {canUseReportActions && (
         <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ mb: 2 }} data-testid="bob-report-actions">
           <BobShareMenu publish={() => api.publishReport(runId)} testId="bob-report-share" />
           <BobDownloadButton runId={runId} api={api} />

@@ -302,7 +302,7 @@ describe('BobReport', () => {
     await flush();
     expect(api.publishReport).toHaveBeenCalledExactlyOnceWith(RUN_ID);
     expect(byTestId('bob-report-share-visibility')?.textContent).toBe('Private');
-    expect(byTestId('bob-report-share-btn')?.textContent).toBe('Share again');
+    expect(byTestId('bob-report-share-btn')?.textContent).toBe('Refresh web copy');
     await act(async () => byTestId('bob-report-share-copy-btn')?.click());
     await flush();
     expect(writeText).toHaveBeenCalledWith('https://app.example.com/p/u/u1/bob-report-c1');

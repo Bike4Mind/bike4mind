@@ -238,6 +238,15 @@ describe('a session on another host in the shell', () => {
     expect(await headerItems()).toEqual(['chat-header-copy-session-id-btn']);
   });
 
+  it('offers Export reply on a local reply only', async () => {
+    await renderShell();
+    await open(LOCAL.title);
+    expect(find('chat-message-assistant-export-btn')).not.toBeNull();
+    await open(REMOTE.title);
+    expect(find('chat-message-assistant')).not.toBeNull();
+    expect(find('chat-message-assistant-export-btn')).toBeNull();
+  });
+
   it('keeps every IPC control for a local session', async () => {
     await renderShell();
     await open(LOCAL.title);

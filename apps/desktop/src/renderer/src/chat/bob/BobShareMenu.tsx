@@ -32,8 +32,8 @@ function useLive() {
 }
 
 /**
- * Publishes a report or comparison copy and offers its web link: copy it, or open it in the
- * user's browser. Shared by the report view and the comparison view.
+ * Prepares the report or comparison's web copy without creating a new access grant.
+ * Shared by the report view and the comparison view.
  */
 export function BobShareMenu({
   publish,
@@ -82,7 +82,7 @@ export function BobShareMenu({
           onClick={() => void share()}
           data-testid={`${testId}-btn`}
         >
-          {state.status === 'shared' ? 'Share again' : 'Share'}
+          {state.status === 'shared' ? 'Refresh web copy' : 'Prepare web copy'}
         </Button>
         {state.status === 'shared' && (
           <>
@@ -90,7 +90,7 @@ export function BobShareMenu({
               {VISIBILITY_WORDS[state.share.visibility]}
             </Chip>
             <Button size="sm" variant="soft" onClick={() => copy(state.share.url)} data-testid={`${testId}-copy-btn`}>
-              Copy link
+              Copy web link
             </Button>
             <ExternalLink href={state.share.url} testId={`${testId}-open`}>
               Open on the web
@@ -98,6 +98,9 @@ export function BobShareMenu({
           </>
         )}
       </Stack>
+      <Typography level="body-xs" textColor="text.tertiary">
+        Preparing may restore a deleted copy. The web link uses the copy's existing access settings.
+      </Typography>
       {state.status === 'shared' && state.share.republished && (
         <Typography level="body-xs" textColor="text.tertiary" data-testid={`${testId}-republished`}>
           The earlier copy was gone, so Bob published it again.
