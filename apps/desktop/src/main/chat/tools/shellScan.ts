@@ -1123,25 +1123,54 @@ function ansiCQuoted(root: Node, command: string): boolean {
 }
 
 /** Text that starts a command or process substitution. */
-const SUBSTITUTION_TEXT = /\$\(|`|[<>]\(/;
+const SUBSTITUTION_START = /\$\((?!\()|`|[<>]\(/;
+
+/** Node types whose text bash never runs as a substitution, or that the parse already breaks down. */
+const COVERED_NODES = [
+  'command_substitution',
+  'process_substitution',
+  'raw_string',
+  'ansi_c_string',
+  'comment',
+] as const;
 
 /**
- * Whether a parameter expansion in the script holds substitution text the parse gave no substitution node for, as in
- * the operand of `${v#$(cmd)}` or a backtick inside `${v:-...}`. Bash runs that command and the scan does not list it.
+ * Whether the script holds substitution text (`$(`, a backtick, `<(`, `>(`) that no substitution node, single-quoted
+ * string, comment, quoted here-doc body or backslash escape covers. Bash may run such text while the scan lists no
+ * command for it, so the call is not fully read.
  */
-function holdsUnlistedOperandSubstitution(root: Node): boolean {
-  return root.descendantsOfType('expansion').some(expansion => {
-    if (expansion === null) return false;
-    let at = expansion.startIndex;
-    let outside = '';
-    for (const inner of expansion.descendantsOfType(['command_substitution', 'process_substitution'])) {
-      if (inner === null || inner.startIndex < at) continue;
-      outside += expansion.text.slice(at - expansion.startIndex, inner.startIndex - expansion.startIndex);
-      at = inner.endIndex;
+function holdsUncoveredSubstitutionText(root: Node): boolean {
+  const base = root.startIndex;
+  const text = root.text;
+  const covered = new Uint8Array(text.length);
+  const cover = (node: Node, from = node.startIndex, to = node.endIndex): void => {
+    covered.fill(1, Math.max(0, from - base), Math.max(0, to - base));
+  };
+  for (const node of root.descendantsOfType([...COVERED_NODES])) {
+    if (node !== null) cover(node);
+  }
+  // `$((` opens arithmetic, whose own substitutions are nodes inside it.
+  for (const node of root.descendantsOfType('arithmetic_expansion')) {
+    if (node !== null) cover(node, node.startIndex, node.startIndex + 3);
+  }
+  for (const redirect of root.descendantsOfType('heredoc_redirect')) {
+    if (redirect === null) continue;
+    const delimiter = redirect.descendantsOfType('heredoc_start')[0]?.text ?? '';
+    if (!/['"\\]/.test(delimiter)) continue;
+    for (const body of redirect.descendantsOfType('heredoc_body')) {
+      if (body !== null) cover(body);
     }
-    outside += expansion.text.slice(at - expansion.startIndex);
-    return SUBSTITUTION_TEXT.test(outside);
-  });
+  }
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] === '\\') {
+      at++;
+      continue;
+    }
+    if (covered[at] === 1) continue;
+    const start = SUBSTITUTION_START.exec(text.slice(at, at + 3));
+    if (start !== null && start.index === 0) return true;
+  }
+  return false;
 }
 
 /**
@@ -11553,7 +11582,7 @@ export async function scanShell(
       }
     }
     if (homeGuessed) return null;
-    if (holdsUnlistedOperandSubstitution(tree.rootNode)) {
+    if (holdsUncoveredSubstitutionText(tree.rootNode)) {
       unreadCode = true;
       unreadOperands++;
     }
