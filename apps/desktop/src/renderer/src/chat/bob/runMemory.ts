@@ -5,7 +5,8 @@ import type { BobResult } from '@shared/bob';
  * mid-read and coming back reopens it. Same blocked-storage fallback as places.ts.
  */
 const STORAGE_KEY = 'b4m.bob.openRun';
-export type OpenRunResult = BobResult<{ openId: string }>;
+export type OpenRun = { openId: string; url?: string };
+export type OpenRunResult = BobResult<OpenRun>;
 const pendingStarts = new Map<string, Promise<OpenRunResult>>();
 
 export function readPendingRunStart(accountKey: string): Promise<OpenRunResult> | undefined {

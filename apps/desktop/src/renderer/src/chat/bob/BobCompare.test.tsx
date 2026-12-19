@@ -102,6 +102,9 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
     compareCandidates: vi.fn<BobApi['compareCandidates']>(async () => ({ ok: true, candidates: [] })),
     compareWatch: vi.fn<BobApi['compareWatch']>(async () => ({ ok: true })),
     compareUnwatch: vi.fn(async () => {}),
+    history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [], cursor: null } })),
+    updateRun: vi.fn<BobApi['updateRun']>(async () => ({ ok: true })),
+    deleteRun: vi.fn<BobApi['deleteRun']>(async () => ({ ok: true })),
     onComparisonChanged: vi.fn((listener: (event: BobComparisonChangedEvent) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -162,7 +165,18 @@ describe('comparing two sites in the Bob place', () => {
 
   it('keeps a pending start with the submitting account across navigation', async () => {
     const { promise, resolve } = deferredStart();
-    const { api } = fakeApi({ compareStart: vi.fn(() => promise) });
+    const { api } = fakeApi({
+      compareStart: vi.fn(() => promise),
+      history: vi.fn<BobApi['history']>(async () => ({
+        ok: true,
+        page: {
+          rows: [
+            { kind: 'run', runId: RUN_ID, url: 'https://acme.io', createdAt: '2026-12-10T00:00:00Z', favorite: false },
+          ],
+          cursor: null,
+        },
+      })),
+    });
     const renderAccount = (accountKey: string) =>
       act(async () =>
         root?.render(
@@ -174,6 +188,7 @@ describe('comparing two sites in the Bob place', () => {
     await mount(<BobMain api={api} accountKey="starting-account" />);
     await startComparison();
     await click('bob-mode-read-tab');
+    expect(byTestId('bob-history-row-open-btn')).toHaveProperty('disabled', true);
     expect(byTestId('bob-compare-start')).not.toBeNull();
     expect(byTestId('bob-start')).toBeNull();
 
@@ -188,6 +203,7 @@ describe('comparing two sites in the Bob place', () => {
     expect(byTestId('bob-compare-title')?.textContent).toBe('acme.io vs rival.io');
     expect(api.compareStart).toHaveBeenCalledTimes(1);
     expect(api.compareWatch).toHaveBeenCalledExactlyOnceWith(COMPARISON_ID);
+    expect(byTestId('bob-history-row-open-btn')).toHaveProperty('disabled', false);
 
     await renderAccount('b');
     expect(byTestId('bob-start')).not.toBeNull();

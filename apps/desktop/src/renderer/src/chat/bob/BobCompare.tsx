@@ -25,7 +25,7 @@ import {
 } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
-import type { OpenRunResult } from './runMemory';
+import type { OpenRun, OpenRunResult } from './runMemory';
 import { siteHost } from './siteHost';
 import { quotaLine, useBobQuota } from './useBobQuota';
 import { useBobComparison } from './useBobComparison';
@@ -51,7 +51,7 @@ export function BobCompareStart({
 }: {
   api: BobApi;
   start: (request: BobCompareStartRequest) => Promise<OpenRunResult>;
-  onStarted: (openId: string) => void;
+  onStarted: (run: OpenRun) => void;
 }) {
   const { selection } = useAccountSelection();
   const payer = selection?.selected ?? null;
@@ -74,7 +74,7 @@ export function BobCompareStart({
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
     if (result.ok) {
-      onStarted(result.openId);
+      onStarted(result);
       return;
     }
     setFailure(result);
@@ -122,7 +122,7 @@ export function BobCompareStart({
             <Stack sx={{ minWidth: 0 }}>
               {payer && (
                 <Typography level="body-xs" textColor="text.secondary" noWrap data-testid="bob-compare-billing">
-                  {`Billed to ${payer.name}. Both reads are billed.`}
+                  {`Billed to ${payer.name}. Up to two reads are billed.`}
                 </Typography>
               )}
               {quota && (

@@ -65,6 +65,8 @@ describe('the main preload Bob bridge', () => {
       'compareStart',
       'compareUnwatch',
       'compareWatch',
+      'deleteRun',
+      'history',
       'onComparisonChanged',
       'onRunChanged',
       'quota',
@@ -75,6 +77,7 @@ describe('the main preload Bob bridge', () => {
       'screenshot',
       'start',
       'unwatch',
+      'updateRun',
       'watch',
     ]);
 
@@ -99,6 +102,11 @@ describe('the main preload Bob bridge', () => {
     await bob.compareCandidates('r');
     await bob.compareWatch('c');
     await bob.compareUnwatch('c');
+    const history = { list: 'recent' };
+    const update = { id: 'r', favorite: true };
+    await bob.history(history);
+    await bob.updateRun(update);
+    await bob.deleteRun('r');
     expect(invoke.mock.calls).toEqual([
       [IPC_CHANNELS.bobAvailability],
       [IPC_CHANNELS.bobStart, request],
@@ -115,6 +123,9 @@ describe('the main preload Bob bridge', () => {
       [IPC_CHANNELS.bobCompareCandidates, 'r'],
       [IPC_CHANNELS.bobCompareWatch, 'c'],
       [IPC_CHANNELS.bobCompareUnwatch, 'c'],
+      [IPC_CHANNELS.bobHistory, history],
+      [IPC_CHANNELS.bobUpdateRun, update],
+      [IPC_CHANNELS.bobDeleteRun, 'r'],
     ]);
 
     const listener = vi.fn();

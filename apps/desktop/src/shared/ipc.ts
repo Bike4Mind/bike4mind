@@ -256,6 +256,9 @@ export const IPC_CHANNELS = {
   bobCompareCandidates: 'bob:compare-candidates',
   bobCompareWatch: 'bob:compare-watch',
   bobCompareUnwatch: 'bob:compare-unwatch',
+  bobHistory: 'bob:history',
+  bobUpdateRun: 'bob:update-run',
+  bobDeleteRun: 'bob:delete-run',
   /** main -> renderer push of a watched run's progress. */
   bobRunChanged: 'bob:run-changed',
   bobComparisonChanged: 'bob:comparison-changed',

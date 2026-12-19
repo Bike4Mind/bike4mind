@@ -79,12 +79,22 @@ export const usableDirectModes = (modes: DirectStepModes | undefined, local: Dir
     )
   );
 
+/** The chat model a new directed session runs the director (storyboard and orchestration) on, read in main. */
+export interface DirectorPricing {
+  model: string;
+  local: boolean;
+  /** Credits the server holds before each of the director's cloud requests; null when the model is unpriced. */
+  holdCredits: number | null;
+}
+
 /** What the account can make, read in main; a null list could not be read and counts as usable. */
 export interface DirectPricing {
   /** Credits for one key-frame image; null when it cannot be priced. */
   imageCredits: number | null;
   videoModelIds: string[] | null;
   musicModelIds: string[] | null;
+  /** Absent when the director's model could not be read. */
+  director?: DirectorPricing;
 }
 
 // Narration runs at roughly 15 characters a second.
@@ -172,6 +182,7 @@ export type DirectEstimateInput = {
   musicModel?: MusicModelId;
   /** Steps set to local cost 0. */
   modes?: DirectStepModes;
+  director?: DirectorPricing;
 };
 
 /** Total credits, or null when no step could be priced; `partial` when some step that will run could not be. */
@@ -182,6 +193,7 @@ export function estimateDirectCredits({
   videoModel,
   musicModel,
   modes,
+  director,
 }: DirectEstimateInput): { credits: number; partial: boolean } | null {
   const { shots, seconds } = plan;
   const shotSeconds = seconds / shots;
@@ -205,6 +217,7 @@ export function estimateDirectCredits({
   if (directorStepOn(steps, 'music')) {
     parts.push(local('music') ? 0 : musicModel ? musicCredits(musicModel, seconds) : null);
   }
+  if (director) parts.push(director.local ? 0 : director.holdCredits);
   const priced = parts.filter((part): part is number => part !== null);
   if (priced.length === 0) return null;
   return { credits: priced.reduce((sum, part) => sum + part, 0), partial: priced.length < parts.length };
@@ -229,8 +242,40 @@ export function directEstimate(
   if (pricing.musicModelIds && !musicModel && !runsLocally(modes, 'music')) unavailable.add('music');
   return {
     unavailable,
-    estimate: estimateDirectCredits({ plan, steps, imageCredits: pricing.imageCredits, videoModel, musicModel, modes }),
+    estimate: estimateDirectCredits({
+      plan,
+      steps,
+      imageCredits: pricing.imageCredits,
+      videoModel,
+      musicModel,
+      modes,
+      ...(pricing.director ? { director: pricing.director } : {}),
+    }),
   };
+}
+
+export type DirectBalanceWarning = {
+  kind: 'below-director-estimate' | 'may-run-out';
+  balance: number;
+  needed: number;
+} | null;
+
+/**
+ * Compare the payer's balance with the estimated first director request and the combined estimate.
+ * The server determines the actual hold from the request. An unknown balance produces no warning.
+ */
+export function directBalanceWarning(
+  balance: number | null,
+  estimate: { credits: number } | null,
+  director?: DirectorPricing
+): DirectBalanceWarning {
+  if (balance === null) return null;
+  const start = director && !director.local ? (director.holdCredits ?? 0) : 0;
+  if (start > 0 && balance < start) return { kind: 'below-director-estimate', balance, needed: start };
+  if (estimate && balance < estimate.credits) {
+    return { kind: 'may-run-out', balance, needed: Math.round(estimate.credits) };
+  }
+  return null;
 }
 
 export const formatDirectCredits = (credits: number): string => Math.round(credits).toLocaleString('en-US');

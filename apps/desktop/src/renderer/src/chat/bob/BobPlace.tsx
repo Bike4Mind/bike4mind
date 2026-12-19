@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -14,13 +14,21 @@ import TabList from '@mui/joy/TabList';
 import TabPanel from '@mui/joy/TabPanel';
 import Tabs from '@mui/joy/Tabs';
 import Typography from '@mui/joy/Typography';
-import type { BobApi, BobCompareStartRequest, BobFailure, BobRun, BobStartRequest } from '@shared/bob';
+import type { BobApi, BobCompareStartRequest, BobFailure, BobHistoryRow, BobRun, BobStartRequest } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
 import { BobComparePicker, BobCompareStart, BobCompareView, BobRunPair } from './BobCompare';
 import { BobReport } from './BobReport';
-import { readOpenRun, readPendingRunStart, startRememberedRun, writeOpenRun, type OpenRunResult } from './runMemory';
+import { BobSidebar, type BobStartedRun } from './BobSidebar';
+import {
+  readOpenRun,
+  readPendingRunStart,
+  startRememberedRun,
+  writeOpenRun,
+  type OpenRun,
+  type OpenRunResult,
+} from './runMemory';
 import { formatElapsed, siteHost } from './siteHost';
 import { quotaLine, useBobQuota } from './useBobQuota';
 import { useBobRun, type BobRunStop } from './useBobRun';
@@ -74,7 +82,7 @@ function BobStart({
   submitting,
 }: {
   api: BobApi;
-  onStarted: (openId: string) => void;
+  onStarted: (run: OpenRun) => void;
   startRead: (request: BobStartRequest) => Promise<OpenRunResult>;
   startComparison: (request: BobCompareStartRequest) => Promise<OpenRunResult>;
   submitting: boolean;
@@ -123,7 +131,7 @@ function BobReadStart({
 }: {
   api: BobApi;
   start: (request: BobStartRequest) => Promise<OpenRunResult>;
-  onStarted: (openId: string) => void;
+  onStarted: (run: OpenRun) => void;
 }) {
   const { selection } = useAccountSelection();
   const payer = selection?.selected ?? null;
@@ -145,7 +153,7 @@ function BobReadStart({
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
     if (result.ok) {
-      onStarted(result.openId);
+      onStarted(result);
       return;
     }
     setFailure(result);
@@ -292,13 +300,18 @@ function BobRunView({
   runId,
   onStartOver,
   onCompareWith,
+  onSettled,
 }: {
   api: BobApi;
   runId: string;
   onStartOver: () => void;
   onCompareWith: (otherRunId: string) => void;
+  onSettled?: (run: BobRun) => void;
 }) {
   const { run, error, stopped, retry } = useBobRun(api, runId);
+  useEffect(() => {
+    if (run && run.status !== 'reading') onSettled?.(run);
+  }, [run, onSettled]);
   const startOver = (
     <Button size="sm" variant="outlined" color="neutral" onClick={onStartOver} data-testid="bob-start-over-btn">
       Read another site
@@ -381,13 +394,42 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
   const [pendingAtMount, setPendingAtMount] = useState(() => readPendingRunStart(accountKey));
   const [startError, setStartError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const openRun = useRef(openId);
+  const [started, setStarted] = useState<BobStartedRun | null>(null);
+  const [settledRun, setSettledRun] = useState<BobRun | null>(null);
   const open = useCallback(
     (next: string | null) => {
+      openRun.current = next;
       writeOpenRun(accountKey, next);
       setOpenId(next);
       setPairWith(null);
     },
     [accountKey]
+  );
+  const onStarted = useCallback(
+    ({ openId, url }: OpenRun) => {
+      if (url) {
+        setSettledRun(null);
+        setStarted({ runId: openId, url, createdAt: new Date().toISOString() });
+      }
+      open(openId);
+    },
+    [open]
+  );
+  const onDeleted = useCallback(
+    (row: BobHistoryRow) => {
+      const runIds = row.kind === 'run' ? [row.runId] : [row.youRunId, row.themRunId];
+      const current = openRun.current;
+      if (
+        current &&
+        (runIds.includes(current) || (row.kind === 'comparison' && current === `${COMPARE_PREFIX}${row.comparisonId}`))
+      ) {
+        open(null);
+      } else {
+        setPairWith(paired => (paired && runIds.includes(paired) ? null : paired));
+      }
+    },
+    [open]
   );
   useEffect(() => {
     if (!pendingAtMount) return;
@@ -396,7 +438,7 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
       try {
         const result = await pendingAtMount;
         if (!live) return;
-        if (result.ok) open(result.openId);
+        if (result.ok) onStarted(result);
         else setStartError(result.error);
       } catch (error) {
         if (live) setStartError(messageOf(error));
@@ -407,14 +449,14 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
     return () => {
       live = false;
     };
-  }, [open, pendingAtMount]);
+  }, [onStarted, pendingAtMount]);
   const submit = async (start: () => Promise<OpenRunResult>) => {
     setStartError(null);
     setSubmitting(true);
     try {
       return await startRememberedRun(accountKey, start);
     } finally {
-      setSubmitting(false);
+      setSubmitting(!!readPendingRunStart(accountKey));
     }
   };
   const comparisonId = openId?.startsWith(COMPARE_PREFIX) ? openId.slice(COMPARE_PREFIX.length) : null;
@@ -430,11 +472,20 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
       </Stack>
     );
   } else if (comparisonId) {
-    body = <BobCompareView api={api} comparisonId={comparisonId} onStartOver={() => open(null)} />;
+    body = <BobCompareView key={comparisonId} api={api} comparisonId={comparisonId} onStartOver={() => open(null)} />;
   } else if (runId && pairWith) {
     body = <BobRunPair api={api} runId={runId} otherRunId={pairWith} onBack={() => setPairWith(null)} />;
   } else if (runId) {
-    body = <BobRunView api={api} runId={runId} onStartOver={() => open(null)} onCompareWith={setPairWith} />;
+    body = (
+      <BobRunView
+        key={runId}
+        api={api}
+        runId={runId}
+        onStartOver={() => open(null)}
+        onCompareWith={setPairWith}
+        onSettled={runId === started?.runId ? setSettledRun : undefined}
+      />
+    );
   } else {
     body = (
       <Stack spacing={2}>
@@ -445,12 +496,12 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
         )}
         <BobStart
           api={api}
-          onStarted={open}
+          onStarted={onStarted}
           submitting={submitting}
           startRead={request =>
             submit(async () => {
               const result = await api.start(request);
-              return result.ok ? { ok: true, openId: result.runId } : result;
+              return result.ok ? { ok: true, openId: result.runId, url: request.url } : result;
             })
           }
           startComparison={request =>
@@ -464,7 +515,21 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
     );
   }
   return (
-    <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }} data-testid="bob-place">
+    <Stack
+      direction="row"
+      sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }}
+      data-testid="bob-place"
+    >
+      <BobSidebar
+        api={api}
+        openRunId={runId}
+        openComparisonId={comparisonId}
+        started={started}
+        settledRun={settledRun}
+        navigationDisabled={submitting || !!pendingAtMount}
+        onOpen={row => open(row.kind === 'run' ? row.runId : `${COMPARE_PREFIX}${row.comparisonId}`)}
+        onDeleted={onDeleted}
+      />
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>{body}</Box>
     </Stack>
   );
