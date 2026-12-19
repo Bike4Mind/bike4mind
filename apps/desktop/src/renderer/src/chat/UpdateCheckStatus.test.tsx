@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initialUpdateState, type UpdateState } from '@shared/update';
@@ -38,10 +38,12 @@ function Probe({
 }
 
 /** Mounts the hook; `rerender` swaps the state the way a push from main would. */
-function renderHook(state: UpdateState, check: () => Promise<void>) {
+function renderHook(state: UpdateState, check: () => Promise<void>, { strict = false } = {}) {
   const result = {} as { current: Reading };
-  const paint = (next: UpdateState) =>
-    act(() => root?.render(<Probe state={next} check={check} onRender={value => (result.current = value)} />));
+  const paint = (next: UpdateState) => {
+    const probe = <Probe state={next} check={check} onRender={value => (result.current = value)} />;
+    act(() => root?.render(strict ? <StrictMode>{probe}</StrictMode> : probe));
+  };
   paint(state);
   return { result, rerender: paint };
 }
@@ -57,6 +59,14 @@ describe('useCheckRun', () => {
     expect(result.current.run.phase).toBe('scanning');
 
     await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.run).toEqual({ phase: 'settled', outcome: { kind: 'up-to-date' } });
+  });
+
+  it("settles under StrictMode's mount-unmount-mount, as the dev app runs it", async () => {
+    const { result } = renderHook(base({ status: 'up-to-date' }), async () => {}, { strict: true });
+
+    act(() => result.current.start());
+    await act(async () => vi.advanceTimersByTimeAsync(MIN_SCAN_MS));
     expect(result.current.run).toEqual({ phase: 'settled', outcome: { kind: 'up-to-date' } });
   });
 

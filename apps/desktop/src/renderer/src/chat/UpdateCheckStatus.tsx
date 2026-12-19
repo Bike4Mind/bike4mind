@@ -46,12 +46,14 @@ export function useCheckRun(state: UpdateState, check: () => Promise<void>): { r
   const latest = useRef(state);
   latest.current = state;
   const alive = useRef(true);
-  useEffect(
-    () => () => {
+  // Set on mount too, not only in the initializer: StrictMode unmounts and remounts once, and a
+  // flag left false by that first cleanup would strand every check in 'scanning'.
+  useEffect(() => {
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    []
-  );
+    };
+  }, []);
 
   useEffect(() => {
     if (run.phase !== 'settled') return;
