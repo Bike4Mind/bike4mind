@@ -6,6 +6,7 @@ import type { ChatSession, ChatSessionSummary } from '@shared/chat';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { lastSeenTranscripts } from '../host/lastSeenTranscripts';
 import {

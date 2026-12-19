@@ -6,6 +6,7 @@ import type { ChatSession, ChatSessionMode, ChatSessionStatusEvent, ChatSessionS
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { setLaunchPlace } from './rail/launchPlace';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
