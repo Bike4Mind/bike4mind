@@ -1123,6 +1123,20 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       );
     });
 
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: denies the lake-write tools to an MCP key holding datalake:write', async (_label, hosted) => {
+      await fireMcp(SMART, {
+        hosted,
+        scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE, ApiKeyScope.READ_FILES],
+        key: { ...MCP_KEY, exposureCeiling: 'private' },
+      });
+      expect(invokedBody().deniedTools).toEqual(
+        expect.arrayContaining(['create_data_lake', 'save_content_to_data_lake'])
+      );
+    });
+
     it('offers the media-generation tools to a key that also holds ai:generate', async () => {
       await fireMcp(SMART, {
         hosted: false,

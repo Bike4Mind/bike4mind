@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { baseApi } from '@server/middlewares/baseApi';
 import { DATA_LAKE_WRITE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
@@ -82,6 +83,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
   .post(async (req: Request, res) => {
     const { id, findingId } = req.query as { id: string; findingId: string };
     const body = ActionBody.parse(req.body);
+    // A retag can join the file to a co-prefixed lake, outside the owner-gated add.
+    if (body.action === 'retag') refuseMcpKeyLakeJoin(req.apiKeyInfo);
     const ctx = await toAccessContext(req);
 
     // The delegated doors recompute lake stats, which can flip a draft lake active and emit a

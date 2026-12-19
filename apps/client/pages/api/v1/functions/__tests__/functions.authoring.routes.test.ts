@@ -21,6 +21,11 @@ const h = vi.hoisted(() => ({
   summary: { value: { since: new Date(0), total: 0, outcomes: {}, recent: [] } as Record<string, unknown> },
   runTests: vi.fn(),
   promote: vi.fn(),
+  confirmDelete: vi.fn(),
+}));
+
+vi.mock('@server/services/publish/functionDeleteConfirmation', () => ({
+  requestFunctionDeleteConfirmation: h.confirmDelete,
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -239,10 +244,17 @@ async function call(
     query = {},
     body,
     user = 'u1',
-  }: { method?: string; query?: Record<string, string>; body?: unknown; user?: string }
+    apiKeyInfo = { keyId: 'k1' },
+  }: {
+    method?: string;
+    query?: Record<string, string>;
+    body?: unknown;
+    user?: string;
+    apiKeyInfo?: Record<string, unknown>;
+  }
 ) {
   const { req, res } = createMocks({ method: method as 'GET', query, body: body as object });
-  Object.assign(req, { user: { id: user }, logger, headers: {}, apiKeyInfo: { keyId: 'k1' } });
+  Object.assign(req, { user: { id: user }, logger, headers: {}, apiKeyInfo });
   try {
     await (handler as AnyHandler)(req, res);
   } catch (error) {
@@ -551,6 +563,18 @@ describe("the owner's other authoring operations answer with the mapped body", (
     const deleted = await call(functionRoute, { method: 'DELETE', query: { id: OWNED_ID } });
     expect(deleted.status).toBe(204);
     expect(h.writes).toContain('delete');
+  });
+
+  it('an MCP credential asks the owner to confirm the delete instead of deleting', async () => {
+    h.confirmDelete.mockRejectedValueOnce(Object.assign(new Error('confirm'), { statusCode: 202 }));
+    const res = await call(functionRoute, {
+      method: 'DELETE',
+      query: { id: OWNED_ID },
+      apiKeyInfo: { keyId: 'k1', exposureCeiling: 'private' },
+    });
+    expect(res.status).toBe(202);
+    expect(h.confirmDelete).toHaveBeenCalledWith({ userId: 'u1', functionId: OWNED_ID, credentialKeyId: 'k1' });
+    expect(h.writes).not.toContain('delete');
   });
 
   it('reads its share with the people it names', async () => {
