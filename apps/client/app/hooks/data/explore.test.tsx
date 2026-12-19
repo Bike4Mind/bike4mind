@@ -146,6 +146,58 @@ describe('useToggleReaction', () => {
     expect(cached(KEY_A, 'c')).toBeTruthy();
   });
 
+  it('shows the last confirmed state when two queued toggles on one reaction both fail', async () => {
+    const put = deferred();
+    h.put.mockReturnValue(put.promise);
+    const del = deferred();
+    h.del.mockReturnValue(del.promise);
+    const { result, cached } = setup();
+
+    act(() => result.current.mutate({ type: 'hot', on: true }));
+    act(() => result.current.mutate({ type: 'hot', on: false }));
+    expect(cached(KEY_A, 'a')?.myReactions).toEqual([]);
+    await waitFor(() => expect(h.put).toHaveBeenCalled());
+
+    await act(async () => {
+      put.reject(new Error('boom'));
+      await put.promise.catch(() => undefined);
+    });
+    // The queued take-back is still the viewer's intent.
+    expect(cached(KEY_A, 'a')?.reactionCounts.hot).toBe(0);
+    expect(cached(KEY_A, 'a')?.myReactions).toEqual([]);
+
+    await waitFor(() => expect(h.del).toHaveBeenCalled());
+    await act(async () => {
+      del.reject(new Error('boom'));
+      await del.promise.catch(() => undefined);
+    });
+
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledTimes(2));
+    expect(cached(KEY_A, 'a')?.reactionCounts.hot).toBe(0);
+    expect(cached(KEY_A, 'a')?.myReactions).toEqual([]);
+    expect(cached(KEY_B, 'a')?.reactionCounts.hot).toBe(0);
+    expect(cached(KEY_B, 'a')?.myReactions).toEqual([]);
+  });
+
+  it('keeps a queued toggle when the one before it fails', async () => {
+    const put = deferred();
+    const secondPut = deferred();
+    h.put.mockReturnValueOnce(put.promise).mockReturnValueOnce(secondPut.promise);
+    const { result, cached } = setup();
+
+    act(() => result.current.mutate({ type: 'hot', on: true }));
+    act(() => result.current.mutate({ type: 'useful', on: true }));
+    await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      put.reject(new Error('boom'));
+      await put.promise.catch(() => undefined);
+    });
+    // "hot" failed and is gone; the still-queued "useful" stays shown.
+    expect(cached(KEY_A, 'a')?.myReactions).toEqual(['useful']);
+    expect(cached(KEY_A, 'a')?.reactionCounts).toEqual({ hot: 0, useful: 4, beautiful: 0, mindblown: 0 });
+  });
+
   it('sends toggles on one page in order, and the last answer wins', async () => {
     const put = deferred();
     h.put.mockReturnValue(put.promise);
