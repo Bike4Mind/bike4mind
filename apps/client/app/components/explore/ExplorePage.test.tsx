@@ -116,7 +116,9 @@ describe('ExplorePage', () => {
       renderPage();
       const empty = screen.getByTestId('explore-empty');
       expect(within(empty).getByText('Explore is just getting started')).toBeTruthy();
-      expect(within(empty).getByText('Pages people choose to show here will appear soon.')).toBeTruthy();
+      expect(
+        within(empty).getByText('Publish a page and turn on Show in Explore to be one of the first.')
+      ).toBeTruthy();
       expect(screen.getByTestId('explore-empty-artifacts-btn').getAttribute('href')).toBe('/artifacts');
       expect(screen.getByTestId('explore-empty-artifacts-btn').textContent).toBe('Go to my artifacts');
     });
