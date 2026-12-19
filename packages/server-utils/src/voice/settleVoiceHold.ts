@@ -221,7 +221,11 @@ export async function settleVoiceHold(
         connected = chargedCredits > 0;
       } else {
         billedFrom = agentBillingStart(connectedAt, claimed.connectBy);
-        connected = billedFrom != null && billedFrom.getTime() < endedAt.getTime();
+        // Only an /end sees the call stop, so only it can show a call ended before its billing
+        // started; a sweep or bootstrap with no connect signal ends at the hold's own start.
+        const endedBeforeBilling =
+          source === 'end' && claimed.connectBy != null && claimed.connectBy.getTime() >= endedAt.getTime();
+        connected = connectedAt != null || (billedFrom != null && !endedBeforeBilling);
         const connectedSeconds = connected && billedFrom ? secondsBetween(billedFrom, endedAt) : 0;
         const minimum = Math.min(reserved, claimed.minimumCredits ?? 0);
         chargedCredits = connected ? Math.max(minimum, creditsForElapsed(reserved, connectedSeconds)) : 0;
@@ -237,7 +241,7 @@ export async function settleVoiceHold(
             sessionId: hold.id,
             provider: billedCredits !== null ? 'openai' : 'elevenlabs',
             connectedAt: billedFrom,
-            endedAt,
+            endedAt: endedAt.getTime() < billedFrom.getTime() ? billedFrom : endedAt,
             chargedCredits,
             holdStartedAt: new Date(hold.voiceSessionStartedAt),
           });

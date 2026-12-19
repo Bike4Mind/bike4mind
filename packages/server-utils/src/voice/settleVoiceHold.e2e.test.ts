@@ -322,29 +322,31 @@ describe('reserveVoiceHold on a real replica set', () => {
     expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(180));
   });
 
-  it('the sweep charges nothing for a call whose last beat came before the deadline', async () => {
+  it('the sweep bills a call whose only beat came before the deadline at its minimum', async () => {
     const startedAt = new Date(Date.now() - 30 * 60 * 1000);
     const ids = await openAgentCall(startedAt);
     await sessionRepository.recordVoiceActivity(ids.sessionId, secondsAfter(startedAt, 90), null);
 
     const hold = await readHold(ids, startedAt);
     expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep')).toMatchObject({
-      chargedCredits: 0,
-      refundedCredits: HOLD_CREDITS,
+      connected: true,
+      chargedCredits: creditsFor(60),
+      refundedCredits: HOLD_CREDITS - creditsFor(60),
     });
-    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE);
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(60));
   });
 
-  it('the sweep charges nothing for a call that sent nothing at all', async () => {
+  it('the sweep bills a call that sent nothing at all at its minimum, as its end was never seen', async () => {
     const startedAt = new Date(Date.now() - 30 * 60 * 1000);
     const ids = await openAgentCall(startedAt);
 
     const hold = await readHold(ids, startedAt);
     expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep')).toMatchObject({
-      connected: false,
-      chargedCredits: 0,
-      refundedCredits: HOLD_CREDITS,
+      connected: true,
+      chargedCredits: creditsFor(60),
+      refundedCredits: HOLD_CREDITS - creditsFor(60),
     });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(60));
   });
 
   it('the sweep bills a call nobody ended from its connect to its last beat', async () => {

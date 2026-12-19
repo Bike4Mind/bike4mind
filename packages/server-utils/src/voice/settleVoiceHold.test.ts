@@ -358,10 +358,27 @@ describe('settleVoiceHold', () => {
       expect(recordVoiceCall).not.toHaveBeenCalled();
     });
 
-    it('the sweep bills a call with no connect beat up to when it was last seen', async () => {
+    it('the sweep bills a call that reported nothing at its minimum, as its end was never seen', async () => {
       const result = await settleVoiceHold(AGENT_HOLD, lastSeenAt(AGENT_HOLD), 'sweep');
 
-      expect(result).toMatchObject({ connected: false, chargedCredits: 0, refundedCredits: 2000 });
+      expect(result).toMatchObject({ connected: true, chargedCredits: 400, refundedCredits: 1600 });
+      expect(recordVoiceCall).toHaveBeenCalledWith(
+        expect.objectContaining({ connectedAt: at(120), endedAt: at(120), chargedCredits: 400 })
+      );
+    });
+
+    it('a new call over a hold that reported nothing bills it at its minimum', async () => {
+      const result = await settleVoiceHold(AGENT_HOLD, lastSeenAt(AGENT_HOLD), 'bootstrap');
+
+      expect(result).toMatchObject({ connected: true, chargedCredits: 400, refundedCredits: 1600 });
+    });
+
+    it('the sweep bills a call whose one connect beat is also its last at its minimum', async () => {
+      const hold = { ...AGENT_HOLD, voiceConnectedAt: at(90), voiceLastActivityAt: at(90) };
+
+      const result = await settleVoiceHold(hold, lastSeenAt(hold), 'sweep');
+
+      expect(result).toMatchObject({ connected: true, chargedCredits: 400, refundedCredits: 1600 });
     });
   });
 
