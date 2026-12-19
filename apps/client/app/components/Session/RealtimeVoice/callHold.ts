@@ -19,6 +19,9 @@ let connectReportPending: string | null = null;
 /** Settles the credit hold a call opened on `sessionId`, after every settle issued before it. */
 export function settleHold(sessionId: string | null): void {
   if (!sessionId) return;
+  // The call is over, so a report it never got answered must not turn the next call's page-close
+  // /end into a beat that marks that hold connected.
+  if (connectReportPending === sessionId) connectReportPending = null;
   const beat = lastBeat;
   settled = settled
     .then(() => beat)

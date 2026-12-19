@@ -123,6 +123,18 @@ describe('callHold', () => {
       expect(keptAliveTo()).toEqual([{ url: activityUrl('nb-1'), keepalive: true }]);
     });
 
+    it('ends the next call on the notebook when the last one hung up with its report unanswered', async () => {
+      h.post.mockRejectedValueOnce(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      hold.startActivityBeats('nb-1', null)();
+      hold.settleHold('nb-1');
+      await hold.holdsSettled();
+
+      hold.settleHoldAsPageCloses('nb-1');
+
+      expect(keptAliveTo()).toEqual([{ url: endUrl('nb-1'), keepalive: true }]);
+    });
+
     it('ends a call that never connected', () => {
       hold.settleHoldAsPageCloses('nb-1');
 
