@@ -1151,11 +1151,16 @@ function holdsUnlistedOperandSubstitution(root: Node): boolean {
  */
 function holdsGluedSubstitutionComment(root: Node, command: string): boolean {
   return root.descendantsOfType('comment').some(comment => {
-    if (comment === null || comment.startIndex === 0 || ' \t\n'.includes(command.charAt(comment.startIndex - 1))) {
-      return false;
-    }
+    if (comment === null) return false;
+    const before = comment.startIndex === 0 ? '\n' : command.charAt(comment.startIndex - 1);
+    const blank = ' \t\n'.includes(before);
+    // A carriage return, vertical tab or form feed is not a blank for bash, so no comment starts after one.
+    if (!blank && '\r\v\f'.includes(before)) return true;
     for (let up = comment.parent; up !== null; up = up.parent) {
-      if (up.type === 'command_substitution' || up.type === 'process_substitution') return true;
+      // Bash has no comments inside an arithmetic expansion. A parameter-expansion operand has no comment node
+      // in the parse, so a `#` there is read by the operand-substitution rule instead, not by this helper.
+      if (up.type === 'arithmetic_expansion') return true;
+      if (!blank && (up.type === 'command_substitution' || up.type === 'process_substitution')) return true;
     }
     return false;
   });
