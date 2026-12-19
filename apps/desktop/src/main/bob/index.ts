@@ -2,12 +2,13 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, type WebContents } from 'electron';
 import type { AuthState } from '@shared/auth';
-import type { BobRunChangedEvent } from '@shared/bob';
+import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { currentBillingPayer } from '../account/billingPayer';
 import { onAuthStateChanged, type AuthService } from '../auth';
 import { appWindows } from '../windows';
 import { BobApiClient } from './BobApiClient';
+import { BobComparisonPoller } from './BobComparisonPoller';
 import { BobRunPoller } from './BobRunPoller';
 import { BobService, type BobChooseSaveFile } from './BobService';
 
@@ -38,6 +39,11 @@ export function registerBob(auth: AuthService): BobService {
       for (const window of appWindows()) window.webContents.send(IPC_CHANNELS.bobRunChanged, event);
     },
   });
+  const comparisonPoller = new BobComparisonPoller({
+    send: (event: BobComparisonChangedEvent) => {
+      for (const window of appWindows()) window.webContents.send(IPC_CHANNELS.bobComparisonChanged, event);
+    },
+  });
   const service = new BobService({
     client: () => {
       const api = auth.getSessionBoundApiClient();
@@ -46,6 +52,7 @@ export function registerBob(auth: AuthService): BobService {
     scopeKey: () => bobScopeKeyOf(auth.getState()),
     payer: currentBillingPayer,
     poller,
+    comparisonPoller,
     reportSession: () => {
       const session = auth.getSessionBoundApiClient();
       if (!session) return null;
@@ -87,6 +94,11 @@ export function registerBob(auth: AuthService): BobService {
   ipcMain.handle(IPC_CHANNELS.bobSaveReader, (_event, raw: unknown) => service.saveReader(raw));
   ipcMain.handle(IPC_CHANNELS.bobDeleteReader, (_event, raw: unknown) => service.deleteReader(raw));
   ipcMain.handle(IPC_CHANNELS.bobClassify, (_event, raw: unknown) => service.classify(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareStart, (_event, raw: unknown) => service.compareStart(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareRead, (_event, raw: unknown) => service.compareRead(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareCandidates, (_event, raw: unknown) => service.compareCandidates(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareWatch, (_event, raw: unknown) => service.compareWatch(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCompareUnwatch, (_event, raw: unknown) => service.compareUnwatch(raw));
   ipcMain.handle(IPC_CHANNELS.bobHistory, (_event, raw: unknown) => service.history(raw));
   ipcMain.handle(IPC_CHANNELS.bobUpdateRun, (_event, raw: unknown) => service.updateRun(raw));
   ipcMain.handle(IPC_CHANNELS.bobDeleteRun, (_event, raw: unknown) => service.deleteRun(raw));

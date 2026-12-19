@@ -62,7 +62,6 @@ interface HistoryList {
 }
 
 type Lists = Record<BobHistoryList, HistoryList>;
-type BobRunHistoryRow = Extract<BobHistoryRow, { kind: 'run' }>;
 
 type RowChange = { favorite?: boolean; label?: string | null; archived?: boolean };
 
@@ -192,13 +191,15 @@ function HistoryRow({
   row,
   reading,
   selected,
+  navigationDisabled,
   onOpen,
   onMenu,
 }: {
   row: BobHistoryRow;
   reading: boolean;
   selected: boolean;
-  onOpen?: () => void;
+  navigationDisabled: boolean;
+  onOpen: () => void;
   onMenu: (anchor: HTMLElement) => void;
 }) {
   const title = rowTitle(row);
@@ -221,14 +222,14 @@ function HistoryRow({
         component="button"
         type="button"
         onClick={onOpen}
-        disabled={!onOpen}
+        disabled={navigationDisabled}
         aria-current={selected ? 'true' : undefined}
         data-testid="bob-history-row-open-btn"
         sx={{
           all: 'unset',
           flex: 1,
           minWidth: 0,
-          cursor: onOpen ? 'pointer' : 'default',
+          cursor: navigationDisabled ? 'default' : 'pointer',
           px: 1,
           '&:focus-visible': { outline: '2px solid', outlineColor: 'focusVisible', borderRadius: 'sm' },
         }}
@@ -237,7 +238,7 @@ function HistoryRow({
           {title}
         </Typography>
         <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="bob-history-row-subtitle">
-          {onOpen ? rowSubtitle(row, reading) : 'Comparison view unavailable'}
+          {rowSubtitle(row, reading)}
         </Typography>
       </Box>
       {row.favorite && (
@@ -279,18 +280,22 @@ const TABS: { tab: BobHistoryTab; label: string }[] = [
 export function BobSidebar({
   api,
   openRunId,
+  openComparisonId,
   started,
   settledRun,
+  navigationDisabled = false,
   onOpen,
   onDeleted,
 }: {
   api: BobApi;
   openRunId: string | null;
+  openComparisonId?: string | null;
   started: BobStartedRun | null;
   settledRun?: BobRun | null;
-  onOpen: (row: BobRunHistoryRow) => void;
-  /** The run ids a confirmed delete removed, so the place can close the one it shows. */
-  onDeleted: (runIds: string[]) => void;
+  navigationDisabled?: boolean;
+  onOpen: (row: BobHistoryRow) => void;
+  /** A confirmed delete, so the place can close an open comparison or any of its removed runs. */
+  onDeleted: (row: BobHistoryRow) => void;
 }) {
   const [tab, setTab] = useState<BobHistoryTab>('recent');
   const [lists, setLists] = useState<Lists>({ recent: EMPTY_LIST, archived: EMPTY_LIST });
@@ -502,7 +507,7 @@ export function BobSidebar({
     if (result.ok) {
       setReading(prev => without(prev, id));
       removeFromLists();
-      onDeleted(row.kind === 'run' ? [row.runId] : [row.youRunId, row.themRunId]);
+      onDeleted(row);
       return;
     }
     if (!wasReading && index >= 0) {
@@ -526,7 +531,8 @@ export function BobSidebar({
   const canPage = tab === 'recent' && current.cursor !== null;
   const loadOlder = useCallback(() => void load('recent', true), [load]);
 
-  const isOpen = (row: BobHistoryRow) => row.kind === 'run' && row.runId === openRunId;
+  const isOpen = (row: BobHistoryRow) =>
+    row.kind === 'run' ? row.runId === openRunId : row.comparisonId === openComparisonId;
 
   const menuRow = menu?.row ?? null;
   const menuIsReading = menuRow ? readingIds.has(bobHistoryRowId(menuRow)) : false;
@@ -599,7 +605,8 @@ export function BobSidebar({
             row={row}
             reading={readingIds.has(bobHistoryRowId(row))}
             selected={isOpen(row)}
-            onOpen={row.kind === 'run' ? () => onOpen(row) : undefined}
+            navigationDisabled={navigationDisabled}
+            onOpen={() => onOpen(row)}
             onMenu={element => {
               anchor.current = element;
               setMenu(open => (open && bobHistoryRowId(open.row) === bobHistoryRowId(row) ? null : { row, list }));

@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { bobRunIdSchema, type BobComparison, type BobRecentRow, type BobRun } from '@shared/bob';
-import { BobApiError } from '../../bob/BobApiClient';
+import {
+  bobComparisonAwaitsWriteUp,
+  bobRunIdSchema,
+  type BobComparison,
+  type BobRecentRow,
+  type BobRun,
+} from '@shared/bob';
+import { BOB_COMPARISON_VISIBILITY_RETRIES, BobApiError, isBobComparisonNotFound } from '../../bob/BobApiClient';
 import type { ApprovalPrompt, BobContext, ToolContext, ToolDefinition } from './types';
 import { optionalNumber, requireString } from './types';
 
@@ -102,11 +108,18 @@ const isRateLimited = (error: unknown) => error instanceof BobApiError && error.
 
 /** Poll until `isFinished`, the wait budget, a permanent failure, or an abort. A transient failure is retried. */
 async function pollUntil<T>(
-  target: { read: () => Promise<T>; isFinished: (value: T) => boolean; ref: string; task: string },
+  target: {
+    read: () => Promise<T>;
+    isFinished: (value: T) => boolean;
+    ref: string;
+    task: string;
+    awaitComparisonVisibility?: true;
+  },
   options: { timeoutMs: number; signal: AbortSignal; sleep: BobContext['sleep']; onProgress: (latest?: T) => void }
 ): Promise<PollOutcome<T>> {
   const started = Date.now();
   let failures = 0;
+  let missingRetries = 0;
   let retryAfterMs = 0;
   let latest: T | undefined;
   for (;;) {
@@ -119,6 +132,13 @@ async function pollUntil<T>(
     } catch (error) {
       if (isRateLimited(error)) {
         retryAfterMs = (error as BobApiError).retryAfterMs ?? 0;
+      } else if (
+        target.awaitComparisonVisibility &&
+        latest === undefined &&
+        missingRetries < BOB_COMPARISON_VISIBILITY_RETRIES &&
+        isBobComparisonNotFound(error)
+      ) {
+        missingRetries += 1;
       } else {
         failures += 1;
         if (isPermanent(error) || failures >= MAX_CONSECUTIVE_FAILURES) {
@@ -164,6 +184,8 @@ export const bobReadSiteTool: ToolDefinition = {
     return {
       detail: `Have Bob read ${url}.\nThis reaches that site and spends credits on your Bike4Mind account, and the report is published as you.`,
       key: `bob_read_site:${url}`,
+      irreversible: true,
+      effects: ['irreversible'],
     } satisfies ApprovalPrompt;
   },
 
@@ -223,6 +245,8 @@ export const bobCompareSitesTool: ToolDefinition = {
     return {
       detail: `Have Bob read ${yourUrl} and ${theirUrl} side by side.\nThis reaches both sites and spends credits on your Bike4Mind account for both reads, and each report is published as you.`,
       key: `bob_compare_sites:${yourUrl}:${theirUrl}`,
+      irreversible: true,
+      effects: ['irreversible'],
     } satisfies ApprovalPrompt;
   },
 
@@ -238,15 +262,20 @@ export const bobCompareSitesTool: ToolDefinition = {
     const outcome = await pollUntil(
       {
         read: () => bob.client.getComparison(comparisonId, context.signal),
-        isFinished: comparison => comparison.status !== 'reading',
+        isFinished: comparison => comparison.status !== 'reading' && !bobComparisonAwaitsWriteUp(comparison),
         ref,
         task: 'comparison',
+        awaitComparisonVisibility: true,
       },
       {
         timeoutMs: seconds * 1000,
         signal: context.signal,
         sleep: bob.sleep,
         onProgress: latest => {
+          if (latest && bobComparisonAwaitsWriteUp(latest)) {
+            context.report?.progress('Bob is writing up the comparison');
+            return;
+          }
           const counts = [latest?.you?.progress, latest?.them?.progress].filter(count => !!count);
           const total = counts.reduce(
             (sum, count) => ({ done: sum.done + count.done, total: sum.total + count.total }),
@@ -263,7 +292,13 @@ export const bobCompareSitesTool: ToolDefinition = {
       const summary = outcome.latest
         ? comparisonSummary(outcome.latest, bob.baseUrl)
         : { comparisonId, status: 'reading', you, them };
-      return render({ ...summary, note: stillReading(seconds, 'get_bob_comparison with this comparisonId') }, []);
+      return render(
+        {
+          ...summary,
+          note: `Bob is still preparing the comparison after ${seconds}s and carries on without this call; use get_bob_comparison with this comparisonId later.`,
+        },
+        []
+      );
     }
     const comparison = outcome.value;
     if (comparison.status === 'failed') {

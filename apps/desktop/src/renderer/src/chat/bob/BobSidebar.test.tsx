@@ -72,7 +72,7 @@ async function mount(
   props: {
     started?: BobStartedRun | null;
     onOpen?: (row: BobHistoryRow) => void;
-    onDeleted?: (ids: string[]) => void;
+    onDeleted?: (row: BobHistoryRow) => void;
   } = {}
 ) {
   host = document.createElement('div');
@@ -123,10 +123,9 @@ describe('the Bob history sidebar', () => {
     const comparisonOpener = comparisonRow?.querySelector<HTMLButtonElement>(
       '[data-testid="bob-history-row-open-btn"]'
     );
-    expect(comparisonOpener?.disabled).toBe(true);
-    expect(comparisonRow?.textContent).toContain('Comparison view unavailable');
+    expect(comparisonOpener?.disabled).toBe(false);
     await click(comparisonOpener);
-    expect(onOpen).not.toHaveBeenCalled();
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(comparison);
     await click(byTestId('bob-history-tab-favorites'));
     expect(titles()).toEqual(['site5.io']);
     await click(byTestId('bob-history-tab-recent'));
@@ -273,7 +272,7 @@ describe('the Bob history sidebar', () => {
     await flush();
     expect(api.deleteRun).toHaveBeenCalledExactlyOnceWith(idOf(1));
     expect(titles()).toEqual(['site2.io']);
-    expect(onDeleted).toHaveBeenCalledWith([idOf(1)]);
+    expect(onDeleted).toHaveBeenCalledWith(expect.objectContaining({ kind: 'run', runId: idOf(1) }));
   });
 
   it('lists a read started here on top, keeps it when Bob refuses to delete it while reading, and files it once it settles', async () => {

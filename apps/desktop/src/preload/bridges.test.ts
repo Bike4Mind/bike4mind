@@ -61,11 +61,17 @@ describe('the main preload Bob bridge', () => {
     expect(Object.keys(bob).sort()).toEqual([
       'availability',
       'classify',
+      'compareCandidates',
+      'compareRead',
+      'compareStart',
+      'compareUnwatch',
+      'compareWatch',
       'deletePanel',
       'deleteReader',
       'deleteRun',
       'downloadReport',
       'history',
+      'onComparisonChanged',
       'onRunChanged',
       'panels',
       'publishComparison',
@@ -112,6 +118,12 @@ describe('the main preload Bob bridge', () => {
     await bob.saveReader(reader);
     await bob.deleteReader({ id: 'c' });
     await bob.classify({ url: 'acme.io' });
+    const pair = { you: 'acme.io', them: 'rival.io' };
+    await bob.compareStart(pair);
+    await bob.compareRead('c');
+    await bob.compareCandidates('r');
+    await bob.compareWatch('c');
+    await bob.compareUnwatch('c');
     const history = { list: 'recent' };
     const update = { id: 'r', favorite: true };
     await bob.history(history);
@@ -138,6 +150,11 @@ describe('the main preload Bob bridge', () => {
       [IPC_CHANNELS.bobSaveReader, reader],
       [IPC_CHANNELS.bobDeleteReader, { id: 'c' }],
       [IPC_CHANNELS.bobClassify, { url: 'acme.io' }],
+      [IPC_CHANNELS.bobCompareStart, pair],
+      [IPC_CHANNELS.bobCompareRead, 'c'],
+      [IPC_CHANNELS.bobCompareCandidates, 'r'],
+      [IPC_CHANNELS.bobCompareWatch, 'c'],
+      [IPC_CHANNELS.bobCompareUnwatch, 'c'],
       [IPC_CHANNELS.bobHistory, history],
       [IPC_CHANNELS.bobUpdateRun, update],
       [IPC_CHANNELS.bobDeleteRun, 'r'],
@@ -153,6 +170,16 @@ describe('the main preload Bob bridge', () => {
     expect(listener).toHaveBeenCalledExactlyOnceWith(event);
     unsubscribe();
     expect(ipcRenderer.removeListener).toHaveBeenCalledWith(IPC_CHANNELS.bobRunChanged, handler);
+
+    const onCompare = vi.fn();
+    const unsubscribeCompare = bob.onComparisonChanged(onCompare) as () => void;
+    const [compareChannel, compareHandler] = on.mock.calls.at(-1)!;
+    expect(compareChannel).toBe(IPC_CHANNELS.bobComparisonChanged);
+    const compareEvent = { comparisonId: 'c', stopped: { reason: 'settled' } };
+    (compareHandler as (sender: unknown, payload: unknown) => void)({ sender: 'x' }, compareEvent);
+    expect(onCompare).toHaveBeenCalledExactlyOnceWith(compareEvent);
+    unsubscribeCompare();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(IPC_CHANNELS.bobComparisonChanged, compareHandler);
   });
 });
 

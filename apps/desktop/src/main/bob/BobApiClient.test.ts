@@ -570,37 +570,47 @@ describe('BobApiClient', () => {
     expect(await clientWith({ get: refused }).probe()).toBe('available');
   });
 
-  describe('comparisons, recheck and the recent list', () => {
+  describe('comparisons', () => {
     const THEM_ID = '1c9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
     const COMPARISON_ID = '2d9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
+    const ids = {
+      comparisonId: COMPARISON_ID,
+      you: { url: 'acme.io', runId: RUN_ID },
+      them: { url: 'rival.io', runId: THEM_ID },
+    };
 
-    it('starts a comparison with both run ids and the selected org', async () => {
-      const post = vi.fn().mockResolvedValue({ ok: true });
-      await clientWith({ post }).startComparison({
-        comparisonId: COMPARISON_ID,
-        you: { url: 'acme.io', runId: RUN_ID },
-        them: { url: 'rival.io', runId: THEM_ID },
-        organizationId: 'org1',
-      });
+    it('starts a comparison with all three ids and the selected org', async () => {
+      const post = vi.fn().mockResolvedValue({ ok: true, comparisonId: COMPARISON_ID });
+      await clientWith({ post }).startComparison({ ...ids, organizationId: 'org1' });
+      await clientWith({ post }).startComparison({ ...ids, organizationId: null });
+      await clientWith({ post }).startComparison(ids);
       expect(post.mock.calls[0][0]).toBe('/api/premium-bob/bob-compare');
-      expect(post.mock.calls[0][1]).toEqual({
-        comparisonId: COMPARISON_ID,
-        you: { url: 'acme.io', runId: RUN_ID },
-        them: { url: 'rival.io', runId: THEM_ID },
-        organizationId: 'org1',
-      });
+      expect(post.mock.calls[0][1]).toEqual({ ...ids, organizationId: 'org1' });
+      expect(post.mock.calls[1][1]).toEqual({ ...ids, organizationId: null });
+      expect(post.mock.calls[2][1]).toEqual(ids);
     });
 
-    it('throws a refused comparison start in the words Bob gave', async () => {
+    it('requires a positive comparison start acknowledgement', async () => {
+      const post = vi.fn().mockResolvedValue({ comparisonId: COMPARISON_ID });
+      await expect(clientWith({ post }).startComparison(ids)).rejects.toThrow('did not confirm the comparison start');
+    });
+
+    it("throws a refused start in Bob's words, and keeps the side a 400 names", async () => {
       const post = vi.fn().mockResolvedValue({ ok: false, error: 'You have used your runs today.' });
-      const error = await failureOf(
-        clientWith({ post }).startComparison({
-          comparisonId: COMPARISON_ID,
-          you: { url: 'acme.io', runId: RUN_ID },
-          them: { url: 'rival.io', runId: THEM_ID },
-        })
-      );
-      expect(error.kind).toBe('refused');
+      expect((await failureOf(clientWith({ post }).startComparison(ids))).toFailure()).toEqual({
+        ok: false,
+        kind: 'refused',
+        error: 'You have used your runs today.',
+      });
+      const missing = vi
+        .fn()
+        .mockRejectedValue(httpError(400, { ok: false, error: "Bob couldn't find rival.invalid.", field: 'them' }));
+      expect((await failureOf(clientWith({ post: missing }).startComparison(ids))).toFailure()).toEqual({
+        ok: false,
+        kind: 'failed',
+        error: "Bob couldn't find rival.invalid.",
+        field: 'them',
+      });
     });
 
     it('reads a comparison through the agent view', async () => {
@@ -610,7 +620,8 @@ describe('BobApiClient', () => {
         you: run,
         them: null,
         summaryMarkdown: null,
-        appPath: `/bob/compare/${COMPARISON_ID}`,
+        appPath: `/bob?compare=${COMPARISON_ID}`,
+        internal: 'x',
       };
       const get = vi.fn().mockResolvedValue({ ok: true, comparison });
       const read = await clientWith({ get }).getComparison(COMPARISON_ID);
@@ -618,11 +629,29 @@ describe('BobApiClient', () => {
       expect(get.mock.calls[0][1].params).toEqual({ id: COMPARISON_ID, view: 'agent' });
       expect(read.comparisonId).toBe(COMPARISON_ID);
       expect(read.them).toBeNull();
+      expect(read).not.toHaveProperty('internal');
     });
 
     it('fails a comparison answered in a shape it does not read', async () => {
       const get = vi.fn().mockResolvedValue({ ok: true, comparison: { nope: 1 } });
       expect((await failureOf(clientWith({ get }).getComparison(COMPARISON_ID))).kind).toBe('failed');
+    });
+
+    it('lists compare candidates for a run', async () => {
+      const candidate = {
+        runId: THEM_ID,
+        url: 'https://rival.io',
+        createdAt: '2026-12-17T00:00:00.000Z',
+        panel: true,
+        machineRead: true,
+      };
+      const get = vi.fn().mockResolvedValue({ ok: true, anchor: { createdAt: null }, candidates: [candidate] });
+      expect(await clientWith({ get }).getCompareCandidates(RUN_ID)).toEqual([candidate]);
+      expect(get.mock.calls[0][0]).toBe('/api/premium-bob/bob-run');
+      expect(get.mock.calls[0][1].params).toEqual({ compare: RUN_ID });
+
+      const bad = vi.fn().mockResolvedValue({ ok: true, candidates: [{ runId: 1 }] });
+      expect((await failureOf(clientWith({ get: bad }).getCompareCandidates(RUN_ID))).kind).toBe('failed');
     });
 
     it('lists recent rows with the limit, dropping rows of an unknown kind', async () => {

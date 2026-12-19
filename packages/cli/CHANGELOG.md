@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.11.0
+
+### Minor Changes
+
+- [#10449](https://github.com/Bike4Mind/bike4mind/pull/10449) [`c93e57b`](https://github.com/Bike4Mind/bike4mind/commit/c93e57b3189752ced926b46450fdc3e2bf81ec63) Thanks [@jjmarfa](https://github.com/jjmarfa)! - dynamic client registration for MCP connectors
+
 ## 5.10.0
 
 ### Minor Changes
