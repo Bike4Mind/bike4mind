@@ -13,6 +13,7 @@ import jetbrainsMono400 from './fonts/jetbrains-mono-latin-400-normal.woff2';
 import jetbrainsMono500 from './fonts/jetbrains-mono-latin-500-normal.woff2';
 import jetbrainsMono600 from './fonts/jetbrains-mono-latin-600-normal.woff2';
 import jetbrainsMono700 from './fonts/jetbrains-mono-latin-700-normal.woff2';
+import { BobGlyphPaths } from '../icons';
 import { BOB_RADIUS, BOB_TYPE, BOB_WIDTH, bobCardSx, bobScopeVars, type BobMode } from './bobStyles';
 
 const face = (family: string, weight: number, url: string, style = 'normal') => ({
@@ -70,13 +71,17 @@ export function BobMark({ size = '1.5rem' }: { size?: string }) {
   return (
     <Box
       component="svg"
-      viewBox="0 0 96 96"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden
+      focusable="false"
       sx={{ width: size, height: size, flex: 'none', display: 'inline-block', verticalAlign: 'middle' }}
     >
-      <rect width="96" height="96" rx="22" fill="var(--bob-ink)" />
-      <circle cx="30" cy="48" r="13" fill="var(--bob-app)" />
-      <rect x="53" y="35" width="26" height="26" rx="3" fill="var(--bob-app)" />
+      <BobGlyphPaths />
     </Box>
   );
 }
