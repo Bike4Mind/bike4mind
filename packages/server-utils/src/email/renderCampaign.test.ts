@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const db = vi.hoisted(() => ({ findUser: vi.fn(), findSubscriber: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: { findById: db.findUser },
+}));
+vi.mock('@bike4mind/database/models/auth/SubscriberModel', () => ({
   subscriberRepository: { findById: db.findSubscriber },
 }));
 

@@ -51,6 +51,8 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: sendMocks.findUserById },
   subscriberRepository: { findById: vi.fn() },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: sendMocks.findUserById } }));
+vi.mock('@bike4mind/database/models/auth/SubscriberModel', () => ({ subscriberRepository: { findById: vi.fn() } }));
 
 // The real queuedMailer runs: the event bus is the seam, and the SMTP mailer must stay untouched.
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
@@ -251,7 +253,8 @@ describe('emailBatch delivery through the event bus', () => {
 
     const sent = sendMocks.publish.mock.calls[0][0];
     const url = 'https://app.example.com/email/view/AbCdEfGhIjKlMnOpQrStUv';
-    expect(sent.body).toContain(`/api/email/track/click/tok-1?url=${encodeURIComponent(url)}`);
+    expect(sent.body).toContain(`href="${url}"`);
+    expect(sent.body).not.toContain('/api/email/track/click/');
     expect(sent.text).toBe(`View online: ${url}`);
     expect(sent.body).not.toContain('evil.example');
   });

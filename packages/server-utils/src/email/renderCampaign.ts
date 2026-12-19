@@ -1,10 +1,11 @@
-import { subscriberRepository, userRepository } from '@bike4mind/database';
+import { subscriberRepository } from '@bike4mind/database/models/auth/SubscriberModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import type { EmailComputedVariable, EmailWebVersionSnapshot, IEmailTemplate } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { escapeHtml } from '../utils/mailer/emailHelpers';
 import { htmlToText } from '../utils/mailer/htmlToText';
 import { campaignUnsubscribePageUrl } from './campaignUnsubscribe';
-import { campaignPreferencesSettingsUrl, campaignWebVersionUrl } from './campaignWebVersion';
+import { CAMPAIGN_WEB_VERSION_PATH, campaignPreferencesSettingsUrl, campaignWebVersionUrl } from './campaignWebVersion';
 
 // The campaign render shared by the send worker (apps/workers emailBatch) and the admin preview route
 // (apps/client pages/api/admin/email/jobs/[id]/preview-for-user), so a preview shows what is sent. The public
@@ -276,6 +277,8 @@ function wrapLinksForTracking(html: string, token: string, baseUrl: string): str
       const url = doubleQuoted || singleQuoted || unquoted;
       if (!url || !url.match(/^https?:\/\//i)) return match;
       if (url.includes('/api/email/track/') || url.includes('/email/unsubscribe')) return match;
+      // Wrapped, the web-version token would sit in the click URL's query string, which WAF logs keep verbatim.
+      if (url.startsWith(`${baseUrl}${CAMPAIGN_WEB_VERSION_PATH}/`)) return match;
 
       const trackingUrl = `${baseUrl}/api/email/track/click/${token}?url=${encodeURIComponent(url)}`;
       return singleQuoted ? `href='${trackingUrl}'` : `href="${trackingUrl}"`;
