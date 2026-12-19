@@ -96,13 +96,69 @@ export async function claimGearPromotion(
   } catch (err) {
     if (err instanceof PromotionPoolExhausted) return REFUSALS.exhausted;
     if (err instanceof CampaignLimitReached) return REFUSALS.limit_reached;
-    if (err instanceof AtCreditLimit) return AT_CREDIT_LIMIT;
+    if (err instanceof AtCreditLimit)
+      return gearCredits > 0 ? payGearAlone(userId, gearKey, gearCredits, promotionKey) : AT_CREDIT_LIMIT;
     // Rolled back whole. The one outcome worth answering is a concurrent claim that won.
     const after = await evaluatePromotion(promotion, await loadPromotionContext(userId));
     if (after === 'claimed') return claimedAlready(gearKey, promotionKey);
     if (after === 'queued') return queuedAlready(gearKey, promotionKey);
     throw err;
   }
+}
+
+/** The gear's own reward, as the gear-only claim pays it (pages/api/gears/claim.ts). */
+const gearReward = (userId: string, gearKey: GearKey, credits: number) => ({
+  transactionId: gearTxId(userId, gearKey),
+  userId,
+  credits,
+  source: 'gear' as const,
+  reason: `gear unlock: ${gearKey}`,
+  description: `Gear unlock reward: ${gearKey}`,
+});
+
+/**
+ * The bonus found no room under the credit cap, which rolled the whole claim back. The gear's own
+ * reward still pays, exactly as a claim without the bonus would (clamped to the cap like any credit);
+ * only the bonus stays claimable, named in `promotionRefused` so the Gears page can say it is waiting.
+ */
+async function payGearAlone(
+  userId: string,
+  gearKey: GearKey,
+  gearCredits: number,
+  promotionKey: string
+): Promise<PromotionClaimResponse> {
+  let gear: creditService.PayCreditRewardOutcome;
+  try {
+    gear = await userService.refundBudgetOnFailure(() =>
+      withTransaction(() =>
+        creditService.payCreditReward(
+          gearReward(userId, gearKey, gearCredits),
+          // A duplicate insert has already aborted the transaction; throw out of it rather than retry.
+          buildCreditRewardAdapters({ duplicateTransactionId: 'throw', inTransaction: true })
+        )
+      )
+    );
+  } catch (err) {
+    // A concurrent claim paid the gear first, so only the bonus answer is left to give.
+    const {
+      evaluations: [after],
+    } = await evaluateGears(userId, [gearKey]);
+    if (after?.alreadyRewarded) return AT_CREDIT_LIMIT;
+    throw err;
+  }
+  if (gear.outcome === 'blocked') return { status: 403, body: { error: 'account_blocked' } };
+  const creditsAwarded = gear.outcome === 'paid' ? gear.creditsAdded : 0;
+  const queued = gear.outcome === 'queued';
+  return {
+    status: queued && creditsAwarded === 0 ? 202 : 200,
+    body: {
+      key: gearKey,
+      promotion: promotionKey,
+      ...(creditsAwarded > 0 && { creditsAwarded }),
+      ...(queued && { queued: true }),
+      promotionRefused: 'credit_limit_reached',
+    },
+  };
 }
 
 type ClaimOutcomes = {
@@ -131,17 +187,7 @@ async function payGearAndBonus(
   const adapters = buildCreditRewardAdapters({ duplicateTransactionId: 'throw', inTransaction: true });
   const gear =
     gearCredits > 0
-      ? await creditService.payCreditReward(
-          {
-            transactionId: gearTxId(userId, gearKey),
-            userId,
-            credits: gearCredits,
-            source: 'gear',
-            reason: `gear unlock: ${gearKey}`,
-            description: `Gear unlock reward: ${gearKey}`,
-          },
-          adapters
-        )
+      ? await creditService.payCreditReward(gearReward(userId, gearKey, gearCredits), adapters)
       : undefined;
   const bonus = await creditService.payCreditReward(
     {

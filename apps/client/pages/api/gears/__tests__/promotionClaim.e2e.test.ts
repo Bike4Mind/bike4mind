@@ -217,7 +217,11 @@ describe('POST /api/gears/claim with a promotion', () => {
     const user = await seedReadyRecipient();
     await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP } });
 
-    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'credit_limit_reached' } });
+    // The gear's own reward settles as a gear-only claim would (clamped to 0 at the cap); the bonus waits.
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', promotionRefused: 'credit_limit_reached' },
+    });
     expect(await balanceOf(user.id)).toBe(USER_CREDIT_BALANCE_CAP);
     expect(await bonusRows(user.id)).toBe(0);
     expect(await GearPromotion.findOne({ key: 'voice-dec18' }).lean()).toMatchObject({
@@ -229,9 +233,36 @@ describe('POST /api/gears/claim with a promotion', () => {
     await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 1_000 } });
     expect(await claim(user.id)).toMatchObject({
       status: 200,
-      body: { creditsAwarded: 500, promotionState: 'claimed' },
+      body: { creditsAwarded: 250, promotionState: 'claimed' },
     });
     expect(await granted()).toBe(250);
+  });
+
+  it('keeps the gear reward the cap let through and leaves the bonus claimable', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    // Room for 100: the gear's 250 clamps to 100, and nothing is left for the bonus.
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 100 } });
+
+    expect(await claim(user.id)).toEqual({
+      status: 200,
+      body: { key: 'voice', promotion: 'voice-dec18', creditsAwarded: 100, promotionRefused: 'credit_limit_reached' },
+    });
+    expect(await balanceOf(user.id)).toBe(USER_CREDIT_BALANCE_CAP);
+    expect((await CreditTransaction.findOne({ transactionId: `gear-unlock:${user.id}:voice` }).lean())?.credits).toBe(
+      100
+    );
+    expect(await bonusRows(user.id)).toBe(0);
+    expect(await granted()).toBe(0);
+    expect((await promotionsByGear(user.id)).get('voice')?.[0]?.state).toBe('ready');
+
+    // The gear is not paid twice; the bonus pays once there is room.
+    await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 1_000 } });
+    expect(await claim(user.id)).toMatchObject({
+      status: 200,
+      body: { creditsAwarded: 250, promotionState: 'claimed' },
+    });
+    expect(await CreditTransaction.countDocuments({ transactionId: `gear-unlock:${user.id}:voice` })).toBe(1);
   });
 
   it('counts only what the credit cap let through when it credits part of the bonus', async () => {

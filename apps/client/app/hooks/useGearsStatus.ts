@@ -89,6 +89,11 @@ export interface ClaimGearResponse {
   queued?: boolean;
   /** With a promotion: the bonus's own state, which `queued` alone cannot tell apart from the gear's. */
   promotionState?: SettledPromotionState;
+  /**
+   * With a promotion: why the bonus was refused while the gear's own reward still paid (e.g.
+   * `credit_limit_reached`). The bonus stays claimable.
+   */
+  promotionRefused?: string;
 }
 
 /** The states a bonus can settle in on a claim that went through. */
@@ -107,7 +112,7 @@ export interface ClaimGearOutcome {
   queued: boolean;
   /** The bonuses whose claim requests went through, each with the state it settled in. */
   settledPromotions: { key: string; state: SettledPromotionState }[];
-  /** The error code of a bonus refused after an earlier request already paid. */
+  /** The error code of a bonus refused after something was paid: an earlier bonus, or this request's gear reward. */
   laterRefusal?: string;
 }
 
@@ -137,6 +142,10 @@ async function claimGearAndBonuses({ key, promotions = [] }: ClaimGearRequest): 
       const result = await postClaim(key, promotion);
       outcome.creditsAwarded += result.creditsAwarded ?? 0;
       outcome.queued ||= !!result.queued;
+      if (result.promotionRefused) {
+        outcome.laterRefusal = result.promotionRefused;
+        break;
+      }
       outcome.settledPromotions.push({ key: promotion, state: result.promotionState ?? 'claimed' });
     } catch (error) {
       if (index === 0) throw error;

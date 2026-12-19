@@ -441,6 +441,21 @@ describe('GearsPage campaign bonus claim', () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it('announces the gear reward and says the bonus waits when the credit cap left no room', async () => {
+    landOn({ unlocked: true, claimable: true, promotions: [promo('dec-voice', { state: 'ready' })] });
+    await userEvent.click(screen.getByTestId('gear-claim-voice'));
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    state.mutate.mock.calls[0][1].onSuccess({
+      creditsAwarded: 100,
+      queued: false,
+      settledPromotions: [],
+      laterRefusal: 'credit_limit_reached',
+    });
+    expect(toast.success).toHaveBeenCalledWith('Reward claimed - 100 credits for voice title');
+    expect(toast.error).toHaveBeenCalledWith("You're at your credit limit, so this bonus can't be added yet.");
+  });
+
   it('tells the user a queued bonus will pay later', async () => {
     landOn({ unlocked: true, claimed: true, promotions: [promo('dec-voice', { state: 'ready' })] });
     await userEvent.click(screen.getByTestId('gear-claim-voice'));

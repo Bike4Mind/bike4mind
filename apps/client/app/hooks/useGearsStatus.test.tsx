@@ -298,6 +298,24 @@ describe('useClaimGear', () => {
       expect(cachedPromotionStates()).toEqual(['claimed', 'ready', 'ready']);
     });
 
+    it('keeps the gear reward and leaves the bonus ready when the credit cap refused it', async () => {
+      apiPost.mockResolvedValueOnce({
+        data: { key: 'projects', promotion: 'a', creditsAwarded: 100, promotionRefused: 'credit_limit_reached' },
+      });
+      const { result } = renderHook(() => useClaimGear(), { wrapper });
+
+      const outcome = await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b'] }));
+
+      expect(apiPost).toHaveBeenCalledTimes(1);
+      expect(outcome).toEqual({
+        creditsAwarded: 100,
+        queued: false,
+        settledPromotions: [],
+        laterRefusal: 'credit_limit_reached',
+      });
+      expect(cachedPromotionStates()).toEqual(['ready', 'ready']);
+    });
+
     it('throws when the first bonus is refused, so the caller shows why', async () => {
       apiPost.mockRejectedValueOnce(new Error('409'));
       const { result } = renderHook(() => useClaimGear(), { wrapper });

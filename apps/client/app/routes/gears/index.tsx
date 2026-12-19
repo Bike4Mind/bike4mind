@@ -146,6 +146,9 @@ const GearsPage = () => {
               `Reward queued - ${formatCredits(claimCredits(gear))} for ${gear.title} ${QUEUED_PAYOUT_TEXT}`
             );
           }
+          // A later refusal normally shows in its re-rendered block. At the credit cap the bonus is
+          // still Ready there, so say why it is waiting next to the reward that landed.
+          if (result.laterRefusal === 'credit_limit_reached') toast.error(PROMOTION_REFUSALS.credit_limit_reached);
         },
         onError: error => {
           const code = claimErrorCode(error);
