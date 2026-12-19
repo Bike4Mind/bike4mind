@@ -60,7 +60,7 @@ const run = async (method: 'GET' | 'POST', query: Record<string, string>) => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.findByTrackingToken.mockImplementation(async (token: string) =>
-    token === 'tok-1' ? { jobId: 'job-1', recipientEmail: 'person@example.com' } : null
+    token === 'tok-1' ? { id: 'attempt-1', jobId: 'job-1', recipientEmail: 'person@example.com' } : null
   );
   mocks.findJobById.mockResolvedValue({ id: 'job-1', category: EmailCategory.NEWSLETTER });
 });
@@ -70,7 +70,11 @@ describe('/api/email/one-click-unsubscribe', () => {
     const res = await run('POST', { token: 'tok-1' });
 
     expect(res._getStatusCode()).toBe(200);
-    expect(mocks.unsubscribeFromCategory).toHaveBeenCalledExactlyOnceWith('person@example.com', 'newsletter');
+    expect(mocks.unsubscribeFromCategory).toHaveBeenCalledExactlyOnceWith(
+      'person@example.com',
+      'newsletter',
+      'attempt-1'
+    );
     expect(mocks.globalUnsubscribe).not.toHaveBeenCalled();
   });
 
@@ -80,7 +84,7 @@ describe('/api/email/one-click-unsubscribe', () => {
 
     expect(res._getStatusCode()).toBe(200);
     expect(mocks.unsubscribeFromCategory).toHaveBeenCalledTimes(2);
-    expect(mocks.unsubscribeFromCategory).toHaveBeenLastCalledWith('person@example.com', 'newsletter');
+    expect(mocks.unsubscribeFromCategory).toHaveBeenLastCalledWith('person@example.com', 'newsletter', 'attempt-1');
   });
 
   it.each([
@@ -99,7 +103,7 @@ describe('/api/email/one-click-unsubscribe', () => {
     const res = await run('POST', { token: 'tok-1' });
 
     expect(res._getStatusCode()).toBe(200);
-    expect(mocks.globalUnsubscribe).toHaveBeenCalledExactlyOnceWith('person@example.com');
+    expect(mocks.globalUnsubscribe).toHaveBeenCalledExactlyOnceWith('person@example.com', 'attempt-1');
   });
 
   it('GET changes nothing and redirects to the unsubscribe page with the token in the fragment', async () => {

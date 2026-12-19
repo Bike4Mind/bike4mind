@@ -219,6 +219,9 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'user.email.verification_resent': { category: 'identity', severity: 'info', write: 'bestEffort' },
   'user.email.change_resent': { category: 'identity', severity: 'info', write: 'bestEffort' },
   'user.email.change_cancelled': { category: 'identity', severity: 'info', write: 'bestEffort' },
+  // Campaign email preferences (apps/client/pages/api/admin/users/[userId]/email-preferences.ts).
+  'user.email_preferences.reset': { category: 'account', severity: 'info', write: 'bestEffort' },
+  'user.email_preferences.restored': { category: 'account', severity: 'info', write: 'bestEffort' },
   'user.sessions.revoked': { category: 'identity', severity: 'notice', write: 'bestEffort' },
   'user.session.revoked': { category: 'identity', severity: 'notice', write: 'bestEffort' },
   // Bulk abuse response (apps/client/pages/api/admin/abuse/bulk-*.ts): one strict entry per user and

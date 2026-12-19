@@ -18,12 +18,14 @@ import {
   bobComparisonAwaitsWriteUp,
   type BobApi,
   type BobCompareCandidate,
+  type BobCompareStartRequest,
   type BobComparison,
   type BobFailure,
   type BobRun,
 } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
+import type { OpenRunResult } from './runMemory';
 import { siteHost } from './siteHost';
 import { quotaLine, useBobQuota } from './useBobQuota';
 import { useBobComparison } from './useBobComparison';
@@ -42,7 +44,15 @@ const STOP_LINES: Partial<Record<BobRunStop['reason'], string>> = {
 
 type Side = 'you' | 'them';
 
-export function BobCompareStart({ api, onStarted }: { api: BobApi; onStarted: (comparisonId: string) => void }) {
+export function BobCompareStart({
+  api,
+  start,
+  onStarted,
+}: {
+  api: BobApi;
+  start: (request: BobCompareStartRequest) => Promise<OpenRunResult>;
+  onStarted: (openId: string) => void;
+}) {
   const { selection } = useAccountSelection();
   const payer = selection?.selected ?? null;
   const { quota, quotaError } = useBobQuota(api, payer?.id);
@@ -57,14 +67,14 @@ export function BobCompareStart({ api, onStarted }: { api: BobApi; onStarted: (c
     if (!you || !them || starting) return;
     setStarting(true);
     setFailure(null);
-    let result: Awaited<ReturnType<BobApi['compareStart']>>;
+    let result: OpenRunResult;
     try {
-      result = await api.compareStart({ you, them });
+      result = await start({ you, them });
     } catch (error) {
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
     if (result.ok) {
-      onStarted(result.comparisonId);
+      onStarted(result.openId);
       return;
     }
     setFailure(result);
@@ -360,67 +370,68 @@ export function BobComparePicker({
     };
   }, [open, runId, attempt]);
 
-  if (!open) {
-    return (
+  return (
+    <Stack spacing={1}>
       <Box>
         <Button
           size="sm"
           variant="outlined"
           color="neutral"
-          onClick={() => setOpen(true)}
+          aria-expanded={open}
+          onClick={() => setOpen(current => !current)}
           data-testid="bob-compare-with-btn"
         >
           Compare with another run
         </Button>
       </Box>
-    );
-  }
-  return (
-    <Stack spacing={1} data-testid="bob-compare-picker">
-      <Typography level="title-sm">Compare this run with</Typography>
-      {error ? (
-        <Alert
-          color="danger"
-          variant="soft"
-          data-testid="bob-compare-picker-error"
-          endDecorator={
-            <Button size="sm" variant="soft" color="danger" onClick={() => setAttempt(current => current + 1)}>
-              Try again
-            </Button>
-          }
-        >
-          {`Couldn't list your other runs: ${error}`}
-        </Alert>
-      ) : !candidates ? (
-        <Typography level="body-sm" textColor="text.tertiary" data-testid="bob-compare-picker-loading">
-          Finding your other runs
-        </Typography>
-      ) : candidates.length === 0 ? (
-        <Typography level="body-sm" textColor="text.tertiary" data-testid="bob-compare-picker-empty">
-          You have no other runs to compare with yet. Run Bob on this site again after a change, or on a competitor's
-          site, and it will show up here.
-        </Typography>
-      ) : (
-        <List size="sm" sx={{ '--ListItem-radius': '0.375rem' }}>
-          {candidates.map(candidate => (
-            <ListItem key={candidate.runId}>
-              <ListItemButton
-                disabled={candidate.noReport === true}
-                onClick={() => onPick(candidate)}
-                data-testid={`bob-compare-candidate-${candidate.runId}`}
-              >
-                <Typography level="body-sm" sx={{ flex: 1, minWidth: 0 }} noWrap>
-                  {candidateLabel(candidate)}
-                </Typography>
-                {!candidate.panel && (
-                  <Chip size="sm" variant="soft">
-                    Machine read only
-                  </Chip>
-                )}
-              </ListItemButton>
-            </ListItem>
-          ))}
-        </List>
+      {open && (
+        <Stack spacing={1} data-testid="bob-compare-picker">
+          <Typography level="title-sm">Compare this run with</Typography>
+          {error ? (
+            <Alert
+              color="danger"
+              variant="soft"
+              data-testid="bob-compare-picker-error"
+              endDecorator={
+                <Button size="sm" variant="soft" color="danger" onClick={() => setAttempt(current => current + 1)}>
+                  Try again
+                </Button>
+              }
+            >
+              {`Couldn't list your other runs: ${error}`}
+            </Alert>
+          ) : !candidates ? (
+            <Typography level="body-sm" textColor="text.tertiary" data-testid="bob-compare-picker-loading">
+              Finding your other runs
+            </Typography>
+          ) : candidates.length === 0 ? (
+            <Typography level="body-sm" textColor="text.tertiary" data-testid="bob-compare-picker-empty">
+              You have no other runs to compare with yet. Run Bob on this site again after a change, or on a
+              competitor's site, and it will show up here.
+            </Typography>
+          ) : (
+            <List size="sm" sx={{ '--ListItem-radius': '0.375rem' }}>
+              {candidates.map(candidate => (
+                <ListItem key={candidate.runId}>
+                  <ListItemButton
+                    disabled={candidate.noReport === true}
+                    onClick={() => onPick(candidate)}
+                    data-testid={`bob-compare-candidate-${candidate.runId}`}
+                  >
+                    <Typography level="body-sm" sx={{ flex: 1, minWidth: 0 }} noWrap>
+                      {candidateLabel(candidate)}
+                    </Typography>
+                    {!candidate.panel && (
+                      <Chip size="sm" variant="soft">
+                        Machine read only
+                      </Chip>
+                    )}
+                  </ListItemButton>
+                </ListItem>
+              ))}
+            </List>
+          )}
+        </Stack>
       )}
     </Stack>
   );

@@ -1,8 +1,32 @@
+import type { BobResult } from '@shared/bob';
+
 /**
  * The run the Bob place last had open, per signed-in account, so leaving the place (or the app)
  * mid-read and coming back reopens it. Same blocked-storage fallback as places.ts.
  */
 const STORAGE_KEY = 'b4m.bob.openRun';
+export type OpenRunResult = BobResult<{ openId: string }>;
+const pendingStarts = new Map<string, Promise<OpenRunResult>>();
+
+export function readPendingRunStart(accountKey: string): Promise<OpenRunResult> | undefined {
+  return pendingStarts.get(accountKey);
+}
+
+/** Keep an in-flight submission with its account when the Bob place unmounts. */
+export function startRememberedRun(accountKey: string, start: () => Promise<OpenRunResult>): Promise<OpenRunResult> {
+  if (pendingStarts.has(accountKey)) {
+    return Promise.resolve({ ok: false, kind: 'failed', error: 'Bob is already starting a request.' });
+  }
+  const pending = Promise.resolve()
+    .then(start)
+    .then(result => {
+      if (result.ok) writeOpenRun(accountKey, result.openId);
+      return result;
+    })
+    .finally(() => pendingStarts.delete(accountKey));
+  pendingStarts.set(accountKey, pending);
+  return pending;
+}
 
 function readAll(): Record<string, string> {
   try {

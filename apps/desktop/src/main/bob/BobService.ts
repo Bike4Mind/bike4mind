@@ -46,7 +46,23 @@ function failureOf(error: unknown, action: string): BobFailure {
 export class BobService {
   private availabilityCache: { scope: string; value: BobAvailability } | null = null;
 
+  private probing: Promise<BobAvailability> | null = null;
+
   constructor(private readonly deps: BobServiceDeps) {}
+
+  /**
+   * Availability without waiting: the cached answer, or undefined while a probe runs in the
+   * background. For callers on a hot path, which then offer Bob from the next call on.
+   */
+  peekAvailability(): BobAvailability | undefined {
+    const scope = this.deps.scopeKey();
+    if (!scope || !this.deps.client()) return 'signed-out';
+    if (this.availabilityCache?.scope === scope) return this.availabilityCache.value;
+    this.probing ??= this.availability().finally(() => {
+      this.probing = null;
+    });
+    return undefined;
+  }
 
   async availability(): Promise<BobAvailability> {
     const scope = this.deps.scopeKey();

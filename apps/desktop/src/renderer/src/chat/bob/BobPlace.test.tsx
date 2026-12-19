@@ -72,10 +72,10 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
     start: vi.fn<BobApi['start']>(async () => ({ ok: true, runId: RUN_ID })),
     read: vi.fn<BobApi['read']>(async () => ({ ok: true, run: run() })),
     quota: vi.fn<BobApi['quota']>(async () => ({ ok: true, quota: { limit: 10, left: 7, nextSlotAt: null } })),
-    screenshot: vi.fn(),
-    report: vi.fn(),
-    rechecks: vi.fn(),
-    recheck: vi.fn(),
+    screenshot: vi.fn<BobApi['screenshot']>(async () => ({ ok: false, kind: 'failed', error: 'No screenshot.' })),
+    report: vi.fn<BobApi['report']>(async () => ({ ok: false, kind: 'failed', error: 'No full report.' })),
+    rechecks: vi.fn<BobApi['rechecks']>(async () => ({ ok: false, kind: 'failed', error: 'No history.' })),
+    recheck: vi.fn<BobApi['recheck']>(async () => ({ ok: false, kind: 'failed', error: 'No re-check.' })),
     watch: vi.fn<BobApi['watch']>(async () => ({ ok: true })),
     unwatch: vi.fn(async () => {}),
     onRunChanged: vi.fn((listener: (event: BobRunChangedEvent) => void) => {
@@ -260,6 +260,19 @@ describe('the Bob place', () => {
     await flush();
     expect(byTestId('bob-reading')).not.toBeNull();
     expect(byTestId('bob-reading-stopped')?.textContent).toContain('The bridge went away.');
+  });
+
+  it('shows the report view for a settled run and keeps start over reachable', async () => {
+    window.localStorage.setItem('b4m.bob.openRun', JSON.stringify({ a: RUN_ID }));
+    const { api } = fakeApi({
+      read: vi.fn(async () => ({ ok: true as const, run: run({ status: 'ok', reportMarkdown: 'Done.' }) })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await flush();
+    expect(byTestId('bob-report')).not.toBeNull();
+    expect(api.report).toHaveBeenCalledWith(RUN_ID);
+    await act(async () => byTestId('bob-start-over-btn')?.click());
+    expect(byTestId('bob-start')).not.toBeNull();
   });
 
   it('does not watch a run that has already settled', async () => {

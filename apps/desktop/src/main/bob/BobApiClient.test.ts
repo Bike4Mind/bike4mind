@@ -308,6 +308,7 @@ describe('BobApiClient', () => {
       const read = await clientWith({ get }).getComparison(COMPARISON_ID);
       expect(get.mock.calls[0][0]).toBe('/api/premium-bob/bob-compare');
       expect(get.mock.calls[0][1].params).toEqual({ id: COMPARISON_ID, view: 'agent' });
+      expect(read.comparisonId).toBe(COMPARISON_ID);
       expect(read.them).toBeNull();
       expect(read).not.toHaveProperty('internal');
     });
@@ -332,6 +333,27 @@ describe('BobApiClient', () => {
 
       const bad = vi.fn().mockResolvedValue({ ok: true, candidates: [{ runId: 1 }] });
       expect((await failureOf(clientWith({ get: bad }).getCompareCandidates(RUN_ID))).kind).toBe('failed');
+    });
+
+    it('lists recent rows with the limit, dropping rows of an unknown kind', async () => {
+      const get = vi.fn().mockResolvedValue({
+        ok: true,
+        runs: [
+          { runId: RUN_ID, url: 'https://acme.io', createdAt: '2026-12-17T00:00:00.000Z' },
+          { kind: 'comparison', comparisonId: COMPARISON_ID, you: 'acme.io', them: 'rival.io' },
+          { kind: 'mystery', id: 'x' },
+        ],
+      });
+      const rows = await clientWith({ get }).listRecent(5);
+      expect(get.mock.calls[0][1].params).toEqual({ list: 'recent', limit: 5 });
+      expect(rows).toHaveLength(2);
+      expect(rows[1]).toMatchObject({ kind: 'comparison', comparisonId: COMPARISON_ID });
+    });
+
+    it('omits the limit when none is given', async () => {
+      const get = vi.fn().mockResolvedValue({ ok: true, runs: [] });
+      await clientWith({ get }).listRecent();
+      expect(get.mock.calls[0][1].params).toEqual({ list: 'recent' });
     });
   });
 });

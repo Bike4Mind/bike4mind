@@ -54,6 +54,15 @@ const byTestId = (id: string) => document.querySelector<HTMLElement>(`[data-test
 const flush = () => act(async () => {});
 const click = (id: string) => act(async () => byTestId(id)?.click());
 
+function deferredStart() {
+  type StartResult = Awaited<ReturnType<BobApi['compareStart']>>;
+  let resolve!: (result: StartResult) => void;
+  const promise = new Promise<StartResult>(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 const side = (url: string, extra: Partial<BobRun> = {}): BobRun => ({
   runId: url,
   url: `https://${url}`,
@@ -82,8 +91,8 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
     read: vi.fn<BobApi['read']>(async () => ({ ok: true, run: side('acme.io', { status: 'ok', runId: RUN_ID }) })),
     quota: vi.fn<BobApi['quota']>(async () => ({ ok: true, quota: { limit: 10, left: 7, nextSlotAt: null } })),
     screenshot: vi.fn(),
-    report: vi.fn(),
-    rechecks: vi.fn(),
+    report: vi.fn<BobApi['report']>(async () => ({ ok: false, kind: 'failed', error: 'No full report.' })),
+    rechecks: vi.fn<BobApi['rechecks']>(async () => ({ ok: false, kind: 'failed', error: 'No history.' })),
     recheck: vi.fn(),
     watch: vi.fn<BobApi['watch']>(async () => ({ ok: true })),
     unwatch: vi.fn(async () => {}),
@@ -149,6 +158,60 @@ describe('comparing two sites in the Bob place', () => {
       comparison: comparison({ you: side('acme.io', { progress: { done: 5, total: 5 } }) }),
     });
     expect(byTestId('bob-compare-side-you-status')?.textContent).toBe('3 of 5 readers done');
+  });
+
+  it('keeps a pending start with the submitting account across navigation', async () => {
+    const { promise, resolve } = deferredStart();
+    const { api } = fakeApi({ compareStart: vi.fn(() => promise) });
+    const renderAccount = (accountKey: string) =>
+      act(async () =>
+        root?.render(
+          <CssVarsProvider>
+            <BobMain api={api} accountKey={accountKey} />
+          </CssVarsProvider>
+        )
+      );
+    await mount(<BobMain api={api} accountKey="starting-account" />);
+    await startComparison();
+    await click('bob-mode-read-tab');
+    expect(byTestId('bob-compare-start')).not.toBeNull();
+    expect(byTestId('bob-start')).toBeNull();
+
+    await renderAccount('b');
+    expect(byTestId('bob-start')).not.toBeNull();
+    expect(api.compareRead).not.toHaveBeenCalled();
+
+    await renderAccount('starting-account');
+    expect(byTestId('bob-pending-start')).not.toBeNull();
+    expect(byTestId('bob-compare-start-btn')).toBeNull();
+    await act(async () => resolve({ ok: true, comparisonId: COMPARISON_ID }));
+    expect(byTestId('bob-compare-title')?.textContent).toBe('acme.io vs rival.io');
+    expect(api.compareStart).toHaveBeenCalledTimes(1);
+    expect(api.compareWatch).toHaveBeenCalledExactlyOnceWith(COMPARISON_ID);
+
+    await renderAccount('b');
+    expect(byTestId('bob-start')).not.toBeNull();
+    expect(api.compareUnwatch).toHaveBeenCalledExactlyOnceWith(COMPARISON_ID);
+  });
+
+  it('restores the start form when a pending request fails after returning', async () => {
+    const { promise, resolve } = deferredStart();
+    const { api } = fakeApi({ compareStart: vi.fn(() => promise) });
+    await mount(<BobMain api={api} accountKey="refused-account" />);
+    await startComparison();
+    await act(async () => root?.render(null));
+    await act(async () =>
+      root?.render(
+        <CssVarsProvider>
+          <BobMain api={api} accountKey="refused-account" />
+        </CssVarsProvider>
+      )
+    );
+    expect(byTestId('bob-pending-start')).not.toBeNull();
+    await act(async () => resolve({ ok: false, kind: 'refused', error: 'Not enough credits.' }));
+    expect(host?.textContent).toContain('Not enough credits.');
+    expect(byTestId('bob-mode-compare-tab')).toHaveProperty('disabled', false);
+    expect(api.compareRead).not.toHaveBeenCalled();
   });
 
   it("shows a refusal in Bob's words, and a refused address next to its side", async () => {
@@ -285,8 +348,11 @@ describe('comparing two sites in the Bob place', () => {
     });
     await mount(<BobMain api={api} accountKey="a" />);
     await flush();
+    expect(byTestId('bob-report-markdown')?.textContent).toContain('Acme report.');
+    expect(api.report).toHaveBeenCalledWith(RUN_ID);
     await click('bob-compare-with-btn');
     await flush();
+    expect(byTestId('bob-compare-with-btn')?.getAttribute('aria-expanded')).toBe('true');
     expect(api.compareCandidates).toHaveBeenCalledWith(RUN_ID);
     await click(`bob-compare-candidate-${OTHER_ID}`);
     await flush();
@@ -295,6 +361,7 @@ describe('comparing two sites in the Bob place', () => {
     expect(api.compareStart).not.toHaveBeenCalled();
     await click('bob-pair-back-btn');
     expect(byTestId('bob-report')).not.toBeNull();
+    expect(api.report).toHaveBeenCalledTimes(2);
   });
 
   it('says when there are no other runs, and when listing them fails', async () => {
@@ -312,5 +379,8 @@ describe('comparing two sites in the Bob place', () => {
     await act(async () => byTestId('bob-compare-picker-error')?.querySelector('button')?.click());
     await flush();
     expect(byTestId('bob-compare-picker-empty')).not.toBeNull();
+    await click('bob-compare-with-btn');
+    expect(byTestId('bob-compare-picker')).toBeNull();
+    expect(byTestId('bob-report')).not.toBeNull();
   });
 });

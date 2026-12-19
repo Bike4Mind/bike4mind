@@ -94,6 +94,24 @@ export const bobCompareCandidateSchema = z.object({
 });
 export type BobCompareCandidate = z.infer<typeof bobCompareCandidateSchema>;
 
+/** One row of `GET bob-run?list=recent`: a single-site run, or a comparison with its two urls. */
+export const bobRecentRowSchema = z.union([
+  z.object({
+    kind: z.literal('comparison'),
+    comparisonId: z.string(),
+    you: z.string(),
+    them: z.string(),
+    createdAt: z.string().nullish(),
+  }),
+  z.object({
+    kind: z.literal('run').optional(),
+    runId: z.string(),
+    url: z.string(),
+    createdAt: z.string().nullish(),
+  }),
+]);
+export type BobRecentRow = z.infer<typeof bobRecentRowSchema>;
+
 const bobScreenAreaSchema = z.enum(['top', 'middle', 'bottom']);
 export type BobScreenArea = z.infer<typeof bobScreenAreaSchema>;
 

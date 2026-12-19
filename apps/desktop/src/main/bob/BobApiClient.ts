@@ -11,6 +11,7 @@ import {
   bobComparisonSchema,
   bobFullRunSchema,
   bobQuotaSchema,
+  bobRecentRowSchema,
   bobRecheckLimitSchema,
   bobRecheckSchema,
   bobRunSchema,
@@ -20,6 +21,7 @@ import {
   type BobFailureKind,
   type BobFullRun,
   type BobQuota,
+  type BobRecentRow,
   type BobRecheck,
   type BobRecheckLimit,
   type BobRecheckRequest,
@@ -196,6 +198,25 @@ export class BobApiClient {
       throw new BobApiError('failed', 'This server answered the other runs in a shape this app does not read.');
     }
     return parsed.data.candidates;
+  }
+
+  /** GET bob-run?list=recent: finished runs and comparisons, newest first. Rows of an unknown kind are dropped. */
+  async listRecent(limit?: number): Promise<BobRecentRow[]> {
+    const response = await this.call('Listing reports', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-run`, {
+        params: { list: 'recent', ...(limit !== undefined ? { limit } : {}) },
+        timeout: TIMEOUT_MS.read,
+      })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ runs: z.array(z.unknown()) }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the list in a shape this app does not read.');
+    }
+    return parsed.data.runs.flatMap(row => {
+      const item = bobRecentRowSchema.safeParse(row);
+      return item.success ? [item.data] : [];
+    });
   }
 
   /** GET bob-run?id= without a view: the full run the report view draws. */

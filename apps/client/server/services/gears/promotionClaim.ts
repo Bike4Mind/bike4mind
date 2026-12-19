@@ -8,6 +8,7 @@ import { buildCreditRewardAdapters } from '@bike4mind/server-utils/credits/credi
 import { evaluateGears, gearTxId, type GearKey } from './catalog';
 import { gearPromotionEarningRepository } from '@bike4mind/database/models/content/GearPromotionEarningModel';
 import { heldCreditRewardRepository } from '@bike4mind/database/models/billing/HeldCreditRewardModel';
+import { User } from '@bike4mind/database/models/auth/UserModel';
 import type { GearPromotionState } from '@client/lib/gears/promotion';
 import {
   campaignCeiling,
@@ -100,6 +101,11 @@ async function payGearAndBonus(
   promotion: IGearPromotionDocument,
   ceiling: number | null
 ): Promise<ClaimOutcomes> {
+  // First write, so a concurrent claim from the same user conflicts here and retries after this one
+  // commits. Without it a loser reads the winner's budget draw as contended and queues both rewards,
+  // and when the loser's pool reservation lands first, the winner's retry sees those held rows and
+  // queues too: nobody is paid.
+  await User.updateOne({ _id: userId }, { $set: { updatedAt: new Date() } }, { runValidators: true });
   const credits = promotionCredits(promotion);
   const bonusTxId = gearPromoTxId(promotion.key, userId);
   // payCreditReward also answers 'queued' for a held row another claim already wrote (a retry after

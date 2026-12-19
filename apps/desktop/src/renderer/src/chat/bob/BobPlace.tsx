@@ -11,15 +11,16 @@ import LinearProgress from '@mui/joy/LinearProgress';
 import Stack from '@mui/joy/Stack';
 import Tab from '@mui/joy/Tab';
 import TabList from '@mui/joy/TabList';
+import TabPanel from '@mui/joy/TabPanel';
 import Tabs from '@mui/joy/Tabs';
 import Typography from '@mui/joy/Typography';
-import type { BobApi, BobFailure, BobRun } from '@shared/bob';
+import type { BobApi, BobCompareStartRequest, BobFailure, BobRun, BobStartRequest } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
 import { BobComparePicker, BobCompareStart, BobCompareView, BobRunPair } from './BobCompare';
-import { BobReportPlaceholder } from './BobReportPlaceholder';
-import { readOpenRun, writeOpenRun } from './runMemory';
+import { BobReport } from './BobReport';
+import { readOpenRun, readPendingRunStart, startRememberedRun, writeOpenRun, type OpenRunResult } from './runMemory';
 import { formatElapsed, siteHost } from './siteHost';
 import { quotaLine, useBobQuota } from './useBobQuota';
 import { useBobRun, type BobRunStop } from './useBobRun';
@@ -68,47 +69,62 @@ function CenteredState({
 function BobStart({
   api,
   onStarted,
-  onCompareStarted,
+  startRead,
+  startComparison,
+  submitting,
 }: {
   api: BobApi;
-  onStarted: (runId: string) => void;
-  onCompareStarted: (comparisonId: string) => void;
+  onStarted: (openId: string) => void;
+  startRead: (request: BobStartRequest) => Promise<OpenRunResult>;
+  startComparison: (request: BobCompareStartRequest) => Promise<OpenRunResult>;
+  submitting: boolean;
 }) {
   const [mode, setMode] = useState<'read' | 'compare'>('read');
   return (
     <Stack spacing={2.5} sx={{ maxWidth: '32rem', mx: 'auto', mt: 10, width: '100%' }}>
       <Tabs
         value={mode}
-        onChange={(_event, value) => value && setMode(value as 'read' | 'compare')}
-        sx={{ bgcolor: 'transparent' }}
+        onChange={(_event, value) => {
+          if (!submitting && (value === 'read' || value === 'compare')) setMode(value);
+        }}
+        sx={{ bgcolor: 'transparent', gap: 2.5 }}
       >
         <TabList size="sm" disableUnderline>
-          <Tab value="read" data-testid="bob-mode-read-tab">
+          <Tab value="read" disabled={submitting && mode !== 'read'} data-testid="bob-mode-read-tab">
             Read a site
           </Tab>
-          <Tab value="compare" data-testid="bob-mode-compare-tab">
+          <Tab value="compare" disabled={submitting && mode !== 'compare'} data-testid="bob-mode-compare-tab">
             Compare two sites
           </Tab>
         </TabList>
-      </Tabs>
-      {mode === 'read' ? (
-        <BobReadStart api={api} onStarted={onStarted} />
-      ) : (
-        <Stack spacing={2.5}>
-          <Stack spacing={0.5}>
-            <Typography level="h3">Have Bob compare two sites</Typography>
-            <Typography level="body-sm" textColor="text.tertiary">
-              Bob reads your site and a competitor's side by side, then writes up where each one loses visitors.
-            </Typography>
+        <TabPanel value="read" sx={{ p: 0 }}>
+          <BobReadStart api={api} start={startRead} onStarted={onStarted} />
+        </TabPanel>
+        <TabPanel value="compare" sx={{ p: 0 }}>
+          <Stack spacing={2.5}>
+            <Stack spacing={0.5}>
+              <Typography level="h3">Have Bob compare two sites</Typography>
+              <Typography level="body-sm" textColor="text.tertiary">
+                Bob reads your site and a competitor's side by side, then writes up where each one loses visitors.
+              </Typography>
+            </Stack>
+            <BobCompareStart api={api} start={startComparison} onStarted={onStarted} />
           </Stack>
-          <BobCompareStart api={api} onStarted={onCompareStarted} />
-        </Stack>
-      )}
+        </TabPanel>
+      </Tabs>
     </Stack>
   );
 }
 
-function BobReadStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) => void }) {
+function BobReadStart({
+  api,
+  start,
+  onStarted,
+}: {
+  api: BobApi;
+  start: (request: BobStartRequest) => Promise<OpenRunResult>;
+  onStarted: (openId: string) => void;
+}) {
   const { selection } = useAccountSelection();
   const payer = selection?.selected ?? null;
   const [url, setUrl] = useState('');
@@ -122,14 +138,14 @@ function BobReadStart({ api, onStarted }: { api: BobApi; onStarted: (runId: stri
     if (!trimmed || starting) return;
     setStarting(true);
     setFailure(null);
-    let result: Awaited<ReturnType<BobApi['start']>>;
+    let result: OpenRunResult;
     try {
-      result = await api.start({ url: trimmed });
+      result = await start({ url: trimmed });
     } catch (error) {
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
     if (result.ok) {
-      onStarted(result.runId);
+      onStarted(result.openId);
       return;
     }
     setFailure(result);
@@ -317,11 +333,17 @@ function BobRunView({
   }
   if (run.status === 'ok') {
     return (
-      <Stack spacing={2}>
-        <BobReportPlaceholder run={run} onStartOver={onStartOver} />
-        <Box sx={{ maxWidth: '48rem', mx: 'auto', width: '100%' }}>
-          <BobComparePicker api={api} runId={runId} onPick={candidate => onCompareWith(candidate.runId)} />
+      <Stack sx={{ height: '100%', minHeight: 0, mx: -3, my: -2.5 }}>
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 3, pt: 2.5 }}>
+          <Typography level="title-md" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+            {siteHost(run.url)}
+          </Typography>
+          {startOver}
+        </Stack>
+        <Box sx={{ px: 3, pt: 1, maxHeight: '40vh', overflowY: 'auto' }}>
+          <BobComparePicker api={api} runId={run.runId} onPick={candidate => onCompareWith(candidate.runId)} />
         </Box>
+        <BobReport runId={run.runId} api={api} reportMarkdown={run.reportMarkdown} />
       </Stack>
     );
   }
@@ -356,6 +378,9 @@ const COMPARE_PREFIX = 'compare:';
 function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) {
   const [openId, setOpenId] = useState<string | null>(() => readOpenRun(accountKey));
   const [pairWith, setPairWith] = useState<string | null>(null);
+  const [pendingAtMount, setPendingAtMount] = useState(() => readPendingRunStart(accountKey));
+  const [startError, setStartError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const open = useCallback(
     (next: string | null) => {
       writeOpenRun(accountKey, next);
@@ -364,17 +389,79 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
     },
     [accountKey]
   );
+  useEffect(() => {
+    if (!pendingAtMount) return;
+    let live = true;
+    void (async () => {
+      try {
+        const result = await pendingAtMount;
+        if (!live) return;
+        if (result.ok) open(result.openId);
+        else setStartError(result.error);
+      } catch (error) {
+        if (live) setStartError(messageOf(error));
+      } finally {
+        if (live) setPendingAtMount(undefined);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [open, pendingAtMount]);
+  const submit = async (start: () => Promise<OpenRunResult>) => {
+    setStartError(null);
+    setSubmitting(true);
+    try {
+      return await startRememberedRun(accountKey, start);
+    } finally {
+      setSubmitting(false);
+    }
+  };
   const comparisonId = openId?.startsWith(COMPARE_PREFIX) ? openId.slice(COMPARE_PREFIX.length) : null;
   const runId = openId && !comparisonId ? openId : null;
   let body: ReactNode;
-  if (comparisonId) {
+  if (pendingAtMount) {
+    body = (
+      <Stack alignItems="center" spacing={1} sx={{ mt: 12 }} data-testid="bob-pending-start" role="status">
+        <CircularProgress size="sm" />
+        <Typography level="body-sm" textColor="text.tertiary">
+          Bob is starting your request
+        </Typography>
+      </Stack>
+    );
+  } else if (comparisonId) {
     body = <BobCompareView api={api} comparisonId={comparisonId} onStartOver={() => open(null)} />;
   } else if (runId && pairWith) {
     body = <BobRunPair api={api} runId={runId} otherRunId={pairWith} onBack={() => setPairWith(null)} />;
   } else if (runId) {
     body = <BobRunView api={api} runId={runId} onStartOver={() => open(null)} onCompareWith={setPairWith} />;
   } else {
-    body = <BobStart api={api} onStarted={open} onCompareStarted={id => open(`${COMPARE_PREFIX}${id}`)} />;
+    body = (
+      <Stack spacing={2}>
+        {startError && (
+          <Alert color="danger" variant="soft">
+            {startError}
+          </Alert>
+        )}
+        <BobStart
+          api={api}
+          onStarted={open}
+          submitting={submitting}
+          startRead={request =>
+            submit(async () => {
+              const result = await api.start(request);
+              return result.ok ? { ok: true, openId: result.runId } : result;
+            })
+          }
+          startComparison={request =>
+            submit(async () => {
+              const result = await api.compareStart(request);
+              return result.ok ? { ok: true, openId: `${COMPARE_PREFIX}${result.comparisonId}` } : result;
+            })
+          }
+        />
+      </Stack>
+    );
   }
   return (
     <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }} data-testid="bob-place">
