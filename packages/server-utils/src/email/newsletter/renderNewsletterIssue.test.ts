@@ -1,0 +1,245 @@
+import { describe, it, expect } from 'vitest';
+import { NewsletterIssueSchema, type NewsletterIssue } from '@bike4mind/common';
+import { renderNewsletterIssue, type NewsletterRenderOptions } from './renderNewsletterIssue';
+
+const PREFIX = 'https://cdn.example.com/email-assets';
+const OPTS: NewsletterRenderOptions = { assetUrlPrefix: PREFIX, month: '2026-12' };
+const HERO = `${PREFIX}/newsletters/2026-12/hero.png`;
+
+const SAMPLE: NewsletterIssue = NewsletterIssueSchema.parse({
+  id: 'acme-a-2026-12',
+  product: 'acme',
+  take: 'a',
+  layout: 'dispatch',
+  subject: 'Sample subject line',
+  preheader: 'Sample preheader that runs long enough to fill the inbox preview.',
+  title: 'Sample title',
+  subtitle: 'Sample subtitle',
+  hero: { image: null, alt: 'Sample alt text', caption: 'Sample caption', placeholder: 'Hero art wanted' },
+  poweredBy: { label: 'Voice by', name: 'Example Voice', url: 'https://voice.example.com/' },
+  intro: ['Sample paragraph one with a [link](https://example.com/a).', 'Sample paragraph two.'],
+  anchorSteps: [
+    { title: '1. Sample step: start here', body: 'Step body one.' },
+    { title: 'Sample step: then this', body: 'Step body two.' },
+  ],
+  brief: {
+    whatsNew: 'Sample: the new thing',
+    whoFor: 'Everyone',
+    link: 'https://example.com/brief',
+    expires: '[OFFER ENDS?]',
+  },
+  cta: { label: 'Sample button label', url: 'https://example.com/start', note: 'No card needed.' },
+  features: [{ title: 'Feature one', body: 'Feature body.', url: 'https://example.com/f1' }],
+  siblings: [
+    { name: 'Sibling one', blurb: 'Blurb one.', url: 'https://one.example.com/' },
+    { name: 'Sibling two', blurb: 'Blurb two.', url: 'https://two.example.com/' },
+  ],
+  industry: [
+    { headline: 'News headline', body: 'News body.', url: 'https://news.example.com/story', source: 'Example News' },
+  ],
+  longform: { title: 'Long read', blurb: 'Long blurb.', url: 'https://example.com/long' },
+  fofPick: { name: 'Pick', blurb: 'Pick blurb.', url: 'https://pick.example.com/', licence: 'MIT' },
+  signoff: { text: 'Thanks for reading.', name: 'The Team', role: 'Example Co' },
+  footer: {
+    entity: 'Example Co',
+    postalAddress: '1 Example Street, Example City',
+    whySubscribed: 'You signed up at example.com.',
+    missionLine: 'Tools for thinking.',
+  },
+});
+const LAYOUTS = ['dispatch', 'letter', 'brief'] as const;
+
+const issue = (overrides: Partial<NewsletterIssue> = {}): NewsletterIssue => ({
+  ...structuredClone(SAMPLE),
+  ...overrides,
+});
+const render = (overrides: Partial<NewsletterIssue> = {}, opts: Partial<NewsletterRenderOptions> = {}) =>
+  renderNewsletterIssue(issue(overrides), { ...OPTS, ...opts });
+const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1].replace(/&amp;/g, '&'));
+
+function expectOrder(out: string, markers: string[]) {
+  const at = markers.map(m => out.indexOf(m));
+  markers.forEach((m, i) => expect(at[i], `missing: ${m}`).toBeGreaterThan(-1));
+  for (let i = 1; i < at.length; i += 1)
+    expect(at[i], `${markers[i - 1]} before ${markers[i]}`).toBeGreaterThan(at[i - 1]);
+}
+
+describe('renderNewsletterIssue', () => {
+  it.each(LAYOUTS)('%s: campaign tokens, legal footer, and no hidden preheader div', layout => {
+    const out = render({ layout });
+    expect(hrefs(out.html)).toContain('{{unsubscribeUrl}}');
+    expect(out.html).toContain('1 Example Street, Example City');
+    expect(out.html).toContain('<title>Sample subject line</title>');
+    expect(out.html).not.toMatch(/display:\s*none/);
+    expect(out.html).not.toMatch(/unsubscribe_url|web_version_url|linear-gradient|radial-gradient/);
+    expect(out.text).toContain('Unsubscribe: {{unsubscribeUrl}}');
+    expect(out.text).toContain('https://example.com/start?utm_source=newsletter');
+    expect(out.text.startsWith(out.preheader)).toBe(false);
+    expect(out.subject).toBe('Sample subject line');
+    expect(out.preheader).toBe(SAMPLE.preheader);
+    expect(out.problems.filter(p => p.severity === 'error')).toEqual([]);
+  });
+
+  it('turns the offer-end slot into the send-time variable in html and text', () => {
+    const out = render();
+    expect(out.html).toContain('{{offerEndsAt}}');
+    expect(out.text).toMatch(/^Offer ends: +\{\{offerEndsAt\}\}$/m);
+    expect(out.html + out.text).not.toContain('[OFFER ENDS?]');
+  });
+
+  it('gives every image alt text and an explicit width, the masthead logo included', () => {
+    const html = render({ hero: { ...SAMPLE.hero, image: HERO } }).html;
+    const imgs = html.match(/<img [^>]*>/g) ?? [];
+    expect(imgs.length).toBeGreaterThan(1);
+    for (const img of imgs) {
+      expect(img).toMatch(/ alt="[^"]+"/);
+      expect(img).toMatch(/ width="\d+"/);
+    }
+    expect(html).toContain(`src="${PREFIX}/newsletters/logos/bike4mind.png"`);
+  });
+
+  it('renders a labelled placeholder box, with a warning, when the hero image is null', () => {
+    const out = render();
+    expect(out.html).toContain('Image placeholder');
+    expect(out.html).toContain('Hero art wanted');
+    expect(out.problems).toContainEqual(expect.objectContaining({ severity: 'warning', code: 'hero_placeholder' }));
+  });
+
+  it('frames portrait art at 280 px, keeps landscape full width, and honours hero.maxWidth', () => {
+    const hero = (extra = {}) => ({ hero: { ...SAMPLE.hero, image: HERO, ...extra } });
+    const portrait = render(hero(), { images: { [HERO]: { width: 1206, height: 2622 } } }).html;
+    expect(portrait).toContain(`<img src="${HERO}" width="280" height="609"`);
+    const landscape = render(hero(), { images: { [HERO]: { width: 1440, height: 900 } } }).html;
+    expect(landscape).toContain(`<img class="nl-img" src="${HERO}" width="600" height="375"`);
+    const capped = render(hero({ maxWidth: 360 }), { images: { [HERO]: { width: 1440, height: 900 } } }).html;
+    expect(capped).toContain(`src="${HERO}" width="360"`);
+  });
+
+  it('escapes HTML in copy and applies only the markdown subset', () => {
+    const out = render({
+      title: '<img src=x onerror=alert(1)> Title',
+      intro: ['Hi {{userFirstName}}, <script>alert(1)</script> **bold** *em* $& [bad](javascript:alert(1))'],
+    });
+    expect(out.html).not.toContain('<img src=x');
+    expect(out.html).toContain('&lt;img src=x onerror=alert(1)&gt; Title');
+    expect(out.html).not.toContain('<script>');
+    expect(out.html).toContain('<strong>bold</strong> <em>em</em> $&amp;');
+    expect(out.html).toContain('Hi {{userFirstName}},');
+    expect(out.html).not.toContain('href="javascript:');
+    expect(out.text).toContain('Hi {{userFirstName}}, <script>alert(1)</script> bold em $& bad');
+  });
+
+  it('numbers anchor steps in dispatch and drops them, with a note, in brief', () => {
+    expect(render().html).toContain('Sample step: start here');
+    expect(render().html).not.toContain('1. Sample step');
+    const brief = render({ layout: 'brief' });
+    expect(brief.html).not.toContain('Sample step: start here');
+    expect(brief.problems).toContainEqual(expect.objectContaining({ code: 'layout_drops', where: 'anchorSteps' }));
+  });
+
+  it('leaves out optional sections that are absent, in every layout', () => {
+    const { id, product, take, layout, subject, title, cta, footer } = SAMPLE;
+    for (const l of LAYOUTS) {
+      const out = renderNewsletterIssue({ id, product, take, layout: l ?? layout, subject, title, cta, footer }, OPTS);
+      for (const label of [
+        'Also new',
+        'From the workshop',
+        'Elsewhere in AI',
+        'The long read',
+        'Before you go',
+        'One more thing',
+      ])
+        expect(out.html + out.text).not.toContain(label);
+      expect(out.html).toContain('Not stated');
+      expect(hrefs(out.html)).toContain('{{unsubscribeUrl}}');
+    }
+  });
+
+  it('sets an unknown logo key as text with a warning', () => {
+    const out = render({
+      siblings: [{ name: 'Sibling one', blurb: 'b', url: 'https://one.example.com/', logo: 'no-such-logo' }],
+    });
+    expect(out.html).toContain('Sibling one');
+    expect(out.html).not.toContain('no-such-logo.png');
+    expect(out.problems).toContainEqual(
+      expect.objectContaining({ severity: 'warning', code: 'unknown_logo', where: 'no-such-logo' })
+    );
+  });
+});
+
+describe('UTM tagging', () => {
+  it('tags every http(s) link with the campaign and the slot as utm_content', () => {
+    const links = hrefs(
+      render({ poweredBy: { name: 'Example Voice', url: 'https://voice.example.com/' } }).html
+    ).filter(h => h.startsWith('http'));
+    expect(links.length).toBeGreaterThan(5);
+    for (const link of links) {
+      const params = new URL(link).searchParams;
+      expect(params.get('utm_source')).toBe('newsletter');
+      expect(params.get('utm_medium')).toBe('email');
+      expect(params.get('utm_campaign')).toBe('acme-a-2026-12');
+      expect(params.get('utm_content')).toBeTruthy();
+    }
+    expect(links.map(l => new URL(l).searchParams.get('utm_content'))).toEqual(
+      expect.arrayContaining([
+        'cta',
+        'in-brief',
+        'feature-1',
+        'sibling-2',
+        'industry-1',
+        'longform',
+        'fof-pick',
+        'intro',
+        'powered-by',
+      ])
+    );
+  });
+
+  it('takes a campaign override', () => {
+    const cta = hrefs(render({}, { campaign: 'spring-launch' }).html).find(h =>
+      h.startsWith('https://example.com/start')
+    );
+    expect(new URL(cta!).searchParams.get('utm_campaign')).toBe('spring-launch');
+  });
+});
+
+describe('text part', () => {
+  it.each(LAYOUTS)('%s: opens with the title, then the In brief block', layout => {
+    const lines = render({ layout }).text.split('\n');
+    expect(lines.slice(0, 4)).toEqual(['Sample title', '='.repeat('Sample title'.length), '', 'IN BRIEF']);
+    expect(lines[4]).toMatch(/^What's new: +Sample: the new thing$/);
+  });
+
+  it('wraps at 72 columns except for unbreakable URLs and numbers the steps', () => {
+    const text = render({ intro: ['word '.repeat(60)] }).text;
+    for (const line of text.split('\n'))
+      if (!/https?:\/\/|\{\{/.test(line)) expect(line.length).toBeLessThanOrEqual(72);
+    expect(text).toMatch(/^1\. Sample step: start here$/m);
+  });
+
+  it('puts the credit line under the title when the hero follows the first paragraph', () => {
+    const out = render({ hero: { ...SAMPLE.hero, image: HERO, position: 'after-first-paragraph' } });
+    const lines = out.text.split('\n');
+    expect(lines[3]).toMatch(/^Voice by Example Voice \(https:\/\/voice\.example\.com\/\?utm_source=newsletter/);
+    expect(out.text.match(/Voice by/g)).toHaveLength(1);
+    expectOrder(out.html, [
+      'alt="Bike4Mind"',
+      'Voice by',
+      '<h1',
+      'Sample subtitle',
+      'Sample paragraph one',
+      `src="${HERO}"`,
+      'Sample caption',
+      'Sample paragraph two',
+    ]);
+    expect(out.html.match(/Voice by/g)).toHaveLength(1);
+  });
+
+  it('keeps the brief hero on top whatever hero.position says, with a note', () => {
+    const top = render({ layout: 'brief', hero: { ...SAMPLE.hero, image: HERO, position: 'top' } });
+    const late = render({ layout: 'brief', hero: { ...SAMPLE.hero, image: HERO, position: 'after-first-paragraph' } });
+    expect(late.html).toBe(top.html);
+    expect(late.text).toBe(top.text);
+    expect(late.problems).toContainEqual(expect.objectContaining({ code: 'layout_drops', where: 'hero.position' }));
+  });
+});

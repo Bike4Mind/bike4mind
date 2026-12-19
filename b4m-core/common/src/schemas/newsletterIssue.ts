@@ -137,3 +137,11 @@ export const NewsletterIssueSchema = z
   .strict();
 
 export type NewsletterIssue = z.infer<typeof NewsletterIssueSchema>;
+
+/** A render or readiness finding; any `error` means the output must not be sent as is. */
+export interface NewsletterProblem {
+  severity: 'error' | 'warning';
+  code: string;
+  message: string;
+  where?: string;
+}
