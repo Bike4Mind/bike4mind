@@ -1,9 +1,8 @@
 /**
  * Paces mail across every worker to the `emailSendRatePerSecond` admin setting through one shared
- * slot row per key in the Cache collection (cacheRepository.reserveRateSlot). The email-send worker
- * holds the hard cap in front of the transport; the campaign batch worker paces its publishes on a
- * separate key at CAMPAIGN_RATE_SHARE of the cap, so the rest stays free for transactional mail
- * (sign-in codes) while a campaign runs.
+ * slot row per key in the Cache collection (cacheRepository.reserveRateSlot). The hosted email-send
+ * worker paces handoffs to the mailer. Campaign publishes use a separate key at CAMPAIGN_RATE_SHARE
+ * of that rate to leave room for transactional mail (including sign-in codes).
  */
 import { adminSettingsRepository, cacheRepository } from '@bike4mind/database';
 

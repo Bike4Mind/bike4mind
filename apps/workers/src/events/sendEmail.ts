@@ -130,7 +130,11 @@ const deliver = withEventContext(async (event, logger) => {
     if (!(error instanceof SendRateDeferredError)) throw error;
     logger.error('Email send deferred by the send-rate cap', { to: loggedTo, subject, kind: ref?.kind });
     if (ref?.kind !== 'emailAttempt') throw error;
-    await recordEmailDeliveryOutcome(ref, { ok: false, error: 'Deferred by the send-rate cap; not sent' });
+    await recordEmailDeliveryOutcome(
+      ref,
+      { ok: false, error: 'Deferred by the send-rate cap; not sent' },
+      { requirePersistence: true }
+    );
     return;
   }
   if (waitedMs > 0) logger.info('Email send paced by the send-rate cap', { waitedMs });

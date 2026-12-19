@@ -439,7 +439,20 @@ describe('send-rate cap', () => {
     mocks.acquire.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
     await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref });
     expect(mocks.send).not.toHaveBeenCalled();
-    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(ref, { ok: false, error: expect.any(String) });
+    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(
+      ref,
+      { ok: false, error: expect.any(String) },
+      { requirePersistence: true }
+    );
+  });
+
+  it('lets an unsent campaign event retry if its pacing failure cannot be recorded', async () => {
+    const unavailable = new Error('database unavailable');
+    mocks.acquire.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+    mocks.recordOutcome.mockRejectedValueOnce(unavailable);
+
+    await expect(deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref })).rejects.toBe(unavailable);
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it('takes no slot for a sink-domain recipient', async () => {
