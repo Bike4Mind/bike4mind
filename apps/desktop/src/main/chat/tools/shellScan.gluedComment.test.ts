@@ -44,6 +44,9 @@ describe('shell scan: a comment glued to the word before it inside a substitutio
   };
 
   const refused = [
+    'a[1 #$(k1)\n]=2',
+    'a[1 # ]; k1\n]=1',
+    '\uFEFF#`k1`',
     ':\r# $(k1)',
     ':\v# $(k1)',
     ':\f# $(k1)',
@@ -75,6 +78,14 @@ describe('shell scan: a comment glued to the word before it inside a substitutio
   ];
 
   const readable = [
+    'case x in a) :;; # c\n b) :;; esac',
+    'case x in # c\n a) :;; esac',
+    'if true; then # c\n pwd; fi',
+    'f() { # c\n pwd; }',
+    'echo a | # c\n cat',
+    'echo "$(\n# c\npwd)"',
+    'x=$(pwd # c\n)',
+    '# first line\npwd',
     'echo $(pwd;  # note\n)',
     'echo $(pwd\n# note\n)',
     'echo $(pwd;\t# note\n)',
@@ -107,6 +118,14 @@ describe('shell scan: a comment glued to the word before it inside a substitutio
     const result = await scan(command);
     expect(result).not.toBeNull();
     expect(scanNotFullyRead(result as NonNullable<typeof result>)).toBe(false);
+  });
+
+  it('does not change what an array literal scans as when it holds a comment', async () => {
+    const withComment = await scan('a=( x # c\n y )');
+    const without = await scan('a=( x\n y )');
+    expect(withComment === null ? null : scanNotFullyRead(withComment)).toBe(
+      without === null ? null : scanNotFullyRead(without)
+    );
   });
 
   const bash32 = '/bin/bash';

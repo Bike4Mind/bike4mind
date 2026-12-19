@@ -1145,24 +1145,59 @@ function holdsUnlistedOperandSubstitution(root: Node): boolean {
 }
 
 /**
- * Whether a comment inside a command or process substitution starts right after a non-blank character
- * (`$(:;# )`). Bash 3.2, the macOS `/bin/bash`, reads that `#` as an ordinary character, so a `)` in the
- * "comment" ends the substitution and the rest of the line runs as code the parse never listed.
+ * Node types a comment may sit under and still be a comment to every bash: statement containers and the
+ * array literal. Any other ancestor (a subscript, an arithmetic expansion, a `[[ ]]` test) is a place where
+ * bash may not honour the `#`, so the text after it may run unlisted.
  */
-function holdsGluedSubstitutionComment(root: Node, command: string): boolean {
+const COMMENT_CONTAINERS = new Set([
+  'program',
+  'list',
+  'pipeline',
+  'command',
+  'negated_command',
+  'redirected_statement',
+  'subshell',
+  'compound_statement',
+  'if_statement',
+  'elif_clause',
+  'else_clause',
+  'for_statement',
+  'while_statement',
+  'case_statement',
+  'case_item',
+  'do_group',
+  'function_definition',
+  'array',
+  'variable_assignment',
+  'declaration_command',
+  'command_substitution',
+  'process_substitution',
+]);
+
+/**
+ * Whether the script has a comment bash may not read as one. Allowlist: a comment is trusted only when every
+ * ancestor up to its substitution or the script is a statement container and the character before its `#` is the start of the script, a blank
+ * (space, tab, newline), or, outside a substitution, a printable ASCII character. Bash 3.2, the macOS
+ * `/bin/bash`, takes a `#` glued to a character inside `$( )` or `<( )` as an ordinary character, and a
+ * carriage return, vertical tab, form feed or non-ASCII character before it is never a blank to bash. In a
+ * `${ }` operand the parse has no comment node; the operand-substitution rule reads those.
+ */
+function holdsUntrustedComment(root: Node, command: string): boolean {
   return root.descendantsOfType('comment').some(comment => {
     if (comment === null) return false;
-    const before = comment.startIndex === 0 ? '\n' : command.charAt(comment.startIndex - 1);
-    const blank = ' \t\n'.includes(before);
-    // A carriage return, vertical tab or form feed is not a blank for bash, so no comment starts after one.
-    if (!blank && '\r\v\f'.includes(before)) return true;
+    let insideSubstitution = false;
     for (let up = comment.parent; up !== null; up = up.parent) {
-      // Bash has no comments inside an arithmetic expansion. A parameter-expansion operand has no comment node
-      // in the parse, so a `#` there is read by the operand-substitution rule instead, not by this helper.
-      if (up.type === 'arithmetic_expansion') return true;
-      if (!blank && (up.type === 'command_substitution' || up.type === 'process_substitution')) return true;
+      if (!COMMENT_CONTAINERS.has(up.type)) return true;
+      if (up.type === 'command_substitution' || up.type === 'process_substitution') {
+        // Its body is a fresh statement context, whatever word or expansion the substitution sits in.
+        insideSubstitution = true;
+        break;
+      }
     }
-    return false;
+    if (comment.startIndex === 0) return false;
+    const before = command.charAt(comment.startIndex - 1);
+    if (' \t\n'.includes(before)) return false;
+    return insideSubstitution || !/^[\x21-\x7e]$/.test(before);
   });
 }
 
@@ -11575,7 +11610,7 @@ export async function scanShell(
       }
     }
     if (homeGuessed) return null;
-    if (holdsUnlistedOperandSubstitution(tree.rootNode) || holdsGluedSubstitutionComment(tree.rootNode, command)) {
+    if (holdsUnlistedOperandSubstitution(tree.rootNode) || holdsUntrustedComment(tree.rootNode, command)) {
       unreadCode = true;
       unreadOperands++;
     }
