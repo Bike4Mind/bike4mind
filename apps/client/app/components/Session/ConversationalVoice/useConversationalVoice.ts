@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { Conversation } from '@elevenlabs/client';
 import type { Mode } from '@elevenlabs/client';
 import { api } from '@client/app/contexts/ApiContext';
+import { settleHoldAsPageCloses } from '@client/app/components/Session/RealtimeVoice/callHold';
 import axios from 'axios';
 
 export interface ConversationalClientBootstrap {
@@ -142,6 +143,16 @@ async function reconcileVoiceSession(sessionId: string | null): Promise<void> {
   } catch {
     // ignore - reservation reconciliation is not user-blocking
   }
+}
+
+// Closing or reloading the tab runs no end(), so the live call's hold is settled as the page goes,
+// rather than waiting for the stale-hold sweep. Registered once; reads the live id when it fires.
+function settleOnPageHide(): void {
+  settleHoldAsPageCloses(activeSessionId);
+}
+
+function watchPageHide(): void {
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', settleOnPageHide);
 }
 
 // Connected-time billing reads these reports: the first marks the call connected, each one
@@ -332,6 +343,7 @@ async function establishConnection(
   }
 
   activeSessionId = resolvedId;
+  watchPageHide();
   if (!isReconnect) {
     if (liveStart) liveStart.bootstrapped = true;
     settleDeferredHolds();

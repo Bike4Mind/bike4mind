@@ -37,7 +37,8 @@ vi.mock('../billing/keySpendMeter', () => ({
     },
   },
 }));
-vi.mock('@bike4mind/db-core', () => ({
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<object>()),
   withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
 }));
 vi.mock('@bike4mind/database/models/billing/exchangeAttribution', () => ({
@@ -199,7 +200,7 @@ describe('settleVoiceHold', () => {
   });
 
   describe('finished call record', () => {
-    it('records an agent call from its connect to the settlement, after the settlement commits', async () => {
+    it('records an agent call from its connect to the settlement, inside the settlement transaction', async () => {
       claimVoiceHold.mockResolvedValue({ billedCredits: null, payerId: 'payer' });
 
       await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(30) }, at(90), 'end');
@@ -213,7 +214,8 @@ describe('settleVoiceHold', () => {
         chargedCredits: 120,
         holdStartedAt: STARTED,
       });
-      expect(incrementCredits.mock.invocationCallOrder[0]).toBeLessThan(recordVoiceCall.mock.invocationCallOrder[0]);
+      expect(claimVoiceHold.mock.invocationCallOrder[0]).toBeLessThan(recordVoiceCall.mock.invocationCallOrder[0]);
+      expect(recordVoiceCall.mock.invocationCallOrder[0]).toBeLessThan(logInfo.mock.invocationCallOrder[0]);
     });
 
     it('records a swept realtime call from its first billed response, not from the hold start', async () => {
@@ -244,12 +246,70 @@ describe('settleVoiceHold', () => {
       expect(recordVoiceCall).not.toHaveBeenCalled();
     });
 
-    it('still settles when the record write fails', async () => {
-      recordVoiceCall.mockRejectedValue(new Error('db down'));
+    it('fails the settlement, so the hold stays open for the sweep, when the record write fails transiently', async () => {
+      const writeConflict = Object.assign(new Error('write conflict'), { errorLabels: ['TransientTransactionError'] });
+      recordVoiceCall.mockRejectedValue(writeConflict);
 
-      const result = await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end');
+      await expect(settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end')).rejects.toThrow(
+        'write conflict'
+      );
 
-      expect(result).toMatchObject({ settled: true, chargedCredits: 120 });
+      expect(recordVoiceCall).toHaveBeenCalledTimes(1);
+      expect(incrementCredits).not.toHaveBeenCalled();
+      expect(logInfo).not.toHaveBeenCalled();
+      expect(recordUsageEvent).not.toHaveBeenCalled();
+      expect(findSpendState).not.toHaveBeenCalled();
+    });
+
+    it('fails the settlement when the record write loses its connection', async () => {
+      recordVoiceCall.mockRejectedValue(Object.assign(new Error('socket closed'), { name: 'MongoNetworkError' }));
+
+      await expect(settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'end')).rejects.toThrow(
+        'socket closed'
+      );
+
+      expect(recordVoiceCall).toHaveBeenCalledTimes(1);
+      expect(incrementCredits).not.toHaveBeenCalled();
+    });
+
+    it('logs and settles without the row when the record write fails in a way no retry can fix', async () => {
+      recordVoiceCall.mockRejectedValue(new Error('validation failed'));
+
+      const settlement = await settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'sweep');
+
+      expect(settlement).toMatchObject({ settled: true, chargedCredits: 120, refundedCredits: 480 });
+      expect(recordVoiceCall).toHaveBeenCalledTimes(1);
+      expect(incrementCredits).toHaveBeenCalledTimes(1);
+      expect(incrementCredits).toHaveBeenCalledWith('u1', 480);
+      expect(logError).toHaveBeenCalledWith(
+        'failed to record finished voice call, settling without it',
+        expect.objectContaining({ sessionId: 's1' })
+      );
+    });
+
+    it('rethrows a failure outside the record write without settling again', async () => {
+      incrementCredits.mockRejectedValue(new Error('refund failed'));
+
+      await expect(settleVoiceHold({ ...HOLD, voiceConnectedAt: at(0) }, at(60), 'sweep')).rejects.toThrow(
+        'refund failed'
+      );
+
+      expect(claimVoiceHold).toHaveBeenCalledTimes(1);
+      expect(recordVoiceCall).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes one row and moves credits once when the same hold is settled again', async () => {
+      const hold = { ...HOLD, voiceConnectedAt: at(0) };
+      claimVoiceHold.mockResolvedValueOnce({ billedCredits: null }).mockResolvedValue(null);
+
+      const first = await settleVoiceHold(hold, at(60), 'end');
+      const repeat = await settleVoiceHold(hold, at(60), 'sweep');
+
+      expect(first).toMatchObject({ settled: true, chargedCredits: 120 });
+      expect(repeat).toEqual({ settled: false });
+      expect(recordVoiceCall).toHaveBeenCalledTimes(1);
+      expect(incrementCredits).toHaveBeenCalledTimes(1);
+      expect(createTransaction).toHaveBeenCalledTimes(1);
     });
   });
 
