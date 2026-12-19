@@ -23,7 +23,7 @@ export interface LakeFeedFileAddedItem {
 }
 
 /**
- * A finished research run, timed by its `createdAt` (start). `run` is the full record and is sent to
+ * A finished research run, timed by its `completedAt` (finish). `run` is the full record and is sent to
  * a manager only; a reader gets `addedCount` alone.
  */
 export interface LakeFeedRunFinishedItem {

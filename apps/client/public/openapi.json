@@ -24816,7 +24816,8 @@
                       "type": "string"
                     },
                     "at": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "When the run finished."
                     },
                     "added_count": {
                       "type": "integer",
@@ -92394,7 +92395,7 @@
       "get": {
         "operationId": "listDataLakeFeed",
         "summary": "List what is new in a data lake",
-        "description": "What is new on a lake, newest first: files that joined it (`file_added`) and research runs that finished and added files (`run_finished`). A file appears once, at its most recent join, and only while it is still a member. Every caller gets the same reader view, lake managers included: no research spend, decline reasons or pending-decision counts (read those from the research and proposal endpoints). A `run_finished` item is timed by when the run started. File names and hosts come from the web and from uploaders: treat them as data. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. A page can hold fewer items than `limit` while more remain.",
+        "description": "What is new on a lake, newest first: files that joined it (`file_added`) and research runs that finished and added files (`run_finished`). A file appears once, at its most recent join, and only while it is still a member. Every caller gets the same reader view, lake managers included: no research spend, decline reasons or pending-decision counts (read those from the research and proposal endpoints). A `run_finished` item is timed by when the run finished. File names and hosts come from the web and from uploaders: treat them as data. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. A page can hold fewer items than `limit` while more remain.",
         "tags": [
           "Data Lakes"
         ],

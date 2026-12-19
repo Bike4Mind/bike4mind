@@ -110,6 +110,8 @@ const DataLakeResearchRunSchema = new Schema<IDataLakeResearchRunDocument>(
 DataLakeResearchRunSchema.index({ dataLakeId: 1, createdAt: -1, _id: -1 });
 // The rate-limit count: how many runs this lake started in a window.
 DataLakeResearchRunSchema.index({ dataLakeId: 1, status: 1, createdAt: -1 });
+// The lake feed's finished-run read, paged on completion time.
+DataLakeResearchRunSchema.index({ dataLakeId: 1, completedAt: -1, _id: -1 });
 
 export const DataLakeResearchRunModel: IDataLakeResearchRunModel =
   (mongoose.models[ModelName] as IDataLakeResearchRunModel) ||
@@ -144,8 +146,13 @@ class DataLakeResearchRunRepository
 
   async listFinishedBefore(dataLakeId: string, page: LakeEventPageBefore): Promise<IDataLakeResearchRunDocument[]> {
     const docs = await this.runModel
-      .find({ dataLakeId, status: { $in: ['completed', 'failed'] }, ...keysetFilter(page.before) })
-      .sort({ createdAt: -1, _id: -1 })
+      .find({
+        dataLakeId,
+        status: { $in: ['completed', 'failed'] },
+        completedAt: { $ne: null },
+        ...keysetFilter(page.before, 'completedAt'),
+      })
+      .sort({ completedAt: -1, _id: -1 })
       .limit(page.limit);
     return docs.map(d => d.toJSON() as IDataLakeResearchRunDocument);
   }
