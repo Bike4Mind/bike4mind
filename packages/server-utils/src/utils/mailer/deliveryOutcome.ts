@@ -5,13 +5,21 @@ import { reconcileEmailJob } from '../../email/reconcileEmailJob';
 import type { EmailDeliveryRef } from '../eventBus';
 
 /**
- * Writes a send's outcome back to what it was sent for. Never throws: the mail has already gone
- * (or failed), and a throw from the email-send worker would make EventBridge send it again.
+ * Writes a send's outcome back to what it was sent for. Never throws by default: the mail has already
+ * gone (or failed), and a throw from the email-send worker would make EventBridge send it again.
+ * `throwOnWriteError` rethrows a failed outcome write (not a failed recount), for a caller about to
+ * acknowledge an event that sent nothing.
  */
-export async function recordEmailDeliveryOutcome(ref: EmailDeliveryRef, outcome: EmailDeliveryOutcome): Promise<void> {
+export async function recordEmailDeliveryOutcome(
+  ref: EmailDeliveryRef,
+  outcome: EmailDeliveryOutcome,
+  { throwOnWriteError = false }: { throwOnWriteError?: boolean } = {}
+): Promise<void> {
+  let written = false;
   try {
     if (ref.kind === 'emailAttempt') {
       const jobId = await emailSendAttemptRepository.recordDeliveryOutcome(ref.attemptId, outcome);
+      written = true;
       if (jobId) await reconcileEmailJob(jobId);
     } else {
       await imageModerationIncidentRepository.recordAlertDelivery(ref.incidentId, ref.alert, outcome);
@@ -19,6 +27,7 @@ export async function recordEmailDeliveryOutcome(ref: EmailDeliveryRef, outcome:
   } catch (e: unknown) {
     const id = ref.kind === 'emailAttempt' ? ref.attemptId : ref.incidentId;
     Logger.error(`Delivery outcome not recorded for ${ref.kind} ${id}: ${e instanceof Error ? e.message : String(e)}`);
+    if (throwOnWriteError && !written) throw e;
   }
 }
 

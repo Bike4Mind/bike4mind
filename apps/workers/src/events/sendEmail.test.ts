@@ -362,10 +362,18 @@ describe('delivery outcome write-back', () => {
     vi.stubEnv('MAIL_SINK_DOMAINS', 'test.com');
     await expect(sendWithRef('qa@test.com')).resolves.toBeUndefined();
     expect(mocks.send).not.toHaveBeenCalled();
-    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(ref, {
-      ok: false,
-      error: 'Recipient domain is not delivered on this stage',
-    });
+    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(
+      ref,
+      { ok: false, error: 'Recipient domain is not delivered on this stage' },
+      { throwOnWriteError: true }
+    );
+  });
+
+  it('throws when the sink-domain skip cannot be recorded, so the event retries', async () => {
+    vi.stubEnv('MAIL_SINK_DOMAINS', 'test.com');
+    mocks.recordOutcome.mockRejectedValueOnce(new Error('db down'));
+    await expect(sendWithRef('qa@test.com')).rejects.toThrow('db down');
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -439,7 +447,18 @@ describe('send-rate cap', () => {
     mocks.acquire.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
     await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref });
     expect(mocks.send).not.toHaveBeenCalled();
-    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(ref, { ok: false, error: expect.any(String) });
+    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(
+      ref,
+      { ok: false, error: expect.any(String) },
+      { throwOnWriteError: true }
+    );
+  });
+
+  it('throws when a deferred campaign attempt cannot be recorded as failed, so the event retries', async () => {
+    mocks.acquire.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+    mocks.recordOutcome.mockRejectedValueOnce(new Error('db down'));
+    await expect(deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref })).rejects.toThrow('db down');
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it('takes no slot for a sink-domain recipient', async () => {
