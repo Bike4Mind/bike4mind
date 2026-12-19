@@ -1145,6 +1145,64 @@ function holdsUnlistedOperandSubstitution(root: Node): boolean {
 }
 
 /**
+ * Node types a comment may sit under and still be a comment to every bash: statement containers, the words
+ * and redirects that carry a substitution, and the array literal. Any other ancestor (a subscript, an
+ * arithmetic expansion, a `[[ ]]` test) is text bash scans for its own closing bracket, so a `#` there may
+ * not be a comment and the text after it may run unlisted.
+ */
+const COMMENT_CONTAINERS = new Set([
+  'program',
+  'list',
+  'pipeline',
+  'command',
+  'negated_command',
+  'redirected_statement',
+  'subshell',
+  'compound_statement',
+  'if_statement',
+  'elif_clause',
+  'else_clause',
+  'for_statement',
+  'while_statement',
+  'case_statement',
+  'case_item',
+  'do_group',
+  'function_definition',
+  'array',
+  'variable_assignment',
+  'declaration_command',
+  'string',
+  'concatenation',
+  'file_redirect',
+  'command_substitution',
+]);
+
+/**
+ * Whether the script has a comment bash may not read as one. Allowlist: every ancestor up to the root must be
+ * a container above, none may be a process substitution, and the
+ * character before the `#` must be the start of the script or a blank (space, tab, newline), or, outside any
+ * substitution, one of `; & | (`. Bash starts a comment only where a word starts, and bash 3.2, the macOS
+ * `/bin/bash`, takes a `#` glued to a character inside `$( )` or `<( )` as an ordinary character. In a `${ }`
+ * operand the parse has no comment node; the operand-substitution rule reads those.
+ */
+function holdsUntrustedComment(root: Node, command: string): boolean {
+  return root.descendantsOfType('comment').some(comment => {
+    if (comment === null) return false;
+    let insideSubstitution = false;
+    for (let up = comment.parent; up !== null; up = up.parent) {
+      if (!COMMENT_CONTAINERS.has(up.type)) return true;
+      if (up.type === 'command_substitution') insideSubstitution = true;
+      // Bash 3.2 ends a process substitution at the first `)`, even inside a comment.
+      if (up.type === 'process_substitution') return true;
+    }
+    if (comment.startIndex === 0) return false;
+    const before = command.charAt(comment.startIndex - 1);
+    if (' \t\n'.includes(before)) return false;
+    return insideSubstitution || !';&|('.includes(before);
+  });
+}
+
+/**
  * Whether the script can assign a variable whose name the text does not spell out: an ANSI-C quote, the
  * alias and command hash tables, a nameref, or a computed or brace-expanded name given to a builtin that
  * assigns by name. `text` has its quotes and backslashes removed.
@@ -11553,7 +11611,7 @@ export async function scanShell(
       }
     }
     if (homeGuessed) return null;
-    if (holdsUnlistedOperandSubstitution(tree.rootNode)) {
+    if (holdsUnlistedOperandSubstitution(tree.rootNode) || holdsUntrustedComment(tree.rootNode, command)) {
       unreadCode = true;
       unreadOperands++;
     }
