@@ -170,6 +170,25 @@ describe('scripts/repo-guards.sh', () => {
     }
   });
 
+  it('locally skips the python suites unless the change touches scripts/ or .github/', () => {
+    const dir = makeSandbox(['test_selfhost_backup.py']);
+    const git = (...args: string[]) =>
+      spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+        cwd: dir,
+        encoding: 'utf8',
+      });
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-qm', 'base');
+    fs.writeFileSync(path.join(dir, 'notes.md'), 'docs only\n');
+    const docsOnly = runGuards(dir, ['--base', 'HEAD']);
+    expect(docsOnly.status).toBe(0);
+    expect(docsOnly.stdout).toMatch(/^skip +selfhost-backup-tests \(nothing under scripts\/ or \.github\/ changed/m);
+    expect(runGuards(dir, ['--base', 'HEAD'], { gha: true }).stdout).toMatch(/^FAIL .* selfhost-backup-tests$/m);
+    fs.writeFileSync(path.join(dir, 'scripts', 'new_helper.py'), '\n');
+    expect(runGuards(dir, ['--base', 'HEAD']).stdout).toMatch(/^FAIL .* selfhost-backup-tests$/m);
+  });
+
   it('runs the compose tests and scans untracked files under GitHub Actions only', () => {
     const failing = ['test_selfhost_production_preflight.py', 'check-no-account-ids.sh'];
     const local = runGuards(makeSandbox(failing), ['--base', 'b']).stdout;

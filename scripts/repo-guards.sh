@@ -10,7 +10,8 @@
 #   --head  the change tip for the migration-id check. Empty skips that check, as CI does outside
 #           pull_request. Default: HEAD.
 #
-# Runs every check even after one fails, then repeats each failure's output and exits 1.
+# Runs every check in parallel (they are independent and mostly wait on I/O), prints each result
+# in order, then repeats each failure's output and exits 1.
 # actionlint stays a CI step: a local version other than CI's pinned one would fail pushes on
 # workflows the change never touched.
 set -o pipefail
@@ -51,38 +52,74 @@ trap 'rm -rf "$logs"' EXIT
 
 failed=()
 count=0
+labels=()
+commands=()
+skipped=()
 
-# check <label> <command...>
+# check <label> <command...>: starts the check in the background; report() collects it.
 check() {
   local label=$1
   shift
   count=$((count + 1))
-  local log="$logs/$count.log"
-  local start=$SECONDS
-  "$@" >"$log" 2>&1
-  local status=$?
-  local took=$((SECONDS - start))
-  if [ -n "$gha" ]; then
-    echo "::group::$label (${took}s)"
-    cat "$log"
-    echo "::endgroup::"
-  fi
-  if [ "$status" -eq 0 ]; then
-    printf 'ok    %4ss  %s\n' "$took" "$label"
-  else
-    printf 'FAIL  %4ss  %s\n' "$took" "$label"
-    [ -n "$gha" ] && echo "::error title=Repo Guards / $label::$* exited $status"
-    failed+=("$count|$label|$*")
-  fi
+  labels[count]=$label
+  commands[count]="$*"
+  (
+    start=$SECONDS
+    "$@" >"$logs/$count.log" 2>&1
+    echo "$? $((SECONDS - start))" >"$logs/$count.status"
+  ) &
 }
 
 skip() {
-  printf 'skip         %s (%s)\n' "$1" "$2"
+  count=$((count + 1))
+  labels[count]=$1
+  skipped[count]=$2
+}
+
+# Waits for every check, then prints the results in the order they were declared.
+report() {
+  wait
+  local i status took
+  for ((i = 1; i <= count; i++)); do
+    if [ -n "${skipped[i]:-}" ]; then
+      printf 'skip         %s (%s)\n' "${labels[i]}" "${skipped[i]}"
+      continue
+    fi
+    read -r status took <"$logs/$i.status"
+    if [ -n "$gha" ]; then
+      echo "::group::${labels[i]} (${took}s)"
+      cat "$logs/$i.log"
+      echo "::endgroup::"
+    fi
+    if [ "$status" -eq 0 ]; then
+      printf 'ok    %4ss  %s\n' "$took" "${labels[i]}"
+    else
+      printf 'FAIL  %4ss  %s\n' "$took" "${labels[i]}"
+      [ -n "$gha" ] && echo "::error title=Repo Guards / ${labels[i]}::${commands[i]} exited $status"
+      failed+=("$i|${labels[i]}|${commands[i]}")
+    fi
+  done
 }
 
 # check_with_base <label> <command...>: skipped locally when there is no base.
 check_with_base() {
   if [ -n "$nobase" ]; then skip "$1" "$nobase"; else check "$@"; fi
+}
+
+# The python unittest suites below test scripts under scripts/ (and one .github action). Locally
+# they run only when the change touches scripts/ or .github/; CI, a local run with no base, and a
+# base git cannot diff against always run them.
+suites_reason=
+if [ -z "$gha" ] && [ -n "$base" ] && changed=$(git diff --no-renames --name-only "$base" 2>/dev/null) &&
+  untracked=$(git ls-files --others --exclude-standard 2>/dev/null); then
+  if ! printf '%s\n%s\n' "$changed" "$untracked" | grep -qE '^(scripts|\.github)/'; then
+    suites_reason='nothing under scripts/ or .github/ changed; CI runs it'
+  fi
+fi
+
+# check_suite <label> <command...>: skipped locally when the change cannot reach the suite.
+check_suite() {
+  if [ -n "$suites_reason" ]; then skip "$1" "$suites_reason"; else check "$@"; fi
 }
 
 check no-baseapi bash scripts/check-no-baseapi.sh
@@ -114,12 +151,12 @@ check no-run-interpolation python3 scripts/check-no-run-interpolation.py
 # fails them, so they run on CI's runner only.
 preflight_env=()
 [ -n "$gha" ] && preflight_env=(B4M_PREFLIGHT_COMPOSE_TESTS=1)
-check selfhost-preflight-tests env "${preflight_env[@]}" \
+check_suite selfhost-preflight-tests env "${preflight_env[@]}" \
   python3 -m unittest discover -v -s scripts -p 'test_selfhost_production_preflight.py'
-check selfhost-backup-tests python3 -m unittest discover -v -s scripts -p 'test_selfhost_backup.py'
-check selfhost-chunk-pipeline-tests python3 -m unittest discover -v -s scripts -p 'test_verify_selfhost_chunk_pipeline.py'
-check native-openapi-drift-tests python3 -m unittest discover -v -s scripts -p 'test_check_native_openapi_drift.py'
-check playwright-install-tests python3 -m unittest discover -v -s scripts -p 'test_install_playwright_chromium.py'
+check_suite selfhost-backup-tests python3 -m unittest discover -v -s scripts -p 'test_selfhost_backup.py'
+check_suite selfhost-chunk-pipeline-tests python3 -m unittest discover -v -s scripts -p 'test_verify_selfhost_chunk_pipeline.py'
+check_suite native-openapi-drift-tests python3 -m unittest discover -v -s scripts -p 'test_check_native_openapi_drift.py'
+check_suite playwright-install-tests python3 -m unittest discover -v -s scripts -p 'test_install_playwright_chromium.py'
 # CI sets DENY_ACCOUNT_IDS and DENY_BRAND_DOMAINS; unset, those two categories are skipped.
 # Locally tracked files only, so a scratch file cannot fail a push; CI's checkout has no others.
 account_ids_args=()
@@ -130,6 +167,8 @@ if [ -f scripts/check-export-ignore.sh ]; then
 else
   skip export-ignore 'check-export-ignore.sh absent in a post-cut snapshot'
 fi
+
+report
 
 if [ ${#failed[@]} -eq 0 ]; then
   echo "repo-guards: all checks passed."
