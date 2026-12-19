@@ -121,6 +121,27 @@ describe('GET /api/admin/users/export', () => {
     expect(mockExport.mock.calls[0][1]).toEqual({ canReadPlans });
   });
 
+  it('passes the account-type flags and activity windows through to the export', async () => {
+    const filter = {
+      isInternal: 'yes',
+      isSynthetic: 'no',
+      lastActiveFrom: '2026-10-01T00:00:00.000Z',
+      lastActiveTo: '2026-10-08T00:00:00.000Z',
+      firstValueFrom: '2026-09-01T00:00:00.000Z',
+      firstValueTo: '2026-10-01T00:00:00.000Z',
+    };
+    expect((await call(filter))._getStatusCode()).toBe(200);
+    expect(mockExport.mock.calls[0][0]).toMatchObject(filter);
+  });
+
+  it.each([
+    [{ lastActiveFrom: '2026-10-01T00:00:00.000Z' }],
+    [{ firstValueFrom: '2026-10-08T00:00:00.000Z', firstValueTo: '2026-10-01T00:00:00.000Z' }],
+  ])('rejects a half-set or reversed activity window %j with 400', async query => {
+    expect((await call(query))._getStatusCode()).toBe(400);
+    expect(mockExport).not.toHaveBeenCalled();
+  });
+
   it("accepts up to 50 tags, past qs's default array limit of 20", async () => {
     const tags = Array.from({ length: 50 }, (_, index) => `tag${index}`);
     const query = Object.fromEntries(tags.map((tag, index) => [`tags[${index}]`, tag]));

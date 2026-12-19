@@ -43,10 +43,12 @@ describe('exportUsersCsv', () => {
     respondWith([makeUser({ loginCount: 3, lastLoginAt: '2026-06-01T00:00:00.000Z' })]);
     await exportUsersCsv({});
     expect(writtenLines()[0]).toBe(
-      '"Name","Organization","Username","Email","Logins","Last Login","Created At","Is Admin","Is Banned"'
+      '"Name","Organization","Username","Email","Logins","Last Login","Created At","Is Admin","Is Banned",' +
+        '"Email Verified","Last Active","First Value","Is Internal","Is Synthetic"'
     );
     expect(dataRow()).toBe(
-      '"Ada","Acme","ada","ada@example.com","3","2026-06-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","No","No"'
+      '"Ada","Acme","ada","ada@example.com","3","2026-06-01T00:00:00.000Z","2026-01-01T00:00:00.000Z","No","No",' +
+        '"No","","","No","No"'
     );
     expect(downloadData).toHaveBeenCalledWith(expect.any(String), 'users.csv', 'text/csv;charset=utf-8;');
   });
@@ -54,7 +56,23 @@ describe('exportUsersCsv', () => {
   it('leaves the organization blank when there is none', async () => {
     respondWith([makeUser({ organizationName: null })]);
     await exportUsersCsv({});
-    expect(dataRow()).toBe('"Ada","","ada","ada@example.com","0","N/A","2026-01-01T00:00:00.000Z","No","No"');
+    expect(dataRow()).toBe(
+      '"Ada","","ada","ada@example.com","0","N/A","2026-01-01T00:00:00.000Z","No","No","No","","","No","No"'
+    );
+  });
+
+  it('writes the verified, activity and account-type columns', async () => {
+    respondWith([
+      makeUser({
+        emailVerified: true,
+        lastActiveAt: '2026-06-02T00:00:00.000Z',
+        firstValueAt: '2026-01-03T00:00:00.000Z',
+        isInternal: true,
+        isSynthetic: true,
+      }),
+    ]);
+    await exportUsersCsv({});
+    expect(dataRow().endsWith('"Yes","2026-06-02T00:00:00.000Z","2026-01-03T00:00:00.000Z","Yes","Yes"')).toBe(true);
   });
 
   it('defuses a name that a spreadsheet would run as a formula', async () => {

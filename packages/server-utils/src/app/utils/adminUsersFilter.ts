@@ -122,6 +122,9 @@ export const AdminUsersFilterFieldsSchema = z.object({
   signupMethod: z.enum(USER_SIGNUP_METHOD_FILTERS).optional(),
   verified: z.enum(YES_NO_FILTERS).optional(),
   hasApiKey: z.enum(YES_NO_FILTERS).optional(),
+  // An absent flag reads as no.
+  isInternal: z.enum(YES_NO_FILTERS).optional(),
+  isSynthetic: z.enum(YES_NO_FILTERS).optional(),
   signedUp: z.enum(USER_SIGNED_UP_FILTERS).optional(),
   risk: z.enum(USER_RISK_FILTERS).optional(),
   // A created-at window from the signup chart; the end is exclusive.
@@ -157,7 +160,18 @@ export const AdminUsersFilterFieldsSchema = z.object({
   // UTC days with AI activity, both ends inclusive; set together.
   activeFrom: utcDay.optional(),
   activeTo: utcDay.optional(),
+  // User.lastActiveAt and User.firstValueAt windows, distinct from the AI-activity window above; the end
+  // is exclusive and both ends are set together.
+  lastActiveFrom: z.string().datetime().optional(),
+  lastActiveTo: z.string().datetime().optional(),
+  firstValueFrom: z.string().datetime().optional(),
+  firstValueTo: z.string().datetime().optional(),
 });
+
+export const ADMIN_USERS_DATE_RANGES = [
+  ['lastActiveFrom', 'lastActiveTo'],
+  ['firstValueFrom', 'firstValueTo'],
+] as const;
 
 /** Rules across fields, shared by every schema built on AdminUsersFilterFieldsSchema. */
 export function refineAdminUsersFilter(filter: z.infer<typeof AdminUsersFilterFieldsSchema>, ctx: z.RefinementCtx) {
@@ -195,6 +209,20 @@ export function refineAdminUsersFilter(filter: z.infer<typeof AdminUsersFilterFi
           message: `With ${cohortKeys.join(' or ')}, the created window must end after it starts and span at most ${COHORT_WINDOW_MAX_DAYS} days`,
         });
       }
+    }
+  }
+  for (const [fromKey, toKey] of ADMIN_USERS_DATE_RANGES) {
+    const from = filter[fromKey];
+    const to = filter[toKey];
+    if (from === undefined && to === undefined) continue;
+    if (from === undefined || to === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [from === undefined ? fromKey : toKey],
+        message: `${fromKey} and ${toKey} must be set together`,
+      });
+    } else if (!(Date.parse(to) > Date.parse(from))) {
+      ctx.addIssue({ code: 'custom', path: [toKey], message: `${toKey} must be after ${fromKey}` });
     }
   }
   if (filter.activeFrom === undefined && filter.activeTo === undefined) return;
