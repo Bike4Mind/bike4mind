@@ -2940,6 +2940,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     },
     preferredVoice: { type: String, default: null },
     voiceOverrideId: { type: String, default: null },
+    preferredRealtimeVoice: { type: String, default: null },
+    assistantName: { type: String, default: null },
     voiceSystemPromptOverride: { type: String, default: null },
     preferredReasoningEffort: {
       type: String,

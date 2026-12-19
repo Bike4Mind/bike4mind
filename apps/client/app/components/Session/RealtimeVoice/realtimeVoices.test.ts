@@ -4,6 +4,7 @@ import {
   canSwitchMidCall,
   getPreferredVoiceId,
   missesVoice,
+  resolveSavedVoiceId,
   stripVoiceTags,
   useRealtimeVoicePreference,
   voiceSwitchNote,
@@ -27,7 +28,7 @@ describe('realtime voices', () => {
     expect(getPreferredVoiceId()).toBeNull();
   });
 
-  it('returns the chosen voice, and keeps it out of storage since each call starts afresh', () => {
+  it('returns the chosen voice, and keeps it out of storage since the saved voice lives on the user', () => {
     const chosen = REALTIME_VOICES[1].id;
     useRealtimeVoicePreference.getState().setVoiceId(chosen);
 
@@ -38,6 +39,17 @@ describe('realtime voices', () => {
   it("falls back to the agent's own voice when the chosen one is no longer offered", () => {
     useRealtimeVoicePreference.getState().setVoiceId('removed-voice');
     expect(getPreferredVoiceId()).toBeNull();
+  });
+
+  describe('a saved voice', () => {
+    it('is kept while it is on the list', () => {
+      const sarah = REALTIME_VOICES[1].id;
+      expect(resolveSavedVoiceId(sarah)).toBe(sarah);
+    });
+
+    it.each([null, undefined, '', 'removed-voice'])("falls back to the agent's own voice for %j", saved => {
+      expect(resolveSavedVoiceId(saved)).toBeNull();
+    });
   });
 
   it('gives every voice its own label', () => {

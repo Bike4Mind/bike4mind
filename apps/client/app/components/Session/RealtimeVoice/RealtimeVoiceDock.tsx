@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { api } from '@client/app/contexts/ApiContext';
+import { useUser } from '@client/app/contexts/UserContext';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { CALL_DOCK_ATTR, getCallBarKind, getDockState } from './callBarState';
@@ -18,6 +20,38 @@ const sameLook = (a: CallLook, b: CallLook) =>
 // A swipe can rest on a card for a moment on its way past; only a pick that stays this long moves the call,
 // since a run of switches in a row leaves the agent unsure which voice to use.
 const VOICE_SWITCH_SETTLE_MS = 1_000;
+
+// The pick last sent while its save is in flight: the user record only changes once a save lands, so a quick
+// second pick would compare against the old value and be skipped as unchanged.
+let lastRequested: { id: string | null } | null = null;
+// Bumped by every save. Only the latest one may touch the user record or the marker, so an older response
+// that lands late cannot restore an older pick.
+let saveSeq = 0;
+
+/** Forgets the saves in flight, so a response still on its way is ignored. For tests. */
+export function resetRealtimeVoiceSaves(): void {
+  lastRequested = null;
+  saveSeq++;
+}
+
+// Saved in the background: a failed save must not hold up or interrupt the call.
+async function saveRealtimeVoice(id: string | null): Promise<void> {
+  const { currentUser, setCurrentUser } = useUser.getState();
+  if (!currentUser) return;
+  const saved = lastRequested ? lastRequested.id : (currentUser.preferredRealtimeVoice ?? null);
+  if (saved === id) return;
+  lastRequested = { id };
+  const seq = ++saveSeq;
+  try {
+    const response = await api.put(`/api/users/${currentUser.id}/update`, { preferredRealtimeVoice: id });
+    if (seq === saveSeq) setCurrentUser(response.data);
+  } catch (error) {
+    console.error('Failed to save live call voice:', error);
+  } finally {
+    // Settled: the user record is the truth again, and a failed pick can be tried again.
+    if (seq === saveSeq) lastRequested = null;
+  }
+}
 
 const Dock: React.FC = () => {
   const phase = useRealtimeVoiceStore(s => s.phase);
@@ -42,7 +76,7 @@ const Dock: React.FC = () => {
   const switchVoiceNow = (id: string | null) => {
     if (switchTimerRef.current) clearTimeout(switchTimerRef.current);
     switchTimerRef.current = null;
-    switchVoice(id);
+    if (switchVoice(id)) void saveRealtimeVoice(id);
   };
   useEffect(
     () => () => {

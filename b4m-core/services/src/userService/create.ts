@@ -145,6 +145,8 @@ export async function createUser(
     photoUrl: record?.photoUrl ?? null,
     showCreditsUsed: true,
     preferredVoice: null,
+    preferredRealtimeVoice: null,
+    assistantName: null,
     preferredReasoningEffort: 'auto',
     lastCreditsPurchasedAt: null,
   };

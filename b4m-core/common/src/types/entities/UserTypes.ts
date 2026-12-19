@@ -993,6 +993,12 @@ export interface IUser extends ICreditHolder {
    */
   voiceOverrideId?: string | null;
 
+  /** ElevenLabs voice id for realtime calls; null is the agent's own voice. */
+  preferredRealtimeVoice?: string | null;
+
+  /** What the user calls the assistant on a live call; null is no name. */
+  assistantName?: string | null;
+
   /**
    * Per-user system prompt override. Applied on top of the active voice agent
    * at session start as `overrides.agent.prompt.prompt`. When unset, the
