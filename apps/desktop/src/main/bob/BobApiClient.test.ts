@@ -1,7 +1,7 @@
 import { SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
-import { BobApiClient, BobApiError } from './BobApiClient';
+import { BobApiClient, BobApiError, nextHistoryCursor } from './BobApiClient';
 
 const RUN_ID = '0b9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
 
@@ -381,6 +381,109 @@ describe('BobApiClient', () => {
     expect(await clientWith({ post: none }).classify('acme.io')).toBeNull();
     const limited = vi.fn().mockRejectedValue(httpError(429, { ok: false, error: 'Too many suggestions.' }));
     expect((await failureOf(clientWith({ post: limited }).classify('acme.io'))).message).toBe('Too many suggestions.');
+  });
+
+  describe('history', () => {
+    const OTHER_ID = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+    const single = (runId: string, createdAt: string, favorite = false) => ({
+      kind: 'run',
+      runId,
+      url: 'https://acme.io',
+      createdAt,
+      favorite,
+    });
+    const comparison = {
+      kind: 'comparison',
+      comparisonId: OTHER_ID,
+      you: 'https://acme.io',
+      them: 'https://rival.io',
+      youRunId: RUN_ID,
+      themRunId: OTHER_ID,
+      createdAt: '2026-12-17T00:00:00.000Z',
+      favorite: false,
+    };
+
+    it('lists the recent page with favorites and builds the cursor past its oldest single', async () => {
+      const get = vi.fn().mockResolvedValue({
+        ok: true,
+        runs: [
+          single(OTHER_ID, '2026-12-01T00:00:00.000Z', true),
+          { ...single(RUN_ID, '2026-12-10T00:00:00.000Z'), secret: 'x' },
+          comparison,
+          { kind: 'mystery' },
+        ],
+        more: true,
+      });
+      const page = await clientWith({ get }).listHistory('recent');
+      expect(get.mock.calls[0][1].params).toEqual({ list: 'recent', limit: 20, favorites: 1 });
+      expect(page.rows.map(row => row.kind)).toEqual(['run', 'run', 'comparison']);
+      expect(page.rows[1]).not.toHaveProperty('secret');
+      expect(page.cursor).toEqual({ before: '2026-12-10T00:00:00.001Z', exclude: [RUN_ID] });
+    });
+
+    it('sends the cursor for an older page, and none once the server says no more', async () => {
+      const get = vi.fn().mockResolvedValue({ ok: true, runs: [], more: false });
+      const page = await clientWith({ get }).listHistory('recent', {
+        before: '2026-12-10T00:00:00.001Z',
+        exclude: [RUN_ID],
+      });
+      expect(get.mock.calls[0][1].params).toMatchObject({ before: '2026-12-10T00:00:00.001Z', exclude: RUN_ID });
+      expect(page.cursor).toBeNull();
+    });
+
+    it('reads the archived list whole, without favorites or a cursor', async () => {
+      const get = vi.fn().mockResolvedValue({ ok: true, runs: [single(RUN_ID, '2026-12-10T00:00:00.000Z')] });
+      const page = await clientWith({ get }).listHistory('archived');
+      expect(get.mock.calls[0][1].params).toEqual({ list: 'archived', limit: 200 });
+      expect(page.cursor).toBeNull();
+    });
+
+    it('fails a list answered in another shape', async () => {
+      const get = vi.fn().mockResolvedValue({ ok: true, items: [] });
+      expect((await failureOf(clientWith({ get }).listHistory('recent'))).kind).toBe('failed');
+    });
+
+    it('carries the excluded ids on when two pages share an edge', () => {
+      const prev = { before: '2026-12-10T00:00:00.001Z', exclude: [RUN_ID] };
+      const rows = [single(OTHER_ID, '2026-12-10T00:00:00.000Z')] as Parameters<typeof nextHistoryCursor>[1];
+      expect(nextHistoryCursor(prev, rows, true)).toEqual({ before: prev.before, exclude: [RUN_ID, OTHER_ID] });
+      expect(nextHistoryCursor(prev, [], true)).toBeNull();
+    });
+  });
+
+  it('patches a run and keeps a full Favorites as a refusal', async () => {
+    const patch = vi.fn().mockResolvedValue({ data: { ok: true, favorite: true } });
+    await clientWith({ getAxiosInstance: () => ({ patch }) }).updateRun(RUN_ID, { favorite: true });
+    expect(patch.mock.calls[0][0]).toBe('/api/premium-bob/bob-run');
+    expect(patch.mock.calls[0][1]).toEqual({ favorite: true });
+    expect(patch.mock.calls[0][2].params).toEqual({ id: RUN_ID });
+
+    const line = 'Favorites holds 50 reports and comparisons, archived ones included.';
+    const full = vi.fn().mockRejectedValue(httpError(409, { ok: false, error: line }));
+    const error = await failureOf(
+      clientWith({ getAxiosInstance: () => ({ patch: full }) }).updateRun(RUN_ID, { favorite: true })
+    );
+    expect(error.toFailure()).toEqual({ ok: false, kind: 'refused', error: line });
+  });
+
+  it('deletes a run, treats one already gone as done, and refuses one still reading', async () => {
+    const del = vi.fn().mockResolvedValue({ ok: true });
+    await clientWith({ delete: del }).deleteRun(RUN_ID);
+    expect(del.mock.calls[0][0]).toBe('/api/premium-bob/bob-run');
+    expect(del.mock.calls[0][1].params).toEqual({ id: RUN_ID });
+
+    const gone = vi.fn().mockRejectedValue(httpError(404, { ok: false, error: 'Run not found.' }));
+    await expect(clientWith({ delete: gone }).deleteRun(RUN_ID)).resolves.toBeUndefined();
+
+    const line = 'This report is still being read. Delete it once it is finished.';
+    const reading = vi.fn().mockRejectedValue(httpError(409, { ok: false, error: line }));
+    expect((await failureOf(clientWith({ delete: reading }).deleteRun(RUN_ID))).toFailure()).toEqual({
+      ok: false,
+      kind: 'refused',
+      error: line,
+    });
+    const absent = vi.fn().mockRejectedValue(hostUnmatchedRoute());
+    expect((await failureOf(clientWith({ delete: absent }).deleteRun(RUN_ID))).kind).toBe('unavailable');
   });
 
   it('probes availability without starting anything', async () => {

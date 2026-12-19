@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSelection } from '@shared/account';
-import type { BobApi, BobRun, BobRunChangedEvent } from '@shared/bob';
+import type { BobApi, BobHistoryRow, BobRun, BobRunChangedEvent } from '@shared/bob';
 import { BobMain } from './BobPlace';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -89,6 +89,9 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     }),
+    history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [], cursor: null } })),
+    updateRun: vi.fn<BobApi['updateRun']>(async () => ({ ok: true })),
+    deleteRun: vi.fn<BobApi['deleteRun']>(async () => ({ ok: true })),
     ...overrides,
   };
   const push = (event: BobRunChangedEvent) => act(async () => listeners.forEach(listener => listener(event)));
@@ -96,22 +99,40 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
 }
 
 async function typeUrl(value: string) {
-  await act(async () => {
-    const input = byTestId('bob-url-input') as HTMLInputElement;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  await typeInto(byTestId('bob-url-input') as HTMLInputElement, value);
 }
 
 const PANEL_ID = 'cpanel-0123456789abcdef01234567';
 const READER_ID = 'custom-0123456789abcdef01234567';
 const SAVED_PANEL = { id: PANEL_ID, name: 'Buyers', basedOn: 'panel-v2', readers: ['dex', 'raj', READER_ID] };
 
+function inputValue(input: HTMLInputElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 async function typeInto(input: HTMLInputElement, value: string) {
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+  await act(async () => inputValue(input, value));
+}
+
+function setupPayerSwitch() {
+  let notify: (next: AccountSelection) => void = () => {};
+  const organization = { id: 'o1', name: 'Acme', personal: false, credits: 50 };
+  const selection = (selected: typeof PERSONAL): AccountSelection => ({
+    accounts: [PERSONAL, organization],
+    selected,
+    droppedOrganizationId: null,
   });
+  (window as unknown as { b4m: unknown }).b4m = {
+    account: {
+      getSelection: async () => selection(PERSONAL),
+      onSelectionChanged: (listener: (next: AccountSelection) => void) => {
+        notify = listener;
+        return () => {};
+      },
+    },
+  };
+  return () => act(async () => notify(selection(organization)));
 }
 
 async function blurUrl() {
@@ -341,6 +362,59 @@ describe('the Bob place', () => {
     expect(api.start).toHaveBeenCalledWith({ url: 'acme.io', packId: 'news-commentary-v1', packSource: 'router' });
   });
 
+  it('hides a stale offer and rejects its Switch action after the address changes', async () => {
+    const { api } = fakeApi({
+      classify: vi.fn<BobApi['classify']>(async () => ({
+        ok: true,
+        suggestion: { archetype: 'news', suggestedPackId: 'news-commentary-v1', confidence: 'low' },
+      })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await typeUrl('acme.io');
+    await blurUrl();
+    const switchPanel = byTestId('bob-panel-offer-btn');
+    expect(switchPanel).not.toBeNull();
+
+    await act(async () => {
+      inputValue(byTestId('bob-url-input') as HTMLInputElement, 'other.io');
+      switchPanel?.click();
+    });
+
+    expect(byTestId('bob-panel-offer')).toBeNull();
+    expect(byTestId('bob-panel-suggested')).toBeNull();
+    await act(async () => byTestId('bob-start-btn')?.click());
+    expect(api.start).toHaveBeenCalledExactlyOnceWith({
+      url: 'other.io',
+      packId: 'consumer-app-v1',
+      packSource: 'default',
+    });
+  });
+
+  it.each(['low', 'high'] as const)(
+    'drops a selected %s confidence suggestion for a different address',
+    async confidence => {
+      const { api } = fakeApi({
+        classify: vi.fn<BobApi['classify']>(async () => ({
+          ok: true,
+          suggestion: { archetype: 'news', suggestedPackId: 'news-commentary-v1', confidence },
+        })),
+      });
+      await mount(<BobMain api={api} accountKey="a" />);
+      await typeUrl('acme.io');
+      await blurUrl();
+      if (confidence === 'low') await act(async () => byTestId('bob-panel-offer-btn')?.click());
+      expect(byTestId('bob-panel-suggested')).not.toBeNull();
+
+      await start('other.io');
+
+      expect(api.start).toHaveBeenCalledExactlyOnceWith({
+        url: 'other.io',
+        packId: 'consumer-app-v1',
+        packSource: 'default',
+      });
+    }
+  );
+
   it('lists a saved panel on the picker and prices its custom readers on the quota', async () => {
     const { api } = fakeApi({
       panels: vi.fn<BobApi['panels']>(async () => ({ ok: true, panels: [SAVED_PANEL] })),
@@ -459,17 +533,7 @@ describe('the Bob place', () => {
   });
 
   it('reloads the panels and readers when the selected account changes', async () => {
-    let notify: (next: AccountSelection) => void = () => {};
-    const org = { id: 'o1', name: 'Acme', personal: false, credits: 50 };
-    (window as unknown as { b4m: unknown }).b4m = {
-      account: {
-        getSelection: async () => ({ accounts: [PERSONAL, org], selected: PERSONAL, droppedOrganizationId: null }),
-        onSelectionChanged: (listener: (next: AccountSelection) => void) => {
-          notify = listener;
-          return () => {};
-        },
-      },
-    };
+    const switchPayer = setupPayerSwitch();
     const panels = vi
       .fn<BobApi['panels']>()
       .mockResolvedValueOnce({ ok: true, panels: [SAVED_PANEL] })
@@ -480,10 +544,54 @@ describe('the Bob place', () => {
     await act(async () => byTestId('bob-tab-panels')?.click());
     expect(byTestId(`bob-panel-row-${PANEL_ID}`)).not.toBeNull();
 
-    await act(async () => notify({ accounts: [PERSONAL, org], selected: org, droppedOrganizationId: null }));
+    await switchPayer();
     await flush();
     expect(panels).toHaveBeenCalledTimes(2);
     expect(api.readers).toHaveBeenCalledTimes(2);
+    expect(byTestId(`bob-panel-row-${PANEL_ID}`)).toBeNull();
+    expect(byTestId('bob-panels-empty')).not.toBeNull();
+  });
+
+  it('starts without the old custom panel while the new account is loading', async () => {
+    const switchPayer = setupPayerSwitch();
+    const { api } = fakeApi({
+      panels: vi
+        .fn<BobApi['panels']>()
+        .mockResolvedValueOnce({ ok: true, panels: [SAVED_PANEL] })
+        .mockImplementation(() => new Promise(() => {})),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await pickOption('bob-panel-select', 'Yours: Buyers');
+    await typeUrl('acme.io');
+
+    await switchPayer();
+    expect(byTestId('bob-billing')?.textContent).toBe('Billed to Acme');
+    await act(async () => byTestId('bob-start-btn')?.click());
+
+    expect(api.start).toHaveBeenCalledExactlyOnceWith({
+      url: 'acme.io',
+      packId: 'consumer-app-v1',
+      packSource: 'default',
+    });
+  });
+
+  it('keeps a save finishing after an account switch out of the new account', async () => {
+    const switchPayer = setupPayerSwitch();
+    let finish!: (result: Awaited<ReturnType<BobApi['savePanel']>>) => void;
+    const { api } = fakeApi({
+      savePanel: vi.fn<BobApi['savePanel']>(() => new Promise(resolve => (finish = resolve))),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await act(async () => byTestId('bob-tab-panels')?.click());
+    await act(async () => byTestId('bob-panels-new-btn')?.click());
+    await typeInto(byTestId('bob-panel-name-input') as HTMLInputElement, 'Buyers');
+    await act(async () => byTestId('bob-panel-save-btn')?.click());
+    expect(api.savePanel).toHaveBeenCalledTimes(1);
+
+    await switchPayer();
+    expect(byTestId('bob-panel-editor')).toBeNull();
+    await act(async () => finish({ ok: true, panel: SAVED_PANEL }));
+
     expect(byTestId(`bob-panel-row-${PANEL_ID}`)).toBeNull();
     expect(byTestId('bob-panels-empty')).not.toBeNull();
   });
@@ -525,5 +633,54 @@ describe('the Bob place', () => {
     await flush();
     expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
     expect(api.watch).not.toHaveBeenCalled();
+  });
+
+  it('files a newly started read that settles before the first status check', async () => {
+    const { api } = fakeApi({
+      read: vi.fn(async () => ({ ok: true as const, run: run({ status: 'ok', reportMarkdown: 'Done.' }) })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await start();
+
+    expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
+    expect(api.watch).not.toHaveBeenCalled();
+    expect(byTestId('bob-history-row-subtitle')).not.toBeNull();
+    expect(byTestId('bob-history-row-subtitle')?.textContent).not.toBe('Reading');
+  });
+
+  it('keeps a newer selection open when a previous report is deleted', async () => {
+    const otherId = 'f5bae2a3-493d-433f-86dc-f427397bfe16';
+    const rows: BobHistoryRow[] = [RUN_ID, otherId].map(runId => ({
+      kind: 'run',
+      runId,
+      url: 'https://acme.io',
+      createdAt: new Date().toISOString(),
+      favorite: false,
+    }));
+    let respond!: (result: Awaited<ReturnType<BobApi['deleteRun']>>) => void;
+    const { api } = fakeApi({
+      history: vi.fn(async () => ({ ok: true as const, page: { rows, cursor: null } })),
+      read: vi.fn(async (runId: string) => ({ ok: true as const, run: run({ runId, status: 'ok' }) })),
+      deleteRun: vi.fn<BobApi['deleteRun']>(() => new Promise(resolve => (respond = resolve))),
+    });
+    const clickRow = (id: string, element: string) =>
+      act(async () => document.querySelector<HTMLElement>(`[data-row-id="${id}"] [data-testid="${element}"]`)?.click());
+    await mount(<BobMain api={api} accountKey="a" />);
+    await clickRow(RUN_ID, 'bob-history-row-open-btn');
+    expect(api.report).toHaveBeenLastCalledWith(RUN_ID);
+    await clickRow(RUN_ID, 'bob-history-row-menu-btn');
+    await act(async () => byTestId('bob-history-menu-delete')?.click());
+    await act(async () => byTestId('bob-history-delete-confirm-btn')?.click());
+    await act(async () => byTestId('bob-tab-panels')?.click());
+    expect(byTestId('bob-tab-panels')?.getAttribute('aria-selected')).toBe('true');
+    await clickRow(otherId, 'bob-history-row-open-btn');
+    expect(byTestId('bob-tab-read')?.getAttribute('aria-selected')).toBe('true');
+    expect(api.report).toHaveBeenLastCalledWith(otherId);
+    await act(async () => respond({ ok: true }));
+
+    expect(api.deleteRun).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+    expect(byTestId('bob-report')).not.toBeNull();
+    expect(byTestId('bob-start')).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem('b4m.bob.openRun') ?? '{}')).toEqual({ a: otherId });
   });
 });

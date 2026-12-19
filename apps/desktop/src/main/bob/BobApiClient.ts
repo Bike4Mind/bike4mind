@@ -11,6 +11,7 @@ import {
   bobCustomPanelSchema,
   bobCustomReaderSchema,
   bobFullRunSchema,
+  bobHistoryRowSchema,
   bobQuotaSchema,
   bobRecentRowSchema,
   bobRecheckLimitSchema,
@@ -27,6 +28,10 @@ import {
   type BobPackSource,
   type BobPanelSaveRequest,
   type BobReaderFields,
+  type BobHistoryCursor,
+  type BobHistoryList,
+  type BobHistoryPage,
+  type BobHistoryRow,
   type BobQuota,
   type BobRecentRow,
   type BobRecheck,
@@ -58,6 +63,9 @@ const SCREENSHOT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
 // A re-check answers on the request thread within about 20 s; a gateway gives up near 30 s.
 const TIMEOUT_MS = { read: 30_000, start: 90_000, screenshot: 60_000, recheck: 35_000 };
+
+/** The server's per-kind cap on each list: recent pages by 20, archived comes whole up to 200. */
+const HISTORY_LIMIT: Record<BobHistoryList, number> = { recent: 20, archived: 200 };
 
 /** A Bob call that did not succeed, already worded for the renderer. */
 export class BobApiError extends Error {
@@ -250,6 +258,66 @@ export class BobApiClient {
     return parsed.data.run;
   }
 
+  /**
+   * GET bob-run?list=: one page of past runs and comparisons, in the order the server sent them. The recent list
+   * carries favorites first and leaves them out of the rest; an older page holds single-site runs only.
+   */
+  async listHistory(list: BobHistoryList, cursor?: BobHistoryCursor): Promise<BobHistoryPage> {
+    const params: Record<string, string | number> = { list, limit: HISTORY_LIMIT[list] };
+    if (list === 'recent') params.favorites = 1;
+    if (cursor) {
+      params.before = cursor.before;
+      if (cursor.exclude.length > 0) params.exclude = cursor.exclude.join(',');
+    }
+    const response = await this.call('Listing past reads', () =>
+      this.api.get<unknown>(`${BOB_ROUTE}/bob-run`, { params, timeout: TIMEOUT_MS.read })
+    );
+    throwBobRefusal(response);
+    const parsed = z.object({ runs: z.array(z.unknown()), more: z.boolean().optional() }).safeParse(response);
+    if (!parsed.success) {
+      throw new BobApiError('failed', 'This server answered the list in a shape this app does not read.');
+    }
+    const rows = parsed.data.runs.flatMap(row => {
+      const item = bobHistoryRowSchema.safeParse(row);
+      return item.success ? [item.data] : [];
+    });
+    return {
+      rows,
+      cursor: list === 'recent' ? nextHistoryCursor(cursor ?? null, rows, parsed.data.more === true) : null,
+    };
+  }
+
+  /** PATCH bob-run?id=: label, favorite or archive. A 409 is Favorites being full, in Bob's words. */
+  async updateRun(
+    id: string,
+    change: { favorite?: boolean; label?: string | null; archived?: boolean }
+  ): Promise<void> {
+    let response: unknown;
+    try {
+      response = (
+        await this.api
+          .getAxiosInstance()
+          .patch<unknown>(`${BOB_ROUTE}/bob-run`, change, { params: { id }, timeout: TIMEOUT_MS.read })
+      ).data;
+    } catch (error) {
+      throw refusedOn409(error, 'Saving the change');
+    }
+    throwBobRefusal(response);
+  }
+
+  /** DELETE bob-run?id=. A 409 is a run still reading; a 404 is one already gone, so done. */
+  async deleteRun(id: string): Promise<void> {
+    let response: unknown;
+    try {
+      response = await this.api.delete<unknown>(`${BOB_ROUTE}/bob-run`, { params: { id }, timeout: TIMEOUT_MS.read });
+    } catch (error) {
+      const failure = refusedOn409(error, 'Deleting the report');
+      if (failure.kind === 'failed' && failure.status === 404) return;
+      throw failure;
+    }
+    throwBobRefusal(response);
+  }
+
   /** GET bob-recheck?runId=: the run's re-checks, oldest first. */
   async getRechecks(runId: string): Promise<BobRecheck[]> {
     const response = await this.call('Reading the re-checks', () =>
@@ -412,6 +480,34 @@ export class BobApiClient {
       throw toBobError(error, action);
     }
   }
+}
+
+/**
+ * The cursor after a page of the recent list, null unless the server said `more`. It starts 1 ms past the oldest
+ * listed single-site run and leaves out the runs at that instant, carrying them on when two pages share an edge.
+ */
+export function nextHistoryCursor(
+  prev: BobHistoryCursor | null,
+  rows: BobHistoryRow[],
+  more: boolean
+): BobHistoryCursor | null {
+  if (!more) return null;
+  const singles = rows.flatMap(row =>
+    row.kind === 'run' && !row.favorite ? [{ runId: row.runId, at: Date.parse(row.createdAt) }] : []
+  );
+  const times = singles.map(single => single.at).filter(Number.isFinite);
+  if (times.length === 0) return null;
+  const oldest = Math.min(...times);
+  const before = new Date(oldest + 1).toISOString();
+  const edge = singles.filter(single => single.at === oldest).map(single => single.runId);
+  const exclude = prev?.before === before ? [...new Set([...prev.exclude, ...edge])] : edge;
+  return { before, exclude: exclude.slice(-100) };
+}
+
+function refusedOn409(error: unknown, action: string): BobApiError {
+  const failure = toBobError(error, action);
+  if (failure.kind !== 'failed' || failure.status !== 409) return failure;
+  return new BobApiError('refused', failure.message, 409);
 }
 
 function throwBobRefusal(body: unknown): void {

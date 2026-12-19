@@ -63,6 +63,8 @@ describe('the main preload Bob bridge', () => {
       'classify',
       'deletePanel',
       'deleteReader',
+      'deleteRun',
+      'history',
       'onRunChanged',
       'panels',
       'quota',
@@ -76,6 +78,7 @@ describe('the main preload Bob bridge', () => {
       'screenshot',
       'start',
       'unwatch',
+      'updateRun',
       'watch',
     ]);
 
@@ -103,6 +106,11 @@ describe('the main preload Bob bridge', () => {
     await bob.saveReader(reader);
     await bob.deleteReader({ id: 'c' });
     await bob.classify({ url: 'acme.io' });
+    const history = { list: 'recent' };
+    const update = { id: 'r', favorite: true };
+    await bob.history(history);
+    await bob.updateRun(update);
+    await bob.deleteRun('r');
     expect(invoke.mock.calls).toEqual([
       [IPC_CHANNELS.bobAvailability],
       [IPC_CHANNELS.bobStart, request],
@@ -121,6 +129,9 @@ describe('the main preload Bob bridge', () => {
       [IPC_CHANNELS.bobSaveReader, reader],
       [IPC_CHANNELS.bobDeleteReader, { id: 'c' }],
       [IPC_CHANNELS.bobClassify, { url: 'acme.io' }],
+      [IPC_CHANNELS.bobHistory, history],
+      [IPC_CHANNELS.bobUpdateRun, update],
+      [IPC_CHANNELS.bobDeleteRun, 'r'],
     ]);
 
     const listener = vi.fn();

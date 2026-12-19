@@ -51,13 +51,13 @@ export function useBobLists(api: BobApi, payerKey: string | null): BobLists {
   const reload = useCallback(() => setGeneration(value => value + 1), []);
   const updatePanels = useCallback(
     (update: (panels: BobCustomPanel[]) => BobCustomPanel[]) =>
-      setState(current => ({ ...current, panels: update(current.panels ?? []) })),
-    []
+      setState(current => (current.key === key ? { ...current, panels: update(current.panels ?? []) } : current)),
+    [key]
   );
   const updateReaders = useCallback(
     (update: (readers: BobCustomReader[]) => BobCustomReader[]) =>
-      setState(current => ({ ...current, readers: update(current.readers ?? []) })),
-    []
+      setState(current => (current.key === key ? { ...current, readers: update(current.readers ?? []) } : current)),
+    [key]
   );
 
   const current = state.key === key;

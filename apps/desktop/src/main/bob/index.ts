@@ -57,5 +57,8 @@ export function registerBob(auth: AuthService): BobService {
   ipcMain.handle(IPC_CHANNELS.bobSaveReader, (_event, raw: unknown) => service.saveReader(raw));
   ipcMain.handle(IPC_CHANNELS.bobDeleteReader, (_event, raw: unknown) => service.deleteReader(raw));
   ipcMain.handle(IPC_CHANNELS.bobClassify, (_event, raw: unknown) => service.classify(raw));
+  ipcMain.handle(IPC_CHANNELS.bobHistory, (_event, raw: unknown) => service.history(raw));
+  ipcMain.handle(IPC_CHANNELS.bobUpdateRun, (_event, raw: unknown) => service.updateRun(raw));
+  ipcMain.handle(IPC_CHANNELS.bobDeleteRun, (_event, raw: unknown) => service.deleteRun(raw));
   return service;
 }

@@ -258,6 +258,9 @@ export const IPC_CHANNELS = {
   bobSaveReader: 'bob:save-reader',
   bobDeleteReader: 'bob:delete-reader',
   bobClassify: 'bob:classify',
+  bobHistory: 'bob:history',
+  bobUpdateRun: 'bob:update-run',
+  bobDeleteRun: 'bob:delete-run',
   /** main -> renderer push of a watched run's progress. */
   bobRunChanged: 'bob:run-changed',
   productionsList: 'productions:list',
