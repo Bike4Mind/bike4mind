@@ -87,6 +87,10 @@ describe('shell scan: substitution text no node, quote, comment or escape covers
     'echo "`echo "`echo ${y:-\'$(k1)\'}`"`"',
     "echo `k0 \\\\\\''$(k1)''\\\\'`",
     "echo \"`k0 \\\\\\''$(k1)''\\\\'`\"",
+    // A comment inside backticks ends at the next backtick for bash.
+    'echo `: #`; k1\n: `',
+    'x=`: # `; k1\n: `',
+    'echo `echo $(: #`; k1\n)`',
     // A nested backtick substitution.
     'echo `echo \\`k1\\``',
     // A backslash ending a covered node does not hide the text after it.

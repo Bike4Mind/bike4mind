@@ -1167,8 +1167,9 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
   for (const node of root.descendantsOfType(['raw_string', 'ansi_c_string'])) {
     if (node !== null && quotedText(node)) cover(node.startIndex, node.endIndex);
   }
+  // Bash ends a backtick substitution at the next backtick even inside a comment, so one there hides nothing.
   for (const node of root.descendantsOfType('comment')) {
-    if (node !== null) cover(node.startIndex, node.endIndex);
+    if (node !== null && !insideBackticks(node)) cover(node.startIndex, node.endIndex);
   }
   // A backtick substitution has one delimiter at each end; the others open with two characters.
   const backticked = new Set<number>();
