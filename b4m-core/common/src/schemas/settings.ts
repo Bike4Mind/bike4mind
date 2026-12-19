@@ -76,6 +76,7 @@ import {
   type NestedSecretGroup,
 } from './nestedSettingSecrets';
 import { ReleaseNotesConfigSchema } from './releaseNotes';
+import { DEFAULT_REALTIME_VOICES_SETTING, RealtimeVoicesSettingSchema } from './realtimeVoices';
 import {
   DEFAULT_STUDIO_RENDER_PRICING,
   StudioRenderPricingSchema,
@@ -755,6 +756,7 @@ export const SettingKeySchema = z.enum([
   'voiceV2Enabled',
   'voiceRealtimeEnabled',
   'voiceRealtimeAgentId',
+  'voiceRealtimeVoices',
   'elevenLabsServerApiKey',
   'elevenLabsMusicConcurrencyLimit',
   'elevenLabsSoundConcurrencyLimit',
@@ -2639,6 +2641,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'elevenLabsPlanAgentMinutes', order: 12 },
       { key: 'voiceRealtimeEnabled', order: 13 },
       { key: 'voiceRealtimeAgentId', order: 14 },
+      { key: 'voiceRealtimeVoices', order: 15 },
     ],
   },
   XAI: {
@@ -8571,6 +8574,20 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 18,
+  }),
+  // Not userReadable: users get the list through /api/voice/realtime/voices, which drops the voices the
+  // agent cannot speak in.
+  voiceRealtimeVoices: makeObjectSetting({
+    key: 'voiceRealtimeVoices',
+    name: 'Realtime Voice Call Voices',
+    hideFromSettingsList: true, // has its own admin UI (Voice tab)
+    defaultValue: DEFAULT_REALTIME_VOICES_SETTING,
+    description:
+      "The voices offered on realtime voice calls: the agent's own voice, then the voices a call may move to. A voice is offered only while it is enabled and its label is among the agent's supported voices.",
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 19,
+    schema: RealtimeVoicesSettingSchema,
   }),
   elevenLabsServerApiKey: makeStringSetting({
     key: 'elevenLabsServerApiKey',
