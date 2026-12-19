@@ -283,6 +283,7 @@ describe('validation', () => {
     ['a first N that is not a whole number', { firstN: 2.5 }, 'firstN'],
     ['Ends before Starts', { endsAt: new Date(Date.now() - 2 * DAY_MS).toISOString() }, 'endsAt'],
     ['a key that is not a slug', { key: 'Voice Dec' }, 'key'],
+    ['a null Starts, which would otherwise read as 1970', { startsAt: null }, 'startsAt'],
   ])('refuses %s', async (_label, overrides, field) => {
     const campaign = await seedCampaign();
     const response = await call(route.list, 'POST', { body: draftBody(campaign, overrides) });
@@ -581,6 +582,58 @@ describe('state transitions', () => {
       expect.anything(),
       expect.objectContaining({ action: 'settings.gear_promotion.removed' })
     );
+  });
+
+  it('refuses an activation when the draft was edited after its max spend was checked', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign);
+    const realFindById = gearPromotionRepository.findById.bind(gearPromotionRepository);
+    const findSpy = vi.spyOn(gearPromotionRepository, 'findById').mockImplementationOnce(async promotionId => {
+      const checked = await realFindById(promotionId);
+      const edited = await call(route.item, 'PATCH', {
+        query: { id },
+        body: { reward: { kind: 'credits', amount: 900 } },
+        as: MANAGER,
+      });
+      expect(edited.status).toBe(200);
+      return checked;
+    });
+
+    try {
+      expect((await activate(id, 200 * 500)).status).toBe(409);
+    } finally {
+      findSpy.mockRestore();
+    }
+    expect(await GearPromotion.findById(id).lean()).toMatchObject({ status: 'draft', reward: { amount: 900 } });
+  });
+
+  it('refuses a running edit checked against a cap or claim count that moved since', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign, { firstN: 10 });
+    await activate(id, 5_000);
+    const stale = await gearPromotionRepository.findById(id);
+    const editWithStaleRead = async (body: Record<string, unknown>, moved: Record<string, unknown>) => {
+      await GearPromotion.updateOne({ _id: id }, { $set: moved });
+      const findSpy = vi.spyOn(gearPromotionRepository, 'findById').mockResolvedValueOnce(stale);
+      try {
+        return await call(route.item, 'PATCH', { query: { id }, body, as: MANAGER });
+      } finally {
+        findSpy.mockRestore();
+      }
+    };
+
+    // Lowered to 5 since the read: restoring 10 would raise the live cap without email:send.
+    const raise = await editWithStaleRead({ firstN: 10 }, { 'pool.maxClaims': 5, 'pool.maxCredits': 2_500 });
+    expect(raise.status).toBe(409);
+    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({ maxClaims: 5, maxCredits: 2_500 });
+
+    // Eight claims landed since the read: first N 7 would sit below them.
+    const below = await editWithStaleRead(
+      { firstN: 7 },
+      { 'pool.maxClaims': 10, 'pool.maxCredits': 5_000, 'granted.claims': 8, 'granted.credits': 4_000 }
+    );
+    expect(below.status).toBe(409);
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxClaims).toBe(10);
   });
 
   it('locks action and amount on a running bonus but lets Ends extend and first N rise', async () => {

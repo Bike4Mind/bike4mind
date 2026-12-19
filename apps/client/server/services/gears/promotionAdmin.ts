@@ -54,14 +54,17 @@ const FirstNSchema = z.number().int().min(1).nullable();
 const TitleSchema = z.string().trim().max(80).nullable();
 const BlurbSchema = z.string().trim().max(200).nullable();
 
+// z.coerce.date() alone reads null as 1970-01-01; only a string, epoch ms or Date is a date here.
+const DateInputSchema = z.union([z.string().min(1), z.number(), z.date()]).pipe(z.coerce.date());
+
 export const CreateGearPromotionSchema = z.strictObject({
   key: z.string().trim().min(1).max(64).regex(KEY_PATTERN).optional(),
   campaignRef: CampaignRefInputSchema,
   trigger: GearPromotionTriggerSchema,
   reward: GearPromotionRewardSchema,
   firstN: FirstNSchema.optional(),
-  startsAt: z.coerce.date().optional(),
-  endsAt: z.coerce.date(),
+  startsAt: DateInputSchema.optional(),
+  endsAt: DateInputSchema,
   title: TitleSchema.optional(),
   blurb: BlurbSchema.optional(),
 });
@@ -73,8 +76,8 @@ export const UpdateGearPromotionSchema = z
     trigger: GearPromotionTriggerSchema,
     reward: GearPromotionRewardSchema,
     firstN: FirstNSchema,
-    startsAt: z.coerce.date(),
-    endsAt: z.coerce.date(),
+    startsAt: DateInputSchema,
+    endsAt: DateInputSchema,
     title: TitleSchema,
     blurb: BlurbSchema,
   })
@@ -384,7 +387,10 @@ export async function transitionGearPromotion(request: TransitionRequest): Promi
     Object.assign(set, await activationChecks(before, request.confirmMaxSpend), { activatedBy: request.userId });
 
   return withTransaction(async () => {
-    const after = await gearPromotionRepository.transition(id, from, to, set);
+    // The max spend was checked and confirmed against `before`: an edit to the amount or first N since
+    // moves the draft's pool, and then activation is refused rather than confirming the old number.
+    const unchanged = transition === 'activate' ? before : undefined;
+    const after = await gearPromotionRepository.transition(id, from, to, set, unchanged);
     if (!after) throw new ConflictError('The bonus changed while this was being checked. Reload and try again.');
     const change = { before, after };
     await request.audit(change);
