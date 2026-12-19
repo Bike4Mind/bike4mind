@@ -10,8 +10,106 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const bobRunIdSchema = z.string().regex(UUID);
 
-export const bobStartRequestSchema = z.object({ url: z.string().trim().min(1).max(2048) }).strict();
+/** One of Bob's panels (`consumer-app-v1`) or a custom panel (`cpanel-<24 hex>`). */
+export const bobPackIdSchema = z.string().regex(/^[a-z0-9-]{1,64}$/);
+/** A shipped reader (`esi`) or a custom one (`custom-<24 hex>`). */
+export const bobReaderIdSchema = z.string().regex(/^[a-z0-9-]{1,64}$/);
+export const bobCustomPanelIdSchema = z.string().regex(/^cpanel-[0-9a-f]{24}$/);
+export const bobCustomReaderIdSchema = z.string().regex(/^custom-[0-9a-f]{24}$/);
+
+/** How the start's panel was chosen: Bob's suggestion for this site, the user's pick, or the default. */
+export const bobPackSourceSchema = z.enum(['router', 'user', 'default']);
+export type BobPackSource = z.infer<typeof bobPackSourceSchema>;
+
+export const bobStartRequestSchema = z
+  .object({
+    url: z.string().trim().min(1).max(2048),
+    packId: bobPackIdSchema.optional(),
+    packSource: bobPackSourceSchema.optional(),
+    customPersonaIds: z.array(bobCustomReaderIdSchema).min(1).max(6).optional(),
+  })
+  .strict();
 export type BobStartRequest = z.infer<typeof bobStartRequestSchema>;
+
+export const bobQuotaRequestSchema = z.object({ customReaders: z.boolean().optional() }).strict();
+export type BobQuotaRequest = z.infer<typeof bobQuotaRequestSchema>;
+
+export const bobCustomPanelSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  basedOn: z.string(),
+  readers: z.array(z.string()),
+  createdAt: z.string().nullish(),
+  updatedAt: z.string().nullish(),
+});
+export type BobCustomPanel = z.infer<typeof bobCustomPanelSchema>;
+
+export const bobConnectionSchema = z.enum(['fast', 'average', 'slow']);
+export type BobConnection = z.infer<typeof bobConnectionSchema>;
+
+export const bobCustomReaderSchema = z.object({
+  id: z.string(),
+  copiedFrom: z.string(),
+  name: z.string(),
+  age: z.number().nullish(),
+  role: z.string().nullish(),
+  job: z.string().nullish(),
+  voice: z.string().nullish(),
+  mood: z.string().nullish(),
+  connection: z.string().nullish(),
+  blindSpots: z.array(z.string()).nullish(),
+  createdAt: z.string().nullish(),
+  updatedAt: z.string().nullish(),
+});
+export type BobCustomReader = z.infer<typeof bobCustomReaderSchema>;
+
+const shortText = z.string().trim().min(1).max(150);
+const longText = z.string().trim().min(1).max(300);
+
+/** A save without `id` creates the panel; with one it edits it. */
+export const bobPanelSaveRequestSchema = z
+  .object({
+    id: bobCustomPanelIdSchema.optional(),
+    name: shortText,
+    basedOn: bobPackIdSchema,
+    readers: z.array(bobReaderIdSchema).min(3).max(6),
+  })
+  .strict();
+export type BobPanelSaveRequest = z.infer<typeof bobPanelSaveRequestSchema>;
+
+export const bobReaderFieldsSchema = z
+  .object({
+    name: shortText.optional(),
+    role: longText.optional(),
+    job: longText.optional(),
+    voice: longText.optional(),
+    mood: shortText.optional(),
+    age: z.number().int().min(16).max(100).optional(),
+    connection: bobConnectionSchema.optional(),
+    blindSpots: z.array(shortText).min(1).max(5).optional(),
+  })
+  .strict();
+export type BobReaderFields = z.infer<typeof bobReaderFieldsSchema>;
+
+/** A new reader is a copy of a shipped one (`copiedFrom`) with `fields` laid over it; an edit names its `id`. */
+export const bobReaderSaveRequestSchema = z.union([
+  z.object({ id: bobCustomReaderIdSchema, fields: bobReaderFieldsSchema }).strict(),
+  z.object({ copiedFrom: bobReaderIdSchema, fields: bobReaderFieldsSchema }).strict(),
+]);
+export type BobReaderSaveRequest = z.infer<typeof bobReaderSaveRequestSchema>;
+
+export const bobPanelDeleteRequestSchema = z.object({ id: bobCustomPanelIdSchema }).strict();
+export const bobReaderDeleteRequestSchema = z.object({ id: bobCustomReaderIdSchema }).strict();
+
+export const bobClassifyRequestSchema = z.object({ url: z.string().trim().min(1).max(2048) }).strict();
+
+/** `bob-classify`: the panel Bob suggests for a site before a start. */
+export const bobSuggestionSchema = z.object({
+  archetype: z.string().max(64),
+  suggestedPackId: bobPackIdSchema,
+  confidence: z.enum(['high', 'low']),
+});
+export type BobSuggestion = z.infer<typeof bobSuggestionSchema>;
 
 export const bobScreenshotViewSchema = z.enum(['desktop', 'phone']);
 export type BobScreenshotView = z.infer<typeof bobScreenshotViewSchema>;
@@ -355,6 +453,13 @@ export interface BobFailure {
   limit?: BobRecheckLimit;
   /** The request field the server named as the problem (`url`, or `you`/`them` for a comparison), so the form shows it there. */
   field?: string;
+  /** Per-field problems a panel or reader save was refused with. */
+  fieldErrors?: BobFieldError[];
+}
+
+export interface BobFieldError {
+  field: string;
+  message: string;
 }
 
 export type BobResult<T extends object> = ({ ok: true } & T) | BobFailure;
@@ -387,8 +492,19 @@ export interface BobApi {
   /** Start a read billed to the selected account; main mints the run id and starts watching it. */
   start(request: BobStartRequest): Promise<BobResult<{ runId: string }>>;
   read(runId: string): Promise<BobResult<{ run: BobRun }>>;
-  /** For the account a start would bill now. */
-  quota(): Promise<BobResult<{ quota: BobQuota }>>;
+  /** For the account a start would bill now; `customReaders` prices a run with readers of the account's own. */
+  quota(request?: BobQuotaRequest): Promise<BobResult<{ quota: BobQuota }>>;
+  /** The selected account's custom panels, newest first. */
+  panels(): Promise<BobResult<{ panels: BobCustomPanel[] }>>;
+  savePanel(request: BobPanelSaveRequest): Promise<BobResult<{ panel: BobCustomPanel }>>;
+  deletePanel(request: { id: string }): Promise<BobResult<object>>;
+  /** The selected account's custom readers, newest first. */
+  readers(): Promise<BobResult<{ readers: BobCustomReader[] }>>;
+  saveReader(request: BobReaderSaveRequest): Promise<BobResult<{ reader: BobCustomReader }>>;
+  /** Answers the account's panels the reader was taken out of. */
+  deleteReader(request: { id: string }): Promise<BobResult<{ panels: { id: string; name: string }[] }>>;
+  /** The panel Bob suggests for a site; null when it has none. */
+  classify(request: { url: string }): Promise<BobResult<{ suggestion: BobSuggestion | null }>>;
   screenshot(request: BobScreenshotRequest): Promise<BobResult<{ screenshot: BobScreenshot }>>;
   /** The full run behind the report view. */
   report(runId: string): Promise<BobResult<{ run: BobFullRun }>>;

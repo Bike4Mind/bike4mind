@@ -100,6 +100,13 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
     watch: vi.fn<BobApi['watch']>(async () => ({ ok: true })),
     unwatch: vi.fn(async () => {}),
     onRunChanged: vi.fn(() => () => {}),
+    panels: vi.fn<BobApi['panels']>(async () => ({ ok: true, panels: [] })),
+    savePanel: vi.fn(),
+    deletePanel: vi.fn(),
+    readers: vi.fn<BobApi['readers']>(async () => ({ ok: true, readers: [] })),
+    saveReader: vi.fn(),
+    deleteReader: vi.fn(),
+    classify: vi.fn<BobApi['classify']>(async () => ({ ok: true, suggestion: null })),
     compareStart: vi.fn<BobApi['compareStart']>(async () => ({ ok: true, comparisonId: COMPARISON_ID })),
     compareRead: vi.fn<BobApi['compareRead']>(async () => ({ ok: true, comparison: comparison() })),
     compareCandidates: vi.fn<BobApi['compareCandidates']>(async () => ({ ok: true, candidates: [] })),
@@ -191,6 +198,8 @@ describe('comparing two sites in the Bob place', () => {
     await mount(<BobMain api={api} accountKey="starting-account" />);
     await startComparison();
     await click('bob-mode-read-tab');
+    expect(byTestId('bob-tab-panels')?.getAttribute('aria-disabled')).toBe('true');
+    expect(byTestId('bob-tab-readers')?.getAttribute('aria-disabled')).toBe('true');
     expect(byTestId('bob-history-row-open-btn')).toHaveProperty('disabled', true);
     expect(byTestId('bob-compare-start')).not.toBeNull();
     expect(byTestId('bob-start')).toBeNull();

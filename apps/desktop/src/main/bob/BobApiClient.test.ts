@@ -20,6 +20,11 @@ const run = {
   visibility: null,
 };
 
+const PANEL_ID = 'cpanel-0123456789abcdef01234567';
+const READER_ID = 'custom-0123456789abcdef01234567';
+const panel = { id: PANEL_ID, name: 'Mine', basedOn: 'panel-v2', readers: ['dex', 'raj', READER_ID] };
+const reader = { id: READER_ID, copiedFrom: 'esi', name: 'Ezra', role: 'Nurse', extra: 1 };
+
 function clientWith(api: {
   get?: unknown;
   post?: unknown;
@@ -246,6 +251,142 @@ describe('BobApiClient', () => {
     expect((await failureOf(clientWith({ post: signedOut }).recheck({ runId: RUN_ID, checkId: 'x' }))).kind).toBe(
       'signed-out'
     );
+  });
+
+  it('extends the start body with the panel, its source and custom readers only when given', async () => {
+    const post = vi.fn().mockResolvedValue({ ok: true, runId: RUN_ID });
+    const client = clientWith({ post });
+    await client.startRun({ url: 'acme.io', runId: RUN_ID, packId: PANEL_ID, packSource: 'user' });
+    await client.startRun({
+      url: 'acme.io',
+      runId: RUN_ID,
+      packId: 'panel-v2',
+      packSource: 'router',
+      customPersonaIds: [READER_ID],
+    });
+    await client.startRun({ url: 'acme.io', runId: RUN_ID, customPersonaIds: [] });
+    expect(post.mock.calls[0][1]).toEqual({ url: 'acme.io', runId: RUN_ID, packId: PANEL_ID, packSource: 'user' });
+    expect(post.mock.calls[1][1]).toEqual({
+      url: 'acme.io',
+      runId: RUN_ID,
+      packId: 'panel-v2',
+      packSource: 'router',
+      customPersonaIds: [READER_ID],
+    });
+    expect(post.mock.calls[2][1]).toEqual({ url: 'acme.io', runId: RUN_ID });
+  });
+
+  it('prices custom readers on the quota call', async () => {
+    const get = vi.fn().mockResolvedValue({ ok: true, quota: { limit: 10, left: 7, nextSlotAt: null } });
+    await clientWith({ get }).getQuota(null, { customReaders: true });
+    expect(get.mock.calls[0][1].params).toEqual({ quota: '', organizationId: '', customReaders: '' });
+  });
+
+  it('lists panels for the selected account, personal as an empty string', async () => {
+    const get = vi.fn().mockResolvedValue({ ok: true, panels: [{ ...panel, own: { visitors: 'x' } }] });
+    const client = clientWith({ get });
+    expect(await client.listPanels('org1')).toEqual([panel]);
+    await client.listPanels(null);
+    await client.listPanels(undefined);
+    expect(get.mock.calls[0][0]).toBe('/api/premium-bob/bob-panels');
+    expect(get.mock.calls.map(call => call[1].params)).toEqual([
+      { organizationId: 'org1' },
+      { organizationId: '' },
+      {},
+    ]);
+  });
+
+  it('creates a panel with POST and edits one with PATCH, the account in the body', async () => {
+    const post = vi.fn().mockResolvedValue({ ok: true, panel });
+    const patch = vi.fn().mockResolvedValue({ data: { ok: true, panel } });
+    const client = clientWith({ post, getAxiosInstance: () => ({ patch }) });
+    const fields = { name: 'Mine', basedOn: 'panel-v2', readers: panel.readers };
+    expect(await client.savePanel(fields, null)).toEqual(panel);
+    await client.savePanel({ id: PANEL_ID, ...fields }, 'org1');
+    expect(post.mock.calls[0]).toEqual([
+      '/api/premium-bob/bob-panels',
+      { ...fields, organizationId: null },
+      expect.anything(),
+    ]);
+    expect(patch.mock.calls[0][0]).toBe('/api/premium-bob/bob-panels');
+    expect(patch.mock.calls[0][1]).toEqual({ id: PANEL_ID, ...fields, organizationId: 'org1' });
+  });
+
+  it("keeps a refused save's field problems in Bob's words", async () => {
+    const post = vi.fn().mockRejectedValue(
+      httpError(400, {
+        ok: false,
+        error: 'The panel has fields to fix.',
+        errors: [{ field: 'readers', message: 'must be a list of 3 to 6 readers' }],
+      })
+    );
+    const error = await failureOf(clientWith({ post }).savePanel({ name: 'x', basedOn: 'panel-v2', readers: [] }));
+    expect(error.toFailure()).toEqual({
+      ok: false,
+      kind: 'failed',
+      error: 'The panel has fields to fix.',
+      fieldErrors: [{ field: 'readers', message: 'must be a list of 3 to 6 readers' }],
+    });
+  });
+
+  it('deletes a panel with its id and account in the body, and keeps a missing one as Bob said', async () => {
+    const del = vi.fn().mockResolvedValue({ ok: true, id: PANEL_ID });
+    await clientWith({ delete: del }).deletePanel(PANEL_ID, null);
+    expect(del.mock.calls[0][0]).toBe('/api/premium-bob/bob-panels');
+    expect(del.mock.calls[0][1].data).toEqual({ id: PANEL_ID, organizationId: null });
+    const missing = vi.fn().mockRejectedValue(httpError(404, { ok: false, error: 'Panel not found.' }));
+    expect(await failureOf(clientWith({ delete: missing }).deletePanel(PANEL_ID))).toMatchObject({
+      kind: 'failed',
+      message: 'Panel not found.',
+    });
+  });
+
+  it('lists readers and strips unknown fields', async () => {
+    const get = vi.fn().mockResolvedValue({ ok: true, personas: [reader] });
+    const [read] = await clientWith({ get }).listReaders('org1');
+    expect(get.mock.calls[0][0]).toBe('/api/premium-bob/bob-personas');
+    expect(get.mock.calls[0][1].params).toEqual({ organizationId: 'org1' });
+    expect(read).toMatchObject({ id: READER_ID, name: 'Ezra' });
+    expect(read).not.toHaveProperty('extra');
+  });
+
+  it('copies a shipped reader with POST and edits one with PATCH, never sending copiedFrom on an edit', async () => {
+    const post = vi.fn().mockResolvedValue({ ok: true, persona: reader });
+    const patch = vi.fn().mockResolvedValue({ data: { ok: true, persona: reader } });
+    const client = clientWith({ post, getAxiosInstance: () => ({ patch }) });
+    await client.saveReader({ copiedFrom: 'esi', fields: { name: 'Ezra' } }, null);
+    await client.saveReader({ id: READER_ID, fields: { age: 40 } });
+    expect(post.mock.calls[0][0]).toBe('/api/premium-bob/bob-personas');
+    expect(post.mock.calls[0][1]).toEqual({ name: 'Ezra', copiedFrom: 'esi', organizationId: null });
+    expect(patch.mock.calls[0][1]).toEqual({ age: 40, id: READER_ID });
+  });
+
+  it('deletes a reader and answers the panels it was taken out of', async () => {
+    const del = vi.fn().mockResolvedValue({ ok: true, id: READER_ID, panels: [{ id: PANEL_ID, name: 'Mine' }] });
+    expect(await clientWith({ delete: del }).deleteReader(READER_ID, 'org1')).toEqual([{ id: PANEL_ID, name: 'Mine' }]);
+    expect(del.mock.calls[0][0]).toBe('/api/premium-bob/bob-personas');
+    expect(del.mock.calls[0][1].data).toEqual({ id: READER_ID, organizationId: 'org1' });
+  });
+
+  it('asks for a panel suggestion, and reads a no-answer as none', async () => {
+    const post = vi.fn().mockResolvedValue({
+      ok: true,
+      archetype: 'b2b-saas',
+      suggestedPackId: 'panel-v2',
+      confidence: 'high',
+      signals: ['pricing page'],
+    });
+    expect(await clientWith({ post }).classify('acme.io')).toEqual({
+      archetype: 'b2b-saas',
+      suggestedPackId: 'panel-v2',
+      confidence: 'high',
+    });
+    expect(post.mock.calls[0][0]).toBe('/api/premium-bob/bob-classify');
+    expect(post.mock.calls[0][1]).toEqual({ url: 'acme.io' });
+    const none = vi.fn().mockResolvedValue({ ok: false, reason: 'blocked' });
+    expect(await clientWith({ post: none }).classify('acme.io')).toBeNull();
+    const limited = vi.fn().mockRejectedValue(httpError(429, { ok: false, error: 'Too many suggestions.' }));
+    expect((await failureOf(clientWith({ post: limited }).classify('acme.io'))).message).toBe('Too many suggestions.');
   });
 
   describe('history', () => {

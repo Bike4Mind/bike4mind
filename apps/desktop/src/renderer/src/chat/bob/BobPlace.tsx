@@ -8,14 +8,35 @@ import FormHelperText from '@mui/joy/FormHelperText';
 import FormLabel from '@mui/joy/FormLabel';
 import Input from '@mui/joy/Input';
 import LinearProgress from '@mui/joy/LinearProgress';
+import Option from '@mui/joy/Option';
+import Select from '@mui/joy/Select';
 import Stack from '@mui/joy/Stack';
 import Tab from '@mui/joy/Tab';
 import TabList from '@mui/joy/TabList';
 import TabPanel from '@mui/joy/TabPanel';
 import Tabs from '@mui/joy/Tabs';
 import Typography from '@mui/joy/Typography';
-import type { BobApi, BobCompareStartRequest, BobFailure, BobHistoryRow, BobRun, BobStartRequest } from '@shared/bob';
+import type {
+  BobApi,
+  BobCompareStartRequest,
+  BobFailure,
+  BobHistoryRow,
+  BobRun,
+  BobStartRequest,
+  BobSuggestion,
+} from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
+import { BobPanels } from './BobPanels';
+import { BobReaders } from './BobReaders';
+import {
+  BOB_PACKS,
+  DEFAULT_PACK_ID,
+  PANEL_READERS_MIN,
+  findPack,
+  isCustomPanelId,
+  isCustomReaderId,
+} from './bobCatalog';
+import { useBobLists, type BobLists } from './useBobLists';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
 import { BobComparePicker, BobCompareStart, BobCompareView, BobRunPair } from './BobCompare';
@@ -76,12 +97,16 @@ function CenteredState({
 
 function BobStart({
   api,
+  lists,
+  payer,
   onStarted,
   startRead,
   startComparison,
   submitting,
 }: {
   api: BobApi;
+  lists: BobLists;
+  payer: { id: string; name: string } | null;
   onStarted: (run: OpenRun) => void;
   startRead: (request: BobStartRequest) => Promise<OpenRunResult>;
   startComparison: (request: BobCompareStartRequest) => Promise<OpenRunResult>;
@@ -106,7 +131,7 @@ function BobStart({
           </Tab>
         </TabList>
         <TabPanel value="read" sx={{ p: 0 }}>
-          <BobReadStart api={api} start={startRead} onStarted={onStarted} />
+          <BobReadStart api={api} lists={lists} payer={payer} start={startRead} onStarted={onStarted} />
         </TabPanel>
         <TabPanel value="compare" sx={{ p: 0 }}>
           <Stack spacing={2.5}>
@@ -124,31 +149,133 @@ function BobStart({
   );
 }
 
+const CLASSIFY_PAUSE_MS = 1500;
+
+const looksLikeSite = (value: string) => /\S\.\S/.test(value);
+
+type PanelChoice =
+  | { packId: string; source: 'default' }
+  | { packId: string; source: 'user'; payerId: string | null }
+  | { packId: string; source: 'router'; routedFor: string };
+
+const DEFAULT_CHOICE: PanelChoice = { packId: DEFAULT_PACK_ID, source: 'default' };
+
+interface SuggestionFor {
+  url: string;
+  suggestion: BobSuggestion;
+}
+
 function BobReadStart({
   api,
+  lists,
+  payer,
   start,
   onStarted,
 }: {
   api: BobApi;
+  lists: BobLists;
+  payer: { id: string; name: string } | null;
   start: (request: BobStartRequest) => Promise<OpenRunResult>;
   onStarted: (run: OpenRun) => void;
 }) {
-  const { selection } = useAccountSelection();
-  const payer = selection?.selected ?? null;
   const [url, setUrl] = useState('');
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<BobFailure | null>(null);
-  const { quota, quotaError } = useBobQuota(api, payer?.id);
+  const [choice, setChoice] = useState<PanelChoice>(DEFAULT_CHOICE);
+  const [offer, setOffer] = useState<SuggestionFor | null>(null);
+  const asked = useRef<{ site: string } | null>(null);
+  const latest = useRef(api);
+  latest.current = api;
+  const urlRef = useRef(url);
+  const site = url.trim();
+  const payerId = payer?.id ?? null;
+  const customPanelId = isCustomPanelId(choice.packId) ? choice.packId : null;
+  const customPanel =
+    customPanelId && choice.source === 'user' && choice.payerId === payerId
+      ? lists.panels?.find(panel => panel.id === customPanelId)
+      : undefined;
+  const selected =
+    (customPanelId && !customPanel) || (choice.source === 'router' && choice.routedFor !== site)
+      ? DEFAULT_CHOICE
+      : choice;
+  const choiceRef = useRef(selected);
+  choiceRef.current = selected;
+  const currentOffer = offer?.url === site ? offer : null;
+  const customReaders = !!customPanel?.readers.some(isCustomReaderId);
+  const shortPanel = customPanel && customPanel.readers.length < PANEL_READERS_MIN ? customPanel : undefined;
+  const { quota, quotaError } = useBobQuota(api, payer?.id, customReaders);
+
+  const choose = useCallback((next: PanelChoice) => {
+    choiceRef.current = next;
+    setChoice(next);
+  }, []);
+
+  // Drop a custom choice after deleting it or leaving the account where it was selected.
+  useEffect(() => {
+    if (customPanelId && !customPanel) choose(DEFAULT_CHOICE);
+  }, [choose, customPanelId, customPanel]);
+
+  const suggest = useCallback(
+    (raw: string) => {
+      const requestedSite = raw.trim();
+      if (
+        requestedSite !== urlRef.current.trim() ||
+        !looksLikeSite(requestedSite) ||
+        asked.current?.site === requestedSite
+      )
+        return;
+      const request = { site: requestedSite };
+      asked.current = request;
+      latest.current.classify({ url: requestedSite }).then(
+        result => {
+          if (asked.current !== request || !result.ok || !result.suggestion) return;
+          const { suggestion } = result;
+          if (suggestion.archetype === 'unknown' || !findPack(suggestion.suggestedPackId)) return;
+          if (choiceRef.current.source === 'user') return;
+          if (suggestion.confidence === 'high') {
+            choose({ packId: suggestion.suggestedPackId, source: 'router', routedFor: requestedSite });
+            setOffer(null);
+          } else if (suggestion.suggestedPackId !== choiceRef.current.packId) {
+            setOffer({ url: requestedSite, suggestion });
+          }
+        },
+        () => {}
+      );
+    },
+    [choose]
+  );
+
+  useEffect(() => {
+    if (!looksLikeSite(url)) return;
+    const timer = setTimeout(() => suggest(url), CLASSIFY_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [url, suggest]);
+
+  const pick = (packId: string) => {
+    choose({ packId, source: 'user', payerId });
+    setOffer(null);
+  };
+
+  const changeUrl = (nextUrl: string) => {
+    if (nextUrl.trim() !== urlRef.current.trim()) {
+      asked.current = null;
+      setOffer(null);
+      if (choiceRef.current.source === 'router') choose(DEFAULT_CHOICE);
+    }
+    urlRef.current = nextUrl;
+    setUrl(nextUrl);
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const trimmed = url.trim();
+    const trimmed = urlRef.current.trim();
     if (!trimmed || starting) return;
     setStarting(true);
     setFailure(null);
+    const { packId, source } = choiceRef.current;
     let result: OpenRunResult;
     try {
-      result = await start({ url: trimmed });
+      result = await start({ url: trimmed, packId, packSource: source });
     } catch (error) {
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
@@ -181,12 +308,64 @@ function BobReadStart({
               autoFocus
               disabled={starting}
               onChange={event => {
-                setUrl(event.target.value);
+                changeUrl(event.target.value);
                 if (urlError) setFailure(null);
               }}
+              onBlur={() => suggest(urlRef.current)}
               slotProps={{ input: { 'data-testid': 'bob-url-input', 'aria-label': 'Website' } }}
             />
             {urlError && <FormHelperText data-testid="bob-url-error">{urlError}</FormHelperText>}
+          </FormControl>
+          <FormControl>
+            <FormLabel>Panel</FormLabel>
+            <Select
+              value={selected.packId}
+              disabled={starting}
+              onChange={(_event, value) => value && pick(value)}
+              data-testid="bob-panel-select"
+              slotProps={{ listbox: { sx: { maxHeight: '20rem' } } }}
+            >
+              {BOB_PACKS.map(pack => (
+                <Option key={pack.id} value={pack.id} data-testid={`bob-panel-option-${pack.id}`}>
+                  {pack.label}
+                </Option>
+              ))}
+              {(lists.panels ?? []).map(panel => (
+                <Option key={panel.id} value={panel.id} data-testid={`bob-panel-option-${panel.id}`}>
+                  {`Yours: ${panel.name}`}
+                </Option>
+              ))}
+            </Select>
+            {selected.source === 'router' && (
+              <FormHelperText data-testid="bob-panel-suggested">Bob suggested this panel for the site.</FormHelperText>
+            )}
+            {shortPanel && (
+              <FormHelperText data-testid="bob-panel-short">
+                {`${shortPanel.name} has ${shortPanel.readers.length} readers. A read takes at least ${PANEL_READERS_MIN}; edit it on the Panels page.`}
+              </FormHelperText>
+            )}
+            {currentOffer && (
+              <FormHelperText data-testid="bob-panel-offer">
+                {`Bob thinks the ${findPack(currentOffer.suggestion.suggestedPackId)?.label ?? 'another panel'} may suit this site.`}
+                <Button
+                  size="sm"
+                  variant="plain"
+                  disabled={starting}
+                  onClick={() => {
+                    if (currentOffer.url !== urlRef.current.trim()) return;
+                    choose({
+                      packId: currentOffer.suggestion.suggestedPackId,
+                      source: 'router',
+                      routedFor: currentOffer.url,
+                    });
+                    setOffer(null);
+                  }}
+                  data-testid="bob-panel-offer-btn"
+                >
+                  Switch
+                </Button>
+              </FormHelperText>
+            )}
           </FormControl>
           <Stack direction="row" spacing={1.5} alignItems="center">
             <Button type="submit" loading={starting} disabled={!url.trim()} data-testid="bob-start-btn">
@@ -386,9 +565,17 @@ function BobRunView({
   return <BobReadingProgress run={run} stopped={stopped} onRetry={retry} />;
 }
 
+type BobView = 'read' | 'panels' | 'readers';
+
+const tabPanelSx = { minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx };
+
 const COMPARE_PREFIX = 'compare:';
 
 function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) {
+  const { selection } = useAccountSelection();
+  const payer = selection?.selected ?? null;
+  const lists = useBobLists(api, payer?.id ?? null);
+  const [view, setView] = useState<BobView>('read');
   const [openId, setOpenId] = useState<string | null>(() => readOpenRun(accountKey));
   const [pairWith, setPairWith] = useState<string | null>(null);
   const [pendingAtMount, setPendingAtMount] = useState(() => readPendingRunStart(accountKey));
@@ -461,6 +648,7 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
   };
   const comparisonId = openId?.startsWith(COMPARE_PREFIX) ? openId.slice(COMPARE_PREFIX.length) : null;
   const runId = openId && !comparisonId ? openId : null;
+  const navigationDisabled = submitting || !!pendingAtMount;
   let body: ReactNode;
   if (pendingAtMount) {
     body = (
@@ -496,6 +684,8 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
         )}
         <BobStart
           api={api}
+          lists={lists}
+          payer={payer}
           onStarted={onStarted}
           submitting={submitting}
           startRead={request =>
@@ -526,11 +716,47 @@ function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) 
         openComparisonId={comparisonId}
         started={started}
         settledRun={settledRun}
-        navigationDisabled={submitting || !!pendingAtMount}
-        onOpen={row => open(row.kind === 'run' ? row.runId : `${COMPARE_PREFIX}${row.comparisonId}`)}
+        navigationDisabled={navigationDisabled}
+        onOpen={row => {
+          open(row.kind === 'run' ? row.runId : `${COMPARE_PREFIX}${row.comparisonId}`);
+          setView('read');
+        }}
         onDeleted={onDeleted}
       />
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>{body}</Box>
+      <Tabs
+        value={view}
+        onChange={(_event, value) => {
+          if (!navigationDisabled && (value === 'read' || value === 'panels' || value === 'readers')) {
+            setView(value);
+          }
+        }}
+        sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'transparent' }}
+      >
+        <TabList size="sm" disableUnderline sx={{ px: 3, pt: 1.5 }}>
+          <Tab value="read" data-testid="bob-tab-read">
+            Runs
+          </Tab>
+          <Tab value="panels" disabled={navigationDisabled} data-testid="bob-tab-panels">
+            Panels
+          </Tab>
+          <Tab value="readers" disabled={navigationDisabled} data-testid="bob-tab-readers">
+            Readers
+          </Tab>
+        </TabList>
+        <TabPanel value="read" keepMounted sx={tabPanelSx}>
+          {body}
+        </TabPanel>
+        <TabPanel value="panels" sx={tabPanelSx}>
+          <Box sx={{ maxWidth: '40rem', mx: 'auto' }}>
+            <BobPanels key={payer?.id} api={api} lists={lists} />
+          </Box>
+        </TabPanel>
+        <TabPanel value="readers" sx={tabPanelSx}>
+          <Box sx={{ maxWidth: '40rem', mx: 'auto' }}>
+            <BobReaders key={payer?.id} api={api} lists={lists} />
+          </Box>
+        </TabPanel>
+      </Tabs>
     </Stack>
   );
 }

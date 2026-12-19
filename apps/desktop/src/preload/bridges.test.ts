@@ -60,23 +60,30 @@ describe('the main preload Bob bridge', () => {
     const bob = (exposed.get('b4m') as { bob: Record<string, (...args: unknown[]) => unknown> }).bob;
     expect(Object.keys(bob).sort()).toEqual([
       'availability',
+      'classify',
       'compareCandidates',
       'compareRead',
       'compareStart',
       'compareUnwatch',
       'compareWatch',
+      'deletePanel',
+      'deleteReader',
       'deleteRun',
       'downloadReport',
       'history',
       'onComparisonChanged',
       'onRunChanged',
+      'panels',
       'publishComparison',
       'publishReport',
       'quota',
       'read',
+      'readers',
       'recheck',
       'rechecks',
       'report',
+      'savePanel',
+      'saveReader',
       'screenshot',
       'start',
       'unwatch',
@@ -91,7 +98,7 @@ describe('the main preload Bob bridge', () => {
     await bob.availability();
     await bob.start(request);
     await bob.read('r');
-    await bob.quota();
+    await bob.quota({ customReaders: true });
     await bob.screenshot(shot);
     const recheck = { runId: 'r', checkId: 't1.robots' };
     await bob.report('r');
@@ -102,6 +109,15 @@ describe('the main preload Bob bridge', () => {
     await bob.downloadReport('r');
     await bob.watch('r');
     await bob.unwatch('r');
+    const panel = { name: 'Mine', basedOn: 'panel-v2', readers: ['dex', 'raj', 'iris'] };
+    const reader = { copiedFrom: 'esi', fields: { name: 'Ezra' } };
+    await bob.panels();
+    await bob.savePanel(panel);
+    await bob.deletePanel({ id: 'p' });
+    await bob.readers();
+    await bob.saveReader(reader);
+    await bob.deleteReader({ id: 'c' });
+    await bob.classify({ url: 'acme.io' });
     const pair = { you: 'acme.io', them: 'rival.io' };
     await bob.compareStart(pair);
     await bob.compareRead('c');
@@ -117,7 +133,7 @@ describe('the main preload Bob bridge', () => {
       [IPC_CHANNELS.bobAvailability],
       [IPC_CHANNELS.bobStart, request],
       [IPC_CHANNELS.bobRead, 'r'],
-      [IPC_CHANNELS.bobQuota],
+      [IPC_CHANNELS.bobQuota, { customReaders: true }],
       [IPC_CHANNELS.bobScreenshot, shot],
       [IPC_CHANNELS.bobReport, 'r'],
       [IPC_CHANNELS.bobRechecks, 'r'],
@@ -127,6 +143,13 @@ describe('the main preload Bob bridge', () => {
       [IPC_CHANNELS.bobDownloadReport, 'r'],
       [IPC_CHANNELS.bobWatch, 'r'],
       [IPC_CHANNELS.bobUnwatch, 'r'],
+      [IPC_CHANNELS.bobPanels],
+      [IPC_CHANNELS.bobSavePanel, panel],
+      [IPC_CHANNELS.bobDeletePanel, { id: 'p' }],
+      [IPC_CHANNELS.bobReaders],
+      [IPC_CHANNELS.bobSaveReader, reader],
+      [IPC_CHANNELS.bobDeleteReader, { id: 'c' }],
+      [IPC_CHANNELS.bobClassify, { url: 'acme.io' }],
       [IPC_CHANNELS.bobCompareStart, pair],
       [IPC_CHANNELS.bobCompareRead, 'c'],
       [IPC_CHANNELS.bobCompareCandidates, 'r'],
