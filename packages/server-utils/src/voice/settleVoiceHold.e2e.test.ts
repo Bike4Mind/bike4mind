@@ -303,6 +303,50 @@ describe('reserveVoiceHold on a real replica set', () => {
     expect(await ledgerRows(hold)).toBe(0);
   });
 
+  it('the sweep bills a call that reported no connect in the grace from the deadline to its last beat', async () => {
+    const startedAt = new Date(Date.now() - 30 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    // Silent through the grace; beats only from 3 min in, the last 3 min past the deadline.
+    const deadline = secondsAfter(startedAt, VOICE_CONNECT_GRACE_SECONDS);
+    for (const seconds of [60, 120, 180]) {
+      await sessionRepository.recordVoiceActivity(ids.sessionId, secondsAfter(deadline, seconds), null);
+    }
+
+    const hold = await readHold(ids, startedAt);
+    expect(lastSeenAt(hold)).toEqual(secondsAfter(deadline, 180));
+    expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep')).toMatchObject({
+      connected: true,
+      chargedCredits: creditsFor(180),
+      refundedCredits: HOLD_CREDITS - creditsFor(180),
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(180));
+  });
+
+  it('the sweep charges nothing for a call whose last beat came before the deadline', async () => {
+    const startedAt = new Date(Date.now() - 30 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    await sessionRepository.recordVoiceActivity(ids.sessionId, secondsAfter(startedAt, 90), null);
+
+    const hold = await readHold(ids, startedAt);
+    expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep')).toMatchObject({
+      chargedCredits: 0,
+      refundedCredits: HOLD_CREDITS,
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE);
+  });
+
+  it('the sweep charges nothing for a call that sent nothing at all', async () => {
+    const startedAt = new Date(Date.now() - 30 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+
+    const hold = await readHold(ids, startedAt);
+    expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep')).toMatchObject({
+      connected: false,
+      chargedCredits: 0,
+      refundedCredits: HOLD_CREDITS,
+    });
+  });
+
   it('the sweep bills a call nobody ended from its connect to its last beat', async () => {
     const startedAt = new Date(Date.now() - 30 * 60 * 1000);
     const ids = await openAgentCall(startedAt);
