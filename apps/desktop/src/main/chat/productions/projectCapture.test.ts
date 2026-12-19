@@ -103,7 +103,12 @@ describe('project capture path check', () => {
     const { root } = await folders();
     const window = fakeWindow(shortPage);
     const fake = install([window]);
-    const stills = await captureProjectPage({ folder: root, pagePath: join(root, 'index.html'), aspectRatio: '16:9' });
+    const stills = await captureProjectPage({
+      folder: root,
+      pagePath: join(root, 'index.html'),
+      aspectRatio: '16:9',
+      settleMs: 0,
+    });
     expect(stills).toHaveLength(1);
     expect(fake.setProxy).toHaveBeenCalledWith(APP_SESSION_PROXY);
     expect(fake.setPermissionCheckHandler).toHaveBeenCalled();
@@ -127,7 +132,7 @@ describe('project capture path check', () => {
     });
     install([window]);
     await expect(
-      captureProjectPage({ folder: root, pagePath: join(root, 'index.html'), aspectRatio: '16:9' })
+      captureProjectPage({ folder: root, pagePath: join(root, 'index.html'), aspectRatio: '16:9', settleMs: 0 })
     ).rejects.toThrow('boom');
     expect(window.destroy).toHaveBeenCalled();
   });
@@ -137,11 +142,13 @@ describe('project capture path check', () => {
     const hung = fakeWindow(() => new Promise(() => undefined));
     install([hung, fakeWindow(shortPage)]);
     const pagePath = join(root, 'index.html');
-    await expect(captureProjectPage({ folder: root, pagePath, aspectRatio: '16:9', timeoutMs: 600 })).rejects.toThrow(
-      'took too long to capture'
-    );
+    await expect(
+      captureProjectPage({ folder: root, pagePath, aspectRatio: '16:9', timeoutMs: 50, settleMs: 0 })
+    ).rejects.toThrow('took too long to capture');
     expect(hung.destroy).toHaveBeenCalled();
-    await expect(captureProjectPage({ folder: root, pagePath, aspectRatio: '16:9' })).resolves.toHaveLength(1);
+    await expect(
+      captureProjectPage({ folder: root, pagePath, aspectRatio: '16:9', settleMs: 0 })
+    ).resolves.toHaveLength(1);
   });
 
   it('sizes the window to the production aspect ratio', () => {

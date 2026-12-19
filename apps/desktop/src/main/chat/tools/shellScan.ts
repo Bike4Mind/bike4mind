@@ -11214,9 +11214,12 @@ export async function scanShell(
       );
     };
 
+    // `node.parent` costs the node's depth, so asking it of every node is quadratic on a deeply nested script.
+    const topLevel = new Set(tree.rootNode.children.map(child => child?.id));
+
     const visitNode = async (node: Node): Promise<void> => {
       if (!state.lost) visited.add(state.cwd);
-      if (node.parent?.type === 'program') {
+      if (topLevel.has(node.id)) {
         for (const [name, statement] of tempBindings) {
           if (statement === node.id) continue;
           literalBindings.delete(name);
