@@ -30,6 +30,7 @@ import {
   Cell,
 } from 'recharts';
 import { Box, Typography, Alert } from '@mui/joy';
+import { useRootFontScale } from '@client/app/hooks/useRootFontScale';
 import { DEFAULT_CHART_COLORS, sanitizeChartConfig } from './sanitizeChartConfig';
 
 interface RechartsChartProps {
@@ -54,6 +55,12 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
     axes: axesConfig,
     children: childrenConfig,
   } = chartConfig;
+  // Axis text inherits the page's rem font size; Recharts sizes the axes in px, so they scale with it.
+  // 60 and 30 are Recharts' own implicit defaults (DEFAULT_Y_AXIS_WIDTH, implicitXAxis.height), which
+  // is what keeps 100% unchanged - keep them in step with the pinned version.
+  const scale = useRootFontScale();
+  const yAxisWidth = Math.round(60 * scale);
+  const xAxisHeight = Math.round(30 * scale);
 
   const chartComponent = useMemo(() => {
     const commonProps = {
@@ -84,8 +91,8 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
           return (
             <LineChart {...commonProps}>
               {grid && <CartesianGrid strokeDasharray="3 3" />}
-              <XAxis dataKey={xAxis} />
-              <YAxis />
+              <XAxis height={xAxisHeight} dataKey={xAxis} />
+              <YAxis width={yAxisWidth} />
               {tooltip && <Tooltip />}
               {legend && <Legend />}
               {yAxisArray.map((dataKey, index) => (
@@ -105,8 +112,8 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
           return (
             <AreaChart {...commonProps}>
               {grid && <CartesianGrid strokeDasharray="3 3" />}
-              <XAxis dataKey={xAxis} />
-              <YAxis />
+              <XAxis height={xAxisHeight} dataKey={xAxis} />
+              <YAxis width={yAxisWidth} />
               {tooltip && <Tooltip />}
               {legend && <Legend />}
               {yAxisArray.map((dataKey, index) => (
@@ -126,8 +133,8 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
           return (
             <BarChart {...commonProps}>
               {grid && <CartesianGrid strokeDasharray="3 3" />}
-              <XAxis dataKey={xAxis} />
-              <YAxis />
+              <XAxis height={xAxisHeight} dataKey={xAxis} />
+              <YAxis width={yAxisWidth} />
               {tooltip && <Tooltip />}
               {legend && <Legend />}
               {yAxisArray.map((dataKey, index) => (
@@ -173,8 +180,8 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
           return (
             <ScatterChart {...commonProps}>
               {grid && <CartesianGrid strokeDasharray="3 3" />}
-              <XAxis dataKey={xAxis} />
-              <YAxis dataKey={yAxisSingle} />
+              <XAxis height={xAxisHeight} dataKey={xAxis} />
+              <YAxis width={yAxisWidth} dataKey={yAxisSingle} />
               {tooltip && <Tooltip />}
               {legend && <Legend />}
               <Scatter name="Data" data={data} fill={colors[0]} />
@@ -205,7 +212,7 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
                 background
                 dataKey={radialValueKey}
                 cornerRadius={10}
-                label={{ position: 'right', fill: '#fff', fontSize: 11 }}
+                label={{ position: 'right', fill: '#fff', fontSize: Math.round(11 * scale) }}
               >
                 {radialData.map((entry, index) => (
                   <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
@@ -220,16 +227,20 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
                         display: 'flex',
                         justifyContent: 'center',
                         flexWrap: 'wrap',
-                        gap: '16px',
-                        marginTop: '16px',
+                        gap: '1rem',
+                        marginTop: '1rem',
                       }}
                     >
                       {radialData.map((item, index) => (
-                        <div key={index} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div key={index} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                           <div
-                            style={{ width: '12px', height: '12px', backgroundColor: colors[index % colors.length] }}
+                            style={{
+                              width: '0.75rem',
+                              height: '0.75rem',
+                              backgroundColor: colors[index % colors.length],
+                            }}
                           />
-                          <span style={{ fontSize: '14px' }}>{item.name}</span>
+                          <span style={{ fontSize: '0.875rem' }}>{item.name}</span>
                         </div>
                       ))}
                     </div>
@@ -248,13 +259,14 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
               {grid && <CartesianGrid strokeDasharray="3 3" />}
 
               {/* X-Axis */}
-              <XAxis dataKey={axesConfig?.x?.dataKey || xAxis} label={axesConfig?.x?.label} />
+              <XAxis height={xAxisHeight} dataKey={axesConfig?.x?.dataKey || xAxis} label={axesConfig?.x?.label} />
 
               {/* Y-Axes */}
               {axesConfig?.y && Array.isArray(axesConfig.y) ? (
                 // Multiple Y-axes
                 axesConfig.y.map((yAxisConfig, index) => (
                   <YAxis
+                    width={yAxisWidth}
                     key={yAxisConfig.dataKey || index}
                     yAxisId={yAxisConfig.orientation === 'right' ? 'right' : 'left'}
                     orientation={yAxisConfig.orientation || 'left'}
@@ -263,7 +275,7 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
                 ))
               ) : (
                 // Single Y-axis
-                <YAxis />
+                <YAxis width={yAxisWidth} />
               )}
 
               {tooltip && <Tooltip />}
@@ -415,6 +427,9 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
     responsive,
     axesConfig,
     childrenConfig,
+    scale,
+    yAxisWidth,
+    xAxisHeight,
   ]);
 
   if (!data || data.length === 0) {

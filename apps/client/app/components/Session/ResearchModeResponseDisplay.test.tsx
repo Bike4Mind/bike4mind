@@ -953,6 +953,21 @@ describe('ResearchModeResponseDisplay', () => {
       expect(columns()).toBe(expected);
     });
 
+    it('fits fewer, wider columns at a larger text size', () => {
+      document.documentElement.style.fontSize = '24px';
+      try {
+        stubLayout(910, 2000);
+        renderDisplay({ results: FOUR_RESULTS }, { inPane: true });
+        showGrid();
+        // The gutters scale too: 2000 - 2 * 36.
+        expect(block().style.width).toBe('1928px');
+        // 1928px holds 4 columns at 100%, but at 150% each needs 630px.
+        expect(columns()).toBe('2');
+      } finally {
+        document.documentElement.style.fontSize = '';
+      }
+    });
+
     it('stays in its column outside a chat pane, for a single result, or when the pane is no wider', () => {
       stubLayout(910, 0);
       const { unmount } = renderDisplay();
