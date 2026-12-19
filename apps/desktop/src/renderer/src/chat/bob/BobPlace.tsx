@@ -15,6 +15,7 @@ import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ExternalLink } from '../ExternalLink';
 import { thinScrollbarSx } from '../layout';
 import { BobReport } from './BobReport';
+import { BobSidebar, type BobStartedRun } from './BobSidebar';
 import { readOpenRun, writeOpenRun } from './runMemory';
 import { formatElapsed, siteHost } from './siteHost';
 import { useBobRun, type BobRunStop } from './useBobRun';
@@ -70,7 +71,7 @@ function quotaLine(quota: BobQuota): string {
     : 'No reads left today.';
 }
 
-function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) => void }) {
+function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string, url: string) => void }) {
   const { selection } = useAccountSelection();
   const payer = selection?.selected ?? null;
   const [url, setUrl] = useState('');
@@ -110,7 +111,7 @@ function BobStart({ api, onStarted }: { api: BobApi; onStarted: (runId: string) 
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
     if (result.ok) {
-      onStarted(result.runId);
+      onStarted(result.runId, trimmed);
       return;
     }
     setFailure(result);
@@ -252,8 +253,21 @@ function BobReadingProgress({
   );
 }
 
-function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; onStartOver: () => void }) {
+function BobRunView({
+  api,
+  runId,
+  onStartOver,
+  onSettled,
+}: {
+  api: BobApi;
+  runId: string;
+  onStartOver: () => void;
+  onSettled?: (run: BobRun) => void;
+}) {
   const { run, error, stopped, retry } = useBobRun(api, runId);
+  useEffect(() => {
+    if (run && run.status !== 'reading') onSettled?.(run);
+  }, [run, onSettled]);
   const startOver = (
     <Button size="sm" variant="outlined" color="neutral" onClick={onStartOver} data-testid="bob-start-over-btn">
       Read another site
@@ -327,20 +341,56 @@ function BobRunView({ api, runId, onStartOver }: { api: BobApi; runId: string; o
 
 function BobPlaceBody({ api, accountKey }: { api: BobApi; accountKey: string }) {
   const [runId, setRunId] = useState<string | null>(() => readOpenRun(accountKey));
+  const openRun = useRef(runId);
+  const [started, setStarted] = useState<BobStartedRun | null>(null);
+  const [settledRun, setSettledRun] = useState<BobRun | null>(null);
   const open = useCallback(
     (next: string | null) => {
+      openRun.current = next;
       writeOpenRun(accountKey, next);
       setRunId(next);
     },
     [accountKey]
   );
+  const onStarted = useCallback(
+    (next: string, url: string) => {
+      setSettledRun(null);
+      setStarted({ runId: next, url, createdAt: new Date().toISOString() });
+      open(next);
+    },
+    [open]
+  );
+  const onDeleted = useCallback(
+    (runIds: string[]) => {
+      if (openRun.current && runIds.includes(openRun.current)) open(null);
+    },
+    [open]
+  );
   return (
-    <Stack sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }} data-testid="bob-place">
+    <Stack
+      direction="row"
+      sx={{ flex: 1, minWidth: 0, minHeight: 0, bgcolor: 'background.surface' }}
+      data-testid="bob-place"
+    >
+      <BobSidebar
+        api={api}
+        openRunId={runId}
+        started={started}
+        settledRun={settledRun}
+        onOpen={row => open(row.runId)}
+        onDeleted={onDeleted}
+      />
       <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 3, py: 2.5, ...thinScrollbarSx }}>
         {runId ? (
-          <BobRunView api={api} runId={runId} onStartOver={() => open(null)} />
+          <BobRunView
+            key={runId}
+            api={api}
+            runId={runId}
+            onStartOver={() => open(null)}
+            onSettled={runId === started?.runId ? setSettledRun : undefined}
+          />
         ) : (
-          <BobStart api={api} onStarted={open} />
+          <BobStart api={api} onStarted={onStarted} />
         )}
       </Box>
     </Stack>

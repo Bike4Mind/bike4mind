@@ -210,6 +210,75 @@ export type BobRecheckRequest = z.infer<typeof bobRecheckRequestSchema>;
 export const bobRecheckLimitSchema = z.enum(['cooldown', 'window', 'per-run', 'busy', 'crawl-delay']);
 export type BobRecheckLimit = z.infer<typeof bobRecheckLimitSchema>;
 
+export const bobHistoryListSchema = z.enum(['recent', 'archived']);
+export type BobHistoryList = z.infer<typeof bobHistoryListSchema>;
+
+/** Where the next older page of the recent list starts: before an instant, leaving out the runs already shown at it. */
+export const bobHistoryCursorSchema = z
+  .object({ before: z.iso.datetime(), exclude: z.array(bobRunIdSchema).max(100) })
+  .strict();
+export type BobHistoryCursor = z.infer<typeof bobHistoryCursorSchema>;
+
+/** Only the recent list pages; the archived list comes whole. */
+export const bobHistoryRequestSchema = z
+  .object({ list: bobHistoryListSchema, cursor: bobHistoryCursorSchema.optional() })
+  .strict()
+  .refine(request => request.list === 'recent' || request.cursor === undefined);
+export type BobHistoryRequest = z.infer<typeof bobHistoryRequestSchema>;
+
+const bobHistoryRowFields = {
+  createdAt: z.string(),
+  favorite: z.boolean(),
+  label: z.string().nullish(),
+  archivedAt: z.string().nullish(),
+  panelName: z.string().nullish(),
+};
+
+/** One row of `GET bob-run?list=`: a settled single-site run, or a comparison of two. Unknown fields are stripped. */
+export const bobHistoryRowSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('run'), runId: z.string(), url: z.string(), ...bobHistoryRowFields }),
+  z.object({
+    kind: z.literal('comparison'),
+    comparisonId: z.string(),
+    you: z.string(),
+    them: z.string(),
+    youRunId: z.string(),
+    themRunId: z.string(),
+    ...bobHistoryRowFields,
+  }),
+]);
+export type BobHistoryRow = z.infer<typeof bobHistoryRowSchema>;
+
+/** The id `bob-run?id=` takes to change or delete the row. */
+export function bobHistoryRowId(row: BobHistoryRow): string {
+  return row.kind === 'run' ? row.runId : row.comparisonId;
+}
+
+export interface BobHistoryPage {
+  rows: BobHistoryRow[];
+  /** Null when nothing older is left to ask for. */
+  cursor: BobHistoryCursor | null;
+}
+
+/** Bob's limit on a report's name, in characters. */
+export const BOB_LABEL_MAX = 80;
+
+/** A null or blank label clears the name. */
+export const bobRunUpdateSchema = z
+  .object({
+    id: bobRunIdSchema,
+    favorite: z.boolean().optional(),
+    label: z
+      .string()
+      .max(BOB_LABEL_MAX * 4)
+      .nullable()
+      .optional(),
+    archived: z.boolean().optional(),
+  })
+  .strict()
+  .refine(update => update.favorite !== undefined || update.label !== undefined || update.archived !== undefined);
+export type BobRunUpdate = z.infer<typeof bobRunUpdateSchema>;
+
 export type BobAvailability = 'available' | 'unavailable' | 'signed-out';
 
 /**
@@ -266,4 +335,10 @@ export interface BobApi {
   watch(runId: string): Promise<BobResult<object>>;
   unwatch(runId: string): Promise<void>;
   onRunChanged(listener: (event: BobRunChangedEvent) => void): () => void;
+  /** One page of past runs and comparisons; the recent list carries every favorite on its first page. */
+  history(request: BobHistoryRequest): Promise<BobResult<{ page: BobHistoryPage }>>;
+  /** Label, favorite or archive a run or comparison. A full Favorites is a refusal. */
+  updateRun(update: BobRunUpdate): Promise<BobResult<object>>;
+  /** Delete a run or comparison. One still reading is a refusal; one already gone is done. */
+  deleteRun(id: string): Promise<BobResult<object>>;
 }

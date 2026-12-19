@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSelection } from '@shared/account';
-import type { BobApi, BobRun, BobRunChangedEvent } from '@shared/bob';
+import type { BobApi, BobHistoryRow, BobRun, BobRunChangedEvent } from '@shared/bob';
 import { BobMain } from './BobPlace';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -82,6 +82,9 @@ function fakeApi(overrides: Partial<BobApi> = {}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     }),
+    history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [], cursor: null } })),
+    updateRun: vi.fn<BobApi['updateRun']>(async () => ({ ok: true })),
+    deleteRun: vi.fn<BobApi['deleteRun']>(async () => ({ ok: true })),
     ...overrides,
   };
   const push = (event: BobRunChangedEvent) => act(async () => listeners.forEach(listener => listener(event)));
@@ -278,5 +281,51 @@ describe('the Bob place', () => {
     await flush();
     expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
     expect(api.watch).not.toHaveBeenCalled();
+  });
+
+  it('files a newly started read that settles before the first status check', async () => {
+    const { api } = fakeApi({
+      read: vi.fn(async () => ({ ok: true as const, run: run({ status: 'ok', reportMarkdown: 'Done.' }) })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await start();
+
+    expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
+    expect(api.watch).not.toHaveBeenCalled();
+    expect(byTestId('bob-history-row-subtitle')).not.toBeNull();
+    expect(byTestId('bob-history-row-subtitle')?.textContent).not.toBe('Reading');
+  });
+
+  it('keeps a newer selection open when a previous report is deleted', async () => {
+    const otherId = 'f5bae2a3-493d-433f-86dc-f427397bfe16';
+    const rows: BobHistoryRow[] = [RUN_ID, otherId].map(runId => ({
+      kind: 'run',
+      runId,
+      url: 'https://acme.io',
+      createdAt: new Date().toISOString(),
+      favorite: false,
+    }));
+    let respond!: (result: Awaited<ReturnType<BobApi['deleteRun']>>) => void;
+    const { api } = fakeApi({
+      history: vi.fn(async () => ({ ok: true as const, page: { rows, cursor: null } })),
+      read: vi.fn(async (runId: string) => ({ ok: true as const, run: run({ runId, status: 'ok' }) })),
+      deleteRun: vi.fn<BobApi['deleteRun']>(() => new Promise(resolve => (respond = resolve))),
+    });
+    const clickRow = (id: string, element: string) =>
+      act(async () => document.querySelector<HTMLElement>(`[data-row-id="${id}"] [data-testid="${element}"]`)?.click());
+    await mount(<BobMain api={api} accountKey="a" />);
+    await clickRow(RUN_ID, 'bob-history-row-open-btn');
+    expect(api.report).toHaveBeenLastCalledWith(RUN_ID);
+    await clickRow(RUN_ID, 'bob-history-row-menu-btn');
+    await act(async () => byTestId('bob-history-menu-delete')?.click());
+    await act(async () => byTestId('bob-history-delete-confirm-btn')?.click());
+    await clickRow(otherId, 'bob-history-row-open-btn');
+    expect(api.report).toHaveBeenLastCalledWith(otherId);
+    await act(async () => respond({ ok: true }));
+
+    expect(api.deleteRun).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+    expect(byTestId('bob-report')).not.toBeNull();
+    expect(byTestId('bob-start')).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem('b4m.bob.openRun') ?? '{}')).toEqual({ a: otherId });
   });
 });

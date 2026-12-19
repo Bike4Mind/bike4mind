@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type { BillingPayer } from '@shared/account';
 import {
+  bobHistoryRequestSchema,
   bobRecheckRequestSchema,
   bobRunIdSchema,
+  bobRunUpdateSchema,
   bobScreenshotRequestSchema,
   bobStartRequestSchema,
   type BobAvailability,
   type BobFailure,
   type BobFullRun,
+  type BobHistoryPage,
   type BobQuota,
   type BobRecheck,
   type BobResult,
@@ -158,6 +161,45 @@ export class BobService {
       return { ok: true, recheck: await client.recheck(request.data) };
     } catch (error) {
       return failureOf(error, 'Re-checking');
+    }
+  }
+
+  async history(raw: unknown): Promise<BobResult<{ page: BobHistoryPage }>> {
+    const request = bobHistoryRequestSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      return { ok: true, page: await client.listHistory(request.data.list, request.data.cursor) };
+    } catch (error) {
+      return failureOf(error, 'Listing past reads');
+    }
+  }
+
+  async updateRun(raw: unknown): Promise<BobResult<object>> {
+    const request = bobRunUpdateSchema.safeParse(raw);
+    if (!request.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    const { id, ...change } = request.data;
+    try {
+      await client.updateRun(id, change);
+      return { ok: true };
+    } catch (error) {
+      return failureOf(error, 'Saving the change');
+    }
+  }
+
+  async deleteRun(raw: unknown): Promise<BobResult<object>> {
+    const id = bobRunIdSchema.safeParse(raw);
+    if (!id.success) return INVALID;
+    const client = this.deps.client();
+    if (!client) return SIGNED_OUT;
+    try {
+      await client.deleteRun(id.data);
+      return { ok: true };
+    } catch (error) {
+      return failureOf(error, 'Deleting the report');
     }
   }
 
