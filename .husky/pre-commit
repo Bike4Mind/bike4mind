@@ -60,6 +60,12 @@ if ! bash scripts/check-no-mongo-timeoutms.sh --staged; then
   FINAL_EXIT_CODE=1
 fi
 
+# Check staged source for the deprecated Mongoose `new` option
+echo "Running Mongoose new-option check..."
+if ! bash scripts/check-no-mongoose-new-option.sh --staged; then
+  FINAL_EXIT_CODE=1
+fi
+
 # Check for account-tied IDs in shippable code (open-core readiness)
 echo "Running account-tied ID check..."
 if ! bash scripts/check-no-account-ids.sh --staged; then
