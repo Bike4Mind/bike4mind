@@ -3,8 +3,10 @@ import { Conversation } from '@elevenlabs/client';
 import type { DisconnectionDetails, Mode } from '@elevenlabs/client';
 import axios from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
+import { useUser } from '@client/app/contexts/UserContext';
 import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { muteAgentAudioElements, stopMutingLateAgentAudio } from './agentAudio';
+import { callIntroNote } from './callIntro';
 import { holdsSettled, settleHold, settleHoldAsPageCloses, startActivityBeats } from './callHold';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
 import { createCallTranscript, type CallTranscript } from './callTranscript';
@@ -13,6 +15,7 @@ import {
   REALTIME_VOICES,
   canSwitchMidCall,
   missesVoice,
+  resolveSavedVoiceId,
   stripVoiceTags,
   useRealtimeVoicePreference,
   voiceSwitchNote,
@@ -260,8 +263,9 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     liveSessionId = boot.sessionId;
     transcript = createCallTranscript(boot.sessionId);
     options?.onSessionResolved?.(boot.sessionId, boot.isNewSession);
-    // Every call opens in the agent's own voice; the caller moves it from there.
-    useRealtimeVoicePreference.getState().setVoiceId(null);
+    // Every call opens in the agent's own voice; the caller's saved voice is applied once the call is live.
+    const savedVoiceId = resolveSavedVoiceId(useUser.getState().currentUser?.preferredRealtimeVoice);
+    useRealtimeVoicePreference.getState().setVoiceId(savedVoiceId);
     set({
       canPickVoice: boot.voiceOverride === true,
       liveVoiceLabels: boot.liveVoiceLabels ?? [],
@@ -271,6 +275,29 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     });
     voiceReminders = 0;
     window.addEventListener('pagehide', settleOnPageHide);
+
+    // The SDK reports the connect before startSession resolves with the handle, so the call is set up
+    // for the voice and the names on whichever of the two comes second. A reconnect after a network blip
+    // must not repeat it.
+    let savedVoiceTried = false;
+    const applySavedVoice = () => {
+      if (savedVoiceTried || get().phase !== 'connected' || !conversation) return;
+      savedVoiceTried = true;
+      if (savedVoiceId && get().canPickVoice) get().switchVoice(savedVoiceId);
+    };
+    // Sent before the saved voice so the voice instruction stays the most recent one.
+    let introTried = false;
+    const applyCallIntro = () => {
+      if (introTried || get().phase !== 'connected' || !conversation) return;
+      introTried = true;
+      const user = useUser.getState().currentUser;
+      const note = callIntroNote({ assistantName: user?.assistantName, userName: user?.username });
+      if (note) conversation.sendContextualUpdate(note);
+    };
+    const applyCallSetup = () => {
+      applyCallIntro();
+      applySavedVoice();
+    };
 
     try {
       const started = await Conversation.startSession({
@@ -289,6 +316,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
           stopBeats ??= startActivityBeats(boot.sessionId, endConnectProbe());
           // The hold covers a call this long and no longer.
           capTimer ??= setTimeout(() => get().end(), MAX_SESSION_SECONDS * 1000);
+          applyCallSetup();
           // Last, so a sound that fails to play cannot cut the connect handling short.
           playReadyCue();
         },
@@ -336,6 +364,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         return;
       }
       conversation = started;
+      applyCallSetup();
     } catch (err) {
       if (stale()) return;
       hangUp();

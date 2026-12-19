@@ -32,6 +32,8 @@ export const updateUserSchema = z.object({
   preferredContact: z.string().nullable().optional(),
   preferredVoice: z.string().nullable().optional(),
   voiceOverrideId: z.string().nullable().optional(),
+  preferredRealtimeVoice: z.string().max(64).nullable().optional(),
+  assistantName: z.string().trim().max(40).nullable().optional(),
   voiceSystemPromptOverride: z.string().nullable().optional(),
   preferredReasoningEffort: z.enum(['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh']).nullable().optional(),
   tshirtSize: z.string().nullable().optional(),
