@@ -820,6 +820,51 @@ describe('EmailJobDetail', () => {
         expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-job' }));
         expect(m.send).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'new-job' }));
       });
+
+      it('saves edits made after a failed send to the job it already created', async () => {
+        m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
+        m.send.mockRejectedValueOnce(badRequest('Queue unavailable'));
+        const { onBack } = await fillNewCampaign('internal_staff');
+
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        fireEvent.click(confirmButton());
+        expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent('Queue unavailable');
+
+        fireEvent.change(screen.getByPlaceholderText('Weekly Newsletter - Dec 2024'), {
+          target: { value: 'Renamed' },
+        });
+        fireEvent.click(screen.getByTestId('email-job-detail-save-btn'));
+
+        await waitFor(() => expect(onBack).toHaveBeenCalled());
+        expect(m.create).toHaveBeenCalledTimes(1);
+        expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-job', name: 'Renamed' }));
+      });
+
+      it('applies edits to the replayed job when a retried create follows one that failed', async () => {
+        m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
+        await fillNewCampaign('internal_staff');
+        m.create.mockRejectedValueOnce(badRequest('Network timeout'));
+
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        fireEvent.click(confirmButton());
+        expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent('Network timeout');
+
+        fireEvent.change(screen.getByPlaceholderText('Weekly Newsletter - Dec 2024'), {
+          target: { value: 'Renamed' },
+        });
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        fireEvent.click(confirmButton());
+
+        await waitFor(() => expect(m.send).toHaveBeenCalledTimes(1));
+        expect(m.create).toHaveBeenCalledTimes(2);
+        const [firstKey, secondKey] = m.create.mock.calls.map(([data]) => (data as { draftKey: string }).draftKey);
+        expect(secondKey).toBe(firstKey);
+        expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-job', name: 'Renamed' }));
+        expect(m.update.mock.invocationCallOrder[0]).toBeLessThan(m.send.mock.invocationCallOrder[0]);
+      });
     });
 
     it.each([

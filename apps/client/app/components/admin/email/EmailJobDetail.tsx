@@ -232,8 +232,10 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   // One key per unsaved form: the server returns the job an earlier create with it made, never a second one.
   const [draftKey] = useState(() => randomUuid());
-  // The job a Save & Send from this unsaved form created, so a retry updates it instead of creating another.
+  // The job this unsaved form created, so a later Save or Save & Send updates it instead of creating another.
   const createdJobIdRef = useRef<string | null>(null);
+  // Set once a create has been sent, so a retry after a lost response knows its replayed job may be stale.
+  const createAttemptedRef = useRef(false);
   // Set synchronously on click, before any mutation is pending, so a double click cannot start two sends.
   const sendInFlightRef = useRef(false);
   const [previewHtml, setPreviewHtml] = useState<string>('');
@@ -399,15 +401,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
             testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
           });
       } else {
-        await createMutation.mutateAsync({
-          name: formData.name,
-          templateId: formData.templateId,
-          subject: formData.subject || undefined,
-          recipientFilter,
-          isTestMode: formData.isTestMode,
-          testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
-          draftKey,
-        });
+        await saveUnsavedDraft();
         onBack();
       }
       setHasUnsavedChanges(false);
@@ -442,15 +436,41 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     setScheduleError(null);
   };
 
+  // Create mode: saves this form as a draft and returns its id. The first save creates the job and later ones
+  // update it. A create replayed on the same draftKey returns the stored job unchanged, so a retry after a
+  // create whose response was lost then updates that job with this form's fields.
+  const saveUnsavedDraft = async (): Promise<string> => {
+    const testEmailAddresses = parseTestEmails();
+    const fields = {
+      name: formData.name,
+      templateId: formData.templateId,
+      subject: formData.subject || undefined,
+      recipientFilter: buildRecipientFilter(),
+      isTestMode: formData.isTestMode,
+      testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
+    };
+    const createdJobId = createdJobIdRef.current;
+    if (createdJobId) {
+      await updateMutation.mutateAsync({ id: createdJobId, ...fields });
+      return createdJobId;
+    }
+    const isRetry = createAttemptedRef.current;
+    createAttemptedRef.current = true;
+    const newJob = await createMutation.mutateAsync({ ...fields, draftKey });
+    createdJobIdRef.current = newJob.id;
+    if (isRetry) await updateMutation.mutateAsync({ id: newJob.id, ...fields });
+    return newJob.id;
+  };
+
   // Auto-saves the form (create new or update existing) and returns the job id to send, or null on error.
   const saveForSend = async (): Promise<string | null> => {
     const testEmailAddresses = parseTestEmails();
     const recipientFilter = buildRecipientFilter();
     try {
-      let targetJobId = jobId ?? createdJobIdRef.current;
-      if (targetJobId) {
+      let targetJobId: string;
+      if (jobId) {
         await updateMutation.mutateAsync({
-          id: targetJobId,
+          id: jobId,
           name: formData.name,
           templateId: formData.templateId,
           subject: formData.subject || undefined,
@@ -458,18 +478,9 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           isTestMode: audienceLocked ? undefined : formData.isTestMode,
           testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
         });
+        targetJobId = jobId;
       } else {
-        const newJob = await createMutation.mutateAsync({
-          name: formData.name,
-          templateId: formData.templateId,
-          subject: formData.subject || undefined,
-          recipientFilter,
-          isTestMode: formData.isTestMode,
-          testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
-          draftKey,
-        });
-        targetJobId = newJob.id;
-        createdJobIdRef.current = newJob.id;
+        targetJobId = await saveUnsavedDraft();
       }
       setHasUnsavedChanges(false);
       return targetJobId;
