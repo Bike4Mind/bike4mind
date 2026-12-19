@@ -376,6 +376,7 @@ export const infraHolders = {
       'recipientFilter.allSubscribers',
       'recipientFilter.subscriberIds',
     ],
+    secretPaths: ['webVersionToken'],
   },
   EmailPreferences: {
     kind: 'holder',

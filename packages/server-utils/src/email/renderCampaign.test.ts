@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const db = vi.hoisted(() => ({ findUser: vi.fn(), findSubscriber: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: { findById: db.findUser },
+}));
+vi.mock('@bike4mind/database/models/auth/SubscriberModel', () => ({
   subscriberRepository: { findById: db.findSubscriber },
 }));
 
@@ -12,6 +14,8 @@ import {
   personalizeCampaignContent,
   renderCampaignEmail,
   renderCampaignForRecipient,
+  buildWebVersionSnapshot,
+  renderCampaignWebVersion,
 } from './renderCampaign';
 
 const baseUrl = 'https://app.example.com';
@@ -288,5 +292,73 @@ describe('renderCampaignForRecipient', () => {
     });
     expect(out.subject).toBe('Ends 2026-01-02 05:04 UTC');
     expect(out.text).toContain('2026-01-02 05:04 UTC');
+  });
+});
+
+describe('{{webVersionUrl}}', () => {
+  it('links the web version page of the job token', () => {
+    const out = renderCampaignEmail({
+      template: template('S', '<p>x</p>', 'Online: {{webVersionUrl}}'),
+      variables: {},
+      trackingToken: 'tok',
+      baseUrl,
+      webVersionToken: 'AbCdEfGhIjKlMnOpQrStUv',
+    });
+    expect(out.text).toBe(`Online: ${baseUrl}/email/view/AbCdEfGhIjKlMnOpQrStUv`);
+  });
+
+  it('is empty for a job without a token', () => {
+    expect(render(template('S', '<p>x</p>', '[{{webVersionUrl}}]'), {}).text).toBe('[]');
+  });
+
+  it('cannot be replaced by a job variable of that name', () => {
+    expect(
+      render(template('S', '<p>x</p>', '[{{webVersionUrl}}]'), { webVersionUrl: 'https://evil.example' }).text
+    ).toBe('[]');
+  });
+});
+
+describe('renderCampaignWebVersion', () => {
+  const job = {
+    variables: new Map([['offer', 'Spring <sale>']]),
+    computedVariables: [{ key: 'ends', kind: 'offerEndsAt' as const, offsetHours: 24 }],
+  };
+  const sentAt = new Date('2026-03-01T10:00:00Z');
+  const webVersionToken = 'AbCdEfGhIjKlMnOpQrStUv';
+  const renderWebVersion = (tpl: ReturnType<typeof template>, subject?: string) =>
+    renderCampaignWebVersion({
+      snapshot: buildWebVersionSnapshot({ job: { ...job, subject }, template: tpl, sentAt }),
+      webVersionToken,
+      baseUrl,
+    });
+  const html =
+    '<html><body><p>Hi {{userFirstName}} {{userName}} {{userEmail}} {{recipientEmail}}: {{offer}} until {{ends}}</p>' +
+    '<a href="https://shop.example.com">Shop</a><a href="{{unsubscribeUrl}}">U</a><a href="{{preferencesUrl}}">P</a>' +
+    '<a href="{{webVersionUrl}}">W</a></body></html>';
+
+  it('fills recipient variables with neutral values and keeps the job and computed variables', () => {
+    const out = renderWebVersion(template('{{offer}} for {{userFirstName}}', html));
+    expect(out.subject).toBe('Spring <sale> for there');
+    expect(out.html).toContain('<p>Hi there there  : Spring &lt;sale&gt; until 2026-03-02 10:00 UTC</p>');
+  });
+
+  it('freezes computed variables at the send anchor, not at render time', () => {
+    const snapshot = buildWebVersionSnapshot({ job, template: template('S', html), sentAt });
+    expect(snapshot.variables.ends).toBe('2026-03-02 10:00 UTC');
+    expect(snapshot.sentAt).toBe(sentAt);
+  });
+
+  it('uses the job subject over the template subject, as the send does', () => {
+    expect(renderWebVersion(template('Template {{offer}}', html), 'Job {{offer}}').subject).toBe('Job Spring <sale>');
+    expect(renderWebVersion(template('Template {{offer}}', html), '  ').subject).toBe('Template Spring <sale>');
+  });
+
+  it('has no open pixel or click tracking, and links unsubscribe and preferences to the signed-in settings', () => {
+    const out = renderWebVersion(template('S', html));
+    expect(out.html).not.toContain('/api/email/track/');
+    expect(out.html).toContain('<a href="https://shop.example.com">Shop</a>');
+    expect(out.html).toContain(`<a href="${baseUrl}/profile?tab=settings&amp;subtab=general">U</a>`);
+    expect(out.html).toContain(`<a href="${baseUrl}/profile?tab=settings&amp;subtab=general">P</a>`);
+    expect(out.html).toContain(`<a href="${baseUrl}/email/view/AbCdEfGhIjKlMnOpQrStUv">W</a>`);
   });
 });

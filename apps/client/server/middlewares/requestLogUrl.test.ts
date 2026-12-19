@@ -66,6 +66,8 @@ describe('by-design path-token routes', () => {
       `/api/email/track/click/${token}?url=https%3A%2F%2Fexample.com`,
       '/api/email/track/click/[redacted]?url=https%3A%2F%2Fexample.com',
     ],
+    [`/email/view/${token}`, '/email/view/[redacted]'],
+    [`/api/email/view/${token}`, '/api/email/view/[redacted]'],
     [`/api/webhooks/github/${token}`, '/api/webhooks/github/[redacted]'],
     [`/api/webhooks/jira/${token}`, '/api/webhooks/jira/[redacted]'],
     [`/API/File-Links/${token}`, '/API/File-Links/[redacted]'],

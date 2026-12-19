@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   findJob: vi.fn(),
   updateJob: vi.fn(),
+  ensureToken: vi.fn(),
+  saveSnapshot: vi.fn(),
   findTemplate: vi.fn(),
   createAttempt: vi.fn(),
   resolveFromFilter: vi.fn(),
@@ -10,7 +12,12 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
-  emailJobRepository: { findById: h.findJob, update: h.updateJob },
+  emailJobRepository: {
+    findById: h.findJob,
+    update: h.updateJob,
+    ensureWebVersionToken: h.ensureToken,
+    saveWebVersionSnapshot: h.saveSnapshot,
+  },
   emailTemplateRepository: { findById: h.findTemplate },
   emailSendAttemptRepository: { create: h.createAttempt },
 }));
@@ -52,7 +59,7 @@ beforeEach(() => {
     recipientFilter: { segment: 'internal_staff' },
     recipientCount: 0,
   });
-  h.findTemplate.mockResolvedValue({ id: 'tpl-1' });
+  h.findTemplate.mockResolvedValue({ id: 'tpl-1', subject: 'Hello {{userFirstName}}', htmlContent: '<p>Hi</p>' });
   h.createAttempt.mockImplementation(async (input: Record<string, unknown>) => ({ id: 'attempt-1', ...input }));
   h.sqsSend.mockResolvedValue({});
 });
@@ -68,12 +75,35 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     expect(h.updateJob).toHaveBeenLastCalledWith({ id: 'job-1', status: 'failed', overallStatus: 'failed' });
   });
 
+  it('gives a job without a web version token one before any attempt is created', async () => {
+    h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
+    h.ensureToken.mockImplementation(async () => {
+      expect(h.createAttempt).not.toHaveBeenCalled();
+      return 'tok';
+    });
+
+    await run({ staffOnly: true });
+
+    expect(h.ensureToken).toHaveBeenCalledWith('job-1');
+    expect(h.createAttempt).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the token of a job that has one alone', async () => {
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'tpl-1', webVersionToken: 'existing', recipientCount: 0 });
+    h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
+
+    await run({ staffOnly: true });
+
+    expect(h.ensureToken).not.toHaveBeenCalled();
+  });
+
   it('sends when every final recipient is on a staff domain', async () => {
     h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
 
     await run({ staffOnly: true });
 
     expect(h.createAttempt).toHaveBeenCalledTimes(1);
+    expect(h.createAttempt).toHaveBeenCalledWith(expect.objectContaining({ isStaffOnly: true }));
     expect(h.sqsSend).toHaveBeenCalledTimes(1);
   });
 
@@ -83,5 +113,42 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     await run({});
 
     expect(h.createAttempt).toHaveBeenCalledTimes(1);
+    expect(h.createAttempt).toHaveBeenCalledWith(expect.objectContaining({ isStaffOnly: false }));
+  });
+});
+
+describe('emailJobOrchestrator web version snapshot', () => {
+  it('freezes the web version at the run anchor before attempts exist when real recipients get the run', async () => {
+    const startedAt = new Date('2026-03-01T10:00:00Z');
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'tpl-1', variables: { offer: 'Sale' }, startedAt });
+    h.resolveFromFilter.mockResolvedValue([recipient('bob@outside.example')]);
+    h.saveSnapshot.mockImplementation(async () => {
+      expect(h.createAttempt).not.toHaveBeenCalled();
+      return true;
+    });
+
+    await run({});
+
+    expect(h.saveSnapshot).toHaveBeenCalledWith(
+      'job-1',
+      expect.objectContaining({
+        subject: 'Hello {{userFirstName}}',
+        htmlContent: '<p>Hi</p>',
+        variables: expect.objectContaining({ offer: 'Sale', userFirstName: 'there', userEmail: '' }),
+        sentAt: startedAt,
+      })
+    );
+  });
+
+  it.each([
+    ['a staff-only run', { staffOnly: true }],
+    ['a test run', { testMode: true }],
+  ])('writes no snapshot for %s', async (_label, payload) => {
+    h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
+
+    await run(payload);
+
+    expect(h.createAttempt).toHaveBeenCalled();
+    expect(h.saveSnapshot).not.toHaveBeenCalled();
   });
 });

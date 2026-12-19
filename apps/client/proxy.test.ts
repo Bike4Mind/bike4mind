@@ -269,6 +269,31 @@ describe('proxy CSP header', () => {
     expect(response.headers.get('X-Frame-Options')).toBeNull();
   });
 
+  it('leaves CSP, framing and Referrer-Policy on a campaign web version to its handler', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(response.headers.get('Content-Security-Policy')).toBeNull();
+    expect(response.headers.get('X-Frame-Options')).toBeNull();
+    expect(response.headers.get('Referrer-Policy')).toBeNull();
+    expect(
+      proxy(makeRequest('https://app.bike4mind.com/email/unsubscribe')).headers.get('Content-Security-Policy')
+    ).not.toBeNull();
+    const direct = proxy(makeRequest('https://app.bike4mind.com/api/email/view/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(direct.headers.get('Referrer-Policy')).toBeNull();
+    // next.config rewrites match case-insensitively, so this reaches the same handler.
+    const upper = proxy(makeRequest('https://app.bike4mind.com/Email/VIEW/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(upper.headers.get('Content-Security-Policy')).toBeNull();
+    expect(upper.headers.get('Referrer-Policy')).toBeNull();
+  });
+
+  it('keeps the app headers on a web version path deeper than one token segment (the rewrite misses it)', () => {
+    const deeper = proxy(makeRequest('https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeper.headers.get('Content-Security-Policy')).not.toBeNull();
+    expect(deeper.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    expect(deeper.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+    const deeperApi = proxy(makeRequest('https://app.bike4mind.com/api/email/view/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeperApi.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+  });
+
   it('does NOT clobber Referrer-Policy on /embed/ routes (the URL carries the ?k= key)', () => {
     const embed = proxy(makeRequest('https://app.bike4mind.com/embed/chat?k=b4m_live_x'));
     expect(embed.headers.get('Referrer-Policy')).toBeNull();
