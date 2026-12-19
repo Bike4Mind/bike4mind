@@ -398,7 +398,7 @@ describe('GearsPage campaign bonus claim', () => {
     expect(state.mutate.mock.calls[0][0]).toEqual({ key: 'voice', promotions: ['dec-voice'] });
 
     vi.mocked(toast.success).mockClear();
-    state.mutate.mock.calls[0][1].onSuccess({ creditsAwarded: 500, queued: false });
+    state.mutate.mock.calls[0][1].onSuccess({ creditsAwarded: 500, queued: false, claimedPromotions: ['dec-voice'] });
     expect(toast.success).toHaveBeenCalledWith('Reward claimed - 500 credits for voice title');
   });
 
@@ -407,7 +407,7 @@ describe('GearsPage campaign bonus claim', () => {
     expect(screen.getByTestId('gear-claim-voice')).toHaveTextContent('Claim 250 credits');
     await userEvent.click(screen.getByTestId('gear-claim-voice'));
     vi.mocked(toast.success).mockClear();
-    state.mutate.mock.calls[0][1].onSuccess({ creditsAwarded: 250, queued: false });
+    state.mutate.mock.calls[0][1].onSuccess({ creditsAwarded: 250, queued: false, claimedPromotions: ['dec-voice'] });
     expect(toast.success).toHaveBeenCalledWith('Bonus claimed - 250 credits for voice title');
   });
 
@@ -426,6 +426,7 @@ describe('GearsPage campaign bonus claim', () => {
     state.mutate.mock.calls[0][1].onSuccess({
       creditsAwarded: 500,
       queued: false,
+      claimedPromotions: ['dec-voice'],
       laterRefusal: 'campaign_limit_reached',
     });
     expect(toast.success).toHaveBeenCalledWith('Reward claimed - 500 credits for voice title');
@@ -436,7 +437,7 @@ describe('GearsPage campaign bonus claim', () => {
     landOn({ unlocked: true, claimed: true, promotions: [promo('dec-voice', { state: 'ready' })] });
     await userEvent.click(screen.getByTestId('gear-claim-voice'));
     vi.mocked(toast.success).mockClear();
-    state.mutate.mock.calls[0][1].onSuccess({ creditsAwarded: 0, queued: true });
+    state.mutate.mock.calls[0][1].onSuccess({ creditsAwarded: 0, queued: true, claimedPromotions: ['dec-voice'] });
     expect(toast.success).toHaveBeenCalledWith(
       'Reward queued - 250 credits for voice title pays out as soon as the daily reward budget allows'
     );

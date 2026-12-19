@@ -100,6 +100,8 @@ export interface ClaimGearOutcome {
   creditsAwarded: number;
   /** Some of the claim was queued for the reward budget rather than paid. */
   queued: boolean;
+  /** The bonuses whose claim requests went through (paid, queued or already claimed). */
+  claimedPromotions: string[];
   /** The error code of a bonus refused after an earlier request already paid. */
   laterRefusal?: string;
 }
@@ -122,14 +124,15 @@ const errorCode = (error: unknown): string | undefined => {
 async function claimGearAndBonuses({ key, promotions = [] }: ClaimGearRequest): Promise<ClaimGearOutcome> {
   if (promotions.length === 0) {
     const result = await postClaim(key);
-    return { creditsAwarded: result.creditsAwarded ?? 0, queued: !!result.queued };
+    return { creditsAwarded: result.creditsAwarded ?? 0, queued: !!result.queued, claimedPromotions: [] };
   }
-  const outcome: ClaimGearOutcome = { creditsAwarded: 0, queued: false };
+  const outcome: ClaimGearOutcome = { creditsAwarded: 0, queued: false, claimedPromotions: [] };
   for (const [index, promotion] of promotions.entries()) {
     try {
       const result = await postClaim(key, promotion);
       outcome.creditsAwarded += result.creditsAwarded ?? 0;
       outcome.queued ||= !!result.queued;
+      outcome.claimedPromotions.push(promotion);
     } catch (error) {
       if (index === 0) throw error;
       outcome.laterRefusal = errorCode(error) ?? 'unknown';
@@ -151,9 +154,9 @@ export function useClaimGear() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: claimGearAndBonuses,
-    onSuccess: (outcome, { key, promotions = [] }) => {
-      // A refused later bonus keeps its ready state until the refetch says otherwise.
-      const settled = new Set(outcome.laterRefusal ? promotions.slice(0, -1) : promotions);
+    onSuccess: (outcome, { key }) => {
+      // Only the bonuses that went through flip; a refused one and any after it keep their state.
+      const settled = new Set(outcome.claimedPromotions);
       queryClient.setQueriesData<GearsStatusResponse>(
         { queryKey: GEARS_STATUS_QUERY_KEY },
         prev =>
