@@ -147,8 +147,11 @@ describe('assertRealtimeAgentReady', () => {
 
 describe('mintRealtimeConversationToken', () => {
   it('returns the token minted for the agent', async () => {
-    const fetchImpl = vi.fn().mockResolvedValue(json({ token: 'tok' }));
-    await expect(mintRealtimeConversationToken('key', 'agent 1', fetchImpl)).resolves.toBe('tok');
+    const fetchImpl = vi.fn().mockResolvedValue(json({ token: 'tok', conversation_id: 'conv_1' }));
+    await expect(mintRealtimeConversationToken('key', 'agent 1', fetchImpl)).resolves.toEqual({
+      token: 'tok',
+      conversationId: 'conv_1',
+    });
     expect(fetchImpl).toHaveBeenCalledWith(
       'https://api.elevenlabs.io/v1/convai/conversation/token?agent_id=agent%201',
       {
