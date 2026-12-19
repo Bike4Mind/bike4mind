@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
+import { act, cleanup, render, screen, within, fireEvent } from '@testing-library/react';
 import type { ComponentType } from 'react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -110,6 +110,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('..', () => ({ useNotebookLayout: () => vi.fn() }));
 
 import SidenavNav from './SidenavNav';
+import { useExploreVisited } from '@client/app/stores/useExploreVisited';
 import { FIXTURE_WORKSPACE_ID } from '@client/__tests__/fixtures/workspaceSurfaces';
 
 vi.mock(
@@ -191,6 +192,43 @@ describe('SidenavNav feature rows', () => {
     for (const key of ['files', 'projects', 'artifacts', 'skill-market', 'agents']) {
       expect(screen.getByTestId(`sidenav-nav-${key}`)).toBeInTheDocument();
     }
+  });
+});
+
+describe('SidenavNav Explore row', () => {
+  beforeEach(() => useExploreVisited.setState({ visitedBy: {} }));
+
+  it('sits directly below Artifacts and opens Explore', () => {
+    renderNav();
+    const rowIds = screen
+      .getAllByRole('button')
+      .map(row => row.getAttribute('data-testid'))
+      .filter(id => id?.startsWith('sidenav-nav-'));
+    expect(rowIds[rowIds.indexOf('sidenav-nav-artifacts') + 1]).toBe('sidenav-nav-explore');
+    expect(screen.getByTestId('sidenav-nav-explore')).toHaveTextContent('Explore');
+
+    fireEvent.click(screen.getByTestId('sidenav-nav-explore'));
+    expect(navigate).toHaveBeenCalledWith({ to: '/explore' });
+  });
+
+  it('is the current page on /explore', () => {
+    location.pathname = '/explore';
+    renderNav();
+    expect(screen.getByTestId('sidenav-nav-explore')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('shows NEW until the user first visits, remembered per user', () => {
+    userState.currentUser = { id: 'user-1' };
+    renderNav();
+    expect(screen.getByTestId('sidenav-explore-new')).toHaveTextContent('NEW');
+
+    act(() => useExploreVisited.getState().markVisited('user-1'));
+    expect(screen.queryByTestId('sidenav-explore-new')).not.toBeInTheDocument();
+    cleanup();
+
+    userState.currentUser = { id: 'user-2' };
+    renderNav();
+    expect(screen.getByTestId('sidenav-explore-new')).toBeInTheDocument();
   });
 });
 
@@ -493,13 +531,15 @@ describe('SidenavNav overlay-contributed sidebar rows', () => {
   it('draws a gated row for an admin who lacks the entitlement', () => {
     navItems.push({ path: '/launch', label: 'Launch Pad', requireEntitlement: 'launch:pro', sidebar: true });
     userState.isAdmin = true;
+    // Hides the workspace row an admin also sees, so the contributed row stays out of More.
+    userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
     renderNav();
     expect(contributedRow()).toHaveTextContent('Launch Pad');
   });
 
   it('draws a gated row for a developer who lacks the entitlement', () => {
     navItems.push({ path: '/launch', label: 'Launch Pad', requireEntitlement: 'launch:pro', sidebar: true });
-    userState.currentUser = { tags: ['Developer'] };
+    userState.currentUser = { tags: ['Developer'], preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
     renderNav();
     expect(contributedRow()).toHaveTextContent('Launch Pad');
   });
@@ -613,7 +653,6 @@ describe('SidenavNav More overflow', () => {
     useFeatureEnabledMock.mockReturnValue(true);
     userState.isAdmin = true;
     userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
-    useVideoModelsMock.mockReturnValue({ data: [{ id: 'v' }] });
     const { container } = renderNav();
     expect(navRowIds(container)).toHaveLength(8);
     expect(screen.queryByTestId('sidenav-nav-more')).not.toBeInTheDocument();
@@ -628,8 +667,8 @@ describe('SidenavNav More overflow', () => {
       'sidenav-nav-acme',
       'sidenav-nav-bob',
       'sidenav-nav-files',
-      'sidenav-nav-studio',
       'sidenav-nav-artifacts',
+      'sidenav-nav-explore',
       'sidenav-nav-gears',
       'sidenav-nav-more',
     ]);
@@ -637,6 +676,7 @@ describe('SidenavNav More overflow', () => {
       'sidenav-more-premium-launch',
       'sidenav-more-premium-forge',
       'sidenav-more-projects',
+      'sidenav-more-studio',
       'sidenav-more-agents',
       'sidenav-more-skill-market',
     ]);
@@ -646,7 +686,6 @@ describe('SidenavNav More overflow', () => {
     useFeatureEnabledMock.mockReturnValue(true);
     userState.isAdmin = true;
     userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
-    useVideoModelsMock.mockReturnValue({ data: [{ id: 'v' }] });
     navItems.push({ path: '/launch', label: 'Launch Pad', sidebar: true });
     const { container } = renderNav();
 
@@ -663,10 +702,16 @@ describe('SidenavNav More overflow', () => {
     functionsOn.value = true;
     renderNav();
     const more = openMore();
-    expect(moreItemIds(more)).toContain('sidenav-more-functions');
-    expect(moreItemIds(more).indexOf('sidenav-more-functions')).toBe(
-      moreItemIds(more).indexOf('sidenav-more-projects') + 1
-    );
+    // In nav order: Functions follows Projects, after Studio, which also folds once Explore takes a row.
+    expect(moreItemIds(more)).toEqual([
+      'sidenav-more-premium-launch',
+      'sidenav-more-premium-forge',
+      'sidenav-more-projects',
+      'sidenav-more-studio',
+      'sidenav-more-functions',
+      'sidenav-more-agents',
+      'sidenav-more-skill-market',
+    ]);
     fireEvent.click(within(more).getByTestId('sidenav-more-functions'));
     expect(navigate).toHaveBeenCalledWith({ to: '/functions' });
   });
@@ -688,7 +733,7 @@ describe('SidenavNav More overflow', () => {
 
   it('leaves More unmarked while a visible row is active', () => {
     seeEverything();
-    location.pathname = '/studio/video';
+    location.pathname = '/artifacts';
     renderNav();
     expect(screen.getByTestId('sidenav-nav-more')).not.toHaveAttribute('aria-current');
   });

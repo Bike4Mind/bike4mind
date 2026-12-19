@@ -57,6 +57,7 @@ type LivePageRow = {
   lastViewedAt?: Date | null;
   publishedAt?: Date | null;
   thumbnailKey?: string | null;
+  listedInExplore?: boolean;
 };
 
 const LIVE_PAGE_PROJECTION = {
@@ -73,6 +74,7 @@ const LIVE_PAGE_PROJECTION = {
   gateKind: '$accessGate.kind',
   thumbnailKey: '$thumbnail.key',
   access: ACCESS_LEVEL_EXPR,
+  listedInExplore: 1,
 };
 
 const PAGE_ROW_TYPE_EXPR = {
