@@ -180,7 +180,7 @@ function StepsPicker({
           data-testid="studio-production-direct-balance-warning"
         >
           {warning.kind === 'below-director-estimate'
-            ? `${holder(warning.balance)}. The director’s first request is estimated to need ` +
+            ? `${holder(warning.balance)}. The first director request is estimated to need ` +
               `${formatDirectCredits(warning.needed)} credits. Add credits or pick a cheaper or local chat model.`
             : `${holder(warning.balance)}, less than the estimate; the run may stop ` + 'part way.'}
         </Typography>

@@ -303,7 +303,7 @@ describe('DirectButton', () => {
       await render(api(state({ pricing, local, modes: ALL_LOCAL })), vi.fn(), library, selectionWith(personal(761)));
       await click('studio-production-direct-btn');
       expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain(
-        'You have 761 credits. The director’s first request is estimated to need 808 credits.'
+        'You have 761 credits. The first director request is estimated to need 808 credits.'
       );
     });
 
@@ -316,7 +316,7 @@ describe('DirectButton', () => {
       );
       await click('studio-production-direct-btn');
       expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain(
-        'Acme has 500 credits. The director’s first request is estimated to need 808 credits.'
+        'Acme has 500 credits. The first director request is estimated to need 808 credits.'
       );
     });
 
