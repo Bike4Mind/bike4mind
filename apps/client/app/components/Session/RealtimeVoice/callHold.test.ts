@@ -46,6 +46,32 @@ describe('callHold', () => {
       expect(postsTo(endUrl('nb-2'))).toHaveLength(1);
     });
 
+    it('waits for a connect report still in flight, so /end claims the hold after it lands', async () => {
+      let answerBeat!: (value: unknown) => void;
+      h.post.mockImplementationOnce(() => new Promise(resolve => (answerBeat = resolve)));
+
+      const stopBeats = hold.startActivityBeats('nb-1', null);
+      stopBeats();
+      hold.settleHold('nb-1');
+      await flush();
+      expect(postsTo(endUrl('nb-1'))).toHaveLength(0);
+
+      answerBeat({ data: {} });
+      await flush();
+      expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+    });
+
+    it('still settles when the connect report fails', async () => {
+      h.post.mockRejectedValueOnce(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      hold.startActivityBeats('nb-1', null)();
+      hold.settleHold('nb-1');
+      await hold.holdsSettled();
+
+      expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+    });
+
     it('keeps the chain going after a settle fails', async () => {
       h.post.mockRejectedValueOnce(new Error('offline'));
 

@@ -241,6 +241,22 @@ describe('reserveVoiceHold on a real replica set', () => {
     expect(await ledgerRows(hold)).toBe(1);
   });
 
+  it('bills from a connect report that landed after the settler read the hold, before its claim', async () => {
+    const startedAt = new Date(Date.now() - 10 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    // The end route read the hold while the connect report was still in flight.
+    const staleRead = await readHold(ids, startedAt);
+    expect(staleRead.voiceConnectedAt).toBeNull();
+    const connectedAt = secondsAfter(startedAt, 20);
+    await sessionRepository.recordVoiceActivity(ids.sessionId, connectedAt, null);
+
+    expect(await settleVoiceHold(staleRead, secondsAfter(connectedAt, 90), 'end')).toMatchObject({
+      connected: true,
+      chargedCredits: creditsFor(90),
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(90));
+  });
+
   it('bills a call whose connect is never reported from the end of the grace to its end', async () => {
     const startedAt = new Date(Date.now() - 10 * 60 * 1000);
     const ids = await openAgentCall(startedAt);

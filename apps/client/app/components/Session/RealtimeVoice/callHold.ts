@@ -10,10 +10,16 @@ export const VOICE_HEARTBEAT_MS = 30_000;
 // would settle that call's hold. Starts wait for this chain.
 let settled: Promise<unknown> = Promise.resolve();
 
+// The last activity beat sent; a settle waits for it, so a connect report still in flight when the
+// call ends lands before /end claims the hold and is billed from.
+let lastBeat: Promise<unknown> = Promise.resolve();
+
 /** Settles the credit hold a call opened on `sessionId`, after every settle issued before it. */
 export function settleHold(sessionId: string | null): void {
   if (!sessionId) return;
+  const beat = lastBeat;
   settled = settled
+    .then(() => beat)
     .then(() => api.post(`/api/voice/v2/sessions/${sessionId}/end`, {}))
     .catch((err: unknown) => console.warn('Could not settle the voice call hold', { sessionId, err }));
 }
@@ -45,7 +51,7 @@ export function holdsSettled(): Promise<unknown> {
 
 function reportActivity(sessionId: string, connectTimings?: ConnectTimings | null): void {
   const body = connectTimings ? { connectTimings } : {};
-  api
+  lastBeat = api
     .post(`/api/voice/v2/sessions/${sessionId}/activity`, body)
     .catch((err: unknown) => console.warn('Could not report voice call activity', { sessionId, err }));
 }

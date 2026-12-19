@@ -952,6 +952,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceHoldApiKeyId: 1,
           voiceMinimumCredits: 1,
           voiceConnectBy: 1,
+          voiceConnectedAt: 1,
         },
       }
     );
@@ -962,6 +963,8 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           apiKeyId: before.voiceHoldApiKeyId ?? null,
           minimumCredits: before.voiceMinimumCredits ?? null,
           connectBy: before.voiceConnectBy ?? undefined,
+          // As of the claim, so a connect signal that landed after the settler's own read still counts.
+          connectedAt: before.voiceConnectedAt ?? undefined,
         }
       : null;
   }

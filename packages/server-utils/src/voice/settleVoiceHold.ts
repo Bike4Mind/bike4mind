@@ -210,7 +210,9 @@ export async function settleVoiceHold(
       const payerId = claimed.payerId ?? hold.userId;
       let chargedCredits: number;
       let connected: boolean;
-      let billedFrom: Date | null = hold.voiceConnectedAt ? new Date(hold.voiceConnectedAt) : null;
+      // The claim's own copy is current; the caller's read can predate the call's connect signal.
+      const connectedAt = claimed.connectedAt ?? hold.voiceConnectedAt ?? null;
+      let billedFrom: Date | null = connectedAt ? new Date(connectedAt) : null;
       if (billedCredits !== null) {
         chargedCredits = Math.max(
           Math.min(billedCredits, reserved),
@@ -218,7 +220,7 @@ export async function settleVoiceHold(
         );
         connected = chargedCredits > 0;
       } else {
-        billedFrom = agentBillingStart(hold.voiceConnectedAt, claimed.connectBy);
+        billedFrom = agentBillingStart(connectedAt, claimed.connectBy);
         connected = billedFrom != null && billedFrom.getTime() < endedAt.getTime();
         const connectedSeconds = connected && billedFrom ? secondsBetween(billedFrom, endedAt) : 0;
         const minimum = Math.min(reserved, claimed.minimumCredits ?? 0);
