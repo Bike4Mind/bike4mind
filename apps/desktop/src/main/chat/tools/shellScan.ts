@@ -1123,25 +1123,91 @@ function ansiCQuoted(root: Node, command: string): boolean {
 }
 
 /** Text that starts a command or process substitution. */
-const SUBSTITUTION_TEXT = /\$\(|`|[<>]\(/;
+const SUBSTITUTION_START = /^(?:\$\(|`|[<>]\()/;
+
+const isBacktickSubstitution = (node: Node): boolean =>
+  node.type === 'command_substitution' && node.text.startsWith('`');
+
+/** Whether a backtick substitution sits somewhere above `node`. */
+function insideBackticks(node: Node): boolean {
+  for (let up = node.parent; up !== null; up = up.parent) {
+    if (isBacktickSubstitution(up)) return true;
+  }
+  return false;
+}
 
 /**
- * Whether a parameter expansion in the script holds substitution text the parse gave no substitution node for, as in
- * the operand of `${v#$(cmd)}` or a backtick inside `${v:-...}`. Bash runs that command and the scan does not list it.
+ * Whether bash reads a single-quoted or ANSI-C string node as quoted text. Inside double quotes, or a here-doc body,
+ * its quotes are not quoting for every parameter-expansion operator. Inside backticks bash removes backslashes and
+ * ends a substitution at the next backtick before the inner shell reads the text, so the parse does not say where a
+ * quote ends and none counts.
  */
-function holdsUnlistedOperandSubstitution(root: Node): boolean {
-  return root.descendantsOfType('expansion').some(expansion => {
-    if (expansion === null) return false;
-    let at = expansion.startIndex;
-    let outside = '';
-    for (const inner of expansion.descendantsOfType(['command_substitution', 'process_substitution'])) {
-      if (inner === null || inner.startIndex < at) continue;
-      outside += expansion.text.slice(at - expansion.startIndex, inner.startIndex - expansion.startIndex);
-      at = inner.endIndex;
+function quotedText(node: Node): boolean {
+  if (insideBackticks(node)) return false;
+  for (let up = node.parent; up !== null; up = up.parent) {
+    if (up.type === 'string' || up.type === 'heredoc_body') return false;
+    if (up.type === 'command_substitution' || up.type === 'process_substitution') return true;
+  }
+  return true;
+}
+
+/**
+ * Whether the script holds substitution text (`$(`, a backtick, `<(`, `>(`) that no substitution node's own delimiters,
+ * quoted string, comment, quoted here-doc body or backslash escape covers. Bash may run such text while the
+ * scan lists no command for it, so the call is not fully read. A substitution node covers only its delimiters: its
+ * content is checked like any other text, so a substitution nested in it is found too.
+ */
+function holdsUncoveredSubstitutionText(root: Node): boolean {
+  const base = root.startIndex;
+  const text = root.text;
+  const covered = new Uint8Array(text.length);
+  const cover = (from: number, to: number): void => {
+    covered.fill(1, Math.max(0, from - base), Math.max(0, to - base));
+  };
+  for (const node of root.descendantsOfType(['raw_string', 'ansi_c_string'])) {
+    if (node !== null && quotedText(node)) cover(node.startIndex, node.endIndex);
+  }
+  // Bash ends a backtick substitution at the next backtick even inside a comment, so one there hides nothing.
+  for (const node of root.descendantsOfType('comment')) {
+    if (node !== null && !insideBackticks(node)) cover(node.startIndex, node.endIndex);
+  }
+  // A backtick substitution has one delimiter at each end; the others open with two characters.
+  const backticked = new Set<number>();
+  for (const node of root.descendantsOfType(['command_substitution', 'process_substitution'])) {
+    if (node === null) continue;
+    if (node.text.startsWith('`')) {
+      // A backtick inside a backtick substitution ends it for bash, so the parse's nesting is not trusted.
+      if (!insideBackticks(node)) {
+        cover(node.startIndex, node.startIndex + 1);
+        cover(node.endIndex - 1, node.endIndex);
+      }
+      for (let at = node.startIndex + 1; at < node.endIndex - 1; at++) backticked.add(at - base);
+    } else {
+      cover(node.startIndex, node.startIndex + 2);
     }
-    outside += expansion.text.slice(at - expansion.startIndex);
-    return SUBSTITUTION_TEXT.test(outside);
-  });
+  }
+  // `$((` opens arithmetic, whose own substitutions are nodes inside it.
+  for (const node of root.descendantsOfType('arithmetic_expansion')) {
+    if (node !== null) cover(node.startIndex, node.startIndex + 3);
+  }
+  for (const redirect of root.descendantsOfType('heredoc_redirect')) {
+    if (redirect === null) continue;
+    const delimiter = redirect.descendantsOfType('heredoc_start')[0]?.text ?? '';
+    if (!/['"\\]/.test(delimiter)) continue;
+    for (const body of redirect.descendantsOfType('heredoc_body')) {
+      if (body !== null) cover(body.startIndex, body.endIndex);
+    }
+  }
+  for (let at = 0; at < text.length; at++) {
+    if (covered[at] === 1) continue;
+    if (text[at] === '\\') {
+      // Inside backticks bash removes the backslash first, so what follows it is read as written.
+      if (!backticked.has(at)) at++;
+      continue;
+    }
+    if (SUBSTITUTION_START.test(text.slice(at, at + 2))) return true;
+  }
+  return false;
 }
 
 /**
@@ -11553,7 +11619,7 @@ export async function scanShell(
       }
     }
     if (homeGuessed) return null;
-    if (holdsUnlistedOperandSubstitution(tree.rootNode)) {
+    if (holdsUncoveredSubstitutionText(tree.rootNode)) {
       unreadCode = true;
       unreadOperands++;
     }
