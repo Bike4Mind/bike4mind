@@ -11,7 +11,7 @@ import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEv
 import { voiceCallRepository, type VoiceCallEnded } from '@bike4mind/database/models/billing/VoiceCallModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { warmExchangeAttribution } from '@bike4mind/database/models/billing/exchangeAttribution';
-import { withTransaction } from '@bike4mind/db-core';
+import { isConnectionLostError, isTransientTransactionError, withTransaction } from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
 import * as creditService from '@bike4mind/services/creditService';
 import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
@@ -135,8 +135,9 @@ async function recordAgentCallUsage(hold: VoiceHold, call: AgentCallUsage, charg
 
 /**
  * Records the finished call (VoiceCallModel.ts). Call it inside the settlement transaction: a failed
- * write throws and aborts the settlement, leaving the hold open for the sweep to settle again, so a
- * settled call always has its row. Idempotent by call id, so a retried transaction writes one row.
+ * write throws and aborts the settlement, leaving the hold open to settle again, so a transient
+ * failure never loses the row (settleVoiceHold settles without it only when a retry cannot help).
+ * Idempotent by call id, so a retried transaction writes one row.
  */
 export async function recordVoiceCallEnded(call: VoiceCallEnded): Promise<void> {
   await voiceCallRepository.recordEnded(call);
@@ -162,6 +163,9 @@ const secondsBetween = (from: Date, to: Date) => Math.max(0, Math.floor((to.getT
  * The claim, the refund, the ledger row and the finished-call row commit in one transaction. The
  * claim matches the hold's start, so of concurrent or repeated settlers exactly one moves credits and
  * the others get `settled: false`; a failure leaves the hold open, unchanged, for the sweep to settle.
+ * A finished-call row that fails for a reason a retry cannot fix (not transient, not a lost
+ * connection) is logged and the hold settles once more without it, so one bad row never holds the
+ * refund back or turns the sweep into an endless retry.
  */
 export async function settleVoiceHold(
   hold: VoiceHold,
@@ -176,11 +180,14 @@ export async function settleVoiceHold(
   // The ledger row this settlement wrote, metered onto its API key once the transaction commits.
   // A holder, not a `let`: control-flow analysis does not see the assignment inside the callback.
   const metered: { keySpend?: { apiKeyId: string | null | undefined; credits: number } } = {};
+  // Set when the finished-call row failed, so the catch can tell that failure from the rest.
+  const rowWrite: { error?: unknown } = {};
   await warmExchangeAttribution(hold.voiceHoldApiKeyId);
-  try {
-    settlement = await withTransaction(async (): Promise<VoiceHoldSettlement> => {
+  const settleInTransaction = (recordRow: boolean) =>
+    withTransaction(async (): Promise<VoiceHoldSettlement> => {
       agentCall = null;
       delete metered.keySpend;
+      delete rowWrite.error;
       const claimed = await sessionRepository.claimVoiceHold(hold.id, hold.voiceSessionStartedAt);
       if (!claimed) return { settled: false };
 
@@ -204,16 +211,21 @@ export async function settleVoiceHold(
 
       // From the first connected signal on either path (an agent ping, a realtime billed response),
       // not the hold's start: a realtime hold pays its open-time floor even if it never connected.
-      if (hold.voiceConnectedAt && chargedCredits > 0) {
-        await recordVoiceCallEnded({
-          userId: hold.userId,
-          sessionId: hold.id,
-          provider: billedCredits !== null ? 'openai' : 'elevenlabs',
-          connectedAt: new Date(hold.voiceConnectedAt),
-          endedAt,
-          chargedCredits,
-          holdStartedAt: new Date(hold.voiceSessionStartedAt),
-        });
+      if (recordRow && hold.voiceConnectedAt && chargedCredits > 0) {
+        try {
+          await recordVoiceCallEnded({
+            userId: hold.userId,
+            sessionId: hold.id,
+            provider: billedCredits !== null ? 'openai' : 'elevenlabs',
+            connectedAt: new Date(hold.voiceConnectedAt),
+            endedAt,
+            chargedCredits,
+            holdStartedAt: new Date(hold.voiceSessionStartedAt),
+          });
+        } catch (err) {
+          rowWrite.error = err;
+          throw err;
+        }
       }
 
       // Responses billed past the hold already left the balance, so a settlement only ever refunds.
@@ -236,6 +248,15 @@ export async function settleVoiceHold(
       }
       return { settled: true, connected, chargedCredits, refundedCredits };
     }, VOICE_SETTLE_TRANSACTION_OPTIONS);
+  try {
+    try {
+      settlement = await settleInTransaction(true);
+    } catch (err) {
+      const retryable = isTransientTransactionError(err) || isConnectionLostError(err);
+      if (rowWrite.error !== err || retryable) throw err;
+      logger.error('failed to record finished voice call, settling without it', { sessionId: hold.id, err });
+      settlement = await settleInTransaction(false);
+    }
   } catch (err) {
     if (isVoiceLedgerKeyTaken(err)) return { settled: false };
     throw err;
