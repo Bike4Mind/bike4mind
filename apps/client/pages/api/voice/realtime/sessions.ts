@@ -38,6 +38,7 @@ import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/
 import {
   AGENT_CALL_MINIMUM_SECONDS,
   MAX_SESSION_SECONDS,
+  VOICE_CONNECT_GRACE_SECONDS,
   creditsForElapsed,
 } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
@@ -185,8 +186,9 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     // `realtime` there means the per-response billing of the OpenAI transport; this call bills connected time.
     realtime: false,
     // Not connected yet: the browser still has to get the microphone and finish the provider
-    // handshake, which can take minutes. Its first activity beat, sent from the SDK's onConnect
-    // (RealtimeVoice/callHold.ts), marks the hold connected, so only connected time is billed.
+    // handshake. Billing starts at its connect beat (RealtimeVoice/callHold.ts), or at the end of
+    // the grace if that comes first.
+    connectGraceSeconds: VOICE_CONNECT_GRACE_SECONDS,
     minimumCredits: enforceCredits ? creditsForElapsed(reservedCredits, AGENT_CALL_MINIMUM_SECONDS) : null,
     unaffordable: () => {
       void recordVoiceRefusal(user.id, reservedCredits);

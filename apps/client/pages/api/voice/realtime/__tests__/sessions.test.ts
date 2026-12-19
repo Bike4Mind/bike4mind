@@ -126,9 +126,11 @@ describe('POST /api/voice/realtime/sessions', () => {
   it('opens the hold not yet connected, at no less than a minute of the reserve once it connects', async () => {
     await post();
 
-    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ reservedCredits: 100, minimumCredits: 20 }));
-    // The microphone prompt and the provider handshake come after this; the browser's connect beat
-    // marks the call connected, so the wait before it is never billed.
+    // The microphone prompt and the provider handshake come after this: billing starts at the
+    // browser's connect beat, or two minutes after the hold opens if that is sooner.
+    expect(h.reserve).toHaveBeenCalledWith(
+      expect.objectContaining({ reservedCredits: 100, minimumCredits: 20, connectGraceSeconds: 120 })
+    );
     expect(h.reserve.mock.calls[0][0]).not.toHaveProperty('connectedFromStart');
   });
 

@@ -324,15 +324,45 @@ describe('settleVoiceHold', () => {
     expect(claimVoiceHold.mock.invocationCallOrder[0]).toBeLessThan(incrementCredits.mock.invocationCallOrder[0]);
   });
 
-  it('bills a 45 s call that waited minutes to connect at its minimum, not the whole hold', async () => {
-    // A 2,000-credit hold covers five minutes; its minimum is one minute of it.
-    claimVoiceHold.mockResolvedValue({ billedCredits: null, minimumCredits: 400 });
-    const waited = { ...HOLD, voiceReservedCredits: 2000, voiceConnectedAt: at(4 * 60) };
+  describe('agent call connect grace', () => {
+    // A 2,000-credit hold covers five minutes; its minimum is one minute of it, its grace two.
+    const AGENT_HOLD = { ...HOLD, voiceReservedCredits: 2000 };
+    beforeEach(() => {
+      claimVoiceHold.mockResolvedValue({ billedCredits: null, minimumCredits: 400, connectBy: at(120) });
+    });
 
-    const result = await settleVoiceHold(waited, at(4 * 60 + 45), 'end');
+    it('bills a 45 s call after a short wait at its one-minute minimum', async () => {
+      const result = await settleVoiceHold({ ...AGENT_HOLD, voiceConnectedAt: at(20) }, at(65), 'end');
 
-    expect(result).toEqual({ settled: true, connected: true, chargedCredits: 400, refundedCredits: 1600 });
-    expect(incrementCredits).toHaveBeenCalledWith('u1', 1600);
+      expect(result).toEqual({ settled: true, connected: true, chargedCredits: 400, refundedCredits: 1600 });
+    });
+
+    it('bills a call that connected after the grace from the end of the grace', async () => {
+      const result = await settleVoiceHold({ ...AGENT_HOLD, voiceConnectedAt: at(240) }, at(285), 'end');
+
+      // 165 s of a 300 s hold.
+      expect(result).toMatchObject({ chargedCredits: 1100, refundedCredits: 900 });
+      expect(recordVoiceCall).toHaveBeenCalledWith(expect.objectContaining({ connectedAt: at(120) }));
+    });
+
+    it('bills a call with no connect beat from the end of the grace', async () => {
+      const result = await settleVoiceHold(AGENT_HOLD, at(120 + 180), 'end');
+
+      expect(result).toMatchObject({ connected: true, chargedCredits: 1200, refundedCredits: 800 });
+    });
+
+    it('charges nothing for a call with no connect beat that ends within the grace', async () => {
+      const result = await settleVoiceHold(AGENT_HOLD, at(60), 'end');
+
+      expect(result).toEqual({ settled: true, connected: false, chargedCredits: 0, refundedCredits: 2000 });
+      expect(recordVoiceCall).not.toHaveBeenCalled();
+    });
+
+    it('the sweep bills a call with no connect beat up to when it was last seen', async () => {
+      const result = await settleVoiceHold(AGENT_HOLD, lastSeenAt(AGENT_HOLD), 'sweep');
+
+      expect(result).toMatchObject({ connected: false, chargedCredits: 0, refundedCredits: 2000 });
+    });
   });
 
   it('charges nothing for a call that never connected', async () => {
