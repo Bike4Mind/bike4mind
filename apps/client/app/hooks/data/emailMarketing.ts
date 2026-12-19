@@ -7,6 +7,7 @@ import {
   EmailJobStatus,
   EmailJobOverallStatus,
   EmailSendStatus,
+  type EmailComputedVariable,
   type EmailAudienceSegment,
   type EmailRecipientFilter,
 } from '@bike4mind/common';
@@ -58,6 +59,7 @@ interface CreateTemplateData {
   subject: string;
   htmlContent: string;
   textContent?: string;
+  preheader?: string;
   category: EmailCategory;
   /** Sender overrides; blank falls back to the global sender. */
   fromName?: string;
@@ -165,6 +167,7 @@ interface CreateJobData {
   templateId: string;
   subject?: string;
   variables?: Record<string, string>;
+  computedVariables?: EmailComputedVariable[];
   recipientFilter?: EmailRecipientFilter;
   isTestMode?: boolean;
   testEmailAddresses?: string[];
@@ -195,6 +198,8 @@ export const useUpdateEmailJob = () => {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
       queryClient.invalidateQueries({ queryKey: ['email-job', variables.id] });
+      // The preview renders the saved job, so a save makes it stale.
+      queryClient.invalidateQueries({ queryKey: ['email-preview-for-user', variables.id] });
     },
   });
 };
@@ -459,16 +464,17 @@ interface PreviewForUserParams {
   type?: 'user' | 'subscriber';
 }
 
-interface PreviewForUserResponse {
+export interface PreviewForUserResponse {
   subject: string;
+  preheader: string;
   html: string;
+  text: string;
   recipient: {
     id: string;
     email: string;
     name?: string;
     type: 'user' | 'subscriber';
   };
-  variables: Record<string, string>;
 }
 
 export const usePreviewForUser = (params: PreviewForUserParams | null) => {

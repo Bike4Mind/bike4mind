@@ -1,5 +1,5 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND, EmailJobStatus } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_SEND, EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -42,7 +42,11 @@ const handler = adminApi({
   // Strict audit shares the claim transaction and runs before the enqueue, so a failed audit sends nothing.
   const job = await withTransaction(async () => {
     // Only if unchanged since the send check read it.
-    const claimed = await emailJobRepository.claimForStart(id, { startedBy: actingUserId }, existingJob.updatedAt);
+    const claimed = await emailJobRepository.claimForStart(
+      id,
+      { startedBy: actingUserId, startedAt: new Date() },
+      existingJob.updatedAt
+    );
     if (!claimed) return null;
 
     await recordAdminActionFromRequest(req, {
@@ -63,6 +67,9 @@ const handler = adminApi({
     if (!current) {
       throw new NotFoundError('Job not found');
     }
+    if (current.overallStatus === EmailJobOverallStatus.SENDING) {
+      throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
+    }
     if (current.status === EmailJobStatus.DRAFT) {
       throw new ConflictError('The campaign changed while the send was being checked. Try again.');
     }
@@ -70,11 +77,19 @@ const handler = adminApi({
   }
 
   // Send to job queue
-  await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
-    jobId: id,
-    // The orchestrator refuses the send if its final recipients reach past what was authorized.
-    staffOnly: sendCheck.internalOnly,
-  });
+  try {
+    await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
+      jobId: id,
+      // The orchestrator refuses the send if its final recipients reach past what was authorized.
+      staffOnly: sendCheck.internalOnly,
+    });
+  } catch (error) {
+    // The claim committed QUEUED before the enqueue; hand it back to DRAFT so /start and /send accept it again.
+    await emailJobRepository
+      .transitionStatus(id, EmailJobStatus.QUEUED, EmailJobStatus.DRAFT, job.updatedAt)
+      .catch(() => undefined);
+    throw error;
+  }
 
   return res.json({ success: true, message: 'Job queued for processing' });
 });

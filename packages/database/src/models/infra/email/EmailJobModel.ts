@@ -35,6 +35,17 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     templateId: { type: String, required: true },
     subject: { type: String },
     variables: { type: Map, of: String, default: {} },
+    computedVariables: {
+      type: [
+        {
+          _id: false,
+          key: { type: String, required: true },
+          kind: { type: String, enum: ['offerEndsAt'], required: true },
+          offsetHours: { type: Number, required: true },
+        },
+      ],
+      default: [],
+    },
     category: {
       type: String,
       enum: Object.values(EmailCategory),
@@ -185,7 +196,8 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   }
 
   /**
-   * Atomically set overallStatus to SENDING only if not already SENDING.
+   * Atomically set overallStatus to SENDING only if not already SENDING and not mid-run from /start or the
+   * scheduler (QUEUED/PROCESSING), whose startedAt anchor a new claim would overwrite.
    * Returns the updated doc, or null if the job was already sending (prevents duplicate sends).
    * `expectedUpdatedAt`, when given, also requires the job to be unchanged since it was read, so the send
    * checks a route ran against that read still describe what is claimed (same as claimForSchedule).
@@ -199,6 +211,7 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
       {
         _id: id,
         overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        status: { $nin: [EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING] },
         ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
       },
       { $set: { overallStatus: EmailJobOverallStatus.SENDING, ...updates } },
@@ -207,9 +220,34 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   }
 
   /**
+   * Undoes a `claimForSending` whose enqueue failed, restoring the fields it overwrote so /send, /start
+   * and the scheduler can claim the job again. Matches only while that claim (keyed by its lastSentAt)
+   * still holds; returns whether it matched.
+   */
+  async releaseSendingClaim(
+    id: string,
+    claimedAt: Date,
+    previous: Pick<IEmailJob, 'overallStatus' | 'lastSentAt' | 'lastSentBy' | 'startedAt' | 'startedBy'>
+  ): Promise<boolean> {
+    const $set: Record<string, unknown> = {};
+    const $unset: Record<string, ''> = {};
+    for (const key of ['overallStatus', 'lastSentAt', 'lastSentBy', 'startedAt', 'startedBy'] as const) {
+      if (previous[key] === undefined) $unset[key] = '';
+      else $set[key] = previous[key];
+    }
+    const result = await this.model.updateOne(
+      { _id: id, overallStatus: EmailJobOverallStatus.SENDING, lastSentAt: claimedAt },
+      { $set, ...(Object.keys($unset).length > 0 && { $unset }) },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
+  }
+
+  /**
    * Atomically move a DRAFT job to QUEUED.
-   * Returns the updated doc, or null if the job is missing or was already started, or (with
-   * `expectedUpdatedAt`) was written since it was read.
+   * Returns the updated doc, or null if the job is missing, was already started, a manual send has
+   * claimed it (`claimForSending` leaves `status` alone), or (with `expectedUpdatedAt`) was written since
+   * it was read.
    */
   async claimForStart(
     id: string,
@@ -217,7 +255,12 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     expectedUpdatedAt?: Date
   ): Promise<IEmailJobDocument | null> {
     return this.model.findOneAndUpdate(
-      { _id: id, status: EmailJobStatus.DRAFT, ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }) },
+      {
+        _id: id,
+        status: EmailJobStatus.DRAFT,
+        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
+      },
       { $set: { status: EmailJobStatus.QUEUED, ...updates } },
       { returnDocument: 'after' }
     );
@@ -242,12 +285,18 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
 
   /**
    * Atomically move a SCHEDULED job to QUEUED, only if it has not been written since `expectedUpdatedAt`
-   * was read. Returns the updated doc, or null if it was cancelled, edited or rescheduled meanwhile.
+   * was read. Returns the updated doc, or null if it was cancelled, edited or rescheduled meanwhile, or
+   * a manual send (`claimForSending`, which leaves `status` alone) has claimed it.
    */
   async claimScheduledForQueue(id: string, expectedUpdatedAt: Date): Promise<IEmailJobDocument | null> {
     const doc = await this.model.findOneAndUpdate(
-      { _id: id, status: EmailJobStatus.SCHEDULED, updatedAt: expectedUpdatedAt },
-      { $set: { status: EmailJobStatus.QUEUED, startedBy: 'scheduler' } },
+      {
+        _id: id,
+        status: EmailJobStatus.SCHEDULED,
+        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        updatedAt: expectedUpdatedAt,
+      },
+      { $set: { status: EmailJobStatus.QUEUED, startedBy: 'scheduler', startedAt: new Date() } },
       { returnDocument: 'after', runValidators: true }
     );
     return doc ? doc.toJSON() : null;

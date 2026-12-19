@@ -1,0 +1,113 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createMocks } from 'node-mocks-http';
+import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+
+type RouteFn = (req: unknown, res: unknown) => unknown;
+
+const h = vi.hoisted(() => ({
+  findJob: vi.fn(),
+  findTemplate: vi.fn(),
+  findUser: vi.fn(),
+  findSubscriber: vi.fn(),
+}));
+
+vi.mock('@server/middlewares/adminApi', () => ({
+  adminApi: () => {
+    const routes: Record<string, RouteFn> = {};
+    const chain = Object.assign(
+      (req: unknown, res: unknown) => routes[(req as { method?: string }).method ?? 'GET']?.(req, res),
+      { get: (fn: RouteFn) => ((routes.GET = fn), chain) }
+    );
+    return chain;
+  },
+}));
+// Bonus links come from the campaign's gear promotions; none here.
+vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', () => ({
+  gearLinkVariables: vi.fn().mockResolvedValue({}),
+  resolveUnknownGearLinks: (source: string) => source,
+}));
+
+vi.mock('@bike4mind/database', () => ({
+  emailJobRepository: { findById: h.findJob },
+  emailTemplateRepository: { findById: h.findTemplate },
+  userRepository: { findById: h.findUser },
+  subscriberRepository: { findById: h.findSubscriber },
+}));
+
+import handler from '../preview-for-user';
+
+const USER_ID = '507f1f77bcf86cd799439011';
+
+async function call(query: Record<string, string>) {
+  const { req, res } = createMocks({ method: 'GET', query: { id: 'job-1', ...query } });
+  await (handler as unknown as RouteFn)(req, res);
+  return res._getJSONData();
+}
+
+describe('GET /api/admin/email/jobs/:id/preview-for-user', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv('APP_URL', 'https://app.example.com');
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'template-1', variables: new Map([['promo', '$&10']]) });
+    h.findTemplate.mockResolvedValue({
+      subject: 'Hi {{userFirstName}}',
+      htmlContent: '<body><p>{{userName}} {{promo}}</p><a href="{{unsubscribeUrl}}">U</a></body>',
+    });
+    h.findUser.mockResolvedValue({ id: USER_ID, email: 'ada@example.com', name: 'Ada Lovelace' });
+  });
+
+  it.each([[{ userId: 'not-an-id' }], [{ userId: '{"$ne":null}' }], [{ userId: USER_ID, type: 'admin' }]])(
+    'rejects %o with 400 before any lookup',
+    async query => {
+      await expect(call(query)).rejects.toBeInstanceOf(BadRequestError);
+      expect(h.findJob).not.toHaveBeenCalled();
+    }
+  );
+
+  it('404s on a missing job, template or recipient', async () => {
+    h.findJob.mockResolvedValueOnce(null);
+    await expect(call({ userId: USER_ID })).rejects.toBeInstanceOf(NotFoundError);
+    h.findTemplate.mockResolvedValueOnce(null);
+    await expect(call({ userId: USER_ID })).rejects.toBeInstanceOf(NotFoundError);
+    h.findUser.mockResolvedValue(null);
+    await expect(call({ userId: USER_ID })).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('renders through the shared campaign render with a placeholder token', async () => {
+    const body = await call({ userId: USER_ID });
+    expect(body.subject).toBe('Hi Ada');
+    expect(body.html).toContain('<p>Ada Lovelace $&amp;10</p>');
+    expect(body.html).toContain('href="https://app.example.com/email/unsubscribe#token=preview-token"');
+    expect(body.html).toContain('/api/email/track/open/preview-token');
+    expect(body.text).toContain('Ada Lovelace $&10');
+    expect(body.recipient).toEqual({ id: USER_ID, email: 'ada@example.com', name: 'Ada Lovelace', type: 'user' });
+  });
+
+  it('returns the substituted preheader beside the subject', async () => {
+    h.findTemplate.mockResolvedValue({
+      subject: 'S',
+      htmlContent: '<body></body>',
+      preheader: 'For {{userFirstName}}',
+    });
+    const body = await call({ userId: USER_ID });
+    expect(body.preheader).toBe('For Ada');
+
+    h.findTemplate.mockResolvedValue({ subject: 'S', htmlContent: '<p></p>' });
+    expect((await call({ userId: USER_ID })).preheader).toBe('');
+  });
+
+  it('uses the job subject override, as the send does', async () => {
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'template-1', subject: 'Issue 1 for {{userFirstName}}' });
+    const body = await call({ userId: USER_ID });
+    expect(body.subject).toBe('Issue 1 for Ada');
+  });
+
+  it('names a subscriber from firstName and lastName, as the worker does', async () => {
+    h.findSubscriber.mockResolvedValue({ id: USER_ID, email: 'g@example.com', firstName: 'Grace', lastName: 'Hopper' });
+    const body = await call({ userId: USER_ID, type: 'subscriber' });
+    expect(body.subject).toBe('Hi Grace');
+    expect(body.html).toContain('<p>Grace Hopper');
+    expect(body.recipient.name).toBe('Grace Hopper');
+  });
+});

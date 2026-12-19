@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   cancelPendingAttempts: vi.fn(),
   sendToQueue: vi.fn(),
   reconcile: vi.fn(),
+  findTemplate: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -41,6 +42,7 @@ vi.mock('@bike4mind/database', () => ({
     claimForStart: h.claimForStart,
   },
   emailSendAttemptRepository: { cancelPendingAttempts: h.cancelPendingAttempts },
+  emailTemplateRepository: { findById: h.findTemplate },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue }));
@@ -112,7 +114,11 @@ describe('POST /api/admin/email/jobs/:id/start', () => {
       target: { kind: 'settings', id: 'job-1', displayName: 'Launch' },
     });
     expect(h.audit.mock.calls[0][1].details).not.toHaveProperty('subject');
-    expect(h.claimForStart).toHaveBeenCalledWith('job-1', { startedBy: 'admin-1' }, draftJob.updatedAt);
+    expect(h.claimForStart).toHaveBeenCalledWith(
+      'job-1',
+      { startedBy: 'admin-1', startedAt: expect.any(Date) },
+      draftJob.updatedAt
+    );
     expect(h.claimForStart.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
     expect(h.audit.mock.invocationCallOrder[0]).toBeLessThan(h.sendToQueue.mock.invocationCallOrder[0]);
   });
@@ -164,6 +170,9 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       details: { userIdCount: 2, testMode: false },
     });
     expect(h.audit.mock.calls[0][1].details).not.toHaveProperty('subject');
+    const claimUpdates = h.claimForSending.mock.calls[0][1];
+    expect(claimUpdates.startedAt).toBeInstanceOf(Date);
+    expect(claimUpdates.startedAt).toEqual(claimUpdates.lastSentAt);
     expect(h.claimForSending.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
     expect(h.audit.mock.invocationCallOrder[0]).toBeLessThan(h.sendToQueue.mock.invocationCallOrder[0]);
   });
@@ -268,6 +277,15 @@ describe('POST /api/admin/email/jobs/:id/clone', () => {
     });
     expect(h.create.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
   });
+
+  it('copies the variables and computed variables', async () => {
+    const computedVariables = [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 48 }];
+    h.findById.mockResolvedValue({ ...draftJob, variables: { promo: 'X' }, computedVariables });
+
+    await call(cloneHandler, 'POST');
+
+    expect(h.create.mock.calls[0][0]).toMatchObject({ variables: { promo: 'X' }, computedVariables });
+  });
 });
 
 describe('POST /api/admin/email/jobs/:id/schedule', () => {
@@ -319,5 +337,89 @@ describe('PUT /api/admin/email/jobs/:id', () => {
       details: { updatedFields: ['name', 'subject'] },
     });
     expect(h.update.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
+  });
+
+  it('clears a stored subject override when sent an empty subject', async () => {
+    await call(updateHandler, 'PUT', { subject: '' });
+
+    expect(h.update.mock.calls[0][0]).toMatchObject({ subject: '' });
+  });
+
+  it('changes the template and takes its category', async () => {
+    const templateId = 'a'.repeat(24);
+    h.findTemplate.mockResolvedValue({ id: templateId, category: 'marketing' });
+
+    await call(updateHandler, 'PUT', { templateId });
+
+    expect(h.findTemplate).toHaveBeenCalledWith(templateId);
+    expect(h.update.mock.calls[0][0]).toMatchObject({ templateId, category: 'marketing' });
+  });
+
+  it('answers 404 for a missing template, and rejects a malformed id, without saving', async () => {
+    h.findTemplate.mockResolvedValue(null);
+    await expect(call(updateHandler, 'PUT', { templateId: 'b'.repeat(24) })).rejects.toThrow('Template not found');
+    await expect(call(updateHandler, 'PUT', { templateId: 'tpl-2' })).rejects.toThrow('Invalid request body');
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses subject and variable edits while a started campaign is queued or processing', async () => {
+    for (const status of ['queued', 'processing']) {
+      h.findById.mockResolvedValue({ ...draftJob, status });
+      await expect(call(updateHandler, 'PUT', { subject: 'New subject' })).rejects.toThrow(
+        'Cannot change the subject or variables while the campaign is being sent'
+      );
+      await expect(call(updateHandler, 'PUT', { variables: { promoCode: 'SAVE10' } })).rejects.toThrow(
+        'Cannot change the subject or variables'
+      );
+      await expect(call(updateHandler, 'PUT', { computedVariables: [] })).rejects.toThrow(
+        'Cannot change the subject or variables'
+      );
+    }
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('still accepts subject edits on a scheduled campaign', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, status: 'scheduled' });
+
+    await call(updateHandler, 'PUT', { subject: 'New subject' });
+
+    expect(h.update.mock.calls[0][0]).toMatchObject({ subject: 'New subject' });
+  });
+
+  it('refuses a template change on a scheduled campaign', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, status: 'scheduled' });
+
+    await expect(call(updateHandler, 'PUT', { templateId: 'c'.repeat(24) })).rejects.toThrow(
+      'Cancel the schedule to change the template'
+    );
+    expect(h.findTemplate).not.toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('saves variables and computed variables', async () => {
+    const computedVariables = [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 48 }];
+
+    await call(updateHandler, 'PUT', { variables: { promoCode: 'SAVE10' }, computedVariables });
+
+    expect(h.update.mock.calls[0][0]).toMatchObject({ variables: { promoCode: 'SAVE10' }, computedVariables });
+  });
+
+  it.each([
+    ['a dotted key', { variables: { 'a.b': 'x' } }],
+    ['a non-object', { variables: ['x'] }],
+    ['zero hours', { computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 0 }] }],
+    ['fractional hours', { computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 1.5 }] }],
+  ])('rejects %s without saving', async (_label, body) => {
+    await expect(call(updateHandler, 'PUT', body)).rejects.toThrow('Invalid request body');
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects a computed key that a stored variable already uses', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, variables: new Map([['ends', 'x']]) });
+
+    await expect(
+      call(updateHandler, 'PUT', { computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 1 }] })
+    ).rejects.toThrow('both as a value and as a computed rule: ends');
+    expect(h.update).not.toHaveBeenCalled();
   });
 });

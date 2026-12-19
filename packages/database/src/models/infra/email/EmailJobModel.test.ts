@@ -50,11 +50,47 @@ describe('EmailJobRepository.claimForStart', () => {
     expect(stored?.startedBy).toBeUndefined();
   });
 
+  it('returns null for a draft job a manual send has claimed', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    await emailJobRepository.claimForSending(job.id, { startedAt: new Date() });
+
+    expect(await emailJobRepository.claimForStart(job.id, { startedBy: 'admin-3' })).toBeNull();
+    expect((await EmailJob.findById(job.id))?.status).toBe(EmailJobStatus.DRAFT);
+  });
+
   it('returns null for a missing job', async () => {
     const claimed = await emailJobRepository.claimForStart(new mongoose.Types.ObjectId().toString());
 
     expect(claimed).toBeNull();
   });
+});
+
+describe('EmailJobRepository.claimForSending', () => {
+  it('claims a draft job and stamps the run anchor', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const startedAt = new Date('2026-01-02T03:04:05Z');
+
+    const claimed = await emailJobRepository.claimForSending(job.id, { startedAt });
+
+    expect(claimed?.overallStatus).toBe(EmailJobOverallStatus.SENDING);
+    expect(claimed?.startedAt?.toISOString()).toBe(startedAt.toISOString());
+  });
+
+  it.each([EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING])(
+    'returns null and keeps startedAt for a %s run started by /start or the scheduler',
+    async status => {
+      const job = await createJob(status);
+      const originalStart = new Date('2026-01-01T00:00:00Z');
+      await EmailJob.updateOne({ _id: job.id }, { $set: { startedAt: originalStart } });
+
+      const claimed = await emailJobRepository.claimForSending(job.id, { startedAt: new Date() });
+
+      expect(claimed).toBeNull();
+      const stored = await EmailJob.findById(job.id);
+      expect(stored?.startedAt?.toISOString()).toBe(originalStart.toISOString());
+      expect(stored?.overallStatus).not.toBe(EmailJobOverallStatus.SENDING);
+    }
+  );
 });
 
 describe('EmailJobRepository.completeRun', () => {
@@ -145,6 +181,17 @@ describe('EmailJobRepository scheduling claims', () => {
     const claimed = await emailJobRepository.claimScheduledForQueue(scheduled.id, scheduled.updatedAt);
     expect(claimed?.status).toBe(EmailJobStatus.QUEUED);
     expect(claimed?.startedBy).toBe('scheduler');
+    expect(claimed?.startedAt).toBeInstanceOf(Date);
+  });
+
+  it('claimScheduledForQueue skips a scheduled job a manual send has claimed', async () => {
+    const job = await createJob(EmailJobStatus.SCHEDULED);
+    const sending = await emailJobRepository.claimForSending(job.id, { startedAt: new Date() });
+    if (!sending) throw new Error('expected the manual send to claim the job');
+    expect(sending.status).toBe(EmailJobStatus.SCHEDULED);
+
+    expect(await emailJobRepository.claimScheduledForQueue(job.id, sending.updatedAt)).toBeNull();
+    expect((await EmailJob.findById(job.id))?.status).toBe(EmailJobStatus.SCHEDULED);
   });
 
   it('transitionStatus with expectedUpdatedAt matches only an unwritten job', async () => {

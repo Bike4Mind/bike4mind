@@ -109,6 +109,13 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
     });
   });
 
+  it('stamps startedAt with the claim time so computed variables anchor on this run', async () => {
+    await call();
+    const fields = h.claimForSending.mock.calls[0][1];
+    expect(fields.startedAt).toBeInstanceOf(Date);
+    expect(fields.startedAt).toEqual(fields.lastSentAt);
+  });
+
   it('sends to the given addresses, normalized and deduped', async () => {
     await call({ testRecipients: ['A@example.com', 'a@example.com ', 'b@example.com'] });
     expect(h.sendToQueue.mock.calls[0][1].testRecipients).toEqual(['a@example.com', 'b@example.com']);

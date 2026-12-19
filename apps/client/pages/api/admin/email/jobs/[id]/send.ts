@@ -3,6 +3,7 @@ import {
   ApiKeyScope,
   EMAIL_CAMPAIGNS_SEND,
   EmailJobOverallStatus,
+  EmailJobStatus,
   EmailRecipientFilterSchema,
 } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
@@ -74,6 +75,7 @@ const handler = adminApi({
   });
 
   const actingUserId = req.user.id;
+  const claimedAt = new Date();
 
   // Strict audit shares the claim transaction and runs before the enqueue, so a failed audit sends nothing.
   // The test-mode check throws inside it so the claim rolls back with the transaction.
@@ -82,7 +84,7 @@ const handler = adminApi({
     // is unchanged since the send check read it.
     const claimed = await emailJobRepository.claimForSending(
       id,
-      { lastSentAt: new Date(), lastSentBy: actingUserId, startedBy: actingUserId },
+      { lastSentAt: claimedAt, startedAt: claimedAt, lastSentBy: actingUserId, startedBy: actingUserId },
       existingJob.updatedAt
     );
     if (!claimed) return null;
@@ -126,7 +128,11 @@ const handler = adminApi({
     if (!current) {
       throw new NotFoundError('Job not found');
     }
-    if (current.overallStatus !== EmailJobOverallStatus.SENDING) {
+    const running =
+      current.overallStatus === EmailJobOverallStatus.SENDING ||
+      current.status === EmailJobStatus.QUEUED ||
+      current.status === EmailJobStatus.PROCESSING;
+    if (!running) {
       throw new ConflictError('The campaign changed while the send was being checked. Try again.');
     }
     throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
@@ -134,19 +140,26 @@ const handler = adminApi({
 
   // Queue the job for processing
   // The orchestrator will handle the actual sending
-  await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
-    jobId: id,
-    // Send options
-    userIds,
-    testMode: testMode || false,
-    testRecipients: testMode ? getTestRecipients(testRecipients, job.testEmailAddresses) : testRecipients || [],
-    testSubjectIndicator: testSubjectIndicator !== false, // Default to true
-    triggeredBy: req.user.name || req.user.email,
-    // Pass recipient filter from form to ensure we use current state, not stale job data
-    recipientFilter: recipientFilter || undefined,
-    // The orchestrator refuses the send if its final recipients reach past what was authorized.
-    staffOnly: sendCheck.internalOnly,
-  });
+  try {
+    await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
+      jobId: id,
+      // Send options
+      userIds,
+      testMode: testMode || false,
+      testRecipients: testMode ? getTestRecipients(testRecipients, job.testEmailAddresses) : testRecipients || [],
+      testSubjectIndicator: testSubjectIndicator !== false, // Default to true
+      triggeredBy: req.user.name || req.user.email,
+      // Pass recipient filter from form to ensure we use current state, not stale job data
+      recipientFilter: recipientFilter || undefined,
+      // The orchestrator refuses the send if its final recipients reach past what was authorized.
+      staffOnly: sendCheck.internalOnly,
+    });
+  } catch (error) {
+    // The claim committed before the enqueue; without this release the job stays SENDING and /send,
+    // /start and the scheduler all refuse it.
+    await emailJobRepository.releaseSendingClaim(id, claimedAt, existingJob).catch(() => undefined);
+    throw error;
+  }
 
   return res.json({
     success: true,

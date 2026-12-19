@@ -1,5 +1,6 @@
 import { IBaseRepository, IMongoDocument } from '.';
 import { PaginatedResponse } from '../common';
+import type { EmailComputedVariable } from '../../schemas/emailJobVariables';
 import type { EmailRecipientFilter } from '../../schemas/emailRecipientFilter';
 
 // ================== ENUMS ==================
@@ -90,6 +91,9 @@ export const EMAIL_CATEGORY_DESCRIPTIONS: Record<EmailCategory, string> = {
 
 // ================== EMAIL TEMPLATE ==================
 
+/** Inbox clients show roughly the first 100-150 characters; the cap only bounds storage. */
+export const PREHEADER_MAX_LENGTH = 255;
+
 /**
  * Base interface for email template data
  */
@@ -100,6 +104,7 @@ export interface IEmailTemplate {
   subject: string; // supports variables like {{userName}}
   htmlContent: string; // HTML template with variables
   textContent?: string; // Plain text part; derived from htmlContent when empty
+  preheader?: string; // Inbox preview text, injected as the first (hidden) element of the HTML and first line of the text
   category: EmailCategory;
   // Sender overrides, each falling back to the global sender. fromAddress must be on the sending domain.
   fromName?: string;
@@ -142,6 +147,7 @@ export interface IEmailJob {
   templateId: string;
   subject?: string; // override template subject
   variables: Record<string, string>; // job-level variables
+  computedVariables?: EmailComputedVariable[]; // evaluated per send, see renderCampaign in server-utils
   category: EmailCategory;
   status: EmailJobStatus;
 

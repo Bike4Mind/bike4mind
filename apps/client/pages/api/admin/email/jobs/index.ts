@@ -6,6 +6,9 @@ import {
   EmailJobOverallStatus,
   EmailJobStatus,
   EmailRecipientFilterSchema,
+  emailComputedVariablesSchema,
+  emailJobVariablesSchema,
+  findEmailVariableKeyConflicts,
 } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -49,7 +52,19 @@ const handler = adminApi({
     return res.json({ ...result, data: result.data.map(job => jobResponseFor(req, job)) });
   })
   .post(async (req, res) => {
-    const { name, templateId, subject, variables = {}, isTestMode, testEmailAddresses } = req.body;
+    const { name, templateId, subject, isTestMode, testEmailAddresses } = req.body;
+
+    const variablesResult = emailJobVariablesSchema.optional().safeParse(req.body.variables);
+    const computedResult = emailComputedVariablesSchema.optional().safeParse(req.body.computedVariables);
+    if (!variablesResult.success || !computedResult.success) {
+      throw new BadRequestError('Invalid variables or computedVariables');
+    }
+    const variables = variablesResult.data ?? {};
+    const computedVariables = computedResult.data ?? [];
+    const conflicts = findEmailVariableKeyConflicts(variables, computedVariables);
+    if (conflicts.length > 0) {
+      throw new BadRequestError(`Variable set both as a value and as a computed rule: ${conflicts.join(', ')}`);
+    }
 
     const recipientFilterResult = EmailRecipientFilterSchema.optional().safeParse(req.body.recipientFilter);
     if (!recipientFilterResult.success) {
@@ -72,6 +87,7 @@ const handler = adminApi({
       templateId,
       subject,
       variables,
+      computedVariables,
       category: template.category,
       status: EmailJobStatus.DRAFT,
       overallStatus: EmailJobOverallStatus.DRAFT,

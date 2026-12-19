@@ -82,8 +82,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const template = await emailTemplateRepository.findById(job.templateId);
   if (!template) {
     logger.error('Template not found');
+    // status too: a /start or scheduler run is still QUEUED here, and a QUEUED job cannot be sent again.
     await emailJobRepository.update({
       id: jobId,
+      status: EmailJobStatus.FAILED,
       overallStatus: EmailJobOverallStatus.FAILED,
     });
     return;
