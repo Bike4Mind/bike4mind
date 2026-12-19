@@ -216,7 +216,9 @@ describe('useClaimGear', () => {
       key,
       credits: 250,
       state: 'ready' as const,
+      startsAt: '2026-12-01T12:00:00.000Z',
       endsAt: '2026-12-25T12:00:00.000Z',
+      claimBy: '2027-01-01T12:00:00.000Z',
       title: null,
       blurb: null,
     });

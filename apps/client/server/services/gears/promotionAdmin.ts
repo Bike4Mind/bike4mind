@@ -17,6 +17,9 @@ import {
   type GearPromotionStatus,
   type GearPromotionTrigger,
   type IGearPromotionDocument,
+  DEFAULT_CLAIM_GRACE_DAYS,
+  MAX_CLAIM_GRACE_DAYS,
+  promotionClaimBy,
 } from '@bike4mind/database/models/content/GearPromotionModel';
 import { gearPromotionCampaignRepository } from '@bike4mind/database/models/content/GearPromotionCampaignModel';
 import { emailJobRepository } from '@bike4mind/database/models/infra/email/EmailJobModel';
@@ -53,6 +56,7 @@ const CampaignRefInputSchema = z.object({ channel: z.enum(CAMPAIGN_CHANNELS), id
 const FirstNSchema = z.number().int().min(1).nullable();
 const TitleSchema = z.string().trim().max(80).nullable();
 const BlurbSchema = z.string().trim().max(200).nullable();
+const ClaimGraceDaysSchema = z.number().int().min(0).max(MAX_CLAIM_GRACE_DAYS);
 
 // z.coerce.date() alone reads null as 1970-01-01; only a string, epoch ms or Date is a date here.
 const DateInputSchema = z.union([z.string().min(1), z.number(), z.date()]).pipe(z.coerce.date());
@@ -65,6 +69,7 @@ export const CreateGearPromotionSchema = z.strictObject({
   firstN: FirstNSchema.optional(),
   startsAt: DateInputSchema.optional(),
   endsAt: DateInputSchema,
+  claimGraceDays: ClaimGraceDaysSchema.optional(),
   title: TitleSchema.optional(),
   blurb: BlurbSchema.optional(),
 });
@@ -78,6 +83,7 @@ export const UpdateGearPromotionSchema = z
     firstN: FirstNSchema,
     startsAt: DateInputSchema,
     endsAt: DateInputSchema,
+    claimGraceDays: ClaimGraceDaysSchema,
     title: TitleSchema,
     blurb: BlurbSchema,
   })
@@ -222,6 +228,7 @@ export async function createGearPromotion(
     granted: { credits: 0, claims: 0 },
     startsAt,
     endsAt: input.endsAt,
+    claimGraceDays: input.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS,
     status: 'draft',
     title: input.title ?? null,
     blurb: input.blurb ?? null,
@@ -232,9 +239,9 @@ export async function createGearPromotion(
 
 /** Fields an admin may change in each status (action and amount lock once it runs). */
 const EDITABLE_FIELDS: Record<GearPromotionStatus, ReadonlySet<keyof UpdateGearPromotionInput>> = {
-  draft: new Set(['key', 'trigger', 'reward', 'firstN', 'startsAt', 'endsAt', 'title', 'blurb']),
-  active: new Set(['firstN', 'endsAt', 'title', 'blurb']),
-  paused: new Set(['firstN', 'endsAt', 'title', 'blurb']),
+  draft: new Set(['key', 'trigger', 'reward', 'firstN', 'startsAt', 'endsAt', 'claimGraceDays', 'title', 'blurb']),
+  active: new Set(['firstN', 'endsAt', 'claimGraceDays', 'title', 'blurb']),
+  paused: new Set(['firstN', 'endsAt', 'claimGraceDays', 'title', 'blurb']),
   ended: new Set(),
 };
 
@@ -280,6 +287,7 @@ export async function updateGearPromotion(
   }
   if (patch.startsAt) set.startsAt = patch.startsAt;
   if (patch.endsAt) set.endsAt = patch.endsAt;
+  if (patch.claimGraceDays !== undefined) set.claimGraceDays = patch.claimGraceDays;
   if (patch.firstN !== undefined) {
     if (patch.firstN !== null && patch.firstN < before.granted.claims) {
       throw fieldError('firstN', `Can't be lower than the ${before.granted.claims} people who already claimed it.`);
@@ -455,6 +463,9 @@ export type GearPromotionAdminView = {
   firstN: number | null;
   startsAt: string;
   endsAt: string;
+  claimGraceDays: number;
+  /** Ends plus claimGraceDays: the last moment a reader can claim. */
+  claimBy: string;
   status: GearPromotionStatus;
   title: string | null;
   blurb: string | null;
@@ -524,6 +535,8 @@ const toAdminView = (promotion: IGearPromotionDocument, stats: GearPromotionStat
   firstN: promotion.pool.maxClaims ?? null,
   startsAt: new Date(promotion.startsAt).toISOString(),
   endsAt: new Date(promotion.endsAt).toISOString(),
+  claimGraceDays: promotion.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS,
+  claimBy: promotionClaimBy(promotion).toISOString(),
   status: promotion.status,
   title: promotion.title ?? null,
   blurb: promotion.blurb ?? null,
@@ -582,6 +595,7 @@ export type PromotionListRow = {
   campaignName: string | null;
   startsAt: string;
   endsAt: string;
+  claimBy: string;
   status: GearPromotionStatus;
   firstN: number | null;
   claims: number;
@@ -611,6 +625,7 @@ export async function listChannelPromotions(channel: CampaignRef['channel']): Pr
     campaignName: names.get(promotion.campaignRef.id) ?? null,
     startsAt: new Date(promotion.startsAt).toISOString(),
     endsAt: new Date(promotion.endsAt).toISOString(),
+    claimBy: promotionClaimBy(promotion).toISOString(),
     status: promotion.status,
     firstN: promotion.pool.maxClaims ?? null,
     claims: promotion.granted.claims,
@@ -630,6 +645,7 @@ export function promotionChanges(change: PromotionChange): { field: string; befo
     maxSpend: promotion.pool.maxCredits ?? null,
     startsAt: new Date(promotion.startsAt).toISOString(),
     endsAt: new Date(promotion.endsAt).toISOString(),
+    claimGraceDays: promotion.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS,
     status: promotion.status,
     title: promotion.title ?? null,
     blurb: promotion.blurb ?? null,

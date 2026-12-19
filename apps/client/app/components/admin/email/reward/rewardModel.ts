@@ -45,17 +45,23 @@ export type BonusForm = {
   /** `datetime-local` value in the browser's zone; empty means "when the campaign is sent". */
   startsAt: string;
   endsAt: string;
+  /** Days after Ends a reader can still claim; DEFAULT_CLAIM_GRACE_DAYS in GearPromotionModel.ts. */
+  claimGraceDays: string;
   minSeconds: string;
   blurb: string;
 };
+
+export const DEFAULT_CLAIM_GRACE_DAYS = 7;
+/** MAX_CLAIM_GRACE_DAYS in GearPromotionModel.ts. */
+export const MAX_CLAIM_GRACE_DAYS = 60;
 
 export type BonusField = keyof BonusForm | 'maxSpend';
 
 /** Fields the server lets an admin change in each status (EDITABLE_FIELDS in promotionAdmin.ts). */
 const EDITABLE: Record<CampaignBonusStatus, ReadonlySet<keyof BonusForm>> = {
-  draft: new Set(['action', 'amount', 'firstN', 'startsAt', 'endsAt', 'minSeconds', 'blurb']),
-  active: new Set(['firstN', 'endsAt', 'blurb']),
-  paused: new Set(['firstN', 'endsAt', 'blurb']),
+  draft: new Set(['action', 'amount', 'firstN', 'startsAt', 'endsAt', 'claimGraceDays', 'minSeconds', 'blurb']),
+  active: new Set(['firstN', 'endsAt', 'claimGraceDays', 'blurb']),
+  paused: new Set(['firstN', 'endsAt', 'claimGraceDays', 'blurb']),
   ended: new Set(),
 };
 
@@ -82,6 +88,7 @@ export function formFromBonus(bonus: CampaignBonus): BonusForm {
     firstN: bonus.firstN === null ? '' : String(bonus.firstN),
     startsAt: toDatetimeLocal(bonus.startsAt),
     endsAt: toDatetimeLocal(bonus.endsAt),
+    claimGraceDays: String(bonus.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS),
     minSeconds: typeof minSeconds === 'number' ? String(minSeconds) : '',
     blurb: bonus.blurb ?? '',
   };
@@ -92,7 +99,16 @@ export function newBonusForm(action: string, now: Date = new Date()): BonusForm 
   const ends = new Date(now);
   ends.setDate(ends.getDate() + 7);
   ends.setHours(23, 59, 0, 0);
-  return { action, amount: '', firstN: '', startsAt: '', endsAt: toDatetimeLocal(ends), minSeconds: '', blurb: '' };
+  return {
+    action,
+    amount: '',
+    firstN: '',
+    startsAt: '',
+    endsAt: toDatetimeLocal(ends),
+    claimGraceDays: String(DEFAULT_CLAIM_GRACE_DAYS),
+    minSeconds: '',
+    blurb: '',
+  };
 }
 
 export const sameForm = (a: BonusForm, b: BonusForm) =>
@@ -118,6 +134,9 @@ export function validateForm(form: BonusForm, status: CampaignBonusStatus, claim
     const seconds = wholeOrNull(form.minSeconds);
     if (seconds === null || seconds < 1 || seconds > 3600) errors.minSeconds = 'Enter 1 to 3,600 seconds.';
   }
+  const graceDays = wholeOrNull(form.claimGraceDays);
+  if (graceDays === null || graceDays > MAX_CLAIM_GRACE_DAYS)
+    errors.claimGraceDays = `Enter 0 to ${MAX_CLAIM_GRACE_DAYS} days.`;
   if (!form.endsAt) errors.endsAt = 'Pick when the bonus ends.';
   else if (form.startsAt && new Date(form.endsAt) <= new Date(form.startsAt))
     errors.endsAt = 'Ends must be after Starts.';
@@ -165,6 +184,7 @@ export function createBody(form: BonusForm, campaignId: string): CreateCampaignB
     firstN: wholeOrNull(form.firstN),
     ...(form.startsAt && { startsAt: fromDatetimeLocal(form.startsAt) }),
     endsAt: fromDatetimeLocal(form.endsAt) ?? '',
+    claimGraceDays: wholeOrNull(form.claimGraceDays) ?? DEFAULT_CLAIM_GRACE_DAYS,
     blurb: textOrNull(form.blurb),
   };
 }
@@ -178,6 +198,7 @@ export function patchBody(saved: BonusForm, form: BonusForm, status: CampaignBon
   if (changed('firstN')) patch.firstN = wholeOrNull(form.firstN);
   if (changed('startsAt') && form.startsAt) patch.startsAt = fromDatetimeLocal(form.startsAt);
   if (changed('endsAt')) patch.endsAt = fromDatetimeLocal(form.endsAt);
+  if (changed('claimGraceDays')) patch.claimGraceDays = wholeOrNull(form.claimGraceDays) ?? DEFAULT_CLAIM_GRACE_DAYS;
   if (changed('blurb')) patch.blurb = textOrNull(form.blurb);
   return patch;
 }
@@ -194,6 +215,8 @@ export function formFieldOf(serverField: unknown): BonusField | null {
       return 'startsAt';
     case 'endsAt':
       return 'endsAt';
+    case 'claimGraceDays':
+      return 'claimGraceDays';
     case 'trigger.params':
       return 'minSeconds';
     case 'trigger.action':
@@ -215,18 +238,50 @@ export const formatDay = (iso: string) => new Date(iso).toLocaleDateString('en-U
 
 export const formatWindow = (startsAt: string, endsAt: string) => `${formatDay(startsAt)} - ${formatDay(endsAt)}`;
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The claim-by a form would save: Ends plus the grace days, mirroring promotionClaimBy (GearPromotionModel.ts). */
+export function claimByOf(form: Pick<BonusForm, 'endsAt' | 'claimGraceDays'>): Date | null {
+  const graceDays = wholeOrNull(form.claimGraceDays);
+  if (!form.endsAt || graceDays === null) return null;
+  const ends = new Date(form.endsAt);
+  return Number.isNaN(ends.getTime()) ? null : new Date(ends.getTime() + graceDays * DAY_MS);
+}
+
+/** "Mon, Dec 28, 12:00 PM CST" in the admin's zone. */
+export const formatDateTime = (value: string | Date) =>
+  new Date(value).toLocaleString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
+
 /**
- * The chip for a bonus. A running bonus past its Ends reads as ended, since claims and the Gears page
- * already treat it so (promotions.ts evaluates the window); its stored status only changes when ended.
+ * The chip for a bonus. A running bonus past its Ends takes no new qualifying actions: until its
+ * claim-by it reads "Claims open" (readers who finished in time can still claim), then Ended, as
+ * claims and the Gears page treat it (promotions.ts); its stored status only changes when ended.
  */
 export function statusOf(
-  bonus: { status: CampaignBonusStatus; endsAt: string; stats: Pick<CampaignBonus['stats'], 'fullyClaimed'> },
+  bonus: {
+    status: CampaignBonusStatus;
+    endsAt: string;
+    claimBy?: string;
+    stats: Pick<CampaignBonus['stats'], 'fullyClaimed'>;
+  },
   now: Date = new Date()
 ): {
   tone: AdminStatusTone;
   label: string;
 } {
-  if (isRunning(bonus.status) && new Date(bonus.endsAt) <= now) return { tone: 'neutral', label: 'Ended' };
+  if (isRunning(bonus.status) && new Date(bonus.endsAt) <= now) {
+    const claimsOpen = bonus.status === 'active' && bonus.claimBy && now < new Date(bonus.claimBy);
+    return claimsOpen && !bonus.stats.fullyClaimed
+      ? { tone: 'warn', label: 'Claims open' }
+      : { tone: 'neutral', label: 'Ended' };
+  }
   if (isRunning(bonus.status) && bonus.stats.fullyClaimed) return { tone: 'neutral', label: 'Fully claimed' };
   switch (bonus.status) {
     case 'active':

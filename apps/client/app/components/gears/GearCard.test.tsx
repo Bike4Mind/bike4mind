@@ -99,7 +99,9 @@ describe('GearCard', () => {
       key,
       credits,
       state,
+      startsAt: '2026-12-01T12:00:00.000Z',
       endsAt: '2026-12-25T12:00:00.000Z',
+      claimBy: '2027-01-01T12:00:00.000Z',
       title: null,
       blurb: 'Finish a voice call of 30 seconds or more by Dec 25.',
     });

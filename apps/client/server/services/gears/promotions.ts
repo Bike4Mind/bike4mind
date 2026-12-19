@@ -9,6 +9,7 @@ import {
   type CampaignChannel,
   type CampaignRef,
   type IGearPromotionDocument,
+  promotionClaimBy,
 } from '@bike4mind/database/models/content/GearPromotionModel';
 import { gearPromotionCampaignRepository } from '@bike4mind/database/models/content/GearPromotionCampaignModel';
 import { gearPromotionEarningRepository } from '@bike4mind/database/models/content/GearPromotionEarningModel';
@@ -192,7 +193,11 @@ export async function evaluatePromotion(
   // A voided or paused row was refused at release: payCreditReward refuses every later claim of it.
   if (held) return 'not_available';
 
-  if (promotion.status !== 'active' || now < promotion.startsAt || now >= promotion.endsAt) return 'ended';
+  if (promotion.status === 'paused') return 'paused';
+  if (promotion.status !== 'active') return 'ended';
+  if (now < promotion.startsAt) return 'not_started';
+  // The action must finish inside [startsAt, endsAt); a finished one stays claimable until claim-by.
+  if (now >= promotionClaimBy(promotion)) return 'ended';
   const action = resolvePromotion(promotion);
   if (!context.accountEligible || !action) return 'not_available';
   if (!(await isCampaignRecipient(promotion.campaignRef, userId))) return 'not_available';
@@ -207,14 +212,17 @@ export async function evaluatePromotion(
   const params = promotion.trigger.kind === 'action' ? promotion.trigger.params : {};
   const windowEnd = now < promotion.endsAt ? now : promotion.endsAt;
   const done = await action.completedBetween(userId, promotion.startsAt, windowEnd, params ?? {});
-  return done ? 'ready' : 'not_done';
+  if (done) return 'ready';
+  return now < promotion.endsAt ? 'not_done' : 'ended';
 }
 
 export const toPromotionView = (promotion: IGearPromotionDocument, state: GearPromotionState): GearPromotionView => ({
   key: promotion.key,
   credits: promotionCredits(promotion),
   state,
+  startsAt: new Date(promotion.startsAt).toISOString(),
   endsAt: new Date(promotion.endsAt).toISOString(),
+  claimBy: promotionClaimBy(promotion).toISOString(),
   title: promotion.title ?? null,
   blurb: promotion.blurb ?? null,
 });
@@ -254,7 +262,8 @@ export async function promotionsByGear(
     promotion.key === requestedKey ? -1 : STATE_PRIORITY.indexOf(state);
   const shown = evaluated
     .filter(
-      ({ promotion, state }) => promotion.key === requestedKey || (LISTED_STATES.has(state) && now < promotion.endsAt)
+      ({ promotion, state }) =>
+        promotion.key === requestedKey || (LISTED_STATES.has(state) && now < promotionClaimBy(promotion))
     )
     .sort((a, b) => rank(a) - rank(b));
   for (const { promotion, state } of shown) {

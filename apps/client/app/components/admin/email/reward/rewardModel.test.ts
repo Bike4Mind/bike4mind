@@ -7,6 +7,7 @@ import {
   maxSpendWorking,
   newBonusForm,
   patchBody,
+  claimByOf,
   statusOf,
   validateForm,
   type BonusForm,
@@ -18,6 +19,7 @@ const form = (overrides: Partial<BonusForm> = {}): BonusForm => ({
   firstN: '',
   startsAt: '2026-12-18T09:00',
   endsAt: '2026-12-25T23:59',
+  claimGraceDays: '7',
   minSeconds: '30',
   blurb: 'Finish a voice call',
   ...overrides,
@@ -62,6 +64,12 @@ describe('validateForm', () => {
     );
   });
 
+  it('takes 0 to 60 claim grace days', () => {
+    expect(validateForm(form({ claimGraceDays: '0' }), 'draft')).toEqual({});
+    expect(validateForm(form({ claimGraceDays: '61' }), 'draft').claimGraceDays).toBe('Enter 0 to 60 days.');
+    expect(validateForm(form({ claimGraceDays: '' }), 'draft').claimGraceDays).toBe('Enter 0 to 60 days.');
+  });
+
   it('accepts an empty first N and minimum length', () => {
     expect(validateForm(form({ firstN: '', minSeconds: '' }), 'draft')).toEqual({});
   });
@@ -84,6 +92,10 @@ describe('patchBody', () => {
     });
   });
 
+  it('sends a changed claim grace on a running bonus', () => {
+    expect(patchBody(form(), form({ claimGraceDays: '14' }), 'active')).toEqual({ claimGraceDays: 14 });
+  });
+
   it('clears the first N with null', () => {
     expect(patchBody(form({ firstN: '500' }), form({ firstN: '' }), 'paused')).toEqual({ firstN: null });
   });
@@ -97,15 +109,31 @@ describe('createBody', () => {
       campaignRef: { channel: 'email', id: 'job1' },
       reward: { kind: 'credits', amount: 250 },
       firstN: null,
+      claimGraceDays: 7,
       blurb: null,
     });
+  });
+});
+
+describe('claimByOf', () => {
+  it('is Ends plus the grace days', () => {
+    expect(claimByOf({ endsAt: '2026-12-25T23:59', claimGraceDays: '7' })?.getTime()).toBe(
+      new Date('2026-12-25T23:59').getTime() + 7 * 24 * 60 * 60 * 1000
+    );
+    expect(claimByOf({ endsAt: '', claimGraceDays: '7' })).toBeNull();
   });
 });
 
 describe('newBonusForm', () => {
   it('ends a week out at the end of the day, with no amount picked', () => {
     const draft = newBonusForm(VOICE_ACTION, new Date(2026, 11, 18, 10, 0));
-    expect(draft).toMatchObject({ action: VOICE_ACTION, amount: '', endsAt: '2026-12-25T23:59', startsAt: '' });
+    expect(draft).toMatchObject({
+      action: VOICE_ACTION,
+      amount: '',
+      endsAt: '2026-12-25T23:59',
+      startsAt: '',
+      claimGraceDays: '7',
+    });
   });
 });
 
@@ -145,5 +173,15 @@ describe('formFieldOf / statusOf', () => {
     });
     expect(statusOf({ status: 'paused', endsAt: past, stats: stats(true) }, now).label).toBe('Ended');
     expect(statusOf({ status: 'active', endsAt: future, stats: stats(false) }, now).label).toBe('Active');
+  });
+
+  it('labels an active bonus between Ends and claim-by as claims open, and ended after', () => {
+    const claimBy = '2026-12-27T11:59:00.000Z';
+    expect(statusOf({ status: 'active', endsAt: past, claimBy, stats: stats(false) }, now)).toEqual({
+      tone: 'warn',
+      label: 'Claims open',
+    });
+    expect(statusOf({ status: 'paused', endsAt: past, claimBy, stats: stats(false) }, now).label).toBe('Ended');
+    expect(statusOf({ status: 'active', endsAt: past, claimBy: past, stats: stats(false) }, now).label).toBe('Ended');
   });
 });

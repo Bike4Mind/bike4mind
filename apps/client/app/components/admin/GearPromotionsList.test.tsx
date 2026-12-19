@@ -30,6 +30,7 @@ const row = (overrides: Partial<PromotionListRow> & Pick<PromotionListRow, 'id' 
   // Noon UTC, so the window reads the same in any test machine's zone.
   startsAt: '2026-12-18T12:00:00.000Z',
   endsAt: '2026-12-25T12:00:00.000Z',
+  claimBy: '2027-01-01T12:00:00.000Z',
   status: 'active',
   firstN: null,
   claims: 214,
@@ -96,12 +97,22 @@ describe('GearPromotionsList', () => {
     vi.useRealTimers();
   });
 
-  it('shows a running bonus past its Ends as ended', async () => {
-    listReturns([row({ id: 'p9', key: 'voice-over', endsAt: '2026-12-19T12:00:00.000Z' })]);
+  it('shows a running bonus past its claim-by as ended', async () => {
+    listReturns([
+      row({ id: 'p9', key: 'voice-over', endsAt: '2026-12-12T12:00:00.000Z', claimBy: '2026-12-19T12:00:00.000Z' }),
+    ]);
     renderList();
 
     await screen.findByTestId('manage-gears-promotion-row-voice-over');
     expect(screen.getByTestId('manage-gears-promotion-status-voice-over')).toHaveTextContent('Ended');
+  });
+
+  it('shows a running bonus between Ends and claim-by as claims open', async () => {
+    listReturns([row({ id: 'p9', key: 'voice-over', endsAt: '2026-12-19T12:00:00.000Z' })]);
+    renderList();
+
+    await screen.findByTestId('manage-gears-promotion-row-voice-over');
+    expect(screen.getByTestId('manage-gears-promotion-status-voice-over')).toHaveTextContent('Claims open');
   });
 
   it('shows one row per bonus with its campaign, window, limit, spend and status', async () => {

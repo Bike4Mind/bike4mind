@@ -3,6 +3,7 @@ import { withTransaction } from '@bike4mind/database';
 import {
   gearPromotionRepository,
   type IGearPromotionDocument,
+  promotionClaimBy,
 } from '@bike4mind/database/models/content/GearPromotionModel';
 import { buildCreditRewardAdapters } from '@bike4mind/server-utils/credits/creditRewardAdapters';
 import { evaluateGears, gearTxId, type GearKey } from './catalog';
@@ -48,6 +49,8 @@ const AT_CREDIT_LIMIT: PromotionClaimResponse = { status: 409, body: { error: 'c
 /** Answers for the states that refuse a claim. */
 const REFUSALS: Record<Exclude<GearPromotionState, 'ready' | 'claimed' | 'queued'>, PromotionClaimResponse> = {
   ended: { status: 409, body: { error: 'promotion_ended' } },
+  not_started: { status: 409, body: { error: 'promotion_not_started' } },
+  paused: { status: 409, body: { error: 'promotion_paused' } },
   exhausted: { status: 409, body: { error: 'pool_exhausted' } },
   limit_reached: { status: 409, body: { error: 'campaign_limit_reached' } },
   not_done: { status: 409, body: { error: 'not_completed' } },
@@ -77,6 +80,9 @@ export async function claimGearPromotion(
   const state = await evaluatePromotion(promotion, await loadPromotionContext(userId));
   if (state === 'claimed') return claimedAlready(gearKey, promotionKey);
   if (state === 'queued') return queuedAlready(gearKey, promotionKey);
+  if (state === 'ended' && promotion.status === 'active' && new Date() >= promotionClaimBy(promotion)) {
+    return { status: 409, body: { error: 'claim_period_ended' } };
+  }
   if (state !== 'ready') return REFUSALS[state];
 
   const [

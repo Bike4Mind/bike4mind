@@ -34,6 +34,10 @@ export type CampaignBonus = {
   firstN: number | null;
   startsAt: string;
   endsAt: string;
+  /** Days after Ends a reader who finished the action in time can still claim. */
+  claimGraceDays: number;
+  /** Ends plus claimGraceDays. */
+  claimBy: string;
   status: CampaignBonusStatus;
   title: string | null;
   blurb: string | null;
@@ -67,6 +71,7 @@ export type CreateCampaignBonusInput = {
   firstN?: number | null;
   startsAt?: string;
   endsAt: string;
+  claimGraceDays?: number;
   title?: string | null;
   blurb?: string | null;
 };
@@ -90,6 +95,7 @@ export type PromotionListRow = {
   campaignName: string | null;
   startsAt: string;
   endsAt: string;
+  claimBy: string;
   status: CampaignBonusStatus;
   firstN: number | null;
   claims: number;

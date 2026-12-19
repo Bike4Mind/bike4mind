@@ -199,6 +199,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   // The Reward section keeps its own forms; the page's Save commits them after the campaign.
   const rewardRef = useRef<RewardSectionHandle>(null);
   const [rewardDirty, setRewardDirty] = useState(false);
+  const [raisedMaxSpend, setRaisedMaxSpend] = useState<number | null>(null);
   const [savingReward, setSavingReward] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
   const [showSchedule, setShowSchedule] = useState(false);
@@ -720,7 +721,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               loading={isSaving}
               disabled={!canSave}
             >
-              Save
+              {raisedMaxSpend === null ? 'Save' : `Save (max spend ${raisedMaxSpend.toLocaleString('en-US')} credits)`}
             </Button>
           )}
         </Stack>
@@ -1058,6 +1059,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               campaignName={formData.name || job?.name || ''}
               recipientEstimate={recipientPreviewData?.eligibleCount}
               onDirtyChange={setRewardDirty}
+              onRaisedMaxSpendChange={setRaisedMaxSpend}
               scrollIntoView={focusSection === 'reward'}
             />
 

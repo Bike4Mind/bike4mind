@@ -29,6 +29,8 @@ const bonus = (overrides: Partial<CampaignBonus> & Pick<CampaignBonus, 'id'>): C
   firstN: null,
   startsAt: '2026-12-18T09:00:00.000Z',
   endsAt: '2026-12-25T23:59:00.000Z',
+  claimGraceDays: 7,
+  claimBy: '2027-01-01T23:59:00.000Z',
   status: 'draft',
   title: null,
   blurb: 'Finish a voice call of 30 seconds or more by Dec 25.',
@@ -94,7 +96,11 @@ const apiError = (status: number, data: Record<string, unknown>) =>
 
 const renderSection = (
   data: CampaignBonuses | Error,
-  props: { recipientEstimate?: number; scrollIntoView?: boolean } = {}
+  props: {
+    recipientEstimate?: number;
+    scrollIntoView?: boolean;
+    onRaisedMaxSpendChange?: (maxSpend: number | null) => void;
+  } = {}
 ) => {
   if (data instanceof Error) api.get.mockRejectedValue(data);
   else api.get.mockResolvedValue({ data });
@@ -416,6 +422,31 @@ describe('RewardSection', () => {
       firstN: 900,
       endsAt: new Date('2026-12-31T23:59').toISOString(),
     });
+  });
+
+  it('reports the new max spend when an edit raises a running bonus, and none when it lowers it', async () => {
+    const limited = { ...activeBonus, firstN: 500, stats: { ...activeBonus.stats, maxSpend: 125_000 } };
+    const onRaisedMaxSpendChange = vi.fn();
+    renderSection(listing([limited]), { onRaisedMaxSpendChange });
+    const card = await openBonus('b1');
+
+    typeInto('email-job-reward-first-n-input', '900', card);
+    await waitFor(() => expect(onRaisedMaxSpendChange).toHaveBeenLastCalledWith(225_000));
+
+    typeInto('email-job-reward-first-n-input', '400', card);
+    await waitFor(() => expect(onRaisedMaxSpendChange).toHaveBeenLastCalledWith(null));
+  });
+
+  it('shows the claim-by time under the claim period and saves a changed one', async () => {
+    const { ref } = renderSection(listing([activeBonus]));
+    const card = await openBonus('b1');
+    expect(within(card).getByTestId('email-job-reward-claim-by')).toHaveTextContent('claims are accepted until');
+    typeInto('email-job-reward-claim-grace-input', '14', card);
+
+    await act(async () => {
+      await ref.current?.save();
+    });
+    expect(api.patch).toHaveBeenCalledWith('/api/admin/gear-promotions/b1', { claimGraceDays: 14 });
   });
 
   it('shows a refused field under its input and reports the save as failed', async () => {

@@ -19,9 +19,12 @@ import { InlineBar, StatusChip } from '../../shared';
 import type { CampaignBonus } from '@client/app/hooks/data/gearPromotions';
 import {
   VOICE_ACTION,
+  MAX_CLAIM_GRACE_DAYS,
   actionCopy,
   bonusLink,
+  claimByOf,
   formatCredits,
+  formatDateTime,
   formatNumber,
   formatWindow,
   isEditable,
@@ -384,6 +387,33 @@ export function BonusCard({
               {(errors.endsAt || isRunning(status)) && (
                 <FormHelperText>{errors.endsAt ?? `Can be extended while ${status}.`}</FormHelperText>
               )}
+            </FormControl>
+            <FormControl error={Boolean(errors.claimGraceDays)}>
+              <FormLabel>Claim period after Ends</FormLabel>
+              <Input
+                type="number"
+                value={form.claimGraceDays}
+                disabled={!editable('claimGraceDays')}
+                onChange={event => set('claimGraceDays')(event.target.value)}
+                endDecorator="days"
+                slotProps={{
+                  input: {
+                    min: 0,
+                    max: MAX_CLAIM_GRACE_DAYS,
+                    'aria-label': 'Claim period after Ends',
+                    'data-testid': 'email-job-reward-claim-grace-input',
+                  },
+                }}
+              />
+              <FormHelperText data-testid="email-job-reward-claim-by">
+                {errors.claimGraceDays ??
+                  (() => {
+                    const claimBy = claimByOf(form);
+                    return claimBy
+                      ? `The call must end before Ends; claims are accepted until ${formatDateTime(claimBy)}.`
+                      : null;
+                  })()}
+              </FormHelperText>
             </FormControl>
           </Box>
 

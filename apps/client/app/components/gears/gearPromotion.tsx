@@ -14,6 +14,8 @@ import { formatCredits } from './gearReward';
 
 /** States the user cannot act on: drawn in the neutral frame rather than the reward green. */
 const INACTIVE_STATES: ReadonlySet<GearPromotionState> = new Set([
+  'not_started',
+  'paused',
   'ended',
   'exhausted',
   'limit_reached',
@@ -22,13 +24,23 @@ const INACTIVE_STATES: ReadonlySet<GearPromotionState> = new Set([
 
 export const isInactivePromotion = (promotion: GearPromotionView) => INACTIVE_STATES.has(promotion.state);
 
-/** "Dec 25", in the reader's own time zone. */
+/** "Mon, Dec 28, 12:00 PM CST", in the reader's own time zone, so a deadline is never ambiguous. */
 export const formatPromotionDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  new Date(iso).toLocaleString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
 
 /** The admin's card text, or a plain fallback when the promotion has none. */
 const cardText = (promotion: GearPromotionView, gearTitle: string) =>
   promotion.blurb?.trim() || `Use ${gearTitle} by ${formatPromotionDate(promotion.endsAt)}.`;
+
+const windowClosed = (promotion: GearPromotionView, now: Date) => now >= new Date(promotion.endsAt);
+const pastClaimBy = (promotion: GearPromotionView, now: Date) => now >= new Date(promotion.claimBy);
 
 export const readyPromotions = (gear: GearStatus) => (gear.promotions ?? []).filter(p => p.state === 'ready');
 
@@ -49,10 +61,28 @@ export const findPromotion = (gears: readonly GearStatus[], promotionKey: string
 type ChipTone = 'green' | 'neutral' | 'warning' | 'check';
 
 const chipFor = (
-  promotion: GearPromotionView
+  promotion: GearPromotionView,
+  now: Date
 ): { tone: ChipTone; label: string; ariaLabel: string; line: (gearTitle: string) => string } => {
   const date = formatPromotionDate(promotion.endsAt);
+  const claimBy = formatPromotionDate(promotion.claimBy);
   switch (promotion.state) {
+    case 'not_started': {
+      const starts = formatPromotionDate(promotion.startsAt);
+      return {
+        tone: 'neutral',
+        label: 'Not started',
+        ariaLabel: `Bonus starts ${starts}`,
+        line: () => `Starts ${starts}. Calls before then don't count.`,
+      };
+    }
+    case 'paused':
+      return {
+        tone: 'neutral',
+        label: 'Paused',
+        ariaLabel: 'Bonus paused',
+        line: () => "This bonus is paused, so it can't be claimed right now.",
+      };
     case 'not_done':
       return {
         tone: 'neutral',
@@ -61,7 +91,12 @@ const chipFor = (
         line: gearTitle => cardText(promotion, gearTitle),
       };
     case 'ready':
-      return { tone: 'green', label: 'Ready', ariaLabel: 'Bonus ready to claim', line: () => 'Done. Claim it below.' };
+      return {
+        tone: 'green',
+        label: 'Ready',
+        ariaLabel: 'Bonus ready to claim',
+        line: () => (windowClosed(promotion, now) ? `Done. Claim it below by ${claimBy}.` : 'Done. Claim it below.'),
+      };
     case 'claimed':
       return { tone: 'check', label: '', ariaLabel: 'Bonus claimed', line: () => 'Added to your balance.' };
     case 'queued':
@@ -76,17 +111,23 @@ const chipFor = (
         tone: 'neutral',
         label: 'Fully claimed',
         ariaLabel: 'Bonus fully claimed',
-        line: () => 'This bonus has been fully claimed.',
+        line: () => 'Everyone this bonus could pay has claimed it, so there is none left.',
       };
     case 'limit_reached':
       return {
         tone: 'neutral',
         label: 'Limit reached',
         ariaLabel: 'Bonus limit reached',
-        line: () => "You've earned the most this newsletter offers.",
+        line: () => "You've earned the most this newsletter offers, so this bonus can't be added.",
       };
     case 'ended':
-      return { tone: 'neutral', label: 'Ended', ariaLabel: 'Bonus ended', line: () => `This bonus ended on ${date}.` };
+      return {
+        tone: 'neutral',
+        label: 'Ended',
+        ariaLabel: 'Bonus ended',
+        line: () =>
+          pastClaimBy(promotion, now) ? `The time to claim this bonus ended ${claimBy}.` : `This bonus ended ${date}.`,
+      };
     case 'not_available':
       return {
         tone: 'neutral',
@@ -126,11 +167,13 @@ const chipSx = (tone: ChipTone) => (theme: Theme) => {
 export const GearPromotionNote = ({
   gear,
   promotion,
+  now = new Date(),
 }: {
   gear: Pick<GearStatus, 'key' | 'title'>;
   promotion: GearPromotionView;
+  now?: Date;
 }) => {
-  const chip = chipFor(promotion);
+  const chip = chipFor(promotion, now);
   const inactive = isInactivePromotion(promotion);
   return (
     <Box
@@ -194,10 +237,16 @@ export const GearPromotionNotes = ({ gear, mt = '16px' }: { gear: GearStatus; mt
 
 const bannerBody = (promotion: GearPromotionView, gearTitle: string) => {
   switch (promotion.state) {
+    case 'not_started':
+      return `This bonus starts ${formatPromotionDate(promotion.startsAt)}. Calls before then don't count.`;
+    case 'paused':
+      return "This bonus is paused, so it can't be claimed right now.";
     case 'ended':
-      return 'This bonus has ended.';
+      return pastClaimBy(promotion, new Date())
+        ? `The time to claim this bonus ended ${formatPromotionDate(promotion.claimBy)}.`
+        : `This bonus ended ${formatPromotionDate(promotion.endsAt)}.`;
     case 'exhausted':
-      return 'This bonus has been fully claimed.';
+      return 'Everyone this bonus could pay has claimed it, so there is none left.';
     case 'limit_reached':
       return "You've earned the most this newsletter offers. Thanks for trying it.";
     case 'not_available':

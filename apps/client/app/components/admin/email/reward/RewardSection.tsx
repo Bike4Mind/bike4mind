@@ -38,6 +38,7 @@ import {
   formFromBonus,
   formatCredits,
   formatNumber,
+  isRunning,
   maxSpendOf,
   newBonusForm,
   patchBody,
@@ -77,6 +78,7 @@ export function RewardSection({
   campaignName,
   recipientEstimate = 0,
   onDirtyChange,
+  onRaisedMaxSpendChange,
   scrollIntoView = false,
   ref,
 }: {
@@ -86,6 +88,11 @@ export function RewardSection({
   /** The page's audience preview, for a new bonus's max spend before the server has counted. */
   recipientEstimate?: number;
   onDirtyChange?: (dirty: boolean) => void;
+  /**
+   * The new max spend, summed, of running bonuses whose unsaved edit raises it; null when none does.
+   * The host's Save shows it, since a raise on a running bonus saves without a typed confirm.
+   */
+  onRaisedMaxSpendChange?: (maxSpend: number | null) => void;
   /** Scrolls the section to the top once its bonuses load, for a link that opens the campaign here. */
   scrollIntoView?: boolean;
   ref?: Ref<RewardSectionHandle>;
@@ -140,6 +147,16 @@ export function RewardSection({
   const dirty = drafts.length > 0 || ceilingDirty || bonuses.some(isDirtyBonus);
 
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+
+  const raisedMaxSpend = bonuses
+    .filter(bonus => isRunning(bonus.status) && isDirtyBonus(bonus))
+    .map(bonus => ({
+      before: bonus.stats.maxSpend,
+      after: maxSpendOf(formOf(bonus), bonus.stats.recipients, bonus.stats.paidCredits).maxSpend,
+    }))
+    .filter(({ before, after }) => after > before)
+    .reduce<number | null>((sum, { after }) => (sum ?? 0) + after, null);
+  useEffect(() => onRaisedMaxSpendChange?.(raisedMaxSpend), [raisedMaxSpend, onRaisedMaxSpendChange]);
 
   const toggle = (id: string) =>
     setExpanded(current => {

@@ -100,6 +100,8 @@ export interface IGearPromotionDocument extends Document {
   granted: GearPromotionGranted;
   startsAt: Date;
   endsAt: Date;
+  /** Days after Ends a reader who finished the action inside the window can still claim. Unset: 7. */
+  claimGraceDays?: number;
   status: GearPromotionStatus;
   title?: string | null;
   /** Card and banner text, e.g. "Finish a voice call of 30 seconds or more by Dec 25." */
@@ -109,6 +111,14 @@ export interface IGearPromotionDocument extends Document {
   createdAt: Date;
   updatedAt: Date;
 }
+
+export const DEFAULT_CLAIM_GRACE_DAYS = 7;
+export const MAX_CLAIM_GRACE_DAYS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The last moment a claim is accepted: Ends plus the bonus's claim grace days. */
+export const promotionClaimBy = (promotion: Pick<IGearPromotionDocument, 'endsAt' | 'claimGraceDays'>): Date =>
+  new Date(new Date(promotion.endsAt).getTime() + (promotion.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS) * DAY_MS);
 
 const GearPromotionSchema = new Schema(
   {
@@ -128,6 +138,7 @@ const GearPromotionSchema = new Schema(
     },
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
+    claimGraceDays: { type: Number, default: DEFAULT_CLAIM_GRACE_DAYS, min: 0, max: MAX_CLAIM_GRACE_DAYS },
     status: { type: String, required: true, enum: ['draft', 'active', 'paused', 'ended'], default: 'draft' },
     title: { type: String, default: null, maxlength: 80 },
     blurb: { type: String, default: null, maxlength: 200 },

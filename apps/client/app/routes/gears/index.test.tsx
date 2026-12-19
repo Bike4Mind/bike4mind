@@ -304,7 +304,9 @@ const promo = (key: string, overrides: Partial<GearPromotionView> = {}): GearPro
   key,
   credits: 250,
   state: 'not_done',
+  startsAt: '2026-12-01T12:00:00.000Z',
   endsAt: '2026-12-25T12:00:00.000Z',
+  claimBy: '2027-01-01T12:00:00.000Z',
   title: null,
   blurb: 'Finish a voice call of 30 seconds or more by Dec 25.',
   ...overrides,
@@ -362,8 +364,8 @@ describe('GearsPage campaign bonus landing', () => {
   });
 
   it.each([
-    ['ended', 'This bonus has ended.'],
-    ['exhausted', 'This bonus has been fully claimed.'],
+    ['ended', 'This bonus ended'],
+    ['exhausted', 'Everyone this bonus could pay has claimed it, so there is none left.'],
     ['limit_reached', "You've earned the most this newsletter offers. Thanks for trying it."],
     [
       'not_available',
@@ -472,8 +474,11 @@ describe('GearsPage campaign bonus claim', () => {
 
   it.each([
     ['promotion_ended', 'This bonus has ended.'],
-    ['pool_exhausted', 'This bonus has been fully claimed.'],
-    ['campaign_limit_reached', "You've earned the most this newsletter offers."],
+    ['promotion_not_started', "This bonus hasn't started yet."],
+    ['promotion_paused', "This bonus is paused, so it can't be claimed right now."],
+    ['claim_period_ended', 'The time to claim this bonus has ended.'],
+    ['pool_exhausted', 'Everyone this bonus could pay has claimed it, so there is none left.'],
+    ['campaign_limit_reached', "You've earned the most this newsletter offers, so this bonus can't be added."],
     ['not_completed', 'Finish the action first, then claim.'],
     ['not_eligible', "This bonus isn't available for your account."],
     ['account_blocked', "This bonus isn't available for your account."],

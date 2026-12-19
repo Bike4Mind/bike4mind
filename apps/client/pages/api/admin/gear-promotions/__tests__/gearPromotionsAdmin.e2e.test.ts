@@ -682,6 +682,37 @@ describe('state transitions', () => {
     );
   });
 
+  it('defaults the claim period to 7 days after Ends and lets a running bonus change it within 0-60', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign);
+    const bonusOf = async () =>
+      (await list(campaign)).bonuses.find(entry => entry.id === id) as unknown as {
+        endsAt: string;
+        claimGraceDays: number;
+        claimBy: string;
+      };
+    const created = await bonusOf();
+    expect(created.claimGraceDays).toBe(7);
+    expect(new Date(created.claimBy).getTime()).toBe(new Date(created.endsAt).getTime() + 7 * DAY_MS);
+
+    await activate(id, 100_000);
+    expect((await call(route.item, 'PATCH', { query: { id }, body: { claimGraceDays: 14 } })).status).toBe(200);
+    expect((await bonusOf()).claimGraceDays).toBe(14);
+    expect((await call(route.item, 'PATCH', { query: { id }, body: { claimGraceDays: 61 } })).status).toBe(400);
+  });
+
+  it('refuses raising a running bonus over the safety ceiling', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign, { firstN: 10 });
+    await activate(id, 5_000);
+    await AdminSettings.create({ settingName: 'gearPromotionMaxPool', settingValue: '8000' });
+
+    const refused = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 } });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('This bonus could spend 10000; the platform limit is 8000.');
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxClaims).toBe(10);
+  });
+
   it('reports clicks on a bonus link and a fully claimed bonus', async () => {
     const campaign = await seedCampaign();
     const { id } = await createDraft(campaign, { firstN: 2 });

@@ -58,8 +58,11 @@ const panelSx = {
 /** Toast copy for a refused campaign-bonus claim, keyed on the claim route's error code. */
 const PROMOTION_REFUSALS: Record<string, string> = {
   promotion_ended: 'This bonus has ended.',
-  pool_exhausted: 'This bonus has been fully claimed.',
-  campaign_limit_reached: "You've earned the most this newsletter offers.",
+  promotion_not_started: "This bonus hasn't started yet.",
+  promotion_paused: "This bonus is paused, so it can't be claimed right now.",
+  claim_period_ended: 'The time to claim this bonus has ended.',
+  pool_exhausted: 'Everyone this bonus could pay has claimed it, so there is none left.',
+  campaign_limit_reached: "You've earned the most this newsletter offers, so this bonus can't be added.",
   credit_limit_reached: "You're at your credit limit, so this bonus can't be added yet.",
   not_completed: 'Finish the action first, then claim.',
   not_eligible: "This bonus isn't available for your account.",

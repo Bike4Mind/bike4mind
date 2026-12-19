@@ -450,14 +450,56 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'not_completed' } });
   });
 
-  it('refuses an ended or paused promotion and hides a draft or another gear', async () => {
+  it('pays a call finished inside the window when it is claimed after Ends, before claim-by', async () => {
+    const endsAt = new Date(Date.now() - 2 * DAY_MS);
+    await seedPromotion({ startsAt: new Date(Date.now() - 5 * DAY_MS), endsAt });
+    const user = await seedUser();
+    await sendTo(user.id);
+    await voiceCall(user.id, { endedAt: new Date(endsAt.getTime() - 60_000) });
+
+    expect((await promotionsByGear(user.id)).get('voice')?.[0]).toMatchObject({
+      state: 'ready',
+      claimBy: new Date(endsAt.getTime() + 7 * DAY_MS).toISOString(),
+    });
+    const result = await claim(user.id);
+    expect(result.status).toBe(200);
+    expect(await granted()).toBe(250);
+  });
+
+  it('refuses a claim after claim-by with its own reason, and lists the bonus no more', async () => {
+    const endsAt = new Date(Date.now() - 3 * DAY_MS);
+    await seedPromotion({ startsAt: new Date(Date.now() - 6 * DAY_MS), endsAt, claimGraceDays: 2 });
+    const user = await seedUser();
+    await sendTo(user.id);
+    await voiceCall(user.id, { endedAt: new Date(endsAt.getTime() - 60_000) });
+
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'claim_period_ended' } });
+    expect((await promotionsByGear(user.id)).get('voice')).toBeUndefined();
+    expect((await promotionsByGear(user.id, 'voice-dec18')).get('voice')?.[0].state).toBe('ended');
+    expect(await balanceOf(user.id)).toBe(0);
+  });
+
+  it('refuses a not-started, paused or admin-ended promotion with its own reason', async () => {
     const user = await seedReadyRecipient();
 
-    await seedPromotion({ endsAt: new Date(Date.now() - 1000) });
-    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_ended' } });
+    await seedPromotion({ startsAt: new Date(Date.now() + DAY_MS), endsAt: new Date(Date.now() + 3 * DAY_MS) });
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_not_started' } });
+    expect((await promotionsByGear(user.id, 'voice-dec18')).get('voice')?.[0].state).toBe('not_started');
 
-    await GearPromotion.updateOne({ key: 'voice-dec18' }, { endsAt: new Date(Date.now() + DAY_MS), status: 'paused' });
+    await GearPromotion.updateOne(
+      { key: 'voice-dec18' },
+      { startsAt: new Date(Date.now() - DAY_MS), status: 'paused' }
+    );
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_paused' } });
+    expect((await promotionsByGear(user.id, 'voice-dec18')).get('voice')?.[0].state).toBe('paused');
+
+    await GearPromotion.updateOne({ key: 'voice-dec18' }, { status: 'ended' });
     expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'promotion_ended' } });
+  });
+
+  it('hides a draft or another gear', async () => {
+    const user = await seedReadyRecipient();
+    await seedPromotion();
 
     await GearPromotion.updateOne({ key: 'voice-dec18' }, { status: 'draft' });
     expect((await claim(user.id)).status).toBe(404);
