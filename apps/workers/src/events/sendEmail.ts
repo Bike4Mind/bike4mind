@@ -154,7 +154,9 @@ const deliver = withEventContext(async (event, logger) => {
     throw new Error('Email delivery failed');
   }
   logger.info('Email delivered successfully', { to: loggedTo, subject, messageId: result.messageId });
-  if (ref) await recordEmailDeliveryOutcome(ref, { ok: true, at: new Date() });
+  // The message id is what SES bounce and complaint events are matched back by (queueHandlers/sesFeedback.ts).
+  if (ref)
+    await recordEmailDeliveryOutcome(ref, { ok: true, at: new Date(), messageId: result.messageId || undefined });
 });
 
 /** The System Health test email: sent by the transport this worker delivers with, result returned to the caller. */

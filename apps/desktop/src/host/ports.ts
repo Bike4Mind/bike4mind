@@ -107,6 +107,7 @@ export type HostCollaborators = Pick<
   | 'permissions'
   | 'capabilities'
   | 'media'
+  | 'bob'
   | 'videoJobs'
   | 'directModes'
   | 'sidebarSections'

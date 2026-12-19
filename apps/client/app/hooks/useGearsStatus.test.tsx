@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, act } from '@testing-library/react';
+import { AxiosError, type AxiosResponse } from 'axios';
 
 const { apiPost, apiGet, userState } = vi.hoisted(() => ({
   apiPost: vi.fn(),
@@ -191,7 +192,7 @@ describe('useClaimGear', () => {
     const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     const { result } = renderHook(() => useClaimGear(), { wrapper });
 
-    await act(() => result.current.mutateAsync('projects'));
+    await act(() => result.current.mutateAsync({ key: 'projects' }));
 
     expect(apiPost).toHaveBeenCalledWith('/api/gears/claim', { key: 'projects' });
     expect(cachedClaimable('projects')).toBe(false);
@@ -204,9 +205,153 @@ describe('useClaimGear', () => {
     const { result } = renderHook(() => useClaimGear(), { wrapper });
 
     await act(async () => {
-      await expect(result.current.mutateAsync('projects')).rejects.toThrow('500');
+      await expect(result.current.mutateAsync({ key: 'projects' })).rejects.toThrow('500');
     });
 
     expect(cachedClaimable('projects')).toBe(true);
+  });
+
+  describe('with campaign bonuses', () => {
+    const ready = (key: string) => ({
+      key,
+      credits: 250,
+      state: 'ready' as const,
+      startsAt: '2026-12-01T12:00:00.000Z',
+      endsAt: '2026-12-25T12:00:00.000Z',
+      claimBy: '2027-01-01T12:00:00.000Z',
+      title: null,
+      blurb: null,
+    });
+    const cachedPromotionStates = () =>
+      queryClient
+        .getQueryData<GearsStatusResponse>(['gears', 'status'])
+        ?.gears.find(g => g.key === 'projects')
+        ?.promotions?.map(p => p.state);
+
+    beforeEach(() => {
+      seed(queryClient, [{ ...claimable('projects'), promotions: [ready('a'), ready('b')] }]);
+    });
+
+    it('posts one claim per ready bonus, in order, and sums what was paid', async () => {
+      apiPost
+        .mockResolvedValueOnce({
+          data: { key: 'projects', promotion: 'a', creditsAwarded: 500, promotionState: 'claimed' },
+        })
+        .mockResolvedValueOnce({
+          data: { key: 'projects', promotion: 'b', creditsAwarded: 250, promotionState: 'claimed' },
+        });
+      const { result } = renderHook(() => useClaimGear(), { wrapper });
+
+      const outcome = await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b'] }));
+
+      expect(apiPost.mock.calls).toEqual([
+        ['/api/gears/claim', { key: 'projects', promotion: 'a' }],
+        ['/api/gears/claim', { key: 'projects', promotion: 'b' }],
+      ]);
+      expect(outcome).toEqual({
+        creditsAwarded: 750,
+        queued: false,
+        settledPromotions: [
+          { key: 'a', state: 'claimed' },
+          { key: 'b', state: 'claimed' },
+        ],
+      });
+      expect(cachedPromotionStates()).toEqual(['claimed', 'claimed']);
+    });
+
+    it('keeps what the first claim paid when a later bonus is refused', async () => {
+      apiPost
+        .mockResolvedValueOnce({ data: { key: 'projects', promotion: 'a', creditsAwarded: 500 } })
+        .mockRejectedValueOnce(
+          new AxiosError('Conflict', '409', undefined, undefined, {
+            status: 409,
+            data: { error: 'campaign_limit_reached' },
+          } as AxiosResponse)
+        );
+      const { result } = renderHook(() => useClaimGear(), { wrapper });
+
+      const outcome = await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b'] }));
+
+      expect(outcome).toEqual({
+        creditsAwarded: 500,
+        queued: false,
+        settledPromotions: [{ key: 'a', state: 'claimed' }],
+        laterRefusal: 'campaign_limit_reached',
+      });
+      expect(cachedPromotionStates()).toEqual(['claimed', 'ready']);
+    });
+
+    it('leaves a refused middle bonus, and the ones after it, unclaimed', async () => {
+      seed(queryClient, [{ ...claimable('projects'), promotions: [ready('a'), ready('b'), ready('c')] }]);
+      apiPost
+        .mockResolvedValueOnce({ data: { key: 'projects', promotion: 'a', creditsAwarded: 500 } })
+        .mockRejectedValueOnce(
+          new AxiosError('Conflict', '409', undefined, undefined, {
+            status: 409,
+            data: { error: 'promotion_ended' },
+          } as AxiosResponse)
+        );
+      const { result } = renderHook(() => useClaimGear(), { wrapper });
+
+      const outcome = await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b', 'c'] }));
+
+      expect(apiPost).toHaveBeenCalledTimes(2);
+      expect(outcome.settledPromotions).toEqual([{ key: 'a', state: 'claimed' }]);
+      expect(cachedPromotionStates()).toEqual(['claimed', 'ready', 'ready']);
+    });
+
+    it('keeps the gear reward and leaves the bonus ready when the credit cap refused it', async () => {
+      apiPost.mockResolvedValueOnce({
+        data: { key: 'projects', promotion: 'a', creditsAwarded: 100, promotionRefused: 'credit_limit_reached' },
+      });
+      const { result } = renderHook(() => useClaimGear(), { wrapper });
+
+      const outcome = await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b'] }));
+
+      expect(apiPost).toHaveBeenCalledTimes(1);
+      expect(outcome).toEqual({
+        creditsAwarded: 100,
+        queued: false,
+        settledPromotions: [],
+        laterRefusal: 'credit_limit_reached',
+      });
+      expect(cachedPromotionStates()).toEqual(['ready', 'ready']);
+    });
+
+    it('throws when the first bonus is refused, so the caller shows why', async () => {
+      apiPost.mockRejectedValueOnce(new Error('409'));
+      const { result } = renderHook(() => useClaimGear(), { wrapper });
+
+      await act(async () => {
+        await expect(result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b'] })).rejects.toThrow('409');
+      });
+      expect(apiPost).toHaveBeenCalledTimes(1);
+      expect(cachedPromotionStates()).toEqual(['ready', 'ready']);
+    });
+
+    it('reports a queued bonus', async () => {
+      apiPost.mockResolvedValueOnce({
+        data: { key: 'projects', promotion: 'a', queued: true, promotionState: 'queued' },
+      });
+      const { result } = renderHook(() => useClaimGear(), { wrapper });
+      const outcome = await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a'] }));
+      expect(outcome).toEqual({ creditsAwarded: 0, queued: true, settledPromotions: [{ key: 'a', state: 'queued' }] });
+    });
+
+    it('shows a queued bonus as queued beside a paid one, before the status refetch', async () => {
+      // The first answer pays the gear's own reward but holds its bonus, so `queued` alone can't tell.
+      apiPost
+        .mockResolvedValueOnce({
+          data: { key: 'projects', promotion: 'a', creditsAwarded: 250, queued: true, promotionState: 'queued' },
+        })
+        .mockResolvedValueOnce({
+          data: { key: 'projects', promotion: 'b', creditsAwarded: 500, promotionState: 'claimed' },
+        });
+      const { result } = renderHook(() => useClaimGear(), { wrapper });
+
+      await act(() => result.current.mutateAsync({ key: 'projects', promotions: ['a', 'b'] }));
+
+      expect(cachedPromotionStates()).toEqual(['queued', 'claimed']);
+    });
   });
 });

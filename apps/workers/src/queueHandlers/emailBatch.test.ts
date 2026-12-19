@@ -67,6 +67,12 @@ vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => (
   resolveSendingPolicy,
 }));
 
+// Bonus links are read from the campaign's gear promotions (campaignPools.ts); none here.
+vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/gearPromotions/campaignPools')>()),
+  gearLinkVariables: vi.fn().mockResolvedValue({}),
+}));
+
 // The run summary has its own tests; here it only has to be the one Slack post a run makes.
 const mockPostSummary = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/email/campaignSlackSummary', () => ({ postCampaignRunSummary: mockPostSummary }));
@@ -620,5 +626,39 @@ describe('renderTemplate variable substitution', () => {
       'Hi A & B, see news (https://example.com/news).\n\nUnsubscribe (https://app.example.com/email/unsubscribe#token=tok-9)'
     );
     expect(text).not.toContain('/api/email/track/');
+  });
+  it('keeps every query parameter of an entity-encoded href in both the tracked HTML and the text part', () => {
+    const href =
+      'https://app.bike4mind.com/?utm_source=newsletter&amp;utm_medium=email&amp;utm_campaign=b4m-a-2026-12&amp;utm_content=cta';
+    const intended =
+      'https://app.bike4mind.com/?utm_source=newsletter&utm_medium=email&utm_campaign=b4m-a-2026-12&utm_content=cta';
+    const { html, text } = renderTemplate(
+      template('hi', `<p><a href="${href}">Open</a></p><p><a href="{{unsubscribeUrl}}">Unsubscribe</a></p>`),
+      {},
+      'tok-7'
+    );
+    const tracked = html.match(/href="([^"]*\/api\/email\/track\/click\/[^"]*)"/)?.[1];
+    expect(new URL(tracked ?? '').searchParams.get('url')).toBe(intended);
+    expect(html).not.toContain('amp%3B');
+    expect(html).toContain('href="https://app.example.com/email/unsubscribe#token=tok-7"');
+    expect(text).toBe(`Open (${intended})\n\nUnsubscribe (https://app.example.com/email/unsubscribe#token=tok-7)`);
+  });
+
+  it('resolves bonus links and sends an unknown {{gearLink:<key>}} to the Gears page', () => {
+    const { text } = renderTemplate(
+      {
+        subject: 'hi',
+        htmlContent: '<p>x</p>',
+        textContent: '{{gearLink}} {{gearLink:image-dec20}} {{gearLink:gone}}',
+      } as never,
+      {
+        gearLink: 'https://app.example.com/gears?gear=voice-dec18',
+        'gearLink:image-dec20': 'https://app.example.com/gears?gear=image-dec20',
+      },
+      'tok'
+    );
+    expect(text).toBe(
+      'https://app.example.com/gears?gear=voice-dec18 https://app.example.com/gears?gear=image-dec20 https://app.example.com/gears'
+    );
   });
 });

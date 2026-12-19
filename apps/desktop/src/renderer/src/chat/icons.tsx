@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { markShapes, symbolCutoutPath } from './bob/bobMarkGeometry';
 
 /**
  * The handful of 16px glyphs the sidebar needs.
@@ -540,6 +541,26 @@ export function TrashIcon() {
       <path d="M2.75 4.5h10.5M6.5 4.5V3.25a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 .75.75V4.5" />
       <path d="M4 4.5v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-8" />
       <path d="M6.75 7v4M9.25 7v4" />
+    </Glyph>
+  );
+}
+
+export function StarIcon({ filled = false }: { filled?: boolean } = {}) {
+  return (
+    <Glyph>
+      <path
+        d="M8 2.25l1.75 3.6 3.95.55-2.85 2.8.7 3.9L8 11.25 4.45 13.1l.7-3.9L2.3 6.4l3.95-.55z"
+        fill={filled ? 'currentColor' : 'none'}
+      />
+    </Glyph>
+  );
+}
+
+export function ArchiveIcon() {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="3" rx="0.75" />
+      <path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 8.5h3" />
     </Glyph>
   );
 }
@@ -1087,15 +1108,13 @@ export function RailLibraryIcon() {
   );
 }
 
-/** A lens over a page: Bob reading a site. */
+/** The official Bob tile with the eyes cut out, tinted like the neighbouring rail glyphs. */
 export function RailBobIcon() {
+  const shapes = markShapes(RAIL_GLYPH);
   return (
-    <Glyph size={RAIL_GLYPH}>
-      <path d="M9.5 2.5h-6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3" />
-      <path d="M5 5.5h4M5 8h2" />
-      <circle cx="10.5" cy="10" r="2.5" />
-      <path d="m12.3 11.8 1.7 1.7" />
-    </Glyph>
+    <svg width={RAIL_GLYPH} height={RAIL_GLYPH} viewBox="-1.25 -1.25 18.5 18.5" aria-hidden="true" focusable="false">
+      <path d={symbolCutoutPath(shapes)} fill="currentColor" fillRule="evenodd" />
+    </svg>
   );
 }
 

@@ -109,6 +109,7 @@ export * from './sceneCompositions';
 export * from './audioGenerations';
 export * from './decisions';
 export * from './voiceApi';
+export * from './realtimeVoices';
 export * from './generationCallback';
 export * from './authOrigin';
 export * from './publicLakes';

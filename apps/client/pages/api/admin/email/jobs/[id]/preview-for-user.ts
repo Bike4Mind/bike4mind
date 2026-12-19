@@ -2,6 +2,7 @@ import { emailJobRepository, emailTemplateRepository, userRepository, subscriber
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_READ } from '@bike4mind/common';
+import { gearLinkVariables, resolveUnknownGearLinks } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 
 /**
  * GET /api/admin/email/jobs/:id/preview-for-user?userId=xxx&type=user|subscriber
@@ -61,6 +62,8 @@ const handler = adminApi({
     };
   }
 
+  const appUrl = process.env.APP_URL ?? '';
+
   // Build variable map
   const variables: Record<string, string> = {
     // User-specific variables
@@ -73,11 +76,13 @@ const handler = adminApi({
     // Placeholder URLs (will be replaced with real tracking URLs when sent)
     unsubscribeUrl: '#unsubscribe',
     preferencesUrl: '#preferences',
+    // The campaign's bonus links, as the send path resolves them (emailBatch.ts).
+    ...(await gearLinkVariables({ channel: 'email', id }, appUrl)),
     // Job-level variable overrides
     ...Object.fromEntries(job.variables instanceof Map ? job.variables : Object.entries(job.variables || {})),
   };
 
-  // Render subject
+  // Render subject (an unknown {{gearLink:<key>}} goes to the Gears page, as in the send path)
   let renderedSubject = job.subject || template.subject;
   for (const [key, value] of Object.entries(variables)) {
     renderedSubject = renderedSubject.replace(new RegExp(`{{${key}}}`, 'g'), value);
@@ -88,6 +93,9 @@ const handler = adminApi({
   for (const [key, value] of Object.entries(variables)) {
     renderedHtml = renderedHtml.replace(new RegExp(`{{${key}}}`, 'g'), value);
   }
+
+  renderedSubject = resolveUnknownGearLinks(renderedSubject, appUrl);
+  renderedHtml = resolveUnknownGearLinks(renderedHtml, appUrl);
 
   return res.json({
     subject: renderedSubject,

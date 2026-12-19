@@ -37,6 +37,7 @@ export type AppCollaborators = Pick<
   | 'spawnLocation'
   | 'capabilities'
   | 'media'
+  | 'bob'
   | 'videoJobs'
   | 'directModes'
   | 'sidebarSections'

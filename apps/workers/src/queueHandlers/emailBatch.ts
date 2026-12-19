@@ -16,6 +16,7 @@ import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils'
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
 import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
 import { htmlToText } from '@bike4mind/server-utils/utils/mailer/htmlToText';
+import { wrapLinksForTracking } from '@bike4mind/server-utils/utils/mailer/trackedLinks';
 import { resolveCampaignSender, resolveSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import {
   campaignUnsubscribeHeaders,
@@ -27,6 +28,7 @@ import {
   CAMPAIGN_RATE_SHARE,
   EMAIL_PUBLISH_RATE_KEY,
 } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
+import { gearLinkVariables, resolveUnknownGearLinks } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import type { Context, SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
@@ -97,6 +99,11 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       // Read once per record: the global sender and the campaign domain lists are admin settings.
       const sender = resolveCampaignSender(template, await resolveSendingPolicy());
 
+      // Once per batch: the links to the campaign's bonuses ({{gearLink}}, {{gearLink:<key>}}). Without
+      // APP_URL nothing renders anyway (renderTemplate requires it per attempt).
+      const appUrl = process.env.APP_URL;
+      const gearLinks = appUrl ? await gearLinkVariables({ channel: 'email', id: jobId }, appUrl) : {};
+
       // Fetch all attempts upfront for efficiency
       const attempts = await Promise.all(attemptIds.map(id => emailSendAttemptRepository.findById(id)));
 
@@ -127,7 +134,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         const chunk = openAttempts.slice(i, i + PARALLEL_SEND_SIZE);
 
         const results = await Promise.allSettled(
-          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs))
+          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs, gearLinks))
         );
 
         for (const result of results) {
@@ -176,7 +183,8 @@ async function processAttempt(
   template: IEmailTemplateDocument,
   sender: { from?: string; replyTo?: string },
   logger: { error: (msg: string) => void; info: (msg: string) => void },
-  publishMaxWaitMs: number
+  publishMaxWaitMs: number,
+  gearLinks: Record<string, string> = {}
 ): Promise<AttemptOutcome> {
   const startRetryCount = attempt.retryCount || 0;
 
@@ -196,6 +204,7 @@ async function processAttempt(
   const rendered = renderTemplate(
     template,
     {
+      ...gearLinks,
       ...Object.fromEntries(Object.entries(job.variables || {}).map(([k, v]) => [k, v])),
       recipientEmail: emailForPersonalization,
       userEmail: emailForPersonalization,
@@ -373,7 +382,7 @@ export function renderTemplate(
       const encoded = encode(value);
       out = out.replace(new RegExp(`{{${key}}}`, 'g'), () => encoded);
     }
-    return out.replace(/{{unsubscribeUrl}}/g, () => encode(unsubscribeUrl));
+    return resolveUnknownGearLinks(out, baseUrl, encode).replace(/{{unsubscribeUrl}}/g, () => encode(unsubscribeUrl));
   };
   const asIs = (value: string) => value;
 
@@ -393,37 +402,4 @@ export function renderTemplate(
   html = wrapLinksForTracking(html, trackingToken, baseUrl);
 
   return { subject, html, text };
-}
-
-function wrapLinksForTracking(html: string, token: string, baseUrl: string): string {
-  // Match href with double quotes, single quotes, or no quotes
-  // Handles: href="url", href='url', href=url
-  return html.replace(
-    /href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi,
-    (match, doubleQuoted, singleQuoted, unquoted) => {
-      const url = doubleQuoted || singleQuoted || unquoted;
-
-      // Only wrap http/https URLs
-      if (!url || !url.match(/^https?:\/\//i)) {
-        return match;
-      }
-
-      // Don't wrap tracking URLs or unsubscribe URLs
-      if (url.includes('/api/email/track/') || url.includes('/email/unsubscribe')) {
-        return match;
-      }
-
-      const encodedUrl = encodeURIComponent(url);
-      const trackingUrl = `${baseUrl}/api/email/track/click/${token}?url=${encodedUrl}`;
-
-      // Preserve the original quote style
-      if (doubleQuoted) {
-        return `href="${trackingUrl}"`;
-      } else if (singleQuoted) {
-        return `href='${trackingUrl}'`;
-      } else {
-        return `href="${trackingUrl}"`; // Use double quotes for unquoted
-      }
-    }
-  );
 }
