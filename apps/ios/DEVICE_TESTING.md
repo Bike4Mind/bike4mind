@@ -161,6 +161,32 @@ Device only:
 - [ ] Airplane mode: a send fails with a spoken message and listening resumes.
 - [ ] Credits line shows after a reply and is not read aloud.
 
+## Realtime voice test (debug builds only)
+
+Settings > Developer > Realtime voice test makes a realtime call through the ElevenLabs Swift SDK, to learn how the SDK
+behaves before voice mode moves to it. It needs a server with the realtime voice setting on, and it uses credits. Copy log
+gives a timestamped record of each call; it holds timings and text lengths, never what was said. Calls reuse one
+notebook, and a call left open by a crash is ended when the screen next opens.
+
+The audio session belongs to LiveKit during a call (`.playAndRecord`, `.videoChat`, speaker preferred, HFP and A2DP
+allowed). It does not mix with other apps, so music stops instead of ducking. WebRTC pauses its audio engine on an
+interruption and tries once to restart it when the interruption ends, whether or not iOS suggests resuming; it does not
+recover from a media services reset.
+
+Nothing below can be checked in the simulator:
+
+- [ ] First call: the microphone prompt, and whether a Local Network prompt appears. If it does, repeat on a fresh install
+      with Relay only on.
+- [ ] Ten short questions on Wi-Fi: median delay, compared with the current voice mode and web on the same questions.
+- [ ] Speaker, then AirPods: start with each, and switch both ways mid-call. The route row and the log follow.
+- [ ] Incoming phone call (decline one, answer one), Siri, locked screen for a minute, app in the background for a minute.
+      The log shows the interruption, whether microphone audio came back, and whether activity reports kept going.
+- [ ] Talk over a long answer: it stops. Then stay silent through a long answer on the loudspeaker at full volume: no
+      "agent interrupted" line appears.
+- [ ] Wi-Fi to cellular mid-call: the conversation continues, or the end reason says why not.
+- [ ] Leave a call running: it ends at 5 minutes with "Time limit reached", and the next call starts.
+- [ ] Force-quit during a call, reopen the screen: the log says the leftover call was ended.
+
 ## Studio gallery, AirPlay and Siri
 
 - [ ] Video and audio play from the Studio gallery; AirPlay routes; Picture in Picture works; presigned URL expiry recovers on its own.
