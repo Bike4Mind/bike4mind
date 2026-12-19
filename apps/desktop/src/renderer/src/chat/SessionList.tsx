@@ -1483,7 +1483,7 @@ export function SessionList({
    * Deletes these sessions without asking again; the list has confirmed. Resolves to the ids that
    * were not deleted. Absent leaves Delete out of the batch actions.
    */
-  onDeleteMany?: (requests: { id: string; removeWorktree: boolean }[]) => Promise<string[]>;
+  onDeleteMany?: (requests: BulkDeleteRequest[]) => Promise<string[]>;
   /** Archives (or unarchives) each session not already that way; resolves to the ids that did not change. */
   onArchiveMany?: (sessions: ChatSessionSummary[], archive: boolean) => Promise<string[]>;
   onTogglePin: (session: ChatSessionSummary) => void;
@@ -1817,7 +1817,7 @@ export function SessionList({
         id: session.id,
         title: session.title,
         webChat: session.importOrigin?.kind === 'b4m-web',
-        inspect: mode === 'code' && sessionCapabilities(session, hosts).desktopChat,
+        inspect: sessionCapabilities(session, hosts).desktopChat,
       }))
     );
   };
