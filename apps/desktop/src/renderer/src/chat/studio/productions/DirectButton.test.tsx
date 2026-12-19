@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccountSelection, BillingAccount } from '@shared/account';
 import type {
   ProductionContextAdded,
   ProductionDirectApi,
@@ -72,16 +73,31 @@ function api(initial: ProductionDirectState) {
 
 type Library = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
 
+const accountSelection = (payer: BillingAccount | null): AccountSelection => ({
+  accounts: payer ? [payer] : [],
+  selected: payer,
+  droppedOrganizationId: null,
+});
+const selectionWith = (payer: BillingAccount | null) => async () => accountSelection(payer);
+
 function Harness({
   directApi,
   onDirected,
   lib = library,
+  selection,
 }: {
   directApi: ProductionDirectApi;
   onDirected: OnDirected;
   lib?: Library;
+  selection: () => Promise<AccountSelection>;
 }) {
-  const launcher = useDirectLauncher({ productionId: ID, onDirected, api: directApi, library: lib });
+  const launcher = useDirectLauncher({
+    productionId: ID,
+    onDirected,
+    api: directApi,
+    library: lib,
+    selection,
+  });
   return (
     <>
       <DirectButton launcher={launcher} />
@@ -90,14 +106,19 @@ function Harness({
   );
 }
 
-async function render(directApi: ProductionDirectApi, onDirected = vi.fn(), lib: Library = library) {
+async function render(
+  directApi: ProductionDirectApi,
+  onDirected = vi.fn(),
+  lib: Library = library,
+  selection = selectionWith(null)
+) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider>
-        <Harness directApi={directApi} onDirected={onDirected} lib={lib} />
+        <Harness directApi={directApi} onDirected={onDirected} lib={lib} selection={selection} />
       </CssVarsProvider>
     );
   });
@@ -240,6 +261,122 @@ describe('DirectButton', () => {
     expect(directApi.start).toHaveBeenCalledWith(
       expect.objectContaining({ modes: { voiceover: 'local' }, voice: 'bf_emma' })
     );
+  });
+
+  describe('the director cost', () => {
+    const ALL_LOCAL = {
+      images: 'local',
+      clips: 'local',
+      voiceover: 'local',
+      music: 'local',
+      soundEffects: 'local',
+    } as const;
+    const available = { available: true };
+    const local = {
+      images: available,
+      clips: available,
+      voiceover: available,
+      music: available,
+      soundEffects: available,
+    };
+    const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
+    const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
+
+    it('counts a cloud director when every step runs locally, and says it is not free', async () => {
+      await render(api(state({ pricing, local, modes: ALL_LOCAL })));
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 808 credits');
+      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain(
+        'runs on Claude Opus 5 and is not free'
+      );
+    });
+
+    const personal = (credits: number | null): BillingAccount => ({ id: 'u1', name: 'Me', personal: true, credits });
+    const organization = (credits: number | null): BillingAccount => ({
+      id: 'o1',
+      name: 'Acme',
+      personal: false,
+      credits,
+    });
+
+    it('warns before submit when the personal balance is below the director estimate', async () => {
+      await render(api(state({ pricing, local, modes: ALL_LOCAL })), vi.fn(), library, selectionWith(personal(761)));
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain(
+        'You have 761 credits. The first director request is estimated to need 808 credits.'
+      );
+    });
+
+    it('warns against the selected organization pool, not the personal balance', async () => {
+      await render(
+        api(state({ pricing, local, modes: ALL_LOCAL })),
+        vi.fn(),
+        library,
+        selectionWith(organization(500))
+      );
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain(
+        'Acme has 500 credits. The first director request is estimated to need 808 credits.'
+      );
+    });
+
+    it('clears the previous payer warning while reopening and refreshing the selected account', async () => {
+      let finishRefresh: (selection: AccountSelection) => void = () => undefined;
+      const nextSelection = new Promise<AccountSelection>(resolve => {
+        finishRefresh = resolve;
+      });
+      const selection = vi
+        .fn<() => Promise<AccountSelection>>()
+        .mockResolvedValueOnce(accountSelection(organization(500)))
+        .mockReturnValueOnce(nextSelection);
+      await render(api(state({ pricing, local, modes: ALL_LOCAL })), vi.fn(), library, selection);
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain('Acme has 500 credits');
+
+      await click('studio-production-direct-cancel-btn');
+      await click('studio-production-direct-btn');
+      expect(selection).toHaveBeenCalledTimes(2);
+      expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
+
+      await act(async () => finishRefresh(accountSelection(personal(250))));
+      expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain('You have 250 credits');
+    });
+
+    it('does not warn when the selected organization pool covers the run', async () => {
+      await render(
+        api(state({ pricing, local, modes: ALL_LOCAL })),
+        vi.fn(),
+        library,
+        selectionWith(organization(5_000))
+      );
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
+    });
+
+    it('does not warn when the payer balance could not be read', async () => {
+      await render(
+        api(state({ pricing, local, modes: ALL_LOCAL })),
+        vi.fn(),
+        library,
+        selectionWith(organization(null))
+      );
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
+    });
+
+    it('shows a local director at 0 with no warning', async () => {
+      const localDirector = { ...pricing, director: { model: 'qwen3', local: true, holdCredits: 0 } };
+      await render(
+        api(state({ pricing: localDirector, local, modes: ALL_LOCAL })),
+        vi.fn(),
+        library,
+        selectionWith(personal(0))
+      );
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 0 credits');
+      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain('on this computer (0 credits)');
+      expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
+    });
   });
 
   it('offers no local choice when main reports no availability', async () => {
