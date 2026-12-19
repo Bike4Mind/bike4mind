@@ -188,7 +188,8 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       stateChanged: state => events.messageSearchChanged?.(state),
       warn: message => logger.warn(message),
     });
-  const runtime = new HostRuntime({
+  // Annotated: indexer's store closures reference runtime, an inference cycle classic tsc rejects (TS7022).
+  const runtime: HostRuntime = new HostRuntime({
     environment,
     events,
     auth,
