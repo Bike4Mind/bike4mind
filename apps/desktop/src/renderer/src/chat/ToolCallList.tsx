@@ -225,7 +225,7 @@ const DESKTOP_SHELL_RULE_COPY = {
   [OUTBOUND_WRITE_RULE]: { label: 'Always allow sending data', scope: 'outbound shell writes to any host or service' },
   [OUTSIDE_SANDBOX_RULE]: {
     label: 'Always allow outside the sandbox',
-    scope: 'runs outside the sandbox, including directly invoked scripts written in a chat',
+    scope: 'runs outside the sandbox, including code set up in a chat',
   },
 };
 

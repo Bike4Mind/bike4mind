@@ -10536,7 +10536,8 @@ export class ChatService {
       !decided.outsideSandboxRule &&
       !floorHeld &&
       !prompt.irreversible &&
-      (prompt.sessionScriptOutside || (!decided.sandboxEscapeRule && isOutsideSandboxShell(call.name, prompt)));
+      isOutsideSandboxShell(call.name, prompt) &&
+      (!decided.sandboxEscapeRule || prompt.effects?.includes('session-code-outside'));
     const canSaveOutboundWrite =
       !decided.outboundWriteRule && !floorHeld && !prompt.irreversible && isShellOutboundWrite(call.name, prompt);
     const desktopWideRules = [

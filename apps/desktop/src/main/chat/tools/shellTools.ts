@@ -1000,13 +1000,6 @@ export async function shellApproval(
   }
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionCodeOutside = sessionCode && !containsSessionCode(launchPlan);
-  const sessionScriptOutside =
-    sessionCodeOutside &&
-    script?.directScriptsOnly &&
-    !script.untracked &&
-    !sessionHooks &&
-    !sessionGitProgram &&
-    !signingRisk;
   // A call holding the Nix daemon socket can fetch through the daemon and pass the socket to child processes.
   const contained = (sandboxed || sandboxOnly) && !gitUnread(scan) && !nixDaemon;
   const secret = readsSecret(scan, protectedPaths, spellings);
@@ -1343,7 +1336,6 @@ export async function shellApproval(
         }
       : {}),
     key: runKey,
-    ...(sessionScriptOutside ? { sessionScriptOutside: true as const } : {}),
     ...(effects.call.length > 0 ? { effects: effects.call } : {}),
     ...(catalogSkillRead ? { catalogSkillRead: true as const } : {}),
     ...(asks ? { askInAuto: true as const } : {}),

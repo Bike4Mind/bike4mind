@@ -79,9 +79,9 @@ describe('the decider order', () => {
     expect(run([part(['escape', 'session-code-outside'])], permission).verdict).toBe('ask');
   });
 
-  it('lets the script rule cover session code and its sandbox exit while enforcing other decisions', () => {
+  it('lets the outside-sandbox rule cover session code and the sandbox exit while enforcing other decisions', () => {
     const script = part(['session-code-outside', 'escape']);
-    const permission = { sessionScriptOutsideRule: OUTSIDE_SANDBOX_RULE };
+    const permission = { outsideSandboxRule: OUTSIDE_SANDBOX_RULE };
     expect(run([script], permission).verdict).toBe('allow');
     expect(run([script, part(['protected'])], permission).verdict).toBe('ask');
     expect(run([script, part(['write'])], { ...permission, mode: 'ask' }).verdict).toBe('ask');
@@ -94,7 +94,8 @@ describe('the decider order', () => {
     const prompt = (effects: Effect[], reasonCodes: string[] = []) =>
       ({ effects, reasonCodes }) as unknown as ApprovalPrompt;
     expect(isOutsideSandboxShell('bash_execute', prompt(['escape']))).toBe(true);
-    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside']))).toBe(false);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside']))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside'], ['script-unchecked']))).toBe(false);
     expect(isOutsideSandboxShell('bash_execute', prompt(['escape'], ['script-unchecked']))).toBe(false);
   });
 

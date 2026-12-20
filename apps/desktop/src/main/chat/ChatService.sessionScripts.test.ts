@@ -167,7 +167,9 @@ describe('ChatService running a script written in the same session', () => {
     expect(calls('file_write', 'awaiting-approval')).toHaveLength(0);
   });
 
-  it('remembers approval for a directly invoked, chat-written script in a different chat', async () => {
+  it('remembers outside-sandbox approval when a fresh chat runs gh after writing a Git hook', async () => {
+    execFileSync('git', ['-C', root, 'init', '-q']);
+    execFileSync('git', ['-C', root, 'config', 'core.hooksPath', 'tools/githooks']);
     const store = new PermissionRuleStore(join(root, 'permissions.json'));
     rememberAllows.mockImplementation(async texts => {
       await store.addUserAllows(texts);
@@ -187,7 +189,7 @@ describe('ChatService running a script written in the same session', () => {
       );
     });
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
-    const next = await reply(await session('auto'), [write('first.sh'), shell('bash first.sh')]);
+    const next = await reply(await session('auto'), [write('vitest.config.mts'), shell('pnpm exec vitest run')]);
     const first = await awaitCall('bash_execute', 'awaiting-approval');
     expect(first.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
     approvals.resolve(first.approvalId!, { decision: 'always', everywhere: true });
@@ -196,7 +198,12 @@ describe('ChatService running a script written in the same session', () => {
     expect((await store.read()).user.allow).toEqual([OUTSIDE_SANDBOX_RULE]);
 
     events.length = 0;
-    await reply(await session('auto'), [write('second.sh'), shell('bash second.sh')]);
+    const command = 'gh pr create --repo owner/repo --base canary --head feature --title Test --body-file pr-body.md';
+    await reply(await session('auto'), [
+      write('tools/githooks/pre-push'),
+      write('pr-body.md', 'Test PR description'),
+      shell(command),
+    ]);
     await settled('bash_execute');
     expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
     expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
@@ -410,7 +417,7 @@ describe('ChatService running a script written in the same session', () => {
       );
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
-      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+      expect(asked.approvalRules).toContain(OUTSIDE_SANDBOX_RULE);
       approvals.resolve(asked.approvalId!, { decision: 'once' });
       await settled('bash_execute', 2);
 
