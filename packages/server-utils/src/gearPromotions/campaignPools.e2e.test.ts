@@ -7,7 +7,7 @@ import {
   EmailSendAttempt,
   emailSendAttemptRepository,
 } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
-import { GearPromotion } from '@bike4mind/database/models/content/GearPromotionModel';
+import { GearPromotion, type GearPromotionStatus } from '@bike4mind/database/models/content/GearPromotionModel';
 import { MONGO_TEST_TIMEOUT_MS, createMongoServer } from '../../../../packages/database/src/__test__/createMongoServer';
 import { reconcileEmailJob } from '../email/reconcileEmailJob';
 
@@ -48,7 +48,7 @@ async function createJob(): Promise<string> {
   return String(job._id);
 }
 
-async function createBonus(jobId: string, pool: Record<string, unknown>, status = 'active') {
+async function createBonus(jobId: string, pool: Record<string, unknown>, status: GearPromotionStatus = 'active') {
   const bonus = await GearPromotion.create({
     key: `voice-${jobId.slice(-6)}`,
     campaignRef: { channel: 'email', id: jobId },
