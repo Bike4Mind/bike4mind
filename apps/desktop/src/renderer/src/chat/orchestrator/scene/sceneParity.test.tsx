@@ -469,15 +469,16 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       const empty = el('orchestrator-empty-state');
       expect(empty.contains(el(id))).toBe(true);
       expect(empty.textContent).not.toContain(copy.stage.empty);
-      expect(query('orchestrator-archived-agents')).toBeNull();
+      expect(query('orchestrator-header-archived-agents')).toBeNull();
     });
 
-    it('says its archived line and lists each archived agent once the run is all archived', async () => {
+    it('keeps the scene whole and counts the archived agents in the header once the run is all archived', async () => {
       await renderStage([], { archivedAgents: [{ id: 'a1', title: 'Write the docs' }] });
       const empty = el('orchestrator-empty-state');
       expect(empty.contains(el(id))).toBe(true);
-      expect(empty.textContent).toContain(copy.stage.emptyArchived);
-      expect(el('orchestrator-archived-agents').textContent).toContain('1 archived agent');
+      const toggle = el('orchestrator-header-archived-agents');
+      expect(empty.contains(toggle)).toBe(false);
+      expect(toggle.textContent).toBe('1 archived');
     });
   });
 
