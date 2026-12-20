@@ -22,7 +22,9 @@ function printReport(r: McpUsageReport) {
   );
   console.table([r.republishAfterComment]);
   const c = r.confirmations;
-  console.log(`4. Confirmations: approve ${pct(c.approveRate)}, decline ${pct(c.declineRate)} (last ~7 days only)`);
+  console.log(
+    `4. MCP confirmations across calling surfaces: approve ${pct(c.approveRate)}, decline ${pct(c.declineRate)} (last ~7 days)`
+  );
   console.table([c]);
   console.log('5. Error rate by tool and cause (missing-scope errors split out)');
   console.table(

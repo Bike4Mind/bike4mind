@@ -15,11 +15,13 @@
 import { randomUUID } from 'node:crypto';
 import { REQUEST_TIMEOUT_MS, runMcpReleaseSmoke } from './mcpReleaseSmoke/runMcpReleaseSmoke';
 
+const USAGE =
+  'Usage: BASE_URL=<url> B4M_SMOKE_MCP_KEY=b4m_... B4M_SMOKE_COMMENTER_KEY=b4m_... ' +
+  '[B4M_SMOKE_OWNER_TOKEN=] [CONFIRM_TIMEOUT_MS=] [POLL_INTERVAL_MS=] [REQUEST_TIMEOUT_MS=] ' +
+  'pnpm --filter @bike4mind/scripts smoke:mcp-release [--help]';
+
 const usage = (msg: string): never => {
-  console.error(
-    `${msg}\nUsage: BASE_URL=<url> B4M_SMOKE_MCP_KEY=b4m_... B4M_SMOKE_COMMENTER_KEY=b4m_... ` +
-      '[B4M_SMOKE_OWNER_TOKEN=] [CONFIRM_TIMEOUT_MS=] [POLL_INTERVAL_MS=] [REQUEST_TIMEOUT_MS=] smoke:mcp-release'
-  );
+  console.error(`${msg}\n${USAGE}`);
   process.exit(2);
 };
 
@@ -34,33 +36,43 @@ const positiveInt = (name: string, fallback: number): number => {
     : usage(`${name} must be a positive integer no greater than ${MAX_TIMER_MS}`);
 };
 
-const baseUrl = process.env.BASE_URL?.replace(/\/+$/, '');
-const mcpKey = process.env.B4M_SMOKE_MCP_KEY;
-const commenterKey = process.env.B4M_SMOKE_COMMENTER_KEY;
-const ownerToken = process.env.B4M_SMOKE_OWNER_TOKEN || undefined;
-if (!baseUrl) usage('BASE_URL is required');
-if (!URL.canParse(baseUrl!) || !/^https?:$/.test(new URL(baseUrl!).protocol))
-  usage('BASE_URL must be an http: or https: URL');
-if (!mcpKey?.startsWith('b4m_')) usage('B4M_SMOKE_MCP_KEY is required and must start with b4m_');
-if (!commenterKey?.startsWith('b4m_')) usage('B4M_SMOKE_COMMENTER_KEY is required and must start with b4m_');
-if (mcpKey === commenterKey) usage('B4M_SMOKE_COMMENTER_KEY must belong to a second account');
+async function main(args: string[]): Promise<void> {
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+    console.log(USAGE);
+    return;
+  }
+  if (args.length > 0) usage('Unexpected arguments. Use --help for usage.');
 
-const nonce = `smoke-${randomUUID().slice(0, 8)}`;
-console.log(`MCP release smoke ${nonce} against ${baseUrl} (${ownerToken ? 'token' : 'interactive'} confirmations)`);
+  const baseUrl = process.env.BASE_URL?.replace(/\/+$/, '');
+  const mcpKey = process.env.B4M_SMOKE_MCP_KEY;
+  const commenterKey = process.env.B4M_SMOKE_COMMENTER_KEY;
+  const ownerToken = process.env.B4M_SMOKE_OWNER_TOKEN || undefined;
+  if (!baseUrl) usage('BASE_URL is required');
+  if (!URL.canParse(baseUrl!) || !/^https?:$/.test(new URL(baseUrl!).protocol))
+    usage('BASE_URL must be an http: or https: URL');
+  if (!mcpKey?.startsWith('b4m_')) usage('B4M_SMOKE_MCP_KEY is required and must start with b4m_');
+  if (!commenterKey?.startsWith('b4m_')) usage('B4M_SMOKE_COMMENTER_KEY is required and must start with b4m_');
+  if (mcpKey === commenterKey) usage('B4M_SMOKE_COMMENTER_KEY must belong to a second account');
 
-const result = await runMcpReleaseSmoke(
-  {
-    baseUrl: baseUrl!,
-    mcpKey: mcpKey!,
-    commenterKey: commenterKey!,
-    ownerToken,
-    confirmTimeoutMs: positiveInt('CONFIRM_TIMEOUT_MS', 10 * 60_000),
-    pollIntervalMs: positiveInt('POLL_INTERVAL_MS', 3_000),
-    requestTimeoutMs: positiveInt('REQUEST_TIMEOUT_MS', REQUEST_TIMEOUT_MS),
-    nonce,
-  },
-  { fetch, sleep: ms => new Promise(r => setTimeout(r, ms)), now: Date.now, log: line => console.log(line) }
-);
+  const nonce = `smoke-${randomUUID().slice(0, 8)}`;
+  console.log(`MCP release smoke ${nonce} against ${baseUrl} (${ownerToken ? 'token' : 'interactive'} confirmations)`);
 
-if (!result.ok) process.exit(1);
-console.log('PASS all steps');
+  const result = await runMcpReleaseSmoke(
+    {
+      baseUrl: baseUrl!,
+      mcpKey: mcpKey!,
+      commenterKey: commenterKey!,
+      ownerToken,
+      confirmTimeoutMs: positiveInt('CONFIRM_TIMEOUT_MS', 10 * 60_000),
+      pollIntervalMs: positiveInt('POLL_INTERVAL_MS', 3_000),
+      requestTimeoutMs: positiveInt('REQUEST_TIMEOUT_MS', REQUEST_TIMEOUT_MS),
+      nonce,
+    },
+    { fetch, sleep: ms => new Promise(r => setTimeout(r, ms)), now: Date.now, log: line => console.log(line) }
+  );
+
+  if (!result.ok) process.exit(1);
+  console.log('PASS all steps');
+}
+
+await main(process.argv.slice(2));

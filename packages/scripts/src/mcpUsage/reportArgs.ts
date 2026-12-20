@@ -18,8 +18,9 @@ and leave out tasks/* polling. A week the window covers only in part is marked p
 republish-after-comment rate counts other people's comments (thread roots, not replies) on pages
 whose owner (the page record's ownerId) works on them through MCP; only the owner's republish
 answers one, never an org manager's or admin's. It leaves out comments less than 7 days old, whose
-answer window is still open, and counts them as notYetDue. Confirmation rates cover at most about
-a week: McpConfirmation rows are purged 7 days after they expire.`;
+answer window is still open, and counts them as notYetDue. Confirmation decision rates include
+MCP confirmations from all calling surfaces. They cover about a week because McpConfirmation
+rows are purged 7 days after they expire.`;
 
 export interface ReportArgs {
   help: boolean;

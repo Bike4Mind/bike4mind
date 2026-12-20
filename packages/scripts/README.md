@@ -457,8 +457,9 @@ BASE_URL=https://<deployment> B4M_SMOKE_MCP_KEY=b4m_... B4M_SMOKE_COMMENTER_KEY=
 - `B4M_SMOKE_MCP_KEY`: an MCP key with `artifacts:publish` and a private exposure ceiling, owned by
   an organization member. The private ceiling makes each widen, republish, comment write, restore
   and unpublish wait for the owner's confirmation.
-- `B4M_SMOKE_COMMENTER_KEY`: an API key with `artifacts:publish` of a second member of the same
-  organization.
+- `B4M_SMOKE_COMMENTER_KEY`: an API key with `artifacts:publish` from a second account in the same
+  organization. Before running the smoke, verify which account owns each key. Two different
+  keys can belong to the same account.
 - Confirmations: by default the run prints each confirm page URL and waits (`CONFIRM_TIMEOUT_MS`,
   default 10 minutes) while the owner approves it there. With `B4M_SMOKE_OWNER_TOKEN`, a signed-in
   owner's access token, the run approves through the API instead and needs no one at the keyboard.
@@ -470,7 +471,8 @@ calls per day by tool, the republish-after-comment rate, confirmation approve an
 error rate by tool and cause (missing-scope errors split out), and p95 latency per tool. It reads
 `ApiKeyUsageLog`, `Annotation` and `McpConfirmation` with `MONGODB_URI` (use a read-only user) and
 leaves out the keys the smoke run used. It counts calls made with an API key and through a connector,
-and leaves out `tasks/*` polling. A week the window covers only in part is marked `partial`. The
+and leaves out `tasks/*` polling. Confirmation decision rates use the shared MCP confirmation
+records across calling surfaces. A week the window covers only in part is marked `partial`. The
 republish-after-comment rate counts other people's comments (thread roots, not replies) on any page
 its owner, the page record's `ownerId`, published or edited through MCP in the last 90 days (the
 log's retention), and only the owner's republish answers one: an org manager or admin working on
