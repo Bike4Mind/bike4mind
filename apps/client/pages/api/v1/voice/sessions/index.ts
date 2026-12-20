@@ -51,6 +51,7 @@ import { assertVoiceAgentCallLengthCapped } from '@server/voice/realtimeVoiceAge
 import {
   MAX_CONCURRENT_VOICE_CALLS_PER_USER,
   admitVoiceCall,
+  logVoiceProviderFailure,
   voiceProviderUnavailableError,
   voiceUserLimitError,
 } from '@bike4mind/server-utils/voice/voiceCallCapacity';
@@ -188,11 +189,10 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
 
   // Before the notebook, the provider and the hold, so a refused call leaves nothing behind. A
   // reconnect keeps the slot its call already holds.
-  const releaseSlot = reuseHold
-    ? async () => {}
+  const { slotId, release: releaseSlot } = reuseHold
+    ? { slotId: null, release: async () => {} }
     : await admitVoiceCall({
         user: req.user,
-        holdStartedAt,
         limits: {
           // The schema prefaults both to their defaults; `?? 0` only narrows the type.
           maxConcurrentCalls: getSettingsValue('voicePlatformMaxConcurrentCalls', settings) ?? 0,
@@ -208,9 +208,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       await assertVoiceAgentCallLengthCapped(elevenLabsApiKey, elevenLabsAgentId);
     } catch (error) {
       // An agent that lets a call outlast its hold would be billed by ElevenLabs past what we charge.
-      req.logger.error('[voice-v2/sessions] default voice agent cannot take calls', {
-        err: error instanceof Error ? error.message : String(error),
-      });
+      logVoiceProviderFailure(req.logger, '[voice-v2/sessions] default voice agent cannot take calls', error);
       throw voiceProviderUnavailableError();
     }
 
@@ -301,12 +299,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
         ...(req.user.voiceSystemPromptOverride ? { systemPromptOverride: req.user.voiceSystemPromptOverride } : {}),
       });
     } catch (error) {
-      const errDetail =
-        error instanceof Error
-          ? { message: error.message, stack: error.stack, name: error.name }
-          : { message: String(error) };
-      // The upstream message can echo provider internals, so it stays in the log, not the body.
-      req.logger.error('[voice-v2/sessions] transport.createSession failed', { err: errDetail });
+      logVoiceProviderFailure(req.logger, '[voice-v2/sessions] transport.createSession failed', error);
       throw voiceProviderUnavailableError();
     }
 
@@ -331,6 +324,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
         reservedCredits: enforceCredits ? reservedCredits : null,
         startedAt: holdStartedAt,
         realtime: false,
+        callSlotId: slotId,
         unaffordable: () => {
           void recordVoiceRefusal(req.user.id, reservedCredits);
           return insufficientCreditsError(

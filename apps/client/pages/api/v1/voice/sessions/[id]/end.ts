@@ -11,7 +11,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { settleVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
-import { releaseVoiceCallSlot, voiceCallSlotId } from '@bike4mind/server-utils/voice/voiceCallCapacity';
+import { releaseVoiceCallSlot } from '@bike4mind/server-utils/voice/voiceCallCapacity';
 
 const handler = nextRouteForContract(endVoiceSessionContract).post(async (req, res) => {
   const sessionId = req.validatedParams.id;
@@ -28,8 +28,8 @@ const handler = nextRouteForContract(endVoiceSessionContract).post(async (req, r
   const reserved = session.voiceReservedCredits ?? 0;
   const startedAt = session.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : null;
   // The call is over, so its platform call slot (voiceCallCapacity.ts) goes back now rather than
-  // when its lease lapses. Idempotent, and a no-op for a call that never took one.
-  if (startedAt) await releaseVoiceCallSlot(cacheRepository, voiceCallSlotId(req.user.id, startedAt), req.logger);
+  // when its lease lapses. The hold names its own lease, so no other call's slot is touched.
+  if (session.voiceCallSlotId) await releaseVoiceCallSlot(cacheRepository, session.voiceCallSlotId, req.logger);
 
   // Already reconciled (no hold left) or nothing was reserved (enforceCredits off):
   // clear any stale marker so the session stops counting as an active voice call. The realtime

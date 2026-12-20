@@ -664,6 +664,9 @@ describe('POST /api/v1/voice/sessions', () => {
       expect.objectContaining({ voiceReservedCredits: RESERVED_CREDITS, realtime: false })
     );
     expect(mocks.findByIdAndUserId).toHaveBeenCalledWith(SESSION_ID, 'user-1');
+    // The hold names the lease this call took, so its end frees that slot and no other.
+    const [, leasedId] = mocks.tryAcquireLease.mock.calls[0] as [string, string];
+    expect(mocks.openVoiceHold.mock.calls[0][2]).toMatchObject({ callSlotId: leasedId });
   });
 
   it("names the call's hold in its session token, so its activity marks only that hold", async () => {
@@ -905,6 +908,33 @@ describe('POST /api/v1/voice/sessions/{id}/end', () => {
     await run();
     expect(res._getStatusCode()).toBe(404);
     expect(mocks.findByIdAndUserId).not.toHaveBeenCalled();
+  });
+
+  it("frees the call's own slot lease and no other", async () => {
+    mocks.findByIdAndUserId.mockResolvedValue({
+      id: SESSION_ID,
+      voiceReservedCredits: RESERVED_CREDITS,
+      voiceSessionStartedAt: new Date(Date.now() - 1000),
+      voiceCallSlotId: 'slot-of-this-call',
+    });
+    const { res, run } = fireEnd();
+    await run();
+    expect(res._getStatusCode()).toBe(200);
+    expect(mocks.releaseLease.mock.calls.map(([, holderId]) => holderId)).toEqual([
+      'slot-of-this-call',
+      'slot-of-this-call',
+    ]);
+  });
+
+  it('releases no slot for a call that never took one', async () => {
+    mocks.findByIdAndUserId.mockResolvedValue({
+      id: SESSION_ID,
+      voiceReservedCredits: RESERVED_CREDITS,
+      voiceSessionStartedAt: new Date(Date.now() - 1000),
+    });
+    const { run } = fireEnd();
+    await run();
+    expect(mocks.releaseLease).not.toHaveBeenCalled();
   });
 
   it('refunds the unused part of the hold', async () => {

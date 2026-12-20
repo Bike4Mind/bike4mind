@@ -96,9 +96,11 @@ vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => (
 
 import handler from '../index';
 import { voiceCapacityReachedError } from '@bike4mind/server-utils/voice/voiceCallCapacity';
+// Provider errors carry the HTTP status (ElevenLabsRequestError / VoiceProviderHttpError).
+const providerError = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 beforeEach(() => {
-  h.admitCall.mockResolvedValue(h.releaseSlot);
+  h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
   h.assertCallLength.mockResolvedValue(undefined);
   h.transportCreate.mockResolvedValue({ clientBootstrap: {} });
 });
@@ -359,19 +361,18 @@ describe('POST /api/v1/voice/sessions - monthly key spend cap', () => {
 
 describe('POST /api/v1/voice/sessions - platform call cap', () => {
   const SESSION_ID = '0123456789abcdef01234567';
-  const start = (validated: Record<string, unknown> = {}) =>
-    (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(
-      {
-        validated,
-        user: { id: 'owner-1', organizationId: 'home-org' },
-        logger: { error: vi.fn(), warn: vi.fn() },
-      },
+  let logger = { error: vi.fn(), warn: vi.fn() };
+  const start = (validated: Record<string, unknown> = {}) => {
+    logger = { error: vi.fn(), warn: vi.fn() };
+    return (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(
+      { validated, user: { id: 'owner-1', organizationId: 'home-org' }, logger },
       { status: () => ({ json: vi.fn() }) }
     );
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    h.admitCall.mockResolvedValue(h.releaseSlot);
+    h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
     h.assertCallLength.mockResolvedValue(undefined);
     h.transportCreate.mockResolvedValue({ clientBootstrap: {} });
     h.findKeySpendState.mockResolvedValue(null);
@@ -381,11 +382,10 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     h.reserve.mockResolvedValue(true);
   });
 
-  it('takes a slot named after the hold before the notebook, and keeps it for the call', async () => {
+  it('takes a slot before the notebook, stores it on the hold, and keeps it for the call', async () => {
     await start();
     expect(h.admitCall).toHaveBeenCalledWith(expect.objectContaining({ route: 'v2', store: { cache: true } }));
-    const { holdStartedAt } = h.admitCall.mock.calls[0][0];
-    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ startedAt: holdStartedAt }));
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ callSlotId: 'slot-1' }));
     expect(h.releaseSlot).not.toHaveBeenCalled();
   });
 
@@ -413,13 +413,26 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
   });
 
   it('answers 503 voice_provider_unavailable and frees the slot when ElevenLabs refuses the call', async () => {
-    h.transportCreate.mockRejectedValue(new Error('signed url 429'));
+    h.transportCreate.mockRejectedValue(providerError('ElevenLabs signed-url fetch failed: 429', 429));
     await expect(start()).rejects.toMatchObject({
       statusCode: 503,
       additionalInfo: { errorCode: 'voice_provider_unavailable' },
     });
     expect(h.reserve).not.toHaveBeenCalled();
     expect(h.releaseSlot).toHaveBeenCalledOnce();
+    // ElevenLabs at capacity is routine at peak, not a fault.
+    expect(logger.warn).toHaveBeenCalledWith(
+      '[voice-v2/sessions] transport.createSession failed',
+      expect.objectContaining({ providerBusy: true })
+    );
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('logs an unexpected provider failure at error', async () => {
+    h.transportCreate.mockRejectedValue(providerError('ElevenLabs signed-url fetch failed: 500', 500));
+    await expect(start()).rejects.toMatchObject({ additionalInfo: { errorCode: 'voice_provider_unavailable' } });
+    expect(logger.error).toHaveBeenCalledWith('[voice-v2/sessions] transport.createSession failed', expect.any(Object));
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('refuses with 503 voice_provider_unavailable when the agent lets a call outlast its hold', async () => {

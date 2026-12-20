@@ -38,6 +38,7 @@ import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/
 import {
   MAX_CONCURRENT_VOICE_CALLS_PER_USER,
   admitVoiceCall,
+  logVoiceProviderFailure,
   voiceProviderUnavailableError,
   voiceUserLimitError,
 } from '@bike4mind/server-utils/voice/voiceCallCapacity';
@@ -139,12 +140,9 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     throw holdUnaffordableError(reservedCredits);
   }
 
-  // Fixed before the slot is taken: the slot is named after the hold, so /end can release it.
-  const holdStartedAt = new Date();
   // Last gate before the provider: a refused call has made no provider call and holds no credits.
-  const releaseSlot = await admitVoiceCall({
+  const { slotId, release: releaseSlot } = await admitVoiceCall({
     user,
-    holdStartedAt,
     limits: {
       // The schema prefaults both to their defaults; `?? 0` only narrows the type.
       maxConcurrentCalls: getSettingsValue('voicePlatformMaxConcurrentCalls', settings) ?? 0,
@@ -164,10 +162,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
         assertRealtimeAgentReady(apiKey, agentId),
       ]);
     } catch (error) {
-      // Upstream messages can echo provider internals, so they stay in the log, not the body.
-      req.logger.error('[voice-realtime/sessions] provider call failed', {
-        err: error instanceof Error ? error.message : String(error),
-      });
+      logVoiceProviderFailure(req.logger, '[voice-realtime/sessions] provider call failed', error);
       if (error instanceof RealtimeAgentNotReadyError) throw notConfiguredError();
       throw voiceProviderUnavailableError();
     }
@@ -207,7 +202,8 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
       organizationId,
       spendFreezes: spendFreezeRepository,
       reservedCredits: enforceCredits ? reservedCredits : null,
-      startedAt: holdStartedAt,
+      startedAt: new Date(),
+      callSlotId: slotId,
       // `realtime` there means the per-response billing of the OpenAI transport; this call bills connected time.
       realtime: false,
       // Not connected yet: the browser still has to get the microphone and finish the provider

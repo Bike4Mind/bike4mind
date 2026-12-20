@@ -53,6 +53,17 @@ export function resetRealtimeAgentChecks(): void {
  * Reads the agent's configuration. A missing agent or a refused key is our configuration
  * (RealtimeAgentNotReadyError); any other failure is the provider's, and the caller treats it as busy.
  */
+/** A non-2xx ElevenLabs response; `status` lets the routes tell a provider at capacity from a fault. */
+export class VoiceProviderHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = 'VoiceProviderHttpError';
+  }
+}
+
 async function fetchAgentConfig(
   apiKey: string,
   agentId: string,
@@ -65,7 +76,7 @@ async function fetchAgentConfig(
   if (!res.ok) {
     const message = `agent fetch failed with status ${res.status}`;
     if (res.status === 401 || res.status === 403 || res.status === 404) throw new RealtimeAgentNotReadyError(message);
-    throw new Error(message);
+    throw new VoiceProviderHttpError(message, res.status);
   }
   return (await res.json()) as AgentConfigResponse;
 }
@@ -149,7 +160,7 @@ export async function mintRealtimeConversationToken(
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
-    throw new Error(`ElevenLabs conversation token fetch failed: ${res.status} ${detail}`);
+    throw new VoiceProviderHttpError(`ElevenLabs conversation token fetch failed: ${res.status} ${detail}`, res.status);
   }
   const token = ((await res.json()) as { token?: unknown }).token;
   if (typeof token !== 'string' || !token) {

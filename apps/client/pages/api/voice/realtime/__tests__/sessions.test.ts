@@ -85,12 +85,13 @@ await import('../sessions');
 const { RealtimeAgentNotReadyError } = await import('@server/voice/realtimeVoiceAgent');
 const { voiceCapacityReachedError } = await import('@bike4mind/server-utils/voice/voiceCallCapacity');
 
+// Provider errors carry the HTTP status (ElevenLabsRequestError / VoiceProviderHttpError).
+const providerError = (message: string, status: number) => Object.assign(new Error(message), { status });
+let logger = { info: vi.fn(), error: vi.fn(), warn: vi.fn() };
 const post = async (body: Record<string, unknown> = { sessionId: SESSION_ID }, credits = 1000) => {
   const { req, res } = createMocks({ method: 'POST', body });
-  Object.assign(req, {
-    user: { id: 'user-1', currentCredits: credits },
-    logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
-  });
+  logger = { info: vi.fn(), error: vi.fn(), warn: vi.fn() };
+  Object.assign(req, { user: { id: 'user-1', currentCredits: credits }, logger });
   await h.postHandler!(req, res);
   return res;
 };
@@ -106,7 +107,7 @@ describe('POST /api/voice/realtime/sessions', () => {
       voicePlatformMaxConcurrentCalls: 10,
       voicePaidReservedCalls: 2,
     };
-    h.admitCall.mockResolvedValue(h.releaseSlot);
+    h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
     h.findSession.mockResolvedValue({ id: SESSION_ID, voiceSessionStartedAt: null });
     h.activeCalls.mockResolvedValue(0);
     h.mintToken.mockResolvedValue('conv-token');
@@ -221,7 +222,7 @@ describe('POST /api/voice/realtime/sessions', () => {
     expect(h.admitCall).not.toHaveBeenCalled();
   });
 
-  it('takes a platform call slot named after the hold, with the admin limits, and keeps it for the call', async () => {
+  it('takes a platform call slot with the admin limits, stores it on the hold, and keeps it for the call', async () => {
     await post();
     expect(h.admitCall).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -231,8 +232,7 @@ describe('POST /api/voice/realtime/sessions', () => {
         route: 'realtime',
       })
     );
-    const { holdStartedAt } = h.admitCall.mock.calls[0][0];
-    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ startedAt: holdStartedAt }));
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ callSlotId: 'slot-1' }));
     expect(h.releaseSlot).not.toHaveBeenCalled();
   });
 
@@ -270,7 +270,7 @@ describe('POST /api/voice/realtime/sessions', () => {
   });
 
   it('answers 503 voice_provider_unavailable, reserves nothing and frees the slot when the token cannot be minted', async () => {
-    h.mintToken.mockRejectedValue(new Error('ElevenLabs conversation token fetch failed: 429 secret detail'));
+    h.mintToken.mockRejectedValue(providerError('ElevenLabs conversation token fetch failed: 429 secret detail', 429));
     await expect(post()).rejects.toMatchObject({
       statusCode: 503,
       message: 'Voice is busy right now. Try again in a few minutes.',
@@ -278,6 +278,18 @@ describe('POST /api/voice/realtime/sessions', () => {
     });
     expect(h.reserve).not.toHaveBeenCalled();
     expect(h.releaseSlot).toHaveBeenCalledTimes(1);
+    // ElevenLabs at capacity is routine at peak, not a fault.
+    expect(logger.warn).toHaveBeenCalledWith(
+      '[voice-realtime/sessions] provider call failed',
+      expect.objectContaining({ providerBusy: true })
+    );
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('logs an unexpected provider failure at error', async () => {
+    h.mintToken.mockRejectedValue(providerError('ElevenLabs conversation token fetch failed: 500', 500));
+    await expect(post()).rejects.toMatchObject({ additionalInfo: { errorCode: 'voice_provider_unavailable' } });
+    expect(logger.error).toHaveBeenCalledWith('[voice-realtime/sessions] provider call failed', expect.any(Object));
   });
 
   it('answers 409 and frees the slot when another call opened the hold first', async () => {

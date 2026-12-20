@@ -5,7 +5,9 @@
  *
  * Each admitted call holds a lease in the shared cache semaphore (CacheRepository.tryAcquireLease,
  * the same one that slots ElevenLabs music and sound calls). Taking a lease is one atomic update
- * per key, so starts racing on different Lambda instances cannot both take the last slot. A lease
+ * per key, so starts racing on different Lambda instances cannot both take the last slot. Each call
+ * gets its own random lease id, stored on its hold (Session.voiceCallSlotId), because the cache
+ * releases every lease holding an id: two calls sharing one would free each other's slot. A lease
  * is released when the call ends (POST /api/v1/voice/sessions/{id}/end) and otherwise lapses after
  * VOICE_CALL_SLOT_SECONDS, the longest a call can run at the provider, so a call that was never
  * ended (closed tab, lost network, swept hold) frees its slot without any cleanup.
@@ -23,6 +25,7 @@ import {
   type ICacheRepository,
   type IUserDocument,
 } from '@bike4mind/common';
+import { randomUUID } from 'node:crypto';
 import { VOICE_METRICS, VOICE_NAMESPACE } from '@bike4mind/infra';
 import type { Logger } from '@bike4mind/observability';
 import { getUserEntitlements, toEntitlementUser } from '../entitlements/index';
@@ -58,11 +61,8 @@ export type VoiceCallPool = 'all' | 'free';
 
 export type VoiceCallSlotClaim = { admitted: true } | { admitted: false; pool: VoiceCallPool; limit: number };
 
-/**
- * Names a call's slot after its hold, so the end route can release it from the hold alone: the
- * session owner is the hold's payer, and the hold's start is fixed before the slot is taken.
- */
-export const voiceCallSlotId = (userId: string, holdStartedAt: Date): string => `${userId}:${holdStartedAt.getTime()}`;
+/** An admitted call's lease id, or null when no cap applies, and the release for a start that fails. */
+export type VoiceCallAdmission = { slotId: string | null; release: () => Promise<void> };
 
 /**
  * Takes one slot for a call. A free account takes a slot in the free pool (the cap minus the paid
@@ -137,6 +137,27 @@ export const voiceCapacityReachedError = (): HTTPError => voiceBusyError(VOICE_C
 
 export const voiceProviderUnavailableError = (): HTTPError => voiceBusyError(VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE);
 
+/**
+ * Whether a provider call failed because ElevenLabs is at capacity or throttling us (429, 503).
+ * Provider errors carry the HTTP `status` (ElevenLabsRequestError in @bike4mind/voice,
+ * VoiceProviderHttpError in apps/client/server/voice/realtimeVoiceAgent.ts).
+ */
+export function isVoiceProviderBusy(error: unknown): boolean {
+  const status = typeof error === 'object' && error !== null && 'status' in error ? error.status : undefined;
+  return status === 429 || status === 503;
+}
+
+/**
+ * Logs a failed provider call before the route answers 503 `voice_provider_unavailable`: a provider
+ * at capacity is routine at peak and logs at warn, anything else is unexpected and logs at error.
+ * Upstream messages can echo provider internals, so they go to the log, never the response body.
+ */
+export function logVoiceProviderFailure(logger: Logger, message: string, error: unknown): void {
+  const err = error instanceof Error ? error.message : String(error);
+  if (isVoiceProviderBusy(error)) logger.warn(message, { err, providerBusy: true });
+  else logger.error(message, { err });
+}
+
 export const voiceUserLimitError = (): HTTPError =>
   new HTTPError(
     403,
@@ -147,25 +168,24 @@ export const voiceUserLimitError = (): HTTPError =>
 /**
  * Admits one new call under the platform cap or throws the 503 `voice_capacity_reached` refusal,
  * logging and counting it (Lumina5/Voice CallRefusedAtCapacity). Must run before the provider call
- * and the credit hold, so a refused caller is neither charged nor holding anything. Returns the
- * release to run if the start fails after this point; a started call keeps its slot until its end.
+ * and the credit hold, so a refused caller is neither charged nor holding anything. The caller
+ * stores `slotId` on the hold it opens, so the end route frees this call's lease and no other, and
+ * runs `release` if the start fails before then.
  */
 export async function admitVoiceCall(args: {
   user: IUserDocument;
-  holdStartedAt: Date;
   limits: VoiceCallLimits;
   store: VoiceCallSlotStore;
   logger: Logger;
   route: 'realtime' | 'v2';
-}): Promise<() => Promise<void>> {
-  const { user, holdStartedAt, limits, store, logger, route } = args;
-  const slotId = voiceCallSlotId(user.id, holdStartedAt);
-  const release = () => releaseVoiceCallSlot(store, slotId, logger);
-  if (limits.maxConcurrentCalls <= 0) return release;
+}): Promise<VoiceCallAdmission> {
+  const { user, limits, store, logger, route } = args;
+  if (limits.maxConcurrentCalls <= 0) return { slotId: null, release: async () => {} };
 
+  const slotId = randomUUID();
   const freeAccount = limits.paidReservedCalls > 0 && (await isFreeVoiceCaller(user, logger));
   const claim = await claimVoiceCallSlot(store, slotId, limits, freeAccount);
-  if (claim.admitted) return release;
+  if (claim.admitted) return { slotId, release: () => releaseVoiceCallSlot(store, slotId, logger) };
 
   logger.warn('[voice-capacity] call refused: voice call slots are full', {
     route,

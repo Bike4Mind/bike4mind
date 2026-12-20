@@ -3,7 +3,9 @@ import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
-import { claimVoiceCallSlot } from './voiceCallCapacity';
+import type { IUserDocument } from '@bike4mind/common';
+import type { Logger } from '@bike4mind/observability';
+import { admitVoiceCall, claimVoiceCallSlot, releaseVoiceCallSlot } from './voiceCallCapacity';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -57,5 +59,19 @@ describe('claimVoiceCallSlot against the real cache store', () => {
       Array.from({ length: 4 }, (_, i) => claimVoiceCallSlot(cacheRepository, `paid-${i}`, limits, false))
     );
     expect(admittedCount(paid)).toBe(2);
+  });
+
+  it('keeps each call on its own lease: ending one of two simultaneous calls leaves the other its slot', async () => {
+    const logger = { warn: vi.fn() } as unknown as Logger;
+    const caller = { id: 'same-account' } as IUserDocument;
+    const limits = { maxConcurrentCalls: 2, paidReservedCalls: 0 };
+    const args = { user: caller, limits, store: cacheRepository, logger, route: 'v2' as const };
+    const [first, second] = await Promise.all([admitVoiceCall(args), admitVoiceCall(args)]);
+    expect(first.slotId).not.toBe(second.slotId);
+
+    await releaseVoiceCallSlot(cacheRepository, first.slotId!, logger);
+    // One slot is free again, and the second call still holds the other.
+    expect((await claimVoiceCallSlot(cacheRepository, 'next', limits, false)).admitted).toBe(true);
+    expect((await claimVoiceCallSlot(cacheRepository, 'one-too-many', limits, false)).admitted).toBe(false);
   });
 });

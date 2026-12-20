@@ -17,8 +17,9 @@ import {
   admitVoiceCall,
   claimVoiceCallSlot,
   isFreeVoiceCaller,
+  isVoiceProviderBusy,
+  logVoiceProviderFailure,
   releaseVoiceCallSlot,
-  voiceCallSlotId,
   type VoiceCallSlotStore,
 } from './voiceCallCapacity';
 
@@ -183,29 +184,55 @@ describe('isFreeVoiceCaller', () => {
 });
 
 describe('admitVoiceCall', () => {
-  const startedAt = new Date('2026-12-20T10:00:00.000Z');
-
-  it('names the slot after the hold and returns its release', async () => {
+  it('takes a slot under its own lease id and returns its release', async () => {
     const { store, held } = createLeaseStore();
-    const release = await admitVoiceCall({
+    const { slotId, release } = await admitVoiceCall({
       user: user('u1'),
-      holdStartedAt: startedAt,
       limits: { maxConcurrentCalls: 2, paidReservedCalls: 0 },
       store,
       logger,
       route: 'realtime',
     });
-    expect(store.tryAcquireLease).toHaveBeenCalledWith(ALL, voiceCallSlotId('u1', startedAt), 2, expect.any(Number));
-    expect(voiceCallSlotId('u1', startedAt)).toBe(`u1:${startedAt.getTime()}`);
+    expect(slotId).toEqual(expect.any(String));
+    expect(store.tryAcquireLease).toHaveBeenCalledWith(ALL, slotId, 2, expect.any(Number));
     await release();
     expect(held(ALL)).toBe(0);
+  });
+
+  it('gives every call its own lease, so ending one leaves the other holding its slot', async () => {
+    const { store, held } = createLeaseStore();
+    const args = { limits: { maxConcurrentCalls: 3, paidReservedCalls: 0 }, store, logger, route: 'v2' as const };
+    // The same account starting two calls at once: nothing in the lease id may depend on the clock.
+    const first = await admitVoiceCall({ ...args, user: user('u1') });
+    const second = await admitVoiceCall({ ...args, user: user('u1') });
+    expect(first.slotId).not.toBe(second.slotId);
+    expect(held(ALL)).toBe(2);
+
+    await releaseVoiceCallSlot(store, first.slotId!, logger);
+    expect(held(ALL)).toBe(1);
+    await releaseVoiceCallSlot(store, first.slotId!, logger);
+    expect(held(ALL)).toBe(1);
+    await second.release();
+    expect(held(ALL)).toBe(0);
+  });
+
+  it('takes no slot and stores no id when no cap applies', async () => {
+    const { store } = createLeaseStore();
+    const admission = await admitVoiceCall({
+      user: user('u1'),
+      limits: { maxConcurrentCalls: 0, paidReservedCalls: 0 },
+      store,
+      logger,
+      route: 'v2',
+    });
+    expect(admission.slotId).toBeNull();
+    expect(store.tryAcquireLease).not.toHaveBeenCalled();
   });
 
   it('skips the plan lookup while nothing is reserved for paid accounts', async () => {
     const { store } = createLeaseStore();
     await admitVoiceCall({
       user: user('u1'),
-      holdStartedAt: startedAt,
       limits: { maxConcurrentCalls: 2, paidReservedCalls: 0 },
       store,
       logger,
@@ -217,11 +244,10 @@ describe('admitVoiceCall', () => {
   it('refuses a full platform with a 503 voice_capacity_reached, a Retry-After, a log line and a metric', async () => {
     const { store } = createLeaseStore();
     const limits = { maxConcurrentCalls: 1, paidReservedCalls: 0 };
-    await admitVoiceCall({ user: user('u1'), holdStartedAt: startedAt, limits, store, logger, route: 'realtime' });
+    await admitVoiceCall({ user: user('u1'), limits, store, logger, route: 'realtime' });
 
     const refusal = admitVoiceCall({
       user: user('u2'),
-      holdStartedAt: startedAt,
       limits,
       store,
       logger,
@@ -243,7 +269,7 @@ describe('admitVoiceCall', () => {
   it('refuses a free caller at the free share while a paid caller still starts', async () => {
     const { store } = createLeaseStore();
     const limits = { maxConcurrentCalls: 2, paidReservedCalls: 1 };
-    const args = { holdStartedAt: startedAt, limits, store, logger, route: 'v2' as const };
+    const args = { limits, store, logger, route: 'v2' as const };
     await admitVoiceCall({ ...args, user: user('free1') });
 
     await expect(admitVoiceCall({ ...args, user: user('free2') })).rejects.toMatchObject({
@@ -252,6 +278,30 @@ describe('admitVoiceCall', () => {
     expect(emitMetric).toHaveBeenCalledWith('Lumina5/Voice', 'CallRefusedAtCapacity', 1, { Pool: 'free' }, 'Count');
 
     getUserEntitlements.mockResolvedValueOnce(['plan:paid']);
-    await expect(admitVoiceCall({ ...args, user: user('paid1') })).resolves.toBeTypeOf('function');
+    await expect(admitVoiceCall({ ...args, user: user('paid1') })).resolves.toMatchObject({
+      slotId: expect.any(String),
+    });
+  });
+});
+
+describe('logVoiceProviderFailure', () => {
+  const statusError = (status: number) => Object.assign(new Error(`failed: ${status}`), { status });
+
+  it('treats a provider at capacity (429, 503) as busy and anything else as a fault', () => {
+    expect(isVoiceProviderBusy(statusError(429))).toBe(true);
+    expect(isVoiceProviderBusy(statusError(503))).toBe(true);
+    expect(isVoiceProviderBusy(statusError(500))).toBe(false);
+    expect(isVoiceProviderBusy(new Error('socket hang up'))).toBe(false);
+    expect(isVoiceProviderBusy('nope')).toBe(false);
+  });
+
+  it('logs a busy provider at warn and a fault at error', () => {
+    const log = { warn: vi.fn(), error: vi.fn() } as unknown as Logger;
+    logVoiceProviderFailure(log, 'provider failed', statusError(429));
+    expect(log.warn).toHaveBeenCalledWith('provider failed', { err: 'failed: 429', providerBusy: true });
+    expect(log.error).not.toHaveBeenCalled();
+
+    logVoiceProviderFailure(log, 'provider failed', statusError(500));
+    expect(log.error).toHaveBeenCalledWith('provider failed', { err: 'failed: 500' });
   });
 });
