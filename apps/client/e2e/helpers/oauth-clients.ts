@@ -13,6 +13,7 @@ export async function deactivateOAuthClient(page: Page, clientId: string): Promi
   await new BasePage(page).dismissModals();
   await expect(page.getByTestId(`oauth-client-row-${clientId}`)).toBeVisible({ timeout: TIMEOUTS.ACTION });
   const toggle = page.getByTestId(`oauth-client-toggle-${clientId}`);
+  if (!(await toggle.isChecked())) return;
   await toggle.click();
   // Deactivate stays disabled until an admin reason is picked.
   await page.getByTestId('oauth-client-deactivate-modal-reason-input-preset-0').click();
