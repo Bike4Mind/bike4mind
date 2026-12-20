@@ -149,6 +149,43 @@ describe('reading shell text as bash does', () => {
     });
   });
 
+  describe('a line continuation that begins a line', () => {
+    // bash removes the backslash-newline and runs the next line as a command of its own; the parse joins them.
+    it.each([
+      [':\n\\\nk1'],
+      ['true\n\\\nk1'],
+      ['ls\n\\\nk1'],
+      ['\\\nk1'],
+      [':\r\n\\\r\nk1'],
+      ['echo $(:\n\\\nk1)'],
+      ['echo a \\\r\nk1'],
+      ['k0\t\\\r\nk1'],
+      [':\n\\k1'],
+      ['{ :\n\\k1\n}'],
+      ['if :; then\n\\k1\nfi'],
+      ['f() {\n\\k1\n}'],
+      ['echo "$(:\n\\k1)"'],
+      ['\\k1'],
+      ['echo "$(:\n\\\nk1)"'],
+      ['cat <<EOF\n$(:\n\\\nk1)\nEOF'],
+    ])('is read as unreadable, and Bash(true:*) does not cover %j', async command => {
+      await unreadable(command);
+      expect(await decision(ruleSet([['Bash(true:*)', 'allow']]), command)).not.toBe('allow');
+    });
+
+    it.each(["cat <<'EOF'\n\\\nk1\nEOF", 'echo "a\n\\\nb"', "echo 'a\n\\\nb'", 'echo a \\\nb', '# note\necho a'])(
+      'keeps reading text that joins no commands: %j',
+      async command => {
+        expect(await scan(command)).not.toBeNull();
+      }
+    );
+
+    it('matches bash: the second line runs as its own command', () => {
+      const run = spawnSync('/bin/bash', ['-c', 'true\n\\\necho ran-second'], { encoding: 'utf8' });
+      expect(run.stdout.trim()).toBe('ran-second');
+    });
+  });
+
   describe('a line continuation in a here-doc body', () => {
     it.each([
       ['Bash(cat:*)', 'cat <<EOF\n$\\\n(git push --force)\nEOF'],

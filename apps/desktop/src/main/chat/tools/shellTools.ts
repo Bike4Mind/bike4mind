@@ -8,6 +8,7 @@ import { CappedOutput } from './cappedOutput';
 import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded } from './paths';
 import { inspectReadOnlySkill } from './readOnlySkillScript';
 import {
+  deletesFiles,
   inUngrantedDistro,
   scanWritesUnread,
   scanShell,
@@ -51,7 +52,7 @@ import type { ApprovalReasonCode, SandboxRoute } from '../permissions/approvalRe
 import type { Effect } from '../permissions/decide';
 import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
 import { refusedShellCommand, shellFloorReasons, unreadShellFloor } from '../permissions/hardFloor';
-import { unreadPartEntries } from '../permissions/shellText';
+import { shellWords, unreadPartEntries, unreadShellParts } from '../permissions/shellText';
 import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
@@ -794,12 +795,15 @@ export async function shellApproval(
     // The hard floor does not depend on the scan: a command padded past the scan's limit, or one that does not
     // parse, still asks when a part of its text is a floor item (`git push --force origin main`, `npm publish`).
     const floorSentences = unreadShellFloor(command, { roots: context.roots, cwd: startDirectory });
+    // The scan's own delete reason is lost with the scan, so a part of the text that deletes keeps it.
+    const deletesByText = unreadShellParts(command).some(part => deletesFiles(shellWords(part)));
     // An unread command may write, so outside a profile that contains it every mode asks (see unreadWrite below).
     const unreadWrite = !containsUnreadWrites(plan);
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
       ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
+      ...(deletesByText ? [{ sentence: DELETE_SENTENCE, code: 'recursive-delete' as const }] : []),
       ...(unreadWrite ? [{ sentence: UNREAD_WRITE_SENTENCE, code: 'unread-write' as const }] : []),
     ];
     return {
@@ -1089,9 +1093,7 @@ export async function shellApproval(
           ),
         ]
       : []),
-    ...(scan.commands.some(entry => entry.deletes)
-      ? [shellReason('recursive-delete', 'Deletes files recursively or forcefully, which cannot be undone.')]
-      : []),
+    ...(scan.commands.some(entry => entry.deletes) ? [shellReason('recursive-delete', DELETE_SENTENCE)] : []),
     ...(script && script.names.length > 0
       ? [
           shellReason(
@@ -1470,6 +1472,8 @@ function sandboxEscapeSentence(input: Record<string, unknown>): string {
   const why = typeof given === 'string' ? given.trim() : '';
   return `Asks to run outside the sandbox, with network access and writes anywhere you can write${why ? `: ${why}` : '.'}`;
 }
+
+const DELETE_SENTENCE = 'Deletes files recursively or forcefully, which cannot be undone.';
 
 function shellReason(
   code: ApprovalReasonCode,
