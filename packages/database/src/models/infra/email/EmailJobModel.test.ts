@@ -120,3 +120,97 @@ describe('EmailJobRepository.completeRun', () => {
     expect(await emailJobRepository.completeRun(job.id, undefined, 1, recount)).toBe(true);
   });
 });
+
+describe('EmailJobRepository scheduling claims', () => {
+  it('claimForSchedule matches only a draft job at the expected updatedAt', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const staleAt = new Date(job.updatedAt.getTime() - 1000);
+
+    expect(await emailJobRepository.claimForSchedule(job.id, staleAt, { scheduledAt: new Date() })).toBeNull();
+
+    const claimed = await emailJobRepository.claimForSchedule(job.id, job.updatedAt, { confirmedRecipientCount: 4 });
+    expect(claimed?.status).toBe(EmailJobStatus.SCHEDULED);
+    expect(claimed?.confirmedRecipientCount).toBe(4);
+    expect(await emailJobRepository.claimForSchedule(job.id, job.updatedAt, {})).toBeNull();
+  });
+
+  it('claimScheduledForQueue matches only a scheduled job at the expected updatedAt', async () => {
+    const cancelled = await createJob(EmailJobStatus.CANCELLED);
+    expect(await emailJobRepository.claimScheduledForQueue(cancelled.id, cancelled.updatedAt)).toBeNull();
+
+    const scheduled = await createJob(EmailJobStatus.SCHEDULED);
+    const staleAt = new Date(scheduled.updatedAt.getTime() - 1000);
+    expect(await emailJobRepository.claimScheduledForQueue(scheduled.id, staleAt)).toBeNull();
+
+    const claimed = await emailJobRepository.claimScheduledForQueue(scheduled.id, scheduled.updatedAt);
+    expect(claimed?.status).toBe(EmailJobStatus.QUEUED);
+    expect(claimed?.startedBy).toBe('scheduler');
+  });
+
+  it('transitionStatus with expectedUpdatedAt matches only an unwritten job', async () => {
+    const job = await createJob(EmailJobStatus.SCHEDULED);
+    const staleAt = new Date(job.updatedAt.getTime() - 1000);
+    const { SCHEDULED, FAILED } = EmailJobStatus;
+
+    expect(await emailJobRepository.transitionStatus(job.id, SCHEDULED, FAILED, staleAt)).toBe(false);
+    expect(await emailJobRepository.transitionStatus(job.id, SCHEDULED, FAILED, job.updatedAt)).toBe(true);
+  });
+
+  it('transitionStatus moves a job only while it is in the from status', async () => {
+    const job = await createJob(EmailJobStatus.QUEUED);
+
+    expect(await emailJobRepository.transitionStatus(job.id, EmailJobStatus.SCHEDULED, EmailJobStatus.FAILED)).toBe(
+      false
+    );
+    expect(await emailJobRepository.transitionStatus(job.id, EmailJobStatus.QUEUED, EmailJobStatus.FAILED)).toBe(true);
+    expect((await EmailJob.findById(job.id))?.status).toBe(EmailJobStatus.FAILED);
+  });
+});
+
+describe('EmailJobRepository claim revision precondition', () => {
+  it('claims for sending only while the job is unchanged since it was read', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const readAt = job.updatedAt;
+    await EmailJob.updateOne(
+      { _id: job._id },
+      { $set: { updatedAt: new Date(readAt.getTime() + 1000) } },
+      { timestamps: false }
+    ).exec();
+
+    expect(await emailJobRepository.claimForSending(job.id, {}, readAt)).toBeNull();
+    const fresh = await EmailJob.findById(job._id);
+    expect(await emailJobRepository.claimForSending(job.id, {}, fresh!.updatedAt)).not.toBeNull();
+  });
+
+  it('claims for start only while the job is unchanged since it was read', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const readAt = job.updatedAt;
+    await EmailJob.updateOne(
+      { _id: job._id },
+      { $set: { updatedAt: new Date(readAt.getTime() + 1000) } },
+      { timestamps: false }
+    ).exec();
+
+    expect(await emailJobRepository.claimForStart(job.id, {}, readAt)).toBeNull();
+  });
+});
+
+describe('EmailJobRepository.hasLiveJobForTemplate', () => {
+  it('is true while a campaign using the template is scheduled, queued, processing or sending', async () => {
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(false);
+    const job = await createJob(EmailJobStatus.DRAFT);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(false);
+
+    for (const status of [EmailJobStatus.SCHEDULED, EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING]) {
+      await EmailJob.updateOne({ _id: job._id }, { $set: { status } }).exec();
+      expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);
+    }
+
+    await EmailJob.updateOne(
+      { _id: job._id },
+      { $set: { status: EmailJobStatus.COMPLETED, overallStatus: EmailJobOverallStatus.SENDING } }
+    ).exec();
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-2')).toBe(false);
+  });
+});

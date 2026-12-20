@@ -41,6 +41,8 @@ const getStatusColor = (status: EmailSendStatus) => {
     case EmailSendStatus.FAILED:
     case EmailSendStatus.BOUNCED:
       return 'danger';
+    case EmailSendStatus.COMPLAINED:
+      return 'warning';
     case EmailSendStatus.CANCELLED:
       return 'neutral';
     default:

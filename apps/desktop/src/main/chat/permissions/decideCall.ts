@@ -1,10 +1,18 @@
 import type { ChatApprovalMode } from '@shared/chat';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE, OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
 import { type ApprovalGate, partAllowed, type StandingApproval } from '../tools/ApprovalGate';
 import type { ApprovalPrompt } from '../tools/types';
 import { decide, type Decision, type DecisionPart } from './decide';
 import { type GateFacts, partsFromEffects } from './decideInputs';
 import { type FloorVerdict, hardFloor } from './hardFloor';
-import type { CompiledRule, PermissionRuleSet, PermissionSubject, PermissionVerdict } from './rules';
+import {
+  CLAUDE_CODE_TOOLS,
+  DESKTOP_USER_SOURCE_ID,
+  type CompiledRule,
+  type PermissionRuleSet,
+  type PermissionSubject,
+  type PermissionVerdict,
+} from './rules';
 
 /**
  * The live approval decision for one tool call: gathers what the rule set, the hard floor and the
@@ -54,6 +62,23 @@ export interface CallDecision {
   stuck: boolean;
   /** The named-site waiver may apply: the prompt names a site the user typed, and that site is its one reason to ask. */
   namedSite: boolean;
+  sandboxEscapeRule?: CompiledRule;
+  outsideSandboxRule?: CompiledRule;
+  outboundWriteRule?: CompiledRule;
+}
+
+export function isShellOutboundWrite(name: string, prompt: ApprovalPrompt | undefined): boolean {
+  return CLAUDE_CODE_TOOLS.Bash.tools.includes(name) && (prompt?.reasonCodes?.includes('outbound-write') ?? false);
+}
+
+export function isOutsideSandboxShell(name: string, prompt: ApprovalPrompt | undefined): boolean {
+  return (
+    CLAUDE_CODE_TOOLS.Bash.tools.includes(name) &&
+    prompt?.sandboxed !== true &&
+    (prompt?.effects?.includes('escape') ?? false) &&
+    // A failed script check can only ever be allowed once (see COVER in decide.ts).
+    !(prompt?.reasonCodes?.includes('script-unchecked') ?? false)
+  );
 }
 
 export function decideCall(call: CallToDecide): CallDecision {
@@ -93,6 +118,17 @@ export function decideCall(call: CallToDecide): CallDecision {
   };
   const stuck = call.looping && mode === 'auto' && !prompt?.repeatSafe;
   const parts = withFloor(partsFromEffects(prompt, facts, call.name), floor);
+  const desktopAllow = (name: string) =>
+    allowRules
+      ? rules?.rules.find(
+          rule => rule.list === 'allow' && rule.text === name && rule.source.id === DESKTOP_USER_SOURCE_ID
+        )
+      : undefined;
+  const leavesSandbox = isOutsideSandboxShell(call.name, prompt);
+  const sandboxEscapeRule = leavesSandbox ? desktopAllow(SANDBOX_ESCAPE_RULE) : undefined;
+  const outsideSandboxRule =
+    leavesSandbox || prompt?.sessionScriptOutside ? desktopAllow(OUTSIDE_SANDBOX_RULE) : undefined;
+  const outboundWriteRule = isShellOutboundWrite(call.name, prompt) ? desktopAllow(OUTBOUND_WRITE_RULE) : undefined;
   // As on the card: the waiver applies only where the signed-in site is the prompt's one reason to ask.
   const namedSite =
     Boolean(prompt?.namedSite) && prompt?.reasonCodes?.length === 1 && prompt.reasonCodes[0] === 'signed-in-site';
@@ -101,8 +137,24 @@ export function decideCall(call: CallToDecide): CallDecision {
     parts,
     looping: stuck,
     namedSite,
+    sandboxEscapeRule: outsideSandboxRule?.text ?? sandboxEscapeRule?.text,
+    sessionScriptOutsideRule: prompt?.sessionScriptOutside ? outsideSandboxRule?.text : undefined,
+    outboundWriteRule: outboundWriteRule?.text,
   });
-  return { decision, parts, verdict, floor, partRules, perPart, standing, stuck, namedSite };
+  return {
+    decision,
+    parts,
+    verdict,
+    floor,
+    partRules,
+    perPart,
+    standing,
+    stuck,
+    namedSite,
+    sandboxEscapeRule,
+    outsideSandboxRule,
+    outboundWriteRule,
+  };
 }
 
 /**

@@ -61,7 +61,7 @@ Keyboard Shortcuts:
   Esc             - Abort current operation (queued messages return to the input)
   Enter (busy)    - Steer the running turn with the message
   Tab (busy)      - Queue the message to run as the next turn
-  Shift+Tab       - Toggle auto-accept edits
+  Shift+Tab       - Cycle modes: normal, auto-accept (file edits), plan
   Ctrl+U          - Clear current line
   Ctrl+K          - Clear from cursor to end of line
   Ctrl+W          - Delete word before cursor

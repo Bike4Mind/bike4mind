@@ -1,6 +1,5 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import type { ToolContext } from './context';
@@ -115,7 +114,7 @@ describe('readOnlyToolsets', () => {
   });
 
   it('derives the shipped read-only toolsets from the annotations', () => {
-    expect(readOnlyToolsets()).toEqual(['about', 'account', 'lakes', 'notebooks']);
+    expect(readOnlyToolsets()).toEqual(['about', 'account', 'lakes', 'notebooks', 'search_fetch']);
   });
 });
 

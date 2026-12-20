@@ -12,6 +12,37 @@ import {
 } from './productionTools';
 import { findTool, toolsForRequest } from './registry';
 import type { ToolContext } from './types';
+import type { LocalProductionContext } from '../productions/localGeneration/localContext';
+import type { LocalGenerationRequest, LocalGenerator } from '../productions/localGeneration/LocalGenerator';
+import type { DirectStepModes } from '@shared/directSteps';
+
+function fakeLocal(modes: DirectStepModes, fail: (request: LocalGenerationRequest) => boolean = () => false) {
+  const requests: LocalGenerationRequest[] = [];
+  let uploads = 0;
+  const generator = (step: LocalGenerator['step']): LocalGenerator => ({
+    id: `fake-${step}`,
+    step,
+    probe: async () => ({ available: true }),
+    generate: async request => {
+      requests.push(request);
+      if (fail(request)) throw new Error('render crashed');
+      return {
+        path: `${request.workDir}/${request.step}-${request.shotId ?? 'cut'}`,
+        mimeType: request.step === 'images' ? 'image/png' : request.step === 'clips' ? 'video/mp4' : 'audio/wav',
+        durationSeconds: request.step === 'voiceover' ? 2 : undefined,
+      };
+    },
+  });
+  const local: LocalProductionContext = {
+    modes,
+    pick: async step => generator(step),
+    makeWorkDir: vi.fn(async () => '/tmp/work'),
+    removeWorkDir: vi.fn(async () => undefined),
+    upload: vi.fn(async () => (++uploads).toString(16).padStart(24, '0')),
+    download: vi.fn(async (fileId: string) => `/tmp/work/input-${fileId}`),
+  };
+  return { local, requests };
+}
 
 const ID = 'a'.repeat(24);
 const TAKE = 'b'.repeat(24);
@@ -328,6 +359,188 @@ describe('production tools', () => {
     expect(cut).toMatchObject({ clips: 1, captions: 1 });
     expect(pauseTurnClock).toHaveBeenCalledTimes(2);
     expect(resume).toHaveBeenCalledTimes(2);
+  });
+
+  describe('local steps', () => {
+    const withLocal = (
+      initial: ProductionComposition,
+      modes: DirectStepModes,
+      fail?: (r: LocalGenerationRequest) => boolean
+    ) => {
+      const h = harness(initial);
+      const fake = fakeLocal(modes, fail);
+      const context = { ...h.context, production: { ...h.context.production!, local: fake.local } } as ToolContext;
+      return { ...h, ...fake, context };
+    };
+
+    it('makes takes and clips locally with no runAction call and no approval card', async () => {
+      const { client, context, current, requests, local } = withLocal(
+        composition({ shots: [shot({ voiceLine: 'Go' })] }),
+        { images: 'local', clips: 'local' }
+      );
+      expect(await productionGenerateShotTool.needsApproval?.({ compositionId: ID }, context)).toBe(false);
+      const result = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+      expect(client.runAction).not.toHaveBeenCalled();
+      expect(requests.map(request => request.step)).toEqual(['images', 'clips']);
+      expect(requests[1]).toMatchObject({
+        shotId: 'shot-1',
+        inputPath: expect.stringContaining('input-'),
+        durationSeconds: 4,
+      });
+      expect(requests[0]?.signal).toBe(context.signal);
+      expect(local.removeWorkDir).toHaveBeenCalledTimes(2);
+      const made = current().shots[0]!;
+      expect(made.chosenFileId).toBeDefined();
+      expect(made.clipFileId).toBeDefined();
+      expect(made.fileIds).toEqual([made.chosenFileId, made.clipFileId]);
+      expect(result.pending).toBeUndefined();
+      const cut = JSON.parse(await productionAssembleTool.run({ compositionId: ID }, context));
+      expect(cut).toMatchObject({ clips: 1 });
+      const video = current().timeline.tracks.find(track => track.id === 'director-video');
+      expect(video?.clips[0]).toMatchObject({ fileId: made.clipFileId });
+    });
+
+    it('still asks for the steps left on the cloud, and names only those', async () => {
+      const { client, context } = withLocal(composition({ shots: [shot()] }), { clips: 'local' });
+      expect(await productionGenerateShotTool.needsApproval?.({ compositionId: ID }, context)).toBe(true);
+      const prompt = await productionGenerateShotTool.approval?.({ compositionId: ID }, context);
+      expect(prompt?.detail).toMatch(/^Make takes for 1 shot\(s\) for this production/);
+      await productionGenerateShotTool.run({ compositionId: ID }, context);
+      expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['regenerate_shot']);
+    });
+
+    it('reports a failed local shot and carries on with the others', async () => {
+      const { context, current } = withLocal(
+        composition({ shots: [shot(), shot({ id: 'shot-2', prompt: 'a road at dusk' })] }),
+        { images: 'local' },
+        request => request.shotId === 'shot-1'
+      );
+      const result = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID, animate: false }, context));
+      expect(result.shots[0].problem).toMatch(/take failed: render crashed/);
+      expect(current().shots[1]?.chosenFileId).toBeDefined();
+    });
+
+    it('places local voiceover under its shot with no runAction call', async () => {
+      const { client, context, current, requests } = withLocal(
+        composition({ shots: [shot({ voiceLine: 'Run free' }), shot({ id: 'shot-2', prompt: 'a road at dusk' })] }),
+        { voiceover: 'local' }
+      );
+      expect(await productionAddAudioTool.needsApproval?.({ compositionId: ID }, context)).toBe(false);
+      const result = JSON.parse(await productionAddAudioTool.run({ compositionId: ID }, context));
+      expect(client.runAction).not.toHaveBeenCalled();
+      expect(requests).toEqual([expect.objectContaining({ step: 'voiceover', shotId: 'shot-1', line: 'Run free' })]);
+      expect(result.added).toEqual({ voiceover: true });
+      const voice = current().timeline.tracks.find(track => track.id === 'director-voice');
+      expect(voice?.clips).toEqual([expect.objectContaining({ id: 'shot-1-voice', startMs: 200, durationMs: 2000 })]);
+    });
+
+    it('passes the chosen Kokoro voice to the local voiceover request', async () => {
+      const { context, requests, local } = withLocal(composition({ shots: [shot({ voiceLine: 'Run free' })] }), {
+        voiceover: 'local',
+      });
+      local.voice = 'bf_emma';
+      await productionAddAudioTool.run({ compositionId: ID }, context);
+      expect(requests[0]?.options).toEqual({ voice: 'bf_emma' });
+    });
+
+    it('sends no voice option when none was chosen', async () => {
+      const { context, requests } = withLocal(composition({ shots: [shot({ voiceLine: 'Run free' })] }), {
+        voiceover: 'local',
+      });
+      await productionAddAudioTool.run({ compositionId: ID }, context);
+      expect(requests[0]?.options).toBeUndefined();
+    });
+
+    it('asks for credits when a new pick drops a clip that the cloud animates again', async () => {
+      const other = 'd'.repeat(24);
+      const { context } = withLocal(
+        composition({ shots: [shot({ fileIds: [TAKE, other, CLIP], chosenFileId: TAKE, clipFileId: CLIP })] }),
+        { music: 'local' }
+      );
+      const input = { compositionId: ID, chosenTakes: [{ shotId: 'shot-1', fileId: other }] };
+      expect(await productionGenerateShotTool.needsApproval?.(input, context)).toBe(true);
+      const prompt = await productionGenerateShotTool.approval?.(input, context);
+      expect(prompt?.detail).toMatch(/animate up to 1 clip/);
+    });
+
+    it('lays a local music bed alone at the fuller level, and under a local voiceover at the lower one', async () => {
+      const alone = withLocal(composition({ shots: [shot()] }), { music: 'local' });
+      await productionAddAudioTool.run({ compositionId: ID, music: { prompt: 'calm' } }, alone.context);
+      const bed = alone.current().timeline.tracks.find(track => track.id === 'director-music');
+      expect(bed?.clips).toEqual([
+        expect.objectContaining({
+          id: 'music-bed',
+          startMs: 0,
+          durationMs: 4000,
+          volume: 0.8,
+          fadeInMs: 300,
+          fadeOutMs: 1000,
+        }),
+      ]);
+      const voiced = withLocal(composition({ shots: [shot({ voiceLine: 'Go' })] }), {
+        music: 'local',
+        voiceover: 'local',
+      });
+      await productionAddAudioTool.run({ compositionId: ID, music: { prompt: 'calm' } }, voiced.context);
+      const under = voiced.current().timeline.tracks.find(track => track.id === 'director-music');
+      expect(under?.clips).toEqual([expect.objectContaining({ id: 'music-bed', volume: 0.35 })]);
+    });
+
+    it('places a local sound effect at its shot start, capped at five seconds', async () => {
+      const { context, current, requests } = withLocal(composition({ shots: [shot({ durationMs: 8000 })] }), {
+        soundEffects: 'local',
+      });
+      await productionAddAudioTool.run(
+        { compositionId: ID, voiceover: false, soundEffects: [{ shotId: 'shot-1', prompt: 'whoosh' }] },
+        context
+      );
+      expect(requests).toEqual([expect.objectContaining({ step: 'soundEffects', durationSeconds: 5 })]);
+      const sfx = current().timeline.tracks.find(track => track.id === 'director-sfx');
+      expect(sfx?.clips).toEqual([expect.objectContaining({ id: 'shot-1-sfx', startMs: 0, durationMs: 5000 })]);
+    });
+
+    it('asks for credits only for the audio left on the cloud, and runs only that in the cloud', async () => {
+      const { client, context, requests } = withLocal(composition({ shots: [shot({ voiceLine: 'Go' })] }), {
+        voiceover: 'local',
+      });
+      const input = { compositionId: ID, music: { prompt: 'calm' } };
+      expect(await productionAddAudioTool.needsApproval?.(input, context)).toBe(true);
+      const prompt = await productionAddAudioTool.approval?.(input, context);
+      expect(prompt?.detail).toMatch(/^Make music for this production/);
+      await productionAddAudioTool.run(input, context);
+      expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['change_music']);
+      expect(requests.map(request => request.step)).toEqual(['voiceover']);
+    });
+
+    it('rethrows when the turn is stopped mid-render', async () => {
+      const controller = new AbortController();
+      const { context } = withLocal(composition({ shots: [shot()] }), { images: 'local' }, () => {
+        controller.abort();
+        return true;
+      });
+      const stopped = { ...context, signal: controller.signal } as ToolContext;
+      await expect(productionGenerateShotTool.run({ compositionId: ID, animate: false }, stopped)).rejects.toThrow();
+    });
+
+    it.each([
+      ['take', { images: 'local' }, productionGenerateShotTool, { compositionId: ID, animate: false }],
+      ['voiceover', { voiceover: 'local' }, productionAddAudioTool, { compositionId: ID }],
+    ] as const)(
+      'leaves the production untouched when Stop lands while the %s upload is pending',
+      async (_label, modes, tool, input) => {
+        const controller = new AbortController();
+        const { client, context, local } = withLocal(composition({ shots: [shot({ voiceLine: 'Go' })] }), modes);
+        let finishUpload: (id: string) => void = () => undefined;
+        vi.mocked(local.upload).mockImplementationOnce(() => new Promise<string>(resolve => (finishUpload = resolve)));
+        const stopped = { ...context, signal: controller.signal } as ToolContext;
+        const run = tool.run(input, stopped);
+        await vi.waitFor(() => expect(local.upload).toHaveBeenCalled());
+        controller.abort();
+        finishUpload(TAKE);
+        await expect(run).rejects.toThrow();
+        expect(client.updateContent).not.toHaveBeenCalled();
+      }
+    );
   });
 
   it('lays out the cut from each shot picture with captions', async () => {

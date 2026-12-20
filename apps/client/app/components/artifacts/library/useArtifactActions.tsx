@@ -210,6 +210,20 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
     onError: (err: unknown) => toast.error(apiErrorMessage(err, 'Could not rename this artifact')),
   });
 
+  // isPending reaches the confirm button a render late, so a double-click would send the request twice;
+  // the second one then fails (404 on delete and unpublish) and toasts an error for an action that worked.
+  const confirmingRef = useRef(false);
+  const confirmOnce = (run: () => Promise<unknown>) => {
+    if (confirmingRef.current) return;
+    confirmingRef.current = true;
+    // Each mutation's onError already toasts the failure.
+    run()
+      .catch(() => undefined)
+      .finally(() => {
+        confirmingRef.current = false;
+      });
+  };
+
   const closeDialog = () => setDialog(null);
   const deleteTarget = dialog?.kind === 'delete' ? dialog.target : null;
   const renameTarget = dialog?.kind === 'rename' ? dialog.target : null;
@@ -226,7 +240,9 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
         liveCount={deleteTarget?.live?.liveCount}
         pending={deleteMutation.isPending}
         onCancel={closeDialog}
-        onConfirm={({ unpublish }) => deleteTarget && deleteMutation.mutate({ target: deleteTarget, unpublish })}
+        onConfirm={({ unpublish }) =>
+          deleteTarget && confirmOnce(() => deleteMutation.mutateAsync({ target: deleteTarget, unpublish }))
+        }
       />
       <ArtifactUnpublishDialog
         open={dialog?.kind === 'unpublish' || dialog?.kind === 'unpublishPage'}
@@ -235,8 +251,14 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
         pending={unpublishMutation.isPending || unpublishPageMutation.isPending}
         onCancel={closeDialog}
         onConfirm={() => {
-          if (dialog?.kind === 'unpublish') unpublishMutation.mutate(dialog.target);
-          if (dialog?.kind === 'unpublishPage') unpublishPageMutation.mutate(dialog.page);
+          if (dialog?.kind === 'unpublish') {
+            const { target } = dialog;
+            confirmOnce(() => unpublishMutation.mutateAsync(target));
+          }
+          if (dialog?.kind === 'unpublishPage') {
+            const { page } = dialog;
+            confirmOnce(() => unpublishPageMutation.mutateAsync(page));
+          }
         }}
       />
       <ArtifactRenameDialog
@@ -244,7 +266,7 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
         currentTitle={renameTarget?.title ?? ''}
         pending={renameMutation.isPending}
         onCancel={closeDialog}
-        onSave={title => renameTarget && renameMutation.mutate({ target: renameTarget, title })}
+        onSave={title => renameTarget && confirmOnce(() => renameMutation.mutateAsync({ target: renameTarget, title }))}
       />
     </>
   );

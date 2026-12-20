@@ -86,6 +86,7 @@ const DataLakeResearchRunSchema = new Schema<IDataLakeResearchRunDocument>(
     levers: { type: ResearchRunLeversSchema, required: true },
     trigger: { type: String, enum: RESEARCH_RUN_TRIGGERS, required: true },
     startedByUserId: { type: String, default: null },
+    apiKeyId: { type: String, default: null },
     status: { type: String, enum: RESEARCH_RUN_STATUSES, required: true, default: 'queued' },
     startedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
@@ -173,7 +174,7 @@ class DataLakeResearchRunRepository
     const doc = await this.runModel.findOneAndUpdate(
       { _id: id, status: 'queued' },
       { $set: { status: 'running', startedAt } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return (doc?.toJSON() as IDataLakeResearchRunDocument) ?? null;
   }
@@ -286,7 +287,7 @@ class DataLakeResearchRunRepository
     return run?.trigger ?? null;
   }
 
-  private activeFilter(dataLakeId: string) {
+  private activeFilter(dataLakeId: string): mongoose.QueryFilter<IDataLakeResearchRunDocument> {
     const activeSince = new Date(Date.now() - RESEARCH_RUN_STALE_AFTER_MS);
     return {
       dataLakeId,

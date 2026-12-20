@@ -11,6 +11,8 @@ CATEGORIES = ('new', 'improved', 'fixed')
 HEADINGS = {'new': 'New', 'improved': 'Improved', 'fixed': 'Fixed'}
 TYPE_CATEGORY = {'feat': 'new', 'perf': 'improved', 'fix': 'fixed'}
 SKIP_LABEL = 'release-note: skip'
+# Must match NO_USER_FACING_CHANGES in apps/desktop/src/shared/whatsNewNotes.ts.
+NO_USER_FACING_CHANGES = 'Behind-the-scenes updates; nothing new to try in this version.'
 SECURITY_TEXT = 'Strengthened a safety check.'
 # A security fix must never describe the weakness it closed, so any such subject gets neutral wording.
 SECURITY_WORDS = re.compile(
@@ -37,11 +39,15 @@ def sentence(text):
 
 
 def user_entry(subject, labels=()):
-    """Return {category, text} for a user-visible desktop change, else None."""
+    """Return {category, text} for a user-visible change, else None.
+
+    Any scope counts: callers pass only Desktop-scoped commits or ones that change the app itself
+    (note_subjects in desktop_release_version.py), so a cross-cutting feat(artifacts) is listed.
+    """
     if SKIP_LABEL in labels:
         return None
     parsed = parse_subject(subject)
-    if not parsed or parsed['scope'] != 'desktop' or parsed['type'] not in TYPE_CATEGORY:
+    if not parsed or parsed['type'] not in TYPE_CATEGORY:
         return None
     if SECURITY_WORDS.search(parsed['text']):
         return {'category': 'improved', 'text': SECURITY_TEXT}

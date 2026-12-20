@@ -42,6 +42,12 @@ export interface IPendingAction {
   customConnector?: CustomConnectorPendingRef;
 }
 
+/**
+ * Built-in blog tools whose pending action the confirm route runs (runBlogPendingAction in
+ * @bike4mind/services/llm). Shared by the route and the chat card.
+ */
+export const BLOG_CONFIRMABLE_TOOLS: ReadonlySet<string> = new Set(['blog_publish', 'blog_edit']);
+
 export interface CustomConnectorPendingRef {
   connectionId: string;
   slug: string;
@@ -1101,6 +1107,12 @@ export interface ISession {
    * Absent for a hold billed by connected time alone.
    */
   voiceMinimumCredits?: number;
+
+  /**
+   * Latest point the open voice hold's billing starts, connect beat or not; set and cleared with
+   * voiceHoldUserId. Absent for a hold billed from its first connect signal alone.
+   */
+  voiceConnectBy?: Date;
 }
 
 ///////////

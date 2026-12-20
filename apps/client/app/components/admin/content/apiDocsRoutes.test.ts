@@ -70,7 +70,13 @@ const routeFileFor = (path: string): string | null => {
 const isServed = (call: string): boolean => {
   const [method, path] = call.split(' ');
   const file = routeFileFor(path);
-  return !!file && new RegExp(`\\.${method.toLowerCase()}\\(`).test(readFileSync(file, 'utf8'));
+  if (!file) return false;
+  const source = readFileSync(file, 'utf8');
+  // createChatTurnRoute registers the POST handler for /api/chat.
+  return (
+    new RegExp(`\\.${method.toLowerCase()}\\(`).test(source) ||
+    (method === 'POST' && /createChatTurnRoute\(/.test(source))
+  );
 };
 
 describe('API Quickstart and Cookbook curls', () => {

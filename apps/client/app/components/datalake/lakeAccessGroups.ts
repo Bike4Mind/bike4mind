@@ -33,7 +33,11 @@ const REASON_TOOLTIP: Partial<Record<LakeAccessReason, string>> = {
 };
 
 /** Why a shared lake is on the list, for a row tooltip. Undefined for every other reason. */
-export function lakeAccessReasonTooltip(reason: LakeAccessReason | undefined): string | undefined {
+export function lakeAccessReasonTooltip(
+  reason: LakeAccessReason | undefined,
+  sharedViaSpace?: { name: string }
+): string | undefined {
+  if (reason === 'shared' && sharedViaSpace) return `Shared via ${sharedViaSpace.name}`;
   return reason ? REASON_TOOLTIP[reason] : undefined;
 }
 

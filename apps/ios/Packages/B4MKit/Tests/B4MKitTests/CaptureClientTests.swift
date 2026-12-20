@@ -244,6 +244,27 @@ final class CaptureClientTests: XCTestCase {
     }
   }
 
+  func testASendTimeRefusalInTheFirstTurnFrameFailsCapture() async {
+    let line = #"data: {"type":"turn","quest_id":"q1","session_id":"s1","refusal":{"message":"Not enough credits"}}"#
+    let (capture, transport) = turnsClient { _ in TurnFixtures.ok(line) }
+    do {
+      try await capture.sendSessionMessage(sessionID: "s1", message: "hi", fileIDs: [])
+      XCTFail("expected a refusal")
+    } catch {
+      XCTAssertEqual(error as? CaptureError, .turnRefused(message: "Not enough credits"))
+    }
+    let posts = await transport.requests(to: "/api/v1/turns")
+    XCTAssertEqual(posts.count, 1)
+  }
+
+  func testLookingUpASavedRefusalReturnsFailedInsteadOfSent() async throws {
+    let transport = FakeTransport { _ in
+      TurnFixtures.ok(#"{"data":[{"id":"q1","prompt":"hi","type":"error","reply":"Not enough credits"}]}"#)
+    }
+    let outcome = try await client(transport).findSentTurn(sessionID: "s1", message: "hi", sentAfter: .distantPast)
+    XCTAssertEqual(outcome, .failed(message: "Not enough credits"))
+  }
+
   func testABrokenTurnStreamIsTransient() async {
     let broken = [
       Data(),

@@ -178,7 +178,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       await render(props([agentFixture('n', 'needs-you')]));
       expect(el(`${id}-bubble-n-label`).textContent).toBe('Needs you!');
       await act(async () => el(`${id}-bubble-n-approve`).click());
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n', { decision: 'once' });
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n', { decision: 'always' });
     });
 
     it('denies a parked call inline from the bubble', async () => {
@@ -211,7 +211,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       // One place to answer: the bubbles keep only their marker.
       expect(query(`${id}-bubble-n1-approve`)).toBeNull();
       await key(box, 'a');
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n1', { decision: 'once' });
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-n1', { decision: 'always' });
       // The answered request leaves at once and the next comes forward.
       expect(el('scene-dialogue-name').textContent).toContain(personas.get('n2')?.label);
     });
@@ -265,7 +265,7 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       chat.getSession.mockImplementation(async (sessionId: string) => bash(sessionId));
       await renderAsking();
       expect(bubble().dataset.askState).toBe('waiting');
-      expect(el(`${id}-bubble-n1-ask`).textContent).toBe('bash_execute pnpm test --filter api');
+      expect(el(`${id}-bubble-n1-ask`).textContent).toBe('Run pnpm test --filter api');
       expect(el(`${id}-bubble-n1-state`).textContent).toBe('Waiting');
     });
 
@@ -469,15 +469,16 @@ describe.each(CASES)('the $view scene with $skin', ({ view, summary }) => {
       const empty = el('orchestrator-empty-state');
       expect(empty.contains(el(id))).toBe(true);
       expect(empty.textContent).not.toContain(copy.stage.empty);
-      expect(query('orchestrator-archived-agents')).toBeNull();
+      expect(query('orchestrator-header-archived-agents')).toBeNull();
     });
 
-    it('says its archived line and lists each archived agent once the run is all archived', async () => {
+    it('keeps the scene whole and counts the archived agents in the header once the run is all archived', async () => {
       await renderStage([], { archivedAgents: [{ id: 'a1', title: 'Write the docs' }] });
       const empty = el('orchestrator-empty-state');
       expect(empty.contains(el(id))).toBe(true);
-      expect(empty.textContent).toContain(copy.stage.emptyArchived);
-      expect(el('orchestrator-archived-agents').textContent).toContain('1 archived agent');
+      const toggle = el('orchestrator-header-archived-agents');
+      expect(empty.contains(toggle)).toBe(false);
+      expect(toggle.textContent).toBe('1 archived');
     });
   });
 

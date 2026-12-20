@@ -3,6 +3,7 @@ import type { LoopState } from '@shared/loop';
 import type { PendingTaskDecision } from '@shared/orchestration';
 import type { AuthService } from '../main/auth/AuthService';
 import type { ChatServiceDeps } from '../main/chat/ChatService';
+import type { IndexingProgress, MessageSearchControl, MessageSearchState } from '../main/chat/MessageIndexer';
 import type { PrMonitor } from '../main/pr/PrMonitor';
 import type { ReviewTracker } from '../main/pr/ReviewTracker';
 import type { ProtectedLocations } from '../main/chat/protectedLocations';
@@ -35,6 +36,9 @@ export type HostEventSink = {
   loopChanged?(sessionId: string, state: LoopState | null): void;
   /** The local history index changed; a sink that has no window to tell leaves it out. */
   historyChanged?(): void;
+  /** Message search backfill progress; a final one with done equal to total ends it. */
+  historyIndexing?(progress: IndexingProgress): void;
+  messageSearchChanged?(state: MessageSearchState): void;
   /** A background process of the session started, ended or was stopped; a sink with no window to tell leaves it out. */
   backgroundChanged?(sessionId: string): void;
 };
@@ -103,7 +107,9 @@ export type HostCollaborators = Pick<
   | 'permissions'
   | 'capabilities'
   | 'media'
+  | 'bob'
   | 'videoJobs'
+  | 'directModes'
   | 'sidebarSections'
   | 'mcp'
   | 'history'
@@ -116,6 +122,8 @@ export type HostCollaborators = Pick<
 > & {
   /** Read per call: the monitor is built from the runtime's own store and service, so it exists only after them. */
   pullRequests?(): HostPullRequests;
+  /** The "search message text" preference and its index; present only when `history` is. */
+  messageSearch?: MessageSearchControl;
   /** Saved model servers' names by id, for the local usage breakdown; see LocalUsageService. */
   modelServerNames?(): Promise<ReadonlyMap<string, string>>;
 };

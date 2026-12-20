@@ -9,6 +9,7 @@ export interface OperationDef {
 
 const PAGE = '/api/v1/published-pages/{public_id}';
 const LAKE = '/api/v1/data-lakes/{id}';
+const BOB = '/api/premium-bob';
 
 /**
  * Every route a tool can reach. apps/client/server/__tests__/mcpOperationScopeGate.test.ts runs each entry through
@@ -112,8 +113,10 @@ export const OPERATIONS = {
   createImageJob: { method: 'POST', path: '/api/v1/image-jobs', sdkOperationId: 'createImageJob' },
   getImageJob: { method: 'GET', path: '/api/v1/image-jobs/{id}', sdkOperationId: 'getImageJob' },
   cancelImageJob: { method: 'POST', path: '/api/v1/image-jobs/{id}/cancel', sdkOperationId: 'cancelImageJob' },
-  // send_message and the `chat_reply` job kind.
+  // send_message and the `chat_reply` job kind. Stdio starts the turn with createSessionTurn, hosted with sendChatMessage.
   sendChatMessage: { method: 'POST', path: '/api/chat', sdkOperationId: 'sendChatMessage' },
+  createSessionTurn: { method: 'POST', path: '/api/v1/turns', sdkOperationId: 'createSessionTurn' },
+  getClientConfig: { method: 'GET', path: '/api/v1/client-config', sdkOperationId: 'getClientConfig' },
   getQuest: { method: 'GET', path: '/api/v1/quests/{id}', sdkOperationId: 'getQuest' },
   stopQuest: { method: 'POST', path: '/api/v1/quests/{id}/stop', sdkOperationId: 'stopQuest' },
   listMySkills: { method: 'GET', path: '/api/v1/skills/mine', sdkOperationId: 'listMySkills' },
@@ -154,6 +157,24 @@ export const OPERATIONS = {
     path: '/api/v1/functions/calls/{call_id}/cancel',
     sdkOperationId: 'cancelFunctionCall',
   },
+  // The `agents` toolset and the `agent_run` job kind.
+  listAgents: { method: 'GET', path: '/api/v1/agents', sdkOperationId: 'listAgents' },
+  startAgentExecution: { method: 'POST', path: '/api/v1/agent-executions', sdkOperationId: 'startAgentExecution' },
+  getAgentExecution: { method: 'GET', path: '/api/v1/agent-executions/{id}', sdkOperationId: 'getAgentExecution' },
+  cancelAgentExecution: {
+    method: 'POST',
+    path: '/api/v1/agent-executions/{id}/cancel',
+    sdkOperationId: 'cancelAgentExecution',
+  },
+  // The `bob` toolset and the `bob_run`/`bob_compare` job kinds. A deployment may not serve these routes; the hosted
+  // transport then answers 501. The three GETs on bob-run differ only by query (`id`, `list=recent`, `quota`).
+  startBobRun: { method: 'POST', path: `${BOB}/bob-run` },
+  getBobRun: { method: 'GET', path: `${BOB}/bob-run` },
+  listBobReports: { method: 'GET', path: `${BOB}/bob-run` },
+  getBobQuota: { method: 'GET', path: `${BOB}/bob-run` },
+  startBobComparison: { method: 'POST', path: `${BOB}/bob-compare` },
+  getBobComparison: { method: 'GET', path: `${BOB}/bob-compare` },
+  recheckBob: { method: 'POST', path: `${BOB}/bob-recheck` },
   listDataLakeResearchConfigs: {
     method: 'GET',
     path: `${LAKE}/research/configs`,

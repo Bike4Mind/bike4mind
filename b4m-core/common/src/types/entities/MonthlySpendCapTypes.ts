@@ -37,8 +37,12 @@ export type OAuthGrantSpendState = {
 export interface IOAuthGrantSpendRepository {
   /** The active grant's cap and meter; null when the grant is missing or revoked. */
   findSpendState(userId: string, clientId: string): Promise<OAuthGrantSpendState | null>;
+  /** findSpendState by grant id: an MCP connector request carries its grant's id where a key's id would be. */
+  findSpendStateById(grantId: string): Promise<OAuthGrantSpendState | null>;
   /** Adds settled credits to the active grant's meter for `period`, rolling the meter over first if needed. */
   incrementMonthlySpend(userId: string, clientId: string, credits: number, period: string): Promise<void>;
+  /** incrementMonthlySpend by grant id, for an MCP connector grant. */
+  incrementMonthlySpendById(grantId: string, credits: number, period: string): Promise<void>;
   /** Sets or clears ($unset on null) the active grant's cap. Returns false when no active grant matched. */
   setMonthlySpendCap(userId: string, clientId: string, monthlySpendCap: number | null): Promise<boolean>;
 }

@@ -6,6 +6,7 @@ import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
 import {
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   UnauthorizedError,
@@ -48,7 +49,8 @@ export type ManagePublishedPageErrorCode =
   | 'embed_origin_invalid'
   | 'embed_origin_self'
   | 'embed_origin_limit'
-  | 'embed_requires_open_public';
+  | 'embed_requires_open_public'
+  | 'page_changed';
 
 const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageErrorCode>([
   'authentication_required',
@@ -61,6 +63,7 @@ const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageError
   'embed_origin_self',
   'embed_origin_limit',
   'embed_requires_open_public',
+  'page_changed',
 ]);
 
 /** True for an error thrown by this module; other errors (policy, trust gate) pass through untouched. */
@@ -173,6 +176,8 @@ export interface PublishedPagePatch {
   visibility?: PublishVisibility;
   commentPolicy?: 'none' | 'open' | 'restricted';
   discoverable?: boolean;
+  /** Only the owner may turn it on; cleared whenever the page is not public and ungated. */
+  listedInExplore?: boolean;
   /** `null` clears the gate. */
   accessGate?: PublishedPageAccessGatePatch;
   /** Raw strings, normalized and validated here. `[]` clears the allowlist. */
@@ -194,6 +199,12 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
+  // An Explore card carries the owner's name and avatar, so only the signed-in owner can list a page;
+  // a manager, an admin or the owner's API key can only unlist it.
+  const turnsOnExplore = !!input.patch.listedInExplore && !artifact.listedInExplore;
+  if (turnsOnExplore && (artifact.ownerId !== String(user.id) || credential)) {
+    fail(ForbiddenError, 'forbidden', 'Only the signed-in page owner can show it in Explore');
+  }
   // Hashed first, so a patch frozen for confirmation never stores the passphrase itself.
   const gatePatch = input.patch.accessGate;
   const patch: PublishedPagePatch =
@@ -305,14 +316,20 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   if (patch.commentPolicy !== undefined) artifact.commentPolicy = patch.commentPolicy;
   const discoverableBefore = !!artifact.discoverable;
   if (patch.discoverable !== undefined) artifact.discoverable = patch.discoverable;
+  if (patch.listedInExplore !== undefined) artifact.listedInExplore = patch.listedInExplore;
 
   // Embed origins are validated against the FINAL open-public state, so a gate plus an embed grant
   // in one PATCH is rejected as a pair rather than by apply order.
   const isOpenPublicNow = artifact.visibility === 'public' && !artifact.accessGate;
 
-  // `discoverable` is inert outside open-public, and widening again later would silently re-arm
-  // indexing nobody chose in that context, so leaving open-public clears it.
+  // Both listings are inert outside open-public, and widening again later would silently re-arm
+  // a choice nobody made in that context, so leaving open-public clears them.
   if (!isOpenPublicNow && artifact.discoverable) artifact.discoverable = false;
+  if (!isOpenPublicNow || patch.listedInExplore === false) {
+    artifact.listedInExplore = false;
+    // Written even when it was already false, so it also undoes a listing saved since this page was loaded.
+    artifact.markModified('listedInExplore');
+  }
 
   // Compared against the pre-PATCH value so an implicit de-arm counts: the flag changes the cached
   // X-Robots-Tag header and the robots <meta>.
@@ -343,6 +360,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     (artifact.visibility === 'public' && !wasPublic) ||
     gateLoosened ||
     (!!artifact.discoverable && !discoverableBefore) ||
+    (turnsOnExplore && isOpenPublicNow) ||
     (artifact.embedOrigins ?? []).some(origin => !embedOriginsBefore.includes(origin));
   // Wider than the outbound trust gate above: any step up the visibility ladder, and opening comments.
   const widensAudience =
@@ -366,10 +384,22 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   // One widening PATCH is one publish action, however many of the flags above it flips.
   const action = widensExposure ? await consumePublishAction(user) : undefined;
+  if (turnsOnExplore && isOpenPublicNow) {
+    // Save only onto the state checked above: the page may have been narrowed, gated or handed to
+    // another owner since it was loaded.
+    artifact.$where = {
+      ownerId: artifact.ownerId,
+      visibility: before.visibility,
+      ...(gateKindBefore ? { 'accessGate.kind': gateKindBefore } : { accessGate: null }),
+    };
+  }
   try {
     await artifact.save();
   } catch (err) {
     await action?.refund();
+    if (err instanceof Error && err.name === 'DocumentNotFoundError') {
+      fail(ConflictError, 'page_changed', 'This page changed while it was being updated. Please try again.');
+    }
     throw err;
   }
 
@@ -388,8 +418,8 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   if (patch.visibility !== undefined) {
     await restrictDuplicatePublications(artifact, logger);
   }
-  const json = artifact.toJSON() as PublishedPageRecord & {
-    accessGate?: { passphraseHash?: string | null } | null;
+  const json: PublishedPageRecord & { accessGate?: { passphraseHash?: string | null } | null } = {
+    ...artifact.toJSON(),
   };
   // Defense in depth: the hash is select:false, but this doc was loaded in the write path.
   if (json.accessGate && 'passphraseHash' in json.accessGate) delete json.accessGate.passphraseHash;

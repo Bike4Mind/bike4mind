@@ -7,6 +7,7 @@ import {
   EmailJobOverallStatus,
   EmailCategory,
   IEmailJob,
+  EMAIL_AUDIENCE_SEGMENTS,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
@@ -18,6 +19,8 @@ const EmailRecipientFilterSchema = new Schema(
     all: { type: Boolean },
     allUsers: { type: Boolean },
     allSubscribers: { type: Boolean },
+    // Mirrors EmailRecipientFilterSchema in @bike4mind/common, which validates it before it reaches here.
+    segment: { type: String, enum: [...EMAIL_AUDIENCE_SEGMENTS] },
     userIds: [{ type: String }],
     subscriberIds: [{ type: String }],
     specificEmails: [{ type: String }],
@@ -52,7 +55,9 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     recipientCount: { type: Number, default: 0 },
     isTestMode: { type: Boolean, default: false },
     testEmailAddresses: [{ type: String }],
+    draftKey: { type: String },
     scheduledAt: { type: Date },
+    confirmedRecipientCount: { type: Number, default: null },
     startedAt: { type: Date },
     completedAt: { type: Date },
     // Cumulative counters across all sends
@@ -93,10 +98,32 @@ EmailJobSchema.index({ createdAt: -1 });
 EmailJobSchema.index({ templateId: 1 });
 EmailJobSchema.index({ createdBy: 1 });
 EmailJobSchema.index({ scheduledAt: 1 }, { sparse: true });
+// Serializes create-from-form: a second create carrying the same key collides instead of making a duplicate job.
+EmailJobSchema.index(
+  { draftKey: 1 },
+  { unique: true, partialFilterExpression: { draftKey: { $type: 'string' } }, name: 'draft_key_unique' }
+);
 
 export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implements IEmailJobRepository {
   constructor(model: IEmailJobModel) {
     super(model);
+  }
+
+  /** Whether a scheduled, queued or sending campaign uses this template, so its content is already approved. */
+  async hasLiveJobForTemplate(templateId: string): Promise<boolean> {
+    const live = await this.model.exists({
+      templateId,
+      $or: [
+        { status: { $in: [EmailJobStatus.SCHEDULED, EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING] } },
+        { overallStatus: EmailJobOverallStatus.SENDING },
+      ],
+    });
+    return live !== null;
+  }
+
+  async findByDraftKey(draftKey: string): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOne({ draftKey });
+    return doc ? doc.toJSON() : null;
   }
 
   async findByStatus(status: EmailJobStatus): Promise<IEmailJobDocument[]> {
@@ -171,25 +198,88 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   /**
    * Atomically set overallStatus to SENDING only if not already SENDING.
    * Returns the updated doc, or null if the job was already sending (prevents duplicate sends).
+   * `expectedUpdatedAt`, when given, also requires the job to be unchanged since it was read, so the send
+   * checks a route ran against that read still describe what is claimed (same as claimForSchedule).
    */
-  async claimForSending(id: string, updates?: Partial<IEmailJob>): Promise<IEmailJobDocument | null> {
+  async claimForSending(
+    id: string,
+    updates?: Partial<IEmailJob>,
+    expectedUpdatedAt?: Date
+  ): Promise<IEmailJobDocument | null> {
     return this.model.findOneAndUpdate(
-      { _id: id, overallStatus: { $ne: EmailJobOverallStatus.SENDING } },
+      {
+        _id: id,
+        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
+      },
       { $set: { overallStatus: EmailJobOverallStatus.SENDING, ...updates } },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 
   /**
    * Atomically move a DRAFT job to QUEUED.
-   * Returns the updated doc, or null if the job is missing or was already started.
+   * Returns the updated doc, or null if the job is missing or was already started, or (with
+   * `expectedUpdatedAt`) was written since it was read.
    */
-  async claimForStart(id: string, updates?: Partial<IEmailJob>): Promise<IEmailJobDocument | null> {
+  async claimForStart(
+    id: string,
+    updates?: Partial<IEmailJob>,
+    expectedUpdatedAt?: Date
+  ): Promise<IEmailJobDocument | null> {
     return this.model.findOneAndUpdate(
-      { _id: id, status: EmailJobStatus.DRAFT },
+      { _id: id, status: EmailJobStatus.DRAFT, ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }) },
       { $set: { status: EmailJobStatus.QUEUED, ...updates } },
-      { new: true }
+      { returnDocument: 'after' }
     );
+  }
+
+  /**
+   * Atomically move a DRAFT job to SCHEDULED, only if it has not been written since `expectedUpdatedAt`
+   * was read. Matching the timestamp (not the filter subdocument) is immune to key order and catches any
+   * concurrent edit. Returns null when nothing matched.
+   */
+  async claimForSchedule(
+    id: string,
+    expectedUpdatedAt: Date,
+    updates: Partial<IEmailJob>
+  ): Promise<IEmailJobDocument | null> {
+    return this.model.findOneAndUpdate(
+      { _id: id, status: EmailJobStatus.DRAFT, updatedAt: expectedUpdatedAt },
+      { $set: { status: EmailJobStatus.SCHEDULED, ...updates } },
+      { returnDocument: 'after', runValidators: true }
+    );
+  }
+
+  /**
+   * Atomically move a SCHEDULED job to QUEUED, only if it has not been written since `expectedUpdatedAt`
+   * was read. Returns the updated doc, or null if it was cancelled, edited or rescheduled meanwhile.
+   */
+  async claimScheduledForQueue(id: string, expectedUpdatedAt: Date): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOneAndUpdate(
+      { _id: id, status: EmailJobStatus.SCHEDULED, updatedAt: expectedUpdatedAt },
+      { $set: { status: EmailJobStatus.QUEUED, startedBy: 'scheduler' } },
+      { returnDocument: 'after', runValidators: true }
+    );
+    return doc ? doc.toJSON() : null;
+  }
+
+  /**
+   * Moves a job from one status to another only while it is still in `from` (and, when given, unwritten
+   * since `expectedUpdatedAt`); returns whether it matched.
+   */
+  async transitionStatus(
+    id: string,
+    from: EmailJobStatus,
+    to: EmailJobStatus,
+    expectedUpdatedAt?: Date
+  ): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: id, status: from, ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }) },
+      { $set: { status: to } },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
   }
 
   /**

@@ -24,7 +24,7 @@ import {
   type StudioCompositionResponse,
   type StudioFileMediaKind,
 } from '@bike4mind/common';
-import type { DirectPricing } from './directSteps';
+import type { DirectLocalSteps, DirectPricing, DirectStepModes } from './directSteps';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -204,12 +204,32 @@ export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boole
   RENDER_IN_FLIGHT_STATES.includes(job.state);
 
 // Direct (the AI director); see DirectButton.tsx and main/chat/productions/registerDirect.ts.
+const directStepModeSchema = z.enum(['local', 'cloud']).optional();
+export const directStepModesSchema = z
+  .object({
+    images: directStepModeSchema,
+    clips: directStepModeSchema,
+    voiceover: directStepModeSchema,
+    music: directStepModeSchema,
+    soundEffects: directStepModeSchema,
+  })
+  .strict();
+
 export const productionDirectRequestSchema = z
   .object({
     id: productionIdSchema,
     brief: z.string().trim().min(1).max(1000),
     steps: DirectorStepsSchema.optional(),
     productFileId: productionIdSchema.optional(),
+    /** Saved on this computer for the production; absent leaves the saved choice alone. */
+    modes: directStepModesSchema.optional(),
+    /** The Kokoro voice for a local voiceover, saved on this computer for the production. */
+    voice: z
+      .string()
+      .regex(/^[a-z]{2}_[a-z0-9]+$/)
+      .optional(),
+    productFileIds: z.array(productionIdSchema).max(20).optional(),
+    contextFileIds: z.array(productionIdSchema).max(50).optional(),
   })
   .strict();
 export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
@@ -229,6 +249,14 @@ export interface ProductionDirectState {
   /** The saved step choices; an unset step is on. */
   steps: DirectorSteps;
   pricing: DirectPricing;
+  /** How the dialog names the key-frame backend local mode would use; null or absent when none is usable. */
+  localImageBackend?: string | null;
+  /** The saved local/cloud choice per step; an unset step runs in the cloud. */
+  modes?: DirectStepModes;
+  /** The saved Kokoro voice for a local voiceover. */
+  voice?: string;
+  /** Which steps can run on this computer; absent when the build cannot tell, which offers no local choice. */
+  local?: DirectLocalSteps;
 }
 
 export interface ProductionDirectStart {
@@ -277,6 +305,69 @@ export interface ProductionsPlanningApi {
   image(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia | null>>;
   /** Picks a PNG, JPEG or WebP in the native dialog and uploads it to Files; null when cancelled. */
   uploadImage?(): Promise<ProductionsResult<ProductionUploadedImage | null>>;
+  /**
+   * Product context: with no `paths` opens one native dialog for files and folders, else adds the dropped paths.
+   * Files upload to Files; a folder becomes the production's linked folder. Null when the dialog is cancelled.
+   */
+  addContext?(request: ProductionContextRequest): Promise<ProductionsResult<ProductionContextAdded | null>>;
+  /** Unlinks the production's linked folder. */
+  clearLinkedFolder?(ref: ProductionRef): Promise<ProductionsResult<null>>;
+  /** The production's linked folder, or null. */
+  linkedFolder?(ref: ProductionRef): Promise<ProductionsResult<string | null>>;
+  /** What the local scan of the linked folder found, for the user to review; null when no folder is linked. */
+  projectScan?(ref: ProductionRef): Promise<ProductionsResult<ProductionProjectScan | null>>;
+  /** Saves the reviewed scan into the brand kit, uploading the logo and page screenshots it asks for. */
+  importProject?(request: ProductionProjectImport): Promise<ProductionsResult<ProductionProjectImported>>;
+  /** The project screenshots uploaded for this production, best first. */
+  projectScreens?(ref: ProductionRef): Promise<ProductionsResult<string[]>>;
+}
+
+export interface ProductionProjectScan {
+  name?: string;
+  tagline?: string;
+  summary?: string;
+  copy: string[];
+  /** #RRGGBB. */
+  colors: string[];
+  fontFamily?: string;
+  /** The logo's file name, when the folder has one. */
+  logoName?: string;
+  /** Whether a static page was found to screenshot. */
+  hasPage: boolean;
+}
+
+export const productionProjectImportSchema = z
+  .object({
+    id: productionIdSchema,
+    colors: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).max(STUDIO_COMPOSITION_LIMITS.brandColorsMax),
+    fontFamily: z.string().trim().min(1).max(100).optional(),
+    logo: z.boolean(),
+    screenshots: z.boolean(),
+  })
+  .strict();
+export type ProductionProjectImport = z.infer<typeof productionProjectImportSchema>;
+
+export interface ProductionProjectImported {
+  screenFileIds: string[];
+  logoFileId: string | null;
+  /** Why a screenshot or the logo was left out, one line each. */
+  skipped: string[];
+  detail: ProductionDetail;
+}
+
+export const productionContextRequestSchema = z
+  .object({
+    id: productionIdSchema,
+    paths: z.array(z.string().min(1).max(4096)).max(50, 'Add up to 50 files or folders at a time.').optional(),
+  })
+  .strict();
+export type ProductionContextRequest = z.infer<typeof productionContextRequestSchema>;
+
+export interface ProductionContextAdded {
+  files: Array<{ fileId: string; name: string; image: boolean }>;
+  /** The folder now linked to the production, when one was picked. */
+  folder: string | null;
+  skipped: Array<{ name: string; reason: string }>;
 }
 
 export interface ProductionUploadedImage {

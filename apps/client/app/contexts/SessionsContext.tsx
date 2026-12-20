@@ -359,6 +359,9 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
   // Auto-disable expensive tools when switching notebooks
   const { setLLM, tools } = useLLM(useShallow(s => ({ setLLM: s.setLLM, tools: s.tools })));
   const previousSessionIdRef = useRef<string | null>(null);
+  // Set by changeSession so the Deep Research auto-disable effect can tell an explicit
+  // notebook open apart from a new chat swapping its optimistic id for the saved one.
+  const explicitSwitchTargetRef = useRef<string | null>(null);
   // Generation counter for workbench hydration; see the fetchFiles effect below.
   const hydrationSeqRef = useRef(0);
 
@@ -624,6 +627,7 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
       // has an optimistic id. Its eventual server-id replacement preserves selection.
       restorePreferredModel();
       setCurrentSession(session);
+      explicitSwitchTargetRef.current = sessionId;
       setCurrentSessionId(sessionId);
 
       // Initialize the new session immediately
@@ -637,9 +641,9 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
       // entry up to 30 min stale (ensureQueryData staleTime in app/hooks/data/sessions.ts).
       queryClient.invalidateQueries({ queryKey: ['sessions', sessionId] });
 
-      // Fire-and-forget on purpose: lastNotebookId feeds API chat routing (getSessionId in
-      // pages/api/chat.ts), session resumption, and Slack notebook resolution (notebook-manager
-      // in b4m-core/slack, which only ever reads it - a lost write is repaired by the next
+      // Fire-and-forget on purpose: lastNotebookId feeds API chat routing (resolveChatSessionId in
+      // server/chatCompletion/turns/chatTurnRoute.ts), session resumption, and Slack notebook resolution
+      // (notebook-manager in b4m-core/slack, which only ever reads it - a lost write is repaired by the next
       // web-app message, never by a Slack one). Awaiting would hold up the switch, and a toast
       // would interrupt a path the user is actively navigating.
       if (currentUserLastNotebookId !== sessionId) {
@@ -714,11 +718,20 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
   // explicitly enabled the tool for it
   useEffect(() => {
     const previousSessionId = previousSessionIdRef.current;
+    const isExplicitSwitch = explicitSwitchTargetRef.current === currentSessionId;
+    // Clear only on a match: a run for an earlier commit must not drop a switch that has not rendered yet.
+    if (isExplicitSwitch) explicitSwitchTargetRef.current = null;
 
     // Only disable if we actually switched sessions (not on initial load or new session creation)
     // Skip if the session ID hasn't changed
     // Skip if previousSessionId is null - this is a NEW session, not a switch
-    if (previousSessionId === currentSessionId || previousSessionId === null) {
+    // Skip an optimistic id too: a new chat swaps it for the saved id after the first send.
+    // Opening another notebook through changeSession while that send is pending is still a switch.
+    if (
+      previousSessionId === currentSessionId ||
+      previousSessionId === null ||
+      (isOptimisticId(previousSessionId) && !isExplicitSwitch)
+    ) {
       // Update the ref for next time but don't disable tools
       previousSessionIdRef.current = currentSessionId;
       return;

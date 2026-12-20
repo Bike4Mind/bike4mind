@@ -6,6 +6,7 @@ import type { ChatSession, ChatSessionSummary } from '@shared/chat';
 import type { SkillsScope, SkillsState } from '@shared/skills';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { setWorktreeByDefault } from './worktreeDefault';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';

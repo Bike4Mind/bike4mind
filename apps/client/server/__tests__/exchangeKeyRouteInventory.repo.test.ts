@@ -48,6 +48,9 @@ const ALLOWED_CONTRACTS = new Set([
   'getCompletionRunUsage',
   // Declares ai:generate, but its handler refuses an exchange key (REFUSING_ROUTES).
   'getCompletionRunEvaluation',
+  // Both declare AI scopes for MCP keys. Their handlers refuse exchange keys (REFUSING_ROUTES).
+  'getMcpConfirmation',
+  'withdrawMcpConfirmation',
   'raiseCompletionRunBudget',
   'synthesizeSpeech',
   'generateMusic',
@@ -96,6 +99,8 @@ const ALLOWED_CONTRACTS = new Set([
   'searchWeb',
   'fetchWebPage',
   'getCurrentWeather',
+  // Declares ai:generate for ordinary keys; verifyApiKey refuses an exchange key because its route passes no `allowExchangeKeys`.
+  'createSessionTurn',
   // Listed because they declare ai:generate; their handlers refuse an exchange key (REFUSING_ROUTES).
   'createDelegation',
   'getDelegation',
@@ -154,6 +159,7 @@ const ALLOWED_ENDPOINTS = [
   'GET /api/v1/image-jobs/:id',
   'GET /api/v1/image-models',
   'GET /api/v1/me',
+  'GET|DELETE /api/v1/mcp-confirmations/:id',
   'GET /api/v1/models',
   'GET|PATCH /api/v1/obligations/:id',
   'GET|POST /api/v1/obligations',
@@ -205,6 +211,7 @@ const ALLOWED_ENDPOINTS = [
   'POST /api/v1/tools/web-search',
   'POST /api/v1/transcriptions',
   'POST /api/v1/transcriptions/uploads',
+  'POST /api/v1/turns',
   'POST /api/v1/video-generations/:id/cancel',
   'POST /api/v1/voice/sessions',
   'POST /api/v1/voice/sessions/:id/end',
@@ -277,6 +284,7 @@ const REFUSING_ROUTES = [
   'v1/completion-runs/[runId]/evaluation.ts',
   'v1/delegations/[id].ts',
   'v1/delegations/index.ts',
+  'v1/mcp-confirmations/[id]/index.ts',
   'v1/obligations/[id].ts',
   'v1/obligations/index.ts',
 ];

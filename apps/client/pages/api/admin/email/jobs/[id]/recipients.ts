@@ -1,13 +1,12 @@
+import { emailJobRepository, emailSendAttemptRepository } from '@bike4mind/database';
 import {
-  emailJobRepository,
-  userRepository,
-  subscriberRepository,
-  emailPreferencesRepository,
-  emailSendAttemptRepository,
-} from '@bike4mind/database';
+  configuredInternalStaffDomains,
+  filterUnsubscribed,
+  resolveRecipientsFromFilter,
+} from '@bike4mind/server-utils/email/emailRecipients';
 import { adminApi } from '@server/middlewares/adminApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_READ } from '@bike4mind/common';
 
 interface RecipientWithStatus {
   id: string;
@@ -25,7 +24,7 @@ interface RecipientWithStatus {
  * Includes send status for each recipient.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {
   const { id } = req.query as { id: string };
@@ -51,118 +50,20 @@ const handler = adminApi({
     });
   }
 
-  // Build full recipient list (same logic as preview-recipients)
-  const recipients: RecipientWithStatus[] = [];
-  const seenEmails = new Set<string>();
-
-  // All registered users
-  if (recipientFilter.allUsers) {
-    const users = await userRepository.find({ deletedAt: null });
-    for (const user of users) {
-      if (user.email && user.emailVerified && !seenEmails.has(user.email.toLowerCase())) {
-        recipients.push({
-          id: user.id,
-          email: user.email,
-          name: user.name || user.email.split('@')[0],
-          type: 'user',
-          sendCount: 0,
-        });
-        seenEmails.add(user.email.toLowerCase());
-      }
-    }
-  }
-
-  // Specific users
-  if (recipientFilter.userIds?.length) {
-    for (const userId of recipientFilter.userIds) {
-      const user = await userRepository.findById(userId);
-      if (user?.email && !seenEmails.has(user.email.toLowerCase())) {
-        recipients.push({
-          id: user.id,
-          email: user.email,
-          name: user.name || user.email.split('@')[0],
-          type: 'user',
-          sendCount: 0,
-        });
-        seenEmails.add(user.email.toLowerCase());
-      }
-    }
-  }
-
-  // All subscribers
-  if (recipientFilter.allSubscribers || recipientFilter.all) {
-    const subs = await subscriberRepository.find({ deletedAt: null });
-    for (const sub of subs) {
-      if (sub.email && !seenEmails.has(sub.email.toLowerCase())) {
-        recipients.push({
-          id: sub.id,
-          email: sub.email,
-          name: sub.email.split('@')[0],
-          type: 'subscriber',
-          sendCount: 0,
-        });
-        seenEmails.add(sub.email.toLowerCase());
-      }
-    }
-  }
-
-  // Specific subscribers
-  if (recipientFilter.subscriberIds?.length) {
-    for (const subId of recipientFilter.subscriberIds) {
-      const sub = await subscriberRepository.findById(subId);
-      if (sub?.email && !seenEmails.has(sub.email.toLowerCase())) {
-        recipients.push({
-          id: sub.id,
-          email: sub.email,
-          name: sub.email.split('@')[0],
-          type: 'subscriber',
-          sendCount: 0,
-        });
-        seenEmails.add(sub.email.toLowerCase());
-      }
-    }
-  }
-
-  // Specific email addresses
-  if (recipientFilter.specificEmails?.length) {
-    for (const email of recipientFilter.specificEmails) {
-      const normalizedEmail = email.toLowerCase().trim();
-      if (normalizedEmail && normalizedEmail.includes('@') && !seenEmails.has(normalizedEmail)) {
-        recipients.push({
-          id: normalizedEmail, // Use email as ID for direct emails
-          email: normalizedEmail,
-          name: normalizedEmail.split('@')[0],
-          type: 'direct',
-          sendCount: 0,
-        });
-        seenEmails.add(normalizedEmail);
-      }
-    }
-  }
-
-  // Filter out unsubscribed
-  const eligibleRecipients: RecipientWithStatus[] = [];
-  for (const recipient of recipients) {
-    const prefs = await emailPreferencesRepository.findByEmail(recipient.email);
-
-    // No preferences = subscribed to everything
-    if (!prefs) {
-      eligibleRecipients.push(recipient);
-      continue;
-    }
-
-    // Check global unsubscribe
-    if (prefs.globalUnsubscribe) {
-      continue;
-    }
-
-    // Check category-specific unsubscribe
-    if (prefs.unsubscribedCategories.includes(job.category)) {
-      continue;
-    }
-
-    eligibleRecipients.push(recipient);
-  }
+  // The resolver the orchestrator sends with, so this list matches what a send reaches.
+  const resolved = await resolveRecipientsFromFilter(recipientFilter, {
+    staffDomains: configuredInternalStaffDomains(),
+  });
+  const recipients: RecipientWithStatus[] = resolved.map(recipient => ({
+    // Direct addresses have no stable id, so the address stands in for one.
+    id: recipient.type === 'direct' ? recipient.email : recipient.id,
+    email: recipient.email,
+    name: recipient.name,
+    type: recipient.type,
+    sendCount: 0,
+  }));
+  const eligibleEmails = new Set((await filterUnsubscribed(resolved, job.category)).map(eligible => eligible.email));
+  const eligibleRecipients = recipients.filter(recipient => eligibleEmails.has(recipient.email));
 
   // Apply search filter if provided
   let filteredRecipients = eligibleRecipients;

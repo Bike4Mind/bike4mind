@@ -1,3 +1,4 @@
+import type { ArtifactCompileRequest, ArtifactCompileResult } from './artifactCompile';
 import type { HostBridgeApi } from './hostBridge';
 import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
@@ -5,6 +6,8 @@ import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
+import type { DictationApi } from './dictation';
+import type { BobApi } from './bob';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
@@ -72,7 +75,9 @@ import type {
   CreationTool,
   ChatHeldRelay,
   ChatSessionMode,
+  ChatSessionExportFormat,
   ChatSessionExportResult,
+  ChatReplyExportResult,
   ChatSessionSummary,
   OrchestratorLabel,
   RaiseRunBudgetResult,
@@ -98,6 +103,7 @@ import type { PrActionResult, PrBarState, PrOption, PrSummaryEvent } from './pul
 import type { PrAutomationDefaults, PrDefaultKey } from './prAutomationDefaults';
 import type { ReviewRecordEvent } from './reviewStatus';
 import type { LocalContextFit, LocalContextSetting } from './localContextSetting';
+import type { LocalImageEndpointResult } from './localImageEndpoint';
 import type { SpawnLocation } from './spawnLocation';
 import type { SidebarSectionsState } from './sidebarSections';
 import type { ComposerDrafts } from './composerDrafts';
@@ -143,7 +149,7 @@ import type {
   TerminalInfo,
   TerminalsChangedEvent,
 } from './terminal';
-import type { UpdateInstallResult, UpdateState } from './update';
+import type { UpdateCheckResult, UpdateInstallResult, UpdateState } from './update';
 import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
@@ -232,6 +238,40 @@ export const IPC_CHANNELS = {
   libraryPage: 'library:page',
   libraryMedia: 'library:media',
   libraryLocate: 'library:locate',
+  dictationRequestAccess: 'dictation:request-access',
+  dictationOpenSettings: 'dictation:open-settings',
+  dictationTranscribe: 'dictation:transcribe',
+  bobAvailability: 'bob:availability',
+  bobStart: 'bob:start',
+  bobRead: 'bob:read',
+  bobQuota: 'bob:quota',
+  bobScreenshot: 'bob:screenshot',
+  bobReport: 'bob:report',
+  bobRechecks: 'bob:rechecks',
+  bobRecheck: 'bob:recheck',
+  bobPublishReport: 'bob:publish-report',
+  bobPublishComparison: 'bob:publish-comparison',
+  bobDownloadReport: 'bob:download-report',
+  bobWatch: 'bob:watch',
+  bobUnwatch: 'bob:unwatch',
+  bobPanels: 'bob:panels',
+  bobSavePanel: 'bob:save-panel',
+  bobDeletePanel: 'bob:delete-panel',
+  bobReaders: 'bob:readers',
+  bobSaveReader: 'bob:save-reader',
+  bobDeleteReader: 'bob:delete-reader',
+  bobClassify: 'bob:classify',
+  bobCompareStart: 'bob:compare-start',
+  bobCompareRead: 'bob:compare-read',
+  bobCompareCandidates: 'bob:compare-candidates',
+  bobCompareWatch: 'bob:compare-watch',
+  bobCompareUnwatch: 'bob:compare-unwatch',
+  bobHistory: 'bob:history',
+  bobUpdateRun: 'bob:update-run',
+  bobDeleteRun: 'bob:delete-run',
+  /** main -> renderer push of a watched run's progress. */
+  bobRunChanged: 'bob:run-changed',
+  bobComparisonChanged: 'bob:comparison-changed',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
   productionsCreate: 'productions:create',
@@ -249,6 +289,12 @@ export const IPC_CHANNELS = {
   productionsUpdateBrandKit: 'productions:update-brand-kit',
   productionsLibraryImages: 'productions:library-images',
   productionsUploadImage: 'productions:upload-image',
+  productionsAddContext: 'productions:add-context',
+  productionsClearLinkedFolder: 'productions:clear-linked-folder',
+  productionsLinkedFolder: 'productions:linked-folder',
+  productionsProjectScan: 'productions:project-scan',
+  productionsImportProject: 'productions:import-project',
+  productionsProjectScreens: 'productions:project-screens',
   productionsImage: 'productions:image',
   productionsEditor: 'productions:editor',
   productionsSaveTimeline: 'productions:save-timeline',
@@ -293,6 +339,9 @@ export const IPC_CHANNELS = {
   chatGetLocalContext: 'chat:get-local-context',
   chatSetLocalContext: 'chat:set-local-context',
   chatGetLocalContextFit: 'chat:get-local-context-fit',
+  /** The local image server Direct uses for key frames in local mode; see @shared/localImageEndpoint. */
+  chatGetLocalImageEndpoint: 'chat:get-local-image-endpoint',
+  chatSetLocalImageEndpoint: 'chat:set-local-image-endpoint',
   /** Where a suggested session starts (SpawnLocation); main pushes `chatSpawnLocation` when it changes. */
   chatGetSpawnLocation: 'chat:get-spawn-location',
   chatSetSpawnLocation: 'chat:set-spawn-location',
@@ -321,9 +370,15 @@ export const IPC_CHANNELS = {
   chatSetRolePolicy: 'chat:set-role-policy',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
+  chatExportReply: 'chat:export-reply',
+  chatRevealExport: 'chat:reveal-export',
+  chatSessionMarkdown: 'chat:session-markdown',
   chatExportLocalData: 'chat:export-local-data',
   chatListSessions: 'chat:list-sessions',
   chatCreateSession: 'chat:create-session',
+  chatTemporaryLeave: 'chat:temporary-leave',
+  chatTemporaryUndo: 'chat:temporary-undo',
+  chatTemporaryCommit: 'chat:temporary-commit',
   chatContinueAsLocalCopy: 'chat:continue-as-local-copy',
   chatUpdateProject: 'chat:update-project',
   chatPickProjectDirectory: 'chat:pick-project-directory',
@@ -369,6 +424,7 @@ export const IPC_CHANNELS = {
   chatDownloadArtifact: 'chat:download-artifact',
   /** main -> renderer push, one per publish step. */
   chatArtifactPublishProgress: 'chat:artifact-publish-progress',
+  artifactsCompile: 'artifacts:compile',
   chatListVideoJobs: 'chat:list-video-jobs',
   chatCancelVideoJob: 'chat:cancel-video-job',
   chatRecheckVideoJob: 'chat:recheck-video-job',
@@ -449,6 +505,8 @@ export const IPC_CHANNELS = {
   claudeImportSyncWeb: 'claude:sync-web',
   claudeImportDismissHint: 'claude:dismiss-hint',
   claudeImportWatchWebChat: 'claude:watch-web-chat',
+  claudeImportResolveWebParts: 'claude:resolve-web-parts',
+  claudeImportOpenWebPart: 'claude:open-web-part',
   /** main -> renderer push of the import state. */
   claudeImportStateChanged: 'claude:import-state-changed',
   /** main -> renderer push, batched: imported sessions were added or changed, so re-list. */
@@ -859,6 +917,8 @@ export interface CreateSessionRequest {
    * web sync is on and the send can be a web turn, and starts a local chat otherwise.
    */
   web?: NewWebChatRequest;
+  /** A Chat session that is deleted once the user leaves it; main never starts a web chat for one. */
+  temporary?: boolean;
 }
 
 /**
@@ -919,6 +979,8 @@ export interface DesktopApi {
   studio: StudioApi;
   host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
+  dictation: DictationApi;
+  bob: BobApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;
   getAppInfo(): Promise<AppInfo>;
@@ -941,8 +1003,11 @@ export interface DesktopApi {
   setTheme(mode: 'light' | 'dark' | 'system', backgroundColor: string): Promise<void>;
   update: {
     getState(): Promise<UpdateState>;
-    /** Resolves when the check finishes; the OUTCOME arrives on onStateChanged. */
-    check(): Promise<void>;
+    /**
+     * Resolves when the check finishes, with whether it reached the feed. What the feed said
+     * arrives on onStateChanged.
+     */
+    check(): Promise<UpdateCheckResult>;
     download(): Promise<void>;
     /** Hide the "update available" notice for this version only. Arrives back on onStateChanged. */
     dismiss(version: string): Promise<void>;
@@ -1085,6 +1150,10 @@ export interface DesktopApi {
     setLocalContext(setting: LocalContextSetting): Promise<LocalContextSetting>;
     /** Which local models each fixed size may not fit, by the memory estimate. */
     getLocalContextFit(): Promise<LocalContextFit>;
+    /** The local image server for Direct key frames, or null when unset. */
+    getLocalImageEndpoint(): Promise<string | null>;
+    /** Empty clears it; a refused URL keeps the old one and says why in `error`. */
+    setLocalImageEndpoint(endpoint: string): Promise<LocalImageEndpointResult>;
     /** Where a suggested session starts; see @shared/spawnLocation. */
     getSpawnLocation(): Promise<SpawnLocation>;
     setSpawnLocation(location: SpawnLocation): Promise<SpawnLocation>;
@@ -1137,13 +1206,25 @@ export interface DesktopApi {
      * with; null when they cancel. Local only, whichever host the session lives on.
      */
     confirmArchive(question: ArchiveQuestion): Promise<ArchiveAnswer | null>;
-    /** Save a conversation as Markdown or JSON, by the extension picked in the save dialog. Rejects on a write failure. */
-    exportSession(sessionId: string): Promise<ChatSessionExportResult>;
+    /** Save a conversation in `format` to a path picked in a save dialog. Rejects on a write failure. */
+    exportSession(sessionId: string, format: ChatSessionExportFormat): Promise<ChatSessionExportResult>;
+    /** Save one assistant reply, with its Sources block, as Markdown or Word picked in a save dialog. */
+    exportReply(sessionId: string, messageId: string): Promise<ChatReplyExportResult>;
+    /** Show a file `exportSession` or `exportReply` just saved in the OS file manager. Rejects for any other path. */
+    revealExport(path: string): Promise<void>;
+    /** The conversation as Markdown, the same text the Markdown export saves. */
+    sessionMarkdown(sessionId: string): Promise<string>;
     /** Export this account's local conversations, their files, and project memories into a selected folder. */
     exportLocalData(): Promise<ChatSessionExportResult>;
     listSessions(): Promise<ChatSessionSummary[]>;
     /** Start a Chat session: no project, the mode everything before this was. */
     createSession(request?: CreateSessionRequest): Promise<CreatedSession>;
+    /** The user left a temporary chat: it is hidden and waits to be deleted. False when it is not a temporary chat. */
+    leaveTemporarySession(sessionId: string): Promise<boolean>;
+    /** Undo a leave; true when the chat was still there to keep. */
+    undoTemporaryLeave(sessionId: string): Promise<boolean>;
+    /** The Undo window closed: delete the chat. A no-op once it was undone. */
+    commitTemporaryDeletion(sessionId: string): Promise<void>;
     /**
      * Copy a synced web chat into a new local conversation, leaving the synced one as it is.
      * `attachmentIds`: the refused send's files, copied into the new conversation.
@@ -1423,6 +1504,13 @@ export interface DesktopApi {
     onState(listener: (state: SimulatorViewState) => void): () => void;
     onFrame(listener: (frame: SimulatorFrame) => void): () => void;
   };
+  artifacts: {
+    /**
+     * Compile a React or recharts artifact into the document its sandboxed frame shows. The same
+     * content is compiled once. Never rejects: what stopped it comes back as the failure's kind.
+     */
+    compile(request: ArtifactCompileRequest): Promise<ArtifactCompileResult>;
+  };
   browser: {
     /** Draw this conversation's page at these bounds, or nothing. Returns what the bar draws. */
     setPane(request: BrowserPaneRequest): Promise<BrowserPaneState>;
@@ -1568,6 +1656,17 @@ export interface DesktopApi {
     onSessionsChanged(listener: () => void): () => void;
     /** Which chat this window shows (null for none), so a synced web chat is followed live. */
     watchWebChat(sessionId: string | null): Promise<void>;
+    /**
+     * Fetches the files and media of one mirrored web message that are not local yet; see
+     * main/claudeImport/webParts. An item that failed lately waits out a backoff unless `retry`.
+     */
+    resolveWebParts(
+      sessionId: string,
+      messageId: string,
+      retry?: boolean
+    ): Promise<import('./chat').ChatWebPartsResult>;
+    /** Opens an attached or generated web file in the default browser; false when it could not be signed. */
+    openWebPart(sessionId: string, messageId: string, ref: string): Promise<boolean>;
     onSessionUpdated(listener: (sessionId: string) => void): () => void;
   };
   pullRequests: {

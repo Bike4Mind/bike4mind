@@ -4,7 +4,7 @@ import { formatTokenCount, type SessionContextUsage } from '@client/app/hooks/us
 import { orange } from '@client/app/utils/themes/colors';
 import { visuallyHidden } from '@client/app/utils/a11yStyles';
 import type { AttachmentFitWarning } from '@client/app/hooks/useAttachmentFitWarning';
-import { STATUS_ITEM_HEIGHT } from './ComposerStatusLine';
+import { STATUS_HOVER_BG, STATUS_ITEM_HEIGHT } from './ComposerStatusLine';
 
 interface ContextUsageChipProps {
   /** The last completed turn's assembled context; null before the first turn. */
@@ -148,7 +148,11 @@ const ContextUsageChip: FC<ContextUsageChipProps> = ({ usage, modelName, inputOv
           whiteSpace: 'nowrap',
           color: COLORS[band],
           cursor: 'default',
-          '&:hover, &:focus-visible': { backgroundColor: 'var(--joy-palette-neutral-plainHoverBg)' },
+          // The hover of every item on the line (ComposerStatusLine); the grey text brightens like theirs.
+          '&:hover, &:focus-visible': {
+            backgroundColor: STATUS_HOVER_BG,
+            ...(band === 'normal' && { color: 'var(--joy-palette-text-primary)' }),
+          },
         }}
       >
         {/* Grey state: the icon colour the other status-line chips' decorators get (text.icon). */}

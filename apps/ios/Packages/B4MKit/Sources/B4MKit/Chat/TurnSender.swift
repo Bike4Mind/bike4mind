@@ -15,7 +15,8 @@ struct TurnSender: Sendable {
 
   /// The turns answer is returned unparsed, whatever its status, so a caller can map a refusal its own way.
   func send(_ request: ChatSendRequest) async throws -> (sessionID: String, response: AuthorizedRequester.Response) {
-    let modelID = try await model.modelID()
+    let (requester, isCurrent) = try await admit()
+    let modelID = try await model.modelID(requester: requester)
     var createdSessionID: String?
     let sessionID: String
     switch request.target {
@@ -39,6 +40,22 @@ struct TurnSender: Sendable {
     if let createdSessionID, (400..<500).contains(response.status) {
       _ = try? await requester.send(method: "DELETE", path: "api/sessions/\(createdSessionID)")
     }
+    guard await isCurrent() else { throw APIError.signedOut }
     return (sessionID, response)
+  }
+
+  /// Every request in one send uses the credential owner and server captured before the first read.
+  @MainActor
+  private func admit() throws -> (AuthorizedRequester, @MainActor @Sendable () -> Bool) {
+    guard let auth = requester.tokens as? AuthController else { return (requester, { true }) }
+    let session = auth.captureSession()
+    guard session.environment.baseURL == requester.baseURL, auth.isCurrent(session) else {
+      throw APIError.signedOut
+    }
+    return (
+      AuthorizedRequester(
+        baseURL: requester.baseURL, tokens: auth.scopedTokens(for: session), transport: requester.transport),
+      { auth.isCurrent(session) }
+    )
   }
 }

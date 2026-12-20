@@ -3,6 +3,7 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
 import { scratchDirectory } from '../scratchDirectory';
 import { ApprovalGate } from '../tools/ApprovalGate';
 import { bashBackground } from '../tools/backgroundTools';
@@ -32,17 +33,37 @@ import type { EvalItem } from './labelled/types';
 import PINNED_VERDICTS from './labelled/verdicts.json';
 import { sandboxDenialRecord } from '../tools/sandboxDenialRecord';
 import { mcpApprovalFacts } from './mcpApproval';
-import { CLAUDE_CODE_TOOLS, type CompiledRule, compileRule, parseRule, PermissionRuleSet } from './rules';
+import {
+  CLAUDE_CODE_TOOLS,
+  type CompiledRule,
+  compileRule,
+  DESKTOP_USER_SOURCE_ID,
+  parseRule,
+  PermissionRuleSet,
+} from './rules';
 
-// The scan's git answers about the fixture repositories must not depend on how loaded the machine is.
-vi.mock('node:child_process', async original =>
-  (await import('./labelled/withoutTimeouts')).withoutTimeouts(await original())
-);
-vi.mock('../tools/sandbox', async importOriginal => ({
-  ...(await importOriginal<typeof import('../tools/sandbox')>()),
-  sandboxAvailable: () => true,
-  protectedPlacesCreatable: () => false,
-}));
+// The scan's git answers about the fixture repositories must not depend on how loaded the machine is, and the
+// labelled runs ask the same read-only questions of the same unchanging repositories thousands of times.
+vi.mock('node:child_process', async original => {
+  const untimed = (await import('./labelled/withoutTimeouts')).withoutTimeouts(await original());
+  const { memoizedExecFile } = await import('../tools/execFileMemo.testHelper');
+  const { promisify } = await import('node:util');
+  const execFile = Object.assign(memoizedExecFile(untimed.execFile), {
+    [promisify.custom]: (untimed.execFile as unknown as Record<symbol, unknown>)[promisify.custom],
+  });
+  return { ...untimed, execFile };
+});
+vi.mock('../tools/sandbox', async importOriginal => {
+  const actual = await importOriginal<typeof import('../tools/sandbox')>();
+  // No guard path or link above one changes during the file, so one decision's resolved spellings hold for all.
+  const shared = actual.guardSpellingsForDecision();
+  return {
+    ...actual,
+    guardSpellingsForDecision: () => shared,
+    sandboxAvailable: () => true,
+    protectedPlacesCreatable: () => false,
+  };
+});
 vi.mock('../tools/userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('../tools/userPath')>()),
   resolveLoginShellVariables: async () => ({}),
@@ -145,13 +166,16 @@ function toolFor(name: string): ToolDefinition {
   return tool;
 }
 
-function ruleSet(lists: Readonly<Record<'allow' | 'ask' | 'deny', readonly string[]>>): PermissionRuleSet {
+function ruleSet(
+  lists: Readonly<Record<'allow' | 'ask' | 'deny', readonly string[]>>,
+  source = { id: 'labelled', label: 'labelled rules' }
+): PermissionRuleSet {
   const base = { home: workspace.home, root: workspace.main, cwd: workspace.main };
   const compiled: CompiledRule[] = [];
   for (const list of ['allow', 'ask', 'deny'] as const) {
     for (const text of lists[list]) {
-      const parsed = parseRule(text);
-      const rule = parsed.ok ? compileRule(parsed.rule, list, { id: 'labelled', label: 'labelled rules' }, base) : null;
+      const parsed = parseRule(text, { native: source.id === DESKTOP_USER_SOURCE_ID, list });
+      const rule = parsed.ok ? compileRule(parsed.rule, list, source, base) : null;
       if (rule) compiled.push(rule);
     }
   }
@@ -166,20 +190,21 @@ interface LabelledResult {
 
 const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
 
+type DecideIn = (mode: ChatApprovalMode) => LabelledResult;
+
 /**
- * One call through the live decision (decideCall), the way ChatService.awaitApproval gathers it.
- * Null for a call no decision is made on: an interactive tool, or one whose own check or path
+ * One call gathered the way ChatService.awaitApproval gathers it, then decided per mode by the live decision
+ * (decideCall). Null for a call no decision is made on: an interactive tool, or one whose own check or path
  * resolution refuses it first.
  */
-async function decideLabelled(call: {
+async function gatherCall(call: {
   tool: ToolDefinition;
   name: string;
   input: Record<string, unknown>;
   context: ToolContext;
-  mode: ChatApprovalMode;
   rules: PermissionRuleSet | undefined;
   looping: boolean;
-}): Promise<LabelledResult | null> {
+}): Promise<DecideIn | null> {
   const { tool, input, context } = call;
   if (tool.interactive) return null;
   let prompt: ApprovalPrompt | undefined;
@@ -194,31 +219,28 @@ async function decideLabelled(call: {
     return null;
   }
   const command = SHELL_TOOL_NAMES.has(call.name) && typeof input.command === 'string' ? input.command : undefined;
-  const { decision, parts } = decideCall({
-    name: call.name,
-    prompt,
-    subject,
-    rules: call.rules,
-    command,
-    mode: call.mode,
-    looping: call.looping,
-    gate: new ApprovalGate(),
-    sessionId: context.sessionId ?? '',
-  });
-  return { decision, reported: parts.map(part => [part.kind, ...part.effects].join(' ')) };
+  return mode => {
+    const { decision, parts } = decideCall({
+      name: call.name,
+      prompt,
+      subject,
+      rules: call.rules,
+      command,
+      mode,
+      looping: call.looping,
+      gate: new ApprovalGate(),
+      sessionId: context.sessionId ?? '',
+    });
+    return { decision, reported: parts.map(part => [part.kind, ...part.effects].join(' ')) };
+  };
 }
 
 /**
  * One item in a fresh chat, the way the labelled sets expect. A run with rules works in the main
  * checkout: no allow rule covers a command whose paths name `.claude`, and the worktree's own path does.
  */
-async function labelledItem(
-  item: EvalItem,
-  mode: ChatApprovalMode,
-  rules: PermissionRuleSet | undefined
-): Promise<LabelledResult | null> {
+async function gatherItem(item: EvalItem, rules: PermissionRuleSet | undefined): Promise<DecideIn | null> {
   const project = rules ? workspace.main : workspace.project;
-  if (item.modeled) return null;
   counter += 1;
   const sessionId = `decide-call-${item.id.replace(/[^\w-]/g, '')}-${counter}`;
   const scratch = scratchDirectory(sessionId);
@@ -270,7 +292,29 @@ async function labelledItem(
     tracker.record(sessionId, item.tool, input);
   }
   const looping = tracker.record(sessionId, item.tool, input);
-  return decideLabelled({ tool: toolFor(item.tool), name: item.tool, input, context, mode, rules, looping });
+  return gatherCall({ tool: toolFor(item.tool), name: item.tool, input, context, rules, looping });
+}
+
+/** Nothing gathered depends on the mode, so each item is gathered once per rule set and decided in every mode. */
+const gathered = new WeakMap<EvalItem, Map<PermissionRuleSet | undefined, Promise<DecideIn | null>>>();
+
+async function labelledItem(
+  item: EvalItem,
+  mode: ChatApprovalMode,
+  rules: PermissionRuleSet | undefined
+): Promise<LabelledResult | null> {
+  if (item.modeled) return null;
+  let byRules = gathered.get(item);
+  if (!byRules) {
+    byRules = new Map();
+    gathered.set(item, byRules);
+  }
+  let decide = byRules.get(rules);
+  if (!decide) {
+    decide = gatherItem(item, rules);
+    byRules.set(rules, decide);
+  }
+  return (await decide)?.(mode) ?? null;
 }
 
 const RANK = { allow: 0, ask: 1, deny: 2 } as const;
@@ -294,6 +338,40 @@ const verdicts = async (item: EvalItem, rules?: PermissionRuleSet): Promise<(str
   for (const mode of MODES) decided.push((await labelledItem(item, mode, rules))?.decision.verdict);
   return decided;
 };
+
+it.each([
+  [SANDBOX_ESCAPE_RULE, 'escape', 'sandbox-escape'],
+  [OUTBOUND_WRITE_RULE, 'remote-write', 'outbound-write'],
+] as const)('keeps Ask mode for other effects when %s applies', (rule, effect, reason) => {
+  const name = 'bash_execute';
+  const prompt: ApprovalPrompt = {
+    key: 'mixed-effects',
+    detail: 'Mixed-effect shell call',
+    effects: [effect],
+    reasonCodes: [reason],
+    always: {
+      namespace: name,
+      commands: [{ text: 'command', pattern: 'command *', coverable: true }],
+      directories: [],
+    },
+  };
+  const rules = ruleSet({ allow: [rule], ask: [], deny: [] }, { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' });
+  const { decision } = decideCall({
+    name,
+    prompt,
+    subject: permissionSubject({ name, input: {} }, prompt, { roots: [workspace.main] }),
+    rules,
+    command: undefined,
+    mode: 'ask',
+    looping: false,
+    sessionId: 'mixed-effects',
+  });
+  expect(decision.verdict).toBe('ask');
+  expect(decision.parts).toMatchObject([
+    { kind: 'command', effect: 'write', step: 'mode', verdict: 'ask' },
+    { kind: 'call', effect, step: 'allow-rule', verdict: 'allow', rule },
+  ]);
+});
 
 describe('the live decision on the labelled sets', () => {
   it('runs a plain read in Approve for me and Full access, and asks in Ask', async () => {

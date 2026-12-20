@@ -116,13 +116,39 @@ describe('SandboxOrchestrator', () => {
       }
     });
 
-    it('returns unsandboxed when runtime is null', () => {
-      const orchestrator = new SandboxOrchestrator(enabledConfig(), null);
+    it('returns unsandboxed when runtime is null and allowUnsandboxedCommands is true', () => {
+      const orchestrator = new SandboxOrchestrator(enabledConfig({ allowUnsandboxedCommands: true }), null);
       const decision = orchestrator.shouldSandbox('ls -la', '/tmp');
       expect(decision.type).toBe('unsandboxed');
       if (decision.type === 'unsandboxed') {
         expect(decision.reason).toContain('not available');
       }
+    });
+
+    it('blocks when runtime is null and allowUnsandboxedCommands is false', () => {
+      const orchestrator = new SandboxOrchestrator(enabledConfig({ allowUnsandboxedCommands: false }), null);
+      const decision = orchestrator.shouldSandbox('ls -la', '/tmp');
+      expect(decision.type).toBe('blocked');
+      if (decision.type === 'blocked') {
+        expect(decision.reason).toContain('no sandbox runtime is available');
+        expect(decision.reason).toContain('unsandboxed commands are not allowed');
+        expect(decision.reason).toContain('allowUnsandboxedCommands');
+      }
+    });
+
+    it('still sandboxes when a runtime is present and allowUnsandboxedCommands is false', () => {
+      const orchestrator = new SandboxOrchestrator(
+        enabledConfig({ allowUnsandboxedCommands: false }),
+        createMockRuntime()
+      );
+      const decision = orchestrator.shouldSandbox('ls -la', '/tmp');
+      expect(decision.type).toBe('sandbox');
+    });
+
+    it('leaves a disabled sandbox unsandboxed without a runtime, whatever allowUnsandboxedCommands says', () => {
+      const config = enabledConfig({ mode: 'disabled', enabled: false, allowUnsandboxedCommands: false });
+      const orchestrator = new SandboxOrchestrator(config, null);
+      expect(orchestrator.shouldSandbox('ls -la', '/tmp').type).toBe('unsandboxed');
     });
 
     it('handles commands with env var prefixes', () => {

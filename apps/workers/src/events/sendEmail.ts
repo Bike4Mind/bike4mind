@@ -42,7 +42,7 @@ async function readOffloadedBody(key: string): Promise<StoredMailBody> {
 }
 
 const deliver = withEventContext(async (event, logger) => {
-  const { to, subject, body, bodyRef, text, headers, attachments, category, mirror, logRecipient, ref } =
+  const { to, subject, body, bodyRef, text, headers, from, replyTo, attachments, category, mirror, logRecipient, ref } =
     EmailEvents.Send.schema.parse(event.properties);
   // Mail published with logRecipient: false keeps its address out of this worker's logs too.
   const loggedTo = logRecipient === false ? '[redacted]' : to;
@@ -75,6 +75,8 @@ const deliver = withEventContext(async (event, logger) => {
     html: string;
     text?: string;
     headers?: typeof headers;
+    from?: string;
+    replyTo?: string;
     attachments?: {
       filename: string;
       content: Buffer;
@@ -86,6 +88,8 @@ const deliver = withEventContext(async (event, logger) => {
   };
   if (content.text !== undefined) emailData.text = content.text;
   if (headers) emailData.headers = headers;
+  if (from !== undefined) emailData.from = from;
+  if (replyTo !== undefined) emailData.replyTo = replyTo;
 
   // If attachments are provided, convert base64 strings back to buffers
   if (attachments && attachments.length > 0) {
@@ -107,7 +111,9 @@ const deliver = withEventContext(async (event, logger) => {
     throw new Error('Email delivery failed');
   }
   logger.info('Email delivered successfully', { to: loggedTo, subject, messageId: result.messageId });
-  if (ref) await recordEmailDeliveryOutcome(ref, { ok: true, at: new Date() });
+  // The message id is what SES bounce and complaint events are matched back by (queueHandlers/sesFeedback.ts).
+  if (ref)
+    await recordEmailDeliveryOutcome(ref, { ok: true, at: new Date(), messageId: result.messageId || undefined });
 });
 
 /** The System Health test email: sent by the transport this worker delivers with, result returned to the caller. */

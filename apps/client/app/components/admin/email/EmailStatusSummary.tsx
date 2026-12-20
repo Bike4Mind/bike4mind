@@ -74,6 +74,8 @@ export default function EmailStatusSummary({ jobId }: EmailStatusSummaryProps) {
     pending: rawPending,
     processing: rawProcessing,
     cancelled: rawCancelled,
+    bounced: rawBounced = 0,
+    complained: rawComplained = 0,
     testEmails,
     jobMetrics,
   } = summary;
@@ -85,6 +87,8 @@ export default function EmailStatusSummary({ jobId }: EmailStatusSummaryProps) {
   const pending = excludeTest ? rawPending - (testEmails?.pending || 0) : rawPending;
   const processing = excludeTest ? rawProcessing - (testEmails?.processing || 0) : rawProcessing;
   const cancelled = excludeTest ? rawCancelled - (testEmails?.cancelled || 0) : rawCancelled;
+  const bounced = excludeTest ? rawBounced - (testEmails?.bounced || 0) : rawBounced;
+  const complained = excludeTest ? rawComplained - (testEmails?.complained || 0) : rawComplained;
 
   // Calculate percentages for progress bar
   const getPercentage = (value: number) => (total > 0 ? (value / total) * 100 : 0);
@@ -144,6 +148,12 @@ export default function EmailStatusSummary({ jobId }: EmailStatusSummaryProps) {
             <StatusCard label="Processing" value={processing} testValue={testEmails?.processing} color="primary" />
             {cancelled > 0 && (
               <StatusCard label="Cancelled" value={cancelled} testValue={testEmails?.cancelled} color="neutral" />
+            )}
+            {bounced > 0 && (
+              <StatusCard label="Bounced" value={bounced} testValue={testEmails?.bounced} color="danger" />
+            )}
+            {complained > 0 && (
+              <StatusCard label="Complained" value={complained} testValue={testEmails?.complained} color="warning" />
             )}
           </Stack>
         </Box>

@@ -18,11 +18,13 @@ import {
   resolveRequestClient,
   serializeSessionTurnEvent,
   type IUserDocument,
+  type ChatToolMode,
   type SessionTurnComposerOptions,
   type SessionTurnRequest,
   type SessionTurnStreamEvent,
 } from '@bike4mind/common';
 import { User, connectDB, mongoose, questRepository } from '@bike4mind/database';
+import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { Logger } from '@bike4mind/observability';
 import { ClientMessageSender } from '@bike4mind/utils';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
@@ -39,18 +41,32 @@ import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRa
 import { NO_COMPLETION_QUOTA, type CompletionQuotaGrant } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
+import { isMcpKey } from '@server/mcp/hosted/credential';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
+import { recommendTools } from '@client/app/utils/toolRecommender';
 import { getStaticOptions, processQuest } from '@server/queueHandlers/questProcessor';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { handleQuestProcessingFailure } from '../internal/route';
 import { createSessionTurn, runSessionTurnGates, type SessionTurnCaller } from '../turns/sessionTurnCore';
+import {
+  MCP_KEY_TURN_FLAGS,
+  assertMcpKeyOwnsNotebook,
+  createTurnNotebook,
+  mcpKeyDeniedTools,
+} from '../turns/turnPolicy';
 import { logApiKeyUsageOnResponse } from './apiKeyUsageLog';
 import { desktopDirectoryTool, desktopShellTool, registerDesktopShellResultRoute } from './desktopShellTool';
 import { bodyParserErrorHandler, requestIdFrom, toJsonError } from './preStreamErrors';
-import { TurnReplyDiffer, createTurnFrameTee, type QuestSnapshot } from './turnFrameStream';
+import {
+  TurnReplyDiffer,
+  createTurnFrameTee,
+  isQuestOutcomeErrorCode,
+  isTerminalQuestStatus,
+  type QuestSnapshot,
+} from './turnFrameStream';
 
 /**
- * Public `POST /api/v1/turns` (sessionTurns.contract.ts): adds a turn to an existing session through
+ * Public `POST /api/v1/turns` (sessionTurns.contract.ts): adds a turn to a session, or to a new one, through
  * the web composer's pipeline (the same gates as /api/ai/llm, then ChatCompletionInvoke) and runs the
  * quest in this process, teeing its websocket frames into an SSE stream for the caller. The web app
  * and other devices still get every frame over the websocket.
@@ -122,6 +138,28 @@ function toInvokeBody(body: SessionTurnRequest, composer?: SessionTurnComposerOp
   };
 }
 
+/**
+ * What `tool_mode` does to the invoke body, as /api/chat does: `fast` offers no tools; `smart` offers the
+ * tools recommended for the message. Both leave mementos, agents and artifacts off. Spread after the
+ * composer's fields, so an explicit `tool_mode` wins over them.
+ */
+function toolModeFields(toolMode: ChatToolMode | undefined, message: string) {
+  if (toolMode === 'fast') {
+    return { toolMode, tools: [], enableMementos: false, enableAgents: false, enableArtifacts: false };
+  }
+  if (toolMode === 'smart') {
+    const tools = recommendTools(message).map(recommendation => recommendation.tool);
+    return {
+      toolMode,
+      ...(tools.length > 0 ? { tools } : {}),
+      enableMementos: false,
+      enableAgents: false,
+      enableArtifacts: false,
+    };
+  }
+  return {};
+}
+
 async function storedSnapshot(questId: string): Promise<QuestSnapshot | null> {
   const quest = await questRepository.findById(questId);
   if (!quest) return null;
@@ -184,10 +222,16 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       const parsed = SessionTurnRequestSchema.safeParse(req.body);
       if (!parsed.success) throw new UnprocessableEntityError(formatZodError(parsed.error));
       const body = parsed.data;
+      if (Boolean(body.session_id) === Boolean(body.new_session)) {
+        throw new UnprocessableEntityError('Send exactly one of session_id or new_session.');
+      }
 
       let authResult;
       try {
-        authResult = await resolveContractAuth(headers, createSessionTurnContract);
+        authResult = await resolveContractAuth(headers, createSessionTurnContract, {
+          allowMcpKeys: true,
+          allowNativeAppSession: true,
+        });
       } catch (authError) {
         logger.warn('[TURNS] Authentication failed', { error: serializeError(authError) });
         throw authError instanceof HTTPError
@@ -215,10 +259,14 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         });
         caller = { user: await loadKeyOwner(apiKeyInfo), apiKeyInfo, logger };
       } else {
-        await checkRateLimit(authResult.userId, source, { client: resolveRequestClient(headers) });
+        // Native app turns follow /api/chat's limits: the per-minute tier limiter only.
+        if (!authResult.user.nativeAppSession) {
+          await checkRateLimit(authResult.userId, source, { client: resolveRequestClient(headers) });
+        }
         caller = { user: authResult.user.user, logger };
       }
       const { user, apiKeyInfo } = caller;
+      const mcpKey = isMcpKey(apiKeyInfo);
       const rawComposer: unknown = req.body?.composer;
       if (rawComposer !== undefined && apiKeyInfo)
         throw new ForbiddenError('composer options are only available to signed-in sessions.');
@@ -243,23 +291,56 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         billingOrganizationId,
         responseHeaders: res,
         admit: { holdSlot: true },
+        enforceKeyMonthlySpendCap: true,
       });
 
-      const { quest, questStartParams, sessionId, asyncPromises } = await createSessionTurn({
-        caller,
-        billingOrganizationId,
-        body: toInvokeBody(body, composer),
-        sessionId: body.session_id,
-        lookupSession: {
-          fabFileIds: composer?.fabFileIds ?? body.fab_file_ids,
-          messageFileIds: composer?.messageFileIds ?? body.message_file_ids,
-          messageOnlyFileIds: composer?.messageOnlyFileIds,
-          origin: resolveSessionOrigin({ apiKeyInfo, headers: req.headers }),
-        },
-        injectBaseIdentity: true,
-        updateLastNotebook: true,
-        publicLakes: body.public_lakes,
-      });
+      const origin = resolveSessionOrigin({ apiKeyInfo, headers: req.headers });
+      if (mcpKey && body.session_id) await assertMcpKeyOwnsNotebook(caller, body.session_id);
+      // An MCP key with no tool_mode runs without tools.
+      const toolMode = body.tool_mode ?? (mcpKey ? 'fast' : undefined);
+      let createdNotebookId: string | undefined;
+      if (body.new_session) {
+        createdNotebookId = (await createTurnNotebook(caller, origin)).id;
+        logger.info(`POST ${TURNS_ENDPOINT} created notebook ${createdNotebookId}`);
+      }
+
+      let turn: Awaited<ReturnType<typeof createSessionTurn>>;
+      try {
+        turn = await createSessionTurn({
+          caller,
+          billingOrganizationId,
+          body: {
+            ...toInvokeBody(body, composer),
+            ...toolModeFields(toolMode, body.message),
+            ...(body.skip_auto_offers !== undefined ? { skipAutoOffers: body.skip_auto_offers } : {}),
+            ...(mcpKey ? MCP_KEY_TURN_FLAGS : {}),
+          },
+          sessionId: (createdNotebookId ?? body.session_id)!,
+          ...(mcpKey ? { deniedTools: mcpKeyDeniedTools(caller, toolMode === 'fast') } : {}),
+          lookupSession: {
+            fabFileIds: composer?.fabFileIds ?? body.fab_file_ids,
+            messageFileIds: composer?.messageFileIds ?? body.message_file_ids,
+            messageOnlyFileIds: composer?.messageOnlyFileIds,
+            origin,
+          },
+          injectBaseIdentity: true,
+          updateLastNotebook: !createdNotebookId && !mcpKey,
+          publicLakes: body.public_lakes,
+        });
+      } catch (error) {
+        // Best-effort: cleanup must not mask the original error.
+        if (createdNotebookId) {
+          try {
+            await sessionRepository.delete(createdNotebookId);
+          } catch (cleanupError) {
+            logger.warn(`Failed to remove notebook ${createdNotebookId} after a rejected turn`, {
+              error: serializeError(cleanupError),
+            });
+          }
+        }
+        throw error;
+      }
+      const { quest, questStartParams, sessionId, asyncPromises } = turn;
       const questId = quest.id;
       logger.updateMetadata({ questId, sessionId });
       if (composer) {
@@ -283,21 +364,36 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       write(SSE_KEEPALIVE);
       write(buildMetaEvent(requestId));
       heartbeat = setInterval(() => write(SSE_KEEPALIVE), HEARTBEAT_INTERVAL_MS);
-      write({ type: 'turn', quest_id: questId, session_id: sessionId });
-
       const differ = new TurnReplyDiffer(questId);
       // Frames carry no errorCode, so the closing events come from the stored quest, read once the
       // processing has returned. A terminal frame is not used: the cancellation watcher sends its
       // 'stopped' frame from a reload whose replies can predate the final saved text. A failed read
       // leaves the turn unsettled, which the end of the handler reports.
-      const settleFromStore = async () => {
+      const readStoredSnapshot = async () => {
         try {
-          const stored = await storedSnapshot(questId);
-          if (stored) differ.settle(stored).forEach(event => write(event));
+          return await storedSnapshot(questId);
         } catch (error) {
           logger.warn('[TURNS] Settle read failed', { error: serializeError(error) });
+          return null;
         }
       };
+      // A known refusal has already settled and has no worker. Reuse the closing read to include
+      // the persisted error code in the first event. An admitted turn still sends its IDs immediately.
+      const refusedBeforeDispatch = !questStartParams && quest.type === 'error' && isTerminalQuestStatus(quest.status);
+      const refusalSnapshot = refusedBeforeDispatch ? await readStoredSnapshot() : null;
+      const refusalMessage = refusalSnapshot?.reply ?? quest.reply;
+      const refusalCode = refusalSnapshot?.errorCode;
+      write({
+        type: 'turn',
+        quest_id: questId,
+        session_id: sessionId,
+        ...(refusedBeforeDispatch && {
+          refusal: {
+            ...(refusalMessage && { message: refusalMessage }),
+            ...(isQuestOutcomeErrorCode(refusalCode) && { error_code: refusalCode }),
+          },
+        }),
+      });
 
       if (questStartParams) {
         const params = questStartParams;
@@ -314,7 +410,8 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         const task = processQuest(params, logger, {
           clientMessageSender: tee,
           ...(body.desktop_shell &&
-            !apiKeyInfo && {
+            !apiKeyInfo &&
+            toolMode !== 'fast' && {
               desktopTools: [
                 desktopShellTool(questId, user.id, disconnected.signal, write),
                 ...(body.desktop_directory ? [desktopDirectoryTool(questId, user.id, disconnected.signal, write)] : []),
@@ -326,9 +423,8 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         track(task);
         await task;
       }
-      // When invoke settled the quest itself (an access or credit refusal), nothing was dispatched
-      // and the stored quest already holds the outcome.
-      await settleFromStore();
+      const settled = refusedBeforeDispatch ? refusalSnapshot : await readStoredSnapshot();
+      if (settled) differ.settle(settled).forEach(event => write(event));
 
       if (!differ.isSettled) {
         logger.error('[TURNS] Quest still unfinished after processing returned');

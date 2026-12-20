@@ -14,7 +14,7 @@
  *   IF(visible > 0, age, 0) because SQS stops publishing the age metric on an empty queue;
  *   the known residuals are documented at the age alarms below.
  *
- * Stage-gated: Only deployed to `dev` and `production` stages.
+ * Stage-gated: Only deployed to the `production` stage.
  * Set ENABLE_MONITORING=true to opt in for other stages.
  */
 
@@ -83,6 +83,7 @@ import {
 } from './eventBus';
 import { emailIngestionQueueDLQ, emailAnalysisQueueDLQ } from './emailIngestion';
 import { emailBatchQueueDLQ, emailJobQueueDLQ } from './emailMarketing';
+import { sesFeedbackQueueDLQ } from './sesFeedback';
 import {
   isMonitoredStage as _isMonitoredStage,
   bindDlqAlarmDimensions,
@@ -109,7 +110,7 @@ import { refusedRequestRuleName, type RefusedRequestRuleKind } from './refusedRe
 import { callableFunctionRuntime, createCallableFunctionRuntimeAlarms } from './callableFunctionRuntime';
 import { serviceHealthAlarmTopic } from './serviceHealthAlarms';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 /**
@@ -684,6 +685,16 @@ if (isMonitoredStage) {
       displayName: 'Young Account Spend Alert',
       application: 'Signup',
       queue: youngAccountSpendAlertDeadLetter.queue,
+    });
+  }
+
+  // Exists only on stages that send campaign mail (infra/sesFeedback.ts).
+  if (sesFeedbackQueueDLQ) {
+    createDlqAlarms({
+      label: 'ses-feedback',
+      displayName: 'SES Feedback',
+      application: 'EmailMarketing',
+      queue: sesFeedbackQueueDLQ,
     });
   }
 

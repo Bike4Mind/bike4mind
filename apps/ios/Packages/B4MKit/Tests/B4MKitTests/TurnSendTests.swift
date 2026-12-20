@@ -66,6 +66,18 @@ final class ChatSendWireTests: XCTestCase {
     XCTAssertFalse(receipt.isRefused)
   }
 
+  func testTurnEventReturnsARefusalBeforeAnyCompletionFrames() throws {
+    let line =
+      #"data: {"type":"turn","quest_id":"q9","session_id":"s9","refusal":{"message":"No credits","error_code":"insufficient_credits"}}"#
+    let receipt = try ChatSendWire.receipt(status: 200, body: Data(line.utf8), sessionID: "x")
+    XCTAssertTrue(ChatSendWire.endsRead(line))
+    XCTAssertTrue(receipt.isRefused)
+    XCTAssertEqual(receipt.questID, "q9")
+    XCTAssertEqual(receipt.sessionID, "s9")
+    XCTAssertEqual(receipt.errorCode?.rawValue, "insufficient_credits")
+    XCTAssertEqual(receipt.message, "No credits")
+  }
+
   func testStreamWithoutATurnIsTransient() {
     let bodies = [
       "",
@@ -310,6 +322,38 @@ final class TurnSenderTests: XCTestCase {
 
   private func paths(_ rig: Rig) async -> [String] {
     await rig.transport.requests.map { "\($0.httpMethod ?? "") \($0.url?.path() ?? "")" }
+  }
+
+  @MainActor
+  func testEndingTheAdmittedSessionStopsTheSendAfterNotebookCreation() async throws {
+    let store = InMemoryTokenStore()
+    try store.setRefreshToken("test-refresh")
+    let authTransport = FakeTransport { _ in
+      (200, Fixtures.json(["accessToken": Self.user, "refreshToken": "test-refresh"]))
+    }
+    let auth = AuthController(
+      environment: .production, tokenStore: store, transport: authTransport,
+      biometricGate: FakeBiometricGate(succeeds: true), preferences: Fixtures.isolatedDefaults())
+    auth.restore()
+    let transport = FakeTransport { request in
+      switch request.url?.path() {
+      case "/api/v1/client-config": return (200, F.config())
+      case "/api/v1/sessions":
+        await auth.sessionRejected()
+        return F.ok(#"{"id":"s-new"}"#)
+      default: return (404, Data())
+      }
+    }
+    let client = APIClient(baseURL: auth.environment.baseURL, tokens: auth, transport: transport)
+
+    do {
+      _ = try await client.sendChatMessage(ChatSendRequest(message: "Hi", target: .newConversation))
+      XCTFail("A send must stop when its admitted session ends")
+    } catch {
+      XCTAssertEqual(error as? APIError, .signedOut)
+    }
+    let requests = await transport.requests
+    XCTAssertEqual(requests.compactMap { $0.url?.path() }, ["/api/v1/client-config", "/api/v1/sessions"])
   }
 
   func testAnExistingSessionIsOneTurnPostPlusConfigWhenUncached() async throws {

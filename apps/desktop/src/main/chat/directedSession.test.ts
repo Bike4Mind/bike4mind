@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildDirectorSystemContext, directorContextLead } from '@bike4mind/common';
-import { DIRECT_ONE_TURN_RULE, loadDirectorBriefing, withDirectorContext } from './directedSession';
+import {
+  DIRECT_ONE_TURN_RULE,
+  directLocalStepsRule,
+  loadDirectorBriefing,
+  withDirectorContext,
+} from './directedSession';
 
 const ID = 'a'.repeat(24);
 
@@ -16,6 +21,38 @@ describe('directed session', () => {
     const content = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined).content);
     expect(content).toMatch(/When a message asks for a new or changed cut, carry the work .* in this one\s+turn/);
     expect(content).toMatch(/never end the turn while a tool reports jobs still running/i);
+  });
+
+  it('appends the project kit after the director context', () => {
+    const message = withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, [], null, 'Project kit: x');
+    expect(message.content).toBe(`base\n\n${buildDirectorSystemContext(ID)} ${DIRECT_ONE_TURN_RULE}\n\nProject kit: x`);
+  });
+
+  it('points the linked-folder line at the kit when one is carried', () => {
+    const withKit = String(
+      withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, [], '/tmp/app', 'Project kit: x').content
+    );
+    expect(withKit).toContain('/tmp/app. You have no file access to it');
+    expect(withKit).toContain('the project kit below holds what was read from it');
+    expect(withKit.endsWith('\n\nProject kit: x')).toBe(true);
+    const without = String(
+      withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, [], '/tmp/app').content
+    );
+    expect(without).toContain('You have no file access to it, so do not try to read it.');
+    expect(without).not.toContain('project kit');
+  });
+
+  it('carries no project kit for an undirected session', () => {
+    const message = { role: 'system' as const, content: 'base' };
+    expect(withDirectorContext(message, undefined, undefined, [], '/tmp/app', 'Project kit: x')).toBe(message);
+  });
+
+  it('tells the director which steps run locally, and nothing when none do', () => {
+    const local = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, ['clips']).content);
+    expect(local.endsWith(directLocalStepsRule(['clips']))).toBe(true);
+    expect(local).toMatch(/run on the user's computer and spend no credits: clips/);
+    const cloud = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, []).content);
+    expect(cloud).toBe(`base\n\n${buildDirectorSystemContext(ID)} ${DIRECT_ONE_TURN_RULE}`);
   });
 
   it('leaves an undirected session alone', () => {

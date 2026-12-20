@@ -421,7 +421,7 @@ describe.each([TEST_SCENE, TAVERN_SCENE, OFFICE_SCENE, AQUARIUM_SCENE] as SceneD
       chat().getSession.mockImplementation(async (id: string) => bash(id));
       await renderScene(props([agentFixture('n1', 'needs-you')], { inSceneDecisions: true }));
       expect(bubble().dataset.askState).toBe('waiting');
-      expect(el(`orchestrator-${scene.id}-bubble-n1-ask`).textContent).toBe('bash_execute pnpm test --filter api');
+      expect(el(`orchestrator-${scene.id}-bubble-n1-ask`).textContent).toBe('Run pnpm test --filter api');
       expect(el(`orchestrator-${scene.id}-bubble-n1-state`).textContent).toBe('Waiting');
     });
 

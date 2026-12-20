@@ -1,3 +1,4 @@
+import { isWebToolCallId } from '@shared/claudeImport';
 import { useState, type MouseEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -14,7 +15,7 @@ import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import { chatAllowLabel } from './approvalModes';
+import { CHAT_ALLOW_LABEL, chatApprovalScope, defaultsToChatApproval } from './approvalModes';
 import type { ColorPaletteProp, VariantProp } from '@mui/joy/styles';
 import type {
   ChatApprovalAnswer,
@@ -25,7 +26,13 @@ import type {
   ChatToolNotice,
   ChatToolStatus,
 } from '@shared/chat';
-import type { RememberedLaunch } from '@shared/permissions';
+import {
+  OUTBOUND_WRITE_RULE,
+  SANDBOX_ESCAPE_RULE,
+  OUTSIDE_SANDBOX_RULE,
+  isDesktopWideShellRule,
+  type RememberedLaunch,
+} from '@shared/permissions';
 import { REQUEST_DIRECTORY_TOOL_NAME } from '@shared/directoryRequest';
 import { isMcpConfigToolName, MCP_UPDATE_SERVER_TOOL_NAME, parseMcpServerRequest } from '@shared/mcp';
 import { ASK_USER_TOOL_NAME, parseOutcome, parseQuestions } from '@shared/questions';
@@ -213,7 +220,19 @@ function siteHosts(rules: readonly string[]): string | null {
   return hosts.length > 0 && hosts.every(host => host !== null) ? hosts.join(', ') : null;
 }
 
-function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
+const DESKTOP_SHELL_RULE_COPY = {
+  [SANDBOX_ESCAPE_RULE]: { label: 'Always allow outside the sandbox', scope: 'runs outside the sandbox' },
+  [OUTBOUND_WRITE_RULE]: { label: 'Always allow sending data', scope: 'outbound shell writes to any host or service' },
+  [OUTSIDE_SANDBOX_RULE]: {
+    label: 'Always allow outside the sandbox',
+    scope: 'runs outside the sandbox, including directly invoked scripts written in a chat',
+  },
+};
+
+function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChatAllowance: boolean }) {
+  const selectableRules = call.approvalRules ?? [];
+  const desktopWide = selectableRules.filter(isDesktopWideShellRule);
+  const scope = chatApprovalScope(call);
   return (
     <Typography
       level="body-xs"
@@ -222,9 +241,10 @@ function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
       sx={{ mt: 0.75, overflowWrap: 'anywhere' }}
       data-testid="chat-tool-approval-scope"
     >
-      {call.approvalAlways
-        ? `"${chatAllowLabel(call)}" covers ${call.approvalAlways} for the rest of this conversation.`
-        : `"${chatAllowLabel(call)}" applies for the rest of this conversation.`}
+      {!noChatAllowance &&
+        (scope
+          ? `"${CHAT_ALLOW_LABEL}" covers ${scope} for the rest of this conversation.`
+          : `"${CHAT_ALLOW_LABEL}" applies for the rest of this conversation.`)}
       {call.approvalProjectRules && call.approvalProjectRules.length > 0 && call.approvalProject && (
         <span data-testid="chat-tool-approval-project-rules">
           {` "Allow in this project" saves ${call.approvalProjectRules.join(', ')} for every session in ${folderName(call.approvalProject)}.`}
@@ -232,9 +252,11 @@ function AlwaysScopeLine({ call }: { call: ChatToolCall }) {
       )}
       {call.approvalRules && call.approvalRules.length > 0 && (
         <span data-testid="chat-tool-approval-rules">
-          {siteHosts(call.approvalRules)
-            ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
-            : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
+          {desktopWide.length > 0
+            ? ` The saved permission applies to future ${desktopWide.map(rule => DESKTOP_SHELL_RULE_COPY[rule].scope).join(' or ')} in every chat. Manage ${desktopWide.join(' or ')} in Settings > Permissions.`
+            : siteHosts(call.approvalRules)
+              ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
+              : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
         </span>
       )}
     </Typography>
@@ -370,12 +392,15 @@ function ApprovalPrompt({
   // "always" would be a single click standing in for consent to a later, different deletion.
   const irreversible = call.approvalIrreversible === true;
   const noAlways = irreversible || call.approvalOnceOnly === true;
+  const desktopWideRules = call.approvalRules?.filter(isDesktopWideShellRule) ?? [];
+  const canAlwaysAllow = !irreversible && desktopWideRules.length > 0;
   const choice = call.approvalChoice;
   const description = approvalDescriptionLine(call.approvalDescription);
   const argument = summarizeInput(call);
   const approvalText = shownApprovalDetail(call) || argument;
   const approvalRequest = `${call.name}: ${approvalText}`.slice(0, 600);
   const generation = isGeneration(call.name);
+  const allowInChatByDefault = defaultsToChatApproval(call);
   const onceLabel = irreversible
     ? deleteManyQuestion(call)
       ? 'Delete them'
@@ -475,10 +500,13 @@ function ApprovalPrompt({
         <>
           <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
             <ButtonGroup size="sm" variant="solid" color={irreversible ? 'danger' : 'primary'}>
-              <Button onClick={() => onRespond(approvalId, { decision: 'once' })} data-testid="chat-tool-approve-once">
-                {onceLabel}
+              <Button
+                onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'always' : 'once' })}
+                data-testid={allowInChatByDefault ? 'chat-tool-approve-always' : 'chat-tool-approve-once'}
+              >
+                {allowInChatByDefault ? CHAT_ALLOW_LABEL : onceLabel}
               </Button>
-              {!noAlways && (
+              {(!noAlways || canAlwaysAllow) && (
                 <Dropdown>
                   <MenuButton
                     slots={{ root: IconButton }}
@@ -494,13 +522,15 @@ function ApprovalPrompt({
                     data-testid="chat-tool-approval-options-menu"
                     onKeyDown={event => event.stopPropagation()}
                   >
-                    <MenuItem
-                      onClick={() => onRespond(approvalId, { decision: 'always' })}
-                      data-testid="chat-tool-approve-always"
-                    >
-                      {chatAllowLabel(call)}
-                    </MenuItem>
-                    {!!call.approvalProjectRules?.length && (
+                    {!noAlways && (
+                      <MenuItem
+                        onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'once' : 'always' })}
+                        data-testid={allowInChatByDefault ? 'chat-tool-approve-once' : 'chat-tool-approve-always'}
+                      >
+                        {allowInChatByDefault ? onceLabel : CHAT_ALLOW_LABEL}
+                      </MenuItem>
+                    )}
+                    {!noAlways && !!call.approvalProjectRules?.length && (
                       <MenuItem
                         title={call.approvalProjectRules.join('\n')}
                         onClick={() => onRespond(approvalId, { decision: 'always', project: true })}
@@ -509,7 +539,19 @@ function ApprovalPrompt({
                         Allow in this project
                       </MenuItem>
                     )}
-                    {!!call.approvalRules?.length && (
+                    {desktopWideRules.length > 1 &&
+                      desktopWideRules.map(rule => (
+                        <MenuItem
+                          key={rule}
+                          onClick={() =>
+                            onRespond(approvalId, { decision: 'always', everywhere: true, everywhereRule: rule })
+                          }
+                          data-testid={`chat-tool-approve-everywhere-${rule}`}
+                        >
+                          {DESKTOP_SHELL_RULE_COPY[rule].label}
+                        </MenuItem>
+                      ))}
+                    {desktopWideRules.length <= 1 && !!call.approvalRules?.length && (
                       <MenuItem
                         title={call.approvalRules.join('\n')}
                         onClick={() => onRespond(approvalId, { decision: 'always', everywhere: true })}
@@ -552,7 +594,7 @@ function ApprovalPrompt({
                     : "Don't run"}
             </Button>
           </Stack>
-          {!noAlways && <AlwaysScopeLine call={call} />}
+          {(!noAlways || canAlwaysAllow) && <AlwaysScopeLine call={call} noChatAllowance={noAlways} />}
           {call.approvalLaunch && (
             <Typography
               level="body-xs"
@@ -903,6 +945,16 @@ function ToolCallDetail({ call }: { call: ChatToolCall }) {
             />
           )}
         </Stack>
+      )}
+      {isWebToolCallId(call.id) && (
+        <Typography
+          level="body-xs"
+          textColor="text.tertiary"
+          sx={{ mt: 0.75 }}
+          data-testid="chat-tool-detail-web-origin"
+        >
+          Ran on Bike4Mind web
+        </Typography>
       )}
     </Box>
   );

@@ -66,7 +66,7 @@ const handler = baseApi()
       const link = await ResearchLink.findByIdAndUpdate(
         id,
         { name, url, ticker, type, categoryId: normalizedCategoryId },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       );
 
       if (!link) {

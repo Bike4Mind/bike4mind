@@ -1,10 +1,29 @@
 import { IBaseRepository, IMongoDocument } from '.';
 import { PaginatedResponse } from '../common';
+import type { EmailRecipientFilter } from '../../schemas/emailRecipientFilter';
 
 // ================== ENUMS ==================
 
-/** What the transport did with one message: `at` is when it accepted it. */
-export type EmailDeliveryOutcome = { ok: true; at: Date } | { ok: false; error: string };
+/**
+ * What the transport did with one message: `at` is when it accepted it. `messageId` is the
+ * provider's id for the message, the key SES bounce and complaint events are matched back by.
+ */
+export type EmailDeliveryOutcome = { ok: true; at: Date; messageId?: string } | { ok: false; error: string };
+
+/** Why an address stopped receiving campaign mail without the reader asking (SES feedback). */
+export type EmailSuppressionReason = 'bounce' | 'complaint';
+
+/** A bounce or complaint SES reported for one sent message. */
+export interface EmailSendFeedback {
+  kind: 'bounce' | 'complaint';
+  /** SES bounceType (Permanent, Transient, Undetermined) or complaintFeedbackType. */
+  type?: string;
+  /** SES bounceSubType, e.g. General, NoEmail, MailboxFull. */
+  subType?: string;
+  /** SES feedbackId; one per bounce or complaint report. */
+  feedbackId: string;
+  at: Date;
+}
 
 export enum EmailJobStatus {
   DRAFT = 'draft',
@@ -51,6 +70,24 @@ export enum EmailCategory {
   TRANSACTIONAL = 'transactional',
 }
 
+/** One name per category, shared by the admin campaign screens and the recipient's unsubscribe page. */
+export const EMAIL_CATEGORY_LABELS: Record<EmailCategory, string> = {
+  [EmailCategory.MARKETING]: 'Marketing',
+  [EmailCategory.PRODUCT_UPDATE]: 'Product updates',
+  [EmailCategory.NEWSLETTER]: 'Newsletter',
+  [EmailCategory.ANNOUNCEMENT]: 'Announcements',
+  [EmailCategory.TRANSACTIONAL]: 'Account emails',
+};
+
+/** What a recipient gets in each category, as the unsubscribe page describes it. */
+export const EMAIL_CATEGORY_DESCRIPTIONS: Record<EmailCategory, string> = {
+  [EmailCategory.MARKETING]: 'Offers, events and promotions',
+  [EmailCategory.PRODUCT_UPDATE]: 'New features and changes to the product',
+  [EmailCategory.NEWSLETTER]: 'The newsletter: product news, tips and highlights',
+  [EmailCategory.ANNOUNCEMENT]: 'Service notices, such as planned maintenance or policy changes',
+  [EmailCategory.TRANSACTIONAL]: 'Sign-in codes, receipts and account notices',
+};
+
 // ================== EMAIL TEMPLATE ==================
 
 /**
@@ -62,8 +99,12 @@ export interface IEmailTemplate {
   description?: string;
   subject: string; // supports variables like {{userName}}
   htmlContent: string; // HTML template with variables
-  textContent?: string; // Plain text fallback
+  textContent?: string; // Plain text part; derived from htmlContent when empty
   category: EmailCategory;
+  // Sender overrides, each falling back to the global sender. fromAddress must be on the sending domain.
+  fromName?: string;
+  fromAddress?: string;
+  replyTo?: string;
   variables: string[]; // list of supported variables: ['userName', 'content', 'unsubscribeUrl']
   isActive: boolean;
   createdBy: string;
@@ -90,18 +131,8 @@ export interface IEmailTemplateRepository extends IBaseRepository<IEmailTemplate
 
 // ================== EMAIL JOB ==================
 
-/**
- * Recipient filter for targeting email recipients
- */
-export interface IEmailRecipientFilter {
-  all?: boolean; // Send to all subscribers (legacy)
-  allUsers?: boolean; // Send to all registered users with verified emails
-  allSubscribers?: boolean; // Send to all newsletter subscribers
-  userIds?: string[]; // Specific user IDs
-  subscriberIds?: string[]; // Specific subscriber IDs
-  specificEmails?: string[]; // Direct email addresses (not linked to user/subscriber)
-  tags?: string[]; // Filter by tags (future use)
-}
+/** Recipient filter for targeting email recipients; the shape is EmailRecipientFilterSchema's. */
+export type IEmailRecipientFilter = EmailRecipientFilter;
 
 /**
  * Base interface for email job data
@@ -125,8 +156,13 @@ export interface IEmailJob {
   isTestMode?: boolean;
   testEmailAddresses?: string[]; // emails to send to when in test mode
 
+  /** Generated once per unsaved campaign form, so a repeated create from that form returns the same job. */
+  draftKey?: string;
+
   // Scheduling
   scheduledAt?: Date;
+  /** The count an admin typed when scheduling a non-internal audience; null when it was internal-only. */
+  confirmedRecipientCount?: number | null;
   startedAt?: Date;
   completedAt?: Date;
 
@@ -156,6 +192,7 @@ export interface IEmailJobDocument extends IEmailJob, IMongoDocument {}
  * Repository interface for email job operations
  */
 export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> {
+  findByDraftKey: (draftKey: string) => Promise<IEmailJobDocument | null>;
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
   findDueScheduledJobs: () => Promise<IEmailJobDocument[]>;
   listJobs: (options: {
@@ -219,6 +256,10 @@ export interface IEmailSendAttempt {
   // Batch send lease and sent marker (apps/workers/src/queueHandlers/emailBatch.ts)
   claimedAt?: Date;
   sendAccepted?: { at: Date; queued: boolean };
+
+  // SES feedback (apps/workers/src/queueHandlers/sesFeedback.ts)
+  providerMessageId?: string;
+  feedback?: EmailSendFeedback;
 }
 
 /**
@@ -231,6 +272,7 @@ export interface IEmailSendAttemptDocument extends IEmailSendAttempt, IMongoDocu
  */
 export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendAttemptDocument> {
   findByTrackingToken: (token: string) => Promise<IEmailSendAttemptDocument | null>;
+  hasDeliveredToRealRecipients: (jobId: string) => Promise<boolean>;
   findByJob: (
     jobId: string,
     options: {
@@ -257,6 +299,11 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
   markSendAccepted: (id: string, accepted: { at: Date; queued: boolean }) => Promise<boolean>;
   markOpened: (trackingToken: string) => Promise<IEmailSendAttemptDocument | null>;
   recordClick: (trackingToken: string, link: string) => Promise<IEmailSendAttemptDocument | null>;
+  recordFeedback: (
+    providerMessageId: string,
+    feedback: EmailSendFeedback,
+    status?: EmailSendStatus.BOUNCED | EmailSendStatus.COMPLAINED
+  ) => Promise<{ jobId: string; applied: boolean } | null>;
   getJobSummary: (jobId: string) => Promise<{
     total: number;
     pending: number;
@@ -264,6 +311,10 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
     sent: number;
     failed: number;
     cancelled: number;
+    /** Subset of `failed`. */
+    bounced: number;
+    /** Subset of `sent`: a complaint is about mail that arrived. */
+    complained: number;
     testEmails: {
       total: number;
       pending: number;
@@ -271,6 +322,8 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
       sent: number;
       failed: number;
       cancelled: number;
+      bounced: number;
+      complained: number;
     };
   }>;
   cancelPendingAttempts: (jobId: string, userIds?: string[]) => Promise<number>;
@@ -296,6 +349,15 @@ export interface IEmailPreferences {
   unsubscribeToken: string;
 
   unsubscribedAt?: Date;
+  /**
+   * The send attempt whose email link made the latest unsubscribe; unset when it came from anywhere else.
+   * That link may undo it even though its email is older than unsubscribedAt (pages/api/email/unsubscribe.ts).
+   */
+  unsubscribedViaAttemptId?: string;
+
+  // Set by SES feedback alongside globalUnsubscribe, so suppression is told apart from a reader's choice.
+  suppressedAt?: Date;
+  suppressionReason?: EmailSuppressionReason;
 }
 
 /**
@@ -304,14 +366,59 @@ export interface IEmailPreferences {
 export interface IEmailPreferencesDocument extends IEmailPreferences, IMongoDocument {}
 
 /**
+ * The email link asking to re-subscribe: its send attempt and when that email was sent. A link may only undo an
+ * unsubscribe its email predates when that same link made it (pages/api/email/unsubscribe.ts).
+ */
+export type ResubscribeLink = { attemptId: string; sentAt: Date };
+
+export type ResubscribeResult = { ok: true } | { ok: false; reason: 'stale_link' };
+
+export type ClearGlobalUnsubscribeResult = { ok: true } | { ok: false; reason: 'suppressed' | 'stale_link' };
+
+/** What the preference surfaces (unsubscribe page, Settings, admin) read about one address. */
+export interface EmailPreferencesView {
+  email: string;
+  unsubscribedCategories: EmailCategory[];
+  globalUnsubscribe: boolean;
+  unsubscribedAt?: Date;
+  /** Present when SES feedback stopped the address; not clearable from these surfaces. */
+  suppression?: { reason?: EmailSuppressionReason; at: Date };
+}
+
+export const toEmailPreferencesView = (
+  prefs: Pick<
+    IEmailPreferences,
+    'email' | 'unsubscribedCategories' | 'globalUnsubscribe' | 'unsubscribedAt' | 'suppressedAt' | 'suppressionReason'
+  >
+): EmailPreferencesView => ({
+  email: prefs.email,
+  unsubscribedCategories: prefs.unsubscribedCategories,
+  globalUnsubscribe: prefs.globalUnsubscribe,
+  ...(prefs.unsubscribedAt && { unsubscribedAt: prefs.unsubscribedAt }),
+  ...(prefs.suppressedAt && {
+    suppression: { at: prefs.suppressedAt, ...(prefs.suppressionReason && { reason: prefs.suppressionReason }) },
+  }),
+});
+
+/**
  * Repository interface for email preferences operations
  */
 export interface IEmailPreferencesRepository extends IBaseRepository<IEmailPreferencesDocument> {
   findByEmail: (email: string) => Promise<IEmailPreferencesDocument | null>;
   findByUnsubscribeToken: (token: string) => Promise<IEmailPreferencesDocument | null>;
   findOrCreate: (email: string, userId?: string, subscriberId?: string) => Promise<IEmailPreferencesDocument>;
-  unsubscribeFromCategory: (email: string, category: EmailCategory) => Promise<void>;
-  globalUnsubscribe: (email: string) => Promise<void>;
+  /** `viaAttemptId` names the send attempt whose email link made this unsubscribe, if any. */
+  unsubscribeFromCategory: (email: string, category: EmailCategory, viaAttemptId?: string) => Promise<void>;
+  globalUnsubscribe: (email: string, viaAttemptId?: string) => Promise<void>;
+  /** With `link`, refuses (stale_link) when a later unsubscribe that link did not make is on the row. */
+  resubscribeToCategory: (email: string, category: EmailCategory, link?: ResubscribeLink) => Promise<ResubscribeResult>;
+  /**
+   * Clears a reader's own "unsubscribe from all". Refuses a suppressed address (bounce or complaint):
+   * re-subscribing must never undo a suppression.
+   */
+  clearGlobalUnsubscribe: (email: string, link?: ResubscribeLink) => Promise<ClearGlobalUnsubscribeResult>;
+  /** Stops all campaign mail to `email` after a permanent bounce or a complaint. Idempotent. */
+  suppress: (email: string, reason: EmailSuppressionReason, at: Date) => Promise<void>;
   /** The subset of `emails` (any case) whose address has a global unsubscribe set, lowercased. */
   findGloballyUnsubscribedEmails: (emails: string[]) => Promise<string[]>;
 }

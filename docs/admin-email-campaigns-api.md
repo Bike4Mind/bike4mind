@@ -1,0 +1,146 @@
+# Admin email campaigns API
+
+How to drive an Email Marketing campaign from a script or an agent with an API key: draft a template, create a
+campaign, preview its audience, send a test, and send to internal staff. The send to anyone else stays a
+person's click in the admin console.
+
+These are admin routes under `/api/admin/email`. They are not part of the public OpenAPI contract
+(`b4m-core/common/src/api-contract`), and their shapes may change with the admin console. The source of truth
+is the route handlers in `apps/client/pages/api/admin/email`; `docs/api-route-inventory.md` lists them with their
+permissions.
+
+## Who can do what
+
+| Caller                                       | Draft, preview, test | Send to internal staff | Send to anyone else |
+| -------------------------------------------- | -------------------- | ---------------------- | ------------------- |
+| Signed-in admin with `email:manage`          | yes                  | yes                    | no                  |
+| Signed-in admin with `email:send` only       | no (reads only)      | yes                    | yes, typed count    |
+| Signed-in admin with `settings:manage`, or a full admin | yes       | yes                    | yes, typed count    |
+| API key with `email-campaigns:write`         | yes                  | yes                    | no: `403`           |
+| API key with `admin:*`                       | yes                  | yes                    | no: `403`           |
+
+- **`email:manage`** (admin permission): create and edit templates and campaigns, preview audiences, send tests,
+  and send to an internal-only audience.
+- **`email:send`** (admin permission): send to any audience. A send outside the staff domains needs the
+  recipient count typed back (`confirmRecipientCount`).
+- **`email-campaigns:write`** (API key scope): provisioned by an admin from the user's admin page, with a reason.
+  The key acts with its owner's `email:manage` permission only, and only while the owner holds it. It never
+  carries `email:send` or any other admin permission of its owner.
+- **Internal-only rule**: any request authenticated by an API key, whatever its scope and whoever owns it, may
+  send only to an internal-only audience: the internal staff segment, or listed people and addresses that are
+  all on the staff domains. A test send counts as internal-only when every test address is on a staff domain.
+  Anything else is refused with `403` and `errorCode: "internal_only_for_agents"`. The rule covers every path
+  that sends: `send`, `start`, `schedule` and `test-send`.
+
+A key may still create or edit a campaign with any audience, so a person can review it and send it from the
+admin console.
+
+## Authentication
+
+Send the key as `Authorization: Bearer <key>` or `X-API-Key: <key>`. Examples below use `$APP_URL` for the app
+origin and `$KEY` for the key.
+
+## Errors
+
+Errors share one shape: `{ "error": "<message>", ...details }`.
+
+| Status | When                                                                                         |
+| ------ | -------------------------------------------------------------------------------------------- |
+| 400    | Invalid body; audience with no eligible recipients; typed count missing or wrong              |
+| 401    | Missing, invalid or expired key                                                              |
+| 403    | Key lacks the scope (`required_scopes`); owner lacks `email:manage` (`required_any_of`); key send to a non-internal audience (`errorCode: "internal_only_for_agents"`); session user without `email:send` sending to a non-internal audience; changing the content of a scheduled or sending campaign without `email:send` (`errorCode: "campaign_content_locked"`) |
+| 404    | Template or campaign not found                                                               |
+| 409    | The campaign already delivered to real recipients; clone it to send again; the campaign changed while a send was being checked (try again) |
+
+## The flow
+
+### 1. Create a template
+
+`POST /api/admin/email/templates`
+
+```bash
+curl -sS "$APP_URL/api/admin/email/templates" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
+  "name": "Weekly update",
+  "slug": "weekly-update",
+  "subject": "This week, {{userFirstName}}",
+  "htmlContent": "<p>Hi {{userFirstName}},</p><p>...</p>",
+  "category": "newsletter"
+}'
+```
+
+Required: `name`, `slug`, `subject`, `htmlContent`, `category` (`marketing`, `product_update`, `newsletter`,
+`announcement`, `transactional`). Optional: `textContent` (generated from the HTML when left out), `fromName`,
+`fromAddress`, `replyTo`. Merge values available in `subject` and `htmlContent`: `userName`, `userFirstName`, `userEmail`,
+`recipientEmail`, `appName`, `date`, plus the campaign's own `variables`. Update with
+`PUT /api/admin/email/templates/:id`; list with `GET /api/admin/email/templates`.
+
+### 2. Create a campaign
+
+`POST /api/admin/email/jobs`
+
+```bash
+curl -sS "$APP_URL/api/admin/email/jobs" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
+  "name": "Weekly update - week 51",
+  "templateId": "<template id>",
+  "recipientFilter": { "segment": "internal_staff" }
+}'
+```
+
+Optional: `variables` (extra merge values) and `subject`, a label for the console only: the email always goes out
+with the template's subject, so set the subject on the template. `recipientFilter` takes one of `segment` (`internal_staff`), `allUsers` or `allSubscribers`, and may add
+`specificEmails` and `userIds`. It may be left out while drafting. Read it back with `GET /api/admin/email/jobs/:id`;
+edit a draft with `PUT /api/admin/email/jobs/:id`.
+
+### 3. Preview the audience
+
+`POST /api/admin/email/jobs/preview-recipients` with `{ "recipientFilter": {...}, "category": "newsletter" }`
+returns `totalCount`, `eligibleCount` (after unsubscribes), `excludedCount`, `internalOnly` and up to 100 sample
+`recipients`. For an API key, sample addresses outside an internal-only audience are masked (`j***@example.com`).
+
+### 4. Send a test
+
+`POST /api/admin/email/jobs/:id/test-send`
+
+```bash
+curl -sS "$APP_URL/api/admin/email/jobs/<job id>/test-send" -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' -d '{ "testRecipients": ["me@<staff domain>"] }'
+```
+
+Needs no audience. Each address (up to 10; the caller's own address when the list is left out) gets one copy
+with `[TEST]` in the subject, rendered with that address's own details, never with a real recipient's. Test sends
+never count toward the no-resend rule. From a key, every address must be on a staff domain; the same holds for a
+template test (`POST /api/admin/email/templates/:id/test`).
+
+### 5. Send to internal staff
+
+`POST /api/admin/email/jobs/:id/send` with `{ "recipientFilter": { "segment": "internal_staff" } }` sends to the
+staff segment. An internal-only audience needs no typed count. `start` (`POST .../start`, the stored audience)
+and `schedule` (`POST .../schedule` with `scheduledAt`) follow the same rules. A send checked as internal-only is
+checked again on its final recipients when it goes out; if anyone outside the staff domains is among them, the
+run fails and nothing is sent.
+
+Once a campaign is scheduled or sending, its template's content and its `variables` are locked: only a person with
+`email:send` changes them. A key cancels the schedule first.
+
+### 6. Read the results
+
+- `GET /api/admin/email/jobs/:id/summary`: attempt counts by status.
+- `GET /api/admin/email/jobs/:id/analytics`: delivery, open and click rates.
+- `GET /api/admin/email/jobs/:id`: the campaign, with `overallStatus` (`sending`, `complete`, `partial`, `failed`).
+
+For an API key, addresses outside the staff domains are masked in every campaign response (`analytics` attempts,
+the campaign list and detail), rendered bodies and tracking tokens are left out, and `analytics` takes no `search`.
+
+When a send finishes, one summary (name, category, sender, counts) is posted to the email-audit Slack channel.
+
+## Runbook: a weekly newsletter
+
+1. **Compose** the copy and create or update the template (step 1). Use merge values, not names. A template
+   that a scheduled or sending campaign still uses is locked; create a new one for this week instead.
+2. **Draft** the campaign with no audience, or with the real one for a person to review (step 2).
+3. **Test to yourself** (step 4) and read it in your inbox: subject, links, unsubscribe footer, sender.
+4. **Staff wave**: send to `internal_staff` (step 5) and wait for replies or corrections.
+5. **Audience wave**: a person with `email:send` opens the campaign in Admin > Email Marketing, picks the real
+   audience, checks the preview count, clicks Send and types the count. No key can do this step.
+6. **Results**: check the Slack summary and the campaign's analytics (step 6). A completed campaign is never
+   sent again; clone it for next week.

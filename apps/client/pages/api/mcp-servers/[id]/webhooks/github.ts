@@ -133,7 +133,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           },
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     logger.info('GitHub webhook config updated', {

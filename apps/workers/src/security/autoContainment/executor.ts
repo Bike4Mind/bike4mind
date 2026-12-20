@@ -27,6 +27,7 @@ import {
   type InterventionDecision,
   type InterventionSkipReason,
 } from './policy';
+import { campaignFactFor } from './linkRules';
 
 /**
  * Automated containment: turns an `abuse` judgment on a shadow detection into the admin bulk Contain
@@ -291,7 +292,8 @@ async function linkFactsFor(
   deps: AutoContainmentDeps
 ): Promise<LinkRuleFacts[] | null> {
   try {
-    return await deps.loadLinkRuleFacts(detection.userIds, config);
+    const facts = await deps.loadLinkRuleFacts(detection.userIds, config);
+    return facts.map(account => ({ ...account, campaign: campaignFactFor(detection.group, account.userId, deps.now()) }));
   } catch (error) {
     deps.logger.error('[AUTO_CONTAINMENT] link-rule facts unavailable', {
       detectionId: detection.id,

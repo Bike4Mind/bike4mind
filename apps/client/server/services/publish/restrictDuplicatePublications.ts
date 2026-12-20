@@ -1,3 +1,4 @@
+import type { Types } from 'mongoose';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import {
   VISIBILITY_ORDER,
@@ -9,7 +10,7 @@ import { invalidatePublishCdn, toCacheTarget } from '@bike4mind/server-utils/ser
 import type { MinimalLogger } from '@bike4mind/server-utils/services/publish/minimalLogger';
 
 export interface DuplicateKeeper {
-  _id: unknown;
+  _id: Types.ObjectId | string;
   ownerId: string;
   visibility: PublishVisibility;
   source: { kind: PublishSourceKind; messageId?: string | null; fabFileId?: string | null };
@@ -48,7 +49,7 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
     .select('_id publicId tier scopeId slug source visibility')
     .lean<
       Array<{
-        _id: unknown;
+        _id: Types.ObjectId;
         publicId: string;
         tier: PublishScopeTier;
         scopeId: string;
@@ -61,7 +62,7 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
 
   await PublishedArtifact.updateMany(
     { _id: { $in: siblings.map(s => s._id) }, ownerId: keep.ownerId, deletedAt: null },
-    { $set: { visibility: 'private', discoverable: false } }
+    { $set: { visibility: 'private', discoverable: false, listedInExplore: false } }
   );
   // Awaited, not fire-and-forget: a Lambda can freeze before a dangling promise sends.
   for (const sibling of siblings) {

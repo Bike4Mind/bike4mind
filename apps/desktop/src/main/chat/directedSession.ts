@@ -39,16 +39,34 @@ export const DIRECT_ONE_TURN_RULE =
 
 /**
  * The system message with the director context appended to its per-session tail, after everything sessions share,
- * so the cached prefix is untouched. Unchanged for an undirected session.
+ * so the cached prefix is untouched. Unchanged for an undirected session. `projectKit` (projectKit.ts) is added for
+ * a production linked to a project folder.
  */
 export function withDirectorContext(
   message: CompletionMessage,
   compositionId: string | undefined,
-  briefing: StudioDirectorBriefing | undefined
+  briefing: StudioDirectorBriefing | undefined,
+  localSteps: readonly string[] = [],
+  linkedFolder?: string | null,
+  projectKit?: string
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
+  const local = localSteps.length > 0 ? ` ${directLocalStepsRule(localSteps)}` : '';
+  const folderLine = linkedFolder
+    ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You have no file ` +
+      (projectKit
+        ? 'access to it, so do not try to read it; the project kit below holds what was read from it for you.'
+        : 'access to it, so do not try to read it.')
+    : '';
+  const kit = projectKit ? `\n\n${projectKit}` : '';
   return {
     ...message,
-    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}`,
+    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${folderLine}${local}${kit}`,
   };
 }
+
+/** Told only when some step runs locally, so a cloud-only production's prompt is unchanged. */
+export const directLocalStepsRule = (localSteps: readonly string[]): string =>
+  `These steps run on the user's computer and spend no credits: ${localSteps.join(', ')}. ` +
+  'Do not warn about credits for them; they show no approval card. A local step that fails is reported per shot; ' +
+  'carry on with the rest.';

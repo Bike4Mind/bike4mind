@@ -244,7 +244,13 @@ const BugReportModal: React.FC<BugReportModalProps> = ({
               sx={{ width: '100%', mt: 1 }}
             />
           </Box>
-          <Chip color="success">
+          <Chip
+            color="success"
+            data-testid="bug-report-modal-attached-chip"
+            // The scroll region is a height-capped flex column; without this the chip shrinks to its min-height and the wrapped label spills out.
+            sx={{ maxWidth: '100%', flexShrink: 0, py: 0.5, whiteSpace: 'normal' }}
+            slotProps={{ label: { sx: { whiteSpace: 'normal', overflow: 'visible', textOverflow: 'clip' } } }}
+          >
             <Typography level="body-md">
               Notebook, ai model, prompt, message and all other relevant information attached:
             </Typography>

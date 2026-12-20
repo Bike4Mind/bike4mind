@@ -65,7 +65,7 @@ import {
 import { accessibleBy } from '@casl/mongoose';
 import mongoose from 'mongoose';
 import qs from 'qs';
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import sanitizeHtml from 'sanitize-html';
 import { z } from 'zod';
 
@@ -159,7 +159,7 @@ const ListFeedbackQuerySchema = z
   });
 
 /** Distinct, non-empty organization names, sorted for the filter menu. */
-async function readOrganizationFacet(readable: FilterQuery<unknown>): Promise<string[]> {
+async function readOrganizationFacet(readable: QueryFilter<unknown>): Promise<string[]> {
   const names = await FeedbackModel.distinct('organization', readable);
   return names
     .filter((name): name is string => typeof name === 'string' && name.length > 0)

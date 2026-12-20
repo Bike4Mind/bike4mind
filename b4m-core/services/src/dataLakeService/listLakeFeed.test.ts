@@ -160,11 +160,15 @@ const configEvent = (
   return id;
 };
 
-const run = (sec: number, opts: { autoAdmitted?: number; status?: 'completed' | 'failed' | 'running' } = {}) => {
+const run = (
+  sec: number,
+  opts: { autoAdmitted?: number; status?: 'completed' | 'failed' | 'running'; apiKeyId?: string } = {}
+) => {
   const id = oid();
   world.runs.push({
     id,
     dataLakeId: LAKE_ID,
+    apiKeyId: opts.apiKeyId ?? null,
     status: opts.status ?? 'completed',
     stopReason: 'exhausted',
     spentMicroUsd: 1234,
@@ -307,6 +311,20 @@ describe('listLakeFeed - ordering and paging', () => {
     expect((await feed(reader)).items.map(label)).toEqual(['archived', 'live']);
   });
 
+  it('leaves out an uncurated session summary, and lists it once curated into a notebook', async () => {
+    file('live');
+    file('summary');
+    (world.files.get('summary') as { sessionId?: string }).sessionId = 'session-1';
+    memberEvent('live', 1);
+    memberEvent('summary', 2);
+
+    expect((await feed(manager)).items.map(label)).toEqual(['live']);
+    expect((await feed(reader)).items.map(label)).toEqual(['live']);
+
+    world.files.get('summary')!.tags.push({ name: 'curated-notebook', strength: 1 } as never);
+    expect((await feed(reader)).items.map(label)).toEqual(['summary', 'live']);
+  });
+
   it('keeps going past a window of archived files, and reaches the older items', async () => {
     file('keep-a');
     file('keep-b');
@@ -447,10 +465,11 @@ describe('listLakeFeed - provenance and projection', () => {
     }
   });
 
-  it('gives a manager the full run record', async () => {
-    run(20, { autoAdmitted: 0 });
+  it('gives a manager the full run record, minus the key that started it', async () => {
+    run(20, { autoAdmitted: 0, apiKeyId: 'key-1' });
     const [item] = (await feed(manager)).items;
     expect(item).toMatchObject({ kind: 'run_finished', addedCount: 0, run: { spentMicroUsd: 1234 } });
+    expect(JSON.stringify(item)).not.toContain('apiKeyId');
   });
 
   it('treats a creator who transferred the lake away as a reader, and a curator by grant as a manager', async () => {

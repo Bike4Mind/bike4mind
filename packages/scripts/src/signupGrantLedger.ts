@@ -1,3 +1,4 @@
+import { CreditHolderType } from '@bike4mind/common';
 import { CreditTransaction } from '@bike4mind/database';
 
 export const LEDGER_BATCH_SIZE = 500;
@@ -44,7 +45,7 @@ export async function readReceivedCredits(
   for (let offset = 0; offset < userIds.length; offset += LEDGER_BATCH_SIZE) {
     const batch = userIds.slice(offset, offset + LEDGER_BATCH_SIZE);
     const rows = CreditTransaction.find(
-      { ownerId: { $in: batch }, ownerType: 'User', type: 'generic_add', transactionId: idPattern },
+      { ownerId: { $in: batch }, ownerType: CreditHolderType.User, type: 'generic_add', transactionId: idPattern },
       { ownerId: 1, transactionId: 1, credits: 1, _id: 0 }
     )
       .read(readPreference)

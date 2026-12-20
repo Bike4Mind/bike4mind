@@ -84,10 +84,15 @@ export interface AgentDebugFacts {
   workingFolder?: string;
   hostId?: string;
   messageCount: number;
+  /** The session's runtime engine, when it names one. */
+  engine?: string;
+  /** The model its last reply ran on. */
+  ranModel?: string;
 }
 
 /** The orchestrating (root) session itself, as the stage sees it: no roster entry, just what it is doing. */
 export interface ParentView {
+  title?: string;
   status?: ChatSessionStatus;
   activity?: AgentActivity;
 }
@@ -191,6 +196,8 @@ export function buildRoster(input: {
         workingFolder: session.project?.workingDirectory,
         hostId: session.hostId,
         messageCount: session.messageCount,
+        engine: session.engine,
+        ranModel: session.lastModel,
       },
     });
   }

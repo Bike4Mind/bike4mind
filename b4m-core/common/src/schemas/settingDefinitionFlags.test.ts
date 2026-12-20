@@ -35,6 +35,7 @@ describe('hideFromSettingsList', () => {
         'prReportWebhookUrl',
         'releaseNotesConfig',
         'sreAgentConfig',
+        'voiceRealtimeVoices',
       ].sort()
     );
   });

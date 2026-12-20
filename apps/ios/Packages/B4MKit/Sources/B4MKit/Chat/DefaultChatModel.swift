@@ -45,7 +45,8 @@ actor DefaultChatModel {
     generation += 1
   }
 
-  func modelID() async throws -> String {
+  func modelID(requester admittedRequester: AuthorizedRequester? = nil) async throws -> String {
+    let requester = admittedRequester ?? self.requester
     var model = ""
     for _ in 0..<2 {
       let account = (try? await requester.tokens.accessToken()).flatMap(AccessToken.userID(ofJWT:))

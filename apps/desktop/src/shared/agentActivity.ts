@@ -4,6 +4,9 @@
  */
 import type { ChatStreamEvent } from './chat';
 import { describeToolInput } from './toolDetail';
+import { activityPhrase, CHECKING_BACKGROUND_OUTPUT, preparingPhrase } from './toolPhrases';
+
+export { CHECKING_BACKGROUND_OUTPUT };
 
 /** What a running agent is doing right now, as far as its stream shows. Status only, never stored. */
 export type AgentActivity =
@@ -79,17 +82,26 @@ export function toolKind(name: string): ToolKind {
   return KIND_RULES.find(([, pattern]) => pattern.test(lowered))?.[0] ?? 'other';
 }
 
+// Matched only against a shell command, never a file path: editing check.ts is editing, not verifying.
+const VERIFY_COMMAND = /\b(test|tests|vitest|jest|lint|typecheck|tsc|check|verify)\b/i;
+
+/**
+ * A shell call that checks work (tests, lint, typecheck). Read from the raw command, never from
+ * activityLabel, which shortens `pnpm --filter api test` to `pnpm`.
+ */
+export function isVerifying(activity: AgentActivity | undefined): boolean {
+  return activity?.kind === 'tool' && toolKind(activity.tool) === 'shell' && VERIFY_COMMAND.test(activity.detail);
+}
+
 const PHASE_LABEL = {
   waiting: 'Waiting on the model',
   thinking: 'Thinking',
   responding: 'Writing a reply',
 } as const;
 
-export const CHECKING_BACKGROUND_OUTPUT = 'Checking background output';
-
 export function activityLabel(activity: AgentActivity): string {
   if (activity.tool === 'bash_output') return CHECKING_BACKGROUND_OUTPUT;
-  if (activity.kind === 'tool') return `${activity.tool} ${activity.detail}`.trim();
-  if (activity.phase === 'writing-tool') return `Preparing ${activity.tool ?? 'a tool'}`;
+  if (activity.kind === 'tool') return activityPhrase(activity.tool, activity.detail);
+  if (activity.phase === 'writing-tool') return preparingPhrase(activity.tool);
   return PHASE_LABEL[activity.phase];
 }

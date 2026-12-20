@@ -5,7 +5,17 @@ import { selectTools } from './register';
 import { defineTool } from './tool';
 import { DEFAULT_TOOLSETS, OPT_IN_TOOLSETS, parseToolsets, UnknownToolsetError } from './toolsets';
 
-const OPT_IN = ['create', 'artifacts_write', 'notebook_admin', 'files', 'projects', 'functions', 'research'];
+const OPT_IN = [
+  'create',
+  'artifacts_write',
+  'notebook_admin',
+  'files',
+  'projects',
+  'functions',
+  'research',
+  'agents',
+  'bob',
+];
 
 const ids = (raw: Parameters<typeof parseToolsets>[0]) => [...parseToolsets(raw)].sort();
 
@@ -15,7 +25,18 @@ describe('parseToolsets', () => {
   });
   it('always includes jobs', () => expect(ids('about')).toEqual(['about', 'jobs']));
   it('handles all, default, empty and undefined', () => {
-    const defaults = ['about', 'account', 'chat', 'generate', 'jobs', 'lakes', 'live_artifacts', 'notebooks', 'skills'];
+    const defaults = [
+      'about',
+      'account',
+      'chat',
+      'generate',
+      'jobs',
+      'lakes',
+      'live_artifacts',
+      'notebooks',
+      'search_fetch',
+      'skills',
+    ];
     const all = [...defaults, ...OPT_IN].sort();
     expect(ids('all')).toEqual(all);
     expect(ids('default')).toEqual(defaults);

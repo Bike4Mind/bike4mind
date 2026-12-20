@@ -3,7 +3,14 @@ import os from 'os';
 import path from 'path';
 import { Readable, Transform } from 'stream';
 import archiver from 'archiver';
-import { CreditHolderType, orgAclRowConfersMembership, settingsMap, type SettingDefinition } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  orgAclRowConfersMembership,
+  SettingScopeLevel,
+  settingsMap,
+  type SettingDefinition,
+  type SettingKey,
+} from '@bike4mind/common';
 import { CreditTransaction, UsageEvent } from '@bike4mind/database/billing';
 import { OrganizationAuditEventModel, ScopedSetting } from '@bike4mind/database/infra';
 import { User, userRepository } from '@bike4mind/database';
@@ -46,16 +53,13 @@ export const exportCsvCell = (value: unknown) => {
   return `"${(/^[\s]*[=+@-]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
 };
 
-export async function* exportCsv(
-  rows: AsyncIterable<Record<string, unknown>>,
-  columns: string[],
-  assertBudget: () => void
-) {
+// Rows are lean documents, whose interface types carry no string index.
+export async function* exportCsv(rows: AsyncIterable<object>, columns: string[], assertBudget: () => void) {
   assertBudget();
   yield columns.map(exportCsvCell).join(',') + '\r\n';
   for await (const row of rows) {
     assertBudget();
-    yield columns.map(column => exportCsvCell(row[column])).join(',') + '\r\n';
+    yield columns.map(column => exportCsvCell(Reflect.get(row, column))).join(',') + '\r\n';
   }
 }
 
@@ -193,7 +197,7 @@ export async function buildOrganizationDataExport(
     void closed.catch(() => undefined);
     archive.pipe(bounded).pipe(output);
     const streams: Readable[] = [];
-    const appendCsv = (rows: AsyncIterable<Record<string, unknown>>, columns: string[], name: string) => {
+    const appendCsv = (rows: AsyncIterable<object>, columns: string[], name: string) => {
       const stream = Readable.from(exportCsv(rows, columns, assertBuildBudget));
       streams.push(stream);
       stream.on('error', error => archive.emit('error', error));
@@ -250,12 +254,15 @@ export async function buildOrganizationDataExport(
           const setting: SettingDefinition = definition;
           return !setting.isSensitive && setting.scope;
         })
-        .map(([name]) => name);
+        .map(([name]) => name as SettingKey);
       const scoped = ScopedSetting.find({
         scopeId: id,
         deletedAt: null,
         settingName: { $in: safeSettings },
-        $or: [{ scopeLevel: 'organization' }, { scopeLevel: 'owner', ownerType: CreditHolderType.Organization }],
+        $or: [
+          { scopeLevel: SettingScopeLevel.Organization },
+          { scopeLevel: SettingScopeLevel.Owner, ownerType: CreditHolderType.Organization },
+        ],
       })
         .select('scopeLevel settingName settingValue')
         .lean()

@@ -126,7 +126,8 @@ Implementation notes that the user pages leave out:
   the OS keychain could store its key. A failed Stop keeps the saved row; on quit Desktop logs the
   failure and continues after the shutdown deadline.
 - **Local history.** The search index is separate from the saved conversations, and clearing it
-  does not disable future capture in opted-in conversations. Local inference does not make a Code
+  does not turn off future capture: message text while Search message text is on, and visited
+  pages in conversations with Keep visited pages in search on. Local inference does not make a Code
   session's tools offline: network tools still run when permitted.
 - **Per-model settings.** They also apply to titles, suggestions and summaries. Draft tokens appears
   only for models with a draft layer or an embedded MTP head. On a saved Ollama server Desktop cannot
@@ -903,10 +904,10 @@ changes and attempt history. A denied or repeated decision starts no new attempt
 normal model picker also supports an explicit user choice while it is idle. A skill or model
 message cannot authorize a permission, model, or spending increase.
 
-Automatic upgrades are unavailable until shared root-budget admission is connected. This
-release does not enforce a root spending cap or reconcile total orchestration cost. Contract,
-selection, pending decision, evidence and attempt lineage survive restart, and
-Orchestrate stays on until the user turns it off.
+Automatic upgrades are unavailable until shared root-budget admission is connected. An
+approved upgrade counts against the run budget when the run has one; a run started without a
+budget has no run-level limit. Contract, selection, pending decision, evidence and attempt
+lineage survive restart, and Orchestrate stays on until the user turns it off.
 
 If a configured model disappears, becomes unavailable or lacks required capabilities, explicit
 role-routed work blocks before starting; no more expensive or hosted replacement is selected.

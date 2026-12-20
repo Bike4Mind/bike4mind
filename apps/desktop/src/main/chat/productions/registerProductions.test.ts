@@ -10,6 +10,8 @@ import { ProductionsService } from './ProductionsService';
 import { pickAndUploadImage } from '../media/uploadPickedImage';
 
 vi.mock('../media/uploadPickedImage', () => ({ pickAndUploadImage: vi.fn() }));
+vi.mock('./projectCapture', () => ({ captureProjectPage: vi.fn() }));
+vi.mock('electron', () => ({ dialog: { showOpenDialog: vi.fn() } }));
 
 const ID = 'c'.repeat(24);
 const TIMELINE = defaultStudioTimeline('ad_campaign');
@@ -186,6 +188,17 @@ describe('productions upload image', () => {
       error: { kind: 'signed-out' },
     });
     expect(pickAndUploadImage).not.toHaveBeenCalled();
+  });
+});
+
+describe('productions add context', () => {
+  it('answers a drop of more than 50 paths with a plain message', async () => {
+    const { handlers } = setup();
+    const paths = Array.from({ length: 51 }, (_, i) => `/tmp/file-${i}.png`);
+    expect(await handlers.get(IPC_CHANNELS.productionsAddContext)!({}, { id: ID, paths })).toEqual({
+      ok: false,
+      error: { kind: 'failed', message: 'Add up to 50 files or folders at a time.' },
+    });
   });
 });
 

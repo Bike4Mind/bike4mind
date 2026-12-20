@@ -13,7 +13,7 @@ import {
 import { EXAMPLE_RESOURCE_ID } from '../exampleIds';
 
 /**
- * Contract for POST /api/v1/turns - add a turn to an existing session and stream it back. Served
+ * Contract for POST /api/v1/turns - add a turn to a session, or start one, and stream it back. Served
  * by the always-on ChatCompletion Fargate service as an SSE stream
  * (apps/client/server/chatCompletion/external/turnsRoute.ts), like createCompletion: the handler
  * derives its request schema and auth from this contract via resolveContractAuth and owns the
@@ -30,11 +30,13 @@ export const createSessionTurnContract = defineEndpoint({
   operationId: 'createSessionTurn',
   summary: 'Add a turn to a session',
   description:
-    'Adds a user message to an existing session (called a "notebook" in the product UI) and runs the ' +
+    'Adds a user message to a session (called a "notebook" in the product UI), or to a new one when ' +
+    '`new_session` is true, and runs the ' +
     'assistant reply through the same pipeline as the web app, so the turn appears in the session and ' +
     'every other client watching it sees it live. A successful request is answered with an SSE stream ' +
     '(`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` ' +
-    'and `session_id`, then `delta` events (`{ quest_id, slot, text }`) that each APPEND `text` to reply ' +
+    'and `session_id`. The `turn` event also includes `refusal: { message?, error_code? }` when the quest ' +
+    'already failed before dispatch. Then `delta` events (`{ quest_id, slot, text }`) each APPEND `text` to reply ' +
     'slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the ' +
     'server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning ' +
     'in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, ' +
@@ -45,11 +47,14 @@ export const createSessionTurnContract = defineEndpoint({
     "and is saved to the session, and an API key's concurrent-request slot stays held until the turn " +
     'finishes. Stop a turn with `POST /api/sessions/{id}/chat/stop-reply`.\n\n' +
     'ERRORS. Everything checked before the turn starts fails with a JSON error body and a real HTTP ' +
-    'status, before any stream opens: a bad credential `401`; a key without `ai:chat` `403` (with ' +
+    'status, before any stream opens: a bad credential `401`; a key holding neither `ai:chat` nor ' +
+    '`ai:generate` `403` (with ' +
     '`required_scopes`); a suspended account, paused spending or an organization the caller cannot bill ' +
     '`403` with an `errorCode`; a `model` that does not exist, is disabled or cannot run a chat ' +
     'completion `400`; a `session_id` that does not exist or that the caller cannot write to `404` (the ' +
-    'two are indistinguishable on purpose); a body that fails schema validation `422`; too many requests, ' +
+    'two are indistinguishable on purpose); a body that fails schema validation, or that sends both or ' +
+    'neither of `session_id` and `new_session`, `422`; an API key at its monthly spend cap `422` with ' +
+    '`errorCode: "spend_cap_exceeded"`; too many requests, ' +
     'or the free-tier daily allowance used up, `429` with `Retry-After`. Once the turn exists the stream ' +
     'opens and the status stays `200`: a turn the account cannot pay for (`error_code: ' +
     '"insufficient_credits"`) or a model its plan or organization does not allow is reported by its ' +
@@ -57,7 +62,7 @@ export const createSessionTurnContract = defineEndpoint({
     'when the server could not follow the turn to its end.',
   tags: ['Sessions'],
   auth: 'apiKeyOrJwt',
-  scopes: [ApiKeyScope.AI_CHAT],
+  scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
   request: SessionTurnRequestSchema,
   requestExample: {
     session_id: EXAMPLE_RESOURCE_ID,
@@ -80,11 +85,12 @@ export const createSessionTurnContract = defineEndpoint({
     },
     403: {
       description:
-        'The API key does not hold `ai:chat`, the account is suspended (`errorCode: "account_suspended"`), ' +
+        'The API key holds neither `ai:chat` nor `ai:generate`, the account is suspended (`errorCode: "account_suspended"`), ' +
         'AI access is turned off for the account, the organization policy does not allow the model for an ' +
         'API key (`errorCode: "org_model_not_allowed"`; a signed-in caller gets the refusal as a failed ' +
         'turn in the stream), or the caller named an `organization_id` it cannot ' +
-        `bill (\`errorCode: "billing_organization_mismatch"\` for an organization-billed key). ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
+        `bill (\`errorCode: "billing_organization_mismatch"\` for an organization-billed key), or an MCP key ` +
+        `named a \`session_id\` it does not own (\`errorCode: "notebook_not_owned"\`). ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
       schema: ModelPolicyForbiddenErrorSchema,
     },
     404: {
@@ -93,7 +99,9 @@ export const createSessionTurnContract = defineEndpoint({
     },
     413: { description: 'Request body over 25 MB.', schema: ApiErrorSchema },
     422: {
-      description: 'The body failed schema validation.',
+      description:
+        'The body failed schema validation, sent both or neither of `session_id` and `new_session`, or the API key ' +
+        'reached its monthly spend cap (`errorCode: "spend_cap_exceeded"`).',
       schema: CompletionsUnprocessableErrorSchema,
     },
     429: {

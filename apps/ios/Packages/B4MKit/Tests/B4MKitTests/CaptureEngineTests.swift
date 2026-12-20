@@ -363,6 +363,10 @@ final class CaptureEngineTests: XCTestCase {
     let job = try only(await rig.engine.submit([.text("hi")], to: session, note: nil))
     XCTAssertEqual(job.stage, .failed)
     XCTAssertEqual(job.lastError, "Not enough credits")
+    XCTAssertNil(job.sendAttemptedAt)
+    await rig.engine.resume()
+    let calls = await rig.api.calls
+    XCTAssertEqual(calls, [.sendMessage(session: "sess-1", message: "hi", files: [])])
   }
 
   // MARK: - Non-idempotent chat send
@@ -387,6 +391,23 @@ final class CaptureEngineTests: XCTestCase {
         .sendMessage(session: "sess-1", message: "hi", files: []),
         .findSentTurn(session: "sess-1", message: "hi"),
       ], "the turn the server already holds is not posted (or charged) twice")
+  }
+
+  func testAnAmbiguousSendThatWasRefusedStaysFailedWithoutReposting() async throws {
+    let api = FakeCaptureAPI()
+    await api.setAttachError(APIError.offline)
+    let rig = rig(api: api)
+    let job = try only(await rig.engine.submit([.text("hi")], to: session, note: nil))
+    XCTAssertEqual(job.stage, .registering)
+
+    await api.setSentTurnLookup(.failed(message: "Not enough credits"))
+    await rig.engine.resume()
+
+    XCTAssertEqual(stage(rig, job.id), .failed)
+    let calls = await rig.api.calls
+    XCTAssertEqual(
+      calls,
+      [.sendMessage(session: "sess-1", message: "hi", files: []), .findSentTurn(session: "sess-1", message: "hi")])
   }
 
   func testABrokenTurnStreamIsReconciledBeforeAnyResend() async throws {

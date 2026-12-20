@@ -53,6 +53,136 @@ describe('the Orchestrate mini window preload', () => {
   });
 });
 
+describe('the main preload Bob bridge', () => {
+  it('sends each Bob method on its own channel and unsubscribes run changes', async () => {
+    await import('./index');
+    const { ipcRenderer } = await import('electron');
+    const bob = (exposed.get('b4m') as { bob: Record<string, (...args: unknown[]) => unknown> }).bob;
+    expect(Object.keys(bob).sort()).toEqual([
+      'availability',
+      'classify',
+      'compareCandidates',
+      'compareRead',
+      'compareStart',
+      'compareUnwatch',
+      'compareWatch',
+      'deletePanel',
+      'deleteReader',
+      'deleteRun',
+      'downloadReport',
+      'history',
+      'onComparisonChanged',
+      'onRunChanged',
+      'panels',
+      'publishComparison',
+      'publishReport',
+      'quota',
+      'read',
+      'readers',
+      'recheck',
+      'rechecks',
+      'report',
+      'savePanel',
+      'saveReader',
+      'screenshot',
+      'start',
+      'unwatch',
+      'updateRun',
+      'watch',
+    ]);
+
+    const invoke = vi.mocked(ipcRenderer.invoke);
+    invoke.mockClear();
+    const request = { url: 'acme.io' };
+    const shot = { runId: 'r', view: 'phone' };
+    await bob.availability();
+    await bob.start(request);
+    await bob.read('r');
+    await bob.quota({ customReaders: true });
+    await bob.screenshot(shot);
+    const recheck = { runId: 'r', checkId: 't1.robots' };
+    await bob.report('r');
+    await bob.rechecks('r');
+    await bob.recheck(recheck);
+    await bob.publishReport('r');
+    await bob.publishComparison('c');
+    await bob.downloadReport('r');
+    await bob.watch('r');
+    await bob.unwatch('r');
+    const panel = { name: 'Mine', basedOn: 'panel-v2', readers: ['dex', 'raj', 'iris'] };
+    const reader = { copiedFrom: 'esi', fields: { name: 'Ezra' } };
+    await bob.panels();
+    await bob.savePanel(panel);
+    await bob.deletePanel({ id: 'p' });
+    await bob.readers();
+    await bob.saveReader(reader);
+    await bob.deleteReader({ id: 'c' });
+    await bob.classify({ url: 'acme.io' });
+    const pair = { you: 'acme.io', them: 'rival.io' };
+    await bob.compareStart(pair);
+    await bob.compareRead('c');
+    await bob.compareCandidates('r');
+    await bob.compareWatch('c');
+    await bob.compareUnwatch('c');
+    const history = { list: 'recent' };
+    const update = { id: 'r', favorite: true };
+    await bob.history(history);
+    await bob.updateRun(update);
+    await bob.deleteRun('r');
+    expect(invoke.mock.calls).toEqual([
+      [IPC_CHANNELS.bobAvailability],
+      [IPC_CHANNELS.bobStart, request],
+      [IPC_CHANNELS.bobRead, 'r'],
+      [IPC_CHANNELS.bobQuota, { customReaders: true }],
+      [IPC_CHANNELS.bobScreenshot, shot],
+      [IPC_CHANNELS.bobReport, 'r'],
+      [IPC_CHANNELS.bobRechecks, 'r'],
+      [IPC_CHANNELS.bobRecheck, recheck],
+      [IPC_CHANNELS.bobPublishReport, 'r'],
+      [IPC_CHANNELS.bobPublishComparison, 'c'],
+      [IPC_CHANNELS.bobDownloadReport, 'r'],
+      [IPC_CHANNELS.bobWatch, 'r'],
+      [IPC_CHANNELS.bobUnwatch, 'r'],
+      [IPC_CHANNELS.bobPanels],
+      [IPC_CHANNELS.bobSavePanel, panel],
+      [IPC_CHANNELS.bobDeletePanel, { id: 'p' }],
+      [IPC_CHANNELS.bobReaders],
+      [IPC_CHANNELS.bobSaveReader, reader],
+      [IPC_CHANNELS.bobDeleteReader, { id: 'c' }],
+      [IPC_CHANNELS.bobClassify, { url: 'acme.io' }],
+      [IPC_CHANNELS.bobCompareStart, pair],
+      [IPC_CHANNELS.bobCompareRead, 'c'],
+      [IPC_CHANNELS.bobCompareCandidates, 'r'],
+      [IPC_CHANNELS.bobCompareWatch, 'c'],
+      [IPC_CHANNELS.bobCompareUnwatch, 'c'],
+      [IPC_CHANNELS.bobHistory, history],
+      [IPC_CHANNELS.bobUpdateRun, update],
+      [IPC_CHANNELS.bobDeleteRun, 'r'],
+    ]);
+
+    const listener = vi.fn();
+    const unsubscribe = bob.onRunChanged(listener) as () => void;
+    const on = vi.mocked(ipcRenderer.on);
+    const [channel, handler] = on.mock.calls.at(-1)!;
+    expect(channel).toBe(IPC_CHANNELS.bobRunChanged);
+    const event = { runId: 'r', stopped: { reason: 'settled' } };
+    (handler as (sender: unknown, payload: unknown) => void)({ sender: 'x' }, event);
+    expect(listener).toHaveBeenCalledExactlyOnceWith(event);
+    unsubscribe();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(IPC_CHANNELS.bobRunChanged, handler);
+
+    const onCompare = vi.fn();
+    const unsubscribeCompare = bob.onComparisonChanged(onCompare) as () => void;
+    const [compareChannel, compareHandler] = on.mock.calls.at(-1)!;
+    expect(compareChannel).toBe(IPC_CHANNELS.bobComparisonChanged);
+    const compareEvent = { comparisonId: 'c', stopped: { reason: 'settled' } };
+    (compareHandler as (sender: unknown, payload: unknown) => void)({ sender: 'x' }, compareEvent);
+    expect(onCompare).toHaveBeenCalledExactlyOnceWith(compareEvent);
+    unsubscribeCompare();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(IPC_CHANNELS.bobComparisonChanged, compareHandler);
+  });
+});
+
 describe('the installed-app preload', () => {
   it('spells its channel exactly as IPC_CHANNELS does', async () => {
     const { INSTALLED_APP_CHANNELS } = await import('./installedApp');

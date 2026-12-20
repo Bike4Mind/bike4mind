@@ -10,6 +10,15 @@
 export type PermissionList = 'allow' | 'ask' | 'deny';
 
 export const PERMISSION_LISTS: readonly PermissionList[] = ['allow', 'ask', 'deny'];
+export const SANDBOX_ESCAPE_RULE = 'SandboxEscape';
+export const OUTBOUND_WRITE_RULE = 'OutboundWrite';
+export const OUTSIDE_SANDBOX_RULE = 'OutsideSandbox';
+
+export function isDesktopWideShellRule(
+  rule: string
+): rule is typeof SANDBOX_ESCAPE_RULE | typeof OUTBOUND_WRITE_RULE | typeof OUTSIDE_SANDBOX_RULE {
+  return rule === SANDBOX_ESCAPE_RULE || rule === OUTBOUND_WRITE_RULE || rule === OUTSIDE_SANDBOX_RULE;
+}
 
 export interface PermissionRuleLists {
   allow: string[];

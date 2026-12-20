@@ -1,7 +1,7 @@
-import { readGitRemoteUrls, urlOnAllowlist, type GitRemoteUrlReader } from './sandboxHosts';
+import { readGitRemoteUrls, rewritesGitHubUrls, urlOnAllowlist, type GitRemoteUrlReader } from './sandboxHosts';
 import type { AllowedHost } from './sandboxProxy';
 import { namedGitRemote, PLAIN_GIT_WORD, programOf, subcommandOf, type GitRemoteUrls } from './sandboxRouting';
-import { wordValue, type ShellCommand, type ShellScan } from './shellScan';
+import { readOnlyGh, wordValue, type ShellCommand, type ShellScan } from './shellScan';
 
 /**
  * git subcommands that change neither the branch, its upstream nor a remote's URL. Any other git word earlier in the
@@ -19,8 +19,8 @@ const INERT_GIT = new Set([
   'fetch',
   'ls-remote',
 ]);
-/** Parts that cannot change the branch, upstream or a remote. */
-const INERT_PROGRAMS = new Set(['cd', 'pushd', 'popd', 'echo', 'true', 'pwd', 'ls']);
+/** Parts that cannot change the branch, upstream or a remote; gh too when `readOnlyGh` says it only reads. */
+const INERT_PROGRAMS = new Set(['cd', 'pushd', 'popd', 'echo', 'true', 'pwd', 'ls', 'jq']);
 
 /**
  * Resolves, for each git `fetch`, `pull` or `ls-remote` part of `scan` that names a remote (or implies one), the URLs
@@ -55,9 +55,19 @@ export async function gitRemoteUrlsFor(
         parsed.args.every(arg => PLAIN_GIT_WORD.test(arg)) &&
         !(sub === 'stash' && parsed.args.some(arg => wordValue(arg) === 'branch'));
       if (!inert) remoteMayChange = branchMayChange = true;
-    } else if (!INERT_PROGRAMS.has(parsed.program)) {
+    } else if (!INERT_PROGRAMS.has(parsed.program) && !(parsed.program === 'gh' && readOnlyGh(parsed.args))) {
       remoteMayChange = branchMayChange = true;
     }
   }
   return resolved;
+}
+
+/** Whether the git config of any folder a git part of `scan` runs in rewrites github.com URLs (`rewritesGitHubUrls`). */
+export async function githubUrlsRewritten(
+  scan: ShellScan,
+  rewrites: (folder: string) => Promise<boolean> = rewritesGitHubUrls
+): Promise<boolean> {
+  const folders = new Set(scan.commands.flatMap(entry => (entry.gitFolder ? [entry.gitFolder] : [])));
+  for (const folder of folders) if (await rewrites(folder)) return true;
+  return false;
 }

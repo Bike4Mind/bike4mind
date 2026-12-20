@@ -72,7 +72,9 @@ vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
     },
     oauthGrants: {
       findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
       incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
     },
   },
 }));
@@ -214,6 +216,11 @@ vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', async orig 
 vi.mock('@bike4mind/db-core', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   withTransaction: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
+}));
+// The finished-call row is written inside the settlement transaction, so an unmocked write fails it.
+vi.mock('@bike4mind/database/models/billing/VoiceCallModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  voiceCallRepository: { recordEnded: async () => undefined },
 }));
 
 const JWT_USER = { id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false, currentCredits: 1000 };

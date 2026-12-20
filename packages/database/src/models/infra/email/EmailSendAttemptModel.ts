@@ -4,6 +4,7 @@ import {
   IEmailSendAttemptDocument,
   IEmailSendAttemptRepository,
   EmailDeliveryOutcome,
+  EmailSendFeedback,
   EmailSendStatus,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
@@ -11,6 +12,16 @@ import { PaginatedResponse } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 
 export interface IEmailSendAttemptModel extends Model<IEmailSendAttemptDocument> {}
+
+const EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT = [
+  EmailSendStatus.QUEUED,
+  EmailSendStatus.SENT,
+  EmailSendStatus.DELIVERED,
+  EmailSendStatus.OPENED,
+  EmailSendStatus.CLICKED,
+  EmailSendStatus.BOUNCED,
+  EmailSendStatus.COMPLAINED,
+];
 
 const EmailSendAttemptSchema = new Schema<IEmailSendAttemptDocument, IEmailSendAttemptModel>(
   {
@@ -49,6 +60,15 @@ const EmailSendAttemptSchema = new Schema<IEmailSendAttemptDocument, IEmailSendA
       at: { type: Date },
       queued: { type: Boolean },
     },
+    // SES feedback: see recordFeedback
+    providerMessageId: { type: String },
+    feedback: {
+      kind: { type: String, enum: ['bounce', 'complaint'] },
+      type: { type: String },
+      subType: { type: String },
+      feedbackId: { type: String },
+      at: { type: Date },
+    },
   },
   {
     timestamps: true,
@@ -67,6 +87,28 @@ EmailSendAttemptSchema.index({ jobId: 1, isTestEmail: 1 });
 EmailSendAttemptSchema.index({ recipientEmail: 1 });
 EmailSendAttemptSchema.index({ createdAt: -1 });
 EmailSendAttemptSchema.index({ jobId: 1, createdAt: -1 });
+// wasSentToUser: the gear promotion recipient check, run on every Gears status load.
+EmailSendAttemptSchema.index({ jobId: 1, recipientId: 1 });
+// Must stay in sync with the ensure-email-send-attempt-provider-message-id-index migration.
+EmailSendAttemptSchema.index(
+  { providerMessageId: 1 },
+  { name: 'providerMessageId_1', partialFilterExpression: { providerMessageId: { $exists: true } } }
+);
+
+// Statuses a sent mail can be in before SES reports on it. Opens and clicks never overwrite feedback.
+const DELIVERED_STATUSES = [
+  EmailSendStatus.QUEUED,
+  EmailSendStatus.SENT,
+  EmailSendStatus.DELIVERED,
+  EmailSendStatus.OPENED,
+  EmailSendStatus.CLICKED,
+];
+const FEEDBACK_STATUSES = [EmailSendStatus.BOUNCED, EmailSendStatus.COMPLAINED];
+
+/** Sets `status` unless the attempt already carries SES feedback, for the open/click pipeline updates. */
+const statusUnlessFeedback = (status: EmailSendStatus) => ({
+  $cond: [{ $in: ['$status', FEEDBACK_STATUSES] }, '$status', status],
+});
 
 export class EmailSendAttemptRepository
   extends BaseRepository<IEmailSendAttemptDocument>
@@ -74,6 +116,57 @@ export class EmailSendAttemptRepository
 {
   constructor(model: IEmailSendAttemptModel) {
     super(model);
+  }
+
+  /**
+   * Whether any non-test email of the job reached the transport (queued or later, bounces included).
+   * Pending, failed and cancelled attempts never left, so a run that delivered nothing does not count.
+   */
+  async hasDeliveredToRealRecipients(jobId: string): Promise<boolean> {
+    const delivered = await this.model.exists({
+      jobId,
+      isTestEmail: { $ne: true },
+      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
+    });
+    return delivered !== null;
+  }
+
+  /**
+   * Whether the job's real (non-test) email reached this signed-in user: left the transport and
+   * did not bounce. Gear promotions use it to pay only the campaign's recipients.
+   */
+  async wasSentToUser(jobId: string, userId: string): Promise<boolean> {
+    const sent = await this.model.exists({
+      jobId,
+      recipientId: userId,
+      recipientType: 'user',
+      isTestEmail: { $ne: true },
+      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT.filter(status => status !== EmailSendStatus.BOUNCED) },
+    });
+    return sent !== null;
+  }
+
+  /** Signed-in users the job's real email reached (wasSentToUser's rule): who can earn its gear promotions. */
+  /** Distinct users, since a re-run of a job can write a second attempt for the same person. */
+  async countDeliveredUsers(jobId: string): Promise<number> {
+    const [result] = await this.model.aggregate<{ users: number }>([
+      {
+        $match: {
+          jobId,
+          recipientType: 'user',
+          isTestEmail: { $ne: true },
+          status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT.filter(status => status !== EmailSendStatus.BOUNCED) },
+        },
+      },
+      { $group: { _id: '$recipientId' } },
+      { $count: 'users' },
+    ]);
+    return result?.users ?? 0;
+  }
+
+  /** Real recipients of the job who clicked a link matching `linkPattern` at least once. */
+  async countClickersOfLink(jobId: string, linkPattern: RegExp): Promise<number> {
+    return this.model.countDocuments({ jobId, isTestEmail: { $ne: true }, clickedLinks: linkPattern });
   }
 
   async findByTrackingToken(token: string): Promise<IEmailSendAttemptDocument | null> {
@@ -180,7 +273,12 @@ export class EmailSendAttemptRepository
     const retryCount = options?.retryCount;
     const update = outcome.ok
       ? {
-          $set: { status: EmailSendStatus.SENT, sentAt: outcome.at, ...(retryCount !== undefined && { retryCount }) },
+          $set: {
+            status: EmailSendStatus.SENT,
+            sentAt: outcome.at,
+            ...(outcome.messageId && { providerMessageId: outcome.messageId }),
+            ...(retryCount !== undefined && { retryCount }),
+          },
           $unset: { errorMessage: 1 },
         }
       : { $set: { status: EmailSendStatus.FAILED, errorMessage: outcome.error }, $inc: { retryCount: 1 } };
@@ -198,7 +296,7 @@ export class EmailSendAttemptRepository
         },
       },
       update,
-      { new: true, projection: { jobId: 1 }, runValidators: true }
+      { returnDocument: 'after', projection: { jobId: 1 }, runValidators: true }
     );
     return result?.jobId ?? null;
   }
@@ -262,13 +360,8 @@ export class EmailSendAttemptRepository
         trackingToken,
         openedAt: { $exists: false }, // Only mark opened if not already opened
       },
-      {
-        $set: {
-          openedAt: new Date(),
-          status: EmailSendStatus.OPENED,
-        },
-      },
-      { new: true }
+      [{ $set: { openedAt: '$$NOW', status: statusUnlessFeedback(EmailSendStatus.OPENED) } }],
+      { returnDocument: 'after', updatePipeline: true }
     );
     return result?.toJSON() ?? null;
   }
@@ -276,16 +369,47 @@ export class EmailSendAttemptRepository
   async recordClick(trackingToken: string, link: string): Promise<IEmailSendAttemptDocument | null> {
     const result = await this.model.findOneAndUpdate(
       { trackingToken },
-      {
-        $set: {
-          clickedAt: new Date(),
-          status: EmailSendStatus.CLICKED,
+      [
+        {
+          $set: {
+            clickedAt: '$$NOW',
+            status: statusUnlessFeedback(EmailSendStatus.CLICKED),
+            clickedLinks: { $setUnion: [{ $ifNull: ['$clickedLinks', []] }, [link]] },
+          },
         },
-        $addToSet: { clickedLinks: link },
-      },
-      { new: true }
+      ],
+      { returnDocument: 'after', updatePipeline: true }
     );
     return result?.toJSON() ?? null;
+  }
+
+  /**
+   * Records SES feedback on the attempt sent as `providerMessageId`. With `status`, moves a delivered
+   * attempt to BOUNCED or COMPLAINED; without it (a transient bounce) only the feedback is kept. An
+   * attempt already BOUNCED or COMPLAINED is final, so later feedback never overwrites it. Matching on
+   * the feedbackId makes a redelivered event a no-op that still reports the attempt's job
+   * (`applied: false`), so a caller whose follow-up work failed after the write can redo it on retry.
+   * Returns null when no attempt was sent as `providerMessageId`, or it carries other feedback.
+   */
+  async recordFeedback(
+    providerMessageId: string,
+    feedback: EmailSendFeedback,
+    status?: EmailSendStatus.BOUNCED | EmailSendStatus.COMPLAINED
+  ): Promise<{ jobId: string; applied: boolean } | null> {
+    const result = await this.model.findOneAndUpdate(
+      {
+        providerMessageId,
+        status: { $in: DELIVERED_STATUSES },
+        'feedback.feedbackId': { $ne: feedback.feedbackId },
+      },
+      { $set: { feedback, ...(status && { status }) } },
+      { returnDocument: 'after', projection: { jobId: 1 }, runValidators: true }
+    );
+    if (result) return { jobId: result.jobId, applied: true };
+    const recorded = await this.model
+      .findOne({ providerMessageId, 'feedback.feedbackId': feedback.feedbackId }, { jobId: 1 })
+      .lean();
+    return recorded ? { jobId: recorded.jobId, applied: false } : null;
   }
 
   /**
@@ -299,6 +423,8 @@ export class EmailSendAttemptRepository
     sent: number;
     failed: number;
     cancelled: number;
+    bounced: number;
+    complained: number;
     testEmails: {
       total: number;
       pending: number;
@@ -306,6 +432,8 @@ export class EmailSendAttemptRepository
       sent: number;
       failed: number;
       cancelled: number;
+      bounced: number;
+      complained: number;
     };
   }> {
     const pipeline = [
@@ -341,6 +469,8 @@ export class EmailSendAttemptRepository
       sent: 0,
       failed: 0,
       cancelled: 0,
+      bounced: 0,
+      complained: 0,
     };
 
     const testStatusCounts = {
@@ -349,6 +479,8 @@ export class EmailSendAttemptRepository
       sent: 0,
       failed: 0,
       cancelled: 0,
+      bounced: 0,
+      complained: 0,
     };
 
     // Map status counts
@@ -359,8 +491,13 @@ export class EmailSendAttemptRepository
       else if (status === EmailSendStatus.SENT || status === EmailSendStatus.DELIVERED) statusCounts.sent += item.count;
       else if (status === EmailSendStatus.QUEUED) statusCounts.sent += item.count;
       else if (status === EmailSendStatus.OPENED || status === EmailSendStatus.CLICKED) statusCounts.sent += item.count;
-      else if (status === EmailSendStatus.FAILED || status === EmailSendStatus.BOUNCED)
+      else if (status === EmailSendStatus.COMPLAINED) {
+        statusCounts.sent += item.count;
+        statusCounts.complained = item.count;
+      } else if (status === EmailSendStatus.BOUNCED) {
         statusCounts.failed += item.count;
+        statusCounts.bounced = item.count;
+      } else if (status === EmailSendStatus.FAILED) statusCounts.failed += item.count;
       else if (status === EmailSendStatus.CANCELLED) statusCounts.cancelled = item.count;
     }
 
@@ -374,8 +511,13 @@ export class EmailSendAttemptRepository
       else if (status === EmailSendStatus.QUEUED) testStatusCounts.sent += item.count;
       else if (status === EmailSendStatus.OPENED || status === EmailSendStatus.CLICKED)
         testStatusCounts.sent += item.count;
-      else if (status === EmailSendStatus.FAILED || status === EmailSendStatus.BOUNCED)
+      else if (status === EmailSendStatus.COMPLAINED) {
+        testStatusCounts.sent += item.count;
+        testStatusCounts.complained = item.count;
+      } else if (status === EmailSendStatus.BOUNCED) {
         testStatusCounts.failed += item.count;
+        testStatusCounts.bounced = item.count;
+      } else if (status === EmailSendStatus.FAILED) testStatusCounts.failed += item.count;
       else if (status === EmailSendStatus.CANCELLED) testStatusCounts.cancelled = item.count;
     }
 

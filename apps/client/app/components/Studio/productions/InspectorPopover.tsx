@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Box } from '@mui/joy';
+import { scaledPx } from '@client/app/utils/pxToRem';
 import { studioColor, studioRadius } from '../design/studioTokens';
 
 const POPOVER_WIDTH = 320;
@@ -38,7 +39,7 @@ const InspectorPopover = ({
     if (!container || !clip || !popover) return;
     const box = container.getBoundingClientRect();
     const anchor = clip.getBoundingClientRect();
-    const width = Math.min(POPOVER_WIDTH, box.width);
+    const width = Math.min(scaledPx(POPOVER_WIDTH), box.width);
     popover.style.left = `${Math.max(0, Math.min(anchor.left - box.left, box.width - width))}px`;
     popover.style.top = `${anchor.bottom - box.top + 6}px`;
   }, [container, clipId, layoutKey]);

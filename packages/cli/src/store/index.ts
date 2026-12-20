@@ -29,7 +29,8 @@ const ACTIVE_STATUSES: ReadonlySet<BackgroundAgentStatus> = new Set(['running', 
 /**
  * Interaction modes cycled via Shift+Tab.
  * - normal: every dangerous tool prompts
- * - auto-accept: skips the permission prompt for dangerous tools
+ * - auto-accept: skips the prompt for file edits and prompt_default tools (toolPolicy isAutoAcceptable);
+ *   shell, git, skill, MCP and hook tools still prompt, and disabled or denied tools never run
  * - plan: blocks non-readonly tools so the model researches and proposes a plan instead of executing
  */
 export type InteractionMode = 'normal' | 'auto-accept' | 'plan';

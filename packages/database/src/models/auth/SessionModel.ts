@@ -350,6 +350,7 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     voiceHoldUserId: { type: String, required: false },
     voiceHoldApiKeyId: { type: String, required: false },
     voiceMinimumCredits: { type: Number, required: false },
+    voiceConnectBy: { type: Date, required: false },
     ...ShareableDocumentSchema,
   },
   {
@@ -497,7 +498,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const query = this.sessionModel.findOneAndUpdate(
       { openaiConversationId, userId },
       { $set: update },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     // Only attach an explicit session when one is set; .session(null) overrides
     // transactionAsyncLocalStorage propagation and silently breaks atomicity.
@@ -516,7 +517,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const query = this.sessionModel.findOneAndUpdate(
       { claudeConversationId, userId },
       { $set: update },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
     // See `upsertByOpenaiConversationId` above.
     if (this.ctx) {
@@ -715,7 +716,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $addToSet: { agentIds: agentId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -732,7 +733,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $pull: { agentIds: agentId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -754,7 +755,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $addToSet: { artifactIds: artifactId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -766,7 +767,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const session = await this.sessionModel.findByIdAndUpdate(
       sessionId,
       { $pull: { artifactIds: artifactId } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!session) {
       throw new NotFoundError('Session not found');
@@ -823,7 +824,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       .lean();
     if (untagged.length === 0) return 0;
 
-    const Quest = this.questModel || mongoose.models.Quest || mongoose.model('Quest');
+    const Quest: Model<unknown> = this.questModel || mongoose.models.Quest || mongoose.model('Quest');
     // `distinct` collapses a notebook's many quests to one entry, so the length IS the notebook
     // count - no second pass needed.
     const taggable = await Quest.distinct('sessionId', {
@@ -847,7 +848,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     const before = await this.sessionModel.findOneAndUpdate(
       { _id: sessionId, voiceSessionStartedAt: startedAt, voiceBilledCredits: { $exists: true } },
       { $inc: { voiceBilledCredits: credits } },
-      { new: false, projection: { voiceBilledCredits: 1 } }
+      { returnDocument: 'before', projection: { voiceBilledCredits: 1 } }
     );
     return before ? (before.voiceBilledCredits ?? 0) : null;
   }
@@ -911,7 +912,8 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
             voiceLastActivityAt: { $max: ['$voiceLastActivityAt', at] },
           },
         },
-      ]
+      ],
+      { updatePipeline: true }
     );
     return matchedCount === 1;
   }
@@ -934,11 +936,24 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceConnectedAt: null,
           voiceLastActivityAt: null,
         },
-        $unset: { voiceBilledCredits: '', voiceHoldUserId: '', voiceHoldApiKeyId: '', voiceMinimumCredits: '' },
+        $unset: {
+          voiceBilledCredits: '',
+          voiceHoldUserId: '',
+          voiceHoldApiKeyId: '',
+          voiceMinimumCredits: '',
+          voiceConnectBy: '',
+        },
       },
       {
-        new: false,
-        projection: { voiceBilledCredits: 1, voiceHoldUserId: 1, voiceHoldApiKeyId: 1, voiceMinimumCredits: 1 },
+        returnDocument: 'before',
+        projection: {
+          voiceBilledCredits: 1,
+          voiceHoldUserId: 1,
+          voiceHoldApiKeyId: 1,
+          voiceMinimumCredits: 1,
+          voiceConnectBy: 1,
+          voiceConnectedAt: 1,
+        },
       }
     );
     return before
@@ -947,6 +962,9 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           payerId: before.voiceHoldUserId ?? null,
           apiKeyId: before.voiceHoldApiKeyId ?? null,
           minimumCredits: before.voiceMinimumCredits ?? null,
+          connectBy: before.voiceConnectBy ?? undefined,
+          // As of the claim, so a connect signal that landed after the settler's own read still counts.
+          connectedAt: before.voiceConnectedAt ?? undefined,
         }
       : null;
   }
@@ -960,10 +978,10 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       realtime: boolean;
       payerId: string;
       apiKeyId?: string;
-      /** Counts the call as connected from this moment, for a call whose audio never reaches us. */
-      connectedAt?: Date;
       /** The least the hold settles for once connected. */
       minimumCredits?: number | null;
+      /** Billing starts here at the latest, even if no connect signal ever arrives. */
+      connectBy?: Date;
     }
   ) {
     // Conditional on the hold the bootstrap read: once it is settled (null) or, if it held no reserve
@@ -976,6 +994,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       ...(hold.apiKeyId ? {} : { voiceHoldApiKeyId: '' }),
       ...(hold.realtime ? {} : { voiceBilledCredits: '' }),
       ...(hold.minimumCredits ? {} : { voiceMinimumCredits: '' }),
+      ...(hold.connectBy ? {} : { voiceConnectBy: '' }),
     };
     const { matchedCount } = await this.sessionModel.updateOne(
       {
@@ -989,10 +1008,12 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
         $set: {
           voiceReservedCredits: hold.voiceReservedCredits,
           voiceSessionStartedAt: hold.voiceSessionStartedAt,
-          voiceConnectedAt: hold.connectedAt ?? null,
+          // A fresh hold is connected only by its call's first activity signal (recordVoiceActivity).
+          voiceConnectedAt: null,
           voiceLastActivityAt: null,
           voiceHoldUserId: hold.payerId,
           ...(hold.minimumCredits ? { voiceMinimumCredits: hold.minimumCredits } : {}),
+          ...(hold.connectBy ? { voiceConnectBy: hold.connectBy } : {}),
           ...(hold.apiKeyId ? { voiceHoldApiKeyId: hold.apiKeyId } : {}),
           // Realtime holds are billed per response against this marker (server/websocket/voiceSessionEnded.ts).
           ...(hold.realtime ? { voiceBilledCredits: 0 } : {}),
@@ -1051,7 +1072,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
         $or: [{ messageCount: { $exists: false } }, { messageCount: null }],
       },
       { $set: { messageCount } },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     // If update succeeded, return our calculated count

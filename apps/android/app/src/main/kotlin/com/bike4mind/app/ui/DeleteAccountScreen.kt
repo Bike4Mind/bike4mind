@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -45,7 +47,8 @@ import com.bike4mind.app.R
 import com.bike4mind.kit.account.AccountDeletionController
 import com.bike4mind.kit.account.AccountDeletionFailure
 import com.bike4mind.kit.account.AccountDeletionPhase
-import com.bike4mind.kit.account.StepUpController
+import com.bike4mind.kit.account.AccountDeletionState
+import com.bike4mind.kit.account.AccountOrganization
 import com.bike4mind.kit.account.StepUpFailure
 import com.bike4mind.kit.account.StepUpMethod
 import com.bike4mind.kit.account.StepUpPhase
@@ -63,13 +66,12 @@ class DeleteAccountViewModel(graph: AppGraph) : ViewModel() {
  * organizations first" answers. An accepted request signs the app out (AppGraph.endSessionAfterDeletion).
  * Twin of apps/ios DeleteAccountView.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DeleteAccountScreen(graph: AppGraph, onBack: () -> Unit) {
+fun DeleteAccountRoute(graph: AppGraph, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val model = viewModel { DeleteAccountViewModel(graph) }
     val state by model.deletion.state.collectAsStateWithLifecycle()
+    val stepUpState by model.stepUp.state.collectAsStateWithLifecycle()
     var stepUpOpen by rememberSaveable { mutableStateOf(false) }
-    val deleting = state.phase is AccountDeletionPhase.Deleting || state.phase is AccountDeletionPhase.Completed
 
     LaunchedEffect(state.attempt, state.needsStepUp) {
         if (state.needsStepUp) {
@@ -78,7 +80,43 @@ fun DeleteAccountScreen(graph: AppGraph, onBack: () -> Unit) {
         }
     }
 
+    DeleteAccountScreen(
+        state = state,
+        onBack = onBack,
+        onConfirmationChange = model.deletion::setConfirmation,
+        onSubmit = model.deletion::submit,
+        modifier = modifier,
+    )
+
+    if (stepUpOpen && state.needsStepUp) {
+        val stepUp = model.stepUp
+        StepUpDialog(
+            state = stepUpState,
+            onSelectMethod = stepUp::select,
+            onPasswordChange = stepUp::setPassword,
+            onCodeChange = stepUp::setCode,
+            onSendEmailCode = stepUp::sendEmailCode,
+            onSubmit = stepUp::submit,
+            onRetryLoad = stepUp::load,
+            onDismiss = { stepUpOpen = false },
+        )
+    }
+}
+
+/** The explanation, the typed confirmation and the delete button, drawn from [state] alone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DeleteAccountScreen(
+    state: AccountDeletionState,
+    onBack: () -> Unit,
+    onConfirmationChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val deleting = state.phase is AccountDeletionPhase.Deleting || state.phase is AccountDeletionPhase.Completed
+
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
                 title = { TopBarTitle(stringResource(R.string.delete_title)) },
@@ -98,7 +136,7 @@ fun DeleteAccountScreen(graph: AppGraph, onBack: () -> Unit) {
 
             OutlinedTextField(
                 value = state.confirmation,
-                onValueChange = model.deletion::setConfirmation,
+                onValueChange = onConfirmationChange,
                 label = { Text(stringResource(R.string.delete_confirm_label, AccountDeletionController.CONFIRMATION_PHRASE)) },
                 singleLine = true,
                 enabled = !deleting,
@@ -106,7 +144,7 @@ fun DeleteAccountScreen(graph: AppGraph, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().testTag("delete-confirmation-field"),
             )
             Button(
-                onClick = model.deletion::submit,
+                onClick = onSubmit,
                 enabled = state.canSubmit,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 modifier = Modifier.fillMaxWidth().testTag("delete-account-btn"),
@@ -118,10 +156,6 @@ fun DeleteAccountScreen(graph: AppGraph, onBack: () -> Unit) {
                 }
             }
         }
-    }
-
-    if (stepUpOpen && state.needsStepUp) {
-        StepUpDialog(model.stepUp, onDismiss = { stepUpOpen = false })
     }
 }
 
@@ -157,9 +191,16 @@ private fun FailureNotice(failure: AccountDeletionFailure) {
 
 /** "Confirm it's you": one proof by password, authenticator code or emailed code. Twin of apps/ios StepUpSheet. */
 @Composable
-private fun StepUpDialog(controller: StepUpController, onDismiss: () -> Unit) {
-    val state by controller.state.collectAsStateWithLifecycle()
-
+fun StepUpDialog(
+    state: StepUpState,
+    onSelectMethod: (StepUpMethod) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onCodeChange: (String) -> Unit,
+    onSendEmailCode: () -> Unit,
+    onSubmit: () -> Unit,
+    onRetryLoad: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = { if (!state.busy) onDismiss() },
         title = { Text(stringResource(R.string.stepup_title)) },
@@ -169,18 +210,18 @@ private fun StepUpDialog(controller: StepUpController, onDismiss: () -> Unit) {
                     StepUpPhase.Loading, StepUpPhase.Verified -> CircularProgressIndicator()
                     is StepUpPhase.LoadFailed -> Text(accountErrorText(phase.error), color = MaterialTheme.colorScheme.error)
                     StepUpPhase.NoMethodAvailable -> Text(stringResource(R.string.stepup_no_method))
-                    StepUpPhase.Ready -> StepUpForm(controller, state)
+                    StepUpPhase.Ready -> StepUpForm(state, onSelectMethod, onPasswordChange, onCodeChange, onSendEmailCode)
                 }
             }
         },
         confirmButton = {
             when (state.phase) {
                 StepUpPhase.Ready -> TextButton(
-                    onClick = controller::submit,
+                    onClick = onSubmit,
                     enabled = state.canSubmit,
                     modifier = Modifier.testTag("stepup-confirm-btn"),
                 ) { Text(stringResource(R.string.stepup_confirm)) }
-                is StepUpPhase.LoadFailed -> TextButton(onClick = controller::load) { Text(stringResource(R.string.action_try_again)) }
+                is StepUpPhase.LoadFailed -> TextButton(onClick = onRetryLoad) { Text(stringResource(R.string.action_try_again)) }
                 else -> Unit
             }
         },
@@ -191,13 +232,19 @@ private fun StepUpDialog(controller: StepUpController, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun StepUpForm(controller: StepUpController, state: StepUpState) {
+private fun StepUpForm(
+    state: StepUpState,
+    onSelectMethod: (StepUpMethod) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onCodeChange: (String) -> Unit,
+    onSendEmailCode: () -> Unit,
+) {
     if (state.methods.size > 1) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
             state.methods.forEach { method ->
                 FilterChip(
                     selected = method == state.selected,
-                    onClick = { controller.select(method) },
+                    onClick = { onSelectMethod(method) },
                     label = { Text(stringResource(methodLabel(method))) },
                     modifier = Modifier.testTag("stepup-method-${method.wire}"),
                 )
@@ -207,20 +254,20 @@ private fun StepUpForm(controller: StepUpController, state: StepUpState) {
     when (state.selected) {
         StepUpMethod.PASSWORD -> OutlinedTextField(
             value = state.password,
-            onValueChange = controller::setPassword,
+            onValueChange = onPasswordChange,
             label = { Text(stringResource(R.string.stepup_password)) },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             modifier = Modifier.fillMaxWidth().testTag("stepup-password-field"),
         )
-        StepUpMethod.TOTP -> CodeField(controller, state, R.string.stepup_totp_code)
+        StepUpMethod.TOTP -> CodeField(state.code, onCodeChange, R.string.stepup_totp_code)
         StepUpMethod.EMAIL -> if (state.pendingToken == null) {
-            TextButton(onClick = controller::sendEmailCode, enabled = !state.busy, modifier = Modifier.testTag("stepup-send-code-btn")) {
+            TextButton(onClick = onSendEmailCode, enabled = !state.busy, modifier = Modifier.testTag("stepup-send-code-btn")) {
                 Text(stringResource(R.string.stepup_send_code))
             }
         } else {
-            CodeField(controller, state, R.string.stepup_email_code)
+            CodeField(state.code, onCodeChange, R.string.stepup_email_code)
         }
         null -> Unit
     }
@@ -230,10 +277,10 @@ private fun StepUpForm(controller: StepUpController, state: StepUpState) {
 }
 
 @Composable
-private fun CodeField(controller: StepUpController, state: StepUpState, label: Int) {
+private fun CodeField(code: String, onCodeChange: (String) -> Unit, label: Int) {
     OutlinedTextField(
-        value = state.code,
-        onValueChange = controller::setCode,
+        value = code,
+        onValueChange = onCodeChange,
         label = { Text(stringResource(label)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
@@ -263,4 +310,109 @@ private fun stepUpFailureText(failure: StepUpFailure): String = when (failure) {
     StepUpFailure.Offline -> stringResource(R.string.account_error_offline)
     StepUpFailure.UpgradeRequired -> stringResource(R.string.delete_upgrade)
     is StepUpFailure.Server -> stringResource(R.string.account_error_server)
+}
+
+@Composable
+private fun DeleteAccountPreview(state: AccountDeletionState) {
+    B4MTheme {
+        DeleteAccountScreen(state = state, onBack = {}, onConfirmationChange = {}, onSubmit = {})
+    }
+}
+
+@Preview(name = "Not confirmed", showBackground = true)
+@Preview(name = "Not confirmed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun DeleteAccountIdlePreview() {
+    DeleteAccountPreview(AccountDeletionState())
+}
+
+@Preview(name = "Confirmed", showBackground = true)
+@Composable
+private fun DeleteAccountConfirmedPreview() {
+    DeleteAccountPreview(AccountDeletionState(confirmation = AccountDeletionController.CONFIRMATION_PHRASE))
+}
+
+@Preview(name = "Deleting", showBackground = true)
+@Preview(name = "Deleting, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun DeleteAccountDeletingPreview() {
+    DeleteAccountPreview(AccountDeletionState(confirmation = AccountDeletionController.CONFIRMATION_PHRASE, phase = AccountDeletionPhase.Deleting))
+}
+
+@Preview(name = "Transfer organizations first", showBackground = true)
+@Preview(name = "Transfer organizations first, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun DeleteAccountTransferPreview() {
+    val organizations = listOf(AccountOrganization("o1", "Design team"), AccountOrganization("o2", null))
+    DeleteAccountPreview(
+        AccountDeletionState(
+            confirmation = AccountDeletionController.CONFIRMATION_PHRASE,
+            phase = AccountDeletionPhase.Failed(AccountDeletionFailure.OrganizationTransferRequired(organizations)),
+        ),
+    )
+}
+
+@Preview(name = "Failed offline", showBackground = true)
+@Composable
+private fun DeleteAccountOfflinePreview() {
+    DeleteAccountPreview(
+        AccountDeletionState(confirmation = AccountDeletionController.CONFIRMATION_PHRASE, phase = AccountDeletionPhase.Failed(AccountDeletionFailure.Offline)),
+    )
+}
+
+@Composable
+private fun StepUpPreview(state: StepUpState) {
+    B4MTheme {
+        StepUpDialog(
+            state = state,
+            onSelectMethod = {},
+            onPasswordChange = {},
+            onCodeChange = {},
+            onSendEmailCode = {},
+            onSubmit = {},
+            onRetryLoad = {},
+            onDismiss = {},
+        )
+    }
+}
+
+private val PREVIEW_METHODS = listOf(StepUpMethod.PASSWORD, StepUpMethod.TOTP, StepUpMethod.EMAIL)
+
+@Preview(name = "Step-up, password", showBackground = true)
+@Preview(name = "Step-up, password, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun StepUpPasswordPreview() {
+    StepUpPreview(StepUpState(phase = StepUpPhase.Ready, methods = PREVIEW_METHODS, selected = StepUpMethod.PASSWORD))
+}
+
+@Preview(name = "Step-up, emailed code", showBackground = true)
+@Composable
+private fun StepUpEmailPreview() {
+    StepUpPreview(StepUpState(phase = StepUpPhase.Ready, methods = PREVIEW_METHODS, selected = StepUpMethod.EMAIL))
+}
+
+@Preview(name = "Step-up, emailed code sent", showBackground = true)
+@Composable
+private fun StepUpEmailSentPreview() {
+    StepUpPreview(StepUpState(phase = StepUpPhase.Ready, methods = PREVIEW_METHODS, selected = StepUpMethod.EMAIL, pendingToken = "preview"))
+}
+
+@Preview(name = "Step-up, code rejected", showBackground = true)
+@Composable
+private fun StepUpRejectedPreview() {
+    StepUpPreview(
+        StepUpState(
+            phase = StepUpPhase.Ready,
+            methods = PREVIEW_METHODS,
+            selected = StepUpMethod.TOTP,
+            code = "000000",
+            failure = StepUpFailure.Rejected(message = null, attemptsRemaining = 2),
+        ),
+    )
+}
+
+@Preview(name = "Step-up, no method", showBackground = true)
+@Composable
+private fun StepUpNoMethodPreview() {
+    StepUpPreview(StepUpState(phase = StepUpPhase.NoMethodAvailable))
 }

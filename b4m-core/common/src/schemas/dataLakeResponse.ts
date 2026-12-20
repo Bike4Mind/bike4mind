@@ -62,6 +62,7 @@ const DATA_LAKE_RESPONSE_FIELDS = {
   origin: true,
   pendingConnector: true,
   modelInconsistencyRunAt: true,
+  lakeMemoryRehomeAt: true,
   ownerKind: true,
   releasedAt: true,
   researchBudgetMonthlyUsd: true,
@@ -130,6 +131,7 @@ const DATA_LAKE_CONFIG_RESPONSE_FIELDS = {
   canManageMemory: true,
   retrievable: true,
   accessReason: true,
+  sharedViaSpace: true,
 } as const satisfies Record<keyof RetrievabilityLabeledDataLake, true>;
 
 /** GET /api/data-lakes: the actor-aware list projection, optionally retrievability-labeled. */
@@ -292,7 +294,8 @@ const RESEARCH_RUN_RESPONSE_FIELDS = {
   feedBacklog: true,
   judgeModel: true,
   error: true,
-} as const satisfies Record<keyof IDataLakeResearchRunDocument, true>;
+  // apiKeyId is server-only billing attribution (the key or grant that started the run).
+} as const satisfies Record<Exclude<keyof IDataLakeResearchRunDocument, 'apiKeyId'>, true>;
 
 /** One research run. */
 export const researchRunResponseSchema = z.object(passthroughShape(RESEARCH_RUN_RESPONSE_FIELDS));

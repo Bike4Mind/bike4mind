@@ -3,6 +3,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { ISessionDocument } from '@bike4mind/common';
 import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useSmartToolMemory } from '@client/app/components/Session/hooks/smartToolMemory';
+import { isSettledQuest } from '@client/app/utils/react-query';
+import { useStreamingState } from '@client/app/hooks/useStreamingState';
+
+type QuestPages = { pages: Array<{ data: Array<{ id: string; status?: string | null }> }> };
 
 /**
  * Single source of truth for migrating React Query cache entries from the
@@ -59,9 +63,39 @@ export function useSessionCacheMigration(): UseSessionCacheMigrationReturn {
   const migrateQuests = useCallback(
     (tmpId: string, realId: string, options?: { keepTmp?: boolean }) => {
       // Move quests cache so SessionMiddle doesn't flash empty when the URL updates.
-      const tmpQuestsData = queryClient.getQueryData(['quests', 'session', tmpId]);
+      const tmpQuestsData = queryClient.getQueryData<QuestPages>(['quests', 'session', tmpId]);
       if (tmpQuestsData) {
-        queryClient.setQueryData(['quests', 'session', realId], tmpQuestsData);
+        // Frames may already have finished a quest under the real id; the tmp copy of it is older.
+        const finished = new Map(
+          queryClient
+            .getQueryData<QuestPages>(['quests', 'session', realId])
+            ?.pages?.flatMap(page => page.data)
+            .filter(isSettledQuest)
+            .map(quest => [quest.id, quest] as const)
+        );
+        const merged: QuestPages = finished.size
+          ? {
+              ...tmpQuestsData,
+              pages: tmpQuestsData.pages.map(page => ({
+                ...page,
+                data: page.data.map(quest => (!isSettledQuest(quest) && finished.get(quest.id)) || quest),
+              })),
+            }
+          : tmpQuestsData;
+        queryClient.setQueryData(['quests', 'session', realId], merged);
+        // The tmp copy of a finished quest comes from the quest read, which omits creditsUsed, and a
+        // finished quest gets no further frame, so the chip would wait for a reload. Refetch the list.
+        // A running quest that is no longer the optimistic placeholder came from a read made after the real
+        // session was marked streaming, so an entry that is not streaming means a dropped terminal frame
+        // already ended the turn and nothing else will refetch.
+        const questList = merged.pages.flatMap(page => page.data);
+        const turnEnded =
+          questList.some(isSettledQuest) ||
+          (questList.some(quest => quest.status === 'running' && !('_optimistic' in quest && quest._optimistic)) &&
+            useStreamingState.getState().getStreamingStatus(realId) !== 'streaming');
+        if (turnEnded) {
+          void queryClient.invalidateQueries({ queryKey: ['quests', 'session', realId], exact: true });
+        }
         if (!options?.keepTmp) queryClient.removeQueries({ queryKey: ['quests', 'session', tmpId] });
       }
     },

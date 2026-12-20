@@ -209,7 +209,7 @@ export function OrchestrationSettings() {
           </Select>
           <Typography level="body-xs">
             Ask before model upgrades. Automatic upgrades are unavailable until shared root budget admission is
-            connected. This setting does not enforce a spending cap.
+            connected. An approved upgrade counts against the run budget when the run has one.
           </Typography>
           <Typography level="body-xs">
             For a premium-planner preset, choose an available Opus model in the conversation picker and apply current

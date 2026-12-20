@@ -12,7 +12,13 @@ vi.mock('../auth/sideAppRefusal', () => ({ recordSideAppRefusal: recordSideAppRe
 const mockIsMfaEnrollmentOwed = vi.fn(async (_user: unknown, _opts?: unknown) => false);
 const isApiKeyAccessAllowedMock = vi.hoisted(() => vi.fn(async (_user: unknown, _billing?: unknown) => true));
 const assertCliSessionAllowedMock = vi.hoisted(() =>
-  vi.fn(async (_user: unknown, _session: unknown, _options?: { requireApiAccess?: boolean }) => undefined)
+  vi.fn(
+    async (
+      _user: unknown,
+      _session: unknown,
+      _options?: { requireApiAccess?: boolean; allowNativeAppSession?: boolean }
+    ) => undefined
+  )
 );
 const liveSession = (over: Record<string, unknown> = {}) => ({
   sid: 'sid-1',
@@ -125,7 +131,13 @@ import {
 import { cacheService, userApiKeyService } from '@bike4mind/services';
 import { User } from '@bike4mind/database';
 import { checkApiKeyRateLimit, extractApiKeyFromHeaders } from '../utils/apiKeyRateLimitCheck';
-import { ACCOUNT_DELETION_PENDING_CODE, ApiKeyScope, CreditHolderType, hasAdminPermission } from '@bike4mind/common';
+import {
+  ACCOUNT_DELETION_PENDING_CODE,
+  ApiKeyScope,
+  CreditHolderType,
+  NATIVE_APP_OAUTH_CLIENT_IDS,
+  hasAdminPermission,
+} from '@bike4mind/common';
 
 const userId = 'user-abc';
 const key = `rate-limit:ws-auth:${userId}`;
@@ -536,6 +548,90 @@ describe('verifyJwtToken (P0-B policy consent gate)', () => {
   });
 });
 
+describe('verifyJwtToken (native app sessions)', () => {
+  const sign = (payload: Record<string, unknown> = { sid: 'sid-1' }) =>
+    jwt.sign({ id: 'u1', ...payload }, 'test-secret');
+  const freeUser = { id: 'u1', email: 'a@b.com', username: 'a', aupAcceptedVersion: 'v1', isSystem: false };
+  const policy = { requireApiAccess: true, allowNativeAppSession: true };
+  const DENIED = 'The CLI and desktop app require an active paid subscription';
+
+  beforeEach(() => {
+    vi.mocked(User.findById).mockReset().mockResolvedValue(freeUser);
+    mockFindBySid.mockReset();
+    mockIsMfaEnrollmentOwed.mockReset().mockResolvedValue(false);
+    // Stand-in for the real gate: a free account is refused whenever the policy still requires API access.
+    assertCliSessionAllowedMock.mockReset().mockImplementation(async (_user, _session, options) => {
+      if (options?.requireApiAccess) throw new ForbiddenError(DENIED);
+    });
+  });
+
+  it.each(NATIVE_APP_OAUTH_CLIENT_IDS)('admits a free account on the %s session and marks it', async clientId => {
+    mockFindBySid.mockResolvedValue(liveSession({ clientId, createdVia: 'oauth' }));
+    await expect(verifyJwtToken(sign(), policy)).resolves.toMatchObject({ id: 'u1', nativeAppSession: true });
+    expect(assertCliSessionAllowedMock).toHaveBeenCalledWith(
+      freeUser,
+      expect.anything(),
+      expect.objectContaining({ requireApiAccess: false, allowNativeAppSession: true })
+    );
+  });
+
+  it.each([
+    ['b4m-cli session', liveSession({ clientId: 'b4m-cli', createdVia: 'device' })],
+    ['b4m-desktop session', liveSession({ clientId: 'b4m-desktop', createdVia: 'device' })],
+    ['b4m-host session', liveSession({ clientId: 'b4m-host', createdVia: 'device' })],
+    ['browser session without a client id', liveSession({ createdVia: 'otc', clientId: null })],
+  ])('still refuses a free account on a %s', async (_label, session) => {
+    mockFindBySid.mockResolvedValue(session);
+    await expect(verifyJwtToken(sign(), policy)).rejects.toThrow(DENIED);
+  });
+
+  it('still refuses a free account on a token without a session', async () => {
+    await expect(verifyJwtToken(sign({}), policy)).rejects.toThrow(DENIED);
+    expect(mockFindBySid).not.toHaveBeenCalled();
+  });
+
+  it('does not mark a non-native session as native', async () => {
+    mockFindBySid.mockResolvedValue(liveSession({ clientId: 'b4m-cli', createdVia: 'device' }));
+    assertCliSessionAllowedMock.mockResolvedValue(undefined);
+    expect(await verifyJwtToken(sign(), policy)).not.toHaveProperty('nativeAppSession');
+  });
+
+  it('refuses a native session when the caller has not opted in', async () => {
+    mockFindBySid.mockResolvedValue(liveSession({ clientId: NATIVE_APP_OAUTH_CLIENT_IDS[0], createdVia: 'oauth' }));
+    await expect(verifyJwtToken(sign(), { requireApiAccess: true })).rejects.toThrow(DENIED);
+  });
+
+  describe('keeps every other check for a native session', () => {
+    beforeEach(() => {
+      mockFindBySid.mockResolvedValue(liveSession({ clientId: NATIVE_APP_OAUTH_CLIENT_IDS[0], createdVia: 'oauth' }));
+    });
+
+    it('answers a revoked session with 401', async () => {
+      mockFindBySid.mockResolvedValue(
+        liveSession({ clientId: NATIVE_APP_OAUTH_CLIENT_IDS[0], revokedAt: new Date(Date.now() - 1000) })
+      );
+      await expect(verifyJwtToken(sign(), policy)).rejects.toBeInstanceOf(UnauthorizedError);
+    });
+
+    it('answers an expired session with 401', async () => {
+      mockFindBySid.mockResolvedValue(
+        liveSession({ clientId: NATIVE_APP_OAUTH_CLIENT_IDS[0], expiresAt: new Date(Date.now() - 1000) })
+      );
+      await expect(verifyJwtToken(sign(), policy)).rejects.toBeInstanceOf(UnauthorizedError);
+    });
+
+    it('refuses an account without policy acceptance', async () => {
+      vi.mocked(User.findById).mockResolvedValue({ ...freeUser, aupAcceptedVersion: undefined });
+      await expect(verifyJwtToken(sign(), policy)).rejects.toThrow('Policy acceptance required');
+    });
+
+    it('refuses with 403 when MFA enrollment is owed', async () => {
+      mockIsMfaEnrollmentOwed.mockResolvedValueOnce(true);
+      await expect(verifyJwtToken(sign(), policy)).rejects.toBeInstanceOf(ForbiddenError);
+    });
+  });
+});
+
 describe('verifyEmbedApiKey (embed credential-class gates)', () => {
   const rateLimit = { requestsPerMinute: 10, requestsPerDay: 100 };
   const validEmbed = {
@@ -564,6 +660,11 @@ describe('verifyEmbedApiKey (embed credential-class gates)', () => {
     expect(info.agentId).toBe('agent-1');
     expect(info.allowedOrigins).toEqual(['https://example.com']);
     expect(info.organizationId).toBe('org-1');
+  });
+
+  it('carries identifiedOnly through, since the session and chat routes refuse anonymous use on it', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...validEmbed, identifiedOnly: true });
+    expect((await verifyEmbedApiKey({})).identifiedOnly).toBe(true);
   });
 
   it('rejects a key without the embed:chat scope', async () => {
@@ -626,6 +727,11 @@ describe('verifyEmbedKeyById (session-token path re-validation)', () => {
     vi.mocked(userApiKeyService.validateUserApiKeyById).mockResolvedValue(validResult);
     const info = await verifyEmbedKeyById('key-1');
     expect(info).toMatchObject({ keyId: 'key-1', agentId: 'agent-1', organizationId: 'org-1' });
+  });
+
+  it('carries identifiedOnly through on the session-token path', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKeyById).mockResolvedValue({ ...validResult, identifiedOnly: true });
+    expect((await verifyEmbedKeyById('key-1')).identifiedOnly).toBe(true);
   });
 
   it('rejects a revoked/disabled key (revocation caught within the token TTL)', async () => {
@@ -782,6 +888,43 @@ describe('verifyApiKey MCP keys', () => {
     await expect(rejection).rejects.toBeInstanceOf(ForbiddenError);
     await expect(rejection).rejects.toMatchObject({ statusCode: 403 });
     expect(vi.mocked(userApiKeyService.validateUserApiKey).mock.calls[0][2]).toMatchObject({ recordUse: false });
+  });
+
+  const mcpKey = {
+    isValid: true,
+    userId: 'u1',
+    keyId: 'k1',
+    scopes: [ApiKeyScope.AI_CHAT],
+    rateLimit: { requestsPerMinute: 10, requestsPerDay: 100 },
+    explicitScopeOnly: true,
+  };
+
+  it('admits an MCP key when the caller allows them, with the key flagged explicitScopeOnly', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue(mcpKey);
+    await expect(
+      verifyApiKey({}, { allowMcpKeys: true, requiredScopes: [ApiKeyScope.AI_CHAT] })
+    ).resolves.toMatchObject({ keyId: 'k1', explicitScopeOnly: true });
+  });
+
+  it('still checks the required scopes of an admitted MCP key', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...mcpKey, scopes: [ApiKeyScope.ME_READ] });
+    const rejection = verifyApiKey(
+      {},
+      { allowMcpKeys: true, requiredScopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE] }
+    );
+    await expect(rejection).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(rejection).rejects.toThrow('requires ai:chat or ai:generate');
+  });
+
+  it('does not admit an exchange key through allowMcpKeys', async () => {
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({ ...mcpKey, oauthExchangeClientId: 'client-1' });
+    await expect(verifyApiKey({}, { allowMcpKeys: true })).rejects.toBeInstanceOf(ForbiddenError);
+    vi.mocked(userApiKeyService.validateUserApiKey).mockResolvedValue({
+      ...mcpKey,
+      explicitScopeOnly: false,
+      oauthExchangeClientId: 'client-1',
+    });
+    await expect(verifyApiKey({}, { allowMcpKeys: true })).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
 

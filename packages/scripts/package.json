@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/scripts",
-  "version": "0.1.131",
+  "version": "0.1.136",
   "private": true,
   "type": "module",
   "main": "index.ts",
@@ -153,7 +153,7 @@
     "bcryptjs": "^3.0.3",
     "dayjs": "^1.11.23",
     "glob": "^14.0.2",
-    "mongoose": "^8.24.10",
+    "mongoose": "^9.13.6",
     "sst": "4.17.1",
     "stripe": "^22.6.2",
     "yargs": "^18.1.0",

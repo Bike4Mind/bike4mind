@@ -7,20 +7,35 @@ import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
 import type { ChatApprovalMode, ChatMessage, ChatStreamEvent, ChatToolCall } from '@shared/chat';
-import type { PermissionList } from '@shared/permissions';
+import {
+  OUTBOUND_WRITE_RULE,
+  OUTSIDE_SANDBOX_RULE,
+  SANDBOX_ESCAPE_RULE,
+  type PermissionList,
+} from '@shared/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import { CapabilityLedger } from './capabilities/CapabilityLedger';
 import { revokeSessionCapability } from './capabilities/approvalCapabilities';
 import type { ApprovalLogEntry, ProxyRunLogEntry, SandboxRunLogEntry } from './permissions/ApprovalLog';
+import { PermissionRuleStore } from './permissions/PermissionRuleStore';
 import { summarizeApprovals } from './permissions/approvalSummary';
 import { APPROVAL_REASON_CODES } from './permissions/approvalReasons';
 import { CRITICALITY } from './permissions/criticalAsks';
-import { PermissionRuleSet, compileRule, parseRule, type CompiledRule, type RuleSource } from './permissions/rules';
+import {
+  DESKTOP_USER_SOURCE_ID,
+  PermissionRuleSet,
+  compileRule,
+  parseRule,
+  type CompiledRule,
+  type RuleSource,
+} from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
+import { bashBackground } from './tools/backgroundTools';
 import { sandboxDenialRecord } from './tools/sandboxDenialRecord';
+import { recordSessionWrite } from './tools/sessionScripts';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
 import type { BrowserPage, BrowserProvider } from './tools/types';
@@ -235,6 +250,48 @@ describe('ChatService approval record', () => {
       });
       expect(proxyRuns[0]?.proxyFallback).toBeUndefined();
       expect(logged).toHaveLength(1);
+    });
+
+    it('logs the read grant with the decision, and each GitHub request with the run', async () => {
+      const approval = bashExecute.approval;
+      if (!approval) throw new Error('bash_execute has an approval step');
+      vi.spyOn(bashExecute, 'approval').mockImplementation(async (input, context) => ({
+        ...(await approval.call(bashExecute, input, context)),
+        githubGrant: 'read',
+      }));
+      const github = {
+        grant: 'read' as const,
+        requests: [
+          {
+            method: 'GET',
+            shape: '/repos/{owner}/{repo}/pulls/{n}',
+            reason: 'read' as const,
+            attached: true,
+            status: 200,
+          },
+          {
+            method: 'GET',
+            shape: '/repos/{owner}/{repo}',
+            reason: 'out-of-scope' as const,
+            attached: false,
+            status: 404,
+          },
+        ],
+      };
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxNetwork?.({
+          networkHosts: [{ host: 'api.github.com', allowed: true }],
+          fallback: 'login-withheld',
+          github,
+        });
+        return 'failed';
+      });
+      await run('auto', 'curl -sf https://api.example.com/x');
+      await awaitCall('c1', 'done');
+
+      await vi.waitUntil(() => logged.length === 1 && proxyRuns.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0]).toMatchObject({ githubGrant: 'read' });
+      expect(proxyRuns[0]).toMatchObject({ proxyFallback: 'login-withheld', github });
     });
 
     it('writes no proxy-run line for a call that reported nothing, and none off the route', async () => {
@@ -715,6 +772,85 @@ describe('ChatService approval record', () => {
       return scan;
     };
 
+    it('saves the sandbox rule and uses it for a different command in another chat', async () => {
+      host.shellSandbox = true;
+      vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
+      vi.spyOn(bashBackground, 'run').mockResolvedValue('ok');
+      const file = join(root, 'desktop-permissions.json');
+      const source = { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' };
+      rememberAllows.mockImplementation(async texts => {
+        await new PermissionRuleStore(file).addUserAllows(texts);
+        rules = ruleSet((await new PermissionRuleStore(file).read()).user, source);
+      });
+      const outside = async (
+        id: string,
+        command: string,
+        mode: ChatApprovalMode,
+        unsandboxed = true,
+        tool = 'bash_execute',
+        script?: string
+      ) => {
+        const index = streams.length;
+        const created = await service.createSession();
+        if (script) {
+          const path = join(root, script);
+          await writeFile(path, 'echo ok\n');
+          await recordSessionWrite(
+            { sessionId: created.id, workingDirectory: root, roots: [root], signal: new AbortController().signal },
+            path
+          );
+        }
+        await service.setApprovalMode(created.id, mode);
+        await service.send(created.id, 'go');
+        await vi.waitUntil(() => streams.length === index + 1, { timeout: 5000, interval: 5 });
+        streams[index].write(
+          frame({
+            type: 'tool_use',
+            tools: [{ id, name: tool, arguments: JSON.stringify({ command, cwd: root, unsandboxed }) }],
+          })
+        );
+        streams[index].write(frame('[DONE]'));
+      };
+
+      await outside('escape-1', 'wc -l notes.txt', 'auto', true, 'bash_background');
+      const first = await awaitCall('escape-1', 'awaiting-approval');
+      expect(first.approvalOnceOnly).toBe(true);
+      expect(first.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
+      approvals.resolve(first.approvalId!, { decision: 'always', everywhere: true });
+      await awaitCall('escape-1', 'done');
+      expect(rememberAllows).toHaveBeenCalledExactlyOnceWith([OUTSIDE_SANDBOX_RULE]);
+
+      await outside('escape-2', 'head -1 notes.txt', 'auto');
+      const second = await awaitCall('escape-2', 'done');
+      expect(second.approval).toMatchObject({ asked: false, decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE } });
+
+      await outside('escape-script', 'bash check.sh', 'auto', true, 'bash_execute', 'check.sh');
+      expect((await awaitCall('escape-script', 'done')).approval).toMatchObject({
+        asked: false,
+        decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
+      });
+
+      await outside('floor', 'git clean -fd', 'auto');
+      const floor = await awaitCall('floor', 'awaiting-approval');
+      expect(floor.approvalWhy?.by).toBe('floor');
+      approvals.resolve(floor.approvalId!, { decision: 'deny' });
+      await awaitCall('floor', 'denied');
+
+      await outside('inside', 'head -1 notes.txt', 'ask', false);
+      const inside = await awaitCall('inside', 'awaiting-approval');
+      expect(inside.approvalRules).not.toContain(SANDBOX_ESCAPE_RULE);
+      approvals.resolve(inside.approvalId!, { decision: 'deny' });
+      await awaitCall('inside', 'denied');
+
+      rules = ruleSet({ allow: [SANDBOX_ESCAPE_RULE], deny: ['Bash(head:*)'] }, source);
+      await outside('denied', 'head -1 notes.txt', 'auto');
+      await awaitCall('denied', 'denied');
+
+      rules = ruleSet({});
+      await outside('revoked', 'head -1 notes.txt', 'auto');
+      expect((await awaitCall('revoked', 'awaiting-approval')).approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
+    });
+
     it('records a protected-settings write in Approve for me as the hard floor', async () => {
       await run('auto', 'cp notes.txt .claude/settings.json');
       const { entry } = await askedAndLogged('c1');
@@ -1092,6 +1228,66 @@ describe('ChatService approval record', () => {
       expect(entry.askedFor).toContain('force-push');
       expect(entry.askedFor).not.toContain('outbound');
       expect(entry.reasonCodes).toContain('outbound');
+    });
+
+    const prUpdates =
+      'gh pr close 645 --comment superseded && gh pr comment 747 --body "@dependabot rebase" && ' +
+      'gh pr review 747 --approve --body "CI was green"';
+
+    it('runs routine outbound shell writes in Approve for me without a saved rule', async () => {
+      await run('auto', prUpdates);
+      const result = await awaitCall('c1', 'done');
+      expect(result.approval).toMatchObject({ asked: false, decidedBy: { kind: 'mode', mode: 'auto' } });
+      expect(rememberAllows).not.toHaveBeenCalled();
+    });
+
+    it('saves outbound-write permission and applies it to a different command in a new chat', async () => {
+      const file = join(root, 'desktop-permissions.json');
+      const source = { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' };
+      rememberAllows.mockImplementation(async texts => {
+        await new PermissionRuleStore(file).addUserAllows(texts);
+        rules = ruleSet((await new PermissionRuleStore(file).read()).user, source);
+      });
+      await run('ask', prUpdates);
+      const first = await awaitCall('c1', 'awaiting-approval');
+      expect(first.approvalDetail).toContain('Can send data off this computer');
+      expect(first.approvalDetail).toContain('Sends a change to another service');
+      expect(first.approvalRules).toEqual([OUTBOUND_WRITE_RULE]);
+      approvals.resolve(first.approvalId!, { decision: 'always', everywhere: true });
+      await awaitCall('c1', 'done');
+      expect(rememberAllows).toHaveBeenCalledExactlyOnceWith([OUTBOUND_WRITE_RULE]);
+
+      const index = streams.length;
+      const next = await service.createSession();
+      await service.setApprovalMode(next.id, 'auto');
+      await service.send(next.id, 'go');
+      await vi.waitUntil(() => streams.length > index, { timeout: 5000, interval: 5 });
+      useTool(streams[index], 'c2', 'gh pr edit 747 --title "Updated title"');
+      const result = await awaitCall('c2', 'done');
+      expect(result.approval).toMatchObject({ asked: false, decidedBy: { kind: 'rule', rule: OUTBOUND_WRITE_RULE } });
+    });
+
+    it('shows the merge as the reason for asking when a GitHub command also posts a comment', async () => {
+      await run('auto', `${prUpdates} && gh pr merge 747 --squash --auto && gh pr view 747 --json mergeStateStatus`);
+      const { card, entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toContain('pr-merge');
+      expect(card.approvalRules).toBeUndefined();
+      expect(card.approvalDetail).toContain('Merges a pull request');
+      expect(card.approvalDetail).not.toContain('Can send data off this computer');
+      expect(card.approvalReasons ?? []).not.toEqual(
+        expect.arrayContaining([expect.stringContaining('Sends a change')])
+      );
+    });
+
+    it('allows a package comparison with shell variables in Approve for me', async () => {
+      await run(
+        'auto',
+        `S=${root}/qc && mkdir -p $S && cd $S && npm pack @tanstack/query-core@5.108.3 --silent >/dev/null && ` +
+          'mkdir -p old-core && tar xzf tanstack-query-core-5.108.3.tgz -C old-core && cd - >/dev/null && ' +
+          'diff -ru $S/old-core/package/build/modern node_modules/@tanstack/query-core/build/modern | head -300'
+      );
+      const result = await awaitCall('c1', 'done');
+      expect(result.approval?.decidedBy).toMatchObject({ kind: 'mode', mode: 'auto' });
     });
 
     it('codes git-signing for a signing risk no part carries that Approve for me ran unasked', async () => {

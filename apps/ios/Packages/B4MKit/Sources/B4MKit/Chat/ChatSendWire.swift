@@ -89,12 +89,23 @@ enum ChatSendWire {
   }
 
   private struct Event: Decodable {
+    struct Refusal: Decodable {
+      let message: String?
+      let errorCode: String?
+
+      enum CodingKeys: String, CodingKey {
+        case message
+        case errorCode = "error_code"
+      }
+    }
+
     let type: String?
     let questId: String?
     let sessionId: String?
+    let refusal: Refusal?
 
     enum CodingKeys: String, CodingKey {
-      case type
+      case type, refusal
       case questId = "quest_id"
       case sessionId = "session_id"
     }
@@ -119,6 +130,11 @@ enum ChatSendWire {
       guard let event = event(inLine: String(line)) else { continue }
       if event.type == "error" { break }
       if event.type == "turn", let questID = event.questId {
+        if let refusal = event.refusal {
+          return ChatSendReceipt(
+            questID: questID, sessionID: event.sessionId ?? sessionID, kind: .error,
+            errorCode: refusal.errorCode.flatMap(QuestTurn.ErrorCode.init(rawValue:)), message: refusal.message)
+        }
         return ChatSendReceipt(questID: questID, sessionID: event.sessionId ?? sessionID)
       }
     }

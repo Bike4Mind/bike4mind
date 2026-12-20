@@ -43,6 +43,7 @@ const USER_API_KEY_RESPONSE_FIELDS = {
   agentId: true,
   allowedOrigins: true,
   identifiedClientIds: true,
+  identifiedOnly: true,
   preauthorizedLakeIds: true,
   orgOwned: true,
   explicitScopeOnly: true,

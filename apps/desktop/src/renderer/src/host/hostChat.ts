@@ -8,6 +8,7 @@ import type {
   ChatMoveToBackgroundResult,
   ChatQueuedMessage,
   ChatSession,
+  ChatSessionMode,
   ChatSessionSummary,
   ContextBoundaryResult,
   ProjectInspection,
@@ -422,6 +423,22 @@ export function createHostChat(client: HostClient, local: () => LocalDesktop) {
     async searchHistory(query: string): Promise<LocalHistoryResult[]> {
       const { results } = await client.request(LOCAL_HOST_ID, 'history/search', { query });
       return results;
+    },
+
+    /** The sidebar's search of one chat mode, split into message and visited-page hits. */
+    searchMessages(query: string, mode: ChatSessionMode) {
+      return client.request(LOCAL_HOST_ID, 'history/searchMessages', { query, mode });
+    },
+
+    /** The app-wide "search message text" preference; see `history/messageSearch`. */
+    async messageSearch() {
+      const { state } = await client.request(LOCAL_HOST_ID, 'history/messageSearch');
+      return state;
+    },
+
+    async setMessageSearch(change: { enabled?: boolean; nudgeDismissed?: true }) {
+      const { state } = await client.request(LOCAL_HOST_ID, 'history/setMessageSearch', change);
+      return state;
     },
 
     /** Forgets this computer's search history; the sessions themselves are untouched. */

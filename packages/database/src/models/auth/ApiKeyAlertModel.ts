@@ -107,7 +107,7 @@ export class ApiKeyAlertRepository extends BaseRepository<IApiKeyAlertDocument> 
           metadata,
           detectedAt: new Date(),
         },
-        { new: true }
+        { returnDocument: 'after' }
       );
       if (!updated) {
         throw new Error(`Failed to update alert ${existing._id}`);
@@ -138,7 +138,7 @@ export class ApiKeyAlertRepository extends BaseRepository<IApiKeyAlertDocument> 
       {
         resolvedAt: new Date(),
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
   }
 

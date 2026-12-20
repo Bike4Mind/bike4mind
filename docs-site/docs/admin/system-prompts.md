@@ -1,13 +1,18 @@
 ---
 title: System Prompts
-description: Manage the prompts AI features run on, and the global knowledge files included in every AI conversation
+description: Manage the prompts AI features run on, and the global knowledge files added to every chat
 sidebar_position: 19
+last_reviewed: 2026-12-16
 tags: [admin, prompts, ai, system]
 ---
 
 # System Prompts
 
-The **System prompts** tab manages two things: the prompts that AI features run on, and the global knowledge files that are automatically included in all AI conversations for all users across the platform.
+The **System prompts** tab manages two things: the prompts that AI features run on, and the global knowledge files that are automatically added to every chat completion for every user across the platform.
+
+## Who can open it
+
+Admins can open the tab. A delegated admin needs the `settings:manage` permission, which also covers creating, editing and deleting prompts and changing the knowledge files.
 
 ## Overview
 
@@ -20,7 +25,7 @@ A banner below the header explains how prompts work:
 
 ## Filtering and Search
 
-The filter bar sits above the table. The search box comes first and matches prompt names, descriptions and tags. Next to it are three filter chips: **Category**, **Source** (Code or DB) and **Status** (Enabled or Disabled). A filter applies as soon as you pick a value; the x on a set chip clears it.
+The filter bar sits above the table. The search box comes first and matches prompt names, descriptions, content and tags. Next to it are three filter chips: **Category**, **Source** (Code or DB) and **Status** (Enabled or Disabled). A filter applies as soon as you pick a value; the x on a set chip clears it.
 
 When the filters match nothing, the table shows "No prompts match these filters" with a **Clear filters** button.
 
@@ -31,26 +36,26 @@ Names and descriptions do not wrap: a long one is cut short with an ellipsis. On
 | Column | Description |
 |--------|-------------|
 | **Name** | The prompt name, cut short with an ellipsis if it is long (hover it to see the full name). A "Default updated" chip appears when the code default has changed since the active override was written. Below the name are the role chip (System or Main) and up to two tags. |
-| **Description** | One line; hover it to see the full text |
+| **Description** | One line; hover it to see the full text. A dash when the prompt has no description |
 | **Category** | The prompt category |
 | **Source** | "DB" for a prompt with a database override, "Code" for a code default |
-| **Latest** | The latest stored version, for DB prompts |
-| **Active** | The version the app uses: "Default" for the code default, or a stored version such as "v2" |
-| **Usage** | How many times the prompt has run, for DB prompts |
-| **Success** | The success rate as a percentage, or N/A when the prompt has not run |
+| **Latest** | The latest stored version, for DB prompts; a dash for Code prompts |
+| **Active** | For DB prompts, the version the app uses: "Default" when the override points back at the code default, or a stored version such as "v2". A dash for Code prompts |
+| **Usage** | The usage counter stored with the override, for DB prompts; a dash for Code prompts |
+| **Success** | For DB prompts, the stored success count as a percentage of the usage counter, or N/A when the counter is 0; a dash for Code prompts |
 | **Status** | Status chip: Enabled (green) or Disabled (grey) |
 
 You can sort by Name, Category, Source, Usage and Status. The footer shows the range of rows and lets you show 25, 50 or 100 rows per page.
 
 The row actions are in the "..." menu at the end of each row:
 
-- **View details** opens the prompt's details: ID, description, category, tags, supported variables, content, versions, status, usage and who last updated it.
+- **View details** opens the prompt's details: ID, description, category, tags, supported variables and content. For a prompt with an override it also shows the active version, the latest stored version, status, who last updated it and when, and (unless the app is using the code default) the usage count and success rate. For a prompt with no override it shows only the source (Code default) and status.
 - **Edit override** opens the "Edit prompt" dialog. For a prompt with no override yet, the item reads **Create override**.
-- **Delete prompt** appears only for a prompt that exists only in the database (it has no code default). A confirmation dialog asks first; **Delete prompt** then removes the prompt entirely. Its version history is kept.
+- **Delete prompt** appears only for a prompt that exists only in the database (it has no code default). A confirmation dialog asks first; **Delete prompt** then removes the prompt entirely. Its version history is kept, and the deletion is written to the admin log. A prompt that has a code default cannot be deleted.
 
 ## Creating and Editing Prompts
 
-**New prompt** in the page header opens the "New prompt" dialog. Enter a **Prompt ID** (lowercase with underscores, for example `sales_briefing_mode`), a **Name**, a **Description**, the **Prompt content**, a **Category**, **Tags**, **Variables** and a **Status**, then click **Create prompt**. A new prompt is available in production as soon as you create it.
+**New prompt** in the page header opens the "New prompt" dialog. Enter a **Prompt ID** (lowercase with underscores, for example `sales_briefing_mode`), a **Name**, a **Description**, the **Prompt content**, a **Category**, **Tags**, **Variables** and a **Status**, then click **Create prompt**. The dialog notes that creating a new prompt makes it available in production immediately. The server requires an ID, name, description, content and category, and refuses an ID that is already stored with "Prompt ID ... already exists". Creating, editing, switching versions and deleting are each written to the admin log.
 
 The "Edit prompt" dialog names the prompt and its ID at the top and has the same fields, without the Prompt ID:
 
@@ -60,7 +65,7 @@ The "Edit prompt" dialog names the prompt and its ID at the top and has the same
 
 ## Global Knowledge Files
 
-The **Global knowledge files** section, below the prompts, lists the files that are included in every AI conversation for every user. Use them for universal instructions, grammar rules or company-wide guidelines.
+The **Global knowledge files** section, below the prompts, lists the files that are added to every chat completion for every user. Use them for universal instructions, grammar rules or company-wide guidelines.
 
 ### File List
 
@@ -78,11 +83,13 @@ The configured files are listed in one table:
 The row actions are in the "..." menu at the end of each row:
 
 - **View file** opens the file in the Knowledge Modal viewer in read-only mode.
-- **Remove from list** opens a "Remove knowledge file" confirmation, because the file stops being included in AI conversations for every user. Pick a reason or write one (it is not stored yet), then click **Remove file**. The file is removed from the global knowledge files; the file itself is not deleted.
+- **Remove from list** opens a "Remove knowledge file" confirmation, because the file stops being included in AI conversations for every user. Pick a reason or write one, then click **Remove file**. The reason is not stored, but the settings change is written to the admin log. The file is removed from the global knowledge files; the file itself is not deleted.
+
+**View file** appears only for a file that was found.
 
 ### Missing Files
 
-If a configured file ID no longer exists in the system (404), its row shows a red "Missing" chip and "File not found". A banner above the table gives the number of missing files. Remove a missing file reference with **Remove from list** in its row menu, then confirm with **Remove file**.
+If loading a configured file returns not found (404), for example because the file was deleted, its row shows a red "Missing" chip and "File not found". A banner above the table gives the number of missing files. If loading the files fails with any other error, every configured file is shown as Missing. Remove a missing file reference with **Remove from list** in its row menu, then confirm with **Remove file**.
 
 ### Empty State
 
@@ -92,26 +99,16 @@ When no files are configured, the table shows "No knowledge files yet" with an *
 
 Click **Add files** to open the "Add system files" dialog:
 
-1. **Search** -- Type in the search field to filter available files by name. The list updates once you pause typing for 300ms
-2. **Browse** -- Scroll through the list of available files in the system
-3. **Select** -- Click "Select" on one or more files to mark them for addition. Files already configured show an "Already added" chip and cannot be selected again
-4. **Confirm** -- Click "Add selected files" to add the selected files to the global knowledge files
+1. **Search files**: type a file name. The list updates once you pause typing for 300 ms.
+2. **Browse**: the list shows files you own, up to 20 at a time, oldest first. Search to find a file that is not listed.
+3. **Select**: click **Select** on one or more files. Files already configured show an "Already added" chip and cannot be selected again.
+4. **Confirm**: click **Add selected files**.
 
-The selection count is displayed at the bottom of the dialog.
+The number of selected files is shown at the bottom of the dialog.
 
 ## How It Works
 
-Global knowledge files are stored as a comma-separated list of file IDs in the `SystemFiles` admin setting. When AI conversations are initiated, the platform retrieves these files and includes their content as part of the system context for the LLM.
-
-Changes take effect immediately -- adding or removing a file updates all subsequent AI interactions without requiring a restart.
-
-## Best Practices
-
-- **Keep Files Focused** -- Each file should address a single concern (e.g., one file for tone guidelines, another for compliance rules) for easier management
-- **Monitor File Count** -- Adding many large files increases the context window usage for every conversation, which can affect response quality and cost
-- **Clean Up Missing Files** -- Periodically check for and remove missing file references to keep the configuration clean
-- **Use View Before Adding** -- Preview files in the Knowledge Modal before adding them to verify their content is appropriate for global inclusion
-- **Test Impact** -- After adding a new file or changing a prompt, test several conversations to verify the AI correctly follows the new instructions
+Global knowledge files are stored as a comma-separated list of file IDs in the `SystemFiles` admin setting. Each chat completion reads that setting and adds the files' content to the conversation sent to the model, together with any files the user has enabled for themselves.
 
 ## Related Articles
 

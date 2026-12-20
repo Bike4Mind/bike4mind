@@ -1,5 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
-import { CreditHolderType, MCP_CONNECTOR_RATE_LIMIT, type ApiKeyScopeValue } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  MCP_CONNECTOR_RATE_LIMIT,
+  MCP_DCR_UNVERIFIED_CLIENT_MESSAGE,
+  type ApiKeyScopeValue,
+} from '@bike4mind/common';
 import { ForbiddenError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 import { decideScopeGate } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
@@ -41,8 +46,8 @@ export type ConnectorGrantAuthOptions = {
  * The grant then acts as an MCP key does: `req.apiKeyInfo` is `explicitScopeOnly`, so a route admits it only by
  * naming a scope it holds; it is personal, capped at the exposure ceiling the user picked at consent (private for an
  * account without paid standing) and limited per grant at the MCP key default. `keyId` is the grant's id, which keys
- * the rate-limit and in-flight counters; it names no UserApiKey, so key-only flows (spend caps, callback signing,
- * publish confirmation) do not apply to it.
+ * the rate-limit and in-flight counters; it names no UserApiKey, so key-only flows (callback signing, publish
+ * confirmation) do not apply to it. Its monthly spend cap is metered by the same per-key seam, by grant id.
  */
 export const connectorGrantAuth =
   ({
@@ -78,11 +83,14 @@ export const connectorGrantAuth =
     if (accessTier === 'none') throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE);
 
     // Without paid standing a grant keeps only its non-spending scopes, so a grant made before a downgrade stops
-    // spending on its next request.
+    // spending on its next request. A grant to an unverified client is held there whatever the account's standing.
+    const nonSpending = accessTier === 'nonSpending' || grant.clientUnverified;
+    // A paid account is refused only because of the client, so say that rather than asking it to subscribe.
+    const unverifiedOnly = accessTier !== 'nonSpending' && grant.clientUnverified;
     let scopes = grant.scopes as ApiKeyScopeValue[];
     let paidScopes: ApiKeyScopeValue[] = [];
     let exposureCeiling = grant.exposureCeiling;
-    if (accessTier === 'nonSpending') {
+    if (nonSpending) {
       const narrowed = narrowKeyToNonSpending(scopes);
       scopes = narrowed.scopes;
       paidScopes = narrowed.paidScopes;
@@ -100,19 +108,22 @@ export const connectorGrantAuth =
       });
       const routeScopes = [...(requiredScopes ?? []), ...(alsoRequiredScopes ?? [])];
       const refusedScopes = paidScopes.filter(scope => routeScopes.includes(scope));
-      if (refusedScopes.length > 0) throw paidScopesRefusal(refusedScopes);
+      if (refusedScopes.length > 0) {
+        throw unverifiedOnly ? new ForbiddenError(MCP_DCR_UNVERIFIED_CLIENT_MESSAGE) : paidScopesRefusal(refusedScopes);
+      }
       throw new ForbiddenError('Insufficient permissions for this connector', {
         ...(requiredScopes?.length ? { required_scopes: requiredScopes } : {}),
         ...(alsoRequiredScopes?.length ? { also_required_scopes: alsoRequiredScopes } : {}),
       });
     }
 
-    if (accessTier === 'nonSpending' && spendsCredits) {
-      req.logger?.warn('Connector grant rejected: billed route requires paid standing', {
+    if (nonSpending && spendsCredits) {
+      req.logger?.warn('Connector grant rejected: billed route requires paid standing and a verified client', {
         clientId: grant.clientId,
         userId: user.id,
+        clientUnverified: grant.clientUnverified,
       });
-      throw billedRouteRefusal();
+      throw unverifiedOnly ? new ForbiddenError(MCP_DCR_UNVERIFIED_CLIENT_MESSAGE) : billedRouteRefusal();
     }
 
     req.user = Object.assign(user, { clientId: null });
@@ -135,7 +146,8 @@ export const connectorGrantAuth =
       explicitScopeOnly: true,
       exposureCeiling,
       credentialKind: 'connector',
-      ...(accessTier === 'nonSpending' ? { nonSpending: true as const } : {}),
+      // Read by the MCP route to skip step-ups to scopes this grant can never be given.
+      ...(nonSpending ? { nonSpending: true as const } : {}),
     };
     req.ability = ability(user);
     // Once per MCP request, not per route it dispatches. Best effort: a failed write never fails the request.

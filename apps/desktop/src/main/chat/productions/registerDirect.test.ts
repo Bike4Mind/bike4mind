@@ -70,6 +70,24 @@ describe('Direct main half', () => {
     });
   });
 
+  it('names the local key-frame backend, and none when its lookup fails', async () => {
+    const base = {
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(),
+      ...extras(),
+    };
+    const named = await createDirect({ ...base, localImageBackend: async () => 'your local image server' }).state({
+      id: ID,
+    });
+    expect(named.ok && named.value.localImageBackend).toBe('your local image server');
+    const failed = await createDirect({
+      ...base,
+      localImageBackend: async () => Promise.reject(new Error('probe')),
+    }).state({ id: ID });
+    expect(failed.ok && failed.value.localImageBackend).toBeNull();
+  });
+
   it('saves changed steps before the run and names a picked product photo', async () => {
     const deps = {
       getProduction: async () => composition,
@@ -94,6 +112,32 @@ describe('Direct main half', () => {
     expect(result.ok && result.value.prompt).toContain(`Product photo (Files id): ${photo}`);
   });
 
+  it('saves picked images into the brand kit for an ad', async () => {
+    const saveBrandKit = vi.fn(async () => undefined);
+    const photo = 'e'.repeat(24);
+    await createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      saveBrandKit,
+      ...extras(),
+    }).start({ id: ID, brief: 'A shoe ad', productFileIds: [photo] });
+    expect(saveBrandKit).toHaveBeenCalledTimes(1);
+    expect(saveBrandKit).toHaveBeenCalledWith(ID, expect.objectContaining({ productFileIds: [photo] }));
+  });
+
+  it('never saves a brand kit for a short film', async () => {
+    const saveBrandKit = vi.fn(async () => undefined);
+    await createDirect({
+      getProduction: async () => ({ ...composition, template: 'short_film' }) as StudioCompositionResponse,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      saveBrandKit,
+      ...extras(),
+    }).start({ id: ID, brief: 'A film', productFileIds: ['e'.repeat(24)] });
+    expect(saveBrandKit).not.toHaveBeenCalled();
+  });
+
   it('leaves unchanged steps alone', async () => {
     const deps = {
       getProduction: async () => composition,
@@ -103,6 +147,95 @@ describe('Direct main half', () => {
     };
     await createDirect(deps).start({ id: ID, brief: 'A shoe ad', steps: {} });
     expect(deps.saveSteps).not.toHaveBeenCalled();
+  });
+
+  it('carries the saved modes and local availability, and saves new modes on start', async () => {
+    const local = {
+      images: { available: false, reason: 'none' },
+      clips: { available: true },
+      voiceover: { available: false, reason: 'none' },
+      music: { available: false, reason: 'none' },
+      soundEffects: { available: false, reason: 'none' },
+    };
+    const saveModes = vi.fn(async () => undefined);
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      readModes: async () => ({ clips: 'local' }),
+      saveModes,
+      probeLocal: async () => local,
+    });
+    const state = await direct.state({ id: ID });
+    expect(state.ok && state.value).toMatchObject({ modes: { clips: 'local' }, local });
+    await direct.start({ id: ID, brief: 'x', modes: { clips: 'local', music: 'cloud' } });
+    expect(saveModes).toHaveBeenCalledWith(ID, { clips: 'local' });
+    await direct.start({ id: ID, brief: 'x', modes: { images: 'local', clips: 'local' } });
+    expect(saveModes).toHaveBeenCalledWith(ID, { images: 'local', clips: 'local' });
+    await vi.waitFor(() => expect(saveModes).toHaveBeenLastCalledWith(ID, { clips: 'local' }));
+  });
+
+  it('opens the session without waiting on the local generator check', async () => {
+    const createDirectedSession = vi.fn(async () => summary({ id: 'fresh' }));
+    const saveModes = vi.fn(async () => undefined);
+    const probeLocal = vi.fn(() => new Promise<never>(() => undefined));
+    const result = await createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession,
+      ...extras(),
+      saveModes,
+      probeLocal,
+    }).start({ id: ID, brief: 'x', modes: { clips: 'local' } });
+    expect(result.ok && result.value.sessionId).toBe('fresh');
+    expect(saveModes).toHaveBeenCalledWith(ID, { clips: 'local' });
+    expect(probeLocal).toHaveBeenCalledTimes(1);
+  });
+
+  it('probes nothing when every step is on the cloud', async () => {
+    const probeLocal = vi.fn();
+    await createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      saveModes: vi.fn(async () => undefined),
+      probeLocal,
+    }).start({ id: ID, brief: 'x', modes: { clips: 'cloud' } });
+    expect(probeLocal).not.toHaveBeenCalled();
+  });
+
+  it('saves the chosen voice on start and returns it in the state', async () => {
+    const saveVoice = vi.fn(async () => undefined);
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      readVoice: async () => 'bf_emma',
+      saveVoice,
+    });
+    const state = await direct.state({ id: ID });
+    expect(state.ok && state.value).toMatchObject({ voice: 'bf_emma' });
+    await direct.start({ id: ID, brief: 'x', voice: 'am_adam' });
+    expect(saveVoice).toHaveBeenCalledWith(ID, 'am_adam');
+  });
+
+  it('saves every step on the cloud and warns when the local check fails', async () => {
+    const saveModes = vi.fn(async () => undefined);
+    const warn = vi.fn();
+    await createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      saveModes,
+      probeLocal: async () => Promise.reject(new Error('probe crashed')),
+      warn,
+    }).start({ id: ID, brief: 'x', modes: { clips: 'local' } });
+    await vi.waitFor(() => expect(saveModes).toHaveBeenLastCalledWith(ID, {}));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('probe crashed'));
   });
 
   it('reports a production failure with its kind', async () => {

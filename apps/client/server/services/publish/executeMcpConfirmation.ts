@@ -3,6 +3,7 @@ import {
   type McpConfirmationResource,
   PENDING_ACTION_ALREADY_RESOLVED_ERROR_CODE,
   PENDING_ACTION_EXPIRED_ERROR_CODE,
+  startAgentExecutionContract,
 } from '@bike4mind/common';
 import { User, mcpConfirmationRepository, type McpConfirmation } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
@@ -10,10 +11,13 @@ import type { Logger } from '@bike4mind/observability';
 import { userApiKeyService } from '@bike4mind/services';
 import ability from '@bike4mind/server-utils/auth/ability';
 import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
+import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
+import { assertApiKeyScope, type ScopedRequest } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveApiKeyAccessTier } from '@bike4mind/server-utils/utils/apiKeyAccessGate';
 import { narrowKeyToNonSpending } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
+import { resolveUntrustedKeyLimits } from '@bike4mind/server-utils/utils/apiKeyTrust';
 import { ConflictError, HTTPError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
@@ -47,6 +51,8 @@ import { absoluteShareLinkUrl, createShareLink } from './shareLinks';
 export const CREDENTIAL_REVOKED_ERROR_CODE = 'credential_revoked';
 
 type Params = Record<string, unknown>;
+type McpConfirmationAccess =
+  { userId: string } | { apiKeyInfo: NonNullable<ScopedRequest['apiKeyInfo']> & { keyId: string } };
 
 /** The poll view of an action, shared by the key's poll and the owner's answer. */
 export function toMcpConfirmationResource(doc: McpConfirmation): McpConfirmationResource {
@@ -103,14 +109,18 @@ async function retireUnpublishedDraft(doc: McpConfirmation): Promise<boolean> {
  * `outcome_unknown` and is not refunded, since its replay may have published. Anyone else's action is a
  * 404, exactly like a missing one.
  */
-export async function loadMcpConfirmation(
-  id: string,
-  access: { userId: string } | { credentialKeyId: string }
-): Promise<McpConfirmation> {
+export async function loadMcpConfirmation(id: string, access: McpConfirmationAccess): Promise<McpConfirmation> {
   const doc = await mcpConfirmationRepository.findById(id);
   const visible =
-    doc && ('userId' in access ? doc.userId === access.userId : doc.credentialKeyId === access.credentialKeyId);
+    doc && ('userId' in access ? doc.userId === access.userId : doc.credentialKeyId === access.apiKeyInfo.keyId);
   if (!doc || !visible) throw new NotFoundError('Confirmation not found');
+  if ('apiKeyInfo' in access) {
+    const scopes =
+      doc.operation === 'startAgentExecution'
+        ? [...startAgentExecutionContract.scopes]
+        : [ApiKeyScope.ARTIFACTS_PUBLISH];
+    assertApiKeyScope(access, scopes, `This confirmation requires ${scopes.join(' or ')}.`);
+  }
   if (doc.status === 'pending' && doc.expiresAt <= new Date()) {
     const expired = await mcpConfirmationRepository.expireIfDue(id);
     if (expired) await refundAllowance(expired);
@@ -137,12 +147,12 @@ function notAnswerable(doc: McpConfirmation): never {
 }
 
 /** Withdraws a pending action: by the key that asked for it, or by its owner. */
-export async function withdrawMcpConfirmation(
-  id: string,
-  by: { userId: string } | { credentialKeyId: string }
-): Promise<McpConfirmation> {
+export async function withdrawMcpConfirmation(id: string, by: McpConfirmationAccess): Promise<McpConfirmation> {
   const doc = await loadMcpConfirmation(id, by);
-  const withdrawn = await mcpConfirmationRepository.withdraw(id, by);
+  const withdrawn = await mcpConfirmationRepository.withdraw(
+    id,
+    'apiKeyInfo' in by ? { credentialKeyId: by.apiKeyInfo.keyId } : by
+  );
   if (!withdrawn) notAnswerable((await mcpConfirmationRepository.findById(id)) ?? doc);
   await refundAllowance(withdrawn);
   return withdrawn;
@@ -156,9 +166,17 @@ export async function denyMcpConfirmation(id: string, approverId: string): Promi
   return declined;
 }
 
-/** The scope the key must still hold for its action to replay: the one its original route required. */
-const requiredScope = (doc: McpConfirmation) =>
-  doc.operation === 'deleteSession' ? ApiKeyScope.WRITE_NOTEBOOKS : ApiKeyScope.ARTIFACTS_PUBLISH;
+/** The scopes the key must still hold one of for its action to replay: those its original route required. */
+const requiredScopes = (doc: McpConfirmation): readonly string[] => {
+  if (doc.operation === 'deleteSession') return [ApiKeyScope.WRITE_NOTEBOOKS];
+  if (doc.operation === 'startAgentExecution') return startAgentExecutionContract.scopes;
+  return [ApiKeyScope.ARTIFACTS_PUBLISH];
+};
+
+const credentialRevoked = () =>
+  new ConflictError('The API key that asked for this action is no longer valid', {
+    errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
+  });
 
 /**
  * The owner as the key would act: the account gates apiKeyAuth applies, and no admin role unless the key
@@ -170,11 +188,8 @@ async function loadKeyActor(doc: McpConfirmation) {
     { db: { userApiKeys: userApiKeyRepository } },
     { recordUse: false }
   );
-  if (!key.isValid || key.userId !== doc.userId || !key.scopes?.includes(requiredScope(doc))) {
-    throw new ConflictError('The API key that asked for this action is no longer valid', {
-      errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
-    });
-  }
+  const held = key.scopes;
+  if (!key.isValid || key.userId !== doc.userId || !held) throw credentialRevoked();
   const user = await User.findById(doc.userId);
   if (!user) throw new NotFoundError('Confirmation not found');
   assertAccountStateUsable(user);
@@ -182,15 +197,21 @@ async function loadKeyActor(doc: McpConfirmation) {
   // The same tier apiKeyAuth applies, so a key it narrows to non-spending scopes replays on that narrowed grant
   // (artifacts:publish survives narrowing) rather than reading as revoked.
   const accessTier = await resolveApiKeyAccessTier(user, key);
-  if (accessTier === 'none') {
-    throw new ConflictError('The API key that asked for this action is no longer valid', {
-      errorCode: CREDENTIAL_REVOKED_ERROR_CODE,
-    });
-  }
+  if (accessTier === 'none') throw credentialRevoked();
   const grant =
     accessTier === 'nonSpending'
-      ? narrowKeyToNonSpending(key.scopes)
-      : { scopes: key.scopes, exposureCeiling: key.exposureCeiling };
+      ? narrowKeyToNonSpending(held)
+      : { scopes: held, exposureCeiling: key.exposureCeiling };
+  // Checked on the narrowed grant, as apiKeyAuth checks the route's scopes, so a key that lost paid standing
+  // cannot replay an action (an agent run) its route would now refuse.
+  if (!requiredScopes(doc).some(scope => grant.scopes.includes(scope))) throw credentialRevoked();
+  // The limits apiKeyAuth puts on this key's requests, so a replayed run is admitted as the route's would be.
+  // Judged before the admin role is withheld, as apiKeyAuth does: trust is about the account, not the key.
+  const { ownerUntrusted, unpaidAccountLimits } = await resolveUntrustedKeyLimits(user, {
+    rateLimit: key.rateLimit!,
+    billingOwnerType: key.billingOwnerType,
+    oauthExchangeClientId: key.oauthExchangeClientId,
+  });
   if (!apiKeyGrantsAdmin(grant.scopes)) withholdAdminRole(user);
   const credential: PublicationCredential = {
     billingOrganizationId: apiKeyBillingOrgId(key),
@@ -198,7 +219,19 @@ async function loadKeyActor(doc: McpConfirmation) {
     exposureCeiling: grant.exposureCeiling,
     confirmation: { id: doc._id, operation: doc.operation, frozen: doc.frozen },
   };
-  return { user, credential, apiKeyInfo: { keyId: key.keyId!, scopes: grant.scopes } };
+  return {
+    user,
+    credential,
+    apiKeyInfo: {
+      keyId: key.keyId!,
+      scopes: grant.scopes,
+      billingOwnerType: key.billingOwnerType,
+      organizationId: key.organizationId,
+      ...(key.explicitScopeOnly && { explicitScopeOnly: true }),
+      ownerUntrusted,
+      ...(unpaidAccountLimits && { unpaidAccountLimits }),
+    },
+  };
 }
 
 /** Replays the frozen operation through its service and returns what the key's poll reports. */
@@ -213,6 +246,12 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
       ability: ability(user),
     });
     return { session_id: sessionId, new_last_notebook_id: newLastNotebookId };
+  }
+  if (doc.operation === 'startAgentExecution') {
+    assertAiAccessAllowed(user);
+    await assertOutboundActionAllowed(user);
+    const { replayAgentRunConfirmation } = await import('./agentRunConfirmation');
+    return replayAgentRunConfirmation(String(user.id), (doc.frozen as { params?: unknown }).params, apiKeyInfo, logger);
   }
   await assertOutboundActionAllowed(user);
   const params = (doc.frozen.params ?? {}) as Params;

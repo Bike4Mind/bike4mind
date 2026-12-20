@@ -14,6 +14,7 @@ import type {
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { SESSION_PANEL_SPACE_VAR } from './layout';
 import { reloadReplyStatsPrefs } from './replyStatsPrefs';
@@ -269,8 +270,8 @@ describe('the session panel in the shell', () => {
     const composer = get('chat-composer-input');
     await act(async () => get('chat-toggle-session-panel-btn').click());
     expect(find('loop-status')).toBeNull();
-    expect(get('loop-header-status').textContent).toContain('Loop scheduled');
-    expect(get('loop-header-stop-btn').tagName).toBe('BUTTON');
+    expect(get('loop-header-open-btn').textContent).toMatch(/^Next \d/);
+    expect(get('loop-header-stop-btn').getAttribute('aria-label')).toBe('Stop loop');
     expect(get('chat-composer-input')).toBe(composer);
     await act(async () => get('chat-toggle-session-panel-btn').click());
     expect(get('session-panel-section-background').contains(get('loop-stop-btn'))).toBe(true);
@@ -284,7 +285,7 @@ describe('the session panel in the shell', () => {
     chatStubs().loopCommand = stop;
     await open('chatting', 'chat');
     expect(find('session-panel')).toBeNull();
-    expect(get('loop-header-status').textContent).toContain('Loop waiting');
+    expect(get('loop-header-open-btn').textContent).toBe('Waiting');
     await act(async () => get('loop-header-stop-btn').click());
     expect(stop).toHaveBeenCalledWith('chatting', 'stop');
     await act(async () => get('loop-header-open-btn').click());

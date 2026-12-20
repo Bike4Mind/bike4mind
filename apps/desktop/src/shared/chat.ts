@@ -26,6 +26,7 @@ import type { RememberedLaunch } from './permissions';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
 import type { LocalCopyReason } from './webLinkedChat';
+import { parseLocalModelId } from '@bike4mind/local-models/model-settings';
 
 export {
   localModelId,
@@ -489,6 +490,8 @@ export interface ChatApprovalAnswer {
    * every later session. Main saves the rules it derived itself; this only says yes to them.
    */
   everywhere?: boolean;
+  /** The rule chosen when a card offers more than one user-wide permission. */
+  everywhereRule?: string;
   /** With decision 'always': also save the card's `approvalProjectRules` for its project. */
   project?: boolean;
   /** With decision 'once' on a card that offers `approvalLaunch`: also remember that launch for its project. */
@@ -640,6 +643,57 @@ export interface ChatArtifact extends ChatArtifactView {
   /** The `type` attribute verbatim, so the markup can be rebuilt for the next turn. */
   mimeType: string;
   language?: string;
+  /** A mirrored web reply still streaming this artifact: its body is not here yet. */
+  writing?: true;
+}
+
+/**
+ * A file the user attached to a prompt on the web, by its web file id. The sync carries the id only;
+ * name, size and a local copy of an image are filled in when the message is first viewed
+ * (main/claudeImport/webParts.ts), so a long history never pulls its files at sync time.
+ */
+export interface ChatWebFile {
+  id: string;
+  name?: string;
+  mimeType?: string;
+  byteSize?: number;
+  /** The web no longer has the file. */
+  missing?: true;
+  /** `b4m-media://` copy of an attached image, once downloaded. Never a signed URL. */
+  mediaUrl?: string;
+}
+
+/** A file a web reply generated, by its generated-bucket key. Resolved as lazily as ChatWebFile. */
+export interface ChatWebMedia {
+  key: string;
+  /** 'file' is anything the thread cannot play inline (a spreadsheet, a video): a tile with Download. */
+  kind: 'image' | 'audio' | 'file';
+  mimeType: string;
+  /** `b4m-media://` copy of an image or clip, once downloaded. Never a signed URL. */
+  mediaUrl?: string;
+  /** Size of the downloaded copy. */
+  byteLength?: number;
+}
+
+/**
+ * The parts of a web chat message that stay on the web until viewed. The quest id is what the
+ * files route and the media signer are asked about.
+ */
+export interface ChatWebParts {
+  questId: string;
+  files?: ChatWebFile[];
+  media?: ChatWebMedia[];
+}
+
+/**
+ * What resolving a message's web parts came to: the parts as they now stand (null when the message
+ * is not a web one), the file ids and media keys that could not be read, and whether the web was
+ * unreachable, in which case nothing was read.
+ */
+export interface ChatWebPartsResult {
+  web: ChatWebParts | null;
+  failed: string[];
+  offline: boolean;
 }
 
 /**
@@ -1014,7 +1068,7 @@ export interface ChatChildReport {
 export interface ChatChildWaiting {
   sessionId: string;
   reason?: 'approval' | 'decision' | 'message';
-  /** The parked call, e.g. "bash gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
+  /** The parked call, e.g. "Run gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
   summary?: string;
 }
 
@@ -1146,6 +1200,8 @@ export interface ChatMessage {
    * its own artifact on a follow-up while the body is stored exactly once.
    */
   artifacts?: ChatArtifact[];
+  /** Set on a message mirrored from a Bike4Mind web chat; see ChatWebParts. */
+  web?: ChatWebParts;
   /**
    * Set on the one message that marks a context boundary. See ChatContextBoundary.
    *
@@ -1369,6 +1425,12 @@ export function isLocalBackend(model: { backend?: string }): boolean {
 
 export function localBackend(runtimeId: string): string {
   return `local-${runtimeId}`;
+}
+
+/** The engine a turn on `model` runs on, or undefined for a hosted model, whose engine is its catalog provider. */
+export function sessionEngineOf(model: string): string | undefined {
+  const runtimeId = parseLocalModelId(model)?.runtimeId;
+  return runtimeId ? localBackend(runtimeId) : undefined;
 }
 
 /**
@@ -1773,6 +1835,8 @@ export interface ChatSessionOrigin {
 }
 
 interface ChatSessionMeta {
+  /** The runtime engine of the session's last turn (see sessionEngineOf). Unset for hosted models and older sessions, so debug info falls back to the model's provider. */
+  engine?: string;
   orchestrationPolicy?: RootPolicy;
   workerSelection?: ModelSelection;
   workerTask?: WorkerTask;
@@ -1866,8 +1930,13 @@ interface ChatSessionMeta {
    * which is what separates it from delete.
    */
   archived?: boolean;
-  /** Explicit consent to copy this session and its pages into the rebuildable local index. */
+  /** Explicit consent to copy the pages this session visits into the rebuildable local index. */
   historyEnabled?: boolean;
+  /**
+   * A Chat session started as temporary: it is never listed, synced with the web or indexed, and is
+   * deleted once the user leaves it (and on the next launch or quit). Write-once, at creation.
+   */
+  temporary?: true;
   /**
    * The Studio production this session directs (the Direct button). Every turn offers the production tools and
    * carries the director context, as a web notebook with productionCompositionId does. Write-once, at creation.
@@ -1896,6 +1965,8 @@ export interface ChatSessionSummary extends ChatSessionMeta {
   studioWorkspaceId?: string;
   studioRootSessionId?: string;
   messageCount: number;
+  /** The model the last assistant reply ran on; absent when it has none. It differs from `model` after a switch or a resume. */
+  lastModel?: string;
   /** How the last assistant turn ended; absent when the session has no assistant message. */
   lastOutcome?: ChildOutcome;
   /** One-line excerpt of the last assistant message; absent when it has no text. */
@@ -1935,12 +2006,41 @@ export interface ChatSession extends ChatSessionMeta {
   eventCursor?: EventCursor;
 }
 
+/** The formats a conversation can be exported as, in the order the Export menu lists them. */
+export const CHAT_SESSION_EXPORT_FORMATS = ['docx', 'html', 'md', 'txt', 'json'] as const;
+export type ChatSessionExportFormat = (typeof CHAT_SESSION_EXPORT_FORMATS)[number];
+
+/** The name of each format in the Export menu. */
+export const CHAT_SESSION_EXPORT_FORMAT_LABELS: Record<ChatSessionExportFormat, string> = {
+  docx: 'Word',
+  html: 'HTML',
+  md: 'Markdown',
+  txt: 'Plain text',
+  json: 'JSON',
+};
+
+/** The format as it reads mid-sentence, as in the failure message. */
+export const CHAT_SESSION_EXPORT_FORMAT_NOUNS: Record<ChatSessionExportFormat, string> = {
+  ...CHAT_SESSION_EXPORT_FORMAT_LABELS,
+  txt: 'plain text',
+};
+
 /** What exporting a conversation did; `saved` is false when the user dismissed the save dialog. */
 export interface ChatSessionExportResult {
   saved: boolean;
   path?: string;
   /** Items left out of a local data export. */
   warnings?: string[];
+}
+
+/** The formats one assistant reply can be exported as; the save dialog lists them in this order. */
+export type ChatReplyExportFormat = 'md' | 'docx';
+
+/** What exporting one reply did; `failed` names the format when conversion or the write threw. */
+export interface ChatReplyExportResult {
+  saved: boolean;
+  path?: string;
+  failed?: ChatReplyExportFormat;
 }
 
 /** A worktree being cut ahead of a session's first turn. `since` is epoch ms. */
@@ -2036,6 +2136,8 @@ type ChatStreamEventBody =
       sessionId: string;
       messageId: string;
       content: string;
+      /** The model the reply ran on, which can differ from the session's selected model; see ChatMessage.model. */
+      model?: string;
       stopReason?: string;
       usage?: ChatUsage;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;

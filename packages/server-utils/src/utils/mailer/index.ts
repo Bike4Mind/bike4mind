@@ -13,7 +13,7 @@ import {
   type MailTransportKind,
 } from './transport';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, type EmailConfigStatus } from './configStatus';
-import { resolveMailSender } from './sender';
+import { enforceSendingDomain, resolveMailSender, resolveSendingPolicy } from './sender';
 
 export {
   SMTP_DNS_TIMEOUT_MS,
@@ -149,12 +149,18 @@ export class MailService {
 
     // try/catch here (not delegating the error) so the API call still succeeds even when mail fails
     try {
-      const { from } = await resolveMailSender();
+      const { from: requestedFrom, ...content } = (typeof data === 'object' && data !== null ? data : {}) as {
+        from?: unknown;
+      } & Record<string, unknown>;
       const result = await this.transport.send(
         {
-          from,
+          ...content,
+          // Only a requested From needs the domain lists; every other send keeps the one settings read.
+          from:
+            typeof requestedFrom === 'string'
+              ? enforceSendingDomain(requestedFrom, await resolveSendingPolicy())
+              : (await resolveMailSender()).from,
           to: recipient,
-          ...(typeof data === 'object' && data),
         },
         { category }
       );

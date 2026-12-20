@@ -1,6 +1,10 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model, Types } from 'mongoose';
-import type { PublishedArtifact as PublishedArtifactData } from '@bike4mind/common';
+import type {
+  ExploreReactionCounts,
+  ExploreStats,
+  PublishedArtifact as PublishedArtifactData,
+} from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 
 /**
@@ -36,8 +40,8 @@ export interface PublishedArtifactAccessGate {
  * Owner-only screenshot of a bundle's current version, rendered off the request path by the
  * publish-thumbnail worker (apps/workers/src/queueHandlers/publishThumbnail.ts). `key` lives in
  * the private published-artifacts bucket under PUBLISH_THUMBNAIL_PREFIX and is only ever handed
- * out as a short-lived presigned GET on the owner's own management listing - never on a serve,
- * share or meta surface. Declared host-side only, like accessGate.
+ * out as a short-lived presigned GET on the owner's own management listing, or in Explore once the
+ * owner lists the page there - never on a serve, share or meta surface. Declared host-side only, like accessGate.
  */
 export interface PublishedArtifactThumbnail {
   key: string;
@@ -58,6 +62,11 @@ export interface IPublishedArtifactDocument extends Omit<PublishedArtifactData, 
    *  one-live-page-per-artifact unique index, which the web flow (several slugs per artifact) must stay outside of. */
   v1ArtifactId?: string | null;
   verifiedExternalViewCount?: number;
+  reviewedReportCount?: number;
+  /** Written by runExploreScores; absent until the page is first scored. */
+  exploreStats?: ExploreStats;
+  /** All-time Explore reactions by type; kept by the reactions route and recomputed by runExploreScores. */
+  reactionCounts?: ExploreReactionCounts;
   softDelete(deletedBy?: string): Promise<IPublishedArtifactDocument>;
   restore(): Promise<IPublishedArtifactDocument>;
 }
@@ -141,6 +150,40 @@ const DailyViewSubSchema = new Schema(
     /** `YYYY-MM-DD`, UTC. */
     day: { type: String, required: true },
     count: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false }
+);
+
+const ExplorePeriodStatsSubSchema = new Schema(
+  {
+    views: { type: Number, default: 0 },
+    score: { type: Number, default: 0 },
+    hot: { type: Number, default: 0 },
+    useful: { type: Number, default: 0 },
+    beautiful: { type: Number, default: 0 },
+    mindblown: { type: Number, default: 0 },
+  },
+  { _id: false }
+);
+
+const ReactionCountsSubSchema = new Schema(
+  {
+    hot: { type: Number, default: 0, min: 0 },
+    useful: { type: Number, default: 0, min: 0 },
+    beautiful: { type: Number, default: 0, min: 0 },
+    mindblown: { type: Number, default: 0, min: 0 },
+  },
+  { _id: false }
+);
+
+/** See ExploreStats in @bike4mind/common. */
+const ExploreStatsSubSchema = new Schema(
+  {
+    computedAt: { type: Date, required: true },
+    previousWeekViews: { type: Number, default: 0 },
+    day: { type: ExplorePeriodStatsSubSchema, required: true },
+    week: { type: ExplorePeriodStatsSubSchema, required: true },
+    month: { type: ExplorePeriodStatsSubSchema, required: true },
   },
   { _id: false }
 );
@@ -239,6 +282,13 @@ const PublishedArtifactSchema = new Schema(
      *  rather than staying silently exposed. */
     discoverable: { type: Boolean, default: false },
 
+    /** Owner's opt-in to the in-app Explore gallery, which shows their name and avatar. Separate from
+     *  `discoverable`, and like it only true while the page is open-public: every write that leaves
+     *  that state, or changes `ownerId`, clears it. Query through exploreListedFilter. */
+    listedInExplore: { type: Boolean, default: false },
+    exploreStats: { type: ExploreStatsSubSchema, default: undefined },
+    reactionCounts: { type: ReactionCountsSubSchema, default: undefined },
+
     /** Owner's standing permission for agent updates; written only by the session-only agent-permission route. */
     agentUpdatePermission: { type: AgentUpdatePermissionSubSchema, default: null },
 
@@ -306,6 +356,8 @@ const PublishedArtifactSchema = new Schema(
       default: 'active',
     },
     reportCount: { type: Number, default: 0, min: 0 },
+    /** `reportCount` when staff last restored the page; see exploreListedFilter. */
+    reviewedReportCount: { type: Number, min: 0 },
     takedownReason: { type: String, default: null },
 
     // Soft-delete markers (default null so the partial unique index applies cleanly)
@@ -375,6 +427,17 @@ PublishedArtifactSchema.index(
   { publishedAt: -1, publicId: 1 },
   { partialFilterExpression: { visibility: 'public', discoverable: true, deletedAt: null } }
 ); // search sitemap
+PublishedArtifactSchema.index(
+  { listedInExplore: 1, publishedAt: -1, publicId: 1 },
+  { partialFilterExpression: { listedInExplore: true, visibility: 'public', deletedAt: null } }
+); // Explore listing, newest first
+// Explore's Trending tab, one per period. Most viewed and the reaction lenses sort the listed set in memory.
+for (const period of ['day', 'week', 'month'] as const) {
+  PublishedArtifactSchema.index(
+    { [`exploreStats.${period}.score`]: -1, publishedAt: -1, publicId: 1 },
+    { partialFilterExpression: { listedInExplore: true, visibility: 'public', deletedAt: null } }
+  );
+}
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue
 PublishedArtifactSchema.index({ tier: 1, scopeId: 1, deletedAt: 1 }); // org-scope quota aggregation
 // Multikey over tags[] for the management tab's tag filter, which is owner-scoped - hence the
@@ -478,7 +541,7 @@ export async function recordPublishedArtifactThumbnail(
   const before = await PublishedArtifact.findOneAndUpdate(
     { publicId, deletedAt: null, sha256Index: thumbnail.versionId },
     { $set: { thumbnail } },
-    { new: false, projection: { thumbnail: 1 } }
+    { returnDocument: 'before', projection: { thumbnail: 1 } }
   ).lean<{ thumbnail?: PublishedArtifactThumbnail | null } | null>();
   if (!before) return null;
   const replacedKey = before.thumbnail?.key;
@@ -503,12 +566,12 @@ export class PublishedArtifactRepository extends BaseRepository<IPublishedArtifa
 
   /**
    * Hand every page `fromUserId` owns in an organization's namespace, soft-deleted ones included,
-   * to `toUserId`. Returns how many moved.
+   * to `toUserId`. Returns how many moved. Clears the Explore listing: the new owner has not agreed to it.
    */
   async transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number> {
     const result = await this.model.updateMany(
       { tier: 'organization', scopeId: organizationId, ownerId: fromUserId },
-      { $set: { ownerId: toUserId } },
+      { $set: { ownerId: toUserId, listedInExplore: false } },
       { runValidators: true }
     );
     return result.modifiedCount;

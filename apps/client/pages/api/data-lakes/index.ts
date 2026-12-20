@@ -5,6 +5,7 @@ import {
   assertDataLakeWriteScope,
 } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
+import { withTransaction } from '@bike4mind/db-core';
 import { createDataLake } from '@bike4mind/services/dataLakeService/createDataLake';
 import { listAllDataLakes, listDataLakes } from '@bike4mind/services/dataLakeService/listDataLakes';
 import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
@@ -43,9 +44,10 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
   .get(async (req: Request, res) => {
     const ctx = await toAccessContext(req);
     // The `users` adapter labels lakes the caller does not own with the creator's name: the
-    // manager list is "lakes I can reach", not "lakes I own" (org lakes, others' public lakes,
-    // and - for an admin - every tenant's lakes surface here), so a not-own lake is marked to
-    // prevent an admin from managing someone else's by mistake.
+    // manager list is "lakes I can reach", not "lakes I own": org lakes, lakes shared with the
+    // caller, others' public lakes (with lake follow on, only those the caller follows or reaches
+    // another way) and, for an admin, every tenant's lakes surface here. So a not-own lake is
+    // marked to prevent an admin from managing someone else's by mistake.
     const db = {
       dataLakes: dataLakeRepository,
       users: userRepository,
@@ -134,6 +136,10 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     assertDataLakeWriteScope(req);
     const userId = req.user.id;
     const params = CreateDataLakeRequestInput.parse(req.body);
+    const { isAdmin } = await toAccessContext(req);
+    if (params.ownerKind === 'platform' && !isAdmin) {
+      throw new ForbiddenError('Only an administrator can create a platform lake');
+    }
     // Same rule as the PUT: a readership gate field needs the share scope.
     if (params.requiredUserTag !== undefined || params.requiredEntitlement !== undefined) {
       assertDataLakeShareScope(req);
@@ -141,23 +147,30 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
 
     // Scope to the caller's active account-switcher org (sent in the body), authorization-
     // validated against their memberships first - never trusted as-is. Undefined -> personal.
-    const organizationId = await resolveActiveOrg(req, params.organizationId);
+    const organizationId =
+      params.ownerKind === 'platform' ? undefined : await resolveActiveOrg(req, params.organizationId);
     await assertLakePlanAllowed(req, organizationId);
 
-    const dataLake = await createDataLake(
-      userId,
-      params,
-      {
-        db: {
-          dataLakes: dataLakeRepository,
-          dataLakeAccessGrants: dataLakeAccessGrantRepository,
-          ...lakeConfigAuditDb,
+    const create = () =>
+      createDataLake(
+        userId,
+        params,
+        {
+          db: {
+            dataLakes: dataLakeRepository,
+            dataLakeAccessGrants: dataLakeAccessGrantRepository,
+            users: userRepository,
+            ...lakeConfigAuditDb,
+          },
+          logger: req.logger,
         },
-        logger: req.logger,
-      },
-      organizationId,
-      lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo)
-    );
+        organizationId,
+        lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo),
+        { isAdmin, ...(params.ownerKind ? { ownerKind: params.ownerKind } : {}) }
+      );
+    // A platform lake must not be left ownerless, so its principal grant rolls the row back on failure.
+    // Personal and org creates keep the best-effort owner-grant seed.
+    const dataLake = params.ownerKind === 'platform' ? await withTransaction(create) : await create();
 
     return respond(res, dataLakeResponseSchema, dataLake, 201);
   });

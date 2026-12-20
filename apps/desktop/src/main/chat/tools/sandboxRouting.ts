@@ -11,7 +11,8 @@ import {
   type InstallDeferral,
   type NpmFamilyPart,
 } from './sandboxInstalls';
-import { scanNotFullyRead, wordValue, type ShellCommand, type ShellScan } from './shellScan';
+import { githubRepoOf } from './sandboxHosts';
+import { readOnlyGh, readOnlyGit, scanNotFullyRead, wordValue, type ShellCommand, type ShellScan } from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -188,13 +189,13 @@ function sendsOverNetwork(reason: string): boolean {
 }
 
 /** Why `scan` needs the network, or null when nothing in it plainly does. */
-export function networkReason(scan: ShellScan): string | null {
-  const sending = scan.outbound.find(sendsOverNetwork);
+export function networkReason(scan: ShellScan, includeNpmPack = true): string | null {
+  const sending = scan.outbound.find(reason => sendsOverNetwork(reason) && (includeNpmPack || reason !== 'npm pack'));
   if (sending) return sending;
   if (scan.remoteTree) return 'a clone from another computer';
   for (const entry of scan.commands) {
     const reason = commandNetworkReason(entry.text);
-    if (reason) return reason;
+    if (reason && (includeNpmPack || reason !== 'npm pack')) return reason;
   }
   return null;
 }
@@ -369,7 +370,7 @@ function commandProxyable(program: string, args: readonly string[]): boolean {
  * Whether the network parts of `scan` all go through the sandbox proxy. Classification only: a call is never
  * routed differently because of it unless `proxyRouting` says the preference and the proxy allow it.
  */
-export function networkNeed(scan: ShellScan, remotes?: GitRemoteUrls): NetworkNeed {
+export function networkNeed(scan: ShellScan, remotes?: GitRemoteUrls, sandboxOnly = false): NetworkNeed {
   let any = false;
   let unreadCode = false;
   for (const reason of scan.outbound) {
@@ -393,6 +394,16 @@ export function networkNeed(scan: ShellScan, remotes?: GitRemoteUrls): NetworkNe
     if (!commandProxyable(parsed.program, args)) return 'not-proxyable';
   }
   if (!any) return 'none';
+  // The full profile contains unresolved paths, but it cannot tell what unread code sends over the proxy.
+  if (sandboxOnly) {
+    const unreadProgram =
+      unreadCode ||
+      scan.unreadCode ||
+      scan.startupCode ||
+      scan.programPathUnplaced ||
+      scan.commands.some(entry => entry.opaque !== undefined);
+    return unreadProgram || scan.argumentsAfterRedirect || gitUnread(scan) ? 'not-proxyable' : 'proxyable';
+  }
   // The always-ask checks cover only the parts the scan reads, so an unread part could do what they would stop.
   const unread = unreadCode || scanNotFullyRead(scan) || gitUnread(scan);
   return unread ? 'not-proxyable' : 'proxyable';
@@ -432,22 +443,734 @@ export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHub
 }
 
 /**
- * Whether a call may get the GitHub login at all: the call is made only of cd and of gh and git parts that each run
- * a listed subcommand (`ghLoginPart`, `gitLoginPart`), each fully read and run by bare name; the script does not
- * change how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a function or an alias) and does not
- * name a token variable. Any other call keeps the route it has without the login.
+ * Whether a call may get the GitHub login at all. Either rule below admits it; anything else keeps the route it has
+ * without the login. Neither admits a text filter: a call with one gets the login only through the read grant
+ * (`githubReadGrant`), where no process in the call holds the token.
+ *
+ * - Today's rule (`githubLoginRawRule`): the call is made only of cd and of gh and git parts that each run a listed
+ *   subcommand (`ghLoginPart`, `gitLoginPart`), each fully read and run by bare name; the raw script does not change
+ *   how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a function or an alias) and does not name
+ *   a token variable. A call whose gh part has a character bash may expand outside quotes
+ *   (`expandsOutsideQuotes`), or a jq or template option, must also fit `plainScript`'s grammar, which refuses every
+ *   such character, so each gh word, option names and filters included, reaches gh as written.
+ * - The scanned-words rule (`githubLoginWordsRule`): the same checks run over the words bash hands each program, so
+ *   literal text inside a quoted argument no longer refuses the call.
+ *
+ * Either way, no gh or jq part may read the environment (`readsEnvironment`).
  */
 export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
+  if (scanNotFullyRead(scan) || scan.commands.length === 0 || readsEnvironment(scan)) return false;
+  return githubLoginRawRule(scan, script) || githubLoginWordsRule(scan, script);
+}
+
+function githubLoginRawRule(scan: ShellScan, script: string): boolean {
   if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
-  if (scanNotFullyRead(scan) || scan.commands.length === 0) return false;
-  return scan.commands.every(entry => {
-    const parsed = programOf(entry.text);
+  const parts = scan.commands.map(entry => ({ entry, parsed: programOf(entry.text) }));
+  const allowed = parts.every(({ parsed }) => {
     if (!parsed || parsed.raw !== parsed.program) return false;
     if (parsed.program === 'cd') return true;
     if (parsed.program === 'gh') return ghLoginPart(parsed.args);
     if (parsed.program === 'git') return gitLoginPart(parsed.args);
     return false;
   });
+  if (!allowed) return false;
+  // bash may build a word, option names included, from these, so such a gh part is read only as bash hands it over.
+  const needsGrammar = parts.some(
+    ({ entry, parsed }) =>
+      parsed?.program === 'gh' &&
+      (expandsOutsideQuotes(entry.text) || ghFilterText(wordValue(parsed.args.join(' '))) !== '')
+  );
+  return !needsGrammar || loginScript(script) !== null;
+}
+
+/**
+ * Whether `text` has a character bash may expand outside quotes: a brace, a glob (`*`, `?`, `[`), `$`, a backtick
+ * or a `~` that starts a word. A backslash-escaped character is literal.
+ */
+export function expandsOutsideQuotes(text: string): boolean {
+  let quote: "'" | '"' | null = null;
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (quote === "'") {
+      if (character === "'") quote = null;
+      continue;
+    }
+    if (character === '\\') {
+      index++;
+      continue;
+    }
+    if (quote === '"') {
+      if (character === '"') quote = null;
+      continue;
+    }
+    if (character === "'" || character === '"') quote = character;
+    else if (/[{}*?[$`]/.test(character)) return true;
+    else if (character === '~' && (index === 0 || /[\s=:]/.test(text[index - 1]))) return true;
+  }
+  return false;
+}
+
+/** The programs a login call may run, and what `plainScript` refuses inside double quotes for it. */
+const LOGIN_WORDS_PROGRAMS = new Set(['cd', 'gh', 'git']);
+/** Inside double quotes only expansions mean anything to bash; glob characters and `~` are literal there. */
+const LOGIN_REFUSED_QUOTED_CHARACTER = /[$`]/;
+
+function loginScript(script: string): string[][] | null {
+  return plainScript(script, LOGIN_WORDS_PROGRAMS, LOGIN_REFUSED_QUOTED_CHARACTER);
+}
+
+/**
+ * The login rule over scanned words: the script fits `plainScript`'s grammar (bare program names, no assignment,
+ * function, alias, expansion, substitution, here-document or redirect but `2>&1`, `>/dev/null` and `2>/dev/null`),
+ * with as many parts as the scan found, and every part is a gh or git login part.
+ */
+function githubLoginWordsRule(scan: ShellScan, script: string): boolean {
+  const commands = loginScript(script);
+  if (!commands) return false;
+  // The scan lists no part for `cd`, so the two counts are compared without it.
+  const parts = commands.filter(([program]) => program !== 'cd');
+  if (parts.length === 0 || parts.length !== scan.commands.length) return false;
+  return parts.every(([program, ...args]) => (program === 'gh' ? ghLoginPart(args) : gitLoginPart(args)));
+}
+
+/**
+ * Text filters that may share a read-grant call with gh (`githubReadGrant`): each reads only its standard input,
+ * runs no other program and writes only its standard output, given the options `filterPart` admits.
+ */
+const TEXT_FILTERS = new Set(['grep', 'head', 'tail', 'sort', 'uniq', 'cut', 'tr', 'wc', 'echo', 'jq']);
+
+/** Any spelling of `env` or `_TOKEN`: jq (and gojq, which gh runs) reads the environment through `env` and `$ENV`. */
+const READS_ENVIRONMENT = /env|_TOKEN/i;
+/** ANSI-C (`$'...'`) and locale (`$"..."`) quoting, which is refused rather than decoded. */
+const DOLLAR_QUOTE = /\$['"]/;
+
+/**
+ * Whether a gh or jq part of the call can read the environment, and so the token: a jq filter, or a gh `--jq` or
+ * `--template` value, or the value of a gh short cluster holding `q` or `t` (`-q`, `-cq`, `-qX`), that names `env`
+ * or `_TOKEN` anywhere. Quotes are removed over the part's whole text in one pass, as bash would (`". | "e\nv` is
+ * `. | env`); a jq part is matched whole, a gh part from its first such option on. A part is gh or jq when any of its
+ * words is, so a wrapper (`command`, `env`, `nice`, ...) or a quoted name (`'gh'`, `g'h'`) does not hide it. Any
+ * `$'...'` or `$"..."` word in the call counts as reading it.
+ */
+export function readsEnvironment(scan: ShellScan): boolean {
+  return scan.commands.some(entry => {
+    const words = entry.text.trim().split(/\s+/).filter(Boolean);
+    if (words.some(word => DOLLAR_QUOTE.test(word))) return true;
+    const names = new Set(words.map(word => basename(wordValue(word))));
+    const unquoted = wordValue(entry.text);
+    if (names.has('jq') && READS_ENVIRONMENT.test(unquoted)) return true;
+    return names.has('gh') && READS_ENVIRONMENT.test(ghFilterText(unquoted));
+  });
+}
+
+/** A gh option whose value is a jq filter or a Go template, at the start of a word of unquoted text. */
+const GH_FILTER_START = /(?:^|\s)(?:--jq|--template|-(?!-)\S*?[qt])/;
+
+/** A gh part's unquoted text from its first jq or template option on; empty when it has none. */
+function ghFilterText(unquoted: string): string {
+  const match = GH_FILTER_START.exec(unquoted);
+  return match ? unquoted.slice(match.index) : '';
+}
+
+/**
+ * The options a filter part may have: short flags alone or clustered, short options with a value (attached or the
+ * next word), long flags, and long options with a value (`--name=value` or the next word). `optionalValue` long
+ * options may carry `=value`. `operands` says how many other words the part may have; `pattern` options supply the
+ * operand a pattern would otherwise be. Any other option refuses the part. The lists hold only options macOS's own
+ * tools parse in these forms; one whose value macOS reads only when attached is an `optionalValue`, never `longValued`.
+ */
+type FilterSpec = {
+  flags: string;
+  valued?: string;
+  long?: readonly string[];
+  longValued?: readonly string[];
+  optionalValue?: readonly string[];
+  numberFlag?: true;
+  pattern?: readonly string[];
+  operands: (count: number, patternGiven: boolean) => boolean;
+};
+
+const NO_OPERANDS = (count: number): boolean => count === 0;
+
+const FILTER_SPECS: Readonly<Record<string, FilterSpec>> = {
+  grep: {
+    flags: 'iyEFGwxvcnhHoqsIabz',
+    valued: 'eABCm',
+    long: [
+      '--ignore-case',
+      '--invert-match',
+      '--word-regexp',
+      '--line-regexp',
+      '--count',
+      '--line-number',
+      '--only-matching',
+      '--quiet',
+      '--silent',
+      '--no-messages',
+      '--extended-regexp',
+      '--fixed-strings',
+      '--basic-regexp',
+      '--no-filename',
+      '--with-filename',
+      '--text',
+      '--byte-offset',
+      '--null-data',
+      '--color',
+      '--colour',
+      '--context',
+    ],
+    longValued: ['--regexp', '--max-count', '--after-context', '--before-context'],
+    // macOS grep reads these values only when attached (`--context=2`): a next word is an operand.
+    optionalValue: ['--color', '--colour', '--context'],
+    pattern: ['-e', '--regexp'],
+    // One pattern operand and no file: a file operand would be read instead of standard input.
+    operands: (count, patternGiven) => count === (patternGiven ? 0 : 1),
+  },
+  head: {
+    flags: '',
+    valued: 'nc',
+    longValued: ['--lines', '--bytes'],
+    numberFlag: true,
+    operands: NO_OPERANDS,
+  },
+  tail: {
+    flags: 'qr',
+    valued: 'nc',
+    long: ['--quiet', '--silent'],
+    longValued: ['--lines', '--bytes'],
+    numberFlag: true,
+    operands: NO_OPERANDS,
+  },
+  sort: {
+    flags: 'bdfgiMhnRrsuVc',
+    valued: 'kt',
+    long: [
+      '--ignore-leading-blanks',
+      '--dictionary-order',
+      '--ignore-case',
+      '--general-numeric-sort',
+      '--ignore-nonprinting',
+      '--month-sort',
+      '--human-numeric-sort',
+      '--numeric-sort',
+      '--random-sort',
+      '--reverse',
+      '--stable',
+      '--unique',
+      '--version-sort',
+      '--check',
+    ],
+    longValued: ['--key', '--field-separator'],
+    operands: NO_OPERANDS,
+  },
+  uniq: {
+    flags: 'cdui',
+    valued: 'fs',
+    long: ['--count', '--repeated', '--unique', '--ignore-case'],
+    longValued: ['--skip-fields', '--skip-chars'],
+    // `uniq in out` reads one file and writes the other.
+    operands: NO_OPERANDS,
+  },
+  cut: {
+    flags: 'sn',
+    valued: 'bcdf',
+    operands: NO_OPERANDS,
+  },
+  tr: { flags: 'cCds', operands: count => count === 1 || count === 2 },
+  wc: { flags: 'clmwL', operands: NO_OPERANDS },
+};
+
+/**
+ * Whether a filter part reads only its standard input and writes only its standard output: echo with any words,
+ * jq by `jqFilterPart`, and the rest by `FILTER_SPECS`. Options that read a file (`grep -f`, `jq -f`,
+ * `--files0-from`), write one (`sort -o`) or run a program (`sort --compress-program`) are not listed, so they refuse
+ * the part.
+ */
+function filterPart(program: string, args: readonly string[]): boolean {
+  if (program === 'echo') return true;
+  if (program === 'jq') return jqFilterPart(args);
+  const spec = FILTER_SPECS[program];
+  return spec !== undefined && filterOptionsAllowed(spec, args);
+}
+
+function filterOptionsAllowed(spec: FilterSpec, args: readonly string[]): boolean {
+  let operands = 0;
+  let patternGiven = false;
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at] as string;
+    if (word === '-' || !word.startsWith('-')) {
+      operands++;
+      continue;
+    }
+    if (word === '--') {
+      operands += args.length - at - 1;
+      break;
+    }
+    if (word.startsWith('--')) {
+      const equals = word.indexOf('=');
+      const name = equals === -1 ? word : word.slice(0, equals);
+      if (spec.longValued?.includes(name)) {
+        if (equals === -1) {
+          if (at + 1 >= args.length) return false;
+          at++;
+        }
+      } else if (!spec.long?.includes(name) || (equals !== -1 && !spec.optionalValue?.includes(name))) {
+        return false;
+      }
+      if (spec.pattern?.includes(name)) patternGiven = true;
+      continue;
+    }
+    if (spec.numberFlag && /^-\d+$/.test(word)) continue;
+    for (let letter = 1; letter < word.length; letter++) {
+      const flag = word[letter] as string;
+      if (spec.flags.includes(flag)) continue;
+      if (!spec.valued?.includes(flag)) return false;
+      if (spec.pattern?.includes(`-${flag}`)) patternGiven = true;
+      // The rest of the word is the value; with none, the next word is.
+      if (letter === word.length - 1) {
+        if (at + 1 >= args.length) return false;
+        at++;
+      }
+      break;
+    }
+  }
+  return spec.operands(operands, patternGiven);
+}
+
+/**
+ * Whether a call gets the GitHub read grant (docs/sandbox-network-design.md 4.11): its gh requests go through a
+ * socket of its own, its git fetches through a loopback server of its own, and the app attaches the login only to
+ * reads of the chat's project repositories. Every process in the call can reach both, so the script itself must fit
+ * `readGrantScript`'s grammar, with as many commands as the scan found, and every command be `cd`, a jq filter
+ * (`jqFilterPart`), another text filter beside gh and no git (`filterPart`; the only route that runs them beside gh), a gh read from
+ * `GH_READ_OPTIONS` naming no repository outside `scope`, a git report, or a git fetch or ls-remote whose remote
+ * `remotes` resolves to GitHub repositories in `scope` (`gitGrantPart`). At least one
+ * part must be a gh read or a git fetch. The scan must also have read the call in full as a pure read, but for the
+ * fetches, which write only the repository's own refs and objects. macOS only, where the profile can allow the socket.
+ */
+export function githubReadGrant(
+  scan: ShellScan,
+  script: string,
+  scope: ReadonlySet<string>,
+  platform: NodeJS.Platform = process.platform,
+  remotes?: GitRemoteUrls
+): boolean {
+  if (platform !== 'darwin' || scope.size === 0 || scanNotFullyRead(scan) || scan.commands.length === 0) return false;
+  if (scan.writes.length > 0) return false;
+  if (!scan.readOnly && !scan.commands.every(entry => entry.readOnly || gitGrantFetchEntry(entry))) return false;
+  // Extra guards; the grammar below already refuses what they match.
+  if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
+  if (readsEnvironment(scan)) return false;
+  if (/\bGH_(REPO|HOST)\b/.test(script)) return false;
+  const commands = readGrantScript(script);
+  // The scan lists no part for `cd`, so the two counts are compared without it.
+  const scanned = scan.commands.filter(entry => programOf(entry.text)?.program !== 'cd').length;
+  if (!commands || commands.filter(([program]) => program !== 'cd').length !== scanned) return false;
+  let network = false;
+  // The other text filters: beside gh only (jq kept its place beside git).
+  const programs = new Set(commands.map(([program]) => program));
+  const textFilters = [...programs].some(program => program !== 'jq' && TEXT_FILTERS.has(program as string));
+  if (textFilters && (!programs.has('gh') || programs.has('git'))) return false;
+  for (const [program, ...args] of commands) {
+    if (program === 'cd') continue;
+    if (program === 'jq') {
+      if (!jqFilterPart(args)) return false;
+      continue;
+    }
+    if (TEXT_FILTERS.has(program as string)) {
+      if (!filterPart(program as string, args)) return false;
+      continue;
+    }
+    if (program === 'git') {
+      const part = gitGrantPart(args);
+      if (part === null || (part === 'fetch' && namedGitRemote(args) === null)) return false;
+      continue;
+    }
+    const named = ghReadRepositories(args);
+    if (named === null || !ghLoginPart(args) || !readOnlyGh(args)) return false;
+    if (named.some(repository => !scope.has(repository))) return false;
+    network = true;
+  }
+  // The scan's own words for each git fetch, as `remotes` holds them: every URL git will use is a repository in scope.
+  for (const entry of scan.commands) {
+    if (!gitGrantFetchEntry(entry)) continue;
+    const urls = remotes?.get(entry);
+    if (!urls || urls.length === 0) return false;
+    if (!urls.every(url => scope.has(githubRepoOf(url) ?? ''))) return false;
+    network = true;
+  }
+  return network;
+}
+
+/** Whether any part of a read-grant call is a git fetch, which needs the call's loopback git server. */
+export function gitGrantFetches(scan: ShellScan): boolean {
+  return scan.commands.some(gitGrantFetchEntry);
+}
+
+/** A scanned git fetch or ls-remote that names a plain remote name, or none (the upstream's). */
+function gitGrantFetchEntry(entry: ShellCommand): boolean {
+  const parsed = programOf(entry.text);
+  return (
+    parsed?.program === 'git' &&
+    parsed.raw === 'git' &&
+    gitGrantPart(parsed.args) === 'fetch' &&
+    namedGitRemote(parsed.args) !== null
+  );
+}
+
+/** git network commands a read-grant call may run; `clone`, `pull` and `submodule` write more than refs and objects. */
+const GIT_GRANT_FETCHES = new Set(['fetch', 'ls-remote']);
+
+/** A git part of a read-grant call: `fetch` for a fetch or ls-remote, `report` for a git report, else null. */
+function gitGrantPart(args: readonly string[]): 'fetch' | 'report' | null {
+  if (args.some(arg => GIT_REFUSED_OPTION.test(arg))) return null;
+  if (readOnlyGit(['git', ...args])) return 'report';
+  const sub = leadingSubcommand(args, GIT_LEADING_VALUE_OPTIONS, GIT_LEADING_FLAGS);
+  // A `src:dst` refspec can move a local branch, not only the remote's refs.
+  if (args.some(arg => arg.includes(':'))) return null;
+  return sub !== undefined && GIT_GRANT_FETCHES.has(sub) ? 'fetch' : null;
+}
+
+const GRANT_PROGRAMS = new Set(['cd', 'gh', 'git', ...TEXT_FILTERS]);
+/** The only redirects a read-grant script may hold, each a whole word. */
+const GRANT_REDIRECT = /^(?:2>&1|2>\/dev\/null|>\/dev\/null)(?=[ \t\n;|&]|$)/;
+/** Characters that mean something to bash outside quotes and have no place in a read-grant script. */
+const GRANT_REFUSED_CHARACTER = /[$`*?[\]{}()!#<>\r~]/;
+/** Inside double quotes: expansions, glob characters and `~`, refused as outside quotes. */
+const GRANT_REFUSED_QUOTED_CHARACTER = /[$`*?[{~]/;
+
+/**
+ * The commands of `script` as bash would hand them their words, or null when the script falls outside this grammar:
+ * simple commands of plain words joined only by `&&`, `||`, `;`, `|` or a newline, each starting with `cd`, `gh`,
+ * `git` or a text filter (`TEXT_FILTERS`) written bare, with no redirect but `2>&1`, `>/dev/null` and `2>/dev/null`. Words may be single- or
+ * double-quoted or backslash-escaped; outside single quotes no expansion, glob, grouping, test, history, comment or
+ * here-document character may appear, nor a leading `~` or a backslash-newline.
+ */
+export function readGrantScript(script: string): string[][] | null {
+  return plainScript(script, GRANT_PROGRAMS, GRANT_REFUSED_QUOTED_CHARACTER);
+}
+
+/**
+ * `readGrantScript`'s grammar with the first word of each command from `programs` and the characters `quotedRefused`
+ * refuses inside double quotes. Shared by the read grant and the login route's scanned-words rule.
+ */
+function plainScript(script: string, programs: ReadonlySet<string>, quotedRefused: RegExp): string[][] | null {
+  const commands: string[][] = [];
+  let words: { raw: string; value: string }[] = [];
+  let raw = '';
+  let value = '';
+  let inWord = false;
+  // After `&&`, `||` or `|` a command must follow.
+  let operandDue = false;
+  const endWord = (): void => {
+    if (inWord) words.push({ raw, value });
+    raw = '';
+    value = '';
+    inWord = false;
+  };
+  const endCommand = (): boolean => {
+    endWord();
+    if (words.length === 0) return false;
+    const [first] = words;
+    if (!first || first.raw !== first.value || !programs.has(first.value)) return false;
+    commands.push(words.map(word => word.value));
+    words = [];
+    operandDue = false;
+    return true;
+  };
+  for (let at = 0; at < script.length; at++) {
+    const char = script[at] as string;
+    const next = script[at + 1];
+    if (char === ' ' || char === '\t') {
+      endWord();
+    } else if (char === '\n') {
+      endWord();
+      if (words.length > 0 && !endCommand()) return null;
+    } else if (char === ';') {
+      if (!endCommand()) return null;
+    } else if (char === '|') {
+      if (next === '&') return null;
+      if (next === '|') at++;
+      if (!endCommand()) return null;
+      operandDue = true;
+    } else if (char === '&') {
+      if (next !== '&') return null;
+      at++;
+      if (!endCommand()) return null;
+      operandDue = true;
+    } else if (!inWord && GRANT_REDIRECT.test(script.slice(at))) {
+      at += (GRANT_REDIRECT.exec(script.slice(at)) as RegExpExecArray)[0].length - 1;
+    } else if (char === "'") {
+      const end = script.indexOf("'", at + 1);
+      if (end === -1) return null;
+      raw += script.slice(at, end + 1);
+      value += script.slice(at + 1, end);
+      inWord = true;
+      at = end;
+    } else if (char === '"') {
+      let end = at + 1;
+      for (; end < script.length && script[end] !== '"'; end++) {
+        const quoted = script[end] as string;
+        if (quotedRefused.test(quoted)) return null;
+        if (quoted === '\\') {
+          const escaped = script[end + 1];
+          if (escaped === undefined || escaped === '\n') return null;
+          value += '$`"\\'.includes(escaped) ? escaped : `\\${escaped}`;
+          end++;
+        } else {
+          value += quoted;
+        }
+      }
+      if (end >= script.length) return null;
+      raw += script.slice(at, end + 1);
+      inWord = true;
+      at = end;
+    } else if (char === '\\') {
+      if (next === undefined || next === '\n') return null;
+      raw += `\\${next}`;
+      value += next;
+      inWord = true;
+      at++;
+    } else if (GRANT_REFUSED_CHARACTER.test(char)) {
+      return null;
+    } else {
+      raw += char;
+      value += char;
+      inWord = true;
+    }
+  }
+  endWord();
+  if (words.length > 0) return endCommand() ? commands : null;
+  return operandDue ? null : commands;
+}
+
+/** jq options that take no value, alone or as a short cluster (`-rc`). */
+const JQ_SHORT_FLAGS = new Set([...'rcesnjaSMC']);
+const JQ_LONG_FLAGS = new Set([
+  '--raw-output',
+  '--compact-output',
+  '--exit-status',
+  '--slurp',
+  '--null-input',
+  '--join-output',
+  '--ascii-output',
+  '--sort-keys',
+  '--monochrome-output',
+  '--color-output',
+  '--tab',
+]);
+/** jq options that take values, by how many. */
+const JQ_VALUE_OPTIONS: Readonly<Record<string, number>> = { '--arg': 2, '--argjson': 2, '--indent': 1 };
+
+/**
+ * Whether a jq part only filters its standard input: every option from the lists above and exactly one other word,
+ * the filter, which imports and includes no module, so jq reads no file.
+ */
+function jqFilterPart(args: readonly string[]): boolean {
+  let filters = 0;
+  for (let at = 0; at < args.length; at++) {
+    const word = args[at] as string;
+    const values = JQ_VALUE_OPTIONS[word];
+    if (values !== undefined) {
+      if (at + values >= args.length) return false;
+      at += values;
+    } else if (word.startsWith('--')) {
+      if (!JQ_LONG_FLAGS.has(word)) return false;
+    } else if (word.startsWith('-') && word.length > 1) {
+      if (![...word.slice(1)].every(flag => JQ_SHORT_FLAGS.has(flag))) return false;
+    } else {
+      if (/\b(import|include|modulemeta|get_search_list)\b/.test(word)) return false;
+      filters++;
+    }
+  }
+  return filters === 1;
+}
+
+/** One gh option: its long name, its one-letter form if any, and whether it takes a value. */
+type GhOption = { long: string; short?: string; value?: true };
+
+const GH_OUTPUT: GhOption[] = [
+  { long: 'json', value: true },
+  { long: 'jq', short: 'q', value: true },
+  { long: 'template', short: 't', value: true },
+];
+const GH_REPO_OPTION: GhOption = { long: 'repo', short: 'R', value: true };
+const GH_LIMIT: GhOption = { long: 'limit', short: 'L', value: true };
+
+/**
+ * The gh reads whose requests were recorded (gh 2.103) and fitted to the scope (design 4.11), each with the options
+ * it may take; any other command or option keeps today's route. `gh api` takes no method or field option, so it
+ * sends GET, and exactly one endpoint, a REST path (`ghReadRepositories`); the socket checks each request.
+ */
+const GH_READ_OPTIONS: Readonly<Record<string, readonly GhOption[]>> = {
+  'pr view': [GH_REPO_OPTION, ...GH_OUTPUT, { long: 'comments', short: 'c' }],
+  'pr list': [
+    GH_REPO_OPTION,
+    ...GH_OUTPUT,
+    GH_LIMIT,
+    { long: 'state', short: 's', value: true },
+    { long: 'base', short: 'B', value: true },
+    { long: 'head', short: 'H', value: true },
+    { long: 'label', short: 'l', value: true },
+    { long: 'author', short: 'A', value: true },
+    { long: 'assignee', short: 'a', value: true },
+    { long: 'search', short: 'S', value: true },
+    { long: 'app', value: true },
+    { long: 'draft', short: 'd' },
+  ],
+  'pr diff': [GH_REPO_OPTION, { long: 'color', value: true }, { long: 'name-only' }, { long: 'patch' }],
+  'issue view': [GH_REPO_OPTION, ...GH_OUTPUT, { long: 'comments', short: 'c' }],
+  'issue list': [
+    GH_REPO_OPTION,
+    ...GH_OUTPUT,
+    GH_LIMIT,
+    { long: 'state', short: 's', value: true },
+    { long: 'label', short: 'l', value: true },
+    { long: 'author', short: 'A', value: true },
+    { long: 'assignee', short: 'a', value: true },
+    { long: 'mention', value: true },
+    { long: 'milestone', short: 'm', value: true },
+    { long: 'search', short: 'S', value: true },
+    { long: 'app', value: true },
+  ],
+  'run list': [
+    GH_REPO_OPTION,
+    ...GH_OUTPUT,
+    GH_LIMIT,
+    { long: 'workflow', short: 'w', value: true },
+    { long: 'branch', short: 'b', value: true },
+    { long: 'user', short: 'u', value: true },
+    { long: 'event', short: 'e', value: true },
+    { long: 'status', short: 's', value: true },
+    { long: 'commit', short: 'c', value: true },
+    { long: 'created', value: true },
+    { long: 'all', short: 'a' },
+  ],
+  // No `--log` or `--log-failed`: they keep a cache file under the home folder.
+  'run view': [
+    GH_REPO_OPTION,
+    ...GH_OUTPUT,
+    { long: 'job', short: 'j', value: true },
+    { long: 'attempt', short: 'a', value: true },
+    { long: 'verbose', short: 'v' },
+    { long: 'exit-status' },
+  ],
+  'repo view': [...GH_OUTPUT, { long: 'branch', short: 'b', value: true }],
+  'release list': [
+    GH_REPO_OPTION,
+    ...GH_OUTPUT,
+    GH_LIMIT,
+    { long: 'exclude-drafts' },
+    { long: 'exclude-pre-releases' },
+    { long: 'order', short: 'O', value: true },
+  ],
+  'workflow list': [GH_REPO_OPTION, ...GH_OUTPUT, GH_LIMIT, { long: 'all', short: 'a' }],
+  api: [
+    { long: 'header', short: 'H', value: true },
+    { long: 'jq', short: 'q', value: true },
+    { long: 'template', short: 't', value: true },
+    { long: 'paginate' },
+    { long: 'slurp' },
+    { long: 'include', short: 'i' },
+    { long: 'silent' },
+  ],
+};
+
+/** A listed gh read as gh parses it: its options by long name (a value, or true for a flag) and its positionals. */
+type GhRead = { key: string; options: ReadonlyMap<string, string | true>; positionals: readonly string[] };
+
+/**
+ * `args` (after `gh`) parsed as gh does, or null when it is not a listed read with only its listed options: long
+ * options by name, also as `--name=value`; short options letter by letter in a cluster, where a value-taking letter
+ * takes the rest of the word or the next word. `--`, an unlisted option, a missing value or an option given twice
+ * gives null.
+ */
+export function parseGhRead(args: readonly string[]): GhRead | null {
+  const [command, action] = args;
+  const key = command === 'api' ? 'api' : `${command} ${action}`;
+  const listed = GH_READ_OPTIONS[key];
+  if (!listed) return null;
+  const options = new Map<string, string | true>();
+  const positionals: string[] = [];
+  const set = (option: GhOption, value: string | true | undefined): boolean => {
+    if (value === undefined || options.has(option.long)) return false;
+    options.set(option.long, value);
+    return true;
+  };
+  for (let at = command === 'api' ? 1 : 2; at < args.length; at++) {
+    const word = args[at] as string;
+    if (word === '--') return null;
+    if (word.startsWith('--')) {
+      const equals = word.indexOf('=');
+      const name = equals === -1 ? word.slice(2) : word.slice(2, equals);
+      const option = listed.find(candidate => candidate.long === name);
+      if (!option || (equals !== -1 && !option.value)) return null;
+      const value = !option.value ? true : equals !== -1 ? word.slice(equals + 1) : args[++at];
+      if (!set(option, value)) return null;
+    } else if (word.startsWith('-') && word.length > 1) {
+      for (let letter = 1; letter < word.length; letter++) {
+        const option = listed.find(candidate => candidate.short === word[letter]);
+        if (!option) return null;
+        if (!option.value) {
+          if (!set(option, true)) return null;
+          continue;
+        }
+        if (!set(option, letter < word.length - 1 ? word.slice(letter + 1) : args[++at])) return null;
+        break;
+      }
+    } else {
+      positionals.push(word);
+    }
+  }
+  return { key, options, positionals };
+}
+
+/**
+ * The repositories a listed gh read names, from one parse (`parseGhRead`): its `--repo`, a github.com URL among its
+ * positionals, and for `gh api` its one endpoint, which must be a `repos/{owner}/{repo}` path. Null when the call is
+ * not a listed read or names something this cannot read.
+ */
+export function ghReadRepositories(args: readonly string[]): string[] | null {
+  const read = parseGhRead(args);
+  if (!read) return null;
+  const named: string[] = [];
+  const repo = read.options.get('repo');
+  if (repo !== undefined) {
+    const repository = typeof repo === 'string' ? repositoryOf(repo.replace(/^(https:\/\/)?github\.com\//i, '')) : null;
+    if (!repository) return null;
+    named.push(repository);
+  }
+  if (read.key === 'api') {
+    const [endpoint, ...more] = read.positionals;
+    if (endpoint === undefined || more.length > 0) return null;
+    const path = endpoint.replace(/^https:\/\/api\.github\.com/i, '').replace(/^\//, '');
+    const [first, owner, name] = path.split(/[/?]/);
+    if (first !== 'repos' || owner === undefined || name === undefined) return null;
+    if (owner === '{owner}' && name === '{repo}') return named;
+    const repository = repositoryOf(`${owner}/${name}`);
+    return repository ? [...named, repository] : null;
+  }
+  if (read.key === 'repo view') {
+    const [target, ...more] = read.positionals;
+    if (more.length > 0) return null;
+    if (target === undefined) return named;
+    const repository = repositoryOf(target.replace(/^(https:\/\/)?github\.com\//i, ''));
+    return repository ? [...named, repository] : null;
+  }
+  for (const positional of read.positionals) {
+    if (!/^https?:\/\//i.test(positional)) continue;
+    const url = /^https:\/\/github\.com\/([^/]+\/[^/?#]+)/i.exec(positional);
+    const repository = url ? repositoryOf(url[1] as string) : null;
+    if (!repository) return null;
+    named.push(repository);
+  }
+  return named;
+}
+
+/** `owner/name` as GitHub spells a repository, in lower case; null for anything else. */
+function repositoryOf(text: string): string | null {
+  const match = /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(\.git)?$/.exec(text);
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 
 /**
@@ -548,9 +1271,11 @@ export function namesGhAuth(scan: ShellScan): boolean {
  * call that needs the GitHub login waits until the app can hand it `GH_TOKEN`; `gh auth` always does, since it
  * manages the keychain login itself. `store-outside-roots`: a package install writes to a store the profile does
  * not let it. `store-unsafe` and `global-install`: an npm-family install that cannot run inside (sandboxInstalls.ts
- * `installDecision`). Append-only: the approval log records these.
+ * `installDecision`). `install-deferred`: every npm-family install while `installsRunInside` is off. `gh-call-shape`:
+ * the call's shape is not one that gets the login (`githubLoginAllowed`), and the app does not know the login to be
+ * missing; `gh-credentials` then means that no login could be read. Append-only: the approval log records these.
  */
-export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots' | InstallDeferral;
+export type ProxyDeferral = 'gh-credentials' | 'gh-call-shape' | 'store-outside-roots' | InstallDeferral;
 
 /**
  * Package managers' subcommands that fill a store or install target outside the project: `''` is the bare command
@@ -559,7 +1284,7 @@ export type ProxyDeferral = 'gh-credentials' | 'store-outside-roots' | InstallDe
  */
 const STORE_SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['pnpm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'dlx'])],
-  ['npm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'exec'])],
+  ['npm', new Set(['install', 'i', 'add', 'ci', 'install-test', 'it', 'exec', 'pack'])],
   ['yarn', new Set(['', 'install', 'add', 'dlx'])],
   ['bun', new Set(['install', 'i', 'add', 'x'])],
   ['pip', new Set(['install', 'download', 'wheel'])],
@@ -638,7 +1363,7 @@ export function packageStorePaths(
 
 /** `python -m pip ...` is pip. */
 function unwrapPythonModule(program: string, args: readonly string[]): { program: string; args: readonly string[] } {
-  if (/^python(\d+(\.\d+)?)?$/.test(program) && args[0] === '-m' && args[1]) {
+  if (/^python(\d+(\.\d+)?)?$/.test(program) && args[0] === '-m' && args[1] === 'pip') {
     return { program: args[1], args: args.slice(2) };
   }
   return { program, args };
@@ -654,6 +1379,30 @@ function storeManager(rawProgram: string, rawArgs: readonly string[]): string | 
   const first = subcommandOf(program, args) ?? '';
   const second = first ? subcommandOf(program, args.slice(args.indexOf(first) + 1)) : undefined;
   return subcommands.has(first) || (second !== undefined && subcommands.has(`${first} ${second}`)) ? program : null;
+}
+
+function pipTargetInstall(rawProgram: string, rawArgs: readonly string[]): boolean {
+  const { program, args } = unwrapPythonModule(rawProgram, rawArgs);
+  return (
+    /^pip(?:3(?:\.\d+)?)?$/.test(program) &&
+    subcommandOf('pip', args) === 'install' &&
+    args.some((arg, index) =>
+      arg.startsWith('--target=')
+        ? arg.length > '--target='.length
+        : (arg === '--target' || arg === '-t') && !!args[index + 1] && !args[index + 1].startsWith('-')
+    )
+  );
+}
+
+export function hasPipTargetInstall(scan: ShellScan): boolean {
+  return scan.commands.some(entry => {
+    const part = programOf(entry.text);
+    return part !== null && pipTargetInstall(part.program, part.args);
+  });
+}
+
+export function hasNpmPack(scan: ShellScan): boolean {
+  return scan.commands.some(entry => commandNetworkReason(entry.text) === 'npm pack');
 }
 
 /** Managers whose installs and one-off runs may run inside (design 4.10). */
@@ -731,15 +1480,24 @@ export function installCallFacts(
 export function proxyDeferral(
   scan: ShellScan,
   roots: readonly string[],
-  options: { github: boolean; installs?: InstallDecision | null } = { github: false },
+  options: {
+    github: boolean;
+    /** `githubLoginAllowed` refused the call's shape, and the login is not known to be missing. */
+    githubShapeRefused?: boolean;
+    installs?: InstallDecision | null;
+    pipTarget?: boolean;
+  } = { github: false },
   env: NodeJS.ProcessEnv = process.env,
   home = homedir(),
   remotes?: GitRemoteUrls
 ): ProxyDeferral | null {
   const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
   if (namesGhAuth(scan)) return 'gh-credentials';
-  if (!options.github && githubLoginUse(scan, remotes) === 'required') return 'gh-credentials';
+  if (!options.github && githubLoginUse(scan, remotes) === 'required') {
+    return options.githubShapeRefused ? 'gh-call-shape' : 'gh-credentials';
+  }
   for (const { program, args } of parts) {
+    if (options.pipTarget && pipTargetInstall(program, args)) continue;
     const manager = storeManager(program, args);
     if (!manager) continue;
     if (NPM_FAMILY.has(manager) && options.installs) {
@@ -842,12 +1600,16 @@ export function subcommandOf(program: string, args: readonly string[]): string |
 export function commandNetworkReason(text: string): string | null {
   const parsed = programOf(text);
   if (!parsed) return null;
-  const { program, args } = parsed;
+  const { program, args } = unwrapPythonModule(parsed.program, parsed.args);
   if (NETWORK_PROGRAMS.has(program)) return program;
   const subcommands = NETWORK_SUBCOMMANDS.get(program);
   if (!subcommands) return null;
   const sub = subcommandOf(program, args);
   if (sub === undefined) return BARE_INSTALLS.has(program) ? program : null;
+  if (program === 'npm' && sub === 'pack') {
+    const packages = args.slice(args.indexOf(sub) + 1);
+    return packages.some(arg => /^(?:@[\w.-]+\/)?[\w][\w.-]*(?:@[^\s]+)?$/.test(wordValue(arg))) ? 'npm pack' : null;
+  }
   return subcommands.has(sub) ? `${program} ${sub}` : null;
 }
 
@@ -968,7 +1730,7 @@ export function sandboxOffered(context: Pick<ToolContext, 'shellSandbox'>, cwd: 
   return context.shellSandbox === true && sandboxAvailable() && wslLocation(cwd) === null;
 }
 
-/** The input flag a model sets to ask for a command to run outside the sandbox; asking for it always asks the user. */
+/** The input flag a model sets to request a command run outside the sandbox. */
 export const UNSANDBOXED_INPUT = 'unsandboxed';
 export const UNSANDBOXED_REASON_INPUT = 'unsandboxed_reason';
 
@@ -982,7 +1744,7 @@ export const UNSANDBOXED_PROPERTIES = {
     type: 'boolean',
     description:
       'Only when the sandbox, or the protected-locations profile, blocked a command the task needs: run it ' +
-      'outside them. The user is always asked first. Never set it on a first try.',
+      "outside them. Desktop applies the user's approval settings. Never set it on a first try.",
   },
   [UNSANDBOXED_REASON_INPUT]: {
     type: 'string',
@@ -996,7 +1758,7 @@ export const SANDBOX_DESCRIPTION =
   'reach nothing beyond this computer (on Linux, not even servers on this computer), read no credential folders, and not open apps. Such a command ' +
   'is approved more readily. When a sandboxed command fails, its result lists what the sandbox denied, if ' +
   'anything. Only if one of those denials, or a blocked write to a protected location, is something the task ' +
-  'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`; the user is asked first. A failure ' +
+  'needs, call again with `unsandboxed: true` and an `unsandboxed_reason`. A failure ' +
   'with no such denial has another cause, which running outside the sandbox does not fix. For bash_execute, ' +
   '`unsandboxed: true` is honored only after a sandboxed run of the same command in the same folder, in this ' +
   'chat, failed with a denial; otherwise the command runs in the sandbox, with no ask.';
@@ -1009,7 +1771,7 @@ export const RAN_SANDBOXED_FIRST_NOTE =
 /** The note a failed sandboxed run carries when Desktop could not observe the sandbox's denials for it. */
 export const UNKNOWN_DENIALS_NOTE =
   'Desktop could not observe whether the sandbox denied anything in this run, so the sandbox may or may not ' +
-  'be why it failed. If it is, you may call again with `unsandboxed: true`; the user is asked first.';
+  'be why it failed. If it is, you may call again with `unsandboxed: true`.';
 
 /** What the note adds by how the sandboxed run ended; nothing after exit 0. */
 export function ranSandboxedFirstNote(outcome: {
@@ -1071,11 +1833,21 @@ export function takeSandboxPlan(key: PlanKey): SandboxPlan {
 }
 
 /**
- * What approval decided for a proxied run: `github` when the run gets the GitHub login (`githubLoginUse`); `install`
+ * What approval decided for a proxied run: `github` when the run gets the GitHub login (`githubLoginUse`); `read`
+ * when it gets the read grant instead (`githubReadGrant`); `install`
  * for an npm-family install (design 4.10): the pnpm stores it may write, whether it has a pnpm part, and whether the
  * call runs session code.
  */
-export type ProxyRoute = { github: boolean; install?: { stores: string[]; pnpm: boolean; sessionCode: boolean } };
+export type ProxyRoute = {
+  github: boolean;
+  pipTarget?: boolean;
+  sandboxOnly?: boolean;
+  /** The GitHub read grant (design 4.11). */
+  read?: true;
+  /** A read-grant call with a git fetch, which also gets the loopback git server. */
+  readGit?: true;
+  install?: { stores: string[]; pnpm: boolean; sessionCode: boolean };
+};
 
 /**
  * Marks an approved call whose network parts are all proxyable, approved while the `sandboxNetwork` preference was
@@ -1187,7 +1959,7 @@ function guessedNote(outcome: { stdout: string; stderr: string }): string | null
     'shared folders, their git folders and the temp folder, has no network beyond this computer (on Linux,',
     'not even servers on this computer), and',
     'cannot read credential folders. If that is the cause, run it again with `unsandboxed: true` and an',
-    '`unsandboxed_reason` saying what it needs; the user is asked first.',
+    '`unsandboxed_reason` saying what it needs.',
   ].join(' ');
 }
 
@@ -1215,8 +1987,8 @@ export function sandboxFailureNote(
   return [
     'The sandbox denied this command:',
     listDenials(blocking),
-    'If the task needs one of these, call again with `unsandboxed: true` and an `unsandboxed_reason` naming it; ' +
-      'the user is asked first. If none of them is what failed, the failure has another cause.',
+    'If the task needs one of these, call again with `unsandboxed: true` and an `unsandboxed_reason` naming it. ' +
+      'If none of them is what failed, the failure has another cause.',
     ...(harmless.length > 0
       ? ['It also denied writes to tool state or cache files, which do not stop a command:', listDenials(harmless)]
       : []),

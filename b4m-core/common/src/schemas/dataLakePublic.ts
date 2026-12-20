@@ -3,6 +3,7 @@ import { DATA_LAKE_STATUSES } from '../types/entities/DataLakeTypes';
 import { LAKE_ACCESS_REASONS, MAX_LAKE_FILE_TAG_NAME_LENGTH, MAX_TAXONOMY_TAGS } from '../constants/dataLakes';
 import { PaginationQuerySchema, paginatedResponseSchema } from './pagination';
 import { FileSummarySchema } from './publicFile';
+import { LAKE_FEED_DEFAULT_LIMIT, LAKE_FEED_MAX_LIMIT } from '../types/entities/LakeFeedTypes';
 import { PUBLIC_LAKES_LIST_DESCRIPTION, PublicLakeScopeSchema } from './publicLakes';
 
 /**
@@ -152,6 +153,43 @@ export type DataLakeFileListItem = z.infer<typeof DataLakeFileListItemSchema>;
 
 export const ListDataLakeFilesResponseSchema = paginatedResponseSchema(DataLakeFileListItemSchema);
 export type ListDataLakeFilesResponse = z.infer<typeof ListDataLakeFilesResponseSchema>;
+
+/** The feed serves at most `LAKE_FEED_MAX_LIMIT` items a page, so its `limit` is narrower than the default. */
+export const ListDataLakeFeedQuerySchema = PaginationQuerySchema.extend({
+  limit: z.coerce.number().int().min(1).max(LAKE_FEED_MAX_LIMIT).default(LAKE_FEED_DEFAULT_LIMIT),
+});
+export type ListDataLakeFeedQuery = z.infer<typeof ListDataLakeFeedQuerySchema>;
+
+const DataLakeFeedFileAddedSchema = z.object({
+  type: z.literal('file_added'),
+  id: z.string(),
+  at: z.string(),
+  file_id: z.string(),
+  file_name: z.string(),
+  mime_type: z.string().nullable(),
+  source: z
+    .object({
+      host: z.string().nullable(),
+      found_by_research: z.boolean(),
+    })
+    .nullable(),
+});
+
+const DataLakeFeedRunFinishedSchema = z.object({
+  type: z.literal('run_finished'),
+  id: z.string(),
+  at: z.string(),
+  added_count: z.number().int().nonnegative(),
+});
+
+export const DataLakeFeedItemSchema = z.discriminatedUnion('type', [
+  DataLakeFeedFileAddedSchema,
+  DataLakeFeedRunFinishedSchema,
+]);
+export type DataLakeFeedItem = z.infer<typeof DataLakeFeedItemSchema>;
+
+export const ListDataLakeFeedResponseSchema = paginatedResponseSchema(DataLakeFeedItemSchema);
+export type ListDataLakeFeedResponse = z.infer<typeof ListDataLakeFeedResponseSchema>;
 
 export const DataLakeFileMembershipResponseSchema = z.object({
   lake_id: z.string(),

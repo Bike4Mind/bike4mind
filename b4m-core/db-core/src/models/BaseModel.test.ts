@@ -259,7 +259,7 @@ describe('BaseRepository', () => {
 
       const [, , options] = mockFindOneAndUpdate.mock.calls[0];
       // `unset` is ours, not a findOneAndUpdate option - mongoose must never see it.
-      expect(options).toEqual({ new: true, upsert: true });
+      expect(options).toEqual({ returnDocument: 'after', upsert: true });
     });
 
     it('emits no $unset operator when the option is absent', async () => {

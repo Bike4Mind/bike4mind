@@ -71,10 +71,10 @@ function constraintsOf(schemaType: mongoose.SchemaType): Constraint[] {
     }
     return true;
   });
-  // An array of primitives keeps its element constraints on the caster (`tags: [{ type: String, enum }]`).
-  const caster = (schemaType as unknown as { caster?: mongoose.SchemaType }).caster;
-  if (caster?.options) {
-    for (const name of constraintsOf(caster)) if (!found.includes(name)) found.push(name);
+  // An array of primitives keeps its element constraints on the embedded type (`tags: [{ type: String, enum }]`).
+  const element = schemaType instanceof mongoose.Schema.Types.Array ? schemaType.embeddedSchemaType : undefined;
+  if (element?.options) {
+    for (const name of constraintsOf(element)) if (!found.includes(name)) found.push(name);
   }
   return found;
 }
@@ -92,7 +92,7 @@ function walkSchema(schema: mongoose.Schema, prefix: string, model: string, out:
 /** Every enum/maxlength/minlength/min/max/match path of every model registered on the default connection. */
 export function collectConstrainedPaths(): ConstrainedPath[] {
   const out: ConstrainedPath[] = [];
-  for (const name of mongoose.modelNames().sort()) walkSchema(mongoose.model(name).schema, '', name, out);
+  for (const name of mongoose.modelNames().sort()) walkSchema(mongoose.models[name].schema, '', name, out);
   return out;
 }
 

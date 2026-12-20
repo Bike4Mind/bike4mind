@@ -59,7 +59,7 @@ const handler = baseApi()
         const won = await Organization.findOneAndUpdate(
           { _id: organization.id, stripeCustomerId: null },
           { $set: { stripeCustomerId: stripeCustomer.id } },
-          { new: true }
+          { returnDocument: 'after' }
         );
         if (won) {
           organization.stripeCustomerId = stripeCustomer.id;
@@ -101,7 +101,7 @@ const handler = baseApi()
         const won = await User.findOneAndUpdate(
           { _id: user.id, stripeCustomerId: null },
           { $set: { stripeCustomerId: stripeCustomer.id } },
-          { new: true }
+          { returnDocument: 'after' }
         );
         if (won) {
           user.stripeCustomerId = stripeCustomer.id;

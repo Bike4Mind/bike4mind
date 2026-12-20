@@ -114,7 +114,7 @@ const handler = baseApi({ auth: false }).delete(
     // includeDeleted: the session hard-delete below bypasses the soft-delete plugin, so it removes
     // soft-deleted sessions too. Without this, a quest pointing at one of those String sessionIds
     // is never collected and is orphaned - the lookup and the delete must scope the same set.
-    const sessions = await Session.find({ userId: { $in: userIds } }, { _id: 1 })
+    const sessions = await Session.find({ userId: { $in: userIdStrings } }, { _id: 1 })
       .setOptions({ includeDeleted: true, includeTemporary: true })
       .lean();
     const sessionIds = sessions.map(s => s._id);

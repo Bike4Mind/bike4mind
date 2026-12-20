@@ -8,6 +8,7 @@ import { stateJoyColor } from '../orchestrator/statePalette';
 import {
   RailAgentsIcon,
   RailArtifactsIcon,
+  RailBobIcon,
   RailChatIcon,
   RailCodeIcon,
   RailLibraryIcon,
@@ -41,6 +42,7 @@ const ICONS: Record<Place, () => ReactNode> = {
   artifacts: RailArtifactsIcon,
   agents: RailAgentsIcon,
   library: RailLibraryIcon,
+  bob: RailBobIcon,
 };
 
 /** A tooltip's label with its shortcut beside it, dimmer, so the label is read first. */
@@ -80,6 +82,7 @@ export function PlaceRail({
   onSelect,
   needsYou = 0,
   account,
+  optionalPlaces = [],
 }: {
   /** Null on a screen outside the places (Settings), where no icon is current. */
   place: Place | null;
@@ -89,6 +92,8 @@ export function PlaceRail({
   needsYou?: number;
   /** The avatar slot at the foot of the rail. */
   account?: ReactNode;
+  /** The optional places (see PLACES) this server offers; the rest stay off the rail. */
+  optionalPlaces?: readonly Place[];
 }) {
   return (
     <Stack
@@ -124,7 +129,7 @@ export function PlaceRail({
         }}
         data-testid="rail-places"
       >
-        {PLACES.map(({ place: value, label, digit }) => {
+        {PLACES.filter(entry => !entry.optional || optionalPlaces.includes(entry.place)).map(({ place: value, label, digit }) => {
           const Icon = ICONS[value];
           const active = place === value;
           const badge = value === 'agents' ? needsYou : 0;

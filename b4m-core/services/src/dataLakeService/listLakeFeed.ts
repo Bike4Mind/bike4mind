@@ -16,7 +16,12 @@ import type {
   LakeFeedItem,
   LakeFeedPage,
 } from '@bike4mind/common';
-import { encodeLakeFeedCursor, LAKE_FEED_DEFAULT_LIMIT, LAKE_FEED_MAX_LIMIT } from '@bike4mind/common';
+import {
+  encodeLakeFeedCursor,
+  isExcludedSessionSummary,
+  LAKE_FEED_DEFAULT_LIMIT,
+  LAKE_FEED_MAX_LIMIT,
+} from '@bike4mind/common';
 import { isFallbackLake } from './assertLakeAccess';
 import { satisfiesMembershipScope } from './lakeMembership';
 import { resolveLakeMembershipScope } from './lakeMembershipScope';
@@ -178,7 +183,14 @@ export async function listLakeFeed(
       const newest = latest.get(row.fabFileId);
       if (newest && !sameKey(newest, row.key)) continue;
       const file = fileById.get(row.fabFileId);
-      if (!file || file.deletedAt || file.archivedAt || !satisfiesMembershipScope(scope, file)) continue;
+      if (
+        !file ||
+        file.deletedAt ||
+        file.archivedAt ||
+        isExcludedSessionSummary(file) ||
+        !satisfiesMembershipScope(scope, file)
+      )
+        continue;
       kept.push({ kind: 'file', key: row.key, file });
     }
     return kept;
@@ -241,9 +253,10 @@ export async function listLakeFeed(
     const at = s.key.createdAt.toISOString();
     if (s.kind === 'run') {
       const addedCount = s.run.totals?.autoAdmitted ?? 0;
-      return isManager
-        ? { kind: 'run_finished', id: s.key.id, at, addedCount, run: s.run }
-        : { kind: 'run_finished', id: s.key.id, at, addedCount };
+      if (!isManager) return { kind: 'run_finished', id: s.key.id, at, addedCount };
+      // The starter's key or grant id is billing attribution, not for co-managers.
+      const { apiKeyId: _apiKeyId, ...run } = s.run;
+      return { kind: 'run_finished', id: s.key.id, at, addedCount, run };
     }
     const fabFileId = String(s.file.id);
     const proposal = provenance.get(fabFileId);

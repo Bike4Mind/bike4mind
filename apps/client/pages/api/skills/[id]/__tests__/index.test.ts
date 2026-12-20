@@ -131,7 +131,7 @@ describe('/api/skills/[id] PUT — edit permission', () => {
     await handler(req, res);
     expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith(
       { id: 'skill-1', argumentHint: undefined },
-      { new: true, unset: ['argumentHint'] }
+      { returnDocument: 'after', unset: ['argumentHint'] }
     );
   });
 
@@ -139,7 +139,10 @@ describe('/api/skills/[id] PUT — edit permission', () => {
     mockFindById.mockResolvedValue(skillDoc({ argumentHint: '<previous>' }));
     const { req, res } = makeReqRes('PUT', OWNER, { argumentHint: '' });
     await handler(req, res);
-    expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith({ id: 'skill-1', argumentHint: '' }, { new: true });
+    expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith(
+      { id: 'skill-1', argumentHint: '' },
+      { returnDocument: 'after' }
+    );
     expect(res._getJSONData()).toMatchObject({ argumentHint: '' });
   });
 
@@ -147,17 +150,26 @@ describe('/api/skills/[id] PUT — edit permission', () => {
     mockFindById.mockResolvedValue(skillDoc({ claudeCodeAllowedTools: ['Bash'] }));
     const { req, res } = makeReqRes('PUT', OWNER, { claudeCodeAllowedTools: [] });
     await handler(req, res);
-    expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith({ id: 'skill-1', claudeCodeAllowedTools: [] }, { new: true });
+    expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith(
+      { id: 'skill-1', claudeCodeAllowedTools: [] },
+      { returnDocument: 'after' }
+    );
   });
 
   it('updates and clears the Claude Code model', async () => {
     mockFindById.mockResolvedValue(skillDoc({ claudeCodeModel: 'opus' }));
     const set = makeReqRes('PUT', OWNER, { claudeCodeModel: ' haiku ' });
     await handler(set.req, set.res);
-    expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith({ id: 'skill-1', claudeCodeModel: 'haiku' }, { new: true });
+    expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith(
+      { id: 'skill-1', claudeCodeModel: 'haiku' },
+      { returnDocument: 'after' }
+    );
     const clear = makeReqRes('PUT', OWNER, { claudeCodeModel: '' });
     await handler(clear.req, clear.res);
-    expect(mockUpdateIfNonGlobal).toHaveBeenLastCalledWith({ id: 'skill-1', claudeCodeModel: '' }, { new: true });
+    expect(mockUpdateIfNonGlobal).toHaveBeenLastCalledWith(
+      { id: 'skill-1', claudeCodeModel: '' },
+      { returnDocument: 'after' }
+    );
   });
 
   it('rejects an unusable Claude Code model', async () => {
@@ -175,7 +187,10 @@ describe('/api/skills/[id] PUT — edit permission', () => {
     mockFindById.mockResolvedValue(skillDoc({ argumentHint: '<previous>' }));
     const { req, res } = makeReqRes('PUT', OWNER, { description: 'new' });
     await handler(req, res);
-    expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith({ id: 'skill-1', description: 'new' }, { new: true });
+    expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith(
+      { id: 'skill-1', description: 'new' },
+      { returnDocument: 'after' }
+    );
   });
 
   it('replaces supporting files sorted, clears them on null, and rejects a bad path', async () => {
@@ -187,12 +202,12 @@ describe('/api/skills/[id] PUT — edit permission', () => {
     await handler(set.req, set.res);
     expect(mockUpdateIfNonGlobal).toHaveBeenLastCalledWith(
       { id: 'skill-1', files: [files[1], files[0]] },
-      { new: true }
+      { returnDocument: 'after' }
     );
 
     const clear = makeReqRes('PUT', OWNER, { files: null });
     await handler(clear.req, clear.res);
-    expect(mockUpdateIfNonGlobal).toHaveBeenLastCalledWith({ id: 'skill-1', files: [] }, { new: true });
+    expect(mockUpdateIfNonGlobal).toHaveBeenLastCalledWith({ id: 'skill-1', files: [] }, { returnDocument: 'after' });
 
     const bad = makeReqRes('PUT', OWNER, { files: [{ path: '../evil.sh', content: 'x' }] });
     await expect(handler(bad.req, bad.res)).rejects.toBeInstanceOf(BadRequestError);
@@ -256,7 +271,7 @@ describe('/api/skills/[id] PUT - global skill content changes go through the Ski
     expect(mockClassify.mock.calls[0][0]).not.toHaveProperty('argumentHint');
     expect(mockUpdateGuarded).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'skill-1', argumentHint: undefined }),
-      { new: true, unset: ['argumentHint'] }
+      { returnDocument: 'after', unset: ['argumentHint'] }
     );
   });
 
@@ -272,7 +287,7 @@ describe('/api/skills/[id] PUT - global skill content changes go through the Ski
     await handler(req, res);
     expect(mockClassify).toHaveBeenCalledTimes(1);
     expect(mockClassify.mock.calls[0][0]).toMatchObject({ name: 'summarize', ...change });
-    expect(mockUpdateGuarded).toHaveBeenCalledWith(expect.objectContaining(change), { new: true });
+    expect(mockUpdateGuarded).toHaveBeenCalledWith(expect.objectContaining(change), { returnDocument: 'after' });
   });
 
   it('scans a change to a skill that is only globally writable', async () => {
@@ -465,7 +480,7 @@ describe('/api/skills/[id] PUT - global skill content changes go through the Ski
     const { req, res } = makeReqRes('PUT', OWNER, { name: 'renamed', body: undefined, allowedTools: undefined });
     await handler(req, res);
     expect(mockClassify).not.toHaveBeenCalled();
-    expect(mockUpdateGuarded).toHaveBeenCalledWith({ id: 'skill-1', name: 'renamed' }, { new: true });
+    expect(mockUpdateGuarded).toHaveBeenCalledWith({ id: 'skill-1', name: 'renamed' }, { returnDocument: 'after' });
   });
 
   it('makes no scan call for a super-admin edit of a global skill', async () => {
@@ -475,7 +490,9 @@ describe('/api/skills/[id] PUT - global skill content changes go through the Ski
     await handler(req, res);
     expect(mockClassify).not.toHaveBeenCalled();
     expect(mockRateLimit).not.toHaveBeenCalled();
-    expect(mockUpdateGuarded).toHaveBeenCalledWith(expect.objectContaining({ body: 'changed' }), { new: true });
+    expect(mockUpdateGuarded).toHaveBeenCalledWith(expect.objectContaining({ body: 'changed' }), {
+      returnDocument: 'after',
+    });
   });
 
   it('leaves non-global skill updates unchanged', async () => {
@@ -486,7 +503,7 @@ describe('/api/skills/[id] PUT - global skill content changes go through the Ski
     expect(mockUpdateIfNonGlobal).toHaveBeenCalledWith(
       expect.objectContaining({ body: 'changed', allowedTools: ['web_fetch'] }),
       {
-        new: true,
+        returnDocument: 'after',
       }
     );
   });
@@ -508,7 +525,9 @@ describe('/api/skills/[id] PUT - global skill content changes go through the Ski
     const second = makeReqRes('PUT', OWNER, { body: 'changed' });
     await freshHandler(second.req, second.res);
     expect(mockClassify).toHaveBeenCalledTimes(1);
-    expect(mockUpdateGuarded).toHaveBeenCalledWith(expect.objectContaining({ body: 'changed' }), { new: true });
+    expect(mockUpdateGuarded).toHaveBeenCalledWith(expect.objectContaining({ body: 'changed' }), {
+      returnDocument: 'after',
+    });
   });
 });
 

@@ -647,6 +647,9 @@ export function OrchestratorStage({
           <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="orchestrator-ambient-status">
             {summary || stageCopy.quiet}
           </Typography>
+          {archivedAgents.length > 0 && (
+            <ArchivedAgentList archived={archivedAgents} presenting={presenting} onOpen={actions.open} />
+          )}
         </Box>
       ) : (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, px: 1.5, py: 1, minWidth: 0 }}>
@@ -674,8 +677,8 @@ export function OrchestratorStage({
               </Chip>
             ))}
           </Box>
-          {agents.length > 0 && archivedAgents.length > 0 && (
-            <ArchivedAgentList archived={archivedAgents} presenting={presenting} onOpen={actions.open} compact />
+          {archivedAgents.length > 0 && (
+            <ArchivedAgentList archived={archivedAgents} presenting={presenting} onOpen={actions.open} />
           )}
           {firstFailed && (
             <Button
@@ -807,11 +810,7 @@ export function OrchestratorStage({
           {agents.length === 0 ? (
             <EmptyStage
               scene={parentScene && renderView ? renderView(view, viewProps) : null}
-              archivedPrompt={stageCopy.emptyArchived}
-              archived={archivedAgents}
               canStart={canStartAgents}
-              presenting={presenting}
-              onOpen={actions.open}
             />
           ) : snapshot ? (
             <FocusPanel snapshot={snapshot} onAction={onViewAction} />
@@ -905,27 +904,18 @@ const NO_ARCHIVED: readonly ArchivedAgent[] = [];
 
 interface EmptyStageProps {
   scene: ReactNode;
-  archivedPrompt: string;
-  archived: readonly ArchivedAgent[];
   canStart: boolean;
-  presenting: boolean;
-  onOpen(id: string): void;
 }
 
 const CANNOT_START_HINT =
   'This session cannot start agents. That needs a project folder, a model that supports tools, and room below the sub-session depth limit.';
 
-function EmptyStage({ scene, archivedPrompt, archived, canStart, presenting, onOpen }: EmptyStageProps) {
-  const hint = !canStart
-    ? CANNOT_START_HINT
-    : archived.length > 0
-      ? scene
-        ? archivedPrompt
-        : 'Every agent has finished and been archived. Describe more work to start new ones.'
-      : null;
-  const archivedList = archived.length > 0 && (
-    <ArchivedAgentList archived={archived} presenting={presenting} onOpen={onOpen} />
-  );
+/**
+ * The scene gets the whole stage: the composer below already invites more work, and archived agents
+ * live in the header's menu. Only a reason no agent can start earns a line under it.
+ */
+function EmptyStage({ scene, canStart }: EmptyStageProps) {
+  const hint = canStart ? null : CANNOT_START_HINT;
   if (scene) {
     return (
       <Box
@@ -933,15 +923,10 @@ function EmptyStage({ scene, archivedPrompt, archived, canStart, presenting, onO
         sx={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}
       >
         {scene}
-        {(hint || archivedList) && (
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.25, p: 2 }}>
-            {hint && (
-              <Typography level="body-sm" textColor="text.secondary" textAlign="center">
-                {hint}
-              </Typography>
-            )}
-            {archivedList}
-          </Box>
+        {hint && (
+          <Typography level="body-sm" textColor="text.secondary" textAlign="center" sx={{ p: 2 }}>
+            {hint}
+          </Typography>
         )}
       </Box>
     );
@@ -964,27 +949,24 @@ function EmptyStage({ scene, archivedPrompt, archived, canStart, presenting, onO
           {hint}
         </Typography>
       )}
-      {archivedList}
     </Box>
   );
 }
 
+interface ArchivedAgentListProps {
+  archived: readonly ArchivedAgent[];
+  presenting: boolean;
+  onOpen(id: string): void;
+}
+
 /**
- * One line whatever the count, so the stage keeps its height; the titles live in a menu.
- * Presenter mode hides titles, so it shows the count alone. `compact` is the header's form, beside the counts.
+ * The header's archived count, in both the awake and the settled header, so archived agents stay one
+ * click away with or without running ones. The titles live in a menu; Presenter mode hides titles, so
+ * it shows the count alone.
  */
-function ArchivedAgentList({
-  archived,
-  presenting,
-  onOpen,
-  compact = false,
-}: Pick<EmptyStageProps, 'archived' | 'presenting' | 'onOpen'> & { compact?: boolean }) {
-  const label = compact
-    ? `${archived.length} archived`
-    : archived.length === 1
-      ? '1 archived agent'
-      : `${archived.length} archived agents`;
-  const testId = compact ? 'orchestrator-header-archived-agents' : 'orchestrator-archived-agents';
+function ArchivedAgentList({ archived, presenting, onOpen }: ArchivedAgentListProps) {
+  const label = `${archived.length} archived`;
+  const testId = 'orchestrator-header-archived-agents';
   if (presenting) {
     return (
       <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid={testId} sx={{ flexShrink: 0 }}>
@@ -1007,7 +989,7 @@ function ArchivedAgentList({
       </MenuButton>
       <Menu
         size="sm"
-        placement={compact ? 'bottom-start' : 'top'}
+        placement="bottom-start"
         data-testid={`${testId}-menu`}
         sx={{ width: 320, maxWidth: 'calc(100vw - 32px)', maxHeight: 280, overflowY: 'auto', zIndex: 'popup' }}
       >

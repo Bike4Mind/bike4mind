@@ -17,6 +17,7 @@ import type { PrBarState } from '@shared/pullRequest';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { isMac } from './platform';
 import { TAVERN_SCENE } from './orchestrator/tavern/tavernScene';
@@ -1234,6 +1235,7 @@ describe('orchestrate mode in the chat shell', () => {
   });
 
   it.each(['tavern', 'aquarium', 'office'])('offers the %s scene after turning Orchestrate on', async scene => {
+    window.localStorage.setItem('b4m.orchestrator.hideComposer', '1');
     listed = [...SESSIONS, CODE];
     await openParent(CODE.title, 'code');
     expect(query('chat-surface-toggle')).toBeNull();
@@ -1249,6 +1251,9 @@ describe('orchestrate mode in the chat shell', () => {
     act(() => el(`orchestrate-scene-picker-${scene}`).click());
     expect(query(`orchestrator-${scene}`)).not.toBeNull();
     expect(query('orchestrate-scene-picker')).toBeNull();
+    expect(query('orchestrator-fill-exit-btn')).toBeNull();
+    expect(getComputedStyle(el('chat-composer-region')).display).toBe('contents');
+    expect(window.localStorage.getItem('b4m.orchestrator.hideComposer')).toBe('1');
     expect((el('chat-composer-input') as HTMLTextAreaElement).value).toBe('');
     expect(window.localStorage.getItem(`b4m.orchestrator.view.${CODE.id}`)).toBe(scene);
     await act(async () => el('composer-orchestrate-toggle').click());

@@ -159,7 +159,7 @@ const liveFilter = (lake: LakeTarget) => ({ ...membership(lake), deletedAt: null
  * refuses outright while the switch is ON, so nothing is re-chunked behind the switch's back; do
  * not treat this filter as equivalent to the sweep's in the meantime. */
 const stragglerFilter = (lake: LakeTarget) => ({
-  status: 'complete',
+  status: 'complete' as const,
   chunkCount: 0,
   createdAt: { $lt: new Date(Date.now() - STRAGGLER_MIN_AGE_MS) },
   deletedAt: null,

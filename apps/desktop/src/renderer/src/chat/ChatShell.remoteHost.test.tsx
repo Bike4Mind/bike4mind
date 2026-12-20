@@ -6,6 +6,7 @@ import type { ChatSession, ChatSessionSummary } from '@shared/chat';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { lastSeenTranscripts } from '../host/lastSeenTranscripts';
 import {
@@ -195,7 +196,7 @@ async function rowMenuItems(title: string): Promise<string[]> {
   if (!button) throw new Error(`no menu button on ${title}`);
   await act(async () => button.click());
   await act(async () => undefined);
-  const items = ['chat-pin-session-btn', 'chat-download-session-btn'].filter(testId => find(testId) !== null);
+  const items = ['chat-pin-session-btn', 'chat-export-session-btn'].filter(testId => find(testId) !== null);
   await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   return items;
 }
@@ -207,10 +208,44 @@ describe('a session on another host in the shell', () => {
     expect(rowTitled(REMOTE.title)).toBeDefined();
   });
 
-  it('offers Pin and Download on a local row only', async () => {
+  it('offers Pin and Export on a local row only', async () => {
     await renderShell();
-    expect(await rowMenuItems(LOCAL.title)).toEqual(['chat-pin-session-btn', 'chat-download-session-btn']);
+    expect(await rowMenuItems(LOCAL.title)).toEqual(['chat-pin-session-btn', 'chat-export-session-btn']);
     expect(await rowMenuItems(REMOTE.title)).toEqual([]);
+  });
+
+  it('offers Export and Copy as Markdown in the header menu of a local session only', async () => {
+    const headerItems = async () => {
+      await act(async () => find('chat-header-menu-btn')?.click());
+      await act(async () => undefined);
+      const items = [
+        'chat-header-export-btn',
+        'chat-header-copy-session-markdown-btn',
+        'chat-header-copy-session-id-btn',
+      ].filter(testId => find(testId) !== null);
+      await act(async () =>
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      );
+      return items;
+    };
+    await renderShell();
+    await open(LOCAL.title);
+    expect(await headerItems()).toEqual([
+      'chat-header-export-btn',
+      'chat-header-copy-session-markdown-btn',
+      'chat-header-copy-session-id-btn',
+    ]);
+    await open(REMOTE.title);
+    expect(await headerItems()).toEqual(['chat-header-copy-session-id-btn']);
+  });
+
+  it('offers Export reply on a local reply only', async () => {
+    await renderShell();
+    await open(LOCAL.title);
+    expect(find('chat-message-assistant-export-btn')).not.toBeNull();
+    await open(REMOTE.title);
+    expect(find('chat-message-assistant')).not.toBeNull();
+    expect(find('chat-message-assistant-export-btn')).toBeNull();
   });
 
   it('keeps every IPC control for a local session', async () => {

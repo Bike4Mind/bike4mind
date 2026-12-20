@@ -51,7 +51,7 @@ export const lakeMemorySourceCoverageRepository = {
       return LakeMemorySourceCoverage.findOneAndUpdate(
         { dataLakeId: input.dataLakeId, fabFileId: input.fabFileId, token: previousToken, status: { $ne: 'pending' } },
         { $set: { ...input, token, status: 'pending' }, $unset: { coveredAt: '' } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       ).lean();
     }
     try {
@@ -81,5 +81,15 @@ export const lakeMemorySourceCoverageRepository = {
   },
   async discard(dataLakeId: string, fabFileId: string, token: string): Promise<void> {
     await LakeMemorySourceCoverage.deleteOne({ dataLakeId, fabFileId, token, status: 'pending' });
+  },
+  /** Re-point every coverage row of one lake principal to `ownerUserId`, whatever owner it carries now. */
+  async reassignOwner(datalakeTag: string, ownerUserId: string): Promise<number> {
+    if (!datalakeTag) throw new Error('reassignOwner requires a datalakeTag');
+    const res = await LakeMemorySourceCoverage.updateMany(
+      { datalakeTag, ownerUserId: { $ne: ownerUserId } },
+      { $set: { ownerUserId } },
+      { runValidators: true }
+    );
+    return res.modifiedCount ?? 0;
   },
 };

@@ -3,8 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { B4mApiError } from '@bike4mind/sdk';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { B4mApiClient } from './b4mApiClient';
 import { NotAuthenticatedError } from '../auth/ApiClient';
 import {
@@ -48,6 +47,7 @@ describe('TOOL_NAMES', () => {
       'discover_lakes',
       'follow_lake',
       'unfollow_lake',
+      'lake_whats_new',
       'list_files',
       'get_file',
       'upload_file',

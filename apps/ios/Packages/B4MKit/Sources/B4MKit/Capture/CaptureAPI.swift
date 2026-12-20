@@ -65,6 +65,7 @@ public enum CaptureError: Error, Equatable, Sendable {
 /// Whether a session already holds the turn a capture tried to send.
 public enum SentTurnLookup: Equatable, Sendable {
   case found(questID: String)
+  case failed(message: String?)
   case notFound
   /// The session's recent turns could not all be read.
   case inconclusive
@@ -172,6 +173,8 @@ public struct CaptureClient: CaptureAPI, DelegationSubmitting, ObligationHanding
       let id: String
       let prompt: String?
       let createdAt: String?
+      let type: String?
+      let reply: String?
     }
     let data: [Quest]
     let nextCursor: String?
@@ -238,7 +241,8 @@ public struct CaptureClient: CaptureAPI, DelegationSubmitting, ObligationHanding
     let (_, response) = try await sender.send(
       ChatSendRequest(message: message, target: .session(sessionID), fileIDs: fileIDs))
     if response.status == 400 || response.status == 422 { throw Self.rejection(response) }
-    _ = try ChatSendWire.receipt(status: response.status, body: response.body, sessionID: sessionID)
+    let receipt = try ChatSendWire.receipt(status: response.status, body: response.body, sessionID: sessionID)
+    if receipt.isRefused { throw CaptureError.turnRefused(message: receipt.message) }
   }
 
   public func findSentTurn(sessionID: String, message: String, sentAfter: Date) async throws -> SentTurnLookup {
@@ -258,7 +262,9 @@ public struct CaptureClient: CaptureAPI, DelegationSubmitting, ObligationHanding
         guard let created = quest.createdAt.flatMap({ try? dates.decode($0) }) else { return true }
         return created >= sentAfter
       }
-      if let match { return .found(questID: match.id) }
+      if let match {
+        return match.type == "error" ? .failed(message: match.reply) : .found(questID: match.id)
+      }
       guard let next = reply.nextCursor else { return .notFound }
       cursor = next
     }

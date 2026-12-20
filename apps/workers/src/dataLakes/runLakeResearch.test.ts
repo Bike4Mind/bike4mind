@@ -132,6 +132,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
 
 vi.mock('@bike4mind/server-utils/dataLakes/proposalAdmissionDeps', () => ({ admitProposedSource: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/serializeLakeClaim', () => ({ serializeLakeClaim: vi.fn() }));
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({ keySpendMeterDb: { meter: 'keys' } }));
 
 import { getSettingsByNames } from '@bike4mind/utils';
 import { runLakeResearch } from './runLakeResearch';
@@ -586,6 +587,21 @@ describe('runLakeResearch', () => {
 
     // The debit alone cannot cover the balance - a run started below its ceiling must not debit at
     // all, which is what makes the startResearchRun pre-flight the thing that bounds cross-run spend.
+    it('meters the spend on the key that started the run', async () => {
+      h.claimForExecution.mockResolvedValue(claimedRun({ apiKeyId: 'key-1' }));
+
+      await runLakeResearch('run-1', logger);
+
+      expect(h.recordOperationalUsage.mock.calls[0][0].apiKeyId).toBe('key-1');
+      expect(h.recordOperationalUsage.mock.calls[0][1].db.keySpend).toEqual({ meter: 'keys' });
+    });
+
+    it('meters no key for a run started without one', async () => {
+      await runLakeResearch('run-1', logger);
+
+      expect(h.recordOperationalUsage.mock.calls[0][0].apiKeyId).toBeUndefined();
+    });
+
     it('no longer bypasses credit billing', async () => {
       await runLakeResearch('run-1', logger);
 

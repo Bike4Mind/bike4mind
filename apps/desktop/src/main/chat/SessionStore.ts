@@ -25,6 +25,7 @@ import type {
   ChatSessionOrigin,
   ChatSessionSummary,
   ChatSpawnSuggestion,
+  ChatWebParts,
   OrchestratorLabel,
   ReasoningEffortSetting,
 } from '@shared/chat';
@@ -145,6 +146,8 @@ export interface CreateOptions {
   messages?: readonly ChatMessage[];
   /** Marks a directed session; see ChatSession.productionId. */
   productionId?: string;
+  /** A Chat session that is deleted once the user leaves it; see ChatSession.temporary. */
+  temporary?: boolean;
 }
 
 /** A production id as the compositions routes take it; anything else read back from a file is dropped. */
@@ -399,6 +402,13 @@ function changeModel(session: ChatSession, model: string): boolean {
   return true;
 }
 
+function changeEngine(session: ChatSession, engine: string | undefined): boolean {
+  if (session.engine === engine) return false;
+  if (engine) session.engine = engine;
+  else delete session.engine;
+  return true;
+}
+
 /** For a session with a worker selection; throws for a canceled task, which cannot restart. */
 function changeWorkerModel(session: ChatSession, model: string): boolean {
   if (!session.workerSelection) throw new Error('This session has no worker selection.');
@@ -466,6 +476,12 @@ export interface PromptCacheTtlMemory {
   record(ttl: PromptCacheTtl): Promise<void>;
 }
 
+/** Told after every session file write and removal; see MessageIndexer. Must not throw. */
+export type SessionWriteObserver = {
+  written(session: ChatSession, scopeKey: string): void;
+  removed(id: string, scopeKey: string): void;
+};
+
 /**
  * Conversations as one JSON file per session, mirroring the CLI's `~/.bike4mind/sessions`.
  *
@@ -482,6 +498,9 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
 
   /** One preparation - the mkdir, and the legacy migration - per scope directory, not per call. */
   private readonly prepared = new Map<string, Promise<string>>();
+
+  /** Temporary sessions created in this run and the folder each one lives in. */
+  private readonly createdTemporary = new Map<string, string>();
 
   /** The scope directory last resolved, for id-addressed operations only. See `directoryFor`. */
   private lastDirectory: string | null = null;
@@ -509,8 +528,16 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
   private readonly summaryIndexes = new Map<string, Promise<Map<string, IndexedSummary>>>();
   /** Per scope directory; see LOCAL_USAGE_INDEX. */
   private readonly localUsageIndexes = new Map<string, Promise<Map<string, IndexedLocalUsage>>>();
+  private writeObserver: SessionWriteObserver | null = null;
   /** The scan running per scope directory; see localUsage. */
   private readonly localUsageScans = new Map<string, Promise<LocalUsageBucket[]>>();
+
+  /**
+   * Told which temporary sessions an earlier run left behind, once per scope folder and run. Not
+   * awaited by the store: deleting them goes through the store itself, which is still preparing.
+   */
+  onTemporaryLeftover?: (ids: string[]) => void;
+  private readonly pendingTemporaryDeletion = new Set<string>();
 
   constructor(
     private readonly baseDirectory: string,
@@ -595,6 +622,18 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         // A sweep that fails must not keep the user out of their conversations.
         console.warn(`SESSIONS: the startup sweep failed for a session folder: ${String(error)}`);
       }
+    }
+    const leftover = this.onTemporaryLeftover;
+    if (leftover) {
+      void this.indexedSummaries(directory)
+        .then(summaries => {
+          // One created in this run is open now, not left behind by an earlier one.
+          const ids = summaries
+            .filter(summary => summary.temporary && !this.createdTemporary.has(summary.id))
+            .map(summary => summary.id);
+          if (ids.length > 0) leftover(ids);
+        })
+        .catch(error => console.warn(`SESSIONS: could not look for leftover temporary chats: ${String(error)}`));
     }
     return directory;
   }
@@ -757,6 +796,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       ...(options.workerSelection ? { workerSelection: modelSelectionSchema.parse(options.workerSelection) } : {}),
       ...(options.workerTask ? { workerTask: workerTaskSchema.parse(options.workerTask) } : {}),
       ...(normalizeProductionId(options.productionId) ? { productionId: options.productionId } : {}),
+      ...(options.temporary && mode === 'chat' && !options.messages ? { temporary: true as const } : {}),
       messages: options.messages ? structuredClone([...options.messages]) : [],
     };
     const family =
@@ -765,8 +805,33 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         : null;
     session.studioWorkspaceId = family?.workspaceId ?? session.id;
     session.studioRootSessionId = family?.rootSessionId ?? session.id;
-    await this.write(directory, session);
+    // Recorded before the write so the launch scan can never see this file without knowing it is open.
+    if (session.temporary) this.createdTemporary.set(session.id, directory);
+    try {
+      await this.write(directory, session);
+    } catch (error) {
+      this.createdTemporary.delete(session.id);
+      throw error;
+    }
     return summarizeSession(session);
+  }
+
+  setWriteObserver(observer: SessionWriteObserver | null): void {
+    this.writeObserver = observer;
+  }
+
+  /** The scope key a scope directory belongs to: its folder name, as directoryFor derives it. */
+  private directoryScopeKey(directory: string): string {
+    return this.scope ? basename(directory) : 'default';
+  }
+
+  private notifyObserver(notify: (observer: SessionWriteObserver) => void): void {
+    if (!this.writeObserver) return;
+    try {
+      notify(this.writeObserver);
+    } catch (error) {
+      console.warn(`CHAT: a session write observer failed: ${String(error)}`);
+    }
   }
 
   /** Capture identity before an asynchronous operation that must not cross accounts. */
@@ -1004,7 +1069,11 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
   async list(): Promise<ChatSessionSummary[]> {
     const directory = await this.directoryFor(true);
     if (!directory) return [];
+    return (await this.indexedSummaries(directory)).filter(summary => !summary.temporary);
+  }
 
+  /** Every session in the folder, temporary ones included, newest first; `list` is what the sidebar shows. */
+  private async indexedSummaries(directory: string): Promise<ChatSessionSummary[]> {
     let entries: string[];
     try {
       entries = await readdir(directory);
@@ -1046,6 +1115,54 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     return sessions
       .filter((session): session is ChatSessionSummary => session !== null)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  /** Temporary sessions currently on disk for the signed-in scope. */
+  async temporaryIds(): Promise<string[]> {
+    const directory = await this.directoryFor(true);
+    if (!directory) return [];
+    return (await this.indexedSummaries(directory)).filter(summary => summary.temporary).map(summary => summary.id);
+  }
+
+  /**
+   * Deletes this run's temporary chats that live in another account's folder than the signed-in one.
+   * `deleteSession` refuses another account's scope, so only the files are removed here; a temporary
+   * chat has no history entry to clear.
+   */
+  async removeTemporaryInOtherScopes(): Promise<void> {
+    const current = await this.directoryFor(true).catch(() => null);
+    for (const [id, directory] of [...this.createdTemporary]) {
+      this.createdTemporary.delete(id);
+      if (directory === current) continue;
+      await rm(this.filePath(directory, id), { force: true });
+      await rm(this.sessionWritesPath(directory, id), { force: true });
+    }
+  }
+
+  /**
+   * Marks a temporary session as left. The file stays until `commitTemporaryDeletion`, so Undo can
+   * still bring it back. False for any session that is not a temporary one.
+   */
+  async markTemporaryForDeletion(id: string): Promise<boolean> {
+    const session = await this.get(id);
+    if (!session?.temporary) return false;
+    this.pendingTemporaryDeletion.add(id);
+    return true;
+  }
+
+  /** Clears the mark; true when the session was still marked. */
+  restoreTemporary(id: string): boolean {
+    return this.pendingTemporaryDeletion.delete(id);
+  }
+
+  /** Whether the session is marked and so due for deletion; a restored one is not. */
+  isPendingTemporaryDeletion(id: string): boolean {
+    return this.pendingTemporaryDeletion.has(id);
+  }
+
+  /** Forgets the mark once the session is gone. */
+  clearTemporaryMark(id: string): void {
+    this.pendingTemporaryDeletion.delete(id);
   }
 
   /** Only workspace bindings cross account scopes; conversation contents stay private. */
@@ -1329,6 +1446,11 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     return this.mutate(id, session => changeModel(session, model));
   }
 
+  /** Records the engine the session's turn runs on; undefined clears it. Leaves `updatedAt` alone. */
+  async setEngine(id: string, engine: string | undefined): Promise<ChatSessionSummary | null> {
+    return this.mutate(id, session => changeEngine(session, engine));
+  }
+
   async setHistoryEnabled(
     id: string,
     enabled: boolean,
@@ -1338,6 +1460,8 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     return this.mutate(
       id,
       session => {
+        // A temporary chat is never copied into the local index.
+        if (enabled && session.temporary) return null;
         if (enabled) session.historyEnabled = true;
         else delete session.historyEnabled;
         return true;
@@ -1745,6 +1869,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       if (!session || !session.importOrigin) return 'missing';
       if (isForkedImport(session)) return 'forked';
       await rm(this.filePath(directory, id), { force: true });
+      this.notifyObserver(observer => observer.removed(id, this.directoryScopeKey(directory)));
       return 'removed';
     });
   }
@@ -1761,6 +1886,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       if (this.scopeKey() !== expectedScope) throw new Error('Account changed.');
       if (!directory) return;
       await rm(this.filePath(directory, id), { force: true });
+      this.notifyObserver(observer => observer.removed(id, this.directoryScopeKey(directory)));
     });
   }
 
@@ -1940,6 +2066,31 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       else session.messages.push(message);
       session.updatedAt = new Date().toISOString();
       if (options.running !== undefined) markLinkedRunning(session, options.running, session.updatedAt);
+      await this.write(directory, session);
+      return session;
+    });
+  }
+
+  /**
+   * Record what viewing a mirrored web message resolved (main/claudeImport/webParts.ts). Leaves
+   * `updatedAt` alone: opening an old chat is not a change to it and must not reorder the list.
+   */
+  async putWebParts(id: string, messageId: string, web: ChatWebParts): Promise<ChatSession | null> {
+    return this.serialize(id, async () => {
+      const directory = await this.directoryFor(false);
+      if (!directory) return null;
+      const session = await this.read(directory, id);
+      const target = session?.messages.find(message => message.id === messageId);
+      if (!session || !target?.web || target.web.questId !== web.questId) return null;
+      // Merged by id, not replaced: a live write may have added items while the resolve ran.
+      const files = new Map((web.files ?? []).map(file => [file.id, file]));
+      const media = new Map((web.media ?? []).map(entry => [entry.key, entry]));
+      const stored = target.web;
+      target.web = {
+        ...stored,
+        ...(stored.files ? { files: stored.files.map(file => files.get(file.id) ?? file) } : {}),
+        ...(stored.media ? { media: stored.media.map(entry => media.get(entry.key) ?? entry) } : {}),
+      };
       await this.write(directory, session);
       return session;
     });
@@ -2168,6 +2319,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       ...(parsed.titleLocked && (parsed.titleSource === 'user' || parsed.titleSource === 'agent')
         ? { titleSource: parsed.titleSource }
         : {}),
+      ...(typeof parsed.engine === 'string' && parsed.engine ? { engine: parsed.engine } : {}),
       ...(parsed.pinned ? { pinned: true } : {}),
       ...(parsed.orchestrate === true ? { orchestrate: true } : {}),
       // A file from before `orchestrator` existed still says it was orchestrating when it was last written.
@@ -2177,6 +2329,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
         : {}),
       ...(parsed.archived ? { archived: true } : {}),
       ...(parsed.historyEnabled ? { historyEnabled: true } : {}),
+      ...(parsed.temporary === true && parsed.mode !== 'code' ? { temporary: true as const } : {}),
       ...(productionId ? { productionId } : {}),
       ...(orchestrationPolicy.success ? { orchestrationPolicy: orchestrationPolicy.data } : {}),
       ...(workerSelection.success ? { workerSelection: workerSelection.data } : {}),
@@ -2207,6 +2360,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     const temporary = `${path}.tmp`;
     await writeFile(temporary, JSON.stringify(record, null, 2), 'utf8');
     await rename(temporary, path);
+    this.notifyObserver(observer => observer.written(session, this.directoryScopeKey(directory)));
   }
 }
 

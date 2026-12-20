@@ -1,5 +1,6 @@
 import { brand, designTokens, emitJoyThemeFragment } from '@bike4mind/design-tokens';
 import { extendTheme } from '@mui/joy/styles';
+import type { ChartPalette } from '@shared/artifactCompile';
 import { desktopComponents } from './themeComponents';
 
 export { TOOLTIP_MAX_WIDTH } from './themeComponents';
@@ -105,3 +106,27 @@ export const desktopTheme = extendTheme({
   },
   components: desktopComponents,
 });
+
+/**
+ * The colors a chart artifact is drawn in, sent into its frame. The series hues keep one order in
+ * both themes and stay apart for color-blind readers against each background; re-check that before
+ * changing one.
+ */
+export const CHART_PALETTES: Record<'light' | 'dark', ChartPalette> = {
+  light: {
+    background: '#FFFFFF',
+    text: '#171A1C',
+    muted: '#6B7280',
+    grid: '#E5E7EB',
+    axis: '#9CA3AF',
+    series: ['#0B6BCB', '#E0631F', '#0C9A7C', '#C98500', '#C2498F', '#6A4CE2'],
+  },
+  dark: {
+    background: DARK_PALETTE.panel,
+    text: DARK_PALETTE.ink,
+    muted: web.text.tertiary,
+    grid: DARK_PALETTE.stroke,
+    axis: '#555E68',
+    series: ['#3B82F6', '#E76624', '#00A888', '#D28E05', '#E24D8B', '#9887EF'],
+  },
+};

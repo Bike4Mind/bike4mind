@@ -14,7 +14,8 @@ variables, and the proxy connects only to hosts on an allowlist.
 
 - **Mechanism:** an HTTP proxy in the Electron main process on `127.0.0.1`, handling plain HTTP
   and `CONNECT` tunnels, with no TLS interception. The current profile already allows outbound
-  loopback, so the profile needs no new network rule.
+  loopback, so the profile needs no new network rule. The one addition is the read grant's gh socket
+  (4.11), allowed by its exact path for the call that owns it.
 - **Allowlist:** built-in defaults (git hosts, package registries, the project's own git remote
   host), plus user and per-project additions kept in the app's data folder, never in the repo.
 - **Not proxy-aware programs** (plain `ssh`, database drivers, `ping`, Docker, cloud CLIs whose
@@ -196,6 +197,8 @@ and Approve for me, and runs in Full access. No new prompt kind is added.
   - As built in step 5: github.com only, for a remote the command names as `git@github.com:` or
     `ssh://git@github.com/`. Other spellings (another user, a port, `github.com:o/r`) and a remote
     named only by its config name (`git fetch origin`) keep routing outside.
+  - A read-grant call's `git fetch` and `git ls-remote` of the project's GitHub repositories go to
+    the call's loopback git server instead, which attaches the login in the app (4.11).
 - **Agent-socket route (later, separate step, only if the rewrite cannot cover a real case):**
   - `ssh` would run with a `ProxyCommand` that makes a `CONNECT host:22` to the proxy, with port 22
     allowed only for listed git hosts. macOS `/usr/bin/nc` cannot send `Proxy-Authorization`, so
@@ -242,7 +245,8 @@ network commands that run inside get only what they need:
 
 | Need | Grant |
 |---|---|
-| `gh` | `GH_TOKEN`, read once per session by the main process (`gh auth token`). |
+| `gh`, read-only on the project's repositories (macOS) | No login in the call: the read grant (4.11) attaches it in the app, per request. |
+| `gh`, any other call | `GH_TOKEN`, read once per session by the main process (`gh auth token`). |
 | Git over https to a GitHub host, including rewritten ssh remotes | `GIT_CONFIG_*` sets `credential.helper` to `!gh auth git-credential` for GitHub hosts, which reads `GH_TOKEN`. No keychain access. |
 | npm-family registries | `~/.npmrc` is already readable. Private registry hosts need a user or project list entry. |
 | Cloud CLIs | None. They keep routing outside (4.6). |
@@ -273,6 +277,29 @@ can use. It is never set for a call that has an unread sub-command.
   config or names a program to run. The script also must not change program lookup (`PATH=`,
   `GH_HOST=`, a function or an alias) or name a token variable (`GH_TOKEN`, `GITHUB_TOKEN`, jq's
   `$ENV` or `env`). Any other call keeps today's route.
+- A second rule (`githubLoginWordsRule`) admits more, and the login goes to a call either rule
+  admits. It runs the same checks over the words bash hands each program, read with the read
+  grant's grammar (4.11, `plainScript`; inside double quotes only `$` and backtick are refused), so
+  literal text in a quoted argument (a review body that says "env", `-f query=...`) no longer keeps
+  a call off. Its programs are `cd`, `gh` and `git` alone.
+- A gh part with a character bash may expand outside quotes (a brace, `*`, `?`, `[`, `$`, a
+  backtick or a leading `~`), or with a `--jq` or `--template` option or a short cluster holding
+  `q` or `t`, gets the login under the first rule only when the whole script also fits that
+  grammar, which refuses all of them, so each gh word, option names included, reaches gh as
+  written.
+- Text filters beside gh (`grep`, `head`, `tail`, `sort`, `uniq`, `cut`, `tr`, `wc`, `echo` and
+  `jq`) never get the login on this route: such a call gets it only through the read grant (4.11),
+  where no process holds the token. A call with filters that the grant does not admit, a write
+  among them, keeps today's route.
+- On both rules, and on the read grant (4.11), no gh or jq part may read the environment
+  (`readsEnvironment`): a jq filter, gh `--jq` or `--template` value, or gh short cluster holding
+  `q` or `t`, whose words as bash hands them over hold `env` or `_TOKEN` in any spelling. A part is
+  gh or jq when any of its words is, so a wrapper or a quoted program name does not hide it, and a
+  `$'...'` or `$"..."` word anywhere in the call is refused rather than decoded.
+  `GH_TOKEN` is set for the whole call, as the launch has one environment; on this route every
+  program in the call is gh, git or `cd`.
+- A `required` call that neither rule nor the read grant admits keeps today's route, logged as
+  `gh-call-shape` unless the app's last login read, still current, found none. gh is not run to find out.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
   `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the
   deferral: it manages the keychain login itself.
@@ -325,6 +352,8 @@ Calls that would only fail inside and run twice take no proxied attempt at all. 
 `network` route, and the approval line records why in `proxyDeferred`, so step 7 can count what later
 steps would move inside (`sandboxRouting.ts` `proxyDeferral`):
 
+- `gh-call-shape`: a call that needs the GitHub login whose shape does not get it (4.7), when the
+  app does not know the login to be missing.
 - `gh-credentials`: a call that needs the GitHub login (any `gh` part, or an ssh GitHub remote) when
   the app cannot read one, and any `gh auth` call. gh is signed in through the keychain, which the
   full profile cannot read. Step 5 lifted the rest by handing gh `GH_TOKEN` and the credential
@@ -471,6 +500,118 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
 - Canary measures per 100 shell calls: sandbox-escape asks, cards, failed shell calls, and
   fallbacks by reason, with the preference on versus off.
 
+### 4.11 The GitHub read grant (step 11)
+
+A call whose gh parts only read the project's own GitHub repositories runs inside the sandbox
+without the login in its environment. The app attaches the login to each request it can check.
+
+- **Grant per call:** `none` or `read`, decided at approval (`githubReadGrant` in
+  `sandboxRouting.ts`) and logged on the approval line as `githubGrant`. Every process in the call
+  can reach its socket, so `read` needs all of: macOS; every part of the call read by the scan;
+  a pure read with no writes, but for the git fetches below; a script that fits a small grammar
+  (`readGrantScript`): simple commands of plain words joined only by `&&`, `||`, `;`, `|` or a
+  newline, each starting with `cd`, `gh`, `git`, `jq` or another text filter (`grep`, `head`,
+  `tail`, `sort`, `uniq`, `cut`, `tr`, `wc`, `echo`; beside gh and no git) by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
+  redirects, and outside quotes no other shell character (no `$`, backtick, glob, brace,
+  bracket, parenthesis, `!`, `#`, `<`, other `>`, a lone `&` or `~`), with no `$`, backtick,
+  glob or `~` inside double quotes either; as many commands read by the grammar, not
+  counting `cd`, as the scan lists, else no grant. So a subshell, a brace group, `if`, `case`,
+  a loop, `time`, a test, a here-doc or a here-string gets no grant. Each gh command is a
+  recorded read (`GH_READ_OPTIONS`: `pr view`, `pr list`, `pr diff`, `issue view`,
+  `issue list`, `run view`, `run list`, `repo view`, `release list`, `workflow list`, and
+  `gh api` REST reads), parsed once (`parseGhRead`) with only the options listed for it and
+  none repeated; `gh api` takes no method option and exactly one endpoint, `repos/{owner}/{repo}`
+  or below; `gh repo view` takes at most one repository, `[github.com/]OWNER/REPO` or its https
+  URL; at least one gh command or git fetch; no assignment, function or alias that changes lookup; no
+  `GH_REPO`, `GH_HOST` or token variable; no code or git hooks this session set up, and no
+  session-code check that failed, as for the login route; and every repository the call names
+  (`-R`, `--repo`, a github.com URL, the `gh api` endpoint, the `gh repo view` repository) in
+  scope. A jq command has only
+  options from a fixed list (`-r`, `-c`, `-e`, `-s`, `-n`, `-j`, `-a`, `-S`, `-M`, `-C`, `--tab`
+  and their long forms, `--arg`, `--argjson`, `--indent`) and one filter that neither imports
+  nor includes a module and names neither `modulemeta` nor `get_search_list`, so it reads only
+  its standard input. Each other text filter has a fixed option list (`FILTER_SPECS`) and no file
+  operand, so it too reads only its standard input: `grep -f`, `--files0-from`, `sort -o`,
+  `sort --compress-program` and any redirect to or from a file get no grant. The lists hold only
+  forms macOS's own tools parse as listed (`grep --context` takes its value only as
+  `--context=N`). `gh api graphql` and any other gh
+  command, including `gh pr checks`, `gh pr status`, `gh issue status`, `gh search` and
+  `gh run view --log`, keeps the `GH_TOKEN` route of 4.7 unchanged, as does a call with a write.
+  A gh version that sends a request the scope does not cover is withheld and falls back. The
+  call runs with `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, so gh sends
+  no telemetry or update check, and with `BASH_ENV`, `GH_FORCE_TTY`, `GH_PAGER`, `PAGER`,
+  `GH_BROWSER`, `BROWSER` and `GH_REPO` set empty over the user's environment.
+  A git command is a git report (`readOnlyGit`: `log`, `show`, `diff`, `status` and the like), or
+  `git fetch` or `git ls-remote` (`gitGrantPart`) with no option that sets config, points git
+  elsewhere or names a program, and no `src:dst` refspec, naming a plain remote name or none, whose URLs (resolved as in
+  4.6, in the folder the part runs in) are all github.com repositories in scope. `clone`, `pull`,
+  `push` and `submodule` keep their route unchanged. A fetch writes the repository's refs and
+  objects, which the sandbox lets it; its config and hooks stay protected.
+- **Scope:** the GitHub repositories named by the project's git remotes, read once when a chat
+  starts its first turn in this run of the app (`fixChatScope`). A remote added later does not
+  extend it, and a chat dropped from the app's cache keeps an empty scope rather than a new read.
+- **Transport:** each `read` call gets its own unix socket and gh config folder in an app folder
+  under `/private/tmp` that no sandboxed command may write. gh's `http_unix_socket` setting sends
+  every request there as plain HTTP; `GH_TOKEN` is a placeholder, the update notifiers are off, and
+  the config folder needs no write. The profile allows that one socket path. The socket closes and
+  the folder is removed when the call ends.
+- **Per request** (`githubGrant.ts`, `githubSocket.ts`): a request to `api.github.com` is
+  classified and forwarded by the app to `api.github.com:443` only, from a target the app rebuilt:
+  - REST: `GET` or `HEAD`, sent with no body, under `/repos/{owner}/{repo}/` for a repository in scope gets the login.
+    Any other method, a method-override header, a path that is not canonical (a `%` escape or a
+    `:` in a segment among them), or another endpoint
+    goes out without it.
+  - GraphQL: a body the reference parser reads, with query operations only and every top-level
+    field a `repository(owner, name)` in scope (or a schema probe), sent to `/graphql` with no query
+    string, gets the login. The app forwards
+    the body it printed from the parsed document. A mutation, an unreadable body or any other
+    top-level field goes out without the login.
+  - Only a listed set of request headers is passed on (`accept`, `accept-encoding`, `user-agent`,
+    `content-type`, `x-github-api-version`, `graphql-features`, `if-none-match`,
+    `if-modified-since`, `time-zone`), less any the Connection header names; a rebuilt GraphQL body
+    gets the app's own content type. Owner and name must be ASCII before the scope comparison.
+    Nothing is sent for a call that ended while its login was read. Redirects are returned to gh,
+    never followed.
+  - A request to another host is tunnelled through the proxy as the call, so the allowlist and log
+    of 4.3 and 4.8 apply, and it never carries the login.
+- **git fetch through the app** (`githubGit.ts`): a `read` call with a git fetch also gets a
+  loopback HTTP server of its own on `127.0.0.1`, on a random port, that closes when the call
+  ends. Any local process can reach a loopback port, so every request must start with a random
+  per-call path prefix, compared in constant time; a request without it is refused and nothing is
+  sent. The call's command-scope git config rewrites `https://github.com/`, `git@github.com:` and
+  `ssh://git@github.com/` to `http://127.0.0.1:<port>/<prefix>/`, sets an empty `http.proxy` for
+  that address, drops credential helpers for github.com and the server, and sets
+  `GIT_TERMINAL_PROMPT=0`, so git never asks the keychain or a prompt. The login is never in the
+  call's environment, config or files. Per request (`classifyGitHubGitRequest`), only
+  `GET /{owner}/{repo}[.git]/info/refs?service=git-upload-pack` and
+  `POST /{owner}/{repo}[.git]/git-upload-pack` for a repository in scope get the login, as
+  `Authorization: Basic` with `x-access-token`; receive-pack, LFS and every other path go out
+  without it. Requests go to `github.com:443` over TLS with a listed set of headers (`accept`,
+  `accept-encoding`, `content-type`, `content-encoding`, `content-length`, `git-protocol`,
+  `user-agent`); bodies stream both ways, request bodies capped at 64 MiB; a connection idle for
+  60 s is cut. Redirects go back to git unfollowed, so a renamed private repository fails and
+  falls back. Nothing goes out when the call's allowlist lacks `github.com`. git applies one
+  `insteadOf` rule per URL and prefers the user's own config on a tie, so a call whose repository
+  config has an `insteadOf` rule naming github.com or a `remote.<name>.proxy` (which beats the
+  call's empty proxy), or whose config cannot be read, gets no grant
+  and keeps its other route. The server cuts its requests to github.com when the call ends. A gh
+  read or `jq` before the fetch does not stop its remote from being resolved (4.5).
+- **Logging:** each `api.github.com` request, and each request through the git server (host
+  `github.com`, shape `/{owner}/{repo}/info/refs` and the like), is a `socket` entry in the connection log, and the
+  proxy-run line carries `github`: the grant and, per request, the method, a shape (a REST path with
+  no owner, name or number, or a GraphQL request's top-level field names), the reason, whether the login was attached, and the status.
+- **Fallback:** a request that went out without the login and failed (any status outside 2xx but
+  304) makes the run fall back
+  (`login-withheld`). The call runs again outside, as 4.9; a granted call never writes here but
+  for a git fetch, which only updates the same refs when it runs again. Running again outside is sound only while the scan reads
+  every part of a read-grant call; a change that lets unread code take this route must stop the
+  automatic re-run.
+- **What gh sends:** recorded with gh 2.103.3 for the fitted reads above: REST `GET` under
+  `/repos/{owner}/{repo}/` and GraphQL queries whose only top-level field is `repository`, plus
+  `__type` probes. `gh pr checks` reads by node id, which the scope does not cover. None of them
+  called `/user`, `/rate_limit` or `viewer`, so the scope does not cover those either. Withheld
+  requests are counted from the log by shape to choose later additions.
+
 ## 5. Fit with the approval redesign
 
 - **Policy (#8929 decision record).** In Approve for me, these ask:
@@ -535,7 +676,8 @@ back, or ask instead, is a later decision on that data, as for the rest of 4.9.
   browser binaries). Those fail inside the sandbox, and the user adds the host or the model
   retries outside. Measure the refusal rate on Canary before widening the defaults.
 - **Token in the environment:** `GH_TOKEN` is visible to every program in the call. It is set only
-  under the decision in 4.7, and the call reaches only listed hosts.
+  under the decision in 4.7, and the call reaches only listed hosts. A call on the read grant
+  (4.11) has no login in its environment.
 - **Proxy availability:** if the proxy is down, calls route outside as today, logged. A sandboxed
   command never has unfiltered network.
 - **Performance:** one extra loopback hop per connection. Tunnels are byte copies, so there is no
@@ -621,3 +763,7 @@ Each step is its own PR. Steps 1 to 3 change nothing a user sees.
 10. **Package installs inside (#10330):** pnpm, npm and npx run under the full profile with the
     proxy, the pnpm store and Desktop's own npm and pnpm caches writable (4.10). Darwin exec tests:
     a store write works, a lifecycle-script write outside the roots and those folders is refused.
+11. **GitHub read grant (#10397, macOS):** read-only gh calls on the project's repositories get the
+    login per request through a per-call socket (4.11). Darwin exec tests against GitHub: a read on
+    the project repository works inside with the login attached, one on another repository gets no
+    login, and the call's environment and `gh auth token` show only the placeholder.

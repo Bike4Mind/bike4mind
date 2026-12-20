@@ -256,6 +256,11 @@ const MCP_OPT_IN_LABELS: Record<string, string> = {
     'Also create, change, share and delete your projects. The exposure ceiling below limits sharing.',
   [ApiKeyScope.DATALAKE_WRITE]:
     'Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals',
+  [ApiKeyScope.READ_AGENTS]:
+    'Also list your agents. With AI chat, the key can run them; a run that needs web or other outbound tools waits for your approval.',
+  [ApiKeyScope.BOB_READ]: 'Also read your Bob reports and the runs you have left',
+  [ApiKeyScope.BOB_RUN]:
+    'Also start Bob site reads, comparisons and re-checks. Each read uses credits and publishes its report as you.',
 };
 
 const isFunctionsOnly = (scopes: ApiKeyScopeValue[]) =>

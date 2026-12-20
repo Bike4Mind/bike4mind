@@ -102,7 +102,7 @@ class OAuthRefreshTokenRepository
       .findOneAndUpdate(
         { familyId, tokenHash: params.expectedHash, revokedAt: null, expiresAt: { $gt: new Date() } },
         { $set: { tokenHash: params.nextHash, expiresAt: params.newExpiresAt, ...access } },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .exec();
   }

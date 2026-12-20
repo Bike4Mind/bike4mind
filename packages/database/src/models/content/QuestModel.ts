@@ -968,7 +968,7 @@ function staleCallbackDispatchFilter({
   dispatchedBefore,
   dispatchedAfter,
   maxRedispatches,
-}: StaleCallbackDispatchCriteria) {
+}: StaleCallbackDispatchCriteria): mongoose.QueryFilter<IChatHistoryItemDocument> {
   return {
     'callback.state': 'dispatched',
     'callback.dispatchedAt': { $lt: dispatchedBefore, $gte: dispatchedAfter },
@@ -1244,7 +1244,7 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     return this.model.findOneAndUpdate(
       { sessionId, conversationItemId, 'promptMeta.session.userId': ownerUserId },
       { $set: data, $setOnInsert: { 'promptMeta.session.id': sessionId } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 
@@ -1274,7 +1274,7 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
             },
             $setOnInsert: { timestamp: new Date(), 'promptMeta.session.id': sessionId },
           },
-          { upsert: true, new: true, runValidators: true }
+          { upsert: true, returnDocument: 'after', runValidators: true }
         );
       } catch (err) {
         if (attempt > 1 || (err as { code?: number }).code !== 11000) throw err;
@@ -1376,14 +1376,18 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     const filter = { _id: id, status: { $nin: TERMINAL_QUEST_STATUSES } };
     const { finishReason, ...fields } = patch;
     const result = finishReason
-      ? await this.model.updateOne(filter, [
-          {
-            $set: {
-              ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { $literal: value }])),
-              promptMeta: { $mergeObjects: ['$promptMeta', { finishReason: { $literal: finishReason } }] },
+      ? await this.model.updateOne(
+          filter,
+          [
+            {
+              $set: {
+                ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { $literal: value }])),
+                promptMeta: { $mergeObjects: ['$promptMeta', { finishReason: { $literal: finishReason } }] },
+              },
             },
-          },
-        ])
+          ],
+          { updatePipeline: true }
+        )
       : await this.model.updateOne(filter, { $set: fields });
     return result.matchedCount > 0;
   }
@@ -2121,6 +2125,12 @@ function initializeQuestModel() {
     // session, matched on { sessionId, correctsQuestId: { $ne: null } }. Dense on purpose - sparse
     // keys off the leading field, which every quest has, so it would index the collection anyway.
     ChatHistoryItemSchema.index({ sessionId: 1, correctsQuestId: 1 }, { name: 'sessionId_correctsQuestId' });
+
+    // Serves the logged_in_users email audience's completed-answer check (userIdsWithCompletedAnswer in
+    // packages/server-utils/src/email/emailRecipients.ts): which of a batch of sessions hold a quest
+    // with status 'done' and a type other than 'error', answered from the index instead of fetching
+    // every quest in those sessions. Pre-built by 20261218094604_ensure-quest-session-status-type-index.
+    ChatHistoryItemSchema.index({ sessionId: 1, status: 1, type: 1 }, { name: 'sessionId_status_type' });
 
     // Serves findStaleRunning (questTimeoutSweep cron). No existing index has a
     // usable `status` prefix - `id_status` is `{_id: 1, status: 1}` - so without

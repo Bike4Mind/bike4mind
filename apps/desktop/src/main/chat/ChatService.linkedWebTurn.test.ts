@@ -6,7 +6,8 @@ import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatSession, ChatStreamEvent } from '@shared/chat';
 import { LINKED_RUNNING_LEASE_MS } from '@shared/webLinkedChat';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PERSONAL_PAYER, setBillingPayerSource } from '../account/billingPayer';
 import { ChatService } from './ChatService';
 import { AttachmentStore } from './AttachmentStore';
 import { MessageQueue } from './MessageQueue';
@@ -135,6 +136,8 @@ describe('ChatService linked web turns', () => {
       expect.objectContaining({ responseType: 'stream' })
     );
 
+    expect(await service.setSessionModel(SESSION_ID, 'gpt-5')).toMatchObject({ model: 'gpt-5' });
+
     streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'Hel' }));
     streamFor(0).write(frame({ type: 'delta', quest_id: 'q1', slot: 0, text: 'lo' }));
     streamFor(0).write(frame({ type: 'settled', quest_id: 'q1', status: 'done', failed: false }));
@@ -145,15 +148,37 @@ describe('ChatService linked web turns', () => {
       'Hel',
       'lo',
     ]);
-    expect(events.find(event => event.type === 'done')).toMatchObject({ messageId: 'bw-q1-r', content: 'Hello' });
+    expect(events.find(event => event.type === 'done')).toMatchObject({
+      messageId: 'bw-q1-r',
+      content: 'Hello',
+      model: 'claude-sonnet',
+    });
     const stored = await store.get(SESSION_ID);
+    expect(stored?.model).toBe('gpt-5');
     expect(stored?.messages.map(message => [message.id, message.content])).toEqual([
       ['bw-q0-p', 'earlier'],
       ['bw-q0-r', 'answer'],
       ['bw-q1-p', 'new question'],
       ['bw-q1-r', 'Hello'],
     ]);
+    expect(stored?.messages.at(-1)?.model).toBe('claude-sonnet');
     expect(stored?.importOrigin?.forkedAt).toBeUndefined();
+  });
+
+  describe('who pays for the turn', () => {
+    afterEach(() => setBillingPayerSource(() => PERSONAL_PAYER));
+
+    it('sends an explicit null for Personal, since an omitted organization bills the home org', async () => {
+      setBillingPayerSource(() => PERSONAL_PAYER);
+      await sendLinked();
+      expect(turnPosts()[0][1]).toHaveProperty('organization_id', null);
+    });
+
+    it('sends the selected organization when one pays', async () => {
+      setBillingPayerSource(() => ({ organization_id: 'org-1' }));
+      await sendLinked();
+      expect(turnPosts()[0][1]).toHaveProperty('organization_id', 'org-1');
+    });
   });
 
   it.each(['once', 'deny', 'auto'] as const)(

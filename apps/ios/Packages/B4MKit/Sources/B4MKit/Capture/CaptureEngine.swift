@@ -333,6 +333,10 @@ public actor CaptureEngine {
           "Capture job \(jobID, privacy: .public) already reached quest \(questID, privacy: .public); not resending")
         await didSendToSession?(sessionID)
         return
+      case .failed(let message):
+        // A failed turn was delivered. Surface it and let the user decide whether to try again.
+        job.sendAttemptedAt = nil
+        throw CaptureError.turnRefused(message: message)
       case .notFound:
         break
       case .inconclusive:
@@ -343,7 +347,12 @@ public actor CaptureEngine {
     }
     job.sendAttemptedAt = now()
     guard persist(job) else { throw StoreUnavailable() }
-    try await api.sendSessionMessage(sessionID: sessionID, message: message, fileIDs: fileIDs)
+    do {
+      try await api.sendSessionMessage(sessionID: sessionID, message: message, fileIDs: fileIDs)
+    } catch let error as CaptureError {
+      if case .turnRefused = error { job.sendAttemptedAt = nil }
+      throw error
+    }
     await didSendToSession?(sessionID)
   }
 

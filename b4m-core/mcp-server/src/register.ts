@@ -1,4 +1,4 @@
-import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from './context';
 import { jobTools } from './jobs/tools';
@@ -8,12 +8,15 @@ import { fail } from './results';
 import type { Tool } from './tool';
 import type { ToolsetId } from './toolsets';
 import { aboutTools } from './toolsets/about';
+import { agentTools } from './toolsets/agents';
+import { bobTools } from './toolsets/bob';
 import { accountTools } from './toolsets/account';
 import { lakeTools } from './toolsets/lakes';
 import { chatTools } from './toolsets/chat';
 import { generateTools } from './toolsets/generate';
 import { liveArtifactPrompts, liveArtifactResources, liveArtifactTools } from './toolsets/liveArtifacts';
 import { notebookPrompts, notebookResources, notebookTools } from './toolsets/notebooks';
+import { searchFetchTools } from './toolsets/searchFetch';
 import { skillTools } from './toolsets/skills';
 import { artifactWriteTools } from './toolsets/artifactsWrite';
 import { createTools } from './toolsets/create';
@@ -33,6 +36,7 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...lakeTools,
   ...liveArtifactTools,
   ...notebookTools,
+  ...searchFetchTools,
   ...skillTools,
   ...artifactWriteTools,
   ...createTools,
@@ -41,6 +45,8 @@ export const ALL_TOOLS: readonly Tool[] = [
   ...notebookAdminTools,
   ...projectTools,
   ...researchTools,
+  ...agentTools,
+  ...bobTools,
 ];
 export const ALL_RESOURCES: readonly Resource[] = [...liveArtifactResources, ...notebookResources];
 export const ALL_PROMPTS: readonly Prompt[] = [...liveArtifactPrompts, ...notebookPrompts];
@@ -112,11 +118,11 @@ export function registerBike4MindTools(
       {
         title: tool.title,
         description: name === tool.name ? tool.description : `Deprecated: use ${tool.name}. ${tool.description}`,
-        inputSchema,
-        outputSchema: tool.outputSchema,
+        inputSchema: z.object(inputSchema),
+        outputSchema: z.object(tool.outputSchema),
         annotations: tool.annotations,
       },
-      async args => {
+      async (args: Record<string, unknown>) => {
         try {
           return await handler(toArgs(args) as Record<string, unknown>, ctx);
         } catch (error) {

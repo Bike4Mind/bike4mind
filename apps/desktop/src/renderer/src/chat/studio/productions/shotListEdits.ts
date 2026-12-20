@@ -80,6 +80,13 @@ const withChosenTake = (shot: StudioShot, chosenFileId: string | undefined): Stu
 export const chooseTake = (shots: StudioShot[], shotId: string, fileId: string): StudioShot[] =>
   mapShot(shots, shotId, shot => (shot.fileIds.includes(fileId) ? withChosenTake(shot, fileId) : shot));
 
+/**
+ * Makes an existing file (a project screenshot) the shot's chosen take: its key frame for Animate, and the still sent to
+ * the timeline while the shot has no clip. A clip animated from another take is dropped.
+ */
+export const takeFromFile = (shots: StudioShot[], shotId: string, fileId: string): StudioShot[] =>
+  chooseTake(addTakes(shots, shotId, [fileId]), shotId, fileId);
+
 /** Removing the chosen take falls back to the next remaining one. */
 export const removeTake = (shots: StudioShot[], shotId: string, fileId: string): StudioShot[] =>
   mapShot(shots, shotId, shot => {

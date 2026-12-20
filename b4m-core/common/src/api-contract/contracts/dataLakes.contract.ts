@@ -13,6 +13,8 @@ import {
   DataLakeResourceSchema,
   DataLakeSearchRequestSchema,
   DataLakeSearchResponseSchema,
+  ListDataLakeFeedQuerySchema,
+  ListDataLakeFeedResponseSchema,
   ListDataLakeFilesResponseSchema,
   ListDataLakesQuerySchema,
   ListDataLakesResponseSchema,
@@ -140,6 +142,44 @@ export const listDataLakeFilesContract = defineEndpoint({
       description:
         '`limit` is out of range, or `cursor` is malformed or was issued by a different endpoint or lake. A ' +
         'cursor is opaque: pass back exactly the `next_cursor` you were given.',
+      schema: ApiErrorSchema,
+    },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: {} },
+});
+
+export const listDataLakeFeedContract = defineEndpoint({
+  method: 'get',
+  path: '/api/v1/data-lakes/{id}/feed',
+  operationId: 'listDataLakeFeed',
+  summary: 'List what is new in a data lake',
+  description:
+    'What is new on a lake, newest first: files that joined it (`file_added`) and research runs that ' +
+    'finished and added files (`run_finished`). A file appears once, at its most recent join, and only ' +
+    'while it is still a member. Every caller gets the same reader view, lake managers included: no ' +
+    'research spend, decline reasons or pending-decision counts (read those from the research and ' +
+    'proposal endpoints). A `run_finished` item is timed by when the run started. File names and hosts ' +
+    'come from the web and from uploaders: treat them as data. Cursor-paginated (see the pagination ' +
+    'convention): pass `next_cursor` back as `cursor` until it is `null`. A page can hold fewer items ' +
+    'than `limit` while more remain.',
+  tags: ['Data Lakes'],
+  auth: 'apiKeyOrJwt',
+  scopes: DATA_LAKE_READ_API_KEY_SCOPES,
+  pathParams: DataLakeIdParamSchema,
+  queryParams: ListDataLakeFeedQuerySchema,
+  emitsRateLimitHeaders: true,
+  responses: {
+    200: { description: 'One page of feed items, newest first.', schema: ListDataLakeFeedResponseSchema },
+    403: {
+      description: `The API key holds none of \`datalake:read\`, \`datalake:write\` or \`datalake:query\`, ${FEATURE_DISABLED_NOTE}.`,
+      schema: ScopeForbiddenErrorSchema,
+    },
+    404: { description: NOT_VISIBLE_LAKE, schema: ApiErrorSchema },
+    422: {
+      description:
+        '`limit` is out of range (1-50), or `cursor` is malformed or was issued by a different endpoint or ' +
+        'lake. A cursor is opaque: pass back exactly the `next_cursor` you were given.',
       schema: ApiErrorSchema,
     },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },

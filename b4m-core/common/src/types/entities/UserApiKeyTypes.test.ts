@@ -30,6 +30,7 @@ const EXPECTED_CONFINED: ReadonlySet<ApiKeyScope> = new Set([
   ApiKeyScope.SKILLS_READ,
   ApiKeyScope.RELEASE_NOTES_WRITE,
   ApiKeyScope.REWARDS_GRANT,
+  ApiKeyScope.EMAIL_CAMPAIGNS_WRITE,
   ApiKeyScope.SLACK_POST,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
@@ -156,6 +157,7 @@ describe('public API reference scope classification', () => {
     ApiKeyScope.QA_INGEST,
     ApiKeyScope.RELEASE_NOTES_WRITE,
     ApiKeyScope.REWARDS_GRANT,
+    ApiKeyScope.EMAIL_CAMPAIGNS_WRITE,
   ]);
 
   const EXPECTED_PUBLIC: ReadonlySet<ApiKeyScope> = new Set([
@@ -234,6 +236,9 @@ describe('MCP key scopes', () => {
       ApiKeyScope.READ_PROJECTS,
       ApiKeyScope.WRITE_PROJECTS,
       ApiKeyScope.DATALAKE_WRITE,
+      ApiKeyScope.READ_AGENTS,
+      ApiKeyScope.BOB_READ,
+      ApiKeyScope.BOB_RUN,
     ]);
     expect(MCP_OPT_IN_API_KEY_SCOPES.every(scope => MCP_API_KEY_SCOPES.includes(scope))).toBe(true);
   });
@@ -242,6 +247,11 @@ describe('MCP key scopes', () => {
     const scopes = [ApiKeyScope.ME_READ, ApiKeyScope.FUNCTIONS_INVOKE];
     expect(isMintableConfinedScopeSet(scopes, { explicitScopeOnly: true })).toBe(true);
     expect(isMintableConfinedScopeSet(scopes)).toBe(false);
+  });
+
+  it('lets an MCP key hold the Bob scopes', () => {
+    const scopes = [ApiKeyScope.ME_READ, ApiKeyScope.BOB_READ, ApiKeyScope.BOB_RUN];
+    expect(isMintableConfinedScopeSet(scopes, { explicitScopeOnly: true })).toBe(true);
   });
 
   it('lets an MCP key read and search data lakes', () => {

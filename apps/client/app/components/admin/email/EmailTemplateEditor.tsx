@@ -5,6 +5,7 @@ import {
   Typography,
   FormControl,
   FormLabel,
+  FormHelperText,
   Input,
   Textarea,
   Select,
@@ -34,17 +35,15 @@ import {
   useCreateEmailTemplate,
   useUpdateEmailTemplate,
 } from '@client/app/hooks/data/emailMarketing';
-import { EmailCategory } from '@bike4mind/common';
+import { EMAIL_CATEGORY_LABELS, EmailCategory } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
+import { getErrorMessage } from '@client/app/utils/error';
+import EmailImageUploadButton from './EmailImageUploadButton';
+import EmailImagePreflightPanel from './EmailImagePreflightPanel';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 
-const CATEGORY_OPTIONS = [
-  { value: EmailCategory.MARKETING, label: 'Marketing' },
-  { value: EmailCategory.PRODUCT_UPDATE, label: 'Product Update' },
-  { value: EmailCategory.NEWSLETTER, label: 'Newsletter' },
-  { value: EmailCategory.ANNOUNCEMENT, label: 'Announcement' },
-  { value: EmailCategory.TRANSACTIONAL, label: 'Transactional' },
-];
+// The same names the recipient sees on the unsubscribe page.
+const CATEGORY_OPTIONS = Object.values(EmailCategory).map(value => ({ value, label: EMAIL_CATEGORY_LABELS[value] }));
 
 const AVAILABLE_VARIABLES = [
   { variable: '{{userName}}', description: 'Recipient full name' },
@@ -74,6 +73,9 @@ interface TemplateFormData {
   textContent: string;
   category: EmailCategory;
   isActive: boolean;
+  fromName: string;
+  fromAddress: string;
+  replyTo: string;
 }
 
 const initialFormData: TemplateFormData = {
@@ -85,6 +87,9 @@ const initialFormData: TemplateFormData = {
   textContent: '',
   category: EmailCategory.MARKETING,
   isActive: true,
+  fromName: '',
+  fromAddress: '',
+  replyTo: '',
 };
 
 interface EmailTemplateEditorProps {
@@ -110,6 +115,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string>('');
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [latestModal, setLatestModal] = useState<{
     id: string;
     title: string;
@@ -132,6 +138,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
   const [previewWidth, setPreviewWidth] = useState(50); // percentage
   const isResizing = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const htmlContentRef = useRef<HTMLTextAreaElement>(null);
 
   const handleMouseDown = useCallback(() => {
     isResizing.current = true;
@@ -179,6 +186,9 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
         textContent: existingTemplate.textContent || '',
         category: existingTemplate.category,
         isActive: existingTemplate.isActive,
+        fromName: existingTemplate.fromName || '',
+        fromAddress: existingTemplate.fromAddress || '',
+        replyTo: existingTemplate.replyTo || '',
       });
       setPreviewHtml(existingTemplate.htmlContent);
     }
@@ -213,7 +223,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
   };
 
   const handleFieldChange = (field: keyof TemplateFormData, value: any) => {
-    setFormData({ ...formData, [field]: value });
+    setFormData(prev => ({ ...prev, [field]: value }));
     setHasUnsavedChanges(true);
   };
 
@@ -249,9 +259,9 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     }
   };
 
-  const updatePreview = () => {
+  const updatePreview = (source: string = formData.htmlContent) => {
     // Variable replacement for preview
-    let html = formData.htmlContent;
+    let html = source;
     html = html.replace(/{{userName}}/g, 'John Doe');
     html = html.replace(/{{userFirstName}}/g, 'John');
     html = html.replace(/{{userEmail}}/g, 'john@example.com');
@@ -259,6 +269,24 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     html = html.replace(/{{date}}/g, new Date().toLocaleDateString());
     html = html.replace(/{{unsubscribeUrl}}/g, '#unsubscribe');
     setPreviewHtml(html);
+  };
+
+  // Runs after an awaited upload from an earlier render, so it must not read that render's formData:
+  // the controlled textarea holds the latest HTML, and the updater keeps fields edited meanwhile.
+  const handleImageUploaded = (url: string) => {
+    const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
+    const textarea = htmlContentRef.current;
+    if (!textarea) {
+      setFormData(prev => ({ ...prev, htmlContent: prev.htmlContent + tag }));
+      setHasUnsavedChanges(true);
+      return;
+    }
+    const current = textarea.value;
+    const caret = textarea.selectionStart ?? current.length;
+    const next = current.slice(0, caret) + tag + current.slice(caret);
+    setFormData(prev => ({ ...prev, htmlContent: next }));
+    setHasUnsavedChanges(true);
+    updatePreview(next);
   };
 
   const handleSave = async () => {
@@ -273,6 +301,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
       }
     }
 
+    setSaveError(null);
     try {
       if (isEditing && templateId) {
         await updateMutation.mutateAsync({
@@ -292,6 +321,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
       }
     } catch (error) {
       console.error('Failed to save template:', error);
+      setSaveError(getErrorMessage(error));
     }
   };
 
@@ -412,6 +442,11 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
           }}
         >
           <Stack spacing={3}>
+            {saveError && (
+              <Alert color="danger" data-testid="email-template-save-error">
+                {saveError}
+              </Alert>
+            )}
             {/* Basic Info */}
             <FormControl>
               <FormLabel>Template Name *</FormLabel>
@@ -459,6 +494,45 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
               </FormControl>
             </Stack>
 
+            {/* Sender: each field falls back to the global sender; the server holds the address to its domain. */}
+            <Stack spacing={2} data-testid="email-template-sender">
+              <Typography level="title-sm">Sender</Typography>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <FormControl sx={{ flex: 1 }}>
+                  <FormLabel>From name</FormLabel>
+                  <Input
+                    value={formData.fromName}
+                    onChange={e => handleFieldChange('fromName', e.target.value)}
+                    placeholder="Global sender name"
+                    slotProps={{ input: { 'data-testid': 'email-template-from-name-input', maxLength: 100 } }}
+                  />
+                </FormControl>
+                <FormControl sx={{ flex: 1 }}>
+                  <FormLabel>From address</FormLabel>
+                  <Input
+                    type="email"
+                    value={formData.fromAddress}
+                    onChange={e => handleFieldChange('fromAddress', e.target.value)}
+                    placeholder="Global sender address"
+                    slotProps={{ input: { 'data-testid': 'email-template-from-address-input' } }}
+                  />
+                </FormControl>
+              </Stack>
+              <FormControl>
+                <FormLabel>Reply-to</FormLabel>
+                <Input
+                  type="email"
+                  value={formData.replyTo}
+                  onChange={e => handleFieldChange('replyTo', e.target.value)}
+                  placeholder="Replies go to the from address"
+                  slotProps={{ input: { 'data-testid': 'email-template-reply-to-input' } }}
+                />
+                <FormHelperText>
+                  Leave a field blank to use the global sender. The from address must use a verified sending domain.
+                </FormHelperText>
+              </FormControl>
+            </Stack>
+
             <Divider />
 
             {/* Email Content */}
@@ -479,7 +553,16 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
                 minRows={15}
                 placeholder="<html><body>Your email content here...</body></html>"
                 sx={{ fontFamily: 'monospace', fontSize: 'sm' }}
+                slotProps={{ textarea: { ref: htmlContentRef } }}
               />
+              <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                <EmailImageUploadButton onUploaded={handleImageUploaded} />
+                <EmailImagePreflightPanel html={formData.htmlContent} />
+              </Stack>
+              <FormHelperText>
+                Uploaded images are public and permanent. Check images before sending: only images on this site&apos;s
+                own CDN or app host pass.
+              </FormHelperText>
             </FormControl>
 
             <FormControl>
@@ -490,6 +573,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
                 minRows={4}
                 placeholder="Plain text version for email clients that don't support HTML..."
               />
+              <FormHelperText>Leave blank to send a text version made from the HTML.</FormHelperText>
             </FormControl>
 
             {/* Variable Guide */}
@@ -658,7 +742,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
               variant="outlined"
               color="neutral"
               startDecorator={<RefreshIcon />}
-              onClick={updatePreview}
+              onClick={() => updatePreview()}
             >
               Refresh Preview
             </Button>

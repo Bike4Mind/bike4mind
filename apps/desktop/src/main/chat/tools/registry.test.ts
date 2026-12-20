@@ -84,6 +84,25 @@ describe('toolsForRequest', () => {
     }
   });
 
+  it('declares the seven Bob tools only when Bob is available', () => {
+    const bobNames = [
+      'bob_read_site',
+      'bob_compare_sites',
+      'bob_recheck',
+      'get_bob_report',
+      'get_bob_comparison',
+      'list_bob_reports',
+      'bob_runs_left',
+    ];
+    const declared = names({ roots: [], media: false, host: false, bob: true });
+    expect(declared).toEqual(expect.arrayContaining(bobNames));
+    for (const options of [{ bob: false }, {}]) {
+      const none = names({ roots: [], media: false, host: false, ...options });
+      for (const name of bobNames) expect(none).not.toContain(name);
+    }
+    for (const name of bobNames) expect(findTool(name)).toBeDefined();
+  });
+
   it('declares generate_video only when the server offers a video model', () => {
     const gemini = publicVideoModel('gemini-omni-1.1-flash');
     expect(names({ roots: [], media: true, host: false })).not.toContain('generate_video');
@@ -97,6 +116,13 @@ describe('toolsForRequest', () => {
     expect(video.toolSchema.parameters.properties.model).toMatchObject({ enum: ['gemini-omni-1.1-flash'] });
     expect(video.toolSchema.parameters.properties.aspectRatio).toMatchObject({ enum: ['16:9', '9:16'] });
     expect(findTool('generate_video')).toBeDefined();
+  });
+
+  it('offers a directed session the skill tool next to the production tools', () => {
+    const directed = names({ roots: [], media: true, host: false, skills: true, production: true });
+    expect(directed).toContain('skill');
+    expect(directed).toContain('production_storyboard');
+    expect(names({ roots: [], media: true, host: false, production: true })).not.toContain('skill');
   });
 
   it('offers a Studio session the generation tools and nothing else, whatever else is on', () => {

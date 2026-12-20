@@ -166,7 +166,7 @@ export class PlatformAttemptRepository implements IPlatformAttemptRepository {
       .findOneAndUpdate(
         { providerCallId, state: { $in: ['dispatched', 'unresolved'] }, usage: { $exists: false } },
         { $set: { state: 'usage_known', usage: fact }, $unset: { unresolvedReason: '' } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .lean<IPlatformAttempt>();
     if (changed) return fromStoredAttempt(changed);
@@ -237,7 +237,10 @@ export class PlatformAttemptRepository implements IPlatformAttemptRepository {
     afterProviderCallId?: string;
   }): Promise<PlatformAttemptDiagnostics> {
     this.validateLimit(limit);
-    const filter = { state: { $ne: 'recorded' }, ...(executionId ? { 'attribution.executionId': executionId } : {}) };
+    const filter = {
+      state: { $ne: 'recorded' as const },
+      ...(executionId ? { 'attribution.executionId': executionId } : {}),
+    };
     const [rows, counts] = await Promise.all([
       this.model
         .find({ ...filter, ...(afterProviderCallId ? { providerCallId: { $gt: afterProviderCallId } } : {}) })

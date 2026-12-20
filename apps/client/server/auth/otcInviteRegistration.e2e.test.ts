@@ -162,7 +162,7 @@ describe('OTC invite registration in a real transaction', () => {
     const invite = await RegistrationInvite.findOneAndUpdate(
       { code: 'ONE-INVITE' },
       { $set: { source: RegInviteSource.referral, email: 'first@example.com', startingCredits: 0 } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     await register('first');
     const user = await User.findOne({ email: 'first@example.com' }).lean();

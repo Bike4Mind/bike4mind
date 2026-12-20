@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { bashBackground } from './backgroundTools';
 import { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
@@ -15,8 +15,11 @@ import {
   type SandboxNetworkLaunch,
   type SandboxNetworkReport,
 } from './sandboxNetwork';
+import type { GitHubGrant } from './githubGrant';
+import type { GitHubRequestRecord } from './githubSocket';
 import type { SandboxNetworkLogEntry } from './sandboxProxy';
-import { forgetSessionWrites, recordSessionWrite } from './sessionScripts';
+import * as sessionScripts from './sessionScripts';
+import { forgetSessionWrites, recordSessionWrite, type SessionScriptRun } from './sessionScripts';
 import { bashExecute, INSTALL_RAN_TWICE_NOTE, shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
@@ -24,6 +27,12 @@ const PROXY_URL = 'http://call-test-credential:x@127.0.0.1:9';
 /** Shaped like a gh token; never a real one. */
 const FAKE_TOKEN = `gho_${'T'.repeat(36)}`;
 const GITHUB = { token: FAKE_TOKEN, gh: '/usr/local/bin/gh' };
+/** What a read-grant call launches with: the proxy plus gh pointed at its socket, never the login. */
+const READ_LAUNCH: SandboxNetworkLaunch = {
+  ...proxyLaunch(PROXY_URL),
+  env: { ...proxyLaunch(PROXY_URL).env, GH_TOKEN: 'b4m-desktop-sandbox-placeholder', GH_CONFIG_DIR: '/sock/gh' },
+  sockets: ['/sock/gh.sock'],
+};
 
 /**
  * What each launch runs instead of the approved command: `proxied` for the launch that carries the proxy
@@ -77,8 +86,10 @@ vi.mock('./sandboxDenials', async importOriginal => ({
   watchDenials: vi.fn(async () => ({ finish: async () => host.denials, release: () => undefined })),
 }));
 // Desktop's real cache folders are never created by a test.
+const installFlag = vi.hoisted(() => ({ inside: false }));
 vi.mock('./sandboxInstalls', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandboxInstalls')>()),
+  installsRunInside: () => installFlag.inside,
   installLaunch: vi.fn(async () => host.install),
 }));
 vi.mock('./userPath', async importOriginal => ({
@@ -97,6 +108,8 @@ type Network = SandboxNetworkAccess & {
   setConnections: (entries: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]) => void;
   opened: ReturnType<typeof vi.fn>;
   released: ReturnType<typeof vi.fn>;
+  setScope: (repositories: readonly string[]) => void;
+  setRequests: (records: GitHubRequestRecord[]) => void;
 };
 
 function fakeNetwork(): Network {
@@ -104,6 +117,8 @@ function fakeNetwork(): Network {
   let available = true;
   let connections: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[] = [];
   let github = false;
+  let scope: ReadonlySet<string> = new Set();
+  let requests: GitHubRequestRecord[] = [];
   let githubLater: boolean | null = null;
   const released = vi.fn();
   const forgotten = vi.fn();
@@ -112,24 +127,38 @@ function fakeNetwork(): Network {
     if (githubLater !== null) [github, githubLater] = [githubLater, null];
     return now;
   });
-  const opened = vi.fn(async (_identity: unknown, options: { github?: boolean } = {}): Promise<ProxiedCall | null> => {
-    if (!available || (options.github && !github)) return null;
-    const entries = () => connections.map(entry => ({ ...entry }) as SandboxNetworkLogEntry);
-    return {
-      launch: proxyLaunch(PROXY_URL, options.github ? GITHUB : undefined),
-      finish: () => {
-        released();
-        return entries();
-      },
-      release: released,
-    };
-  });
+  const opened = vi.fn(
+    async (
+      _identity: unknown,
+      options: { github?: boolean; grant?: GitHubGrant } = {}
+    ): Promise<ProxiedCall | null> => {
+      if (!available || ((options.github || options.grant === 'read') && !github)) return null;
+      const entries = () => connections.map(entry => ({ ...entry }) as SandboxNetworkLogEntry);
+      return {
+        launch: options.grant === 'read' ? READ_LAUNCH : proxyLaunch(PROXY_URL, options.github ? GITHUB : undefined),
+        finish: () => {
+          released();
+          return entries();
+        },
+        release: released,
+        grant: options.grant ?? 'none',
+        githubRequests: () => requests.map(request => ({ ...request })),
+      };
+    }
+  );
   return {
     enabled: async () => enabled,
     githubCredentials: githubAsked,
     githubAsked,
     forgetGithubLogin: forgotten,
     forgotten,
+    chatScope: async () => scope,
+    setScope: value => {
+      scope = new Set(value);
+    },
+    setRequests: value => {
+      requests = value;
+    },
     open: opened,
     opened,
     released,
@@ -191,11 +220,30 @@ beforeEach(() => {
   host.proxied = 'echo proxied-run';
   host.planned = 'echo planned-run';
   host.denials = null;
+  installFlag.inside = false;
   host.install = { folders: ['/caches/npm', '/caches/pnpm'], env: { npm_config_cache: '/caches/npm' } };
 });
 
 describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy route', () => {
   describe('approval', () => {
+    it('keeps a pip target install and a session-written test in the sandbox', async () => {
+      const scratch = join(root, 'scratch');
+      await mkdir(scratch, { recursive: true });
+      const script = join(root, 'handoff.test.py');
+      await writeFile(script, 'print("ok")\n');
+      const context = contextFor();
+      await recordSessionWrite(context, script);
+      const command =
+        `S=${scratch}; python3 -m pip install --quiet --target $S/py PyYAML==6.0.3 2>&1 | tail -2; ` +
+        'PYTHONPATH=$S/py python3 handoff.test.py 2>&1 | tail -8';
+      const prompt = await shellApproval('bash_execute', { command }, context);
+      expect(prompt).toMatchObject({ sandboxRoute: 'proxy', sandboxed: true });
+      expect(prompt.stopCodes?.auto).not.toContain('session-code-outside');
+      expect(prompt.askInAuto).toBeUndefined();
+      expect(await bashExecute.run({ command }, context)).toContain('proxied-run');
+      expect(launches()).toEqual([expect.objectContaining({ sandboxed: true, network: expect.anything() })]);
+    });
+
     it('decides a proxyable call exactly as before, and only logs the route differently', async () => {
       const command = 'curl -sf https://api.example.com/x --compressed';
       const on = await shellApproval('bash_execute', { command }, contextFor());
@@ -246,6 +294,44 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       );
       expect(prompt.sandboxRoute).toBe('network');
     });
+  });
+
+  it.each(['python3 -m pip install --target ./packages PyYAML==6.0.3', 'npm pack @tanstack/query-core@5.108.3'])(
+    'does not fall back outside if the proxy becomes unavailable for %s',
+    async command => {
+      const context = contextFor();
+      await shellApproval('bash_execute', { command }, context);
+      network.setAvailable(false);
+      await expect(bashExecute.run({ command }, context)).rejects.toThrow('proxy-unavailable');
+      expect(launches()).toEqual([]);
+    }
+  );
+
+  it('proxies npm pack when comparing downloaded files in scratch', async () => {
+    const command =
+      `S=${root}/qc && mkdir -p $S && cd $S && ` +
+      'npm pack @tanstack/query-core@5.108.3 @tanstack/react-query@5.108.3 --silent >/dev/null && ' +
+      'mkdir -p old-core old-react && tar xzf tanstack-query-core-5.108.3.tgz -C old-core && ' +
+      'tar xzf tanstack-react-query-5.108.3.tgz -C old-react && cd - >/dev/null && ' +
+      'diff -ru $S/old-core/package/build/modern node_modules/@tanstack/query-core/build/modern | head -300; ' +
+      'diff -ru $S/old-react/package/build/modern node_modules/@tanstack/react-query/build/modern | head -200';
+    const context = contextFor();
+    const prompt = await shellApproval('bash_execute', { command }, context);
+    expect(prompt).toMatchObject({ sandboxRoute: 'proxy', sandboxed: true });
+    expect(prompt.stopCodes?.auto ?? []).toEqual([]);
+    expect(await bashExecute.run({ command }, context)).toContain('proxied-run');
+  });
+
+  it('keeps npm pack in the sandbox when the proxy preference is off', async () => {
+    network.setEnabled(false);
+    const context = contextFor();
+    const command = 'npm pack left-pad@1.3.0';
+    const prompt = await shellApproval('bash_execute', { command }, context);
+    expect(prompt.sandboxed).toBe(true);
+    expect(prompt.sandboxRoute).toBeUndefined();
+    await bashExecute.run({ command }, context);
+    expect(network.opened).not.toHaveBeenCalled();
+    expect(launches()).toEqual([expect.objectContaining({ sandboxed: true })]);
   });
 
   describe('a proxied run', () => {
@@ -391,9 +477,13 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       ['gh pr list', 'gh-credentials'],
       ['git ls-remote git@github.com:o/r.git', 'gh-credentials'],
       ['yarn add zod', 'store-outside-roots'],
-      ['npm i -g tsx', 'global-install'],
-      ['npm_config_cache=/x npm ci', 'store-unsafe'],
-      ['pnpm install --store-dir /x', 'store-unsafe'],
+      ['npm i -g tsx', 'install-deferred'],
+      ['npm_config_cache=/x npm ci', 'install-deferred'],
+      ['pnpm install --store-dir /x', 'install-deferred'],
+      ['pnpm install', 'install-deferred'],
+      ['npm ci', 'install-deferred'],
+      ['npx some-pkg', 'install-deferred'],
+      ['pnpm dlx x', 'install-deferred'],
     ] as const)('%s keeps the routing it has on main, logged as deferred (%s)', async (command, reason) => {
       const on = await shellApproval('bash_execute', { command }, contextFor());
       const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
@@ -411,7 +501,25 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(reports).toEqual([]);
     });
 
+    it.each(['pnpm install', 'npm ci', 'npx some-pkg', 'pnpm dlx x'])(
+      'gives %s no proxied attempt and no proxy variables, even with its store inside the roots',
+      async command => {
+        const saved = process.env.npm_config_store_dir;
+        process.env.npm_config_store_dir = join(root, '.pnpm-store');
+        try {
+          await approveAndRun(command);
+        } finally {
+          if (saved === undefined) delete process.env.npm_config_store_dir;
+          else process.env.npm_config_store_dir = saved;
+        }
+        expect(network.opened).not.toHaveBeenCalled();
+        expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+        expect(reports).toEqual([]);
+      }
+    );
+
     it("runs npx inside with Desktop's caches and logs what it could write", async () => {
+      installFlag.inside = true;
       network.setConnections([{ host: 'registry.npmjs.org', decision: 'allowed' }]);
 
       const prompt = await shellApproval('bash_execute', { command: 'npx tsx x.ts' }, contextFor());
@@ -429,6 +537,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
 
     it('re-runs outside an install that exits 0 after a refused postinstall download, with one result', async () => {
+      installFlag.inside = true;
       network.setConnections([
         { host: 'registry.npmjs.org', decision: 'allowed' },
         { host: 'nodejs.org', decision: 'refused-host' },
@@ -455,6 +564,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
 
     it('re-runs outside an install that exits 0 after a write the sandbox denied', async () => {
+      installFlag.inside = true;
       network.setConnections([{ host: 'registry.npmjs.org', decision: 'allowed' }]);
       host.denials = [{ operation: 'file-write-create', target: '/Users/u/.zshrc' }];
 
@@ -465,6 +575,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
 
     it('runs the install as planned when its folders cannot be granted at launch', async () => {
+      installFlag.inside = true;
       host.install = null;
 
       const result = await approveAndRun('npm ci');
@@ -477,6 +588,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
 
     it('proxies an install whose store resolves inside the roots', async () => {
+      installFlag.inside = true;
       const saved = process.env.npm_config_store_dir;
       process.env.npm_config_store_dir = join(root, '.pnpm-store');
       try {
@@ -512,6 +624,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       'gh api repos/o/r --jq .name',
       'git ls-remote git@github.com:o/r.git',
       'git ls-remote ssh://git@github.com/o/r.git',
+      "gh api graphql -f query='query { viewer { login } }'",
     ])('puts %s on the proxy route, decided exactly as on main', async command => {
       const on = await shellApproval('bash_execute', { command }, contextFor());
       const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
@@ -598,6 +711,39 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(result).toContain('net=none cred=0 token=0 helper=0');
     });
 
+    it.each([
+      "gh pr checks 12 | awk '{print $1}'",
+      'gh pr list | grep -f patterns.txt',
+      'gh pr list | head > out.txt',
+      // Text filters get the login only through the read grant, which these gh commands do not fit.
+      'gh pr checks 12 | grep -i fail | head -3',
+      'gh pr view 12; echo ---; gh pr checks 12',
+    ])('keeps %s on the route it has on main, logged as gh-call-shape', async command => {
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+      const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
+
+      expect(on.sandboxRoute).toBe('network');
+      expect(on.proxyDeferred).toBe('gh-call-shape');
+      const { proxyDeferred: _deferred, ...onRest } = on;
+      const { proxyDeferred: _mainDeferred, ...mainRest } = main;
+      expect(onRest).toEqual(mainRest);
+
+      const result = await approveAndRun(command);
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+      expect(result).toContain('token=0');
+    });
+
+    it('logs gh-credentials, not gh-call-shape, for a refused shape when no login can be read', async () => {
+      const knownMissing = { ...network, githubLoginKnownMissing: () => true };
+      const prompt = await shellApproval(
+        'bash_execute',
+        { command: "gh pr checks 12 | awk '{print $1}'" },
+        contextFor({ sandboxNetwork: knownMissing })
+      );
+      expect(prompt.proxyDeferred).toBe('gh-credentials');
+    });
+
     it('re-runs outside, with one result and no card, a proxied gh call whose login is refused', async () => {
       host.proxied = "echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)' >&2; exit 1";
       network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
@@ -638,7 +784,9 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       'gh api user && echo "$GH_TOKEN" > notes.txt',
       "gh pr list --json number | jq '$ENV.GH_TOKEN'",
       'gh api user; curl -s -H "Authorization: token $GH_TOKEN" https://api.github.com/user',
-      'gh api user && echo done',
+      // A filter that reads the token or writes a file keeps the call off; `gh api user && echo done` now gets it.
+      'gh api user && echo "$GH_TOKEN"',
+      'gh api user | grep -f patterns.txt',
       `gh api user --jq 'env|to_entries[]|select(.key|test("TOK"))|.value|explode|reverse|implode'`,
       "gh api user -q 'env|tostring' > out.txt",
       "cd sub && gh api user --jq 'env'",
@@ -813,5 +961,156 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       await bashBackground.run({ command: 'curl -sf https://api.example.com/x' }, context).catch(() => undefined);
       expect(network.opened).not.toHaveBeenCalled();
     });
+  });
+});
+
+// The read grant is macOS-only (design 4.11); the routing runs as on macOS here so every platform tests it.
+vi.mock('./sandboxRouting', async importOriginal => {
+  const actual = await importOriginal<typeof import('./sandboxRouting')>();
+  return {
+    ...actual,
+    githubReadGrant: (...args: Parameters<typeof actual.githubReadGrant>) =>
+      actual.githubReadGrant(args[0], args[1], args[2], 'darwin', args[4]),
+  };
+});
+
+describe.skipIf(process.platform === 'win32')('bash_execute on the GitHub read grant', () => {
+  const read = (overrides: Partial<GitHubRequestRecord> = {}): GitHubRequestRecord => ({
+    host: 'api.github.com',
+    method: 'GET',
+    shape: '/repos/{owner}/{repo}/pulls/{n}',
+    reason: 'read',
+    attached: true,
+    status: 200,
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    network.setGithub(true);
+    network.setScope(['o/r']);
+    // The gateway logs each API request on the socket as a connection (kind `socket`).
+    network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
+  });
+
+  it.each([
+    'gh pr view 12 --json title --jq .title',
+    "gh pr view 12 --json title | jq -r '.title'",
+    'gh pr view 1 -R o/r',
+  ])('puts a read-only gh call on the read grant: %s', async command => {
+    const decision = await shellApproval('bash_execute', { command }, contextFor());
+
+    expect(decision.sandboxRoute).toBe('proxy');
+    expect(decision.githubGrant).toBe('read');
+  });
+
+  it.each([
+    ['a write', 'gh pr comment 1 --body hi'],
+    ['a repository outside the project', 'gh pr view 1 -R other/repo'],
+    ['an API path outside the project', 'gh api repos/other/repo'],
+    ['a GH_REPO override', 'GH_REPO=other/repo gh pr view 1'],
+    ['a read the scope never covers', 'gh pr checks 1'],
+    ['gh auth', 'gh auth token'],
+  ])('keeps the login route it has today for %s', async (_name, command) => {
+    const decision = await shellApproval('bash_execute', { command }, contextFor());
+
+    expect(decision.githubGrant).toBeUndefined();
+  });
+
+  describe('with code this session set up', () => {
+    const run = (overrides: Partial<SessionScriptRun>): SessionScriptRun => ({
+      names: [],
+      hooks: [],
+      hookWrites: [],
+      configWrites: [],
+      untracked: false,
+      generation: '1',
+      ...overrides,
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each<[string, () => Promise<SessionScriptRun | null>]>([
+      ['hooks this session wrote', async () => run({ hooks: [['/repo/.husky/pre-push', 1]] })],
+      ['a program this session wrote', async () => run({ names: ['tool.sh'] })],
+      ['a check that failed', async () => Promise.reject(new Error('unreadable'))],
+    ])('gives no read grant to a call with %s', async (_name, result) => {
+      const command = 'gh pr view 12 --json title --jq .title';
+      expect((await shellApproval('bash_execute', { command }, contextFor())).githubGrant).toBe('read');
+
+      vi.spyOn(sessionScripts, 'sessionScriptRun').mockImplementation(result);
+      expect((await shellApproval('bash_execute', { command }, contextFor())).githubGrant).toBeUndefined();
+    });
+  });
+
+  it('gives no read grant to a chat with no project repositories', async () => {
+    network.setScope([]);
+    const decision = await shellApproval('bash_execute', { command: 'gh pr view 1' }, contextFor());
+
+    expect(decision.githubGrant).toBeUndefined();
+  });
+
+  it('runs inside on the socket, never with the login, and reports each request', async () => {
+    host.proxied = 'echo "seen=$GH_TOKEN"';
+    network.setRequests([read()]);
+
+    const result = await approveAndRun('gh pr view 12');
+
+    expect(network.opened).toHaveBeenCalledWith(expect.anything(), { grant: 'read', writable: [root] });
+    expect(launches()).toEqual([expect.objectContaining({ sandboxed: true, network: READ_LAUNCH })]);
+    expect(result).toContain('seen=b4m-desktop-sandbox-placeholder');
+    expect(result).toContain('token=0');
+    expect(result).not.toContain(FAKE_TOKEN);
+    expect(reports).toEqual([
+      {
+        networkHosts: [{ host: 'api.github.com', allowed: true }],
+        github: {
+          grant: 'read',
+          requests: [
+            { method: 'GET', shape: '/repos/{owner}/{repo}/pulls/{n}', reason: 'read', attached: true, status: 200 },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it('runs again outside a failed call that writes nothing here, after a request it withheld the login from', async () => {
+    host.proxied = 'exit 1';
+    network.setRequests([read({ reason: 'out-of-scope', attached: false, status: 404 })]);
+
+    const result = await approveAndRun('gh pr view 12');
+
+    expect(launches()).toEqual([
+      expect.objectContaining({ sandboxed: true, network: READ_LAUNCH }),
+      expect.not.objectContaining({ network: expect.anything() }),
+    ]);
+    expect(result).toContain('planned-run');
+  });
+
+  it('runs gh piped to jq again outside with no socket and no placeholder, after a withheld request', async () => {
+    host.proxied = 'exit 1';
+    host.planned = 'echo "planned-run sock=${GH_CONFIG_DIR:-none} tok=${GH_TOKEN:-none}"';
+    network.setRequests([read({ reason: 'out-of-scope', attached: false, status: 404 })]);
+
+    const result = await approveAndRun("gh pr view 12 --json title | jq -r '.title'");
+
+    expect(launches()).toEqual([
+      expect.objectContaining({ sandboxed: true, network: READ_LAUNCH }),
+      expect.not.objectContaining({ network: expect.anything() }),
+    ]);
+    expect(result).toContain('planned-run sock=none tok=none');
+  });
+
+  it('keeps a call that also writes here off the read grant', async () => {
+    const decision = await shellApproval('bash_execute', { command: 'gh pr view 12 > pr.txt' }, contextFor());
+
+    expect(decision.githubGrant).toBeUndefined();
+  });
+
+  it('keeps a failure whose requests all carried the login', async () => {
+    host.proxied = 'exit 1';
+    network.setRequests([read({ status: 404 })]);
+
+    await approveAndRun('gh pr view 12');
+
+    expect(launches()).toHaveLength(1);
   });
 });

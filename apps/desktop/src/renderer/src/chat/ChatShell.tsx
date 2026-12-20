@@ -1,8 +1,10 @@
+import type { BulkDeleteRequest } from './BulkDeleteDialog';
 import { draftCanStartOnWeb, isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import Chip from '@mui/joy/Chip';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
 import Snackbar from '@mui/joy/Snackbar';
@@ -48,7 +50,7 @@ import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
 import { servingHostIds, useHostEntries } from '../host/hostRegistry';
 import { composerBlock, isLocalMode, noLocalModels } from './noLocalModels';
-import { closingText, plainText, snippetOf } from '@shared/agentOutcome';
+import { closingText, lastRanModelOf, plainText, snippetOf } from '@shared/agentOutcome';
 import { effectiveContextLimit, occupiedTokens } from '@shared/contextLimit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import type { ModelSettings } from '@shared/modelSettings';
@@ -77,7 +79,7 @@ import {
 } from './paneSessions';
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
-import { useLoop } from './LoopBar';
+import { LoopHeaderControls, useLoop } from './LoopBar';
 import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
 import { AgentsPlace } from './rail/AgentsPlace';
 import { agentsBoard } from './rail/agentsBoard';
@@ -95,6 +97,8 @@ import { STUDIO_STARTING, useStudioSession } from './rail/studioSession';
 import { usePlaceShortcuts } from './rail/shortcuts';
 import { StudioMain } from './rail/StudioPlace';
 import { LibraryMain, LibrarySidebar } from './rail/LibraryPlace';
+import { BobMain } from './bob/BobPlace';
+import { useBobAvailability } from './bob/useBobAvailability';
 import type { LibraryFilter } from './library/libraryFeed';
 import { readSidebarWidth } from './sidebarWidth';
 import type { ModelsInUse } from '../models/InstalledTab';
@@ -102,12 +106,14 @@ import type { ComposerFill } from './composerInput';
 import { ModelsScreen } from '../models/ModelsScreen';
 import { ComposerOllamaNotice } from '../models/OllamaNotRunning';
 import { useModelServers } from '../models/useModelHub';
-import { ConversationIcon, PanelRightIcon, StatsIcon } from './icons';
+import { ConversationIcon, PanelRightIcon, StatsIcon, TemporaryChatIcon } from './icons';
 import { SessionOverflowMenu } from './SessionOverflowMenu';
 import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
 import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
-import { paneDocument, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
+import { artifactVersionIndex, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
+import { ArtifactPane } from './ArtifactPane';
+import { openAt, resolveShown, returnFocus, type ArtifactPaneState } from './artifactPaneState';
 import { StudioPane } from './studio/StudioPane';
 import { StudioProductions } from './studio/productions/StudioProductions';
 import { onOpenProduction } from './studio/productions/productionNavigation';
@@ -181,7 +187,7 @@ import { FilePane, type TextFileView } from './FilePane';
 import { toAttachmentInputs, useAttachmentDraft } from './useAttachments';
 import { useBackgroundProcesses } from './useBackgroundProcesses';
 import { useVideoJobs, VideoJobsContext } from './useVideoJobs';
-import { ArtifactBrowserContext, openArtifactInSessionBrowser } from './ArtifactCard';
+import { ArtifactBrowserContext, ArtifactPaneContext, openArtifactInSessionBrowser } from './ArtifactCard';
 import { WebLinkContext } from './WebResults';
 import { useConversation, useModelCatalog, useSessionStatusFeed, useSessions, type SessionPlacement } from './useChat';
 import { useWebChatModelCatalog } from './useWebChatModelCatalog';
@@ -191,6 +197,8 @@ import { useFileDrop } from './useFileDrop';
 import { skillsSourceFor, useSkills } from './useSkills';
 import { useSessionStartTiming } from './useSessionStartTiming';
 import { SpawnFailureToast } from './SpawnFailureToast';
+import { TemporaryChatToast } from './TemporaryChatToast';
+import { useTemporaryChatLeave } from './useTemporaryChatLeave';
 import { useCreationTools } from './useCreationTools';
 import { OrchestratePill } from './orchestrator/OrchestratePill';
 import { OrchestrateToggle } from './orchestrator/OrchestrateToggle';
@@ -315,6 +323,8 @@ type IntroPhase = 'off' | 'playing' | 'shown';
 /** Key of the Add folder alert for a failure before any chat existed. */
 const NO_CHAT = '';
 
+const BOB_PLACES: readonly Place[] = ['bob'];
+
 /** An Add folder failure, or the warning that came back from a share into a chat that was not open. */
 interface AddFolderAlert {
   text: string;
@@ -325,6 +335,10 @@ interface AddFolderAlert {
 function failure(lead: string, error: unknown): AddFolderAlert {
   const detail = ipcErrorDetail(error);
   return { text: detail ? `${lead}: ${detail}` : lead, color: 'danger' };
+}
+
+function isFulfilledTrue(result: PromiseSettledResult<boolean> | undefined): boolean {
+  return result?.status === 'fulfilled' && result.value;
 }
 
 export function ChatShell({
@@ -377,9 +391,6 @@ export function ChatShell({
     rename,
     renameError,
     clearRenameError,
-    exportSession,
-    exportError,
-    clearExportError,
     apply,
     hasMore,
     loadingMore,
@@ -454,8 +465,15 @@ export function ChatShell({
       }),
     []
   );
+  // A temporary chat is never in `sessions`, so this is what tells it apart from one that is gone.
+  const [temporaryIds, setTemporaryIds] = useState<ReadonlySet<string>>(() => new Set());
+  const rememberTemporary = useCallback(
+    (id: string) => setTemporaryIds(current => (current.has(id) ? current : new Set(current).add(id))),
+    []
+  );
   const openCreatedSession = useCallback(
-    (id: string) => {
+    (id: string, options?: { temporary: true }) => {
+      if (options?.temporary) rememberTemporary(id);
       if (activeId && isSessionDraft(activeId) && readSurface(activeId) === 'orchestrate') {
         writeLayout(id, readLayout(activeId));
         writeSurface(id, 'orchestrate');
@@ -463,7 +481,7 @@ export function ChatShell({
       }
       setActiveId(id);
     },
-    [activeId]
+    [activeId, rememberTemporary]
   );
   const sessionDraft = useSessionDraft(openCreatedSession, reload);
   const persistedId = isSessionDraft(activeId) ? null : activeId;
@@ -517,7 +535,13 @@ export function ChatShell({
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
   const sessionCopy = useSessionCopy(catalog.models);
-  const { copyText, engineOf, notifyFailure } = sessionCopy;
+  const { copyText, engineOf, notifyFailure, exportReply } = sessionCopy;
+  const onExportReply = useCallback(
+    (messageId: string) => {
+      if (ipcSessionId) void exportReply(ipcSessionId, messageId);
+    },
+    [ipcSessionId, exportReply]
+  );
   const agentDevTools = useMemo(() => ({ copyText, engineOf, notifyFailure }), [copyText, engineOf, notifyFailure]);
   const noLocal = localMode ? noLocalModels(catalog) : null;
   // A remote host is signed in to this environment (HostLink checks it), so it offers the same
@@ -626,6 +650,11 @@ export function ChatShell({
     [studioRegion]
   );
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
+  const bobAvailability = useBobAvailability(window.b4m.bob, studioAccountKey);
+  const inBob = place === 'bob' && bobAvailability === 'available';
+  useEffect(() => {
+    if (place === 'bob' && bobAvailability !== null && bobAvailability !== 'available') setPlace(mode);
+  }, [place, bobAvailability, mode]);
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -666,6 +695,20 @@ export function ChatShell({
   const fillComposer = useCallback((text: string) => setComposerFill({ id: ++fillSeq.current, text }), []);
   const clearComposerFill = useCallback(() => setComposerFill(null), []);
   const [composerFocus, setComposerFocus] = useState(0);
+  const temporaryChat = conversation.session?.temporary === true;
+  const temporaryOpen =
+    !!persistedId && (temporaryIds.has(persistedId) || (conversation.session?.id === persistedId && temporaryChat));
+  const reopenTemporary = useCallback(
+    (id: string) => {
+      rememberTemporary(id);
+      setScreen('conversation');
+      setMode('chat');
+      setActiveId(id);
+      setComposerFocus(request => request + 1);
+    },
+    [setMode, rememberTemporary]
+  );
+  const temporaryLeave = useTemporaryChatLeave(persistedId, temporaryOpen, reopenTemporary);
   // Per conversation, like the composer's own drafts: a quote waits in the one it was taken in.
   // One quote at a time - a second Reply replaces the first, so "Regarding:" always names exactly
   // one passage; to discuss a longer stretch, highlight the longer stretch.
@@ -740,10 +783,16 @@ export function ChatShell({
   // The file a link opened, held for the conversation it was opened in so it never follows the
   // user into another one. `requested` is the path as the reply wrote it, which main re-resolves.
   const [openFile, setOpenFile] = useState<{ sessionId: string; requested: string; view: TextFileView } | null>(null);
+  // The artifact pane, bound to its conversation the same way; it and the file pane never show together.
+  const [openArtifact, setOpenArtifact] = useState<
+    (ArtifactPaneState & { opener: HTMLElement | null; focusOnOpen: boolean }) | null
+  >(null);
   const fileSelectionEpoch = useRef(0);
   const showFile = useCallback<ShowFile>(
     (requested, view) => {
-      if (activeId) setOpenFile({ sessionId: activeId, requested, view });
+      if (!activeId) return;
+      setOpenArtifact(null);
+      setOpenFile({ sessionId: activeId, requested, view });
     },
     [activeId]
   );
@@ -859,16 +908,66 @@ export function ChatShell({
       ),
     [conversation.messages]
   );
+  const artifactRows = useRef(artifactsInSession);
+  artifactRows.current = artifactsInSession;
+  const openArtifactPane = useCallback(
+    (key: string, artifactId: string, opener: HTMLElement | null) => {
+      if (!activeId) return;
+      closeFile();
+      setOpenArtifact({ ...openAt(activeId, key, artifactId, artifactRows.current), opener, focusOnOpen: true });
+    },
+    [activeId, closeFile]
+  );
+  const openArtifactNow = useRef(openArtifact);
+  openArtifactNow.current = openArtifact;
+  // Returned after the pane unmounts, once a covering pane has taken `inert` off the conversation.
+  const focusAfterClose = useRef<{ opener: HTMLElement | null } | null>(null);
+  const closeArtifact = useCallback(() => {
+    focusAfterClose.current = { opener: openArtifactNow.current?.opener ?? null };
+    setOpenArtifact(null);
+  }, []);
+  useEffect(() => {
+    if (openArtifact || !focusAfterClose.current) return;
+    returnFocus(focusAfterClose.current.opener, conversationColumn.current);
+    focusAfterClose.current = null;
+  }, [openArtifact]);
+  const artifactOpenFocused = useCallback(
+    () => setOpenArtifact(current => current && { ...current, focusOnOpen: false }),
+    []
+  );
+  const selectArtifactVersion = useCallback(
+    (pinnedId: string | null) => setOpenArtifact(current => current && { ...current, pinnedId }),
+    []
+  );
+  // The overflow menu's item unmounts as it closes, so focus goes back to the menu's own button.
   const openSessionArtifact = useCallback(
     ({ key, artifact }: SessionArtifact) =>
-      openArtifactInSessionBrowser(
-        { title: artifact.title, content: paneDocument(artifact) },
-        activeId,
-        showBrowserPane,
-        request => window.b4m.browser.openArtifact({ ...request, artifactKey: key })
-      ),
-    [activeId, showBrowserPane]
+      openArtifactPane(key, artifact.id, document.querySelector<HTMLElement>('[data-testid="chat-header-menu-btn"]')),
+    [openArtifactPane]
   );
+  // Keyed on this signature and read through artifactRows, so it is rebuilt when the set of versions
+  // changes, not per streamed token, and the memoized turns' cards do not re-render with every token.
+  const artifactSignature = artifactsInSession
+    .map(row => `${row.key}:${row.versions.map(version => version.artifact.id).join(',')}`)
+    .join('|');
+  const artifactPaneContext = useMemo(() => {
+    const index = artifactVersionIndex(artifactRows.current);
+    return {
+      open: (artifactId: string, opener: HTMLElement) => {
+        const at = index.get(artifactId);
+        if (at) openArtifactPane(at.key, artifactId, opener);
+      },
+      versionOf: (artifactId: string) => index.get(artifactId),
+    };
+  }, [artifactSignature, openArtifactPane]);
+  // Settled on its own conversation's transcript only: mid-switch the messages are another one's.
+  const shownArtifact =
+    openArtifact && openArtifact.sessionId === activeId && !opening
+      ? resolveShown(openArtifact, artifactsInSession)
+      : null;
+  useEffect(() => {
+    if (shownArtifact === 'gone') closeArtifact();
+  }, [shownArtifact, closeArtifact]);
 
   const onFilesDropped = useCallback(
     (files: File[]) => {
@@ -1388,6 +1487,25 @@ export function ChatShell({
     },
     [inSessionPlace, viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
+  // A sidebar message hit opens its chat with the find bar on the query. Leaving for a third chat
+  // before it loads drops the request, so it never fires on a later visit.
+  const [pendingFind, setPendingFind] = useState<{
+    sessionId: string;
+    from: string | null;
+    query: string;
+    nonce: number;
+  } | null>(null);
+  if (pendingFind && activeId !== pendingFind.sessionId && activeId !== pendingFind.from) setPendingFind(null);
+  const findNonce = useRef(0);
+  const openMessageResult = useCallback(
+    (sessionId: string, query: string) => {
+      findNonce.current += 1;
+      setPendingFind({ sessionId, from: activeId, query, nonce: findNonce.current });
+      selectSessionInSurface(sessionId);
+    },
+    [activeId, selectSessionInSurface]
+  );
+  const clearPendingFind = useCallback(() => setPendingFind(null), []);
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.
     if (!sessions.some(session => session.id === rootId)) return;
@@ -1421,6 +1539,8 @@ export function ChatShell({
   const pickScene = (scene: PickableScene) => {
     // The first-run intro forces Tavern, so bypass it when the user picks another scene.
     if (scene !== 'tavern') writeIntroSeen();
+    fillWindow.setOn(false);
+    setComposerFocus(request => request + 1);
     changeOrchestratorLayout(singlePaneLayout(scene));
     setOrchestratorSurface('orchestrate');
   };
@@ -1472,7 +1592,9 @@ export function ChatShell({
         : 'No agents yet. Describe the work and it will be split across agents.'
       : conversation.session?.mode === 'code'
         ? 'Describe a task or ask a question'
-        : 'Send a message...';
+        : temporaryChat
+          ? 'Send a temporary message...'
+          : 'Send a message...';
   const panelLayout = sessionPanelLayout(threadRegionWidth, { centeredColumn: !orchestratorShown });
   const panelDocked = panelLayout !== 'overlay';
   const panelShown = panelAvailable && (panelDocked ? panelPrefs.open : panelPopoverOpen);
@@ -1741,6 +1863,8 @@ export function ChatShell({
   useEffect(() => {
     if (settling) return;
     if (draftActive && sessionDraft.session?.mode === mode && screen === 'conversation') return;
+    // A temporary chat is always a Chat, so it stays open only in the Chat place; elsewhere it counts as left.
+    if (temporaryOpen && mode === 'chat') return;
     const open = sessions.find(session => session.id === activeId);
     if (open?.mode === mode) return;
     // A live Claude Code CLI session is always the newest import; landing on it would select a
@@ -1748,7 +1872,17 @@ export function ChatShell({
     const candidate = (session: ChatSessionSummary) =>
       session.mode === mode && (importedInline || !isUntouchedImport(session));
     setActiveId(sessions.find(candidate)?.id ?? null);
-  }, [settling, activeId, sessions, mode, importedInline, draftActive, sessionDraft.session?.mode, screen]);
+  }, [
+    settling,
+    activeId,
+    sessions,
+    mode,
+    importedInline,
+    draftActive,
+    sessionDraft.session?.mode,
+    screen,
+    temporaryOpen,
+  ]);
 
   // The last session open in each session place, so returning to Chat or Code lands where the
   // user left it rather than on the most recent row. Stored with the place itself; see places.ts.
@@ -1781,7 +1915,12 @@ export function ChatShell({
     },
     [sessions, activeSessionMode]
   );
-  usePlaceShortcuts({ onPlace: selectPlace, onToggleSidebar: () => setCollapsed(current => !current) });
+  usePlaceShortcuts({
+    onPlace: next => {
+      if (next !== 'bob' || bobAvailability === 'available') selectPlace(next);
+    },
+    onToggleSidebar: () => setCollapsed(current => !current),
+  });
 
   /**
    * A rail click also drives the sidebar, so a collapsed one is always a click away: any icon
@@ -2098,15 +2237,22 @@ export function ChatShell({
       sessionId: string,
       removeWorktree: boolean,
       nestedIds: readonly string[] = [],
-      nestedWorktreeIds: readonly string[] = []
-    ) => {
+      nestedWorktreeIds: readonly string[] = [],
+      { quiet = false, allowDiscard = true }: { quiet?: boolean; allowDiscard?: boolean } = {}
+    ): Promise<boolean> => {
       const ids = [sessionId, ...nestedIds];
       const pending = pendingDeletions.current;
-      const reportFailure = (message: string) =>
-        setDeleteFailures(current => [...current, { id: sessionId, title: deleteTarget?.title ?? '', message }]);
+      // Quiet for a batch, whose sidebar alert counts the failures instead.
+      const reportFailure = (message: string) => {
+        if (quiet) return;
+        setDeleteFailures(current => [
+          ...current,
+          { id: sessionId, title: sessions.find(session => session.id === sessionId)?.title ?? '', message },
+        ]);
+      };
       if (ids.some(id => pending.has(id))) {
         reportFailure('One of these conversations is already being deleted.');
-        return;
+        return Promise.resolve(false);
       }
       for (const id of ids) pending.add(id);
       setDeletingIds(new Set(pending));
@@ -2118,18 +2264,52 @@ export function ChatShell({
         }
         setActiveId(current => (current && deleted.includes(current) ? null : current));
       };
-      void remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds)
-        .then(settle)
+      return remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds, allowDiscard)
+        .then(deleted => {
+          settle(deleted);
+          return true;
+        })
         .catch((err: unknown) => {
           if (err instanceof Error && 'deleted' in err && Array.isArray(err.deleted)) settle(err.deleted);
           reportFailure(err instanceof Error ? err.message : 'Could not delete the conversation');
+          return false;
         })
         .finally(() => {
           for (const id of ids) pending.delete(id);
           setDeletingIds(new Set(pending));
         });
     },
-    [remove, clearAddFolderAlert, clearDefaultsReadFailure, deleteTarget?.title]
+    [remove, clearAddFolderAlert, clearDefaultsReadFailure, sessions]
+  );
+
+  // Each id is deleted alone, so a selected parent's nested sessions move to the top level.
+  const onDeleteMany = useCallback(
+    async (requests: readonly BulkDeleteRequest[]) => {
+      // An id already being deleted is skipped, not counted as a failure: its own delete settles it.
+      const starting = requests.filter(({ id }) => !pendingDeletions.current.has(id));
+      const deleteGroup = async (removeWorktree: boolean) => {
+        const group = starting.filter(request => request.removeWorktree === removeWorktree);
+        const results = await Promise.allSettled(
+          group.map(({ id, allowDiscard = false }) =>
+            onDelete(id, removeWorktree, [], [], { quiet: true, allowDiscard })
+          )
+        );
+        return group.filter((_, index) => !isFulfilledTrue(results[index])).map(({ id }) => id);
+      };
+      // A shared checkout can only be removed after its other selected owners are deleted.
+      const failed = await deleteGroup(false);
+      return [...failed, ...(await deleteGroup(true))];
+    },
+    [onDelete]
+  );
+
+  const onArchiveMany = useCallback(
+    async (targets: readonly ChatSessionSummary[], archive: boolean) => {
+      const changing = targets.filter(session => !!session.archived !== archive);
+      const results = await Promise.allSettled(changing.map(session => toggleArchived(session)));
+      return changing.filter((_, index) => !isFulfilledTrue(results[index])).map(session => session.id);
+    },
+    [toggleArchived]
   );
 
   function openDeleteDialog(id: string, keepWorktree = false) {
@@ -2240,6 +2420,7 @@ export function ChatShell({
                           tools={creationTools}
                           onPick={fillComposer}
                           syncsWithWeb={blankChatSyncsWithWeb}
+                          temporary={temporaryChat}
                         />
                       ) : undefined
                     }
@@ -2255,6 +2436,7 @@ export function ChatShell({
                       onRegenerate: () => void conversation.regenerate(),
                     })}
                     {...(capabilities.background && { onMove: background.moveToBackground })}
+                    {...(ipcSessionId ? { onExportReply } : {})}
                     {...(capabilities.desktopChat && {
                       onReplyToSelection,
                       onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
@@ -2265,6 +2447,8 @@ export function ChatShell({
                     autoCompaction={conversation.autoCompaction}
                     onCompactStatusInView={setCompactRowInView}
                     scrollToLatest={latestRequest}
+                    openFind={pendingFind?.sessionId === activeId ? pendingFind : null}
+                    onFindConsumed={clearPendingFind}
                     queuedMessages={
                       conversation.queued.length > 0 && (
                         <QueuedMessageList
@@ -2386,6 +2570,7 @@ export function ChatShell({
           nested={deleteNested}
           inspectWorktrees={deleteCapabilities.desktopChat}
           defaultRemoveWorktree={!deleteRequest?.keepWorktree}
+          webChat={deleteTarget?.importOrigin?.kind === 'b4m-web'}
           onDelete={onDelete}
           onClose={() => setDeleteRequest(null)}
         />
@@ -2473,6 +2658,7 @@ export function ChatShell({
           sidebarCollapsed={collapsed}
           onSelect={selectPlaceFromRail}
           needsYou={needsYou}
+          optionalPlaces={bobAvailability === 'available' ? BOB_PLACES : undefined}
           account={account?.({
             status: (
               <TurnDot
@@ -2499,13 +2685,14 @@ export function ChatShell({
               onToggleCollapsed={() => setCollapsed(current => !current)}
             />
           )
-        ) : inAgents ? null : (
+        ) : inAgents || inBob ? null : (
           <SessionList
             sessions={sessions}
             mode={mode}
             loading={loading}
             paging={sessionPaging}
             searchSessions={searchSessions}
+            signedIn={importState?.signedIn}
             activeId={selectedRosterId ?? activeId}
             statuses={statuses}
             prSummaries={prSummaries}
@@ -2513,6 +2700,7 @@ export function ChatShell({
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
             onSelect={selectSessionInSurface}
+            onOpenMessageResult={openMessageResult}
             onCreate={() => void onCreate()}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
@@ -2521,14 +2709,14 @@ export function ChatShell({
             onAddProject={(hostId, directory) => void startOnHost(hostId, directory)}
             hostListings={hostListings}
             onDelete={openDeleteDialog}
+            onDeleteMany={onDeleteMany}
+            onArchiveMany={onArchiveMany}
             onTogglePin={session => void togglePin(session)}
             onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
             onRename={(session, title) => void rename(session, title)}
-            onDownload={session => void exportSession(session)}
+            onExport={(session, format) => void sessionCopy.exportSession(session, format)}
             onCopySession={(session, kind) => void sessionCopy.copy(session, kind)}
-            downloadError={exportError}
-            onDismissDownloadError={clearExportError}
             renameError={renameError}
             onDismissRenameError={clearRenameError}
             userSections={userSections}
@@ -2545,6 +2733,11 @@ export function ChatShell({
                       onOpenSettings={onOpenImportSettings}
                     />
                   )
+                : undefined
+            }
+            onTurnOnWebSync={
+              importState?.signedIn && !webSyncOn && onOpenImportSettings
+                ? () => onOpenImportSettings('b4m-web')
                 : undefined
             }
           />
@@ -2634,6 +2827,8 @@ export function ChatShell({
           onOpenSession={selectSession}
           onOpenStudio={() => selectPlace('studio')}
         />
+      ) : inBob ? (
+        <BobMain api={window.b4m.bob} accountKey={studioAccountKey} />
       ) : (
         <Box
           ref={setStudioRegion}
@@ -2656,30 +2851,44 @@ export function ChatShell({
               sx={{ borderBottom: '1px solid', borderColor: 'divider', display: fillWindow.on ? 'none' : undefined }}
             >
               <Box sx={{ ...contentColumnSx, py: 1.25, display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  {/* A failed open is read-only, the copy last seen included, so its title cannot be renamed. */}
-                  {openFailed && activeSummary ? (
-                    <Typography level="title-sm" noWrap data-testid="chat-session-title">
-                      {activeSummary.title}
-                    </Typography>
-                  ) : conversation.session ? (
-                    presentingStage ? (
-                      <Typography level="title-sm" noWrap data-testid="chat-session-title">
-                        Orchestrator
-                      </Typography>
-                    ) : (
-                      <SessionHeader
-                        title={activeSummary?.title ?? conversation.session.title}
-                        onRename={title =>
-                          void (activeSummary ? rename(activeSummary, title) : conversation.rename(title))
-                        }
-                      />
-                    )
-                  ) : opening ? null : (
-                    <Typography level="title-sm" textColor="text.tertiary">
-                      No conversation open
-                    </Typography>
+                <Box sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 1 }}>
+                  {temporaryChat && !draftActive && !opening && (
+                    <Chip
+                      size="sm"
+                      variant="soft"
+                      color="neutral"
+                      startDecorator={<TemporaryChatIcon size={14} />}
+                      sx={{ flexShrink: 0 }}
+                      data-testid="chat-temporary-chip"
+                    >
+                      Temporary
+                    </Chip>
                   )}
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    {/* A failed open is read-only, the copy last seen included, so its title cannot be renamed. */}
+                    {openFailed && activeSummary ? (
+                      <Typography level="title-sm" noWrap data-testid="chat-session-title">
+                        {activeSummary.title}
+                      </Typography>
+                    ) : conversation.session ? (
+                      presentingStage ? (
+                        <Typography level="title-sm" noWrap data-testid="chat-session-title">
+                          Orchestrator
+                        </Typography>
+                      ) : (
+                        <SessionHeader
+                          title={activeSummary?.title ?? conversation.session.title}
+                          onRename={title =>
+                            void (activeSummary ? rename(activeSummary, title) : conversation.rename(title))
+                          }
+                        />
+                      )
+                    ) : opening ? null : (
+                      <Typography level="title-sm" textColor="text.tertiary">
+                        No conversation open
+                      </Typography>
+                    )}
+                  </Box>
                 </Box>
                 <OrchestrateToggle
                   states={spawnedStates}
@@ -2703,35 +2912,34 @@ export function ChatShell({
                     },
                   }}
                 >
-                  {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
-                    <Box
-                      role="status"
-                      data-testid="loop-header-status"
-                      sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}
+                  {blankChatId && draftActive && draftSession?.mode === 'chat' && (
+                    <Tooltip
+                      size="sm"
+                      variant="soft"
+                      placement="bottom-end"
+                      title={temporaryChat ? 'Turn off temporary chat' : 'Turn on temporary chat'}
                     >
-                      <Button
+                      <IconButton
                         size="sm"
-                        variant="soft"
-                        color={loop.phase === 'paused' ? 'warning' : 'neutral'}
-                        onClick={() => {
-                          if (!panelShown) togglePanel();
-                          if (panelPrefs.collapsed.has('background')) panelPrefs.toggleSection('background');
-                        }}
-                        data-testid="loop-header-open-btn"
+                        variant={temporaryChat ? 'soft' : 'plain'}
+                        color={temporaryChat ? 'primary' : 'neutral'}
+                        aria-pressed={temporaryChat}
+                        aria-label="Temporary chat"
+                        onClick={() => sessionDraft.setTemporary(!temporaryChat)}
+                        data-testid="chat-temporary-toggle-btn"
                       >
-                        Loop {loop.phase}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="plain"
-                        color="neutral"
-                        aria-label="Stop loop"
-                        data-testid="loop-header-stop-btn"
-                        onClick={() => void hostChat.loopCommand(loop.sessionId, 'stop')}
-                      >
-                        Stop
-                      </Button>
-                    </Box>
+                        <TemporaryChatIcon />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                  {loop && (!panelShown || panelPrefs.collapsed.has('background')) && (
+                    <LoopHeaderControls
+                      state={loop}
+                      onOpen={() => {
+                        if (!panelShown) togglePanel();
+                        if (panelPrefs.collapsed.has('background')) panelPrefs.toggleSection('background');
+                      }}
+                    />
                   )}
                   {panelAvailable && (
                     <Tooltip
@@ -2792,13 +3000,26 @@ export function ChatShell({
                   </Tooltip>
                   {persistedId && conversation.session?.id === persistedId && (
                     <SessionOverflowMenu
-                      artifactActions={
-                        capabilities.browser
-                          ? { artifacts: artifactsInSession, onOpen: openSessionArtifact }
+                      onExport={
+                        capabilities.desktopChat
+                          ? format =>
+                              void sessionCopy.exportSession(
+                                { id: persistedId, title: conversation.session?.title ?? '' },
+                                format
+                              )
                           : undefined
                       }
+                      artifactActions={{ artifacts: artifactsInSession, onOpen: openSessionArtifact }}
                       onCopy={kind =>
-                        void sessionCopy.copy({ id: persistedId, model: conversation.session?.model ?? '' }, kind)
+                        void sessionCopy.copy(
+                          {
+                            id: persistedId,
+                            model: conversation.session?.model ?? '',
+                            engine: conversation.session?.engine,
+                            lastModel: lastRanModelOf(conversation.messages),
+                          },
+                          kind
+                        )
                       }
                     />
                   )}
@@ -2908,7 +3129,7 @@ export function ChatShell({
                   onClose={closeDock}
                   scene={sceneConversation ? { skin: ORCHESTRATOR_VIEW_INFO[orchestratorView].detailsSkin } : undefined}
                 >
-                  {thread}
+                  <ArtifactPaneContext.Provider value={artifactPaneContext}>{thread}</ArtifactPaneContext.Provider>
                 </ThreadDock>
               </Box>
 
@@ -3232,6 +3453,7 @@ export function ChatShell({
                     ? { onClick: () => void addFolder(), disabled: opening || openFailed }
                     : null
                 }
+                dictation={{ signedIn: auth?.status === 'signed-in' && !auth.reauthRequired }}
                 sessionMode={conversation.session?.mode ?? 'chat'}
                 suggestion={nextPrompt.suggestion}
                 onSuggestionDismissed={nextPrompt.dismiss}
@@ -3400,6 +3622,25 @@ export function ChatShell({
         />
       )}
 
+      {openArtifact &&
+        openArtifact.sessionId === activeId &&
+        shownArtifact &&
+        shownArtifact !== 'gone' &&
+        screen === 'conversation' &&
+        inSessionPlace && (
+          <ArtifactPane
+            key={openArtifact.sessionId}
+            entry={shownArtifact.entry}
+            shownId={openArtifact.pinnedId}
+            conversation={conversationColumn}
+            onSelect={selectArtifactVersion}
+            onClose={closeArtifact}
+            onOpenInBrowser={openArtifactInBrowserPane}
+            focusOnOpen={openArtifact.focusOnOpen}
+            onOpenFocused={artifactOpenFocused}
+          />
+        )}
+
       {modelOpen && modelAvailable && inSessionPlace && (
         <ModelPane
           engine={modelEngine}
@@ -3424,11 +3665,15 @@ export function ChatShell({
           sessionId={activeId}
           suspended={drop.over || (panelShown && !panelDocked)}
           conversation={studioContainer}
-          historyEnabled={!opening && conversation.session ? conversation.session.historyEnabled === true : null}
+          historyEnabled={
+            !opening && conversation.session && !temporaryChat ? conversation.session.historyEnabled === true : null
+          }
           onHistory={onHistory}
           agentTurn={turnOpen}
         />
       )}
+      {/* Last in the document, so Tab from the composer reaches Undo while the toast is open. */}
+      <TemporaryChatToast {...temporaryLeave} />
     </Box>
   );
 }

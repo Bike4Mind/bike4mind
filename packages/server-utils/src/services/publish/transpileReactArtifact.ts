@@ -14,7 +14,7 @@ import {
   ARTIFACT_MODULE_RUNTIME_FACTORY_SRC,
   createArtifactModuleResolver,
 } from '../../app/utils/reactArtifactModules';
-import { PUBLISH_HOST } from './validateBundle';
+import { PUBLISH_HOST } from './publishHost';
 import {
   PUBLISH_SUPPORTED_DEPENDENCIES,
   ReactArtifactTranspileError,
@@ -719,6 +719,12 @@ function reactRuntimeScriptTags(): string {
 const LUCIDE_WRAPPER_SETUP = `${LUCIDE_WRAPPER_FN}\n  setupLucideWrapper();`;
 
 /**
+ * The `window` object a framing host's `hostHead` must define: `wrap(element)` returns the element
+ * to mount, `onError(error)` hears a failure the bootstrap caught.
+ */
+export const ARTIFACT_HOST_GLOBAL = '__b4mArtifactHost';
+
+/**
  * Assemble the final inert index.html: blessed React runtime scripts + any blessed optional-dep
  * UMDs the artifact imports + a single inline bootstrap that defines the hook/require globals,
  * runs the transpiled component, and mounts it. No eval, no external non-blessed scripts.
@@ -727,11 +733,16 @@ const LUCIDE_WRAPPER_SETUP = `${LUCIDE_WRAPPER_FN}\n  setupLucideWrapper();`;
  * must be a key of PUBLISH_REACT_DEP_SCRIPTS (buildReactArtifactBundle guarantees this via
  * assertPublishableDependencies). Dep UMDs load AFTER the React runtime because they externalize
  * React/ReactDOM/PropTypes (e.g. recharts) and would throw at init otherwise.
+ *
+ * `hostHead` is trusted markup for a host that frames the bundle itself (Desktop), placed ahead of
+ * the runtime scripts, and must define ARTIFACT_HOST_GLOBAL. Publishing never passes it, and the
+ * output without it is unchanged.
  */
 export function assembleReactBundleHtml(input: {
   title: string;
   transpiledCode: string;
   dependencies?: readonly string[];
+  hostHead?: string;
 }): string {
   // hasOwnProperty (not `in`): `in` walks the prototype chain, so a module named `constructor`,
   // `toString`, etc. would falsely match and yield an undefined path/global.
@@ -751,12 +762,17 @@ export function assembleReactBundleHtml(input: {
     .map(d => `,${JSON.stringify(d)}:window.${PUBLISH_REACT_DEP_SCRIPTS[d].global}`)
     .join('');
 
+  const { hostHead } = input;
+  const component = 'React.createElement(__c)';
+  const element = hostHead ? `window.${ARTIFACT_HOST_GLOBAL}.wrap(${component})` : component;
+  const report = hostHead ? `window.${ARTIFACT_HOST_GLOBAL}.onError(e);` : '';
+
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
 <style>html,body{margin:0;padding:0}*{box-sizing:border-box}#root{min-height:100vh}.b4m-artifact-error{color:#b91c1c;background:#fee2e2;padding:12px;border-radius:4px;border-left:4px solid #b91c1c;font-family:monospace;font-size:12px;white-space:pre-wrap}</style>
-${reactRuntimeScriptTags()}${depScriptTags ? '\n' + depScriptTags : ''}
+${hostHead ? `${hostHead}\n` : ''}${reactRuntimeScriptTags()}${depScriptTags ? '\n' + depScriptTags : ''}
 </head><body>
 <div id="root"></div>
 <script>
@@ -772,8 +788,8 @@ ${reactRuntimeScriptTags()}${depScriptTags ? '\n' + depScriptTags : ''}
     ${safeCode}
     var __c=(typeof __DEFAULT_EXPORT__!=='undefined')?__DEFAULT_EXPORT__:null;
     if(!__c){throw new Error('No default-exported component found');}
-    ReactDOM.createRoot(root).render(React.createElement(__c));
-  }catch(e){showError((e&&e.message)||e);}
+    ReactDOM.createRoot(root).render(${element});
+  }catch(e){showError((e&&e.message)||e);${report}}
 })();
 </script>
 </body></html>`;
@@ -792,6 +808,8 @@ export async function buildReactArtifactBundle(input: {
   source: string;
   title: string;
   files?: Record<string, string>;
+  /** See assembleReactBundleHtml. */
+  hostHead?: string;
 }): Promise<{ indexHtml: string }> {
   if (!checkHasDefaultExport(input.source)) {
     // Reject at publish time rather than shipping a bundle that only errors once rendered.
@@ -808,7 +826,14 @@ export async function buildReactArtifactBundle(input: {
     assertPublishableReferences(input.source, entryReferences);
     const dependencies = inlined(packageImports(input.source, entryReferences));
     const transpiledCode = await transpileSingleFile(input.source, analyze);
-    return { indexHtml: assembleReactBundleHtml({ title: input.title, transpiledCode, dependencies }) };
+    return {
+      indexHtml: assembleReactBundleHtml({
+        title: input.title,
+        transpiledCode,
+        dependencies,
+        hostHead: input.hostHead,
+      }),
+    };
   }
 
   const files = input.files ?? {};
@@ -823,5 +848,7 @@ export async function buildReactArtifactBundle(input: {
   }
   const dependencies = inlined([...deps]);
   const transpiledCode = await transpileReactModuleProgram(input.source, reached);
-  return { indexHtml: assembleReactBundleHtml({ title: input.title, transpiledCode, dependencies }) };
+  return {
+    indexHtml: assembleReactBundleHtml({ title: input.title, transpiledCode, dependencies, hostHead: input.hostHead }),
+  };
 }

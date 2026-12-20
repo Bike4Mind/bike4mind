@@ -154,7 +154,7 @@ export class SecurityScanScheduleRepository extends BaseRepository<ISecurityScan
         { stage, scanType },
         { $set: data },
         {
-          new: true,
+          returnDocument: 'after',
           upsert: true,
           setDefaultsOnInsert: true,
         }
