@@ -379,7 +379,11 @@ describe('computed max spend and campaign totals', () => {
     expect(stale.status).toBe(400);
     expect(stale.body).toMatchObject({ field: 'confirmMaxSpend', maxSpend: 105_000, recipients: 210 });
     expect((await activate(id, 105_000)).status).toBe(200);
-    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({ maxCredits: 105_000, recipients: 210 });
+    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({
+      maxCredits: 105_000,
+      recipients: 210,
+      confirmedMaxCredits: 105_000,
+    });
   });
 
   it('re-caps on the delivered recipients when the send completes, never below what was granted', async () => {
@@ -855,6 +859,7 @@ describe('state transitions', () => {
     expect((await GearPromotion.findById(id).lean())?.pool?.maxClaims).toBe(10);
     const raised = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 } });
     expect(raised.body.maxSpend).toBe(20 * 500);
+    expect((await GearPromotion.findById(id).lean())?.pool?.confirmedMaxCredits).toBe(20 * 500);
     expect(mocks.audit).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({
@@ -907,6 +912,10 @@ describe('state transitions', () => {
 
     // A lower first N spends no more than was confirmed: an ordinary best-effort edit.
     expect((await call(route.item, 'PATCH', { query: { id }, body: { firstN: 8 } })).status).toBe(200);
+    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({
+      maxCredits: 4_000,
+      confirmedMaxCredits: 4_000,
+    });
     expect(mocks.audit).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.objectContaining({ action: 'settings.gear_promotion.updated' })
