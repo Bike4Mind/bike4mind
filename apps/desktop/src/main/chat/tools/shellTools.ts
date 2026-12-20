@@ -94,7 +94,7 @@ import {
   withTilde,
   type GitRemoteUrls,
 } from './sandboxRouting';
-import { installDecision, installLaunch } from './sandboxInstalls';
+import { installDecision, installLaunch, installsKeptOutside, installsRunInside } from './sandboxInstalls';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
 import { denialWait, sandboxRunResult, type RunIdentity } from './sandboxRunNote';
 import { wasDeniedRecently } from './sandboxDenialRecord';
@@ -915,15 +915,17 @@ export async function shellApproval(
   // reason to stay outside; without a login, a call that needs one keeps today's route, as with the preference off.
   // `gh auth` signs in, out or switches account, so a login read before it may no longer be the user's.
   if (namesGhAuth(scan)) context.sandboxNetwork?.forgetGithubLogin?.();
-  // npm-family installs run inside with their store and caches writable, or keep the outside route (design 4.10).
-  const installs = proxyCandidate
-    ? installDecision(
+  // npm-family installs keep the outside route until one can finish inside (design 4.10; `installsRunInside`).
+  const installParts = proxyCandidate ? npmFamilyParts(scan) : [];
+  const installs = !proxyCandidate
+    ? null
+    : ((!installsRunInside() ? installsKeptOutside(installParts) : null) ??
+      installDecision(
         command,
-        npmFamilyParts(scan),
+        installParts,
         { roots: context.roots, protectedPaths: context.protectedPaths ?? [] },
         installCallFacts(scan, startDirectory, context.roots)
-      )
-    : null;
+      ));
   const pipTarget = routable && hasPipTargetInstall(scan);
   // The read grant first (design 4.11): a call whose gh parts only read project repositories runs inside with the
   // login kept in the app. `unsandboxed: true` asks for today's route instead, which a call the grant failed needs.
