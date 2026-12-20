@@ -149,7 +149,7 @@ import type {
   TerminalInfo,
   TerminalsChangedEvent,
 } from './terminal';
-import type { UpdateInstallResult, UpdateState } from './update';
+import type { UpdateCheckResult, UpdateInstallResult, UpdateState } from './update';
 import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
@@ -1003,8 +1003,11 @@ export interface DesktopApi {
   setTheme(mode: 'light' | 'dark' | 'system', backgroundColor: string): Promise<void>;
   update: {
     getState(): Promise<UpdateState>;
-    /** Resolves when the check finishes; the OUTCOME arrives on onStateChanged. */
-    check(): Promise<void>;
+    /**
+     * Resolves when the check finishes, with whether it reached the feed. What the feed said
+     * arrives on onStateChanged.
+     */
+    check(): Promise<UpdateCheckResult>;
     download(): Promise<void>;
     /** Hide the "update available" notice for this version only. Arrives back on onStateChanged. */
     dismiss(version: string): Promise<void>;
