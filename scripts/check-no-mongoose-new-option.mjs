@@ -5,7 +5,7 @@
 //
 // Only a literal `new:` key at the top level of that options object is flagged, so unrelated objects
 // with a `new` key (UI state maps, `$set: { new: true }` update payloads) pass. An options object
-// held in a variable is not followed.
+// held in a variable is not followed. Comments and string contents are ignored.
 //
 // Runs from repo-guards.sh (CI, `pnpm verify`, pre-push) and the husky pre-commit, which passes
 // --staged to check the index instead of the working tree.
@@ -40,15 +40,24 @@ function skipLiteral(source, index) {
   return index;
 }
 
-/** `source` with every comment replaced by spaces (newlines kept), so commented-out calls never match. */
-function blankComments(source) {
+/**
+ * `source` with every comment and the inside of every string or template replaced by spaces
+ * (newlines and quote marks kept), so calls named in comments or example strings never match.
+ */
+function blankLiterals(source) {
   let result = '';
   for (let index = 0; index < source.length; ) {
     const skipped = skipLiteral(source, index);
-    const isComment = source[index] === '/' && (source[index + 1] === '/' || source[index + 1] === '*');
-    const chunk = source.slice(index, skipped > index ? skipped : index + 1);
-    result += isComment ? chunk.replace(/[^\n]/g, ' ') : chunk;
-    index += chunk.length;
+    if (skipped === index) {
+      result += source[index];
+      index += 1;
+      continue;
+    }
+    const chunk = source.slice(index, skipped);
+    const isComment = chunk[0] === '/';
+    const blanked = chunk.replace(/[^\n]/g, ' ');
+    result += isComment ? blanked : `${chunk[0]}${blanked.slice(1, -1)}${chunk.at(-1)}`;
+    index = skipped;
   }
   return result;
 }
@@ -106,7 +115,7 @@ function findTopLevelNewKey(text) {
 
 /** 1-based line numbers of every deprecated `new` option found in `source`. */
 export function findNewOptionLines(rawSource) {
-  const source = blankComments(rawSource);
+  const source = blankLiterals(rawSource);
   const lines = [];
   for (const call of source.matchAll(CALL_PATTERN)) {
     const args = splitArguments(source, call.index + call[0].length - 1);

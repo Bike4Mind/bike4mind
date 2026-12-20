@@ -45,4 +45,13 @@ describe('findNewOptionLines', () => {
     ].join('\n');
     expect(findNewOptionLines(source)).toEqual([]);
   });
+
+  it('ignores example update calls inside strings and templates', () => {
+    const source = [
+      "const hint = 'Model.findOneAndUpdate(f, u, { new: true })';",
+      'const doc = `use findByIdAndUpdate(id, u, { new: true }) instead`;',
+      'const real = Model.findOneAndUpdate(f, u, { new: true });',
+    ].join('\n');
+    expect(findNewOptionLines(source)).toEqual([3]);
+  });
 });
