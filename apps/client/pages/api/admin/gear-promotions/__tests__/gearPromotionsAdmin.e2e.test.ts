@@ -19,7 +19,11 @@ import {
 } from '@bike4mind/database';
 import { gearPromotionRepository } from '@bike4mind/database/models/content/GearPromotionModel';
 import { recomputeCampaignPools } from '@bike4mind/server-utils/gearPromotions/campaignPools';
-import { HUMAN_ACTIVATION_REQUIRED, transitionGearPromotion } from '@server/services/gears/promotionAdmin';
+import {
+  HUMAN_ACTIVATION_REQUIRED,
+  recountGearPromotion,
+  transitionGearPromotion,
+} from '@server/services/gears/promotionAdmin';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -71,7 +75,7 @@ const VOICE = 'b4m.voice.call_completed';
 
 let replSet: MongoMemoryReplSet;
 const route = {} as Record<
-  'list' | 'item' | 'activate' | 'pause' | 'resume' | 'end' | 'ceiling' | 'channel' | 'preview',
+  'list' | 'item' | 'activate' | 'recount' | 'pause' | 'resume' | 'end' | 'ceiling' | 'channel' | 'preview',
   Route
 >;
 
@@ -86,6 +90,7 @@ beforeAll(async () => {
   await importRoute('list', () => import('../index'));
   await importRoute('item', () => import('../[id]/index'));
   await importRoute('activate', () => import('../[id]/activate'));
+  await importRoute('recount', () => import('../[id]/recount'));
   await importRoute('pause', () => import('../[id]/pause'));
   await importRoute('resume', () => import('../[id]/resume'));
   await importRoute('end', () => import('../[id]/end'));
@@ -196,7 +201,17 @@ const activate = (id: string, confirmMaxSpend: number, as: Caller = SENDER) =>
 
 describe('sign-in only', () => {
   it('declares every route jwtOnly, so an API key is never a credential for it', () => {
-    for (const name of ['list', 'item', 'activate', 'pause', 'resume', 'end', 'ceiling', 'channel'] as const) {
+    for (const name of [
+      'list',
+      'item',
+      'activate',
+      'recount',
+      'pause',
+      'resume',
+      'end',
+      'ceiling',
+      'channel',
+    ] as const) {
       expect(route[name].options.auth, name).toBe('jwtOnly');
     }
   });
@@ -466,11 +481,176 @@ describe('computed max spend and campaign totals', () => {
     await activate(running.id, 100_000);
     await GearPromotion.updateOne({ _id: ended.id }, { $set: { status: 'ended' } });
     await GearPromotion.updateOne({ _id: running.id }, { $set: { 'granted.credits': 4_000, 'granted.claims': 8 } });
+    await EmailSendAttempt.create({
+      jobId: campaign.id,
+      recipientId: randomUUID(),
+      recipientType: 'user',
+      recipientEmail: `${randomUUID()}@example.com`,
+      trackingToken: randomUUID(),
+      status: 'delivered',
+    });
 
     await recomputeCampaignPools(campaign);
 
     expect((await GearPromotion.findById(ended.id).lean())?.pool?.maxCredits).toBe(100_000);
-    expect((await GearPromotion.findById(running.id).lean())?.pool).toMatchObject({ recipients: 0, maxCredits: 4_000 });
+    expect((await GearPromotion.findById(running.id).lean())?.pool).toMatchObject({ recipients: 1, maxCredits: 4_000 });
+  });
+
+  it('leaves every bonus as it was while the campaign has reached only test addresses', async () => {
+    const campaign = await seedCampaign();
+    const running = await createDraft(campaign);
+    const draft = await createDraft(campaign, { key: 'image-dec20' });
+    await activate(running.id, 100_000);
+    await EmailSendAttempt.create({
+      jobId: campaign.id,
+      recipientId: randomUUID(),
+      recipientType: 'user',
+      recipientEmail: `${randomUUID()}@example.com`,
+      trackingToken: randomUUID(),
+      status: 'delivered',
+      isTestEmail: true,
+    });
+
+    await recomputeCampaignPools(campaign);
+
+    expect((await GearPromotion.findById(running.id).lean())?.pool).toMatchObject({
+      recipients: 200,
+      maxCredits: 100_000,
+    });
+    expect((await GearPromotion.findById(draft.id).lean())?.pool).toMatchObject({
+      recipients: 200,
+      maxCredits: 100_000,
+    });
+  });
+});
+
+describe('recount a running bonus', () => {
+  const deliver = (jobId: string, count: number) =>
+    EmailSendAttempt.insertMany(
+      Array.from({ length: count }, () => ({
+        jobId,
+        recipientId: randomUUID(),
+        recipientType: 'user',
+        recipientEmail: `${randomUUID()}@example.com`,
+        trackingToken: randomUUID(),
+        status: 'delivered',
+      }))
+    );
+  const recount = (id: string, confirmMaxSpend: number, as: Caller = SENDER) =>
+    call(route.recount, 'POST', { query: { id }, body: { confirmMaxSpend }, as });
+
+  // A bonus activated before the confirmed cap existed, whose cap a recount then lowered to one person.
+  const collapsedBonus = async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign);
+    await activate(id, 100_000);
+    await GearPromotion.updateOne(
+      { _id: id },
+      { $set: { 'pool.recipients': 0, 'pool.maxCredits': 500 }, $unset: { 'pool.confirmedMaxCredits': 1 } }
+    );
+    await deliver(campaign.id, 5);
+    await EmailJob.updateOne({ _id: campaign.id }, { $set: { status: 'completed' } });
+    return { campaign, id };
+  };
+
+  it('restores the cap to the delivered count on the typed confirmation, audited strictly', async () => {
+    const { campaign, id } = await collapsedBonus();
+
+    const stale = await recount(id, 500);
+    expect(stale.status).toBe(400);
+    expect(stale.body).toMatchObject({ field: 'confirmMaxSpend', maxSpend: 2_500, recipients: 5 });
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(500);
+
+    const restored = await recount(id, 2_500);
+    expect(restored.status).toBe(200);
+    expect(restored.body).toMatchObject({ status: 'active', recipients: 5, maxSpend: 2_500 });
+    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({
+      recipients: 5,
+      maxCredits: 2_500,
+      confirmedMaxCredits: 2_500,
+    });
+    expect(mocks.audit).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'settings.gear_promotion.max_spend_recounted',
+        changes: [{ field: 'maxSpend', before: 500, after: 2_500 }],
+      })
+    );
+
+    // A later completion recount keeps it, and can take it no higher than what was just confirmed.
+    await deliver(campaign.id, 3);
+    await recomputeCampaignPools(campaign);
+    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({ recipients: 8, maxCredits: 2_500 });
+  });
+
+  it('recounts a paused bonus and keeps it paused', async () => {
+    const { id } = await collapsedBonus();
+    await call(route.pause, 'POST', { query: { id } });
+    const restored = await recount(id, 2_500);
+    expect(restored.status).toBe(200);
+    expect(restored.body.status).toBe('paused');
+  });
+
+  it('needs email:send', async () => {
+    const { id } = await collapsedBonus();
+    const refused = await recount(id, 2_500, MANAGER);
+    expect(refused.status).toBe(403);
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(500);
+  });
+
+  it('refuses an agent or a sender without email:send even when the service is called directly', async () => {
+    const { id } = await collapsedBonus();
+    for (const actor of ['apiKey', 'mcp', 'chat'] as const) {
+      await expect(
+        recountGearPromotion({
+          id,
+          sender: { actor, mayBroadSend: true },
+          confirmMaxSpend: 2_500,
+          audit: async () => {},
+        })
+      ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { errorCode: HUMAN_ACTIVATION_REQUIRED } });
+    }
+    await expect(
+      recountGearPromotion({
+        id,
+        sender: { actor: 'session', mayBroadSend: false },
+        confirmMaxSpend: 2_500,
+        audit: async () => {},
+      })
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(500);
+  });
+
+  it('refuses a draft or an ended bonus', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign);
+    expect((await recount(id, 100_000)).status).toBe(409);
+    await activate(id, 100_000);
+    await call(route.end, 'POST', { query: { id } });
+    expect((await recount(id, 100_000)).status).toBe(409);
+  });
+
+  it('stays within the platform safety ceiling', async () => {
+    const { id } = await collapsedBonus();
+    await AdminSettings.create({ settingName: 'gearPromotionMaxPool', settingValue: '2000' });
+    const refused = await recount(id, 2_500);
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe('This bonus could spend 2500; the platform limit is 2000.');
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(500);
+  });
+
+  it('never sets the cap below what was granted', async () => {
+    const { id } = await collapsedBonus();
+    await GearPromotion.updateOne({ _id: id }, { $set: { 'granted.credits': 3_000, 'granted.claims': 6 } });
+    expect((await recount(id, 3_000)).status).toBe(200);
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(3_000);
+  });
+
+  it('leaves the cap as it was when the strict audit fails', async () => {
+    const { id } = await collapsedBonus();
+    mocks.audit.mockRejectedValueOnce(new Error('audit store down'));
+    await expect(recount(id, 2_500)).rejects.toThrow('audit store down');
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(500);
   });
 });
 
