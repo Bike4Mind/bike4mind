@@ -96,7 +96,7 @@ else
 fi
 check user-lookup-projection node scripts/check-user-lookup-projection.mjs
 check no-mongo-timeoutms bash scripts/check-no-mongo-timeoutms.sh
-check no-mongoose-new-option bash scripts/check-no-mongoose-new-option.sh
+check no-mongoose-new-option node scripts/check-no-mongoose-new-option.mjs
 check no-overlay-literals bash scripts/check-no-overlay-literals.sh
 # Mirrors the husky pre-commit guard so a `--no-verify` bypass is still caught.
 check_with_base no-control-bytes bash scripts/check-no-control-bytes.sh --changed "$base"

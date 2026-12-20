@@ -62,7 +62,7 @@ fi
 
 # Check staged source for the deprecated Mongoose `new` option
 echo "Running Mongoose new-option check..."
-if ! bash scripts/check-no-mongoose-new-option.sh --staged; then
+if ! node scripts/check-no-mongoose-new-option.mjs --staged; then
   FINAL_EXIT_CODE=1
 fi
 
