@@ -125,7 +125,7 @@ import type {
 } from '@shared/chat';
 import {
   OUTBOUND_WRITE_RULE,
-  SANDBOX_ESCAPE_RULE,
+  OUTSIDE_SANDBOX_RULE,
   isDesktopWideShellRule,
   type RememberedLaunch,
 } from '@shared/permissions';
@@ -268,6 +268,7 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { loadProjectKit } from './productions/projectKit';
 import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
@@ -327,6 +328,9 @@ import { findStaleResults, historyRounds, sentHistory, toolResultContent } from 
 import { stalePlanReminder, unfinishedPlanReminder } from './planReminder';
 import { buildExploreContext, shouldOfferExplore } from './explore';
 import { MediaApiClient, type MediaRun } from './media/MediaApiClient';
+import type { BobApiClient } from '../bob/BobApiClient';
+import type { BobAvailability } from '@shared/bob';
+import { bobSleep } from './tools/bobTools';
 import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
@@ -476,6 +480,7 @@ import {
   type ToolReporter,
   type ToolSchema,
   type WebContext,
+  type BobContext,
 } from './tools/types';
 import {
   appendLiveToolChange,
@@ -823,6 +828,12 @@ export interface ChatServiceDeps {
   dependencies?: DependencyInstaller;
   /** A checkout kept ready per recently used project, so cutting a worktree is a switch. */
   spareWorktrees?: SpareWorktrees;
+  /** Bob for agents. Absent in tests; the Bob tools are then not offered. */
+  bob?: {
+    peekAvailability(): BobAvailability | undefined;
+    client(): BobApiClient | null;
+    baseUrl(): string;
+  };
   /** Where generated images and audio land. Absent in tests, which then have no generation tools. */
   media?: MediaStore;
   /**
@@ -831,7 +842,7 @@ export interface ChatServiceDeps {
    */
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
-  directModes?: Pick<DirectModeStore, 'read'>;
+  directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -1879,6 +1890,15 @@ export class ChatService {
     return this.deps.store.create(await this.startModel(catalog.models), { productionId, title });
   }
 
+  /** The model createDirectedSession would start on now, with its catalog entry, for the Direct estimate. */
+  async directorModel(): Promise<{ id: string; option?: ChatModelOption } | null> {
+    const catalog = await this.listModels();
+    const id = await this.startModel(catalog.models);
+    if (!id) return null;
+    const option = findModelOption(catalog.models, id);
+    return option ? { id, option } : { id };
+  }
+
   /**
    * Whether a new chat's first send can only run here (an attachment or a skill, which
    * linkedSendBlocker would refuse in a synced chat), so the chat cannot start on the web. Read
@@ -2914,7 +2934,8 @@ export class ChatService {
     if (serverRun && policy.budgetCredits === undefined) {
       return {
         ok: false,
-        error: 'This run started without a budget. Turn Orchestrate off and on to start a budgeted run.',
+        error:
+          'This run started without a budget. Enable "Ask for a credit budget" in Settings > Agents and code, then turn Orchestrate off and on.',
       };
     }
     if (serverRun) {
@@ -3840,7 +3861,7 @@ export class ChatService {
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
   }
 
-  /** `alsoDeleting` are nested sessions deleted with this one, so they do not count as owners. */
+  /** `alsoDeleting` are other chats selected for deletion, so they do not count as owners in the preview. */
   async inspectSessionWorktreeRemoval(sessionId: string, alsoDeleting: readonly string[] = []) {
     const session = await this.deps.store.get(sessionId);
     // The scan parses every stored conversation; most deletes have no app worktree to inspect.
@@ -4787,6 +4808,7 @@ export class ChatService {
         memory: undefined,
         skills: undefined,
         web: undefined,
+        bob: undefined,
         patchEdits: false,
         ask: false,
         attended: true,
@@ -6021,12 +6043,18 @@ export class ChatService {
               })
           : {};
       const localSteps = localDirectSteps(directModes);
+      const directVoice =
+        productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
+          ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
+          : undefined;
       const production: ProductionToolContext | undefined =
         api && productionId
           ? {
               compositionId: productionId,
               client: new ProductionsClient(api),
-              ...(localSteps.length > 0 ? { local: localProductionContext(api, directModes) } : {}),
+              ...(localSteps.length > 0
+                ? { local: localProductionContext(api, directModes, undefined, directVoice) }
+                : {}),
             }
           : undefined;
       if (productionId && !production) {
@@ -6035,9 +6063,12 @@ export class ChatService {
         );
       }
       // Read per turn, so a brief or step change made in the editor reaches the next turn.
-      const directorBriefing = production
-        ? await loadDirectorBriefing(production, line => this.deps.logger.warn(line))
-        : undefined;
+      const [directorBriefing, projectKit] = production
+        ? await Promise.all([
+            loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
+            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line)),
+          ])
+        : [undefined, undefined];
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -6049,6 +6080,7 @@ export class ChatService {
             log: line => this.deps.logger.warn(line),
           })
         : undefined;
+      const bob = this.buildBobContext();
       // Started now and awaited where the tool list is built, so it overlaps the reads below.
       // Asked every turn that can generate, from a short cache: a server with no video model gets
       // no generate_video at all rather than one that fails when called.
@@ -6211,6 +6243,7 @@ export class ChatService {
               memory: !!memory,
               skills: !!skills,
               web: !!web,
+              bob: !!bob,
               // See ToolDefinition.interactive.
               ask,
               suggestions: !session.origin && !orchestrating,
@@ -6361,7 +6394,8 @@ export class ChatService {
           production && toolsSupported ? production.compositionId : undefined,
           directorBriefing,
           localSteps,
-          production && toolsSupported ? getLinkedFolder(production.compositionId) : null
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
+          projectKit
         );
       wire.unshift(
         deferred
@@ -6370,7 +6404,8 @@ export class ChatService {
               production ? production.compositionId : undefined,
               directorBriefing,
               localSteps,
-              production ? getLinkedFolder(production.compositionId) : null
+              production ? getLinkedFolder(production.compositionId) : null,
+              projectKit
             )
           : systemMessage()
       );
@@ -6776,6 +6811,7 @@ export class ChatService {
                 memory,
                 skills,
                 web,
+                bob,
                 patchEdits,
                 ask,
                 attended,
@@ -7504,6 +7540,7 @@ export class ChatService {
       memory: MemoryStore | undefined;
       skills: SkillContext | undefined;
       web: WebContext | undefined;
+      bob: BobContext | undefined;
       /** Whether this turn's model edits with apply_patch rather than file_edit and file_write. */
       patchEdits: boolean;
       /** Whether a user is present to answer an ask_user card. */
@@ -7549,6 +7586,7 @@ export class ChatService {
       memory,
       skills,
       web,
+      bob,
       patchEdits,
       ask,
       attended,
@@ -7735,6 +7773,7 @@ export class ChatService {
           ...(memory ? { memory } : {}),
           ...(skills ? { skills } : {}),
           ...(web ? { web } : {}),
+          ...(bob ? { bob } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn
           // the user did not type nobody can have asked for the change.
@@ -10061,6 +10100,19 @@ export class ChatService {
     };
   }
 
+  /**
+   * The Bob tools' door, only when this server serves Bob for the signed-in account. Reads the
+   * cached answer and never waits on the probe, so a reply is not held up; the tools appear from
+   * the turn after the probe lands.
+   */
+  private buildBobContext(): BobContext | undefined {
+    const bob = this.deps.bob;
+    if (!bob || bob.peekAvailability() !== 'available') return undefined;
+    const client = bob.client();
+    if (!client) return undefined;
+    return { client, baseUrl: bob.baseUrl(), payer: currentBillingPayer, sleep: bobSleep };
+  }
+
   /** The conversation's approval mode, or undefined (with a warning) when it cannot be read. */
   private async currentApprovalMode(sessionId: string): Promise<ChatApprovalMode | undefined> {
     if (!this.deps.approvalLog) return undefined;
@@ -10480,12 +10532,15 @@ export class ChatService {
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
     // An ask rule outranks any allow, so a rule saved from its card would never apply.
-    const canSaveSandboxEscape =
-      !decided.sandboxEscapeRule && !floorHeld && !prompt.irreversible && isOutsideSandboxShell(call.name, prompt);
+    const canSaveOutsideSandbox =
+      !decided.outsideSandboxRule &&
+      !floorHeld &&
+      !prompt.irreversible &&
+      (prompt.sessionScriptOutside || (!decided.sandboxEscapeRule && isOutsideSandboxShell(call.name, prompt)));
     const canSaveOutboundWrite =
       !decided.outboundWriteRule && !floorHeld && !prompt.irreversible && isShellOutboundWrite(call.name, prompt);
     const desktopWideRules = [
-      ...(canSaveSandboxEscape ? [SANDBOX_ESCAPE_RULE] : []),
+      ...(canSaveOutsideSandbox ? [OUTSIDE_SANDBOX_RULE] : []),
       ...(canSaveOutboundWrite ? [OUTBOUND_WRITE_RULE] : []),
     ];
     const everywhere =
@@ -10559,7 +10614,10 @@ export class ChatService {
             }
             if (
               prompt.irreversible ||
-              (intrinsicAllowOnce && !again.sandboxEscapeRule && !again.outboundWriteRule) ||
+              (intrinsicAllowOnce &&
+                !again.sandboxEscapeRule &&
+                !again.outsideSandboxRule &&
+                !again.outboundWriteRule) ||
               askedByRule ||
               again.decision.verdict !== 'allow'
             )
@@ -12684,6 +12742,7 @@ function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatAppr
   const { decision, parts, verdict, partRules, perPart, standing, namedSite } = decided;
   const steps = new Set(decision.parts.map(part => part.step));
   if (verdict.decision === 'allow' && steps.has('allow-rule')) return { decidedBy: ruleDecider(verdict.rule) };
+  if (decided.outsideSandboxRule) return { decidedBy: ruleDecider(decided.outsideSandboxRule) };
   if (decided.sandboxEscapeRule) return { decidedBy: ruleDecider(decided.sandboxEscapeRule) };
   if (decided.outboundWriteRule) return { decidedBy: ruleDecider(decided.outboundWriteRule) };
   if (standing) return { decidedBy: { kind: 'chat-allowance' }, standing };

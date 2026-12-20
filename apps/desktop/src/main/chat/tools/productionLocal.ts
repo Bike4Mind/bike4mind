@@ -131,7 +131,15 @@ export async function localTake(
   const { fileId } = await make(
     production,
     composition,
-    { step: 'images', shotId: shot.id, prompt: shot.prompt, durationSeconds: shotSeconds(shot) },
+    {
+      step: 'images',
+      shotId: shot.id,
+      prompt: shot.prompt,
+      ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
+      // A rendered key frame lays out these words; a diffusion backend uses only the prompt.
+      options: { title: shot.title, description: shot.description, intent: shot.intent },
+      durationSeconds: shotSeconds(shot),
+    },
     signal
   );
   await patchShot(
@@ -220,7 +228,13 @@ async function localVoiceover(
       const result = await make(
         production,
         composition,
-        { step: 'voiceover', shotId: shot.id, line: shot.voiceLine, durationSeconds: durationMs / 1000 },
+        {
+          step: 'voiceover',
+          shotId: shot.id,
+          line: shot.voiceLine,
+          durationSeconds: durationMs / 1000,
+          ...(production.local.voice ? { options: { voice: production.local.voice } } : {}),
+        },
         signal
       );
       made.push({

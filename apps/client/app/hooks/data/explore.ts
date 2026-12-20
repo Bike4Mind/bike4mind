@@ -1,0 +1,166 @@
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { api } from '@/app/contexts/ApiContext';
+import type { ExploreItem, ExploreReactionCounts, ExploreReactionType, ExploreResponse } from '@bike4mind/common';
+import {
+  DEFAULT_EXPLORE_PERIOD,
+  DEFAULT_EXPLORE_TAB,
+  type ExploreSearch,
+} from '@client/app/components/explore/exploreSearch';
+
+export const EXPLORE_PAGE_SIZE = 24;
+const EXPLORE_KEY = 'explore';
+
+/** Query string for GET /api/explore. Defaults are sent explicitly so the cache key and request agree. */
+export function buildExploreParams(search: ExploreSearch, skip: number): URLSearchParams {
+  const params = new URLSearchParams({
+    tab: search.tab ?? DEFAULT_EXPLORE_TAB,
+    period: search.period ?? DEFAULT_EXPLORE_PERIOD,
+    limit: String(EXPLORE_PAGE_SIZE),
+    skip: String(skip),
+  });
+  if (search.lens) params.set('lens', search.lens);
+  if (search.tag) params.set('tag', search.tag);
+  if (search.q) params.set('q', search.q);
+  return params;
+}
+
+/** Explore's pages, one infinite query per filter. Only the first page carries the rail. */
+export function useExplorePages(search: ExploreSearch) {
+  const { tab, period, lens, tag, q } = search;
+  return useInfiniteQuery({
+    queryKey: [EXPLORE_KEY, { tab, period, lens, tag, q }],
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) => {
+      const response = await api.get<ExploreResponse>(`/api/explore?${buildExploreParams(search, pageParam)}`);
+      return response.data;
+    },
+    getNextPageParam: lastPage => lastPage.nextSkip ?? undefined,
+    placeholderData: keepPreviousData,
+    // A failed page is retried only by the user ("Try again" / "Load more"), never in a loop.
+    retry: false,
+  });
+}
+
+export type ToggleReactionInput = { type: ExploreReactionType; on: boolean };
+type ReactionState = { reactionCounts: ExploreReactionCounts; myReactions: ExploreReactionType[] };
+type ExplorePages = InfiniteData<ExploreResponse>;
+
+export const REACTION_FAILED_MESSAGE = "Couldn't save your reaction. Try again.";
+
+function toggled(item: ReactionState, type: ExploreReactionType, on: boolean): ReactionState {
+  const had = item.myReactions.includes(type);
+  if (had === on) return { reactionCounts: item.reactionCounts, myReactions: item.myReactions };
+  const delta = on ? 1 : -1;
+  return {
+    reactionCounts: { ...item.reactionCounts, [type]: Math.max(0, item.reactionCounts[type] + delta) },
+    myReactions: on ? [...item.myReactions, type] : item.myReactions.filter(mine => mine !== type),
+  };
+}
+
+function patchItem(pages: ExplorePages | undefined, publicId: string, patch: (item: ExploreItem) => ReactionState) {
+  if (!pages) return pages;
+  return {
+    ...pages,
+    pages: pages.pages.map(page => ({
+      ...page,
+      items: page.items.map(item => (item.publicId === publicId ? { ...item, ...patch(item) } : item)),
+    })),
+  };
+}
+
+const reactionMutationKey = (publicId: string) => ['explore-reaction', publicId];
+
+/**
+ * Per client, the reaction state the server last confirmed for each page that has toggles in flight.
+ * A failed toggle is undone by replaying the still-pending toggles onto it, never by inverting the
+ * cache, which may hold an earlier toggle that has also failed.
+ */
+const confirmedReactions = new WeakMap<QueryClient, Map<string, ReactionState>>();
+
+function confirmedFor(queryClient: QueryClient) {
+  let confirmed = confirmedReactions.get(queryClient);
+  if (!confirmed) {
+    confirmed = new Map();
+    confirmedReactions.set(queryClient, confirmed);
+  }
+  return confirmed;
+}
+
+function findCachedReactions(queryClient: QueryClient, publicId: string): ReactionState | undefined {
+  for (const [, pages] of queryClient.getQueriesData<ExplorePages>({ queryKey: [EXPLORE_KEY] })) {
+    const found = pages?.pages.flatMap(page => page.items).find(item => item.publicId === publicId);
+    if (found) return { reactionCounts: found.reactionCounts, myReactions: found.myReactions };
+  }
+  return undefined;
+}
+
+type ToggleContext = { token: symbol };
+
+/**
+ * Give (`on`) or take back a reaction on one page. Every cached Explore list shows it at once; a failure
+ * undoes just that toggle and says so. Requests for one page run in order (the mutation scope), so a
+ * slow PUT can never land after the DELETE that followed it. The last answer replaces the guess,
+ * without a refetch that would reorder the list.
+ */
+export function useToggleReaction(publicId: string) {
+  const queryClient = useQueryClient();
+  const mutationKey = reactionMutationKey(publicId);
+  const patchAll = (patch: (item: ExploreItem) => ReactionState) =>
+    queryClient.setQueriesData<ExplorePages>({ queryKey: [EXPLORE_KEY] }, pages => patchItem(pages, publicId, patch));
+
+  return useMutation({
+    mutationKey,
+    scope: { id: `explore-reaction:${publicId}` },
+    mutationFn: async ({ type, on }: ToggleReactionInput) => {
+      const path = `/api/publish/artifacts/${encodeURIComponent(publicId)}/reactions/${type}`;
+      const response = on ? await api.put<ReactionState>(path) : await api.delete<ReactionState>(path);
+      return response.data;
+    },
+    // No cancelQueries: it would also cancel a next-page fetch, and the answer is written back anyway.
+    onMutate: ({ type, on }): ToggleContext => {
+      const confirmed = confirmedFor(queryClient);
+      // Nothing else in flight: the cache is what the server last said.
+      if (!confirmed.has(publicId)) {
+        const current = findCachedReactions(queryClient, publicId);
+        if (current) confirmed.set(publicId, current);
+      }
+      patchAll(item => toggled(item, type, on));
+      return { token: Symbol(publicId) };
+    },
+    onError: (_error, _input, context) => {
+      const confirmed = confirmedFor(queryClient);
+      const base = confirmed.get(publicId);
+      // Still-pending toggles, in the order they were made, minus the one that just failed.
+      const pending = queryClient
+        .getMutationCache()
+        .findAll({ mutationKey, status: 'pending' })
+        .filter(mutation => (mutation.state.context as ToggleContext | undefined)?.token !== context?.token)
+        .map(mutation => mutation.state.variables as ToggleReactionInput);
+      if (base) {
+        const intended = pending.reduce((state, { type, on }) => toggled(state, type, on), base);
+        patchAll(() => intended);
+      }
+      if (pending.length === 0) confirmed.delete(publicId);
+      toast.error(REACTION_FAILED_MESSAGE);
+    },
+    onSuccess: state => {
+      const confirmed = confirmedFor(queryClient);
+      const answer = { reactionCounts: state.reactionCounts, myReactions: state.myReactions };
+      // A later toggle on this page is still queued: its own answer will be the final word.
+      if (queryClient.isMutating({ mutationKey }) > 1) {
+        confirmed.set(publicId, answer);
+        return;
+      }
+      confirmed.delete(publicId);
+      patchAll(() => answer);
+    },
+  });
+}

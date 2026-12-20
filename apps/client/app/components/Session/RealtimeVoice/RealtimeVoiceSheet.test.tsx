@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { RealtimeVoiceSheet, type RealtimeVoiceSheetProps } from './RealtimeVoiceSheet';
-import { REALTIME_VOICES } from './realtimeVoices';
+import { DEFAULT_REALTIME_VOICES } from './realtimeVoices';
 
 class FakeAudio {
   static instances: FakeAudio[] = [];
@@ -36,11 +36,11 @@ const handlers = {
   onSamplePlaying: vi.fn(),
 };
 
-const [DEFAULT_VOICE, SARAH, RIVER] = REALTIME_VOICES;
+const [DEFAULT_VOICE, SARAH, RIVER] = DEFAULT_REALTIME_VOICES;
 
 const baseProps: RealtimeVoiceSheetProps = {
   open: true,
-  voices: REALTIME_VOICES,
+  voices: DEFAULT_REALTIME_VOICES,
   selectedId: null,
   ...handlers,
 };
@@ -121,6 +121,18 @@ describe('RealtimeVoiceSheet', () => {
     fireEvent.click(card(null));
     expect(FakeAudio.instances).toHaveLength(0);
     expect(handlers.onSamplePlaying).not.toHaveBeenCalledWith(true);
+  });
+
+  it('plays the Default card sample when the admin list gives it one', () => {
+    const sampleUrl = 'https://storage.googleapis.com/samples/roger.mp3';
+    renderSheet({ voices: [{ ...DEFAULT_VOICE, sampleUrl }, SARAH], selectedId: null });
+    expect(screen.getByTestId('realtime-voice-sheet-hint')).toHaveTextContent(/^Tap to hear Default$/);
+
+    fireEvent.click(card(null));
+
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(FakeAudio.instances[0].src).toBe(sampleUrl);
+    expect(handlers.onSamplePlaying).toHaveBeenLastCalledWith(true);
   });
 
   it('only invites a tap on the chosen voice, with no note on when it takes over', () => {

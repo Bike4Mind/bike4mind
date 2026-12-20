@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatToolCall, ChatImageActionResult, ChatMedia, ChatDiff, ChatToolStatus } from '@shared/chat';
-import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE, OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { ToolCallList } from './ToolCallList';
 import { useExportApprovalLogRequest } from './exportApprovalLogRequests';
@@ -885,6 +885,11 @@ describe('the approval split button', () => {
       { approvalOnceOnly: true, approvalRules: [SANDBOX_ESCAPE_RULE, OUTBOUND_WRITE_RULE] },
       { decision: 'always', everywhere: true, everywhereRule: OUTBOUND_WRITE_RULE },
     ],
+    [
+      `everywhere-${OUTSIDE_SANDBOX_RULE}`,
+      { approvalOnceOnly: true, approvalRules: [OUTBOUND_WRITE_RULE, OUTSIDE_SANDBOX_RULE] },
+      { decision: 'always', everywhere: true, everywhereRule: OUTSIDE_SANDBOX_RULE },
+    ],
   ] satisfies Array<[string, Partial<ChatToolCall> | undefined, object]>)(
     'answers %s with the matching approval scope',
     async (action, rules, answer) => {
@@ -912,9 +917,13 @@ describe('the approval split button', () => {
           );
           if (call.approvalOnceOnly) {
             expect(get('chat-tool-approve-once').textContent).toBe('Allow once');
-            expect(get(`chat-tool-approve-${action}`).textContent).toBe(
-              separateRules ? 'Always allow sending data' : 'Always allow'
-            );
+            const label =
+              action === `everywhere-${OUTSIDE_SANDBOX_RULE}`
+                ? 'Always allow outside the sandbox'
+                : separateRules
+                  ? 'Always allow sending data'
+                  : 'Always allow';
+            expect(get(`chat-tool-approve-${action}`).textContent).toBe(label);
           }
         }
         await act(async () => get(`chat-tool-approve-${action}`).click());
@@ -1367,12 +1376,15 @@ describe('why an approval card asks', () => {
     const floor = { by: 'floor', reason: 'It force-pushes.' } as const;
 
     it('says an always-ask shell card covers the exact command', async () => {
-      expect(await primaryLabel(shellCall({ approvalWhy: floor }))).toBe('Allow this exact command in this chat');
+      const call = shellCall({ approvalWhy: floor });
+      expect(await primaryLabel(call)).toBe('Allow in this chat');
+      expect(markup([call])).toContain('covers only this exact command');
     });
 
     it('says an always-ask card for another tool covers the exact call', async () => {
       const call = awaiting({ name: 'session_delete', approvalWhy: floor });
-      expect(await primaryLabel(call)).toBe('Allow this exact call in this chat');
+      expect(await primaryLabel(call)).toBe('Allow in this chat');
+      expect(markup([call])).toContain('covers only this exact call');
     });
 
     it('keeps "Allow in this chat" on a card any other step raised, and on one the mode raised', async () => {

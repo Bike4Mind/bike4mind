@@ -35,6 +35,7 @@ describe('assertRealtimeAgentReady', () => {
     await expect(assertRealtimeAgentReady('key', 'agent-1', fetchImpl)).resolves.toEqual({
       voiceOverride: false,
       liveVoiceLabels: [],
+      supportedVoices: [],
     });
     expect(fetchImpl).toHaveBeenCalledWith('https://api.elevenlabs.io/v1/convai/agents/agent-1', {
       method: 'GET',
@@ -59,12 +60,14 @@ describe('assertRealtimeAgentReady', () => {
     await expect(assertRealtimeAgentReady('key', 'agent-on', on)).resolves.toEqual({
       voiceOverride: true,
       liveVoiceLabels: [],
+      supportedVoices: [],
     });
 
     const off = vi.fn().mockResolvedValue(json(readyAgent({ voice: false })));
     await expect(assertRealtimeAgentReady('key', 'agent-off', off)).resolves.toEqual({
       voiceOverride: false,
       liveVoiceLabels: [],
+      supportedVoices: [],
     });
 
     const missing = vi
@@ -73,22 +76,31 @@ describe('assertRealtimeAgentReady', () => {
     await expect(assertRealtimeAgentReady('key', 'agent-none', missing)).resolves.toEqual({
       voiceOverride: false,
       liveVoiceLabels: [],
+      supportedVoices: [],
     });
   });
 
-  it("lists the labels of the agent's supported voices, skipping any without one", async () => {
+  it("lists the agent's supported voices with their ids, skipping any without a label", async () => {
     const agent = readyAgent();
     const withVoices = {
       ...agent,
       conversation_config: {
         ...agent.conversation_config,
-        tts: { supported_voices: [{ label: 'Sarah' }, { label: '' }, {}, { label: 'Roger' }] },
+        tts: {
+          supported_voices: [
+            { label: 'Sarah', voice_id: 'sarah-id' },
+            { label: '', voice_id: 'blank-id' },
+            {},
+            { label: 'Roger', voice_id: '' },
+          ],
+        },
       },
     };
     const fetchImpl = vi.fn().mockResolvedValue(json(withVoices));
     await expect(assertRealtimeAgentReady('key', 'agent-1', fetchImpl)).resolves.toEqual({
       voiceOverride: false,
       liveVoiceLabels: ['Sarah', 'Roger'],
+      supportedVoices: [{ label: 'Sarah', voiceId: 'sarah-id' }, { label: 'Roger' }],
     });
   });
 
@@ -98,6 +110,7 @@ describe('assertRealtimeAgentReady', () => {
     await expect(assertRealtimeAgentReady('key', 'agent-1', fetchImpl, 1000)).resolves.toEqual({
       voiceOverride: true,
       liveVoiceLabels: [],
+      supportedVoices: [],
     });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });

@@ -6,7 +6,7 @@ import {
 } from '@bike4mind/server-utils/email/emailRecipients';
 import { adminApi } from '@server/middlewares/adminApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_READ } from '@bike4mind/common';
 
 interface RecipientWithStatus {
   id: string;
@@ -24,7 +24,7 @@ interface RecipientWithStatus {
  * Includes send status for each recipient.
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
   requiredScopes: [ApiKeyScope.ADMIN],
 }).get(async (req, res) => {
   const { id } = req.query as { id: string };

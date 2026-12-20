@@ -37,6 +37,7 @@ export type AppCollaborators = Pick<
   | 'spawnLocation'
   | 'capabilities'
   | 'media'
+  | 'bob'
   | 'videoJobs'
   | 'directModes'
   | 'sidebarSections'
@@ -187,7 +188,8 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       stateChanged: state => events.messageSearchChanged?.(state),
       warn: message => logger.warn(message),
     });
-  const runtime = new HostRuntime({
+  // Annotated: indexer's store closures reference runtime, an inference cycle classic tsc rejects (TS7022).
+  const runtime: HostRuntime = new HostRuntime({
     environment,
     events,
     auth,
@@ -225,7 +227,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
   const server = new HostServer(runtime, relay, logger, control, clientRequests);
   if (indexer) {
     runtime.store.setWriteObserver(indexer);
-    void messageSearchLoaded.then(() => indexer.backfill());
+    void messageSearchLoaded.then(() => indexer.start());
   }
 
   return {

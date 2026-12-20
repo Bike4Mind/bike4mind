@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -149,6 +149,43 @@ describe('reading shell text as bash does', () => {
     });
   });
 
+  describe('a line continuation that begins a line', () => {
+    // bash removes the backslash-newline and runs the next line as a command of its own; the parse joins them.
+    it.each([
+      [':\n\\\nk1'],
+      ['true\n\\\nk1'],
+      ['ls\n\\\nk1'],
+      ['\\\nk1'],
+      [':\r\n\\\r\nk1'],
+      ['echo $(:\n\\\nk1)'],
+      ['echo a \\\r\nk1'],
+      ['k0\t\\\r\nk1'],
+      [':\n\\k1'],
+      ['{ :\n\\k1\n}'],
+      ['if :; then\n\\k1\nfi'],
+      ['f() {\n\\k1\n}'],
+      ['echo "$(:\n\\k1)"'],
+      ['\\k1'],
+      ['echo "$(:\n\\\nk1)"'],
+      ['cat <<EOF\n$(:\n\\\nk1)\nEOF'],
+    ])('is read as unreadable, and Bash(true:*) does not cover %j', async command => {
+      await unreadable(command);
+      expect(await decision(ruleSet([['Bash(true:*)', 'allow']]), command)).not.toBe('allow');
+    });
+
+    it.each(["cat <<'EOF'\n\\\nk1\nEOF", 'echo "a\n\\\nb"', "echo 'a\n\\\nb'", 'echo a \\\nb', '# note\necho a'])(
+      'keeps reading text that joins no commands: %j',
+      async command => {
+        expect(await scan(command)).not.toBeNull();
+      }
+    );
+
+    it('matches bash: the second line runs as its own command', () => {
+      const run = spawnSync('/bin/bash', ['-c', 'true\n\\\necho ran-second'], { encoding: 'utf8' });
+      expect(run.stdout.trim()).toBe('ran-second');
+    });
+  });
+
   describe('a line continuation in a here-doc body', () => {
     it.each([
       ['Bash(cat:*)', 'cat <<EOF\n$\\\n(git push --force)\nEOF'],
@@ -240,6 +277,132 @@ describe('reading shell text as bash does', () => {
       expect(run("cat <<-'EOF'\n\t$(echo ran)\n\tEOF")).toBe('$(echo ran)\n');
       expect(run('cat <<-"EOF"\n\t$(echo ran)\n\tEOF')).toBe('$(echo ran)\n');
       expect(run('cat <<-\\EOF\n\t$(echo ran)\n\tEOF')).toBe('$(echo ran)\n');
+    });
+  });
+
+  describe('a here-doc inside a command substitution', () => {
+    it.each([
+      // a `)` in the body of a `$( )` substitution
+      "echo $(cat <<'EOF'\n)\nk --evil\nEOF\n)",
+      "x=$(cat <<'EOF'\n)\nk --evil\nEOF\n)",
+      "git commit -m $(cat <<'EOF'\n)\nk --evil\nEOF\n)",
+      'echo $(cat <<EOF\n)\nk --evil\nEOF\n)',
+      'echo $(cat <<"EOF"\n)\nk --evil\nEOF\n)',
+      'echo $(cat <<\\EOF\n)\nk --evil\nEOF\n)',
+      "echo $(cat <<'EOF'\nsee (this) and k)\nk --evil\nEOF\n)",
+      "echo $(cat <<-'EOF'\n\t)\n\tk --evil\n\tEOF\n)",
+      "echo pre $(cat <<'EOF'\n)\nk --evil\nEOF\n) post",
+      "x=$(echo $(cat <<'EOF'\n)\nk --evil\nEOF\n))",
+      // a backtick in the body of a backtick substitution
+      "echo `cat <<'EOF'\n`\nk --evil\nEOF\n`",
+      "x=`cat <<'EOF'\n`\nk --evil\nEOF\n`",
+      // a double-quoted substitution whose body holds a `)` and quoting, an escape or an expansion
+      'echo "$(cat <<\'EOF\'\n) $(k --evil)\nEOF\n)"',
+      'echo "$(cat <<\'EOF\'\n) `k --evil`\nEOF\n)"',
+      'echo "$(cat <<\'EOF\'\n) "$(k --evil)"\nEOF\n)"',
+      'echo "$(cat <<\'EOF\'\n) ${y:-$(k --evil)}\nEOF\n)"',
+      'echo "$(cat <<\'EOF\'\n)" ; k --evil ; echo "\nEOF\n)"',
+      // a backtick substitution in a double-quoted string gets no exception
+      'echo "`cat <<\'EOF\'\n`\nk --evil\nEOF\n`"',
+      // a delimiter word holding a closer, so it sits on the closing line
+      "echo $(cat <<'X);k --evil'\n\nX);k --evil\n)",
+      'echo "$(cat <<\'X);k --evil\'\n\nX);k --evil\n)"',
+      "echo $(cat <<'X`k --evil`'\n\nX`k --evil`\n)",
+      // a process substitution
+      'cat <(cat <<EOF\n)\nEOF\n)',
+      'cat >(cat <<EOF\n)\nEOF\n)',
+      'cat < <(cat <<EOF\n)\nEOF\n)',
+      'cat > >(cat <<EOF\n)\nEOF\n)',
+      // a `case` arm in a double-quoted substitution
+      'echo "$(case x in x) cat <<\'EOF\'\nbody\nEOF\n;; esac)"',
+      // a quote or backtick in the body, with no closer
+      "echo $(cat <<'EOF'\nit's\nEOF\n) 'a) ; k --evil #'",
+      "git commit -m \"$(cat <<'EOF'\nit's\nEOF\n)\" ') \"; k --evil #'",
+      'echo $(cat <<\'EOF\'\nsay "hi"\nEOF\n)',
+      "echo $(cat <<'EOF'\nuse $'x'\nEOF\n)",
+      // balance scan: an odd quote, a double quote, an escape, a possible comment or an expansion in a quoted body
+      "git commit -m \"$(cat <<'EOF'\nit's `a` (b)\nEOF\n)\"",
+      'git commit -m "$(cat <<\'EOF\'\nsay "hi (there"\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\nsay "hi $x"\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\nsay "hi\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a` \\n\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a` # (b\nEOF\n)"',
+      "git commit -m \"$(cat <<'EOF'\n`a` $'b'\nEOF\n)\"",
+      'git commit -m "$(cat <<\'EOF\'\n`a` $(b)\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a (b)`\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a` )\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a` (\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\n`a\nb`\nEOF\n)"',
+      // an unquoted or backtick substitution keeps the strict rule
+      "echo $(cat <<'EOF'\nuse `foo`\nEOF\n)",
+      "echo `cat <<'EOF'\nuse 'foo'\nEOF\n`",
+      // a here-doc in a substitution inside a parameter expansion
+      "echo ${y:+$(cat <<'EOF'\n}\nk --evil\nEOF\n)}",
+      "git commit -m ${M:-$(cat <<'EOF'\nfix {a}\nk --evil\nEOF\n)}",
+      'echo "${y:-$(cat <<\'EOF\'\nplain\nEOF\n)}"',
+      // a substitution under a subscript, an arithmetic bracket, or a compound statement
+      "a[$(cat <<'EOF'\n] text\n1\nk --evil\nEOF\n)]=1",
+      'echo $[ $(cat <<EOF\n] 1\nk --evil 1\nEOF\n ) ]',
+      'if true; then echo "$(cat <<\'EOF\'\nplain\nEOF\n)"; fi',
+      // a double-quoted substitution nested in an unquoted one
+      'echo $(echo "$(cat <<\'EOF\'\n)\nk --evil\nEOF\n)")',
+    ])('is read as unreadable when its body holds a closer: %j', async command => {
+      await unreadable(command);
+      expect(await decision(ruleSet([['Bash(cat:*)', 'allow']]), command)).not.toBe('allow');
+    });
+
+    it.each(['x=$(cat <<EOF\nbody\nEOF)', "echo $(cat <<'EOF'\nbody\nEOF)", 'echo $(cat <<EOF\nbody\nEOF) ; k'])(
+      'keeps a closing line that shares its line with the closing paren unreadable: %j',
+      async command => {
+        await unreadable(command);
+      }
+    );
+
+    it.each([
+      'git commit -m "$(cat <<\'EOF\'\nfix (parens) in the body\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\nsubject\n\n- a (nested (deep)) note\nEOF\n)"',
+      'x="$(cat <<\'EOF\'\nsee (this)\nEOF\n)"',
+      'echo "$(cat <<\'EOF\'\nplain\nEOF\n)"',
+      "git commit -m \"$(cat <<'EOF'\nuse `foo` (the bar) and 'quoted' words\nEOF\n)\"",
+      'git commit -m "$(cat <<\'EOF\'\nsubject\n\n- `a` and `b` (c)\nEOF\n)"',
+      'git commit -m "$(cat <<\'EOF\'\nfix: {a, b} and "c" with `d`\nEOF\n)"',
+      "echo $(cat <<'EOF'\nplain\nEOF\n)",
+      'echo $(cat <<EOF\nplain $HOME\nEOF\n)',
+      "echo `cat <<'EOF'\nplain\nEOF\n`",
+    ])('keeps reading a here-doc body that cannot end the substitution early: %j', async command => {
+      expect(await scan(command)).not.toBeNull();
+    });
+
+    it.runIf(process.platform === 'darwin')(
+      'matches macOS bash: a closer ends the substitution and the rest runs',
+      () => {
+        const script = 'k(){ echo "ran k $*"; }\necho $(cat <<\'EOF\'\n)\nk --evil\nEOF\n)';
+        const { stdout } = spawnSync('/bin/bash', ['-c', script], { encoding: 'utf8' });
+        expect(stdout).toContain('ran k --evil');
+      }
+    );
+  });
+
+  describe.runIf(process.platform === 'darwin')('a double-quoted substitution read against macOS bash', () => {
+    const canaries = ['k1', 'k2', 'k3', 'k4'];
+    const prelude = `${canaries.map(name => `${name}(){ echo "ran ${name}"; }`).join('\n')}\nEOF(){ echo "ran EOF"; }\n`;
+    const ranBy = (script: string): string[] => {
+      const { stdout } = spawnSync('/bin/bash', ['-c', prelude + script], { encoding: 'utf8' });
+      return [...stdout.matchAll(/ran (\w+)/g)].map(match => match[1]);
+    };
+
+    it.each([
+      "echo \"$(cat <<'EOF'\nuse `a` and 'q ) k2' (b)\nEOF\n)\" ; k1",
+      "echo \"$(cat <<'EOF'\n`a` isn't it's ( ) k2\nEOF\n)\" ') ; k3 #'",
+      'echo "$(cat <<\'EOF\'\nfix (parens) ) and )) here\nEOF\n)" ; k1',
+      'echo "$(cat <<\'EOF\'\n) ; k2\n&& k3 | k4 # (x)\nEOF\n)"',
+      'x="$(cat <<EOF\n$HOME $5 ) k2\nEOF\n)" && k1',
+      'echo "a $(cat <<-\'EOF\'\n\t) k2 (\n\tEOF\n) b"\nk3',
+    ])('lists every command bash runs when it reads %j', async script => {
+      const prompt = await scan(script);
+      expect(prompt).not.toBeNull();
+      const listed = (name: string) => prompt?.commands.some(command => command.words.startsWith(name)) ?? false;
+      expect(ranBy(script).filter(name => name !== 'EOF' && !listed(name))).toEqual([]);
     });
   });
 

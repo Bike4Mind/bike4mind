@@ -15,7 +15,7 @@ import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import { chatAllowLabel, defaultsToChatApproval } from './approvalModes';
+import { CHAT_ALLOW_LABEL, chatApprovalScope, defaultsToChatApproval } from './approvalModes';
 import type { ColorPaletteProp, VariantProp } from '@mui/joy/styles';
 import type {
   ChatApprovalAnswer,
@@ -29,6 +29,7 @@ import type {
 import {
   OUTBOUND_WRITE_RULE,
   SANDBOX_ESCAPE_RULE,
+  OUTSIDE_SANDBOX_RULE,
   isDesktopWideShellRule,
   type RememberedLaunch,
 } from '@shared/permissions';
@@ -219,9 +220,19 @@ function siteHosts(rules: readonly string[]): string | null {
   return hosts.length > 0 && hosts.every(host => host !== null) ? hosts.join(', ') : null;
 }
 
+const DESKTOP_SHELL_RULE_COPY = {
+  [SANDBOX_ESCAPE_RULE]: { label: 'Always allow outside the sandbox', scope: 'runs outside the sandbox' },
+  [OUTBOUND_WRITE_RULE]: { label: 'Always allow sending data', scope: 'outbound shell writes to any host or service' },
+  [OUTSIDE_SANDBOX_RULE]: {
+    label: 'Always allow outside the sandbox',
+    scope: 'runs outside the sandbox, including directly invoked scripts written in a chat',
+  },
+};
+
 function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChatAllowance: boolean }) {
   const selectableRules = call.approvalRules ?? [];
-  const desktopWide = selectableRules.some(isDesktopWideShellRule);
+  const desktopWide = selectableRules.filter(isDesktopWideShellRule);
+  const scope = chatApprovalScope(call);
   return (
     <Typography
       level="body-xs"
@@ -231,9 +242,9 @@ function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChat
       data-testid="chat-tool-approval-scope"
     >
       {!noChatAllowance &&
-        (call.approvalAlways
-          ? `"${chatAllowLabel(call)}" covers ${call.approvalAlways} for the rest of this conversation.`
-          : `"${chatAllowLabel(call)}" applies for the rest of this conversation.`)}
+        (scope
+          ? `"${CHAT_ALLOW_LABEL}" covers ${scope} for the rest of this conversation.`
+          : `"${CHAT_ALLOW_LABEL}" applies for the rest of this conversation.`)}
       {call.approvalProjectRules && call.approvalProjectRules.length > 0 && call.approvalProject && (
         <span data-testid="chat-tool-approval-project-rules">
           {` "Allow in this project" saves ${call.approvalProjectRules.join(', ')} for every session in ${folderName(call.approvalProject)}.`}
@@ -241,8 +252,8 @@ function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChat
       )}
       {call.approvalRules && call.approvalRules.length > 0 && (
         <span data-testid="chat-tool-approval-rules">
-          {desktopWide
-            ? ` The saved permission applies to future ${selectableRules.map(rule => (rule === SANDBOX_ESCAPE_RULE ? 'runs outside the sandbox' : 'outbound shell writes to any host or service')).join(' or ')} in every chat. Manage ${selectableRules.join(' or ')} in Settings > Permissions.`
+          {desktopWide.length > 0
+            ? ` The saved permission applies to future ${desktopWide.map(rule => DESKTOP_SHELL_RULE_COPY[rule].scope).join(' or ')} in every chat. Manage ${desktopWide.join(' or ')} in Settings > Permissions.`
             : siteHosts(call.approvalRules)
               ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
               : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
@@ -493,7 +504,7 @@ function ApprovalPrompt({
                 onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'always' : 'once' })}
                 data-testid={allowInChatByDefault ? 'chat-tool-approve-always' : 'chat-tool-approve-once'}
               >
-                {allowInChatByDefault ? chatAllowLabel(call) : onceLabel}
+                {allowInChatByDefault ? CHAT_ALLOW_LABEL : onceLabel}
               </Button>
               {(!noAlways || canAlwaysAllow) && (
                 <Dropdown>
@@ -516,7 +527,7 @@ function ApprovalPrompt({
                         onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'once' : 'always' })}
                         data-testid={allowInChatByDefault ? 'chat-tool-approve-once' : 'chat-tool-approve-always'}
                       >
-                        {allowInChatByDefault ? onceLabel : chatAllowLabel(call)}
+                        {allowInChatByDefault ? onceLabel : CHAT_ALLOW_LABEL}
                       </MenuItem>
                     )}
                     {!noAlways && !!call.approvalProjectRules?.length && (
@@ -537,9 +548,7 @@ function ApprovalPrompt({
                           }
                           data-testid={`chat-tool-approve-everywhere-${rule}`}
                         >
-                          {rule === OUTBOUND_WRITE_RULE
-                            ? 'Always allow sending data'
-                            : 'Always allow outside the sandbox'}
+                          {DESKTOP_SHELL_RULE_COPY[rule].label}
                         </MenuItem>
                       ))}
                     {desktopWideRules.length <= 1 && !!call.approvalRules?.length && (

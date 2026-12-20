@@ -28,7 +28,7 @@ import {
   type AdminIdentity,
   assertCanActOnAdminTarget,
 } from '@bike4mind/common';
-import { OAuthClientModel, type IOAuthClientDocument } from './OAuthClientModel';
+import { NOT_DYNAMICALLY_REGISTERED, OAuthClientModel, type IOAuthClientDocument } from './OAuthClientModel';
 import { oauthClientRoleAssignmentRepository } from './OAuthClientRoleAssignmentModel';
 import { User } from './UserModel';
 
@@ -121,7 +121,7 @@ export async function createOAuthClient(input: CreateOAuthClientInput): Promise<
   const data = createOAuthClientSchema.parse(input);
 
   // Pre-check, not a guarantee: name carries no unique index, matching the seed script's behavior.
-  const existing = await OAuthClientModel.exists({ name: data.name });
+  const existing = await OAuthClientModel.exists({ name: data.name, ...NOT_DYNAMICALLY_REGISTERED });
   if (existing) throw new ConflictError(`An OAuth client named "${data.name}" already exists`);
 
   const clientId = generateOAuthClientId(data.name);

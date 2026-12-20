@@ -63,13 +63,14 @@ export const PAGE_ENTRIES = {
     'pr-automation-defaults',
     'autofix-attempts',
     'turn-extensions',
+    'orchestration-budget-prompt',
     'orchestration-policy',
   ],
   models: ['reply-stats', 'local-context', 'curated-list', 'model-servers'],
   connections: ['connections'],
   permissions: ['shell-sandbox', 'sandbox-network', 'permissions'],
   privacy: ['local-history', 'local-data-export', 'claude-import'],
-  advanced: ['server', 'worktrees', 'dollar-costs'],
+  advanced: ['server', 'worktrees', 'dollar-costs', 'local-image-endpoint'],
   about: ['updates'],
 } as const satisfies Record<SettingsSection, readonly string[]>;
 
@@ -104,6 +105,7 @@ export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'pr-automation-defaults': 'pull request pr auto fix merge archive review reviewer default automation',
   'autofix-attempts': 'auto fix autofix ci retries pull request',
   'turn-extensions': 'long running turn budget credits extend',
+  'orchestration-budget-prompt': 'orchestrate credit budget limit dialog ask skip start',
   'orchestration-policy': 'worker models orchestrate orchestration upgrade helper',
   'reply-stats': 'speed tokens per second timing statistics',
   'local-context': 'context window memory ram local model length',
@@ -119,6 +121,7 @@ export const SETTING_KEYWORDS: Record<SettingId, string> = {
   server: 'environment staging url remote backend',
   worktrees: 'worktree branch cleanup disk folder git',
   'dollar-costs': 'price money cost usage dollars',
+  'local-image-endpoint': 'image server diffusion sd.next automatic1111 key frames direct studio local gpu',
   updates: 'version upgrade restart install release notes about',
 };
 

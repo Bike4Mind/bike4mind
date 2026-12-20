@@ -639,6 +639,24 @@ describe('find', () => {
       expect(toolRow().open).toBe(false);
     });
 
+    it("counts a synced web reply's text as drawn, without the citation markers it hides", () => {
+      const prompt = 'Reply with exactly this sentence and nothing else: see item [2] here';
+      render(true, [
+        { id: 'bw-q1-p', role: 'user', content: prompt, createdAt: at },
+        {
+          id: 'bw-q1-r',
+          role: 'assistant',
+          content: 'see item [2] here',
+          createdAt: at,
+          rounds: [{ text: 'see item [2] here', toolCallIds: [] }],
+        },
+      ]);
+      expect(one('chat-message-round')?.textContent).toContain('see item here');
+      chord('f');
+      type('item [2]');
+      expect(one('chat-find-count')?.textContent).toBe('1 of 1');
+    });
+
     it('opens a drawn fence source for its match once per move, and leaves a refold alone', async () => {
       drawMermaid.mockResolvedValueOnce({ ok: true, svg: '<svg />' });
       const at = '2026-11-25T00:00:00.000Z';
@@ -923,6 +941,73 @@ describe('rewind', () => {
       expect(one('chat-message-assistant-regenerate-confirm')?.textContent).toContain(REGENERATE_WARNING_TEXT);
       click(one('chat-message-assistant-regenerate-confirm-btn'));
       expect(onRegenerate).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('export a reply in the thread', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+    const onExportReply = vi.fn<(messageId: string) => void>();
+
+    beforeEach(() => {
+      Element.prototype.scrollIntoView = () => undefined;
+      onExportReply.mockReset();
+      container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+    });
+
+    afterEach(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    const render = (messages: ChatMessage[], { streaming = false, exportable = true } = {}) =>
+      act(() =>
+        root.render(
+          <CssVarsProvider>
+            <MessageThread
+              messages={messages}
+              sessionId="s1"
+              streaming={streaming}
+              onRespond={() => undefined}
+              onRegenerate={() => undefined}
+              {...(exportable ? { onExportReply } : {})}
+            />
+          </CssVarsProvider>
+        )
+      );
+
+    const all = (testId: string) => [...container.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)];
+
+    it('offers Export on every finished reply, between Copy and Regenerate, for that reply', () => {
+      render([user('u1'), reply('a1'), user('u2'), reply('a2')]);
+      const exports = all('chat-message-assistant-export-btn');
+      expect(exports).toHaveLength(2);
+      const row = exports[1].closest('span')!.parentElement!;
+      expect([...row.querySelectorAll('[data-testid]')].map(node => node.getAttribute('data-testid'))).toEqual([
+        'chat-message-assistant-copy-btn',
+        'chat-message-assistant-copy-btn-status',
+        'chat-message-assistant-export-btn',
+        'chat-message-assistant-regenerate-btn',
+      ]);
+      act(() => exports[0].click());
+      expect(onExportReply).toHaveBeenCalledWith('a1');
+    });
+
+    it('offers no Export on a prompt, an empty reply, a failed reply, a streaming reply, or without a handler', () => {
+      render([user('u1'), { ...reply('a1'), content: '  ' }]);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), reply('a1')], { streaming: true });
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), { ...reply('a1'), error: 'Something failed.' }]);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), reply('a1')], { exportable: false });
+      expect(all('chat-message-assistant-copy-btn')).toHaveLength(1);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
     });
   });
 });

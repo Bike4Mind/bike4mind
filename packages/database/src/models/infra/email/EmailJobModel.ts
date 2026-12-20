@@ -55,6 +55,7 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     recipientCount: { type: Number, default: 0 },
     isTestMode: { type: Boolean, default: false },
     testEmailAddresses: [{ type: String }],
+    draftKey: { type: String },
     scheduledAt: { type: Date },
     confirmedRecipientCount: { type: Number, default: null },
     startedAt: { type: Date },
@@ -97,10 +98,32 @@ EmailJobSchema.index({ createdAt: -1 });
 EmailJobSchema.index({ templateId: 1 });
 EmailJobSchema.index({ createdBy: 1 });
 EmailJobSchema.index({ scheduledAt: 1 }, { sparse: true });
+// Serializes create-from-form: a second create carrying the same key collides instead of making a duplicate job.
+EmailJobSchema.index(
+  { draftKey: 1 },
+  { unique: true, partialFilterExpression: { draftKey: { $type: 'string' } }, name: 'draft_key_unique' }
+);
 
 export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implements IEmailJobRepository {
   constructor(model: IEmailJobModel) {
     super(model);
+  }
+
+  /** Whether a scheduled, queued or sending campaign uses this template, so its content is already approved. */
+  async hasLiveJobForTemplate(templateId: string): Promise<boolean> {
+    const live = await this.model.exists({
+      templateId,
+      $or: [
+        { status: { $in: [EmailJobStatus.SCHEDULED, EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING] } },
+        { overallStatus: EmailJobOverallStatus.SENDING },
+      ],
+    });
+    return live !== null;
+  }
+
+  async findByDraftKey(draftKey: string): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOne({ draftKey });
+    return doc ? doc.toJSON() : null;
   }
 
   async findByStatus(status: EmailJobStatus): Promise<IEmailJobDocument[]> {
@@ -175,10 +198,20 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   /**
    * Atomically set overallStatus to SENDING only if not already SENDING.
    * Returns the updated doc, or null if the job was already sending (prevents duplicate sends).
+   * `expectedUpdatedAt`, when given, also requires the job to be unchanged since it was read, so the send
+   * checks a route ran against that read still describe what is claimed (same as claimForSchedule).
    */
-  async claimForSending(id: string, updates?: Partial<IEmailJob>): Promise<IEmailJobDocument | null> {
+  async claimForSending(
+    id: string,
+    updates?: Partial<IEmailJob>,
+    expectedUpdatedAt?: Date
+  ): Promise<IEmailJobDocument | null> {
     return this.model.findOneAndUpdate(
-      { _id: id, overallStatus: { $ne: EmailJobOverallStatus.SENDING } },
+      {
+        _id: id,
+        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
+      },
       { $set: { overallStatus: EmailJobOverallStatus.SENDING, ...updates } },
       { returnDocument: 'after' }
     );
@@ -186,11 +219,16 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
 
   /**
    * Atomically move a DRAFT job to QUEUED.
-   * Returns the updated doc, or null if the job is missing or was already started.
+   * Returns the updated doc, or null if the job is missing or was already started, or (with
+   * `expectedUpdatedAt`) was written since it was read.
    */
-  async claimForStart(id: string, updates?: Partial<IEmailJob>): Promise<IEmailJobDocument | null> {
+  async claimForStart(
+    id: string,
+    updates?: Partial<IEmailJob>,
+    expectedUpdatedAt?: Date
+  ): Promise<IEmailJobDocument | null> {
     return this.model.findOneAndUpdate(
-      { _id: id, status: EmailJobStatus.DRAFT },
+      { _id: id, status: EmailJobStatus.DRAFT, ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }) },
       { $set: { status: EmailJobStatus.QUEUED, ...updates } },
       { returnDocument: 'after' }
     );

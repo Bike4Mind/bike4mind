@@ -30,6 +30,7 @@ import { DeleteAccountConfirm } from './DeleteAccountConfirmModal';
 import DownloadAccountDataRow from './DownloadAccountDataRow';
 import WorkspaceVisibilitySection from './WorkspaceVisibilitySection';
 import LakeDigestSection from './LakeDigestSection';
+import EmailPreferencesSection from './EmailPreferencesSection';
 import ExperimentalFeatureToggle from '../ExperimentalFeatureToggle';
 import SettingsActionButton from './SettingsActionButton';
 import { useExperimentalFeatureSettings, useSettingsFromServer } from '@client/app/hooks/data/settings';
@@ -337,6 +338,7 @@ const GeneralSettingsTab = () => {
                 </Typography>
               </Box>
               <Switch
+                slotProps={{ input: { 'aria-label': 'Splash Screen Cards' } }}
                 checked={settings.showSplashCards}
                 onChange={e => updatePreferences({ showSplashCards: e.target.checked })}
               />
@@ -366,6 +368,7 @@ const GeneralSettingsTab = () => {
                 </Typography>
               </Box>
               <Switch
+                slotProps={{ input: { 'aria-label': 'Auto-collapse Long Content' } }}
                 checked={settings.autoCollapseContent}
                 onChange={e => updatePreferences({ autoCollapseContent: e.target.checked })}
               />
@@ -399,6 +402,7 @@ const GeneralSettingsTab = () => {
                     input: {
                       min: 5,
                       max: 100,
+                      'aria-label': 'Max Visible Lines',
                     },
                   }}
                   sx={{ width: 100 }}
@@ -438,6 +442,7 @@ const GeneralSettingsTab = () => {
                   input: {
                     min: 4,
                     max: 20,
+                    'aria-label': 'Scrollbar Width',
                   },
                 }}
                 sx={{ width: 100 }}
@@ -451,6 +456,8 @@ const GeneralSettingsTab = () => {
       </SectionContainer>
 
       <WorkspaceVisibilitySection />
+
+      <EmailPreferencesSection />
 
       <LakeDigestSection />
 

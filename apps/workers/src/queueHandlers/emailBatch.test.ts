@@ -60,10 +60,17 @@ vi.mock('@bike4mind/server-utils/utils/mailer/index', () => ({
   default: { sendEmail: sendMocks.smtpSendEmail },
 }));
 
-// The global sender is an admin setting; the template's own fields are checked by the real resolveCampaignSender.
+// The sending policy comes from admin settings; the template's own fields are checked by the real resolveCampaignSender.
+const resolveSendingPolicy = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/mailer/sender')>()),
-  resolveMailSender: vi.fn().mockResolvedValue({ from: 'Example <noreply@example.com>', source: 'setting' }),
+  resolveSendingPolicy,
+}));
+
+// Bonus links are read from the campaign's gear promotions (campaignPools.ts); none here.
+vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/gearPromotions/campaignPools')>()),
+  gearLinkVariables: vi.fn().mockResolvedValue({}),
 }));
 
 // The run summary has its own tests; here it only has to be the one Slack post a run makes.
@@ -78,6 +85,7 @@ const mockLogger = {
   updateMetadata: vi.fn(),
 } as never;
 
+import { buildSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import { dispatch, renderTemplate } from './emailBatch';
 
 function makeSqsEvent(messages: Array<{ messageId: string; body: Record<string, unknown> }>) {
@@ -166,6 +174,7 @@ describe('emailBatch delivery through the event bus', () => {
     vi.stubEnv('APP_URL', 'https://app.example.com');
     vi.stubEnv('B4M_SELF_HOST', 'false');
     vi.spyOn(Logger, 'error').mockImplementation(() => {});
+    resolveSendingPolicy.mockResolvedValue(buildSendingPolicy('Example <noreply@example.com>'));
     mockCountAttempts.mockResolvedValue(0);
     mockFindJobById.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.PROCESSING, variables: {} });
     mockFindTemplateById.mockResolvedValue({
@@ -249,6 +258,70 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sendMocks.publish).toHaveBeenCalledWith(
       expect.objectContaining({ from: '"Product team" <news@example.com>', replyTo: 'hello@example.com' })
     );
+  });
+
+  it('sends a name alone under the global address', async () => {
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromName: 'News',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledWith(expect.objectContaining({ from: '"News" <noreply@example.com>' }));
+  });
+
+  it('drops a name alone when the global sender domain is blocked, sending from the global sender', async () => {
+    vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    resolveSendingPolicy.mockResolvedValue(
+      buildSendingPolicy('Example <noreply@example.com>', { blocked: ['example.com'] })
+    );
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromName: 'News',
+      replyTo: 'hello@example.net',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledOnce();
+    expect(sendMocks.publish.mock.calls[0][0]).not.toHaveProperty('from');
+    expect(sendMocks.publish.mock.calls[0][0]).not.toHaveProperty('replyTo');
+  });
+
+  it('drops a template address whose domain was removed from the sending domains since it was saved', async () => {
+    vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromAddress: 'news@example.org',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledOnce();
+    expect(sendMocks.publish.mock.calls[0][0]).not.toHaveProperty('from');
+  });
+
+  it('sends from a template address on a configured sending domain', async () => {
+    resolveSendingPolicy.mockResolvedValue(
+      buildSendingPolicy('Example <noreply@example.com>', { allowed: ['example.org'] })
+    );
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromAddress: 'news@example.org',
+    });
+
+    await run();
+
+    expect(sendMocks.publish).toHaveBeenCalledWith(expect.objectContaining({ from: 'news@example.org' }));
   });
 
   it('falls back to the global sender when the template address is off the sending domain', async () => {
@@ -469,5 +542,39 @@ describe('renderTemplate variable substitution', () => {
       'Hi A & B, see news (https://example.com/news).\n\nUnsubscribe (https://app.example.com/email/unsubscribe#token=tok-9)'
     );
     expect(text).not.toContain('/api/email/track/');
+  });
+  it('keeps every query parameter of an entity-encoded href in both the tracked HTML and the text part', () => {
+    const href =
+      'https://app.bike4mind.com/?utm_source=newsletter&amp;utm_medium=email&amp;utm_campaign=b4m-a-2026-12&amp;utm_content=cta';
+    const intended =
+      'https://app.bike4mind.com/?utm_source=newsletter&utm_medium=email&utm_campaign=b4m-a-2026-12&utm_content=cta';
+    const { html, text } = renderTemplate(
+      template('hi', `<p><a href="${href}">Open</a></p><p><a href="{{unsubscribeUrl}}">Unsubscribe</a></p>`),
+      {},
+      'tok-7'
+    );
+    const tracked = html.match(/href="([^"]*\/api\/email\/track\/click\/[^"]*)"/)?.[1];
+    expect(new URL(tracked ?? '').searchParams.get('url')).toBe(intended);
+    expect(html).not.toContain('amp%3B');
+    expect(html).toContain('href="https://app.example.com/email/unsubscribe#token=tok-7"');
+    expect(text).toBe(`Open (${intended})\n\nUnsubscribe (https://app.example.com/email/unsubscribe#token=tok-7)`);
+  });
+
+  it('resolves bonus links and sends an unknown {{gearLink:<key>}} to the Gears page', () => {
+    const { text } = renderTemplate(
+      {
+        subject: 'hi',
+        htmlContent: '<p>x</p>',
+        textContent: '{{gearLink}} {{gearLink:image-dec20}} {{gearLink:gone}}',
+      } as never,
+      {
+        gearLink: 'https://app.example.com/gears?gear=voice-dec18',
+        'gearLink:image-dec20': 'https://app.example.com/gears?gear=image-dec20',
+      },
+      'tok'
+    );
+    expect(text).toBe(
+      'https://app.example.com/gears?gear=voice-dec18 https://app.example.com/gears?gear=image-dec20 https://app.example.com/gears'
+    );
   });
 });

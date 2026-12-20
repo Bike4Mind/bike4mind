@@ -1,3 +1,4 @@
+import type { BulkDeleteRequest } from './BulkDeleteDialog';
 import { draftCanStartOnWeb, isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Alert from '@mui/joy/Alert';
@@ -96,6 +97,8 @@ import { STUDIO_STARTING, useStudioSession } from './rail/studioSession';
 import { usePlaceShortcuts } from './rail/shortcuts';
 import { StudioMain } from './rail/StudioPlace';
 import { LibraryMain, LibrarySidebar } from './rail/LibraryPlace';
+import { BobMain } from './bob/BobPlace';
+import { useBobAvailability } from './bob/useBobAvailability';
 import type { LibraryFilter } from './library/libraryFeed';
 import { readSidebarWidth } from './sidebarWidth';
 import type { ModelsInUse } from '../models/InstalledTab';
@@ -320,6 +323,8 @@ type IntroPhase = 'off' | 'playing' | 'shown';
 /** Key of the Add folder alert for a failure before any chat existed. */
 const NO_CHAT = '';
 
+const BOB_PLACES: readonly Place[] = ['bob'];
+
 /** An Add folder failure, or the warning that came back from a share into a chat that was not open. */
 interface AddFolderAlert {
   text: string;
@@ -530,7 +535,13 @@ export function ChatShell({
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
   const sessionCopy = useSessionCopy(catalog.models);
-  const { copyText, engineOf, notifyFailure } = sessionCopy;
+  const { copyText, engineOf, notifyFailure, exportReply } = sessionCopy;
+  const onExportReply = useCallback(
+    (messageId: string) => {
+      if (ipcSessionId) void exportReply(ipcSessionId, messageId);
+    },
+    [ipcSessionId, exportReply]
+  );
   const agentDevTools = useMemo(() => ({ copyText, engineOf, notifyFailure }), [copyText, engineOf, notifyFailure]);
   const noLocal = localMode ? noLocalModels(catalog) : null;
   // A remote host is signed in to this environment (HostLink checks it), so it offers the same
@@ -639,6 +650,11 @@ export function ChatShell({
     [studioRegion]
   );
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
+  const bobAvailability = useBobAvailability(window.b4m.bob, studioAccountKey);
+  const inBob = place === 'bob' && bobAvailability === 'available';
+  useEffect(() => {
+    if (place === 'bob' && bobAvailability !== null && bobAvailability !== 'available') setPlace(mode);
+  }, [place, bobAvailability, mode]);
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -1523,6 +1539,8 @@ export function ChatShell({
   const pickScene = (scene: PickableScene) => {
     // The first-run intro forces Tavern, so bypass it when the user picks another scene.
     if (scene !== 'tavern') writeIntroSeen();
+    fillWindow.setOn(false);
+    setComposerFocus(request => request + 1);
     changeOrchestratorLayout(singlePaneLayout(scene));
     setOrchestratorSurface('orchestrate');
   };
@@ -1897,7 +1915,12 @@ export function ChatShell({
     },
     [sessions, activeSessionMode]
   );
-  usePlaceShortcuts({ onPlace: selectPlace, onToggleSidebar: () => setCollapsed(current => !current) });
+  usePlaceShortcuts({
+    onPlace: next => {
+      if (next !== 'bob' || bobAvailability === 'available') selectPlace(next);
+    },
+    onToggleSidebar: () => setCollapsed(current => !current),
+  });
 
   /**
    * A rail click also drives the sidebar, so a collapsed one is always a click away: any icon
@@ -2215,7 +2238,7 @@ export function ChatShell({
       removeWorktree: boolean,
       nestedIds: readonly string[] = [],
       nestedWorktreeIds: readonly string[] = [],
-      { quiet = false }: { quiet?: boolean } = {}
+      { quiet = false, allowDiscard = true }: { quiet?: boolean; allowDiscard?: boolean } = {}
     ): Promise<boolean> => {
       const ids = [sessionId, ...nestedIds];
       const pending = pendingDeletions.current;
@@ -2241,7 +2264,7 @@ export function ChatShell({
         }
         setActiveId(current => (current && deleted.includes(current) ? null : current));
       };
-      return remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds)
+      return remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds, allowDiscard)
         .then(deleted => {
           settle(deleted);
           return true;
@@ -2261,13 +2284,21 @@ export function ChatShell({
 
   // Each id is deleted alone, so a selected parent's nested sessions move to the top level.
   const onDeleteMany = useCallback(
-    async (requests: readonly { id: string; removeWorktree: boolean }[]) => {
+    async (requests: readonly BulkDeleteRequest[]) => {
       // An id already being deleted is skipped, not counted as a failure: its own delete settles it.
       const starting = requests.filter(({ id }) => !pendingDeletions.current.has(id));
-      const results = await Promise.allSettled(
-        starting.map(({ id, removeWorktree }) => onDelete(id, removeWorktree, [], [], { quiet: true }))
-      );
-      return starting.filter((_, index) => !isFulfilledTrue(results[index])).map(({ id }) => id);
+      const deleteGroup = async (removeWorktree: boolean) => {
+        const group = starting.filter(request => request.removeWorktree === removeWorktree);
+        const results = await Promise.allSettled(
+          group.map(({ id, allowDiscard = false }) =>
+            onDelete(id, removeWorktree, [], [], { quiet: true, allowDiscard })
+          )
+        );
+        return group.filter((_, index) => !isFulfilledTrue(results[index])).map(({ id }) => id);
+      };
+      // A shared checkout can only be removed after its other selected owners are deleted.
+      const failed = await deleteGroup(false);
+      return [...failed, ...(await deleteGroup(true))];
     },
     [onDelete]
   );
@@ -2405,6 +2436,7 @@ export function ChatShell({
                       onRegenerate: () => void conversation.regenerate(),
                     })}
                     {...(capabilities.background && { onMove: background.moveToBackground })}
+                    {...(ipcSessionId ? { onExportReply } : {})}
                     {...(capabilities.desktopChat && {
                       onReplyToSelection,
                       onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
@@ -2626,6 +2658,7 @@ export function ChatShell({
           sidebarCollapsed={collapsed}
           onSelect={selectPlaceFromRail}
           needsYou={needsYou}
+          optionalPlaces={bobAvailability === 'available' ? BOB_PLACES : undefined}
           account={account?.({
             status: (
               <TurnDot
@@ -2652,7 +2685,7 @@ export function ChatShell({
               onToggleCollapsed={() => setCollapsed(current => !current)}
             />
           )
-        ) : inAgents ? null : (
+        ) : inAgents || inBob ? null : (
           <SessionList
             sessions={sessions}
             mode={mode}
@@ -2794,6 +2827,8 @@ export function ChatShell({
           onOpenSession={selectSession}
           onOpenStudio={() => selectPlace('studio')}
         />
+      ) : inBob ? (
+        <BobMain api={window.b4m.bob} accountKey={studioAccountKey} />
       ) : (
         <Box
           ref={setStudioRegion}
@@ -3418,6 +3453,7 @@ export function ChatShell({
                     ? { onClick: () => void addFolder(), disabled: opening || openFailed }
                     : null
                 }
+                dictation={{ signedIn: auth?.status === 'signed-in' && !auth.reauthRequired }}
                 sessionMode={conversation.session?.mode ?? 'chat'}
                 suggestion={nextPrompt.suggestion}
                 onSuggestionDismissed={nextPrompt.dismiss}

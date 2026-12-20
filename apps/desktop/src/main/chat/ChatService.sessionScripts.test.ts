@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
+import { OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
 import { isQuickApproval } from '@shared/watch';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
-import { PermissionRuleSet } from './permissions/rules';
+import { PermissionRuleStore } from './permissions/PermissionRuleStore';
+import { compileRule, DESKTOP_USER_SOURCE_ID, parseRule, PermissionRuleSet } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
 import * as sessionScripts from './tools/sessionScripts';
@@ -45,6 +47,7 @@ describe('ChatService running a script written in the same session', () => {
   let streams: PassThrough[];
   let root: string;
   let rememberAllows: ReturnType<typeof vi.fn<(rules: readonly string[]) => Promise<void>>>;
+  let rules: PermissionRuleSet;
 
   const calls = (name: string, status: ChatToolCall['status']): ChatToolCall[] =>
     events
@@ -74,6 +77,7 @@ describe('ChatService running a script written in the same session', () => {
     await writeFile(join(root, 'run.sh'), 'echo old\n', 'utf8');
     await writeFile(join(root, 'package.json'), '{"name":"x","scripts":{"build":"echo build"}}\n', 'utf8');
     approvals = new ApprovalGate();
+    rules = new PermissionRuleSet([]);
     rememberAllows = vi.fn<(rules: readonly string[]) => Promise<void>>().mockResolvedValue(undefined);
     const testEvents: ChatStreamEvent[] = [];
     const testStreams: PassThrough[] = [];
@@ -89,7 +93,7 @@ describe('ChatService running a script written in the same session', () => {
       store: new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-scripts-sessions-')), 'test-model'),
       access: { list: async () => [root] } as unknown as AccessStore,
       approvals,
-      permissions: { rulesFor: async () => new PermissionRuleSet([]), rememberAllows, invalidate: vi.fn() },
+      permissions: { rulesFor: async () => rules, rememberAllows, invalidate: vi.fn() },
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
         ({
@@ -161,6 +165,44 @@ describe('ChatService running a script written in the same session', () => {
     const asked = await awaitCall('bash_execute', 'awaiting-approval');
     expect(asked.approvalDetail).toContain('setup.sh, which was written in this session');
     expect(calls('file_write', 'awaiting-approval')).toHaveLength(0);
+  });
+
+  it('remembers approval for a directly invoked, chat-written script in a different chat', async () => {
+    const store = new PermissionRuleStore(join(root, 'permissions.json'));
+    rememberAllows.mockImplementation(async texts => {
+      await store.addUserAllows(texts);
+      const { user } = await store.read();
+      rules = new PermissionRuleSet(
+        user.allow.flatMap(text => {
+          const parsed = parseRule(text, { native: true, list: 'allow' });
+          if (!parsed.ok) throw new Error(parsed.reason);
+          const rule = compileRule(
+            parsed.rule,
+            'allow',
+            { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' },
+            { home: root, root, cwd: root }
+          );
+          return rule ? [rule] : [];
+        })
+      );
+    });
+    vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+    const next = await reply(await session('auto'), [write('first.sh'), shell('bash first.sh')]);
+    const first = await awaitCall('bash_execute', 'awaiting-approval');
+    expect(first.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
+    approvals.resolve(first.approvalId!, { decision: 'always', everywhere: true });
+    await settled('bash_execute');
+    await finish(next);
+    expect((await store.read()).user.allow).toEqual([OUTSIDE_SANDBOX_RULE]);
+
+    events.length = 0;
+    await reply(await session('auto'), [write('second.sh'), shell('bash second.sh')]);
+    await settled('bash_execute');
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+    expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
+      asked: false,
+      decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
+    });
   });
 
   // The menu bar and the mini window show only the command line, so the reason the gate gave must
@@ -368,6 +410,7 @@ describe('ChatService running a script written in the same session', () => {
       );
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
       approvals.resolve(asked.approvalId!, { decision: 'once' });
       await settled('bash_execute', 2);
 

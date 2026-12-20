@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AxiosError, AxiosHeaders, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios';
 import { uploadWebFile, type WebUploadOptions } from './webFileUpload';
 
@@ -27,7 +27,12 @@ function setup(statuses: Array<string | null> = ['clean']) {
   for (const s of statuses) get.mockResolvedValueOnce({ data: { moderation_status: s } });
   const axios = { post, get, defaults: { baseURL: 'https://app.example.com' } } as unknown as AxiosInstance;
   const fetchImpl = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
-  const sleep = vi.fn().mockResolvedValue(undefined);
+  // The poll deadline reads Date.now, so each sleep moves that clock instead of spending real time.
+  let now = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  const sleep = vi.fn(async (ms: number) => {
+    now += ms;
+  });
   const controller = new AbortController();
   const opts = (extra: Partial<WebUploadOptions> = {}): WebUploadOptions => ({
     signal: controller.signal,
@@ -40,6 +45,10 @@ function setup(statuses: Array<string | null> = ['clean']) {
 }
 
 describe('uploadWebFile', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('registers, PUTs without Authorization and with If-None-Match, then polls until clean', async () => {
     const { axios, post, get, fetchImpl, opts } = setup(['pending', 'scanning', 'clean']);
     const states: string[] = [];

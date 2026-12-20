@@ -43,6 +43,7 @@ import {
 import { ArtifactList } from './ArtifactCard';
 import { presentReply } from './codeStream';
 import { CopyMessageButton, revealCopyButtonSx } from './CopyMessageButton';
+import { ExportReplyButton } from './ExportReplyButton';
 import { DelegatedTaskCard } from './DelegatedTaskCard';
 import { LinkifiedText } from './ExternalLink';
 import { ReasoningRow } from './ReasoningRow';
@@ -57,7 +58,7 @@ import { ReplyMarkdown } from './markdown/ReplyMarkdown';
 import { FindBar } from './FindBar';
 import { FIND_CURRENT_HIGHLIGHT, FIND_HIGHLIGHT } from './findHighlight';
 import { ThreadFindContext, useRevealFindTarget } from './ThreadFindContext';
-import { messageScope, roundScope } from './threadFind';
+import { drawnRoundText, messageScope, roundScope } from './threadFind';
 import { useThreadFind } from './useThreadFind';
 import { SelectionActions } from './SelectionActions';
 import { automaticSummary, displayText, relaySummaryParts } from './relayRows';
@@ -77,10 +78,10 @@ import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from 
 import { OrphanVideoJobs } from './VideoJobCard';
 import { WebFileRow, WebMediaList } from './WebParts';
 import { isWebMirroredId } from '@shared/claudeImport';
-import { stripCitationMarkers } from '@shared/webCitations';
 import { numberTurnSources } from '@shared/webSearch';
 import { TurnSourcesContext } from './CitationChip';
-import { ReplySources, citedSources, withSourcesBlock } from './ReplySources';
+import { citedSources, withSourcesBlock } from '@shared/replySources';
+import { ReplySources } from './ReplySources';
 import { RunBudgetRaiseRow } from './orchestrator/RunBudgetRaiseRow';
 
 /** What each budget the agent loop enforces is called in the thread. See isTurnBudgetStop. */
@@ -563,6 +564,7 @@ const AssistantTurn = memo(function AssistantTurn({
   onContinue,
   onRegenerate,
   regenerateWarns = false,
+  onExportReply,
   sessionId,
   status,
   live = false,
@@ -574,6 +576,8 @@ const AssistantTurn = memo(function AssistantTurn({
   onRegenerate?: () => void;
   /** The reply's tools changed things, so Regenerate asks first. */
   regenerateWarns?: boolean;
+  /** Absent where no toast can report the outcome; see MessageThread. */
+  onExportReply?: (messageId: string) => void;
   /** The open conversation, for the controls a stopped turn offers; absent with none open. */
   sessionId?: string | null;
   onRespond: RespondToApproval;
@@ -630,8 +634,8 @@ const AssistantTurn = memo(function AssistantTurn({
       {rounds.slice(first).map((round, offset) => {
         const index = first + offset;
         const streaming = live && index === rounds.length - 1;
-        // A web reply's `[N]` markers have no source to link to here; the stored text keeps them.
-        const presented = presentReply(webMirrored ? stripCitationMarkers(round.text) : round.text, streaming);
+        // Through drawnRoundText so find-in-chat counts the same text this draws.
+        const presented = presentReply(drawnRoundText(message, round.text), streaming);
         return (
           // The gap lives here rather than as a blank line inside the text, so a round that ran
           // tools and said nothing does not leave an empty paragraph behind.
@@ -701,6 +705,9 @@ const AssistantTurn = memo(function AssistantTurn({
               text={withSourcesBlock(message.content, sources)}
               testId="chat-message-assistant-copy-btn"
             />
+          )}
+          {message.content.trim().length > 0 && !message.error && onExportReply && (
+            <ExportReplyButton onExport={() => onExportReply(message.id)} />
           )}
           {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} changes={regenerateWarns} />}
         </Box>
@@ -1219,6 +1226,7 @@ export function MessageThread({
   liveTurn = null,
   onEditMessage,
   onRegenerate,
+  onExportReply,
   findable = false,
   childSessions,
   seedPrompt,
@@ -1276,6 +1284,8 @@ export function MessageThread({
   onEditMessage?: (messageId: string, text: string) => Promise<boolean>;
   /** Drop the last reply and run its prompt again; absent, there is no Regenerate. */
   onRegenerate?: () => void;
+  /** Save a finished reply to a file; absent, replies have no Export. Keep it stable: AssistantTurn is memoized. */
+  onExportReply?: (messageId: string) => void;
   /** Mod+F opens a find bar over this thread. Only one thread on screen should take it. */
   findable?: boolean;
   /** Live state of the sessions this one started, for their cards; without it a card goes by its latest notice. */
@@ -1399,6 +1409,7 @@ export function MessageThread({
             ? { onContinue, sessionId }
             : {})}
           {...(regenerable?.id === message.id && onRegenerate ? { onRegenerate, regenerateWarns } : {})}
+          {...(onExportReply ? { onExportReply } : {})}
           {...(index === messages.length - 1 && streaming ? { status, live: true } : {})}
           {...(skipRounds > 0 ? { skipRounds } : {})}
           {...(statsRail ? { rail: true } : {})}

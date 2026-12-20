@@ -43,6 +43,8 @@ import type { CompletionStreamEvent } from '../streamEvents';
 import type { MemoryStore } from '../project/memory';
 import type { BranchReservation } from '../project/workspace';
 import type { MediaApiClient } from '../media/MediaApiClient';
+import type { BobApiClient } from '../../bob/BobApiClient';
+import type { BillingPayer } from '@shared/account';
 import type { MediaStore } from '../media/MediaStore';
 import type { VideoJobScheduler } from '../media/VideoJobScheduler';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
@@ -119,6 +121,18 @@ export interface WebContext {
   sources?: TurnSourceCounter;
   /** The main-process log, for the raw reason behind a failure the tool result words plainly. */
   log?: (line: string) => void;
+}
+
+/**
+ * The Bob tools' door to the server: the app's Bob client over the signed-in session, the account
+ * a start would bill, and the base URL their report links hang from. `sleep` is injectable so a
+ * poll can be driven without waiting.
+ */
+export interface BobContext {
+  client: BobApiClient;
+  baseUrl: string;
+  payer(): Promise<BillingPayer>;
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
 }
 
 /**
@@ -426,6 +440,7 @@ export interface ToolContext {
    * A shell scan counts them as inside the shared folders for a command that only reads.
    */
   linkedRoots?: readonly string[];
+  checkedSkillHelper?: { command: string; program: string };
   /**
    * Where this session's work happens: a Code session's resolved working directory, which is
    * its worktree when the workspace toggle is on. Commands default to running here and
@@ -494,6 +509,8 @@ export interface ToolContext {
   explore?: ExploreContext;
   /** Absent when signed out; web_search and web_fetch are then not declared, and refuse if called. */
   web?: WebContext;
+  /** Absent when signed out or when this server has no Bob; the Bob tools are then not declared at all. */
+  bob?: BobContext;
   /** Absent outside a Code session; the browser tools are then not declared at all. */
   browser?: BrowserContext;
   /** Absent in a build without desktopCapturer; screen_capture is then not declared at all. */
@@ -816,6 +833,8 @@ export interface SpawnSuggestionHost {
 
 /** What the user is asked to allow before a tool runs, for tools that declare `approval`. */
 export interface ApprovalPrompt {
+  /** An outside-sandbox run of a directly named script confirmed written in this chat. */
+  sessionScriptOutside?: true;
   /** Shown to the user verbatim. */
   detail: string;
   /** Effects that hold for the call as a whole, not for one sub-command. */

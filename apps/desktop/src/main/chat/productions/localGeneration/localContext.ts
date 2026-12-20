@@ -12,6 +12,8 @@ import { localGenerators, pickLocalGenerator } from './registry';
  */
 export interface LocalProductionContext {
   modes: DirectStepModes;
+  /** The Kokoro voice chosen for this production's local voiceover; absent uses the generator's default. */
+  voice?: string;
   pick(step: LocalStepKey): Promise<LocalGenerator | null>;
   makeWorkDir(): Promise<string>;
   removeWorkDir(dir: string): Promise<void>;
@@ -44,11 +46,13 @@ const EXTENSIONS: Record<string, string> = {
 export function localProductionContext(
   api: ConstructorParameters<typeof MediaApiClient>[0],
   modes: DirectStepModes,
-  generators: readonly LocalGenerator[] = localGenerators
+  generators: readonly LocalGenerator[] = localGenerators,
+  voice?: string
 ): LocalProductionContext {
   const media = new MediaApiClient(api);
   return {
     modes,
+    ...(voice ? { voice } : {}),
     pick: step => pickLocalGenerator(step, generators),
     makeWorkDir: () => mkdtemp(join(tmpdir(), 'b4m-direct-')),
     removeWorkDir: dir => rm(dir, { recursive: true, force: true }),

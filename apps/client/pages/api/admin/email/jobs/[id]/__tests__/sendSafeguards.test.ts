@@ -1,7 +1,7 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { BadRequestError, ConflictError } from '@bike4mind/common';
+import { BadRequestError, ConflictError, ForbiddenError } from '@bike4mind/common';
 
 type RouteFn = (req: unknown, res: unknown) => unknown;
 
@@ -60,9 +60,15 @@ import jobHandler from '../index';
 
 type Handler = (req: unknown, res: unknown) => Promise<void>;
 
-const call = async (handler: unknown, body: Record<string, unknown> = {}, method: 'POST' | 'PUT' = 'POST') => {
+const call = async (
+  handler: unknown,
+  body: Record<string, unknown> = {},
+  method: 'POST' | 'PUT' = 'POST',
+  extra: Record<string, unknown> = {}
+) => {
   const { req, res } = createMocks({ method, query: { id: 'job-1' }, body });
   (req as Record<string, unknown>).user = { id: 'admin-1', isAdmin: true, name: 'Admin', email: 'a@example.com' };
+  Object.assign(req, extra);
   await (handler as Handler)(req, res);
   return res;
 };
@@ -106,7 +112,9 @@ describe('send safeguards on the enqueue routes', () => {
       filter,
       userIds: ['u1'],
       testMode: false,
+      testRecipients: undefined,
       confirmRecipientCount: 3,
+      sender: { actor: 'session', mayBroadSend: true },
     });
     expect(h.assertCampaignSendAllowed.mock.invocationCallOrder[0]).toBeLessThan(
       h.claimForSending.mock.invocationCallOrder[0]
@@ -156,7 +164,52 @@ describe('send safeguards on the enqueue routes', () => {
       filter: storedFilter,
       testMode: false,
       confirmRecipientCount: 3,
+      sender: { actor: 'session', mayBroadSend: true },
     });
+  });
+
+  it('send checks the merged test addresses in test mode', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, testEmailAddresses: ['stored@staff.example'] });
+    await call(sendHandler, { testMode: true, testRecipients: ['t@staff.example'] });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ testMode: true, testRecipients: ['t@staff.example', 'stored@staff.example'] })
+    );
+  });
+
+  it.each([
+    ['send', sendHandler, {}],
+    ['start', startHandler, {}],
+    ['schedule', scheduleHandler, { scheduledAt: future() }],
+  ])('%s checks a request authenticated by an API key as an apiKey sender', async (_name, handler, body) => {
+    await call(handler, body, 'POST', { apiKeyInfo: { scopes: ['email-campaigns:write'] } });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ sender: { actor: 'apiKey', mayBroadSend: true } })
+    );
+  });
+
+  it('send refuses with the check 403 for a key reaching a non-internal audience', async () => {
+    h.assertCampaignSendAllowed.mockRejectedValue(
+      new ForbiddenError('internal staff only', { errorCode: 'internal_only_for_agents' })
+    );
+
+    await expect(
+      call(sendHandler, { confirmRecipientCount: 3 }, 'POST', { apiKeyInfo: { scopes: ['email-campaigns:write'] } })
+    ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'internal_only_for_agents' } });
+    expect(h.claimForSending).not.toHaveBeenCalled();
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it('send lets a session user holding email:send send', async () => {
+    await call(sendHandler, { confirmRecipientCount: 3 }, 'POST', {
+      user: { id: 'u2', isAdmin: false, adminPermissions: ['email:send'], name: 'Sender', email: 's@example.com' },
+    });
+
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ sender: { actor: 'session', mayBroadSend: true } })
+    );
+    expect(h.sendToQueue).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -228,7 +281,9 @@ describe('audience lock between schedule and send', () => {
 
     await call(scheduleHandler, { scheduledAt: future() });
 
-    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(expect.objectContaining({ testMode: true }));
+    expect(h.assertCampaignSendAllowed).toHaveBeenCalledWith(
+      expect.objectContaining({ testMode: true, testRecipients: ['qa@other.example'] })
+    );
     expect(h.claimForSchedule).toHaveBeenCalledWith(
       'job-1',
       draftJob.updatedAt,
@@ -258,5 +313,112 @@ describe('audience lock between schedule and send', () => {
     await call(jobHandler, { recipientFilter: { segment: 'internal_staff' } }, 'PUT');
 
     expect(h.update).toHaveBeenCalledWith({ id: 'job-1', recipientFilter: { segment: 'internal_staff' } });
+  });
+});
+
+const asKey = { apiKeyInfo: { scopes: ['email-campaigns:write'] } };
+
+describe('claim-time recheck', () => {
+  it.each([
+    ['send', sendHandler, h.claimForSending],
+    ['start', startHandler, h.claimForStart],
+  ])('%s claims only the job revision the send check read', async (_name, handler, claim) => {
+    await call(handler, {});
+
+    expect(claim).toHaveBeenCalledWith('job-1', expect.any(Object), draftJob.updatedAt);
+  });
+
+  it.each([
+    ['send', sendHandler, h.claimForSending],
+    ['start', startHandler, h.claimForStart],
+  ])('%s answers 409 and enqueues nothing when the job changed after the check', async (_name, handler, claim) => {
+    claim.mockResolvedValue(null);
+
+    await expect(call(handler, {})).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['send', sendHandler],
+    ['start', startHandler],
+  ])('%s hands the authorized staff-only restriction to the orchestrator', async (_name, handler) => {
+    h.assertCampaignSendAllowed.mockResolvedValue({ recipientCount: 2, internalOnly: true });
+    await call(handler, {}, 'POST', asKey);
+    expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', expect.objectContaining({ staffOnly: true }));
+
+    h.sendToQueue.mockClear();
+    h.assertCampaignSendAllowed.mockResolvedValue({ recipientCount: 3, internalOnly: false });
+    await call(handler, { confirmRecipientCount: 3 });
+    expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', expect.objectContaining({ staffOnly: false }));
+  });
+});
+
+describe('content lock on a scheduled campaign', () => {
+  const scheduledJob = { ...draftJob, status: 'scheduled' };
+
+  it('refuses a key changing the variables of a scheduled campaign', async () => {
+    h.findById.mockResolvedValue(scheduledJob);
+
+    await expect(call(jobHandler, { variables: { headline: 'Changed' } }, 'PUT', asKey)).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: expect.objectContaining({ errorCode: 'campaign_content_locked' }),
+    });
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses a person with only email:manage changing the variables of a scheduled campaign', async () => {
+    h.findById.mockResolvedValue(scheduledJob);
+
+    await expect(
+      call(jobHandler, { variables: { headline: 'Changed' } }, 'PUT', {
+        user: { id: 'u-1', isAdmin: false, adminPermissions: ['email:manage'], email: 'm@example.com' },
+      })
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('lets a person who may send to anyone change them, and a key change them on a draft', async () => {
+    h.findById.mockResolvedValue(scheduledJob);
+    expect((await call(jobHandler, { variables: { headline: 'Changed' } }, 'PUT'))._getStatusCode()).toBe(200);
+
+    h.findById.mockResolvedValue(draftJob);
+    expect((await call(jobHandler, { variables: { headline: 'Changed' } }, 'PUT', asKey))._getStatusCode()).toBe(200);
+  });
+});
+
+describe('address masking for a key', () => {
+  const jobWithAddresses = {
+    ...draftJob,
+    testEmailAddresses: ['me@staff.example', 'jane@outside.example'],
+    recipientFilter: { specificEmails: ['bob@outside.example', 'ann@staff.example'] },
+  };
+
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example');
+    h.findById.mockResolvedValue(jobWithAddresses);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const get = async (extra: Record<string, unknown> = {}) => {
+    const { req, res } = createMocks({ method: 'GET', query: { id: 'job-1' } });
+    (req as Record<string, unknown>).user = { id: 'admin-1', isAdmin: true, email: 'a@example.com' };
+    Object.assign(req, extra);
+    await (jobHandler as unknown as Handler)(req, res);
+    return res._getJSONData();
+  };
+
+  it('masks addresses outside the staff domains in the campaign detail', async () => {
+    const body = await get(asKey);
+
+    expect(body.testEmailAddresses).toEqual(['me@staff.example', 'j***@outside.example']);
+    expect(body.recipientFilter.specificEmails).toEqual(['b***@outside.example', 'ann@staff.example']);
+  });
+
+  it('shows a person every address', async () => {
+    const body = await get();
+
+    expect(body.testEmailAddresses).toEqual(jobWithAddresses.testEmailAddresses);
+    expect(body.recipientFilter.specificEmails).toEqual(jobWithAddresses.recipientFilter.specificEmails);
   });
 });

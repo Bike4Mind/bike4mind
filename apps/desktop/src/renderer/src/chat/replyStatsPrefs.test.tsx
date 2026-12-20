@@ -34,6 +34,11 @@ vi.mock('./LocalContextSettings', () => ({
   localContextSummary: () => 'Auto',
   useLocalContextSetting: () => [null, () => undefined, null],
 }));
+vi.mock('./LocalImageEndpointSettings', () => ({
+  LocalImageEndpointSettings: () => null,
+  localImageEndpointSummary: () => 'Not set',
+  useLocalImageEndpoint: () => [null, () => undefined, null],
+}));
 vi.mock('./AutoFixAttemptsSettings', () => ({
   AutoFixAttemptsSettings: () => null,
   autoFixAttemptsSummary: () => 'Up to 5 attempts per pull request',

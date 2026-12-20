@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { markShapes, symbolCutoutPath } from './bob/bobMarkGeometry';
 
 /**
  * The handful of 16px glyphs the sidebar needs.
@@ -544,6 +545,26 @@ export function TrashIcon() {
   );
 }
 
+export function StarIcon({ filled = false }: { filled?: boolean } = {}) {
+  return (
+    <Glyph>
+      <path
+        d="M8 2.25l1.75 3.6 3.95.55-2.85 2.8.7 3.9L8 11.25 4.45 13.1l.7-3.9L2.3 6.4l3.95-.55z"
+        fill={filled ? 'currentColor' : 'none'}
+      />
+    </Glyph>
+  );
+}
+
+export function ArchiveIcon() {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="3" rx="0.75" />
+      <path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 8.5h3" />
+    </Glyph>
+  );
+}
+
 /** Suggested next prompt: a four-point spark, with a smaller one beside it. */
 export function SparkIcon() {
   return (
@@ -1017,6 +1038,15 @@ export function RecordIcon() {
   );
 }
 
+export function MicIcon() {
+  return (
+    <Glyph>
+      <rect x="6" y="2" width="4" height="7.5" rx="2" />
+      <path d="M3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75V14M6 14h4" />
+    </Glyph>
+  );
+}
+
 /** The place rail's glyphs: 17px, one size up from the sidebar's, per the rail spec. */
 const RAIL_GLYPH = 17;
 
@@ -1075,6 +1105,16 @@ export function RailLibraryIcon() {
       <path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7" />
       <path d="m2.5 11.5 2.5-2.5 2 2 1.5-1.5 3 3" />
     </Glyph>
+  );
+}
+
+/** The official Bob tile with the eyes cut out, tinted like the neighbouring rail glyphs. */
+export function RailBobIcon() {
+  const shapes = markShapes(RAIL_GLYPH);
+  return (
+    <svg width={RAIL_GLYPH} height={RAIL_GLYPH} viewBox="-1.25 -1.25 18.5 18.5" aria-hidden="true" focusable="false">
+      <path d={symbolCutoutPath(shapes)} fill="currentColor" fillRule="evenodd" />
+    </svg>
   );
 }
 

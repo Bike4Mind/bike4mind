@@ -19,8 +19,9 @@ export function thumbnailSigningDate(now: Date = new Date()): Date {
 
 /**
  * Short-lived browser link to an artifact's owner-only thumbnail. The CALLER must have established
- * that the requester owns the artifact: this is the only way a thumbnail leaves the private bucket,
- * and no serve, share or meta surface may call it. Undefined when the stored key does not belong to
+ * that the requester owns the artifact, or (through signExploreThumbnailUrl) that the page is listed in
+ * Explore: these are the only ways a thumbnail leaves the private bucket, and no serve, share or meta
+ * surface may call it. Undefined when the stored key does not belong to
  * the artifact or signing fails - a listing degrades to the generated cover, never to an error.
  */
 export async function signOwnerThumbnailUrl(publicId: string, key: string): Promise<string | undefined> {
@@ -35,4 +36,19 @@ export async function signOwnerThumbnailUrl(publicId: string, key: string): Prom
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Link to a listed page's thumbnail for Explore. The CALLER must have matched the page with
+ * exploreListedFilter (public, ungated, listed by its owner), since that is what lets the image
+ * leave the owner's own listing. Undefined when the image shows an older version than the live one.
+ */
+export async function signExploreThumbnailUrl(page: {
+  publicId: string;
+  sha256Index?: string | null;
+  thumbnail?: { key?: string; versionId?: string } | null;
+}): Promise<string | undefined> {
+  const { thumbnail } = page;
+  if (!thumbnail?.key || !page.sha256Index || thumbnail.versionId !== page.sha256Index) return undefined;
+  return signOwnerThumbnailUrl(page.publicId, thumbnail.key);
 }

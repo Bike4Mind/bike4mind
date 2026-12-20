@@ -7,7 +7,12 @@ import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
 import type { ChatApprovalMode, ChatMessage, ChatStreamEvent, ChatToolCall } from '@shared/chat';
-import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE, type PermissionList } from '@shared/permissions';
+import {
+  OUTBOUND_WRITE_RULE,
+  OUTSIDE_SANDBOX_RULE,
+  SANDBOX_ESCAPE_RULE,
+  type PermissionList,
+} from '@shared/permissions';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
@@ -30,6 +35,7 @@ import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { bashBackground } from './tools/backgroundTools';
 import { sandboxDenialRecord } from './tools/sandboxDenialRecord';
+import { recordSessionWrite } from './tools/sessionScripts';
 import { bashExecute } from './tools/shellTools';
 import * as shellScanner from './tools/shellScan';
 import type { BrowserPage, BrowserProvider } from './tools/types';
@@ -781,10 +787,19 @@ describe('ChatService approval record', () => {
         command: string,
         mode: ChatApprovalMode,
         unsandboxed = true,
-        tool = 'bash_execute'
+        tool = 'bash_execute',
+        script?: string
       ) => {
         const index = streams.length;
         const created = await service.createSession();
+        if (script) {
+          const path = join(root, script);
+          await writeFile(path, 'echo ok\n');
+          await recordSessionWrite(
+            { sessionId: created.id, workingDirectory: root, roots: [root], signal: new AbortController().signal },
+            path
+          );
+        }
         await service.setApprovalMode(created.id, mode);
         await service.send(created.id, 'go');
         await vi.waitUntil(() => streams.length === index + 1, { timeout: 5000, interval: 5 });
@@ -800,14 +815,20 @@ describe('ChatService approval record', () => {
       await outside('escape-1', 'wc -l notes.txt', 'auto', true, 'bash_background');
       const first = await awaitCall('escape-1', 'awaiting-approval');
       expect(first.approvalOnceOnly).toBe(true);
-      expect(first.approvalRules).toEqual([SANDBOX_ESCAPE_RULE]);
+      expect(first.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
       approvals.resolve(first.approvalId!, { decision: 'always', everywhere: true });
       await awaitCall('escape-1', 'done');
-      expect(rememberAllows).toHaveBeenCalledExactlyOnceWith([SANDBOX_ESCAPE_RULE]);
+      expect(rememberAllows).toHaveBeenCalledExactlyOnceWith([OUTSIDE_SANDBOX_RULE]);
 
       await outside('escape-2', 'head -1 notes.txt', 'auto');
       const second = await awaitCall('escape-2', 'done');
-      expect(second.approval).toMatchObject({ asked: false, decidedBy: { kind: 'rule', rule: SANDBOX_ESCAPE_RULE } });
+      expect(second.approval).toMatchObject({ asked: false, decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE } });
+
+      await outside('escape-script', 'bash check.sh', 'auto', true, 'bash_execute', 'check.sh');
+      expect((await awaitCall('escape-script', 'done')).approval).toMatchObject({
+        asked: false,
+        decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
+      });
 
       await outside('floor', 'git clean -fd', 'auto');
       const floor = await awaitCall('floor', 'awaiting-approval');
@@ -827,7 +848,7 @@ describe('ChatService approval record', () => {
 
       rules = ruleSet({});
       await outside('revoked', 'head -1 notes.txt', 'auto');
-      expect((await awaitCall('revoked', 'awaiting-approval')).approvalRules).toEqual([SANDBOX_ESCAPE_RULE]);
+      expect((await awaitCall('revoked', 'awaiting-approval')).approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
     });
 
     it('records a protected-settings write in Approve for me as the hard floor', async () => {

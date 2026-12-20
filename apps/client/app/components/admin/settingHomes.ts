@@ -40,7 +40,12 @@ export const REWARD_KEYS = {
     'ReferralLinkSignupsPerMonth',
     'ReferralAlertRewardsPerDay',
   ],
-  gear: ['gearRewardMinAccountAgeDays'],
+  gear: [
+    'gearRewardMinAccountAgeDays',
+    'gearPromotionMaxCredits',
+    'gearPromotionMaxPool',
+    'gearPromotionDefaultMinSeconds',
+  ],
 } as const satisfies Record<string, readonly SettingKey[]>;
 
 export type SettingHomeId = 'growth-pricing' | 'invite-center-schedule' | 'invite-center-rewards';

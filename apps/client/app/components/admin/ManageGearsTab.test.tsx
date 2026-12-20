@@ -28,6 +28,9 @@ vi.mock('@tanstack/react-router', () => ({
   }),
 }));
 
+vi.mock('./GearPromotionsList', () => ({
+  GearPromotionsList: () => <div data-testid="manage-gears-promotions-stub" />,
+}));
 import ManageGearsTab from './ManageGearsTab';
 
 const appTheme = extendTheme({ ...getThemeConfig() });

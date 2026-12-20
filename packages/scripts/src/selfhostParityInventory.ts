@@ -169,6 +169,11 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'aws.ses.ActiveReceiptRuleSet', reason: 'Activation of the inventoried receipt rule set.' },
   { shape: 'aws.ses.ConfigurationSet', reason: 'Outbound mail metric configuration, no compute.' },
   { shape: 'aws.ses.EventDestination', reason: 'Outbound mail metrics sent to CloudWatch, no compute.' },
+  {
+    shape: 'aws.sesv2.ConfigurationSetEventDestination',
+    reason:
+      'Sends outbound bounce and complaint events to the default EventBridge bus, routed by an inventoried rule, no compute.',
+  },
   { shape: 'aws.s3.BucketLifecycleConfigurationV2', reason: 'Storage retention policy, not a compute trigger.' },
   {
     shape: 'aws.s3.BucketServerSideEncryptionConfiguration',

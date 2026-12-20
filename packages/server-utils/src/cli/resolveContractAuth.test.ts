@@ -55,6 +55,29 @@ describe('resolveContractAuth', () => {
     expect(verifyJwtToken).toHaveBeenCalledWith('b4m_live_key', { requireApiAccess: true });
   });
 
+  it('passes allowNativeAppSession to the JWT check on the apiKeyOrJwt path only when set', async () => {
+    verifyApiKey.mockRejectedValue(new Error('Invalid or expired API key'));
+    await resolveContractAuth(headers, chatContract, { allowNativeAppSession: true });
+    expect(verifyJwtToken).toHaveBeenLastCalledWith('b4m_live_key', {
+      requireApiAccess: true,
+      allowNativeAppSession: true,
+    });
+    await resolveContractAuth(headers, chatContract);
+    expect(verifyJwtToken).toHaveBeenLastCalledWith('b4m_live_key', { requireApiAccess: true });
+  });
+
+  it('passes allowNativeAppSession to the JWT check on the jwtOnly path only when set', async () => {
+    const jwtOnly = { ...chatContract, auth: 'jwtOnly' as const };
+    await resolveContractAuth(headers, jwtOnly, { allowNativeAppSession: true });
+    expect(verifyJwtToken).toHaveBeenLastCalledWith('b4m_live_key', {
+      requireApiAccess: true,
+      allowNativeAppSession: true,
+    });
+    await resolveContractAuth(headers, jwtOnly);
+    expect(verifyJwtToken).toHaveBeenLastCalledWith('b4m_live_key', { requireApiAccess: true });
+    expect(verifyApiKey).not.toHaveBeenCalled();
+  });
+
   it('surfaces a forbidden key owner over the JWT failure when both fail', async () => {
     const forbidden = new ForbiddenError('Account suspended');
     verifyApiKey.mockRejectedValueOnce(forbidden);

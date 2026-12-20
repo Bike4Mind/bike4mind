@@ -51,16 +51,16 @@ export function MenuControlRow({ icon, label, testId, children }: MenuControlRow
   );
 }
 
-/** The outlined pill that groups a MenuControlRow's buttons. */
-export function MenuPill({ children }: { children: ReactNode }) {
+/** The outlined pill that groups a MenuControlRow's buttons. `dense` fits a 32px menu row. */
+export function MenuPill({ children, dense = false }: { children: ReactNode; dense?: boolean }) {
   return (
     <Box
       sx={theme => ({
         display: 'flex',
         alignItems: 'center',
         ml: 'auto',
-        gap: '2px',
-        p: '2px',
+        gap: dense ? 0 : '2px',
+        p: dense ? '1px' : '2px',
         border: `1px solid ${theme.palette.neutral.outlinedBorder}`,
         borderRadius: '999px',
       })}
@@ -74,16 +74,18 @@ export function MenuPill({ children }: { children: ReactNode }) {
  * A pill button. Selected matches a selected notebook/project; unselected uses the same hover
  * background as a notebook row.
  */
-export const menuPillButtonSx = (selected: boolean) => (theme: Theme) => ({
-  borderRadius: '999px',
-  minHeight: 26,
-  minWidth: 26,
-  ...(selected
-    ? {
-        backgroundColor: theme.palette.notebooklist.focusedBackground,
-        '&:hover': { backgroundColor: theme.palette.notebooklist.focusedBackground },
-      }
-    : {
-        '&:hover': { backgroundColor: theme.palette.notebooklist.hoverBg },
-      }),
-});
+export const menuPillButtonSx =
+  (selected: boolean, dense = false) =>
+  (theme: Theme) => ({
+    borderRadius: '999px',
+    minHeight: dense ? 20 : 26,
+    minWidth: dense ? 20 : 26,
+    ...(selected
+      ? {
+          backgroundColor: theme.palette.notebooklist.focusedBackground,
+          '&:hover': { backgroundColor: theme.palette.notebooklist.focusedBackground },
+        }
+      : {
+          '&:hover': { backgroundColor: theme.palette.notebooklist.hoverBg },
+        }),
+  });

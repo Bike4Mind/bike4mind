@@ -10,6 +10,8 @@ import { ProductionsService } from './ProductionsService';
 import { pickAndUploadImage } from '../media/uploadPickedImage';
 
 vi.mock('../media/uploadPickedImage', () => ({ pickAndUploadImage: vi.fn() }));
+vi.mock('./projectCapture', () => ({ captureProjectPage: vi.fn() }));
+vi.mock('electron', () => ({ dialog: { showOpenDialog: vi.fn() } }));
 
 const ID = 'c'.repeat(24);
 const TIMELINE = defaultStudioTimeline('ad_campaign');

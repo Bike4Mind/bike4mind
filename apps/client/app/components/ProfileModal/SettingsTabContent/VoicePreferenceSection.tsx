@@ -1,7 +1,21 @@
 import { useUser } from '@client/app/contexts/UserContext';
 import { api } from '@client/app/contexts/ApiContext';
 import { isAxiosError } from 'axios';
-import { Box, Grid, Typography, Select, Option, CircularProgress, Button, Textarea } from '@mui/joy';
+import {
+  Box,
+  Grid,
+  Typography,
+  Select,
+  Option,
+  CircularProgress,
+  Button,
+  IconButton,
+  Input,
+  Textarea,
+  FormControl,
+  FormLabel,
+  FormHelperText,
+} from '@mui/joy';
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { toast } from 'sonner';
 import SectionContainer from '@client/app/components/ProfileModal/SectionContainer';
@@ -11,6 +25,15 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StopIcon from '@mui/icons-material/Stop';
 import { AVAILABLE_TTS_VOICES, type TtsBase64Response } from '@bike4mind/common';
 import { toPlayableAudio } from '@client/app/utils/generatedAudio';
+import { useGetSettingsValue } from '@client/app/hooks/data/settings';
+import { resolveSavedVoiceId } from '@client/app/components/Session/RealtimeVoice/realtimeVoices';
+import { cleanSpokenName } from '@client/app/components/Session/RealtimeVoice/callIntro';
+import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
+import { useRealtimeVoices } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoices';
+import { optionKey, useVoiceSample } from '@client/app/components/Session/RealtimeVoice/useVoiceSample';
+
+const NO_SAMPLE_HINT = 'No sample for this voice. Start a call to hear it.';
+const ASSISTANT_NAME_MAX_LENGTH = 40;
 
 const DEFAULT_SAMPLE_TEXT = "Hello! This is how my voice sounds. I'm ready to help you with anything you need.";
 
@@ -18,6 +41,17 @@ const VoicePreferenceSection = () => {
   const { currentUser, setCurrentUser } = useUser();
   const [isLoading, setIsLoading] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [isSavingRealtime, setIsSavingRealtime] = useState(false);
+  const [isSavingName, setIsSavingName] = useState(false);
+  const [assistantNameDraft, setAssistantNameDraft] = useState(currentUser?.assistantName ?? '');
+  const draftRef = useRef(assistantNameDraft);
+  const savingNameRef = useRef(false);
+  const latestUserRef = useRef({ currentUser, setCurrentUser });
+  // A sample must not play into the mic of a call that is up.
+  const setSamplePlaying = useRealtimeVoiceStore(s => s.setSamplePlaying);
+  const { playingKey: playingSampleKey, play: playSample, stop: stopSample } = useVoiceSample(setSamplePlaying);
+  const realtimeEnabled = !!useGetSettingsValue('voiceRealtimeEnabled');
+  const realtimeVoices = useRealtimeVoices();
   const [sampleText, setSampleText] = useState(DEFAULT_SAMPLE_TEXT);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
@@ -54,6 +88,61 @@ const VoicePreferenceSection = () => {
       toast.error('Failed to update voice preference');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleRealtimeVoiceChange = async (_: SyntheticEvent | null, newValue: string | null) => {
+    if (!currentUser || newValue === null) return;
+
+    stopSample();
+    setIsSavingRealtime(true);
+    try {
+      const response = await api.put(`/api/users/${currentUser.id}/update`, {
+        preferredRealtimeVoice: newValue || null,
+      });
+
+      setCurrentUser(response.data);
+
+      const voice = realtimeVoices.find(option => option.id === (newValue || null));
+      if (newValue) {
+        toast.success(`Live call voice updated to ${voice?.name}`);
+      } else {
+        toast.success('Live call voice cleared (will use the default voice)');
+      }
+    } catch (error) {
+      console.error('Failed to update live call voice:', error);
+      toast.error('Failed to update live call voice');
+    } finally {
+      setIsSavingRealtime(false);
+    }
+  };
+
+  const updateAssistantNameDraft = (value: string) => {
+    draftRef.current = value;
+    setAssistantNameDraft(value);
+  };
+
+  const handleAssistantNameCommit = async () => {
+    if (!currentUser) return;
+
+    // The saved name is what a call will use, so it is cleaned the same way.
+    const next = cleanSpokenName(assistantNameDraft);
+    updateAssistantNameDraft(next ?? '');
+    if (next === (currentUser.assistantName ?? null)) return;
+
+    setIsSavingName(true);
+    savingNameRef.current = true;
+    try {
+      const response = await api.put(`/api/users/${currentUser.id}/update`, { assistantName: next });
+
+      setCurrentUser(response.data);
+      toast.success(next ? `Assistant name updated to ${next}` : 'Assistant name cleared');
+    } catch (error) {
+      console.error('Failed to update assistant name:', error);
+      toast.error('Failed to update assistant name');
+    } finally {
+      setIsSavingName(false);
+      savingNameRef.current = false;
     }
   };
 
@@ -225,6 +314,40 @@ const VoicePreferenceSection = () => {
 
   const selectedVoice = currentUser?.preferredVoice || '';
   const selectedVoiceInfo = AVAILABLE_TTS_VOICES.find(voice => voice.value === selectedVoice);
+  const savedRealtimeVoiceId = resolveSavedVoiceId(currentUser?.preferredRealtimeVoice, realtimeVoices);
+  const selectedRealtimeVoice = savedRealtimeVoiceId ?? '';
+  const selectedRealtimeOption = realtimeVoices.find(voice => voice.id === savedRealtimeVoiceId) ?? realtimeVoices[0];
+  const sampleUrl = selectedRealtimeOption.sampleUrl;
+  const isSamplePlaying = playingSampleKey === optionKey(selectedRealtimeOption.id);
+
+  useEffect(() => {
+    stopSample();
+  }, [selectedRealtimeVoice, stopSample]);
+
+  useEffect(() => {
+    const saved = currentUser?.assistantName ?? '';
+    draftRef.current = saved;
+    setAssistantNameDraft(saved);
+  }, [currentUser?.assistantName]);
+
+  useEffect(() => {
+    latestUserRef.current = { currentUser, setCurrentUser };
+  });
+
+  // Closing the modal does not blur the input, so an edit still in the field is saved here.
+  useEffect(
+    () => () => {
+      if (savingNameRef.current) return;
+      const { currentUser: user, setCurrentUser: updateUser } = latestUserRef.current;
+      const next = cleanSpokenName(draftRef.current);
+      if (!user || next === (user.assistantName ?? null)) return;
+      api
+        .put(`/api/users/${user.id}/update`, { assistantName: next })
+        .then(response => updateUser(response.data))
+        .catch(error => console.error('Failed to update assistant name:', error));
+    },
+    []
+  );
 
   return (
     <SectionContainer title="Voice Preferences" subtitle="Customize your preferred voice for voice sessions">
@@ -358,6 +481,84 @@ const VoicePreferenceSection = () => {
             </Box>
           </Box>
         </Grid>
+
+        {realtimeEnabled && (
+          <>
+            <Grid xs={12} md={8}>
+              <Box sx={theme => cardSurfaceSx(theme)}>
+                <FormControl>
+                  <FormLabel sx={{ fontSize: '16px', fontWeight: 500 }}>Live call voice</FormLabel>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <Select
+                      data-testid="voice-realtime-select"
+                      value={selectedRealtimeVoice}
+                      onChange={handleRealtimeVoiceChange}
+                      disabled={isSavingRealtime}
+                      size="md"
+                      sx={{ minWidth: '200px', maxWidth: { sm: '300px' } }}
+                      startDecorator={isSavingRealtime && <CircularProgress size="sm" />}
+                    >
+                      {realtimeVoices.map(voice => (
+                        <Option
+                          key={voice.id ?? 'default'}
+                          value={voice.id ?? ''}
+                          data-testid={`voice-realtime-option-${voice.id ?? 'default'}`}
+                        >
+                          {voice.id === null ? `Default (${voice.label})` : voice.name}
+                        </Option>
+                      ))}
+                    </Select>
+                    <span title={sampleUrl ? undefined : NO_SAMPLE_HINT}>
+                      <IconButton
+                        data-testid="voice-realtime-sample-btn"
+                        aria-label={isSamplePlaying ? 'Stop sample' : 'Play sample'}
+                        size="md"
+                        variant="outlined"
+                        color="primary"
+                        disabled={!sampleUrl}
+                        onClick={() => (isSamplePlaying ? stopSample() : playSample(selectedRealtimeOption))}
+                      >
+                        {isSamplePlaying ? <StopIcon /> : <PlayArrowIcon />}
+                      </IconButton>
+                    </span>
+                  </Box>
+                  <FormHelperText>
+                    Used when you start a live voice call. You can also change it during a call.
+                  </FormHelperText>
+                </FormControl>
+              </Box>
+            </Grid>
+
+            <Grid xs={12} md={8}>
+              <Box sx={theme => cardSurfaceSx(theme)}>
+                <FormControl>
+                  <FormLabel sx={{ fontSize: '16px', fontWeight: 500 }}>Assistant name</FormLabel>
+                  <Input
+                    data-testid="voice-assistant-name-input"
+                    value={assistantNameDraft}
+                    onChange={event => updateAssistantNameDraft(event.target.value)}
+                    onBlur={handleAssistantNameCommit}
+                    // Not disabled, which would drop focus; readOnly keeps a save response from replacing new typing.
+                    readOnly={isSavingName}
+                    slotProps={{
+                      input: {
+                        maxLength: ASSISTANT_NAME_MAX_LENGTH,
+                        // Blur does the save, so Enter and clicking away cannot both send it.
+                        onKeyDown: event => {
+                          if (event.key === 'Enter') event.currentTarget.blur();
+                        },
+                      },
+                    }}
+                    size="md"
+                    sx={{ minWidth: '200px', maxWidth: { sm: '300px' } }}
+                    endDecorator={isSavingName && <CircularProgress size="sm" />}
+                  />
+                  <FormHelperText>What you call the assistant on a live call. Leave empty for none.</FormHelperText>
+                </FormControl>
+              </Box>
+            </Grid>
+          </>
+        )}
       </Grid>
     </SectionContainer>
   );

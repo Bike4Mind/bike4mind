@@ -86,8 +86,10 @@ vi.mock('./sandboxDenials', async importOriginal => ({
   watchDenials: vi.fn(async () => ({ finish: async () => host.denials, release: () => undefined })),
 }));
 // Desktop's real cache folders are never created by a test.
+const installFlag = vi.hoisted(() => ({ inside: false }));
 vi.mock('./sandboxInstalls', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandboxInstalls')>()),
+  installsRunInside: () => installFlag.inside,
   installLaunch: vi.fn(async () => host.install),
 }));
 vi.mock('./userPath', async importOriginal => ({
@@ -218,6 +220,7 @@ beforeEach(() => {
   host.proxied = 'echo proxied-run';
   host.planned = 'echo planned-run';
   host.denials = null;
+  installFlag.inside = false;
   host.install = { folders: ['/caches/npm', '/caches/pnpm'], env: { npm_config_cache: '/caches/npm' } };
 });
 
@@ -474,9 +477,13 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       ['gh pr list', 'gh-credentials'],
       ['git ls-remote git@github.com:o/r.git', 'gh-credentials'],
       ['yarn add zod', 'store-outside-roots'],
-      ['npm i -g tsx', 'global-install'],
-      ['npm_config_cache=/x npm ci', 'store-unsafe'],
-      ['pnpm install --store-dir /x', 'store-unsafe'],
+      ['npm i -g tsx', 'install-deferred'],
+      ['npm_config_cache=/x npm ci', 'install-deferred'],
+      ['pnpm install --store-dir /x', 'install-deferred'],
+      ['pnpm install', 'install-deferred'],
+      ['npm ci', 'install-deferred'],
+      ['npx some-pkg', 'install-deferred'],
+      ['pnpm dlx x', 'install-deferred'],
     ] as const)('%s keeps the routing it has on main, logged as deferred (%s)', async (command, reason) => {
       const on = await shellApproval('bash_execute', { command }, contextFor());
       const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
@@ -494,7 +501,25 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(reports).toEqual([]);
     });
 
+    it.each(['pnpm install', 'npm ci', 'npx some-pkg', 'pnpm dlx x'])(
+      'gives %s no proxied attempt and no proxy variables, even with its store inside the roots',
+      async command => {
+        const saved = process.env.npm_config_store_dir;
+        process.env.npm_config_store_dir = join(root, '.pnpm-store');
+        try {
+          await approveAndRun(command);
+        } finally {
+          if (saved === undefined) delete process.env.npm_config_store_dir;
+          else process.env.npm_config_store_dir = saved;
+        }
+        expect(network.opened).not.toHaveBeenCalled();
+        expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+        expect(reports).toEqual([]);
+      }
+    );
+
     it("runs npx inside with Desktop's caches and logs what it could write", async () => {
+      installFlag.inside = true;
       network.setConnections([{ host: 'registry.npmjs.org', decision: 'allowed' }]);
 
       const prompt = await shellApproval('bash_execute', { command: 'npx tsx x.ts' }, contextFor());
@@ -512,6 +537,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
 
     it('re-runs outside an install that exits 0 after a refused postinstall download, with one result', async () => {
+      installFlag.inside = true;
       network.setConnections([
         { host: 'registry.npmjs.org', decision: 'allowed' },
         { host: 'nodejs.org', decision: 'refused-host' },
@@ -538,6 +564,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
 
     it('re-runs outside an install that exits 0 after a write the sandbox denied', async () => {
+      installFlag.inside = true;
       network.setConnections([{ host: 'registry.npmjs.org', decision: 'allowed' }]);
       host.denials = [{ operation: 'file-write-create', target: '/Users/u/.zshrc' }];
 
@@ -548,6 +575,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
 
     it('runs the install as planned when its folders cannot be granted at launch', async () => {
+      installFlag.inside = true;
       host.install = null;
 
       const result = await approveAndRun('npm ci');
@@ -560,6 +588,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
     });
 
     it('proxies an install whose store resolves inside the roots', async () => {
+      installFlag.inside = true;
       const saved = process.env.npm_config_store_dir;
       process.env.npm_config_store_dir = join(root, '.pnpm-store');
       try {
@@ -595,6 +624,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       'gh api repos/o/r --jq .name',
       'git ls-remote git@github.com:o/r.git',
       'git ls-remote ssh://git@github.com/o/r.git',
+      "gh api graphql -f query='query { viewer { login } }'",
     ])('puts %s on the proxy route, decided exactly as on main', async command => {
       const on = await shellApproval('bash_execute', { command }, contextFor());
       const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
@@ -681,6 +711,39 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(result).toContain('net=none cred=0 token=0 helper=0');
     });
 
+    it.each([
+      "gh pr checks 12 | awk '{print $1}'",
+      'gh pr list | grep -f patterns.txt',
+      'gh pr list | head > out.txt',
+      // Text filters get the login only through the read grant, which these gh commands do not fit.
+      'gh pr checks 12 | grep -i fail | head -3',
+      'gh pr view 12; echo ---; gh pr checks 12',
+    ])('keeps %s on the route it has on main, logged as gh-call-shape', async command => {
+      const on = await shellApproval('bash_execute', { command }, contextFor());
+      const main = await shellApproval('bash_execute', { command }, contextFor({ sandboxNetwork: undefined }));
+
+      expect(on.sandboxRoute).toBe('network');
+      expect(on.proxyDeferred).toBe('gh-call-shape');
+      const { proxyDeferred: _deferred, ...onRest } = on;
+      const { proxyDeferred: _mainDeferred, ...mainRest } = main;
+      expect(onRest).toEqual(mainRest);
+
+      const result = await approveAndRun(command);
+      expect(network.opened).not.toHaveBeenCalled();
+      expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
+      expect(result).toContain('token=0');
+    });
+
+    it('logs gh-credentials, not gh-call-shape, for a refused shape when no login can be read', async () => {
+      const knownMissing = { ...network, githubLoginKnownMissing: () => true };
+      const prompt = await shellApproval(
+        'bash_execute',
+        { command: "gh pr checks 12 | awk '{print $1}'" },
+        contextFor({ sandboxNetwork: knownMissing })
+      );
+      expect(prompt.proxyDeferred).toBe('gh-credentials');
+    });
+
     it('re-runs outside, with one result and no card, a proxied gh call whose login is refused', async () => {
       host.proxied = "echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)' >&2; exit 1";
       network.setConnections([{ host: 'api.github.com', decision: 'allowed' }]);
@@ -721,7 +784,9 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       'gh api user && echo "$GH_TOKEN" > notes.txt',
       "gh pr list --json number | jq '$ENV.GH_TOKEN'",
       'gh api user; curl -s -H "Authorization: token $GH_TOKEN" https://api.github.com/user',
-      'gh api user && echo done',
+      // A filter that reads the token or writes a file keeps the call off; `gh api user && echo done` now gets it.
+      'gh api user && echo "$GH_TOKEN"',
+      'gh api user | grep -f patterns.txt',
       `gh api user --jq 'env|to_entries[]|select(.key|test("TOK"))|.value|explode|reverse|implode'`,
       "gh api user -q 'env|tostring' > out.txt",
       "cd sub && gh api user --jq 'env'",

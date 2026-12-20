@@ -139,6 +139,7 @@ import type { ClientFrameSender } from '@bike4mind/services/llm';
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { recommendTools } from '@client/app/utils/toolRecommender';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { checkRateLimit } from '@bike4mind/server-utils/cli/auth';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { registerTurnsRoutes } from './turnsRoute';
 
@@ -246,6 +247,26 @@ describe('POST /api/v1/turns', () => {
     expect(res.status).toBe(404);
     expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID }));
     expect(invoke.fn).not.toHaveBeenCalled();
+  });
+
+  it('skips the hourly session limit for a native app session and still applies the tier limit', async () => {
+    resolveContractAuth.mockResolvedValue({
+      method: 'jwt',
+      userId: USER.id,
+      user: { user: USER, nativeAppSession: true },
+    });
+
+    await post(VALID_BODY);
+
+    expect(checkRateLimit).not.toHaveBeenCalled();
+    expect(resolveUserRateLimitPerMin).toHaveBeenCalledWith(USER);
+  });
+
+  it('keeps the hourly session limit for a plain JWT', async () => {
+    await post(VALID_BODY);
+
+    expect(checkRateLimit).toHaveBeenCalledWith(USER.id, expect.anything(), expect.anything());
+    expect(resolveUserRateLimitPerMin).toHaveBeenCalledWith(USER);
   });
 
   it('answers a user whose tier limit resolves to 0 with a JSON 429 before any stream', async () => {
@@ -751,11 +772,14 @@ describe('POST /api/v1/turns', () => {
       expect(createSession).not.toHaveBeenCalled();
     });
 
-    it('asks the contract auth to admit MCP keys', async () => {
+    it('asks the contract auth to admit MCP keys and native app sessions', async () => {
       const res = await post(VALID_BODY);
       await res.text();
 
-      expect(resolveContractAuth).toHaveBeenCalledWith(expect.anything(), expect.anything(), { allowMcpKeys: true });
+      expect(resolveContractAuth).toHaveBeenCalledWith(expect.anything(), expect.anything(), {
+        allowMcpKeys: true,
+        allowNativeAppSession: true,
+      });
     });
 
     describe.each([

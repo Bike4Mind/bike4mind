@@ -46,9 +46,14 @@ characters or fewer, no `confirm` input (confirmation is a `needs_confirmation` 
 | `jobs` (always on) | `wait_for_job`, `stop_job`                                            | none                              |
 | `lakes`            | `list_lakes`, `search_lakes`                                          | `datalake:read`, `datalake:query` |
 | `notebooks`        | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` | `notebooks:read`                  |
+| `search_fetch`     | `search`, `fetch`                                                     | `notebooks:read`                  |
 | `skills`           | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    | `skills:write`                    |
 
-All five are in the default set. `search_lakes` and `search_notebooks` with a query spend credits.
+All six are in the default set. `search_lakes`, `search_notebooks` with a query, and `search` spend credits.
+
+`search` and `fetch` are the two-tool shape ChatGPT connectors and deep research call: `search` answers
+`{ results: [{ id, title, url }] }` over notebooks and artifacts, `fetch` takes one of those ids and answers
+`{ id, title, text, url, metadata }`. Both return that bare JSON, not the `{ status, result }` envelope.
 
 The opt-in toolsets (`OPT_IN_TOOLSETS`) are enabled only when named in `?toolsets=` / `--toolsets`, or with `all`;
 `default` leaves them off. `whoami` lists the ones a connection has not enabled under `available_toolsets`.
@@ -142,8 +147,9 @@ A refusal from the job is `-32602`; a timeout or upstream failure during cancell
 The `generate` and `chat` toolsets are on by default but listed only to keys holding `ai:generate` or `ai:chat`,
 scopes an MCP key gets only when its minter opts in. On either transport, a `send_message` turn may name only a
 notebook the key's owner owns, and runs without web, research, blog, delegation, auto-offered or user-connected
-tools, and without the media-generation tools unless the key also holds `ai:generate` (the MCP-key guard in
-`apps/client/pages/api/chat.ts`).
+tools, and without the media-generation tools unless the key also holds `ai:generate`. Stdio starts the turn with
+`POST /api/v1/turns` (and `GET /api/v1/client-config` to pick a model when none is given); hosted runs the chat turn
+route in process. Both routes share one MCP-key policy (`apps/client/server/chatCompletion/turns/turnPolicy.ts`).
 
 `run_agent` follows the same rule through `apps/client/server/services/publish/agentRunConfirmation.ts`: an MCP-key
 run is denied the outbound tools and runs without user integrations. Naming outbound tools in `allowed_tools` holds the

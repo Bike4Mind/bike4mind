@@ -364,6 +364,8 @@ export const registerUser = async (
     lastCreditsPurchasedAt: null,
     showCreditsUsed: true,
     preferredVoice: null,
+    preferredRealtimeVoice: null,
+    assistantName: null,
     preferredReasoningEffort: 'auto',
 
     createdAt: new Date(),

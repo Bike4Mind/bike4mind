@@ -309,6 +309,29 @@ describe('SessionList message results', () => {
     expect(query('message-search-nudge')).toBeNull();
   });
 
+  it('shows a nudge failure inline with role alert, and clears it on a later success', async () => {
+    messageSearchState.mockResolvedValue({ enabled: false, explicit: false, nudgeDismissed: false });
+    setMessageSearch.mockRejectedValueOnce(new Error('Host unreachable'));
+    render({ sessions: chats(['Groceries']) });
+    await search('budget');
+    expect(query('message-search-nudge-error')).toBeNull();
+
+    click(query('message-search-nudge-btn'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const alert = query('message-search-nudge-error');
+    expect(alert?.getAttribute('role')).toBe('alert');
+    expect(alert?.textContent).toBe('Could not change message search. Host unreachable');
+
+    setMessageSearch.mockResolvedValueOnce(ON);
+    click(query('message-search-nudge-btn'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(query('message-search-nudge-error')).toBeNull();
+  });
+
   it('keeps the offer away after an explicit choice or a dismissal', async () => {
     messageSearchState.mockResolvedValue({ enabled: false, explicit: true, nudgeDismissed: false });
     render({ sessions: chats(['Groceries']) });

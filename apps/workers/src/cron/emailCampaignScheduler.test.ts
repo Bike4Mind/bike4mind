@@ -68,7 +68,11 @@ describe('emailCampaignScheduler handler', () => {
       h.sendToQueue.mock.invocationCallOrder[0]
     );
     expect(h.transitionStatus).not.toHaveBeenCalled();
-    expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', { jobId: 'job-1', triggeredBy: 'scheduler' });
+    expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', {
+      jobId: 'job-1',
+      triggeredBy: 'scheduler',
+      staffOnly: false,
+    });
   });
 
   it('queues a due test-mode campaign as a test send to its test addresses only', async () => {
@@ -89,7 +93,20 @@ describe('emailCampaignScheduler handler', () => {
       testRecipients: ['qa@staff.example', 'dev@staff.example'],
       testSubjectIndicator: true,
       triggeredBy: 'scheduler',
+      staffOnly: false,
     });
+  });
+
+  it('hands an internal-only check result to the orchestrator as a staff-only restriction', async () => {
+    h.findDueScheduledJobs.mockResolvedValue([job('job-1')]);
+    h.assertScheduledCampaignSendAllowed.mockResolvedValue({ recipientCount: 2, internalOnly: true });
+
+    await handler(undefined as never, context);
+
+    expect(h.sendToQueue).toHaveBeenCalledWith(
+      'queue://emailJobQueue',
+      expect.objectContaining({ jobId: 'job-1', staffOnly: true })
+    );
   });
 
   it('skips a campaign whose claim returns null without queueing it', async () => {
@@ -99,7 +116,11 @@ describe('emailCampaignScheduler handler', () => {
     await handler(undefined as never, context);
 
     expect(h.sendToQueue).toHaveBeenCalledTimes(1);
-    expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', { jobId: 'ok', triggeredBy: 'scheduler' });
+    expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', {
+      jobId: 'ok',
+      triggeredBy: 'scheduler',
+      staffOnly: false,
+    });
   });
 
   it.each([new BadRequestError('no recipient count was confirmed'), new ConflictError('already sent')])(
@@ -113,7 +134,11 @@ describe('emailCampaignScheduler handler', () => {
       expect(h.transitionStatus).toHaveBeenCalledWith('refused', 'scheduled', 'failed', updatedAt);
       expect(h.claimScheduledForQueue).not.toHaveBeenCalledWith('refused', expect.anything());
       expect(h.sendToQueue).toHaveBeenCalledTimes(1);
-      expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', { jobId: 'ok', triggeredBy: 'scheduler' });
+      expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', {
+        jobId: 'ok',
+        triggeredBy: 'scheduler',
+        staffOnly: false,
+      });
     }
   );
 
