@@ -2624,22 +2624,52 @@ describe('PublishShareModal - Show in Explore', () => {
     await waitFor(() => listedPatch(false));
   });
 
-  it('lists a page published as new even when the earlier page is already listed', async () => {
-    renderModal({
-      resolveExisting: () =>
-        Promise.resolve({
-          title: 'My artifact',
-          versionsCount: 1,
-          slug: 's',
-          visibility: 'public',
-          commentPolicy: 'none',
-          listedInExplore: true,
-        }),
-    });
+  const listedExisting =
+    (extra: Record<string, unknown> = {}) =>
+    () =>
+      Promise.resolve({
+        title: 'My artifact',
+        versionsCount: 1,
+        slug: 's',
+        visibility: 'public' as const,
+        commentPolicy: 'none' as const,
+        listedInExplore: true,
+        ...extra,
+      });
+
+  it('starts a page published as new unlisted, even when the earlier page is listed', async () => {
+    renderModal({ resolveExisting: listedExisting() });
     await waitFor(() => expect(exploreToggle().checked).toBe(true));
     fireEvent.click(radio('new')!);
+    expect(exploreToggle().checked).toBe(false);
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: true });
+  });
+
+  it('lists a page published as new only when the owner turns it on for that page', async () => {
+    renderModal({ resolveExisting: listedExisting() });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(radio('new')!);
+    fireEvent.click(exploreToggle());
     fireEvent.click(screen.getByTestId('publish-share-create'));
     await waitFor(() => listedPatch(true));
+  });
+
+  it('shows the stored listing again when the owner switches back to updating the page', async () => {
+    renderModal({ resolveExisting: listedExisting() });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(radio('new')!);
+    fireEvent.click(radio('update')!);
+    expect(exploreToggle().checked).toBe(true);
+  });
+
+  it('lets a co-manager list a page published as new, since they will own it', async () => {
+    renderModal({ resolveExisting: listedExisting({ ownerId: 'someone-else', listedInExplore: false }) });
+    await waitFor(() => expect(exploreToggle().disabled).toBe(true));
+    fireEvent.click(radio('new')!);
+    expect(exploreToggle().disabled).toBe(false);
   });
 
   it('warns, and shows the switch off, when listing fails after publishing', async () => {

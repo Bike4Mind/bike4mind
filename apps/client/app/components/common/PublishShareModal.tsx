@@ -378,6 +378,7 @@ export function PublishShareModal({
     commentPolicy?: CommentPolicy;
     discoverable?: boolean;
     listedInExplore?: boolean;
+    ownerId?: string;
   } | null>(null);
   const [mode, setMode] = useState<PublishMode>('new');
   // The opt-in no-sign-in (`/a/<token>`) share link, minted lazily only when the owner asks.
@@ -513,6 +514,7 @@ export function PublishShareModal({
           commentPolicy: found.commentPolicy,
           discoverable: found.discoverable,
           listedInExplore: found.listedInExplore,
+          ownerId: found.ownerId,
         });
         if (found.ownerId) setPageOwnerId(found.ownerId);
         setMode('update');
@@ -586,6 +588,14 @@ export function PublishShareModal({
 
   const phase: 'choose' | 'shared' = result ? 'shared' : 'choose';
   const exploreIsOwner = pageOwnerId === null || (!!currentUserId && pageOwnerId === String(currentUserId));
+
+  // Explore listing is a per-page opt-in: a new page starts unlisted and is owned by whoever
+  // publishes it, while updating shows the existing page's stored listing and owner.
+  const changeMode = (next: PublishMode) => {
+    setMode(next);
+    setExploreOn(next === 'update' && !!existing?.listedInExplore);
+    setPageOwnerId(next === 'update' ? (existing?.ownerId ?? null) : null);
+  };
   const url = result ? toShareUrl(result) : '';
   const isPublic = visibility === 'public';
 
@@ -1005,7 +1015,7 @@ export function PublishShareModal({
             <FormLabel>This artifact is already published</FormLabel>
             <RadioGroup
               value={mode}
-              onChange={e => setMode(e.target.value as PublishMode)}
+              onChange={e => changeMode(e.target.value as PublishMode)}
               data-testid="publish-share-mode"
               sx={{ gap: 1 }}
             >
