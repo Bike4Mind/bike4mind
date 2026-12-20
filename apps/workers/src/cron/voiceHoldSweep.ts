@@ -26,6 +26,8 @@ import { emitMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { lastSeenAt, settleVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import { MAX_SESSION_SECONDS, REALTIME_VOICE_HOLD_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
+import { VOICE_CALL_SLOT_SECONDS } from '@bike4mind/server-utils/voice/voiceCallCapacity';
+import { readVoicePlanMinuteStatus } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import { Resource } from 'sst';
 import { registerOrgAlertObserver } from '@bike4mind/server-utils/organizations/registerOrgAlertObserver';
 
@@ -85,6 +87,58 @@ async function sweepVoiceHolds(now: Date = new Date()): Promise<VoiceHoldSweepRe
 
 export const runVoiceHoldSweep = withCronHeartbeat('voiceHoldSweep', sweepVoiceHolds);
 
+/**
+ * Publishes where the voice plan's agent minutes stand (voiceMetricSpecs.ts) and logs a crossed
+ * threshold, once per sweep run. The 0/1 flags are computed against the admin thresholds here, so
+ * the voicePlanMinutesWarning and voiceFreeTierPaused alarms (infra/alarms.ts) need no threshold of
+ * their own. Never throws: a failed read must not fail the hold sweep.
+ */
+export async function publishVoicePlanMetrics(stage: string, now: Date = new Date()): Promise<void> {
+  try {
+    const [status, activeCalls] = await Promise.all([
+      readVoicePlanMinuteStatus(now),
+      sessionRepository.countOpenVoiceHolds(new Date(now.getTime() - VOICE_CALL_SLOT_SECONDS * 1000)),
+    ]);
+    const dimensions = { Stage: stage };
+    await emitMetrics(VOICE_NAMESPACE, [
+      { name: VOICE_METRICS.ActiveCalls, value: activeCalls, dimensions, unit: StandardUnit.Count },
+      { name: VOICE_METRICS.PlanMinutesOverWarn, value: status.overWarn ? 1 : 0, dimensions, unit: StandardUnit.Count },
+      {
+        name: VOICE_METRICS.FreeVoicePaused,
+        value: status.freeVoicePaused ? 1 : 0,
+        dimensions,
+        unit: StandardUnit.Count,
+      },
+      // Unset plan minutes: no percent to report, rather than a misleading 0.
+      ...(status.usedPercent === null
+        ? []
+        : [
+            {
+              name: VOICE_METRICS.PlanMinutesUsedPercent,
+              value: status.usedPercent,
+              dimensions,
+              unit: StandardUnit.Percent,
+            },
+          ]),
+    ]);
+    const usage = {
+      usedMinutes: Math.round(status.usedMinutes),
+      planMinutes: status.planMinutes,
+      usedPercent: status.usedPercent === null ? null : Math.round(status.usedPercent),
+      warnPercent: status.warnPercent,
+      pausePercent: status.pausePercent,
+      activeCalls,
+    };
+    if (status.freeVoicePaused) {
+      logger.warn('[voiceHoldSweep] voice plan minutes over the pause threshold; free voice paused', usage);
+    } else if (status.overWarn) {
+      logger.warn('[voiceHoldSweep] voice plan minutes over the warning threshold', usage);
+    }
+  } catch (err) {
+    logger.error('[voiceHoldSweep] failed to publish voice plan metrics', { err });
+  }
+}
+
 export async function handler(): Promise<VoiceHoldSweepResult> {
   const stage = Resource.App.stage;
   const publish = (settled: number, failed: number) =>
@@ -103,5 +157,7 @@ export async function handler(): Promise<VoiceHoldSweepResult> {
     throw err;
   }
   await publish(result.settled, result.failed);
+  // After the sweep, so the calls it just settled count toward the cycle's minutes.
+  await publishVoicePlanMetrics(stage);
   return result;
 }

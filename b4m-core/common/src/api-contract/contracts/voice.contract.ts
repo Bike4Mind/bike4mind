@@ -133,6 +133,8 @@ export const createVoiceSessionContract = defineEndpoint({
       description:
         `The API key does not hold \`ai:generate\`, ${FEATURE_DISABLED}, or the caller already has the ` +
         'maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). ' +
+        'Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts ' +
+        "until the voice plan's minutes reset; paid accounts are not affected. " +
         SPEND_FROZEN_FORBIDDEN_NOTE,
       schema: VoiceStartForbiddenErrorSchema,
     },

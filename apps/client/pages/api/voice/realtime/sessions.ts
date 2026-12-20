@@ -35,6 +35,7 @@ import {
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
+import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import {
   MAX_CONCURRENT_VOICE_CALLS_PER_USER,
   admitVoiceCall,
@@ -111,6 +112,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
 
   const activeVoiceCount = await sessionRepository.countActiveVoiceSessionsByUserId(user.id);
   if (activeVoiceCount >= MAX_CONCURRENT_VOICE_CALLS_PER_USER) throw voiceUserLimitError();
+  await refuseFreeVoiceWhenPlanLow({ user, logger: req.logger, route: 'realtime' });
 
   // No slot: the call runs on the provider long after this request returns.
   await admitRequestCompletion(req, { holdSlot: false });

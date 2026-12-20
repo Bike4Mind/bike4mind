@@ -1,6 +1,7 @@
 import axios from 'axios';
 import {
   VOICE_CAPACITY_REACHED_ERROR_CODE,
+  VOICE_FREE_PAUSED_ERROR_CODE,
   VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE,
   VOICE_USER_LIMIT_ERROR_CODE,
 } from '@bike4mind/common';
@@ -8,12 +9,15 @@ import {
 // The two busy codes share copy on purpose: the caller can do the same thing about both.
 export const VOICE_BUSY_MESSAGE = 'Voice is busy right now. Try again in a few minutes.';
 export const VOICE_USER_LIMIT_MESSAGE = 'You already have 2 voice calls open. End one to start another.';
+// voiceErrorToast.ts keys its Upgrade action on this exact text, which only this code produces.
+export const VOICE_FREE_PAUSED_MESSAGE = 'Voice is paused for free accounts until next month. Upgrade to keep talking.';
 export const VOICE_START_FALLBACK_MESSAGE = 'Could not start the call. Try again.';
 
 const MESSAGE_BY_CODE: Record<string, string> = {
   [VOICE_CAPACITY_REACHED_ERROR_CODE]: VOICE_BUSY_MESSAGE,
   [VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE]: VOICE_BUSY_MESSAGE,
   [VOICE_USER_LIMIT_ERROR_CODE]: VOICE_USER_LIMIT_MESSAGE,
+  [VOICE_FREE_PAUSED_ERROR_CODE]: VOICE_FREE_PAUSED_MESSAGE,
 };
 
 /**

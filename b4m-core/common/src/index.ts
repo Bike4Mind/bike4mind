@@ -58,6 +58,7 @@ export * from './decisions';
 export * from './soundGeneration';
 export * from './soundPricing';
 export * from './elevenLabsPlanUsage';
+export * from './voicePlanMinutes';
 export * from './musicGeneration';
 export * from './studioFeatureFlags';
 export * from './featureOperations';
