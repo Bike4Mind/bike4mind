@@ -381,6 +381,23 @@ function withNewerServerCopy(baseline: PreferencesBaseline, copy: ServerPreferen
   };
 }
 
+/**
+ * The user's preferences, with the baseline's values laid over them when this copy of the same account
+ * was written before the baseline: a delayed older push can replace the store's copy after a newer one.
+ * A copy in `optimisticCopies` is left as is: it was built over those values and may hold picks in flight.
+ */
+function withNewestConfirmed(
+  user: { id: string; preferences?: IUserPreferences | null; updatedAt?: unknown },
+  baseline: PreferencesBaseline | null,
+  optimisticCopies: WeakSet<object>
+): Partial<IUserPreferences> {
+  const preferences = user.preferences ?? {};
+  const writtenAt = serverWriteTime(user);
+  if (optimisticCopies.has(preferences) || baseline?.userId !== user.id) return preferences;
+  if (baseline.savedAt === undefined || writtenAt === undefined) return preferences;
+  return writtenAt < baseline.savedAt ? mergeDiffs(preferences, baseline.preferences) : preferences;
+}
+
 export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children }) => {
   const queryClient = useQueryClient();
 
@@ -526,15 +543,16 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
         if (releaseOwnKeys().length > 0 || releasedToggles) showStorePreferences();
         return undefined;
       }
+      const basePreferences = withNewestConfirmed(currentUser, acknowledgedRef.current, localPreferencesRef.current);
       const fullPreferences = {
-        ...currentUser.preferences,
+        ...basePreferences,
         // Only picks made up to this save: a later pick belongs to the save queued for it.
         ...pendingValues(pendingWritesRef.current, seq),
         ...diff,
         ...(diff.experimentalFeatures
           ? {
               experimentalFeatures: {
-                ...currentUser.preferences?.experimentalFeatures,
+                ...basePreferences.experimentalFeatures,
                 ...diff.experimentalFeatures,
               },
             }
@@ -583,36 +601,34 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       const { savedAt } = outcome;
       // Newest confirmed value per key: a server copy written after this save, even one that landed
       // before any save was acknowledged, wins over the values this save sent.
-      acknowledgedRef.current = withNewerServerCopy(
+      const baseline = withNewerServerCopy(
         { userId, preferences: mergeDiffs(readAcknowledged()?.preferences ?? {}, diff), savedAt },
         latestServerCopyRef.current
       );
+      acknowledgedRef.current = baseline;
       const confirmed = releaseOwnKeys();
       const releasedToggles = releaseOwnToggles();
       const store = useUser.getState();
-      const storeWrittenAt = serverWriteTime(store.currentUser);
-      // Another tab saved after this save and its push is in the store: those values are the newer ones.
-      const storeIsNewer = savedAt !== undefined && storeWrittenAt !== undefined && storeWrittenAt > savedAt;
       const storedPreferences = store.currentUser?.preferences;
       const storedToggles = storedPreferences?.experimentalFeatures ?? {};
       // Toggles no queued call flips again: a queued call's own save carries its newer pick.
       const savedToggles = Object.entries(diff.experimentalFeatures ?? {}).filter(
         ([feature]) => !writeQueueRef.current.some(queued => feature in (queued.diff.experimentalFeatures ?? {}))
       );
-      // An older echo may have replaced the store's copy while this save was in flight. The
-      // store seeds identify and the next save's payload, so put the saved values back.
+      const settled: Partial<IUserPreferences> = Object.fromEntries(confirmed.map(key => [key, diff[key]]));
+      if (savedToggles.length > 0) settled.experimentalFeatures = Object.fromEntries(savedToggles);
+      // The newest confirmed value of each key this save settled, read from the baseline: an older echo
+      // may have replaced the store's copy while this save was in flight, even after a newer push.
+      const newest = acknowledgedPicks(baseline.preferences, settled);
+      const { experimentalFeatures: newestToggles = {}, ...newestValues } = newest;
+      // The store seeds identify and the next save's payload, so it must hold those values.
       if (
-        !storeIsNewer &&
         store.currentUser?.id === userId &&
-        (confirmed.some(key => storedPreferences?.[key] !== diff[key]) ||
-          savedToggles.some(([feature, value]) => storedToggles[feature] !== value))
+        (Object.entries(newestValues).some(([key, value]) => storedPreferences?.[key as ScalarPrefKey] !== value) ||
+          Object.entries(newestToggles).some(([feature, value]) => storedToggles[feature] !== value))
       ) {
-        const saved: Partial<IUserPreferences> = Object.fromEntries(confirmed.map(key => [key, diff[key]]));
-        if (savedToggles.length > 0) {
-          saved.experimentalFeatures = { ...storedToggles, ...Object.fromEntries(savedToggles) };
-        }
-        store.setCurrentUser({ ...store.currentUser, preferences: { ...storedPreferences, ...saved } });
-      } else if (storeIsNewer && (confirmed.length > 0 || releasedToggles)) {
+        store.setCurrentUser({ ...store.currentUser, preferences: mergeDiffs(storedPreferences ?? {}, newest) });
+      } else if (confirmed.length > 0 || releasedToggles) {
         showStorePreferences();
       }
       return outcome.result;
@@ -723,7 +739,10 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
     // then this spread persists whatever experimentalFeatures currentUser held when the effect
     // ran, so an experimental toggle still in flight when the language changes is dropped from
     // the persisted set.
-    const fullPreferences = { ...currentUser.preferences, language: currentLanguage };
+    const fullPreferences = {
+      ...withNewestConfirmed(currentUser, acknowledgedRef.current, localPreferencesRef.current),
+      language: currentLanguage,
+    };
     // Write through to the store as updatePreferences does: identify is reseeded from it on
     // reload, so a stale store language would bring the old value back.
     const previousPreferences = currentUser.preferences;

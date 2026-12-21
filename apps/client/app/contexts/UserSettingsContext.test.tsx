@@ -1414,6 +1414,19 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(storedPrefs().textSize).toBe(125);
   });
 
+  it('shows a toggle another tab flipped after this save when its push lands before the response', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    serverPush({ experimentalFeatures: { enableAgents: false } }, at(3));
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(true);
+    await settle(0, { response: { updatedAt: at(2) } });
+
+    expect(storedFeatures().enableAgents).toBe(false);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(false);
+  });
+
   it('keeps a size another tab saved before the first response arrives when the next save fails', async () => {
     useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
     const result = renderSettings();
@@ -1529,6 +1542,117 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     await settle(1, { error: axiosError(500) });
 
     expect(storedPrefs().textSize).toBe(110);
+  });
+
+  it('keeps a size another tab saved when an older copy lands after it and before the save succeeds', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(3));
+    serverPush({ textSize: 100 }, at(1));
+    await settle(0, { response: { updatedAt: at(2) } });
+
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+    save(result, { showDebug: true });
+    expect(textSizes()).toEqual([110, 125]);
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: 125 });
+  });
+
+  it('keeps a toggle another tab flipped when an older copy lands after it and before the save succeeds', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    serverPush({ experimentalFeatures: { enableAgents: false } }, at(3));
+    serverPush({}, at(1));
+    await settle(0, { response: { updatedAt: at(2) } });
+
+    expect(storedFeatures().enableAgents).toBe(false);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(false);
+    save(result, { showDebug: true });
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: false } });
+  });
+
+  it('keeps the saved size when the only other copy was written before the save', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(1));
+    await settle(0, { response: { updatedAt: at(2) } });
+
+    expect(storedPrefs().textSize).toBe(110);
+    expect(result.current.settings.textSize).toBe(110);
+    save(result, { showDebug: true });
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: 110 });
+  });
+
+  it.each<{ by: string; newerPushes: Array<[number, number]>; expected: number }>([
+    { by: 'this save', newerPushes: [], expected: 110 },
+    { by: "another tab's later save", newerPushes: [[125, 3]], expected: 125 },
+  ])(
+    'sends the size $by confirmed, not an older copy that lands once no save is in flight',
+    async ({ newerPushes, expected }) => {
+      useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+      const result = renderSettings();
+
+      click(result, 'larger');
+      await settle(0, { response: { updatedAt: at(2) } });
+      for (const [textSize, second] of newerPushes) serverPush({ textSize }, at(second));
+      serverPush({ textSize: 100 }, at(1));
+      save(result, { showDebug: true });
+
+      expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: expected });
+    }
+  );
+
+  it('sends the confirmed size with a language change made after an older copy lands', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(2) } });
+    serverPush({ textSize: 100 }, at(1));
+    act(() => {
+      useLanguage.getState().setLanguage('fr');
+    });
+
+    expect(writes[1].preferences).toMatchObject({ language: 'fr', textSize: 110 });
+  });
+
+  it('sends the size still in flight with a language change, not the older confirmed one', async () => {
+    useUser.setState({
+      currentUser: { id: 'u1', updatedAt: at(0), preferences: { experimentalFeatures: {}, textSize: 100 } },
+    });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    click(result, 'larger');
+    act(() => {
+      useLanguage.getState().setLanguage('fr');
+    });
+
+    expect(textSizes()).toEqual([110, 125, 125]);
+    expect(writes[2].preferences).toMatchObject({ language: 'fr', textSize: 125 });
+  });
+
+  it("does not send this account's confirmed size in another account's save", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(2) } });
+    act(() => {
+      useUser.setState({
+        currentUser: { id: 'u2', updatedAt: at(1), preferences: { experimentalFeatures: {}, textSize: 90 } },
+      });
+    });
+    save(result, { showDebug: true });
+
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: 90 });
   });
 
   it('shows the server toggle again when its save fails after an older push', async () => {
