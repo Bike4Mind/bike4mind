@@ -254,6 +254,7 @@ describe('ChatService running a script written in the same session', () => {
               files: [{ path: join(root, 'run.sh'), name: 'run.sh', directories: [root], runs: 'shell' }],
               unlisted: false,
             },
+            stateChanged: false,
           }
     );
 
@@ -330,6 +331,20 @@ describe('ChatService running a script written in the same session', () => {
       ],
       ['runs in a shell the call changed', 'setup.sh', 'BASH_ENV=f bash setup.sh', 'ls\n', 'could not read'],
       ['is sourced by a name bash looks up on PATH', 'setup.sh', 'source setup.sh', 'ls\n', 'could not read'],
+      [
+        'runs in a call the scan cannot read',
+        'setup.sh',
+        '\\export PATH="$PWD:$PATH"; bash ./setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'starts a shell on a name built at run time',
+        'setup.sh',
+        'bash setup.sh',
+        'bash "$(dirname "$0")/next.sh"\n',
+        'could not read',
+      ],
     ])('asks for a script that %s', async (_, name, command, content, reason) => {
       await reply(await session('auto'), [write(name, content), shell(command)], 'ask');
 

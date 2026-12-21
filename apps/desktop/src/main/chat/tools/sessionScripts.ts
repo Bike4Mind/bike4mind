@@ -563,6 +563,12 @@ export interface SessionScriptRun {
    * hooks folder.
    */
   bodies: { files: SessionScriptBody[]; unlisted: boolean };
+  /**
+   * The call changes what the programs it starts inherit in a way the scan does not follow (`read`, a loop variable,
+   * a builtin outside the harmless list), so git in a repository this session
+   * wrote to (`hooks`) may read config or hooks from places the scan did not follow, such as a HOME set by `read`.
+   */
+  stateChanged: boolean;
 }
 
 /** A session-written file a call runs, and how: `shell` read by sh or bash whatever its first line, `direct` executed. */
@@ -612,6 +618,7 @@ export async function sessionScriptRun(
     untracked: runs.some(run => run.generation === '*'),
     generation: [...runs.map(run => run.generation), ...hooks.values(), ...configWrites.values()].join(','),
     bodies: { files, unlisted },
+    stateChanged: await callChangesShellState(command),
   };
 }
 
@@ -723,38 +730,89 @@ async function gitPlace(physical: string): Promise<GitPlace> {
 }
 
 /** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
-/** Builtins that change what a shell started after them, or a script sourced after them, inherits or reads. */
-const SHELL_STATE = new Set([
-  'alias',
-  'shopt',
-  'set',
-  'enable',
-  'hash',
-  'unset',
-  'trap',
-  'eval',
-  'exec',
-  'export',
-  'declare',
-  'typeset',
-  'readonly',
-  'local',
-]);
+/**
+ * Whether a script runs a program, or hands an interpreter or `source` a script, whose name is built at run time
+ * (`bash "$(dirname "$0")/y.sh"`), so the files it runs cannot be listed. Null when the script cannot be parsed.
+ */
+export async function runsComputedCode(script: string): Promise<boolean | null> {
+  const tree = await parseBash(script);
+  if (!tree) return null;
+  try {
+    return tree.rootNode.descendantsOfType('command').some(command => {
+      if (command === null) return false;
+      const tokens = words(command).map(unquote);
+      const { start } = skipWrappers(tokens);
+      const [executable = '', ...args] = tokens.slice(start);
+      if (/[$`]/.test(executable)) return true;
+      return INTERPRETER.test(programName(executable)) && args.some(arg => /[$`]/.test(arg));
+    });
+  } finally {
+    tree.delete();
+  }
+}
+
+/** bash's builtins (3.2 and 5.x): any but `HARMLESS_BUILTINS` may change what a later shell or sourced script runs. */
+const BASH_BUILTINS = new Set(
+  (
+    'alias bg bind break builtin caller cd command compgen complete compopt continue declare dirs disown echo enable ' +
+    'eval exec exit export false fc fg getopts hash help history jobs kill let local logout mapfile popd printf ' +
+    'pushd pwd read readarray readonly return set shift shopt source suspend test times trap true type typeset ' +
+    'ulimit umask unalias unset wait [ : .'
+  ).split(' ')
+);
+
+/** Builtins that change nothing a later program inherits; `cd` is followed by the scan itself. */
+const HARMLESS_BUILTINS = new Set(['cd', 'echo', 'printf', 'test', '[', 'true', 'false', ':', 'pwd', 'wait']);
+
+/** Builtins that only assign the variables their words name, which the scan follows for git (`gitAssignments`). */
+const ASSIGNING_BUILTINS = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
+
+/** The builtin a command runs, past `command`, `builtin` and a leading backslash; null for a name built at run time. */
+function builtinRun(tokens: readonly string[]): { name: string; args: readonly string[] } | null {
+  let at = 0;
+  for (;;) {
+    const word = (tokens[at] ?? '').replace(/^\\/, '');
+    if (/[$`]/.test(word)) return null;
+    if (word !== 'command' && word !== 'builtin') return { name: word, args: tokens.slice(at + 1) };
+    at++;
+    while ((tokens[at] ?? '').startsWith('-')) at++;
+  }
+}
 
 /**
- * Whether a call sets anything a shell it starts, or a script it sources, inherits: a variable (BASH_ENV, ENV, PATH,
- * CDPATH and the rest), a function, an alias or a shell option. A session script run after any of these is not read
- * as it would run in a fresh shell, so its contents are not listed for checking.
+ * Whether a call may change what a shell it starts, or a script it sources, inherits or runs: an assignment, a
+ * function, a loop variable, any builtin outside a short harmless list (export, alias, shopt, hash, read, ...), a
+ * program named at run time, or a sourced file followed by anything else, as the sourced file may change directory
+ * or PATH. A session script run in such a call is not read as a fresh shell would run it, so its contents are not
+ * listed for checking. An allowlist: a builtin not named here keeps the call from being fresh.
  */
-function changesShellState(root: Node): boolean {
-  if (
-    root.descendantsOfType(['variable_assignment', 'declaration_command', 'function_definition', 'unset_command'])
-      .length > 0
-  )
-    return true;
-  return root
-    .descendantsOfType('command')
-    .some(command => command !== null && SHELL_STATE.has(programName(unquote(words(command)[0] ?? ''))));
+function changesShellState(root: Node, { assignments = true } = {}): boolean {
+  const shapes = [
+    ...(assignments ? ['variable_assignment', 'declaration_command'] : []),
+    'function_definition',
+    'unset_command',
+  ];
+  if (root.descendantsOfType([...shapes, 'for_statement', 'c_style_for_statement']).length > 0) return true;
+  const commands = root.descendantsOfType('command').filter((command): command is Node => command !== null);
+  return commands.some(command => {
+    const run = builtinRun(words(command).map(unquote));
+    if (run === null) return true;
+    if (run.name === 'source' || run.name === '.') return commands.length > 1;
+    if (run.name === 'printf' && run.args.some(arg => /^-[^-]*v/.test(arg))) return true;
+    if (!assignments && ASSIGNING_BUILTINS.has(run.name)) return false;
+    return BASH_BUILTINS.has(run.name) && !HARMLESS_BUILTINS.has(run.name);
+  });
+}
+
+/** `changesShellState` for state the scan does not follow: assignments it reads are left out. */
+async function callChangesShellState(command: string): Promise<boolean> {
+  const tree = await parseBash(command);
+  if (!tree) return true;
+  try {
+    return changesShellState(tree.rootNode, { assignments: false });
+  } finally {
+    tree.delete();
+  }
 }
 
 async function scanScripts(

@@ -25,6 +25,7 @@ import {
   gitRunsConfiguredProgram,
   recordSessionTreeWrite,
   recordSessionWrite,
+  runsComputedCode,
   sessionScriptRun,
   shellCommandRan,
   type SessionScriptRun,
@@ -534,6 +535,9 @@ function readsSecret(scan: ShellScan, protectedPaths: readonly string[], spellin
   );
 }
 
+const SESSION_CODE_UNREAD =
+  'Runs code written in this session whose contents Desktop could not read, so it asks each time.';
+
 /** Largest session script whose contents are read for a decision; a bigger one is answered call by call. */
 const SESSION_BODY_LIMIT = 256 * 1024;
 
@@ -583,7 +587,7 @@ async function sessionBodyReasons(
     if (!reasons.some(held => held.code === reason.code)) reasons.push(reason);
   };
   const checks = (sentence: string): void => add(shellReason('session-code-unchecked', sentence, { auto: true }));
-  const unread = 'Runs code written in this session whose contents Desktop could not read, so it asks each time.';
+  const unread = SESSION_CODE_UNREAD;
   if (ownGitProgram !== null || !script || script.bodies.unlisted) checks(unread);
   for (const file of script?.bodies.files ?? []) {
     const body = await sessionBodyText(file.path);
@@ -594,6 +598,11 @@ async function sessionBodyReasons(
     }
     if (refusedShellCommand(body)) {
       checks(`Runs ${file.name}, written in this session, which holds a command Desktop refuses.`);
+      continue;
+    }
+    // A shell or interpreter the script starts on a name built at run time may run session code no one listed.
+    if ((await runsComputedCode(body).catch(() => null)) !== false) {
+      checks(unread);
       continue;
     }
     for (const directory of file.directories) {
@@ -919,12 +928,17 @@ export async function shellApproval(
     const deletesByText = unreadShellParts(command).some(part => deletesFiles(shellWords(part)));
     // An unread command may write, so outside a profile that contains it every mode asks (see unreadWrite below).
     const unreadWrite = !containsUnreadWrites(plan);
+    // Session code in a command the scan cannot read cannot be checked either; a failed lookup counts as found.
+    const unreadSessionCode =
+      !containsSessionCode(plan) &&
+      (await sessionScriptRun(command, startDirectory, context.sessionId).catch(() => 'failed' as const)) !== null;
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
       ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
       ...(deletesByText ? [{ sentence: DELETE_SENTENCE, code: 'recursive-delete' as const }] : []),
       ...(unreadWrite ? [{ sentence: UNREAD_WRITE_SENTENCE, code: 'unread-write' as const }] : []),
+      ...(unreadSessionCode ? [{ sentence: SESSION_CODE_UNREAD, code: 'session-code-unchecked' as const }] : []),
     ];
     return {
       ...unread,
@@ -938,6 +952,7 @@ export async function shellApproval(
               ...(escapeSentence ? ['escape' as const] : []),
               ...(settingsSentence ? ['protected' as const] : []),
               ...(unreadWrite ? ['unread-write' as const] : []),
+              ...(unreadSessionCode ? ['session-code-outside' as const] : []),
               ...(unread.effects ?? []),
             ],
             ...(escapeSentence ? { allowOnce: true as const } : {}),
@@ -1021,7 +1036,11 @@ export async function shellApproval(
   const sessionHooks = !!script && script.hooks.length > 0;
   // git running a hook or git setting this session set up.
   const sessionGitProgram =
-    ownGitProgram !== null || (!!script && (script.hookWrites.length > 0 || script.configWrites.length > 0));
+    ownGitProgram !== null ||
+    (!!script &&
+      (script.hookWrites.length > 0 ||
+        script.configWrites.length > 0 ||
+        (script.stateChanged && script.hooks.length > 0)));
   // Code this session set up, of any program: a file it wrote that the call runs (including a folder PATH, HOME,
   // XDG_CONFIG_HOME or GIT_DIR is pointed at), a git program it set up, or a check that failed. Asked in Approve for
   // me outside the full sandbox, where it would run with the network and the user's logins.

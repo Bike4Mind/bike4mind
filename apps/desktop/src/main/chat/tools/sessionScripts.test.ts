@@ -262,6 +262,7 @@ describe('sessionScriptRun', () => {
     ['. ./setup.sh', 'shell'],
     ['./setup.sh', 'direct'],
     ['timeout 5 ./setup.sh', 'direct'],
+    ['cd . && echo go && bash setup.sh', 'shell'],
   ])('lists the file %s runs, for its contents, as run by %s', async (command, runs) => {
     const bodies = (await sessionScriptRun(command, root, session))?.bodies;
     expect(bodies).toEqual({
@@ -287,6 +288,18 @@ describe('sessionScriptRun', () => {
     'f() { :; }; bash setup.sh',
     'source setup.sh',
     '. setup.sh',
+    // Anything that may change what a later program inherits or runs.
+    'source ./data.txt; bash setup.sh',
+    'source /dev/stdin <<< x; bash setup.sh',
+    'command export PATH=x; bash setup.sh',
+    '\\export PATH=x; bash setup.sh',
+    'builtin hash -p x ls; ./setup.sh',
+    'builtin shopt -s expand_aliases; source ./setup.sh',
+    'read HOME <<< h; bash setup.sh',
+    'for HOME in h; do ./setup.sh; done',
+    'select PATH in a; do bash setup.sh; done',
+    'printf -v PATH x; bash setup.sh',
+    '$(echo export) PATH=x; bash setup.sh',
   ])('lists no readable contents for %s', async command => {
     const bodies = (await sessionScriptRun(command, root, session))?.bodies;
     expect(bodies?.unlisted).toBe(true);
@@ -303,6 +316,16 @@ describe('sessionScriptRun', () => {
     const run = await sessionScriptRun(command, repo, id);
     expect(run?.names).toEqual(names);
     expect(run?.generation).not.toBe('');
+  });
+
+  it.each([
+    ['read HOME <<< h; git status', true],
+    ['git status', false],
+  ])('says whether %s changes what the programs it starts inherit', async (command, changed) => {
+    const id = 'session-scripts-state';
+    const repo = join(root, 'repo');
+    await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, '.git/config'));
+    expect((await sessionScriptRun(command, repo, id))?.stateChanged).toBe(changed);
   });
 
   it('changes the generation when the script is written again', async () => {
