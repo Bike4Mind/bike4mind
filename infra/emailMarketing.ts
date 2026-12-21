@@ -79,6 +79,8 @@ export const emailJobQueueSubscription = subscribeUnlessPreview(
     link: [...allSecrets, websocketApi, emailBatchQueue, eventBus],
     environment: {
       ...DEFAULT_LAMBDA_ENVIRONMENT,
+      // The web version snapshot freezes the campaign's bonus links, which are absolute
+      APP_URL: $dev ? 'http://localhost:3000' : appUrlForLambdaEnv(),
     },
   },
   SINGLE_RECORD_BATCH

@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   createAttempt: vi.fn(),
   resolveFromFilter: vi.fn(),
   sqsSend: vi.fn(),
+  gearLinks: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -33,6 +34,7 @@ vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
     (event: unknown, context: unknown) =>
       fn(event, context, { info: vi.fn(), error: vi.fn(), updateMetadata: vi.fn() }),
 }));
+vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', () => ({ gearLinkVariables: h.gearLinks }));
 vi.mock('sst', () => ({ Resource: { emailBatchQueue: { url: 'queue://emailBatchQueue' } } }));
 vi.mock('@aws-sdk/client-sqs', () => ({
   SQSClient: class {
@@ -136,6 +138,23 @@ describe('emailJobOrchestrator web version snapshot', () => {
         htmlContent: '<p>Hi</p>',
         variables: expect.objectContaining({ offer: 'Sale', userFirstName: 'there', userEmail: '' }),
         sentAt: startedAt,
+      })
+    );
+  });
+
+  it("freezes the campaign's bonus links into the snapshot", async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.com');
+    h.gearLinks.mockResolvedValue({ gearLink: 'https://app.example.com/gears?gear=spring' });
+    h.resolveFromFilter.mockResolvedValue([recipient('bob@outside.example')]);
+
+    await run({});
+    vi.unstubAllEnvs();
+
+    expect(h.gearLinks).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' }, 'https://app.example.com');
+    expect(h.saveSnapshot).toHaveBeenCalledWith(
+      'job-1',
+      expect.objectContaining({
+        variables: expect.objectContaining({ gearLink: 'https://app.example.com/gears?gear=spring' }),
       })
     );
   });

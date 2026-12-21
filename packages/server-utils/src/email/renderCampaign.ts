@@ -224,9 +224,15 @@ export async function renderCampaignForRecipient(params: {
 }
 
 /** Stand-ins for the per-recipient values on the public web version, which no single recipient owns. */
-export function buildWebVersionVariables(params: { job: CampaignJob; sentAt: Date }): Record<string, string> {
+export function buildWebVersionVariables(params: {
+  job: CampaignJob;
+  sentAt: Date;
+  /** The campaign's bonus links, as the send passes them to buildCampaignVariables; job variables win. */
+  gearLinks?: Record<string, string>;
+}): Record<string, string> {
   const { job, sentAt } = params;
   return {
+    ...params.gearLinks,
     ...jobVariablesToRecord(job.variables),
     ...computeJobVariables(job.computedVariables, sentAt),
     recipientEmail: '',
@@ -246,14 +252,15 @@ export function buildWebVersionSnapshot(params: {
   job: CampaignJob & { subject?: string | null };
   template: CampaignTemplate;
   sentAt: Date;
+  gearLinks?: Record<string, string>;
 }): EmailWebVersionSnapshot {
-  const { job, template, sentAt } = params;
+  const { job, template, sentAt, gearLinks } = params;
   return {
     subject: job.subject?.trim() ? job.subject : template.subject,
     htmlContent: template.htmlContent,
     ...(template.textContent ? { textContent: template.textContent } : {}),
     ...(template.preheader ? { preheader: template.preheader } : {}),
-    variables: buildWebVersionVariables({ job, sentAt }),
+    variables: buildWebVersionVariables({ job, sentAt, gearLinks }),
     sentAt,
   };
 }

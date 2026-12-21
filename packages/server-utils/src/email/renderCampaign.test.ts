@@ -374,6 +374,21 @@ describe('renderCampaignWebVersion', () => {
     expect(snapshot.sentAt).toBe(sentAt);
   });
 
+  it('keeps the bonus links the send used, frozen in the snapshot', () => {
+    const gearLinks = {
+      gearLink: `${baseUrl}/gears?gear=spring`,
+      'gearLink:spring': `${baseUrl}/gears?gear=spring`,
+    };
+    const snapshot = buildWebVersionSnapshot({
+      job,
+      template: template('S', '<a href="{{gearLink}}">A</a><a href="{{gearLink:spring}}">B</a>'),
+      sentAt,
+      gearLinks,
+    });
+    const out = renderCampaignWebVersion({ snapshot, webVersionToken, baseUrl });
+    expect(out.html).toBe(`<a href="${baseUrl}/gears?gear=spring">A</a><a href="${baseUrl}/gears?gear=spring">B</a>`);
+  });
+
   it('uses the job subject over the template subject, as the send does', () => {
     expect(renderWebVersion(template('Template {{offer}}', html), 'Job {{offer}}').subject).toBe('Job Spring <sale>');
     expect(renderWebVersion(template('Template {{offer}}', html), '  ').subject).toBe('Template Spring <sale>');
