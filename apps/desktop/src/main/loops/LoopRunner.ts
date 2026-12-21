@@ -120,6 +120,7 @@ export function claimFingerprint(claim: RunnerClaim): string {
     .digest('hex');
 }
 
+const APPROVAL_CHECK_FAILED = 'this desktop could not check its approval of the loop';
 const CHANGED_SINCE_APPROVAL = 'the loop changed since it was approved on this desktop; approve it there again';
 
 interface Lane {
@@ -300,7 +301,15 @@ export class LoopRunner {
             break;
           }
           const fingerprint = claimFingerprint(claim);
-          if (!(await this.deps.store.matchesApproval(env.key, ticket.loopId, claim.ticket.stage, fingerprint))) {
+          let matches: boolean;
+          try {
+            matches = await this.deps.store.matchesApproval(env.key, ticket.loopId, claim.ticket.stage, fingerprint);
+          } catch (err) {
+            this.deps.logger.warn(`LOOPS: could not check approval for run ${claim.runId}: ${String(err)}`);
+            await this.report(claim.runId, this.now(), { outcome: 'released', reason: APPROVAL_CHECK_FAILED });
+            continue;
+          }
+          if (!matches) {
             policies.delete(ticket.loopId);
             unapproved.set(ticket.loopId, {
               loopId: ticket.loopId,

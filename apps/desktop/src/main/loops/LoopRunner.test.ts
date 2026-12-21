@@ -333,6 +333,17 @@ describe('LoopRunner claiming', () => {
     expect(h.chat.createCodeSession).toHaveBeenCalledTimes(4);
   });
 
+  it('releases the claim when the approval check fails, instead of leaving it to its lease', async () => {
+    await h.approve();
+    vi.spyOn(h.store, 'matchesApproval').mockRejectedValueOnce(new Error('disk full'));
+    await h.runner.tick();
+    expect(h.chat.createCodeSession).not.toHaveBeenCalled();
+    expect(h.completed.at(-1)?.outcome).toMatchObject({
+      outcome: 'released',
+      reason: expect.stringMatching(/could not check/),
+    });
+  });
+
   it("runs on the claim's model", async () => {
     h = harness({ model: 'claude-sonnet-5-5' });
     await h.approve();
