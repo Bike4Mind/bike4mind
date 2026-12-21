@@ -60,8 +60,18 @@ describe('EmailImageUploadButton', () => {
     expect(screen.queryByTestId('email-image-upload-warning')).toBeNull();
   });
 
+  it('never states a size at or under the threshold it warns about', async () => {
+    m.post.mockResolvedValue({
+      data: { key: 'k', url: 'https://cdn.example.com/a.png', bytes: 200 * 1024 + 1, sizeWarning: true },
+    });
+    const { choose } = setup();
+    choose(new File([new Uint8Array([1])], 'big.png', { type: 'image/png' }));
+    await waitFor(() => expect(screen.getByTestId('email-image-upload-warning').textContent).toMatch(/is 201 KB/));
+  });
+
   it.each([
     [422, /blocked by content moderation/],
+    [429, /daily image scanning allowance/],
     [503, /scanning is unavailable right now/],
   ])('shows specific copy for a %s response', async (status, copy) => {
     m.post.mockRejectedValue(Object.assign(new Error('Request failed'), { response: { status, data: {} } }));

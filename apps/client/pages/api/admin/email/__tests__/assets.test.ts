@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   getSettingsValue: vi.fn(),
   reserve: vi.fn(),
   record: vi.fn(),
+  serviceArgs: [] as unknown[],
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -29,6 +30,9 @@ vi.mock('@bike4mind/server-utils/moderation/imageModerationIncidents', () => ({
 vi.mock('@bike4mind/utils/imageModeration', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils/imageModeration')>()),
   RekognitionImageModerationService: class {
+    constructor(...args: unknown[]) {
+      h.serviceArgs = args;
+    }
     checkImage = h.checkImage;
   },
 }));
@@ -43,7 +47,7 @@ import {
 import { EMAIL_IMAGE_WARN_BYTES } from '@server/email/emailAssetImage';
 import { makeAnimatedWebp, makeJpeg, makePng, makeWebp } from '@server/email/__fixtures__/emailImages';
 
-const { default: handler, MAX_EMAIL_IMAGE_BYTES } = await import('../assets');
+const { default: handler, MAX_EMAIL_IMAGE_BYTES, EMAIL_IMAGE_SCAN_DEADLINE_MS } = await import('../assets');
 const run = handler as unknown as (req: Request, res: Response) => Promise<unknown>;
 
 const PNG = makePng();
@@ -193,6 +197,12 @@ describe('POST /api/admin/email/assets', () => {
     expect(h.checkImage.mock.invocationCallOrder[0]).toBeLessThan(h.upload.mock.invocationCallOrder[0]);
   });
 
+  it('bounds the scan well inside the 60 s server Lambda timeout', async () => {
+    await post('image/png', [PNG]);
+    expect(h.serviceArgs[2]).toEqual({ deadlineMs: EMAIL_IMAGE_SCAN_DEADLINE_MS });
+    expect(EMAIL_IMAGE_SCAN_DEADLINE_MS).toBeLessThanOrEqual(45_000);
+  });
+
   it('422s a blocked image without storing, auditing or returning a URL, and records the incident', async () => {
     h.checkImage.mockRejectedValue(new ImageModerationBlockedError([{ name: 'Explicit', confidence: 99 }]));
     const { res } = await post('image/png', [PNG]);
@@ -203,16 +213,26 @@ describe('POST /api/admin/email/assets', () => {
     expect(h.record).toHaveBeenCalledWith(expect.objectContaining({ userId: 'admin-1', surface: 'upload' }));
   });
 
-  it('400s an image format the scanner cannot read, without storing', async () => {
+  it('400s an image the scanner refuses, naming size rather than format, without storing', async () => {
     h.checkImage.mockRejectedValue(new UnsupportedImageFormatError('image/png'));
     const { res } = await post('image/png', [PNG]);
     expect(res.statusCode).toBe(400);
+    expect(res.body.error).toMatch(/smaller image/);
+    expect(res.body.error).not.toMatch(/format/);
     expect(h.upload).not.toHaveBeenCalled();
+  });
+
+  it('429s with an allowance message when the detector budget is spent, without storing or auditing', async () => {
+    h.checkImage.mockRejectedValue(new ModerationBudgetExceededError(1));
+    const { res } = await post('image/png', [PNG]);
+    expect(res.statusCode).toBe(429);
+    expect(res.body.error).toMatch(/daily image scanning allowance/);
+    expect(h.upload).not.toHaveBeenCalled();
+    expect(h.audit).not.toHaveBeenCalled();
   });
 
   it.each([
     ['scanner unavailable', () => new ModerationUnavailableError(3, new Error('down'), false)],
-    ['detector budget spent', () => new ModerationBudgetExceededError(1)],
     ['an unexpected error', () => new Error('boom')],
   ])('fails closed with 503 when %s, without storing or auditing', async (_name, makeErr) => {
     h.checkImage.mockRejectedValue(makeErr());

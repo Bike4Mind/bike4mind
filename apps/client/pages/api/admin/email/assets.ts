@@ -16,6 +16,7 @@ import { adminSettingsRepository } from '@bike4mind/database/infra';
 import { moderateImageOrThrow } from '@bike4mind/services/llm/imageModerationGate';
 import {
   ImageModerationBlockedError,
+  ModerationBudgetExceededError,
   RekognitionImageModerationService,
   UnsupportedImageFormatError,
 } from '@bike4mind/utils/imageModeration';
@@ -30,6 +31,9 @@ import type { Request, Response } from 'express';
  */
 
 export const MAX_EMAIL_IMAGE_BYTES = 1024 * 1024;
+
+// ms. Well under the 60 s server Lambda timeout (infra/web.ts) so a slow scan still ends in this route's 503.
+export const EMAIL_IMAGE_SCAN_DEADLINE_MS = 30_000;
 
 function publicUrl(key: string): string {
   const cdnBase = (process.env.NEXT_PUBLIC_CDN_URL || '').replace(/\/+$/, '');
@@ -84,7 +88,9 @@ const handler = adminApi({
     // Objects here are public and permanent, so a scan that cannot run fails the upload (fail closed).
     try {
       await moderateImageOrThrow({
-        service: new RekognitionImageModerationService(req.logger),
+        service: new RekognitionImageModerationService(req.logger, undefined, {
+          deadlineMs: EMAIL_IMAGE_SCAN_DEADLINE_MS,
+        }),
         enabled: (await adminSettingsRepository.getSettingsValue('ImageModerationEnabled')) ?? true,
         incidents: imageModerationIncidents,
         buffer: body,
@@ -97,8 +103,16 @@ const handler = adminApi({
       if (err instanceof ImageModerationBlockedError) {
         return res.status(422).json({ error: 'This image was blocked by content moderation' });
       }
+      // The type was already sniffed, so this is Rekognition refusing the image's size or dimensions.
       if (err instanceof UnsupportedImageFormatError) {
-        return res.status(400).json({ error: 'This image format cannot be scanned' });
+        return res
+          .status(400)
+          .json({ error: 'This image could not be scanned. Try a smaller image with fewer pixels or frames.' });
+      }
+      if (err instanceof ModerationBudgetExceededError) {
+        return res
+          .status(429)
+          .json({ error: 'You have reached your daily image scanning allowance. Try again tomorrow.' });
       }
       req.logger.error('Email image moderation unavailable; upload refused', { error: err, userId: req.user.id });
       return res.status(503).json({ error: 'Image scanning is unavailable right now. Try again later.' });

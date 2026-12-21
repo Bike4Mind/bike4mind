@@ -111,8 +111,8 @@ async function checkOne(src: string, allowedHosts: Set<string>, fetcher: EmailIm
     const status = response.status;
     if (status < 200 || status >= 300) return { src, ok: false, reason: 'not-2xx', status };
     const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-    // Most email clients drop SVG, so it fails like any other non-image.
-    if (!contentType.startsWith('image/') || contentType === 'image/svg+xml') {
+    // Many email clients drop SVG and WebP, so they fail like any other non-image.
+    if (!contentType.startsWith('image/') || contentType === 'image/svg+xml' || contentType === 'image/webp') {
       return { src, ok: false, reason: 'not-image', status, contentType };
     }
     return { src, ok: true, status, contentType };
