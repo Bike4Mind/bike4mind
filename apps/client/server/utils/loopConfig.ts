@@ -113,8 +113,11 @@ export async function assertLoopRunnable(user: IUserDocument, logger: Logger, in
     }
     const catalog = list.models;
     if (catalog.length === 0) throw new BadRequestError('No models are available to your account');
+    // The runtime forwards a sunset id to its successor, so the successor is what must be runnable.
+    const { resolveSuccessorChain } = await import('@bike4mind/llm-adapters/resolveDeprecatedModel');
     for (const id of models) {
-      if (!catalog.some(model => model.id === id && model.type === 'text')) {
+      const runs = resolveSuccessorChain(id);
+      if (!catalog.some(model => (model.id === id || model.id === runs) && model.type === 'text')) {
         throw new BadRequestError(`Model is not available: ${id}`);
       }
     }

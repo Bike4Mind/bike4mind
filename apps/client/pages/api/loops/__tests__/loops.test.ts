@@ -131,6 +131,9 @@ vi.mock('@bike4mind/server-utils/utils/loopBudget', async importOriginal => ({
 
 const getCallerModelList = vi.hoisted(() => vi.fn());
 vi.mock('@server/utils/callerModelList', () => ({ getCallerModelList }));
+vi.mock('@bike4mind/llm-adapters/resolveDeprecatedModel', () => ({
+  resolveSuccessorChain: (id: string) => (id === 'sunset-model' ? 'claude-x' : id),
+}));
 const resolveToolAvailability = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/services/llm/toolAvailability', () => ({
   resolveToolAvailability,
@@ -375,6 +378,18 @@ describe('POST /api/loops', () => {
       }).result
     ).rejects.toMatchObject({ statusCode: 400 });
     expect(repo.updateForUser).not.toHaveBeenCalled();
+  });
+
+  it('accepts a sunset model whose successor is runnable, on POST and on a PATCH stage model', async () => {
+    getCallerModelList.mockResolvedValue({ models: [{ id: 'claude-x', type: 'text' }] });
+    await call('collection', 'post', { body: { ...validBody, model: 'sunset-model' } }).result;
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ model: 'sunset-model' }));
+    repo.findByIdAndUserId.mockResolvedValue(loop());
+    await call('item', 'patch', {
+      query: { id: OID },
+      body: { stageConfig: [{ stage: 'todo', model: 'sunset-model' }] },
+    }).result;
+    expect(repo.updateForUser).toHaveBeenCalled();
   });
 
   it('keeps an explicit model', async () => {
