@@ -144,11 +144,9 @@ export interface ApplyLoopConfigPatchInput {
 }
 
 /**
- * The one writer of loop settings: owner PATCH and every coach action (apply, trial, undo) go through it, so the coach
- * can never write a value PATCH would reject. Validates `body` like PATCH, keeps its side effects (stageConfig and
- * trigger pruning, wake and interval rescheduling, idle back-off reset, dispatch), writes conditionally on the status
- * and stages it read (a lost race is a 409), then logs one `config_changed` event with the changed versioned fields.
- * A non-trial write that changes the trial stage's model, or removes that stage, ends the trial.
+ * The one writer of loop settings: owner PATCH and every coach action go through it, so the coach can never write a
+ * value PATCH would reject. Writes conditionally on the status and stages it read (a lost race is a 409) and logs one
+ * `config_changed` event. A non-trial write that changes or removes the trial stage ends the trial.
  */
 export async function applyLoopConfigPatch({
   existing,

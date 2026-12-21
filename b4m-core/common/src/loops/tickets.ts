@@ -37,12 +37,10 @@ export function resolveTicketStage(loop: Pick<ILoop, 'stages'>, requested?: unkn
 const WAITING_ON_DEPENDENCIES = 'Waiting on dependencies';
 
 /**
- * The stage/status/closedAt/statusReason/blockedOn patch for moving a ticket. `current` is the ticket as stored
- * (omitted on create). Moving to the last stage closes it; closing moves it to the last stage; reopening a
- * closed ticket puts it back one stage. `in_progress` is the scheduler's alone. `blockedOn` parks a blocked
- * ticket on a condition the scheduler reopens it from; any other move clears it. The caller checks the
- * condition can still come true (assertBlockedOnSatisfiable). A changed stage (always, on create) carries a
- * `stageHistoryEntry` made `by` the caller.
+ * The stage/status/closedAt/statusReason/blockedOn patch for moving a ticket (`current` omitted on create). Moving to
+ * the last stage closes it, closing moves it there, reopening goes back one stage; `in_progress` is the scheduler's
+ * alone. `blockedOn` parks a ticket on a condition (the caller checks assertBlockedOnSatisfiable); any other move
+ * clears it. A changed stage carries a `stageHistoryEntry` made `by` the caller.
  */
 export function ticketMovePatch(
   loop: Pick<ILoop, 'stages'>,

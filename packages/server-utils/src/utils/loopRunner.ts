@@ -1,9 +1,7 @@
 /**
- * The server side of a desktop loop runner: the user's desktop app works the tickets in a loop's
- * `runner: 'desktop'` stages. It lists them, claims one with a lease (a run doc no executor touches),
- * heartbeats and posts progress against the lease, and completes the run. Routes:
- * the loops runner API routes. Cloud runs of the same loop are the scheduler's
- * (the workers loop scheduler cron); a desktop run never joins the loop's `activeExecutionIds`.
+ * The server side of a desktop loop runner: lists and claims tickets of a loop's `runner: 'desktop'` stages with a
+ * lease, takes heartbeats and progress against it, and completes the run. Cloud runs are the scheduler's; a desktop
+ * run never joins `activeExecutionIds`.
  */
 import { Types } from 'mongoose';
 import {

@@ -123,14 +123,11 @@ const carriedOver = (loop: ILoop, now: Date): LoopAdmission => ({
 });
 
 /**
- * Admission before a loop run on `model`, in order: the payer can cover one iteration, the loop's daily budget
- * and the owner's all-loops budget each have one iteration left, and their paced allowances cover one. Side-effect
- * free: the scheduler's `admit` (apps/workers/src/cron/loopScheduler.ts) pauses or defers on a refusal, the desktop
- * runner claim (loopRunner.ts) only refuses. On admission, `creditCap` is the run's cap (undefined: none) and
- * `iterationCredits` the one-iteration price the budget checks used (0 with no budget). Must stay in sync with
- * Desktop loops' localAdmission (apps/desktop/src/main/loops/local/admission.ts).
- * Not a reservation: the scheduler tick and the on-demand dispatch queue (infra/cron.ts, at most 2) can admit two
- * of one user's loops on the same reading, so the scheduler re-checks with `userLoopsBudgetHolds` before invoking.
+ * Admission before a loop run on `model`: the payer covers one iteration, the daily and all-loops budgets each have
+ * one iteration left, and their paced allowances cover one. Side-effect free: the scheduler pauses or defers on a
+ * refusal, the desktop runner claim only refuses. Must stay in sync with apps/desktop/src/main/loops/local/admission.ts.
+ * Not a reservation: two dispatch paths can admit on the same reading, so the scheduler re-checks with
+ * `userLoopsBudgetHolds` before invoking.
  */
 export async function loopAdmission(loop: ILoop, model: string, now: Date): Promise<LoopAdmission> {
   let pricing: Promise<number> | undefined;

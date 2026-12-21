@@ -60,11 +60,9 @@ export interface LoopOversight {
 }
 
 /**
- * Per-run prompt: the goal, then the previous run's memory, the ticket this run works (if any), the
- * directives sent to it and the loops it oversees, and the write-back instruction. Memory is model-written
- * (often after reading web or MCP output), and tickets and directives may come from another loop's run, so
- * all ride in the user turn as quoted data, never in the system message where an injection would persist
- * with system authority across every later run.
+ * Per-run prompt: the goal, previous memory, this run's ticket, directives and overseen loops, then the write-back
+ * instruction. Memory, tickets and directives are model- or loop-written, so all ride in the user turn as quoted data,
+ * never in the system message where an injection would persist.
  */
 export function buildLoopQuery(
   goal: string,

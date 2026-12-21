@@ -2,11 +2,9 @@ import { IBaseRepository } from './BaseTypes';
 import type { IWorkItem } from './WorkItemTypes';
 
 /**
- * A Loop is a recurring, unattended agent run owned by a user. Every
- * `intervalMinutes` the loop scheduler (`apps/workers/src/cron/loopScheduler.ts`)
- * dispatches its `goal` as an ordinary headless agent execution under the loop's
- * notebook, then folds the run's `loop-memory` block back into `memory` so the
- * next run picks up where this one stopped.
+ * A Loop is a recurring, unattended agent run owned by a user: every `intervalMinutes` the scheduler
+ * (`apps/workers/src/cron/loopScheduler.ts`) dispatches its `goal` as a headless agent execution, then folds the
+ * run's `loop-memory` block back into `memory` for the next run.
  */
 export const LOOP_STATUSES = ['draft', 'live', 'paused', 'needs_you', 'error'] as const;
 
@@ -635,14 +633,10 @@ export interface ILoopRepository extends IBaseRepository<ILoop> {
 }
 
 /**
- * A per-loop event, kept past the execution TTL. `unsure` is a run the confidence gate paused: the
- * scheduler parks its ticket as blocked and records it here, with the owner's answer as its `resolution`.
- * Directives live in their own collection (`ILoopDirective`); the events API merges both into one log.
- * `auto_resumed` is the scheduler lifting its own budget or credit pause; its `executionId` is the
- * loop's last run and `requestedAt` the resume time. `handoff` is a ticket leaving (`out`) or arriving (`in`),
- * one row per loop; its `executionId` is synthetic (`handoff:...`) and the run, if any, is `handoff.executionId`.
- * `config_changed` is an owner edit to the loop's stages, models, budget, lanes or tools (`reason` summarizes it);
- * its `executionId` is synthetic (`config:...`). The stats charts mark each as an era.
+ * A per-loop event, kept past the execution TTL. `unsure` is a run the confidence gate paused (the owner's answer is
+ * its `resolution`); `auto_resumed` is the scheduler lifting its own budget or credit pause; `handoff` is a ticket
+ * leaving (`out`) or arriving (`in`) with a synthetic `executionId`; `config_changed` is an owner edit, also with a
+ * synthetic `executionId`. Directives live in `ILoopDirective`; the events API merges both into one log.
  */
 export const LOOP_EVENT_KINDS = ['unsure', 'auto_resumed', 'handoff', 'config_changed'] as const;
 
@@ -777,15 +771,9 @@ export interface ILoopEventRepository extends IBaseRepository<ILoopEvent> {
 }
 
 /**
- * A directive one loop's run (the overseer) sends to another loop of the same owner (the worker). The worker
- * answers it on its next scheduled run with `loop_directive_respond`; the owner may withdraw or overrule it.
- *
- * | Who    | From                         | To                            |
- * |--------|------------------------------|-------------------------------|
- * | worker | open                         | accepted, pushed_back, done   |
- * | worker | accepted                     | pushed_back, done             |
- * | owner  | open, accepted, pushed_back  | withdrawn                     |
- * | owner  | pushed_back (overrule)       | open                          |
+ * A directive one loop's run (the overseer) sends to another loop of the same owner (the worker), answered on the
+ * worker's next run with `loop_directive_respond`. Worker moves: open -> accepted, pushed_back, done; accepted ->
+ * pushed_back, done. Owner moves: any open/accepted/pushed_back -> withdrawn; pushed_back -> open (overrule).
  */
 export const LOOP_DIRECTIVE_STATES = ['open', 'accepted', 'pushed_back', 'done', 'withdrawn'] as const;
 

@@ -16,11 +16,9 @@ function loopDispatchQueueUrl(): string {
 }
 
 /**
- * Asks the loop dispatch consumer (apps/workers/src/queueHandlers/loopDispatch.ts) to start the loop's next
- * run now rather than on the next scheduler tick. Best effort and awaited, like `pushLoopChanged`: callers
- * have already committed, the claim decides whether a run starts, and the tick is the fallback, so a
- * failure is logged, never thrown. `Resource` is read inside the try: stages without the loop scheduler and
- * the self-host executor have no queue link, and the read itself throws there.
+ * Asks the loop dispatch consumer (apps/workers/src/queueHandlers/loopDispatch.ts) to start the next run now. Best
+ * effort: the claim decides whether a run starts and the tick is the fallback, so failure is logged, never thrown.
+ * `Resource` is read inside the try because stages without the scheduler have no queue link.
  */
 export async function requestLoopDispatch(loopId: string, logger: Logger): Promise<void> {
   try {

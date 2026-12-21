@@ -1,9 +1,7 @@
 /**
- * Hand-offs between loops: the one way a ticket moves from one of the owner's loops to another
- * (`handoffTicket`), and the stage triggers that file a linked copy into a listening loop when a ticket
- * reaches a stage (`fireStageTriggers`). Store-level, over the repositories, so the client routes, the
- * `loop_ticket_*` tools (apps/workers/src/queueHandlers/agentExecutor.loopTicketTools.ts), the scheduler's
- * folds and the desktop runner share one contract. Stage rule: ./loopTickets.
+ * Hand-offs between loops: `handoffTicket` moves a ticket between the owner's loops, and `fireStageTriggers` files a
+ * linked copy into listening loops. Store-level, so routes, the `loop_ticket_*` tools
+ * (apps/workers/src/queueHandlers/agentExecutor.loopTicketTools.ts), the scheduler and the desktop runner share it.
  */
 import type { ILoop, IWorkItem, IWorkItemHandoff, WorkItemPatch } from '@bike4mind/common';
 import { loopEventRepository, loopRepository, workItemRepository } from '@bike4mind/database';
@@ -62,11 +60,10 @@ export interface HandoffResult {
 }
 
 /**
- * Moves an open ticket of `fromLoopId` to `toLoopId`, into `stage` (default the target's first stage): same id,
- * priority, dependencies and links; run count, run and any hold reset. A run (`by: 'run'`) may only hand off to
- * its loop's `handoffTargets` (re-read here, so an owner edit applies mid-run), never a ticket another run is
- * working or one blocked for the owner, and at most MAX_HANDOFFS_PER_TICKET times before the ticket is blocked for the owner instead. The write is conditional
- * on the status, loop and run read, so a concurrent claim or fold makes it a 409, not a lost update.
+ * Moves an open ticket of `fromLoopId` to `toLoopId`, into `stage` (default the target's first): same id, priority,
+ * dependencies and links; run count, run and hold reset. A run (`by: 'run'`) may only hand off to its loop's
+ * `handoffTargets`, never a ticket another run works or one blocked for the owner, and at most
+ * MAX_HANDOFFS_PER_TICKET times. The write is conditional on status, loop and run, so a race is a 409.
  */
 export async function handoffTicket({
   userId,
@@ -197,12 +194,9 @@ async function ticketsArrived(loop: ILoop, logger: Logger): Promise<void> {
 const isDuplicateKey = (error: unknown) => (error as { code?: number } | null)?.code === 11000;
 
 /**
- * Files a linked copy of `ticket` into every loop with a trigger on (`loop`, the ticket's stage). Call it after a
- * write that put a ticket in a stage (created it, moved it, closed it). Idempotent: the partial unique index on
- * (`origin.ticketId`, `origin.stage`, `loopId`) allows one copy, so a ticket that re-reaches the stage files
- * nothing. Best effort: a failure is logged and never fails the write that called it.
- * In-process hook; a process dying between the ticket write and this call loses that fire. Add an outbox
- * if missed fires matter.
+ * Files a linked copy of `ticket` into every loop with a trigger on (`loop`, the ticket's stage). Idempotent via the
+ * partial unique index on (`origin.ticketId`, `origin.stage`, `loopId`). Best effort: a failure is logged and never
+ * fails the caller's write. In-process, so a crash between the write and this call loses that fire.
  */
 export async function fireStageTriggers({
   userId,
