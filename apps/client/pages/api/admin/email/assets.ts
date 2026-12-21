@@ -1,12 +1,26 @@
 import { randomUUID } from 'crypto';
-import { ApiKeyScope } from '@bike4mind/common';
+import { EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { appFileKeyToCdnPath } from '@bike4mind/server-utils/utils/appFileProxy';
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { getAppFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { detectEmailImageType, isCompleteEmailImage, isEmailImageMime } from '@server/email/emailAssetImage';
+import {
+  detectEmailImageType,
+  EMAIL_IMAGE_WARN_BYTES,
+  isCompleteEmailImage,
+  isEmailImageMime,
+} from '@server/email/emailAssetImage';
+import { adminSettingsRepository } from '@bike4mind/database/infra';
+import { moderateImageOrThrow } from '@bike4mind/services/llm/imageModerationGate';
+import {
+  ImageModerationBlockedError,
+  RekognitionImageModerationService,
+  UnsupportedImageFormatError,
+} from '@bike4mind/utils/imageModeration';
+import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
+import { reserveImageModerationCalls } from '@bike4mind/server-utils/s3/imageModerationBudget';
 import type { Request, Response } from 'express';
 
 /**
@@ -29,9 +43,8 @@ function publicUrl(key: string): string {
 }
 
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
   auth: 'jwtOnly',
-  requiredScopes: [ApiKeyScope.ADMIN],
   maxBodySize: MAX_EMAIL_IMAGE_BYTES,
 }).post(
   asyncHandler(async (req: Request, res: Response) => {
@@ -68,6 +81,29 @@ const handler = adminApi({
       return res.status(400).json({ error: 'Image file is incomplete or corrupt' });
     }
 
+    // Objects here are public and permanent, so a scan that cannot run fails the upload (fail closed).
+    try {
+      await moderateImageOrThrow({
+        service: new RekognitionImageModerationService(req.logger),
+        enabled: (await adminSettingsRepository.getSettingsValue('ImageModerationEnabled')) ?? true,
+        incidents: imageModerationIncidents,
+        buffer: body,
+        mimeType: sniffed.mime,
+        incidentMeta: { userId: req.user.id, provider: 'email-asset', model: 'email-asset', surface: 'upload' },
+        logger: req.logger,
+        checkOptions: { reserveDetectorCalls: calls => reserveImageModerationCalls(req.user, calls) },
+      });
+    } catch (err) {
+      if (err instanceof ImageModerationBlockedError) {
+        return res.status(422).json({ error: 'This image was blocked by content moderation' });
+      }
+      if (err instanceof UnsupportedImageFormatError) {
+        return res.status(400).json({ error: 'This image format cannot be scanned' });
+      }
+      req.logger.error('Email image moderation unavailable; upload refused', { error: err, userId: req.user.id });
+      return res.status(503).json({ error: 'Image scanning is unavailable right now. Try again later.' });
+    }
+
     const month = new Date().toISOString().slice(0, 7);
     const key = `${EMAIL_ASSETS_PREFIX}newsletters/${month}/${randomUUID()}.${sniffed.ext}`;
     await getAppFilesStorage().upload(body, key, {
@@ -83,7 +119,9 @@ const handler = adminApi({
       summary: `uploaded email image ${key}`,
       details: { contentType: sniffed.mime, bytes: body.length },
     });
-    return res.status(200).json({ key, url: publicUrl(key) });
+    return res
+      .status(200)
+      .json({ key, url: publicUrl(key), bytes: body.length, sizeWarning: body.length > EMAIL_IMAGE_WARN_BYTES });
   })
 );
 
