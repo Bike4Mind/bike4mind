@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.B4MApplication
@@ -31,44 +34,31 @@ import com.bike4mind.app.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
-/** Sign-in runs the server's own web flow (email, Google, ...) in a Custom Tab; the redirect returns to MainActivity. */
-@Composable
-fun SignInScreen(app: B4MApplication, graph: AppGraph, signInError: MutableStateFlow<String?>) {
-    val context = LocalContext.current
-    val error by signInError.collectAsStateWithLifecycle()
-
-    Column(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(Spacing.l),
-        verticalArrangement = Arrangement.spacedBy(Spacing.m, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(stringResource(R.string.signin_title), style = MaterialTheme.typography.headlineLarge)
-        Button(modifier = Modifier.testTag("signin-submit-btn"), onClick = {
-            signInError.value = null
-            CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(graph.beginSignIn()))
-        }) {
-            Text(stringResource(R.string.signin_action))
-        }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("signin-error-text")) }
-        if (app.environments.canSwitch) ServerPicker(app = app, current = graph.environment.baseUrl)
-    }
+/** The debug-only server switch: [url] is what the person typed, [current] the server in use. */
+data class SignInServerPicker(val url: String, val current: String, val problem: String? = null) {
+    val canApply: Boolean get() = url.trim().trimEnd('/') != current
 }
 
+/** Sign-in runs the server's own web flow (email, Google, ...) in a Custom Tab; the redirect returns to MainActivity. */
 @Composable
-private fun ServerPicker(app: B4MApplication, current: String) {
+fun SignInRoute(app: B4MApplication, graph: AppGraph, signInError: MutableStateFlow<String?>, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val error by signInError.collectAsStateWithLifecycle()
+    val current = graph.environment.baseUrl
     var url by remember(current) { mutableStateOf(current) }
     var problem by remember { mutableStateOf<String?>(null) }
 
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        Text(stringResource(R.string.signin_server_label), style = MaterialTheme.typography.labelLarge)
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag("debug-server-url-input"),
-        )
-        OutlinedButton(modifier = Modifier.testTag("debug-server-apply-btn"), enabled = url.trim().trimEnd('/') != current, onClick = {
+    SignInScreen(
+        error = error,
+        onSignIn = {
+            signInError.value = null
+            CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(graph.beginSignIn()))
+        },
+        // Release builds always use production, so they get no picker.
+        server = if (app.environments.canSwitch) SignInServerPicker(url, current, problem) else null,
+        onServerUrlChange = { url = it },
+        onApplyServer = {
             scope.launch {
                 problem = try {
                     app.switchServer(url)
@@ -77,9 +67,90 @@ private fun ServerPicker(app: B4MApplication, current: String) {
                     invalid.message
                 }
             }
-        }) {
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun SignInScreen(
+    error: String?,
+    onSignIn: () -> Unit,
+    server: SignInServerPicker?,
+    onServerUrlChange: (String) -> Unit,
+    onApplyServer: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxSize().safeDrawingPadding().padding(Spacing.l),
+        verticalArrangement = Arrangement.spacedBy(Spacing.m, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(stringResource(R.string.signin_title), style = MaterialTheme.typography.headlineLarge)
+        Button(modifier = Modifier.testTag("signin-submit-btn"), onClick = onSignIn) {
+            Text(stringResource(R.string.signin_action))
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("signin-error-text")) }
+        server?.let { ServerPicker(server = it, onUrlChange = onServerUrlChange, onApply = onApplyServer) }
+    }
+}
+
+@Composable
+private fun ServerPicker(server: SignInServerPicker, onUrlChange: (String) -> Unit, onApply: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        Text(stringResource(R.string.signin_server_label), style = MaterialTheme.typography.labelLarge)
+        OutlinedTextField(
+            value = server.url,
+            onValueChange = onUrlChange,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("debug-server-url-input"),
+        )
+        OutlinedButton(modifier = Modifier.testTag("debug-server-apply-btn"), enabled = server.canApply, onClick = onApply) {
             Text(stringResource(R.string.signin_server_apply))
         }
-        problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        server.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
+}
+
+private const val PREVIEW_SERVER = "http://10.0.2.2:3000"
+
+@Composable
+private fun SignInPreview(error: String? = null, server: SignInServerPicker? = null) {
+    B4MTheme {
+        Surface {
+            SignInScreen(error = error, onSignIn = {}, server = server, onServerUrlChange = {}, onApplyServer = {})
+        }
+    }
+}
+
+@Preview(name = "Release", showBackground = true)
+@Preview(name = "Release, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SignInReleasePreview() {
+    SignInPreview()
+}
+
+@Preview(name = "Sign-in failed", showBackground = true)
+@Composable
+private fun SignInFailedPreview() {
+    SignInPreview(error = stringResource(R.string.signin_failed))
+}
+
+@Preview(name = "Debug server picker", showBackground = true)
+@Preview(name = "Debug server picker, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SignInServerPickerPreview() {
+    SignInPreview(server = SignInServerPicker(url = PREVIEW_SERVER, current = PREVIEW_SERVER))
+}
+
+@Preview(name = "Debug server edited", showBackground = true)
+@Composable
+private fun SignInServerEditedPreview() {
+    SignInPreview(server = SignInServerPicker(url = "http://10.0.2.2:4000", current = PREVIEW_SERVER))
+}
+
+@Preview(name = "Debug server rejected", showBackground = true)
+@Composable
+private fun SignInServerRejectedPreview() {
+    SignInPreview(server = SignInServerPicker(url = "not a url", current = PREVIEW_SERVER, problem = "Enter an http or https URL"))
 }
