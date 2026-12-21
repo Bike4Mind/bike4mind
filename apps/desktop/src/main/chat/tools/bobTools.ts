@@ -64,6 +64,7 @@ function runSummary(run: BobRun, baseUrl: string) {
     appUrl: link(baseUrl, run.appPath),
     publishedUrl: link(baseUrl, run.publishedPath),
     visibility: run.visibility ?? null,
+    signedIn: run.signedIn ?? false,
   };
 }
 

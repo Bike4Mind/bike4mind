@@ -260,6 +260,15 @@ describe('the unattended Bob tools', () => {
     await expect(getBobReportTool.run({ runId: RUN_ID }, gone.context)).rejects.toThrow('not available');
   });
 
+  it('get_bob_report reports whether the run was signed in', async () => {
+    const plain = harness({ getRun: vi.fn().mockResolvedValue(run({ status: 'ok', reportMarkdown: 'BODY' })) });
+    expect(await getBobReportTool.run({ runId: RUN_ID }, plain.context)).toContain('"signedIn": false');
+    const signed = harness({
+      getRun: vi.fn().mockResolvedValue(run({ status: 'ok', reportMarkdown: 'BODY', signedIn: true })),
+    });
+    expect(await getBobReportTool.run({ runId: RUN_ID }, signed.context)).toContain('"signedIn": true');
+  });
+
   it('list_bob_reports links each row and clamps the limit', async () => {
     const listRecent = vi.fn().mockResolvedValue([
       { kind: 'run', runId: RUN_ID, url: 'https://acme.io' },

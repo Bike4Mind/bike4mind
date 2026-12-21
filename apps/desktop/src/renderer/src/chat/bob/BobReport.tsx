@@ -418,7 +418,7 @@ const CheckRow = memo(function CheckRow({
             variant="plain"
             loading={pending}
             disabled={disabled}
-            onClick={() => onRecheck?.(check.id)}
+            onClick={() => onRecheck(check.id)}
             title="Fixed it? Re-check just this one. Free."
             aria-label="Re-check this check"
             sx={recheckButtonSx}
