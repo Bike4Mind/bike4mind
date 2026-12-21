@@ -36,6 +36,7 @@ import { ArtifactViewRegistry, serveArtifactView } from '../artifacts/artifactVi
 import { ARTIFACT_SCHEME } from '../artifacts/sandboxProtocol';
 import type { BrowserContext, BrowserPage, BrowserProvider, BrowserTabInfo } from '../tools/types';
 import { CookieImporter } from './cookies/CookieImporter';
+import { hardenSession } from './hardenedSession';
 import {
   CLICK_REF,
   FILE_INPUT_REF,
@@ -1312,12 +1313,7 @@ export class BrowserManager implements BrowserProvider {
   private session(name: string): Session {
     const existing = this.partitions.get(name);
     if (existing) return existing;
-    const partition = electronSession.fromPartition(name);
-    partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    partition.setPermissionCheckHandler(() => false);
-    partition.on('will-download', event => {
-      event.preventDefault();
-    });
+    const partition = hardenSession(electronSession.fromPartition(name));
     // Only what openArtifact registered; see artifacts/artifactViews.
     partition.protocol.handle(ARTIFACT_SCHEME, request => serveArtifactView(this.artifactViews, request.url));
 

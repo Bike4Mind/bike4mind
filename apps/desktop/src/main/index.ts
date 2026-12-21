@@ -392,6 +392,7 @@ void app.whenReady().then(async () => {
       mcp.shutdown(),
       terminals.shutdown(),
       browser.clearCookiesOnQuit(),
+      bob.clearCookiesOnQuit(),
       spareWorktrees.dispose(),
       stopLocalServers(),
       chat.purgeTemporarySessions(),
