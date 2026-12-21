@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -1139,6 +1139,72 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     await settle(1, { response: { telemetryDeletion: { verified: false, remainingCount: 1 } } });
     const second = { telemetryDeletion: { verified: false, remainingCount: 1 } };
     expect(results).toEqual([{ telemetryDeletion: { verified: true } }, second, second]);
+  });
+
+  it('keeps a saved toggle in the save queued behind it when an older update lands with the response', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    save(result, { showDebug: true });
+    await act(async () => {
+      writes[0].resolve();
+      // A push from before the toggle, handled before the response is.
+      useUser.setState({ currentUser: { ...storedUser(), preferences: { experimentalFeatures: {}, textSize: 150 } } });
+    });
+
+    expect(writes).toHaveLength(2);
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: true } });
+  });
+
+  it('puts a saved toggle back in the store when an older echo lands while it is in flight', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    serverEcho({ textSize: 150 });
+    await settle(0);
+
+    expect(storedFeatures().enableAgents).toBe(true);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(true);
+    save(result, { showDebug: true });
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: true } });
+  });
+
+  it('lets a queued toggle of the same feature win over the saved one it follows', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true, enableLattice: true } });
+    save(result, { experimentalFeatures: { enableAgents: false } });
+    serverEcho({ textSize: 150 });
+    await settle(0);
+
+    expect(writes).toHaveLength(2);
+    expect(writes[1].preferences.experimentalFeatures).toEqual({ enableAgents: false, enableLattice: true });
+    expect(storedFeatures()).toEqual({ enableAgents: false, enableLattice: true });
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
+  });
+
+  it('still sends the saves behind one that throws, and resolves its caller with undefined', async () => {
+    const result = renderSettings();
+    const { setCurrentUser } = useUser.getState();
+    onTestFinished(() => useUser.setState({ setCurrentUser }));
+    useUser.setState({
+      setCurrentUser: vi
+        .fn()
+        .mockImplementationOnce(() => {
+          throw new Error('store write failed');
+        })
+        .mockImplementation(setCurrentUser),
+    });
+    let first: Promise<Saved> | undefined;
+
+    act(() => {
+      first = result.current.updatePreferences({ showDebug: true });
+      void result.current.updatePreferences({ textSize: 125 });
+    });
+
+    await expect(first).resolves.toBeUndefined();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].preferences.textSize).toBe(125);
   });
 
   it('drops a queued save when the account changes before its turn', async () => {

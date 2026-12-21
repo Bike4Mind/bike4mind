@@ -463,10 +463,22 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       const confirmed = releaseOwnKeys();
       const store = useUser.getState();
       const storedPreferences = store.currentUser?.preferences;
+      const storedToggles = storedPreferences?.experimentalFeatures ?? {};
+      // Toggles no queued call flips again: a queued call's own save carries its newer pick.
+      const savedToggles = Object.entries(diff.experimentalFeatures ?? {}).filter(
+        ([feature]) => !writeQueueRef.current.some(queued => feature in (queued.diff.experimentalFeatures ?? {}))
+      );
       // An older echo may have replaced the store's copy while this save was in flight. The
-      // store seeds identify and the next save's payload, so put the saved value back.
-      if (store.currentUser?.id === userId && confirmed.some(key => storedPreferences?.[key] !== diff[key])) {
+      // store seeds identify and the next save's payload, so put the saved values back.
+      if (
+        store.currentUser?.id === userId &&
+        (confirmed.some(key => storedPreferences?.[key] !== diff[key]) ||
+          savedToggles.some(([feature, value]) => storedToggles[feature] !== value))
+      ) {
         const saved: Partial<IUserPreferences> = Object.fromEntries(confirmed.map(key => [key, diff[key]]));
+        if (savedToggles.length > 0) {
+          saved.experimentalFeatures = { ...storedToggles, ...Object.fromEntries(savedToggles) };
+        }
         store.setCurrentUser({ ...store.currentUser, preferences: { ...storedPreferences, ...saved } });
       }
       return result;
@@ -482,6 +494,9 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
         let result: PreferencesSaveResult | undefined;
         try {
           result = await sendWrite(next);
+        } catch (error) {
+          // Unexpected (persistPreferences catches request failures); the saves behind it still go.
+          console.warn('[UserSettings] Failed to send preferences', error);
         } finally {
           for (const resolve of next.waiters) resolve(result);
         }
