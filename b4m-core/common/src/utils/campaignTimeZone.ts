@@ -6,6 +6,8 @@ export const DEFAULT_CAMPAIGN_TIME_ZONE = 'America/Chicago';
 
 const WALL_TIME_FORMAT = 'YYYY-MM-DDTHH:mm';
 const WALL_TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const MINUTE_MS = 60_000;
+const DAY_MS = 86_400_000;
 
 type DateInput = Date | string | number;
 
@@ -24,11 +26,23 @@ export function isValidTimeZone(timeZone: unknown): timeZone is string {
 /**
  * `YYYY-MM-DDTHH:mm` read as a wall-clock time in `timeZone`, as an ISO instant. Empty input is
  * undefined. A time inside a spring-forward gap moves forward by the gap (02:30 -> 03:30); a time
- * repeated by a fall-back resolves to its later, standard-time occurrence.
+ * repeated by a fall-back resolves to its later, standard-time occurrence. Resolved from the offsets a day
+ * either side, since `dayjs.tz` picks between the two occurrences by the zone's offset on the current date.
  */
 export function zonedWallTimeToIso(value: string, timeZone: string): string | undefined {
   if (!value || !WALL_TIME_PATTERN.test(value)) return undefined;
-  return dayjs.tz(value, WALL_TIME_FORMAT, timeZone).toISOString();
+  const [year, month, day, hour, minute] = value.split(/[-T:]/).map(Number);
+  const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute);
+  const offsetMs = (at: number) => dayjs(at).tz(timeZone).utcOffset() * MINUTE_MS;
+  const candidates = [offsetMs(wallAsUtc - DAY_MS), offsetMs(wallAsUtc + DAY_MS)].map(offset => ({
+    at: wallAsUtc - offset,
+    offset,
+  }));
+  const exact = candidates.filter(c => offsetMs(c.at) === c.offset).map(c => c.at);
+  // One exact match is the normal case; none is a spring-forward gap and two a fall-back repeat, both of
+  // which take the later instant.
+  const at = new Set(exact).size === 1 ? exact[0] : Math.max(...candidates.map(c => c.at));
+  return new Date(at).toISOString();
 }
 
 /** The wall-clock time an instant shows in `timeZone`, as `YYYY-MM-DDTHH:mm` (a datetime-local value). */

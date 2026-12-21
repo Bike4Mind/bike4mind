@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_CAMPAIGN_TIME_ZONE,
   formatCampaignDeadline,
@@ -61,6 +61,20 @@ describe('zonedWallTimeToIso / isoToZonedWallTime', () => {
   it('resolves a repeated fall-back time to its standard-time occurrence', () => {
     expect(zonedWallTimeToIso('2026-11-01T01:30', CHICAGO)).toBe('2026-11-01T07:30:00.000Z');
     expect(zonedWallTimeToIso('2026-11-01T01:30', NEW_YORK)).toBe('2026-11-01T06:30:00.000Z');
+  });
+
+  it('resolves the gap and the repeat the same way whatever the current date', () => {
+    vi.useFakeTimers();
+    try {
+      for (const now of ['2026-07-01T12:00:00Z', '2027-01-15T12:00:00Z']) {
+        vi.setSystemTime(new Date(now));
+        expect(zonedWallTimeToIso('2026-11-01T01:30', CHICAGO)).toBe('2026-11-01T07:30:00.000Z');
+        expect(zonedWallTimeToIso('2026-03-08T02:30', CHICAGO)).toBe('2026-03-08T08:30:00.000Z');
+        expect(zonedWallTimeToIso('2026-07-04T09:00', NEW_YORK)).toBe('2026-07-04T13:00:00.000Z');
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('crosses a year boundary', () => {
