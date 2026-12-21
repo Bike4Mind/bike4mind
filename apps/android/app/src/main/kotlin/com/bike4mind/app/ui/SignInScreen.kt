@@ -154,5 +154,7 @@ private fun SignInServerEditedPreview() {
 @Preview(name = "Debug server rejected, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun SignInServerRejectedPreview() {
-    SignInPreview(server = SignInServerPicker(url = "not a url", current = PREVIEW_SERVER, problem = "Enter an http or https URL"))
+    SignInPreview(
+        server = SignInServerPicker(url = "not a url", current = PREVIEW_SERVER, problem = "Not an http(s) URL: not a url"),
+    )
 }
