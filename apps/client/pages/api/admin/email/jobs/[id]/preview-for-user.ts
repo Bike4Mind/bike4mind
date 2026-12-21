@@ -4,13 +4,17 @@ import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/er
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { PREVIEW_TRACKING_TOKEN, renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_READ, requireEnv } from '@bike4mind/common';
-import { gearLinkVariables } from '@bike4mind/server-utils/gearPromotions/campaignPools';
+import {
+  campaignBonusVariables,
+  findUnresolvedBonusTokens,
+} from '@bike4mind/server-utils/gearPromotions/campaignPools';
 
 /**
  * GET /api/admin/email/jobs/:id/preview-for-user?userId=xxx&type=user|subscriber
  *
  * Renders the saved job for one user or subscriber through the same render the send worker uses,
- * with a placeholder tracking token in place of the per-send one.
+ * with a placeholder tracking token in place of the per-send one. `unresolvedTokens` lists the
+ * {{bonusEndsAt}} / {{bonusClaimBy}} tokens left in it.
  */
 const handler = adminApi({
   adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
@@ -52,6 +56,8 @@ const handler = adminApi({
   }
 
   const baseUrl = requireEnv('APP_URL', process.env.APP_URL);
+  // The campaign's bonus links and deadlines, as the send path resolves them (apps/workers emailBatch.ts).
+  const bonusVariables = await campaignBonusVariables({ channel: 'email', id }, baseUrl);
   const rendered = await renderCampaignForRecipient({
     job,
     template,
@@ -60,8 +66,8 @@ const handler = adminApi({
     email: recipient.email,
     trackingToken: PREVIEW_TRACKING_TOKEN,
     baseUrl,
-    // The campaign's bonus links, as the send path resolves them (apps/workers emailBatch.ts).
-    gearLinks: await gearLinkVariables({ channel: 'email', id }, baseUrl),
+    gearLinks: bonusVariables.gearLinks,
+    bonusDeadlines: bonusVariables.deadlines,
   });
 
   return res.json({
@@ -70,6 +76,8 @@ const handler = adminApi({
     html: rendered.html,
     text: rendered.text,
     recipient: { ...recipient, type },
+    // Bonus deadline tokens no bonus on the campaign fills; the send routes refuse while any remain.
+    unresolvedTokens: findUnresolvedBonusTokens(rendered.subject, rendered.preheader, rendered.html, rendered.text),
   });
 });
 

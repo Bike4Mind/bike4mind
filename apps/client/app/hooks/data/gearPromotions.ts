@@ -36,6 +36,8 @@ export type CampaignBonus = {
   endsAt: string;
   /** Days after Ends a reader who finished the action in time can still claim. */
   claimGraceDays: number;
+  /** IANA zone Starts/Ends are entered and shown in; the server fills the default for older bonuses. */
+  timeZone: string;
   /** Ends plus claimGraceDays. */
   claimBy: string;
   status: CampaignBonusStatus;
@@ -72,6 +74,7 @@ export type CreateCampaignBonusInput = {
   startsAt?: string;
   endsAt: string;
   claimGraceDays?: number;
+  timeZone?: string;
   title?: string | null;
   blurb?: string | null;
 };
@@ -95,6 +98,7 @@ export type PromotionListRow = {
   campaignName: string | null;
   startsAt: string;
   endsAt: string;
+  timeZone: string;
   claimBy: string;
   status: CampaignBonusStatus;
   firstN: number | null;
@@ -127,11 +131,17 @@ export const useCampaignBonuses = (ref: CampaignRef | null) =>
 
 /**
  * Every write refetches the channel's bonus queries (the campaign's and the cross-campaign list),
- * since stats and totals are computed server-side.
+ * since stats and totals are computed server-side, and an email campaign's recipient preview, whose
+ * {{bonusEndsAt}} / {{bonusClaimBy}} read the bonuses (usePreviewForUser in emailMarketing.ts).
  */
-const useInvalidateBonuses = (ref: Pick<CampaignRef, 'channel'>) => {
+const useInvalidateBonuses = (ref: Pick<CampaignRef, 'channel'> & { id?: string }) => {
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: channelPromotionsKey(ref.channel) });
+  return async () => {
+    await queryClient.invalidateQueries({ queryKey: channelPromotionsKey(ref.channel) });
+    if (ref.channel === 'email' && ref.id) {
+      await queryClient.invalidateQueries({ queryKey: ['email-preview-for-user', ref.id] });
+    }
+  };
 };
 
 export const useCreateCampaignBonus = (ref: CampaignRef) => {

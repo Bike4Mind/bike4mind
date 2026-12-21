@@ -9,6 +9,7 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { Resource } from 'sst';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import {
+  assertBonusTokensResolvable,
   assertScheduledCampaignSendAllowed,
   type CampaignSendCheck,
 } from '@bike4mind/server-utils/email/campaignSendSafeguards';
@@ -64,6 +65,8 @@ export async function handler(event: never, context: Context) {
     let sendCheck: CampaignSendCheck;
     try {
       sendCheck = await assertScheduledCampaignSendAllowed(job);
+      // A bonus can be removed or renamed, or the subject edited, after the schedule route checked this.
+      await assertBonusTokensResolvable(job);
       logger.info(`Scheduled campaign ${job.id} passed the send checks`, {
         recipientCount: sendCheck.recipientCount,
         confirmedRecipientCount: job.confirmedRecipientCount ?? null,

@@ -1,9 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EmailCategory } from '@bike4mind/common';
 
-const { hasDeliveredToRealRecipients, resolveEligibleRecipients } = vi.hoisted(() => ({
+const { hasDeliveredToRealRecipients, resolveEligibleRecipients, findTemplate, listByCampaign } = vi.hoisted(() => ({
   hasDeliveredToRealRecipients: vi.fn(),
   resolveEligibleRecipients: vi.fn(),
+  findTemplate: vi.fn(),
+  listByCampaign: vi.fn(),
+}));
+
+vi.mock('@bike4mind/database/models/infra/email/EmailTemplateModel', () => ({
+  emailTemplateRepository: { findById: findTemplate },
+}));
+
+vi.mock('@bike4mind/database/models/content/GearPromotionModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/content/GearPromotionModel')>()),
+  gearPromotionRepository: { listByCampaign },
 }));
 
 vi.mock('@bike4mind/database/models/infra/email/EmailSendAttemptModel', () => ({
@@ -16,6 +27,7 @@ vi.mock('./emailRecipients', async importOriginal => ({
 }));
 
 import {
+  assertBonusTokensResolvable,
   assertCampaignSendAllowed,
   assertMayChangeLiveCampaignContent,
   assertScheduledCampaignSendAllowed,
@@ -384,5 +396,67 @@ describe('assertMayChangeLiveCampaignContent', () => {
         })
       );
     }
+  });
+});
+
+describe('assertBonusTokensResolvable', () => {
+  const job = { id: 'job-1', templateId: 'tpl-1' };
+  const bonus = { key: 'voice', endsAt: new Date('2026-12-21T18:00:00Z'), claimGraceDays: 7 };
+
+  beforeEach(() => {
+    findTemplate.mockResolvedValue({ subject: 'Hi', htmlContent: '<p>Ends {{bonusEndsAt}}</p>' });
+    listByCampaign.mockResolvedValue([bonus]);
+  });
+
+  it('passes when every bonus token names a bonus on the campaign', async () => {
+    findTemplate.mockResolvedValue({
+      subject: 'Ends {{bonusEndsAt}}',
+      preheader: '{{bonusClaimBy}}',
+      htmlContent: '<p>{{bonusEndsAt:voice}} {{bonusClaimBy:voice}}</p>',
+    });
+    await expect(assertBonusTokensResolvable(job)).resolves.toBeUndefined();
+    expect(listByCampaign).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' });
+  });
+
+  it('skips the bonus lookup when the content has no bonus token', async () => {
+    findTemplate.mockResolvedValue({ subject: 'Hi', htmlContent: '<p>{{gearLink}}</p>' });
+    await expect(assertBonusTokensResolvable(job)).resolves.toBeUndefined();
+    expect(listByCampaign).not.toHaveBeenCalled();
+  });
+
+  it('refuses with 400 on field template when the campaign has no bonus', async () => {
+    listByCampaign.mockResolvedValue([]);
+    await expect(assertBonusTokensResolvable(job)).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining('{{bonusEndsAt}}'),
+    });
+  });
+
+  it('refuses a key no bonus has, in the job subject override or the text part', async () => {
+    findTemplate.mockResolvedValue({ subject: 'Hi', htmlContent: '<p></p>', textContent: '{{bonusClaimBy:gone}}' });
+    await expect(assertBonusTokensResolvable(job)).rejects.toThrow('{{bonusClaimBy:gone}}');
+
+    findTemplate.mockResolvedValue({ subject: 'Hi', htmlContent: '<p></p>' });
+    await expect(assertBonusTokensResolvable({ ...job, subject: 'Ends {{bonusEndsAt:other}}' })).rejects.toThrow(
+      '{{bonusEndsAt:other}}'
+    );
+  });
+
+  it('scans the template subject when the job subject is only whitespace, as the renderer does', async () => {
+    findTemplate.mockResolvedValue({ subject: 'Ends {{bonusEndsAt:gone}}', htmlContent: '<p></p>' });
+    await expect(assertBonusTokensResolvable({ ...job, subject: '   ' })).rejects.toThrow('{{bonusEndsAt:gone}}');
+  });
+
+  it('refuses a token inside a job variable value the content uses, and ignores one it does not use', async () => {
+    findTemplate.mockResolvedValue({ subject: 'Hi', htmlContent: '<p>{{offer}}</p>' });
+    await expect(
+      assertBonusTokensResolvable({ ...job, variables: new Map([['offer', 'Ends {{bonusEndsAt:nokey}}']]) })
+    ).rejects.toThrow('{{bonusEndsAt:nokey}}');
+    await expect(
+      assertBonusTokensResolvable({
+        ...job,
+        variables: { offer: 'Ends {{bonusEndsAt}}', unused: '{{bonusClaimBy:x}}' },
+      })
+    ).resolves.toBeUndefined();
   });
 });

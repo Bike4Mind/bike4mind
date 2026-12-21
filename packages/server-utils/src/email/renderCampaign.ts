@@ -8,6 +8,7 @@ import { wrapLinksForTracking } from '../utils/mailer/trackedLinks';
 import { campaignUnsubscribePageUrl } from './campaignUnsubscribe';
 import { campaignPreferencesSettingsUrl, campaignWebVersionUrl } from './campaignWebVersion';
 import { resolveUnknownGearLinks } from '../gearPromotions/campaignPools';
+import { campaignSubjectSource } from './campaignContent';
 
 // The campaign render shared by the send worker (apps/workers emailBatch) and the admin preview route
 // (apps/client pages/api/admin/email/jobs/[id]/preview-for-user), so a preview shows what is sent. The public
@@ -75,8 +76,10 @@ export function buildCampaignVariables(params: {
   recipient: CampaignRecipient;
   now: Date;
   sendStartedAt?: Date | null;
-  /** The campaign's bonus links (gearLinkVariables in server-utils gearPromotions/campaignPools); job variables win. */
+  /** The campaign's bonus links (campaignBonusVariables in server-utils gearPromotions/campaignPools); job variables win. */
   gearLinks?: Record<string, string>;
+  /** The campaign's bonus deadlines (same source); they win over job and computed variables. */
+  bonusDeadlines?: Record<string, string>;
 }): Record<string, string> {
   const { job, recipient, now } = params;
   const localPart = recipient.email.split('@')[0];
@@ -84,6 +87,7 @@ export function buildCampaignVariables(params: {
     ...params.gearLinks,
     ...jobVariablesToRecord(job.variables),
     ...computeJobVariables(job.computedVariables, params.sendStartedAt ?? now),
+    ...params.bonusDeadlines,
     recipientEmail: recipient.email,
     userEmail: recipient.email,
     userName: recipient.name || localPart,
@@ -125,7 +129,7 @@ export function personalizeCampaignContent(params: {
   };
   const asIs = (value: string) => value;
 
-  const subject = substitute(params.subjectOverride?.trim() ? params.subjectOverride : template.subject, asIs);
+  const subject = substitute(campaignSubjectSource(params.subjectOverride, template.subject), asIs);
   const body = substitute(template.htmlContent, escapeHtml);
   // The text part links to the real URLs, not the click-tracking redirects, so it stays readable.
   // Derived before the preheader goes in, so htmlToText cannot repeat it.
@@ -205,6 +209,7 @@ export async function renderCampaignForRecipient(params: {
   /** The send's claim time (job.startedAt, set by every send, start and scheduler claim); the preview leaves it unset. */
   sendStartedAt?: Date | null;
   gearLinks?: Record<string, string>;
+  bonusDeadlines?: Record<string, string>;
 }): Promise<RenderedCampaign> {
   const { job, template, email, trackingToken, baseUrl } = params;
   const recipientData = await getCampaignRecipientData(params.recipientId, params.recipientType);
@@ -214,6 +219,7 @@ export async function renderCampaignForRecipient(params: {
     now: params.now ?? new Date(),
     sendStartedAt: params.sendStartedAt,
     gearLinks: params.gearLinks,
+    bonusDeadlines: params.bonusDeadlines,
   });
   return renderCampaignEmail({
     template,
@@ -229,14 +235,16 @@ export async function renderCampaignForRecipient(params: {
 export function buildWebVersionVariables(params: {
   job: CampaignJob;
   sentAt: Date;
-  /** The campaign's bonus links, as the send passes them to buildCampaignVariables; job variables win. */
+  /** The campaign's bonus links and deadlines, as the send passes them to buildCampaignVariables. */
   gearLinks?: Record<string, string>;
+  bonusDeadlines?: Record<string, string>;
 }): Record<string, string> {
   const { job, sentAt } = params;
   return {
     ...params.gearLinks,
     ...jobVariablesToRecord(job.variables),
     ...computeJobVariables(job.computedVariables, sentAt),
+    ...params.bonusDeadlines,
     recipientEmail: '',
     userEmail: '',
     userName: 'there',
@@ -255,14 +263,15 @@ export function buildWebVersionSnapshot(params: {
   template: CampaignTemplate;
   sentAt: Date;
   gearLinks?: Record<string, string>;
+  bonusDeadlines?: Record<string, string>;
 }): EmailWebVersionSnapshot {
-  const { job, template, sentAt, gearLinks } = params;
+  const { job, template, sentAt, gearLinks, bonusDeadlines } = params;
   return {
-    subject: job.subject?.trim() ? job.subject : template.subject,
+    subject: campaignSubjectSource(job.subject, template.subject),
     htmlContent: template.htmlContent,
     ...(template.textContent ? { textContent: template.textContent } : {}),
     ...(template.preheader ? { preheader: template.preheader } : {}),
-    variables: buildWebVersionVariables({ job, sentAt, gearLinks }),
+    variables: buildWebVersionVariables({ job, sentAt, gearLinks, bonusDeadlines }),
     sentAt,
   };
 }

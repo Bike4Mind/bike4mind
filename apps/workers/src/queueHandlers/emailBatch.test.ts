@@ -69,10 +69,12 @@ vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => (
   resolveSendingPolicy,
 }));
 
-// Bonus links are read from the campaign's gear promotions (campaignPools.ts); none here.
+// Bonus links and deadlines are read from the campaign's gear promotions (campaignPools.ts); none
+// unless a test sets them.
+const mockBonusVariables = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/gearPromotions/campaignPools')>()),
-  gearLinkVariables: vi.fn().mockResolvedValue({}),
+  campaignBonusVariables: mockBonusVariables,
 }));
 
 // The run summary has its own tests; here it only has to be the one Slack post a run makes.
@@ -120,6 +122,7 @@ describe('emailBatch dispatch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCountAttempts.mockResolvedValue(0);
+    mockBonusVariables.mockResolvedValue({ gearLinks: {}, deadlines: {} });
   });
 
   it('reports only the failing record in batchItemFailures, still processing the rest', async () => {
@@ -190,6 +193,7 @@ describe('emailBatch delivery through the event bus', () => {
     vi.spyOn(Logger, 'error').mockImplementation(() => {});
     resolveSendingPolicy.mockResolvedValue(buildSendingPolicy('Example <noreply@example.com>'));
     mockCountAttempts.mockResolvedValue(0);
+    mockBonusVariables.mockResolvedValue({ gearLinks: {}, deadlines: {} });
     mockFindJobById.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.PROCESSING, variables: {} });
     mockFindTemplateById.mockResolvedValue({
       id: 'template-1',
@@ -344,6 +348,24 @@ describe('emailBatch delivery through the event bus', () => {
     await expect(run()).resolves.toEqual({ batchItemFailures: [] });
 
     expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Issue 1 for Ada Lovelace');
+  });
+
+  it('fills the campaign bonus deadlines in the sent mail', async () => {
+    mockBonusVariables.mockResolvedValue({
+      gearLinks: {},
+      deadlines: { bonusEndsAt: 'Monday, December 21, 2026, 12:00 PM CT', 'bonusClaimBy:voice': 'Later CT' },
+    });
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Ends {{bonusEndsAt}}',
+      htmlContent: '<p>Claim by {{bonusClaimBy:voice}}</p>',
+    });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(mockBonusVariables).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' }, 'https://app.example.com');
+    expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Ends Monday, December 21, 2026, 12:00 PM CT');
+    expect(JSON.stringify(sendMocks.publish.mock.calls[0][0])).toContain('Claim by Later CT');
   });
 
   it('counts an offer end rule from the send claim time, not the render time', async () => {

@@ -15,7 +15,7 @@ import {
 } from '@bike4mind/server-utils/email/emailRecipients';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { buildWebVersionSnapshot } from '@bike4mind/server-utils/email/renderCampaign';
-import { gearLinkVariables } from '@bike4mind/server-utils/gearPromotions/campaignPools';
+import { campaignBonusVariables } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import { dedupeTestRecipients } from './emailTestRecipients';
 import { SQSClient, SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { Resource } from 'sst';
@@ -182,10 +182,18 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     // The public web version shows the first run that reaches real, non-staff recipients, frozen at its anchor.
     if (!testMode && !audienceFreeTest && !staffOnly) {
       const appUrl = process.env.APP_URL;
-      const gearLinks = appUrl ? await gearLinkVariables({ channel: 'email', id: jobId }, appUrl) : {};
+      const bonus = appUrl
+        ? await campaignBonusVariables({ channel: 'email', id: jobId }, appUrl)
+        : { gearLinks: {}, deadlines: {} };
       await emailJobRepository.saveWebVersionSnapshot(
         jobId,
-        buildWebVersionSnapshot({ job, template, sentAt: job.startedAt ?? new Date(), gearLinks })
+        buildWebVersionSnapshot({
+          job,
+          template,
+          sentAt: job.startedAt ?? new Date(),
+          gearLinks: bonus.gearLinks,
+          bonusDeadlines: bonus.deadlines,
+        })
       );
     }
 

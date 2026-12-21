@@ -63,6 +63,22 @@ describe('EmailRecipientPreview', () => {
     expect(screen.getByTestId('email-job-preview-text').textContent).toBe('Short teaser\n\nHello Ada');
   });
 
+  it('flags bonus tokens no bonus fills', () => {
+    h.usePreviewForUser.mockReturnValue(
+      query({ data: { ...rendered, unresolvedTokens: ['{{bonusEndsAt}}', '{{bonusClaimBy:voice}}'] } })
+    );
+    renderPreview();
+    expect(screen.getByTestId('email-compose-unresolved-tokens')).toHaveTextContent(
+      '{{bonusEndsAt}}, {{bonusClaimBy:voice}} have no bonus to fill them.'
+    );
+  });
+
+  it('shows no token warning when the preview has none left', () => {
+    h.usePreviewForUser.mockReturnValue(query({ data: { ...rendered, unresolvedTokens: [] } }));
+    renderPreview();
+    expect(screen.queryByTestId('email-compose-unresolved-tokens')).not.toBeInTheDocument();
+  });
+
   it('previews a chosen subscriber and offers no bare-address recipient', async () => {
     const { onSelectionChange } = renderPreview();
 

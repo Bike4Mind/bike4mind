@@ -155,7 +155,12 @@ function PromotionsTable() {
           </Typography>
         ),
     },
-    { id: 'window', label: 'Window', width: '10rem', render: row => formatWindow(row.startsAt, row.endsAt) },
+    {
+      id: 'window',
+      label: 'Window',
+      width: '10rem',
+      render: row => formatWindow(row.startsAt, row.endsAt, row.timeZone),
+    },
     {
       id: 'claims',
       label: 'Claims',

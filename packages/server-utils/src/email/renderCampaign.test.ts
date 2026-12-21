@@ -279,6 +279,22 @@ describe('buildCampaignVariables', () => {
     expect(vars.offerEndsAt).toBe('2026-01-04 03:04 UTC');
     expect(vars.userEmail).toBe('ada@example.com');
   });
+
+  it('lets a bonus deadline win over a job or computed variable of the same name', () => {
+    const vars = buildCampaignVariables({
+      job: {
+        variables: { bonusEndsAt: 'spoof', 'bonusClaimBy:voice': 'spoof' },
+        computedVariables: [{ ...offer, key: 'bonusEndsAt' }],
+      },
+      recipient: { email: 'ada@example.com' },
+      now,
+      gearLinks: { gearLink: 'https://app.example.com/gears' },
+      bonusDeadlines: { bonusEndsAt: 'Monday CT', 'bonusClaimBy:voice': 'Later CT' },
+    });
+    expect(vars.bonusEndsAt).toBe('Monday CT');
+    expect(vars['bonusClaimBy:voice']).toBe('Later CT');
+    expect(vars.gearLink).toBe('https://app.example.com/gears');
+  });
 });
 
 describe('renderCampaignForRecipient', () => {
@@ -399,6 +415,17 @@ describe('renderCampaignWebVersion', () => {
     });
     const out = renderCampaignWebVersion({ snapshot, webVersionToken, baseUrl });
     expect(out.html).toBe(`<a href="${baseUrl}/gears?gear=spring">A</a><a href="${baseUrl}/gears?gear=spring">B</a>`);
+  });
+
+  it('keeps the bonus deadlines the send used, over a job variable of the same name', () => {
+    const snapshot = buildWebVersionSnapshot({
+      job: { ...job, variables: new Map([['bonusEndsAt', 'stale']]) },
+      template: template('S', '<p>{{bonusEndsAt}} / {{bonusClaimBy:spring}}</p>'),
+      sentAt,
+      bonusDeadlines: { bonusEndsAt: 'Monday CT', 'bonusClaimBy:spring': 'Friday CT' },
+    });
+    const out = renderCampaignWebVersion({ snapshot, webVersionToken, baseUrl });
+    expect(out.html).toBe('<p>Monday CT / Friday CT</p>');
   });
 
   it('uses the job subject over the template subject, as the send does', () => {

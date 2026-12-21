@@ -12,12 +12,13 @@ import { resolveCampaignSender, resolveSendingPolicy } from '@bike4mind/server-u
 import { campaignUnsubscribeHeaders } from '@bike4mind/server-utils/email/campaignUnsubscribe';
 import { renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
+import { campaignBonusVariables, unresolvableBonusTokens } from '@bike4mind/server-utils/gearPromotions/campaignPools';
+import { campaignContentTexts } from '@bike4mind/server-utils/email/campaignContent';
 import {
   acquireSendSlot,
   CAMPAIGN_RATE_SHARE,
   EMAIL_PUBLISH_RATE_KEY,
 } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
-import { gearLinkVariables } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import type { Context, SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
@@ -88,10 +89,20 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       // Read once per record: the global sender and the campaign domain lists are admin settings.
       const sender = resolveCampaignSender(template, await resolveSendingPolicy());
 
-      // Once per batch: the links to the campaign's bonuses ({{gearLink}}, {{gearLink:<key>}}). Without
-      // APP_URL nothing renders anyway (renderCampaignForRecipient requires it per attempt).
+      // Once per batch: the campaign's bonus links and deadlines ({{gearLink}}, {{bonusEndsAt}}, ...).
+      // Without APP_URL nothing renders anyway (renderCampaignForRecipient requires it per attempt).
       const appUrl = process.env.APP_URL;
-      const gearLinks = appUrl ? await gearLinkVariables({ channel: 'email', id: jobId }, appUrl) : {};
+      const bonusVariables = appUrl
+        ? await campaignBonusVariables({ channel: 'email', id: jobId }, appUrl)
+        : { gearLinks: {}, deadlines: {} };
+      // The send routes refuse these; a bonus removed after the send was queued still leaves them literal.
+      const unresolvedTokens = unresolvableBonusTokens(
+        bonusVariables.deadlines,
+        ...campaignContentTexts(job, template)
+      );
+      if (unresolvedTokens.length > 0) {
+        logger.error(`[EMAIL_UNRESOLVED_BONUS_TOKEN] ${unresolvedTokens.join(', ')}`);
+      }
 
       // Fetch all attempts upfront for efficiency
       const attempts = await Promise.all(attemptIds.map(id => emailSendAttemptRepository.findById(id)));
@@ -123,7 +134,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         const chunk = openAttempts.slice(i, i + PARALLEL_SEND_SIZE);
 
         const results = await Promise.allSettled(
-          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs, gearLinks))
+          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs, bonusVariables))
         );
 
         for (const result of results) {
@@ -173,7 +184,10 @@ async function processAttempt(
   sender: { from?: string; replyTo?: string },
   logger: { error: (msg: string) => void; info: (msg: string) => void },
   publishMaxWaitMs: number,
-  gearLinks: Record<string, string> = {}
+  bonusVariables: { gearLinks: Record<string, string>; deadlines: Record<string, string> } = {
+    gearLinks: {},
+    deadlines: {},
+  }
 ): Promise<AttemptOutcome> {
   const startRetryCount = attempt.retryCount || 0;
 
@@ -197,7 +211,8 @@ async function processAttempt(
     trackingToken: attempt.trackingToken,
     baseUrl: requireEnv('APP_URL', process.env.APP_URL),
     sendStartedAt: job.startedAt,
-    gearLinks,
+    gearLinks: bonusVariables.gearLinks,
+    bonusDeadlines: bonusVariables.deadlines,
   });
 
   const finalSubject = attempt.testSubjectIndicator ? `[TEST] ${rendered.subject}` : rendered.subject;
