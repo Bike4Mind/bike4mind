@@ -267,11 +267,23 @@ export const zoneAbbrev = (timeZone: string, at: string | Date = new Date()) =>
     .formatToParts(new Date(at))
     .find(part => part.type === 'timeZoneName')?.value ?? timeZone;
 
+const zoneLabels = new Map<string, string>();
+
 const zoneLabel = (timeZone: string) => {
-  const name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longGeneric' })
-    .formatToParts(new Date())
-    .find(part => part.type === 'timeZoneName')?.value;
-  return name ? `${name} (${timeZone})` : timeZone;
+  let label = zoneLabels.get(timeZone);
+  if (label === undefined) {
+    let name: string | undefined;
+    try {
+      name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longGeneric' })
+        .formatToParts(new Date())
+        .find(part => part.type === 'timeZoneName')?.value;
+    } catch {
+      // A stored zone this browser's Intl lacks is listed by its IANA name.
+    }
+    label = name ? `${name} (${timeZone})` : timeZone;
+    zoneLabels.set(timeZone, label);
+  }
+  return label;
 };
 
 let allZones: string[] | null = null;
