@@ -670,6 +670,7 @@ export type PromotionListRow = {
   campaignName: string | null;
   startsAt: string;
   endsAt: string;
+  timeZone: string;
   claimBy: string;
   status: GearPromotionStatus;
   firstN: number | null;
@@ -700,6 +701,7 @@ export async function listChannelPromotions(channel: CampaignRef['channel']): Pr
     campaignName: names.get(promotion.campaignRef.id) ?? null,
     startsAt: new Date(promotion.startsAt).toISOString(),
     endsAt: new Date(promotion.endsAt).toISOString(),
+    timeZone: promotion.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE,
     claimBy: promotionClaimBy(promotion).toISOString(),
     status: promotion.status,
     firstN: promotion.pool.maxClaims ?? null,

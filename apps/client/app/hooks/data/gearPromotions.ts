@@ -98,6 +98,7 @@ export type PromotionListRow = {
   campaignName: string | null;
   startsAt: string;
   endsAt: string;
+  timeZone: string;
   claimBy: string;
   status: CampaignBonusStatus;
   firstN: number | null;
