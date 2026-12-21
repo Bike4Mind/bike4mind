@@ -220,6 +220,7 @@ export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> 
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
   findByWebVersionToken: (token: string) => Promise<IEmailJobDocument | null>;
   ensureWebVersionToken: (id: string) => Promise<string | null>;
+  createWebVersionCandidate: (id: string, snapshot: EmailWebVersionSnapshot) => Promise<string | null>;
   findDueScheduledJobs: () => Promise<IEmailJobDocument[]>;
   listJobs: (options: {
     page: number;
@@ -284,7 +285,9 @@ export interface IEmailSendAttempt {
   claimedAt?: Date;
   sendAccepted?: { at: Date; queued: boolean };
 
-  /** The run's first eligible attempt holds its candidate. Null marks a new attempt ineligible for publication. */
+  /** Reference to the job-owned candidate for this orchestration. Null means ineligible for publication. */
+  webVersionCandidateId?: string | null;
+  /** Retired anchor fields, retained only to keep old documents hidden and redacted. */
   webVersionSourceAttemptId?: string | null;
   webVersionCandidate?: EmailWebVersionSnapshot;
   /** Records a successful transport result even when open/click state already advanced. */

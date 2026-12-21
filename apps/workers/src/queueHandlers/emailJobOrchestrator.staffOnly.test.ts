@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({
   findJob: vi.fn(),
   updateJob: vi.fn(),
   ensureToken: vi.fn(),
+  createCandidate: vi.fn(),
   findTemplate: vi.fn(),
   createAttempt: vi.fn(),
   resolveFromFilter: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock('@bike4mind/database', () => ({
     findById: h.findJob,
     update: h.updateJob,
     ensureWebVersionToken: h.ensureToken,
+    createWebVersionCandidate: h.createCandidate,
   },
   emailTemplateRepository: { findById: h.findTemplate },
   emailSendAttemptRepository: { create: h.createAttempt },
@@ -64,6 +66,7 @@ beforeEach(() => {
     id: `attempt-${h.createAttempt.mock.calls.length}`,
     ...input,
   }));
+  h.createCandidate.mockResolvedValue('candidate-1');
   h.sqsSend.mockResolvedValue({});
 });
 
@@ -132,19 +135,21 @@ describe('emailJobOrchestrator web version snapshot', () => {
 
     await run({});
 
-    expect(h.createAttempt).toHaveBeenCalledTimes(3);
-    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({ isStaffOnly: false, webVersionSourceAttemptId: null });
-    expect(h.createAttempt.mock.calls[0][0]).not.toHaveProperty('webVersionCandidate');
-    expect(h.createAttempt.mock.calls[1][0]).toMatchObject({
-      webVersionCandidate: {
+    expect(h.createCandidate).toHaveBeenCalledExactlyOnceWith(
+      'job-1',
+      expect.objectContaining({
         subject: 'Hello {{userFirstName}}',
         htmlContent: '<p>Hi</p>',
-        variables: { offer: 'Sale', userFirstName: 'there', userEmail: '' },
+        variables: expect.objectContaining({ offer: 'Sale', userFirstName: 'there', userEmail: '' }),
         sentAt: startedAt,
-      },
-    });
-    expect(h.createAttempt.mock.calls[2][0]).toMatchObject({ webVersionSourceAttemptId: 'attempt-2' });
-    expect(h.createAttempt.mock.calls[2][0]).not.toHaveProperty('webVersionCandidate');
+      })
+    );
+    expect(h.createCandidate.mock.invocationCallOrder[0]).toBeLessThan(h.createAttempt.mock.invocationCallOrder[0]);
+    expect(h.createAttempt).toHaveBeenCalledTimes(3);
+    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({ isStaffOnly: false, webVersionCandidateId: null });
+    expect(h.createAttempt.mock.calls[1][0]).toMatchObject({ webVersionCandidateId: 'candidate-1' });
+    expect(h.createAttempt.mock.calls[2][0]).toMatchObject({ webVersionCandidateId: 'candidate-1' });
+    expect(h.createAttempt.mock.calls[1][0]).not.toHaveProperty('webVersionCandidate');
   });
 
   it("freezes the campaign's bonus links and deadlines into the snapshot", async () => {
@@ -159,14 +164,15 @@ describe('emailJobOrchestrator web version snapshot', () => {
     vi.unstubAllEnvs();
 
     expect(h.gearLinks).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' }, 'https://app.example.com');
-    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({
-      webVersionCandidate: {
-        variables: {
+    expect(h.createCandidate).toHaveBeenCalledWith(
+      'job-1',
+      expect.objectContaining({
+        variables: expect.objectContaining({
           gearLink: 'https://app.example.com/gears?gear=spring',
           bonusEndsAt: 'Monday, December 21, 2026, 12:00 PM CT',
-        },
-      },
-    });
+        }),
+      })
+    );
   });
 
   it.each([
@@ -178,7 +184,7 @@ describe('emailJobOrchestrator web version snapshot', () => {
     await run(payload);
 
     expect(h.createAttempt).toHaveBeenCalled();
-    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({ webVersionSourceAttemptId: null });
-    expect(h.createAttempt.mock.calls[0][0]).not.toHaveProperty('webVersionCandidate');
+    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({ webVersionCandidateId: null });
+    expect(h.createCandidate).not.toHaveBeenCalled();
   });
 });

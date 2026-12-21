@@ -404,14 +404,24 @@ export const infraHolders = {
       { path: 'originalRecipient', matchBy: 'email', action: 'deleteDocument' },
       { path: 'sentBy', matchBy: 'userId', action: 'anonymize' },
     ],
-    // A candidate is run-wide, and its source can be another recipient's attempt. Keep the transport
-    // receipt internal to snapshot publication as well.
-    secretPaths: ['trackingToken', 'webVersionCandidate', 'webVersionSourceAttemptId', 'webVersionTransportAcceptedAt'],
+    // Keep the run reference and transport receipt internal. Legacy attempts may hold a candidate
+    // body or link to another recipient's attempt.
+    secretPaths: [
+      'trackingToken',
+      'webVersionCandidateId',
+      'webVersionCandidate',
+      'webVersionSourceAttemptId',
+      'webVersionTransportAcceptedAt',
+    ],
     unrelatedPaths: ['isTestEmail'],
   },
   EmailTemplate: {
     kind: 'holder',
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
+  },
+  EmailWebVersionCandidate: {
+    kind: 'noUserData',
+    note: 'Job-owned neutral campaign render inputs. No recipient identifiers, personalized substitutions, or tracking tokens.',
   },
   // Triage of the person's own mail. The draft's recipient is the third-party sender, which goes with the document.
   EmailTriageItem: {

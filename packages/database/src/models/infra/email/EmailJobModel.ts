@@ -11,10 +11,12 @@ import {
   EMAIL_AUDIENCE_SEGMENTS,
   EMAIL_VARIABLE_KEY_PATTERN,
   EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS,
+  type EmailWebVersionSnapshot,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
 import { emailWebVersionSnapshotSchema } from '../../../utils/emailWebVersionSnapshotSchema';
+import { EmailWebVersionCandidate } from './EmailWebVersionCandidateModel';
 
 export interface IEmailJobModel extends Model<IEmailJobDocument> {}
 
@@ -182,6 +184,13 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
       .findOne({ webVersionToken: token })
       .select('+webVersionSnapshot +webVersionDeliveredAttemptId');
     return result?.toJSON() ?? null;
+  }
+
+  async createWebVersionCandidate(id: string, snapshot: EmailWebVersionSnapshot): Promise<string | null> {
+    const unpublished = { _id: id, webVersionDeliveredAttemptId: { $exists: false } };
+    if (!(await this.model.exists(unpublished))) return null;
+    const candidate = await EmailWebVersionCandidate.create({ jobId: id, snapshot });
+    return String(candidate._id);
   }
 
   /** The job's web version token, written first if the job predates it; null when the job is gone. */

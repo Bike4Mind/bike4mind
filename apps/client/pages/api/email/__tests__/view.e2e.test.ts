@@ -14,6 +14,7 @@ import {
   emailSendAttemptRepository,
 } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
 import { EmailTemplate } from '@bike4mind/database/models/infra/email/EmailTemplateModel';
+import { EmailWebVersionCandidate } from '@bike4mind/database/models/infra/email/EmailWebVersionCandidateModel';
 import { buildWebVersionSnapshot, personalizeCampaignContent } from '@bike4mind/server-utils/email/renderCampaign';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -105,6 +106,8 @@ async function seed(options: { delivered: boolean; testOnly?: boolean; snapshot?
   if (options.legacy && candidate) {
     await EmailJob.updateOne({ _id: job._id }, { $set: { webVersionSnapshot: candidate } });
   }
+  const candidateId =
+    !options.legacy && candidate ? await emailJobRepository.createWebVersionCandidate(job.id, candidate) : null;
   const attempt = await EmailSendAttempt.create({
     jobId: job.id,
     recipientId: user.id,
@@ -113,11 +116,11 @@ async function seed(options: { delivered: boolean; testOnly?: boolean; snapshot?
     trackingToken: TRACKING_TOKEN,
     isTestEmail: options.testOnly ?? false,
     status: options.legacy && options.delivered ? EmailSendStatus.SENT : EmailSendStatus.PENDING,
-    ...(!options.legacy && (candidate ? { webVersionCandidate: candidate } : { webVersionSourceAttemptId: null })),
+    ...(!options.legacy && { webVersionCandidateId: candidateId }),
     renderedHtml: `<p>Hi ${RECIPIENT_NAME} ${RECIPIENT_EMAIL} ${TRACKING_TOKEN}</p>`,
   });
   if (!options.legacy && options.delivered) await transportSuccess(attempt.id, 'seed');
-  return { job, template, attempt };
+  return { job, template, attempt, candidateId };
 }
 
 const transportSuccess = (id: string, messageId: string) =>
@@ -264,7 +267,7 @@ describe('GET /email/view/<token>', () => {
     expect(res._getData()).not.toContain('Spring sale');
   });
 
-  it('keeps showing what went out after the template, job and send anchor change', async () => {
+  it('keeps showing what went out after the template and job change', async () => {
     const { job, template } = await seed({ delivered: true });
     const before = (await view(WEB_VERSION_TOKEN))._getData();
 
@@ -287,9 +290,10 @@ describe('GET /email/view/<token>', () => {
     const { job, attempt: firstRun } = await seed({ delivered: false });
     const failed = { ok: false, error: 'The transport rejected this attempt' } as const;
     await emailSendAttemptRepository.recordDeliveryOutcome(firstRun.id, failed);
-    const nextAnchor = await runAttempt(job.id, 'next-anchor', { webVersionCandidate: candidateFor('Winter sale') });
-    const nextRecipient = await runAttempt(job.id, 'next-recipient', { webVersionSourceAttemptId: nextAnchor.id });
-    await emailSendAttemptRepository.recordDeliveryOutcome(nextAnchor.id, failed);
+    const candidateId = await emailJobRepository.createWebVersionCandidate(job.id, candidateFor('Winter sale'));
+    const nextFailed = await runAttempt(job.id, 'next-failed', { webVersionCandidateId: candidateId });
+    const nextRecipient = await runAttempt(job.id, 'next-recipient', { webVersionCandidateId: candidateId });
+    await emailSendAttemptRepository.recordDeliveryOutcome(nextFailed.id, failed);
     await emailSendAttemptRepository.markQueued(nextRecipient.id, { sentAt: new Date(), retryCount: 0 });
     expect((await view(WEB_VERSION_TOKEN))._getStatusCode()).toBe(404);
 
@@ -308,7 +312,8 @@ describe('GET /email/view/<token>', () => {
 
   it('elects one matching snapshot when two run outcomes arrive concurrently', async () => {
     const { job, attempt: first } = await seed({ delivered: false });
-    const second = await runAttempt(job.id, 'concurrent-anchor', { webVersionCandidate: candidateFor('Winter sale') });
+    const candidateId = await emailJobRepository.createWebVersionCandidate(job.id, candidateFor('Winter sale'));
+    const second = await runAttempt(job.id, 'concurrent-recipient', { webVersionCandidateId: candidateId });
 
     await Promise.all([transportSuccess(first.id, 'first-message'), transportSuccess(second.id, 'second-message')]);
 
@@ -321,7 +326,8 @@ describe('GET /email/view/<token>', () => {
   it('publishes a proven new run after an unbound legacy candidate delivered nothing', async () => {
     const { job, attempt } = await seed({ delivered: false, legacy: true });
     await emailSendAttemptRepository.recordDeliveryOutcome(attempt.id, { ok: false, error: 'Not accepted' });
-    const next = await runAttempt(job.id, 'legacy-next', { webVersionCandidate: candidateFor('Winter sale') });
+    const candidateId = await emailJobRepository.createWebVersionCandidate(job.id, candidateFor('Winter sale'));
+    const next = await runAttempt(job.id, 'legacy-next', { webVersionCandidateId: candidateId });
 
     await transportSuccess(next.id, 'legacy-next-message');
 
@@ -330,7 +336,8 @@ describe('GET /email/view/<token>', () => {
 
   it('keeps an unbound legacy success private instead of publishing a later run in its place', async () => {
     const { job } = await seed({ delivered: true, legacy: true });
-    const next = await runAttempt(job.id, 'new-anchor', { webVersionCandidate: candidateFor('Winter sale') });
+    const candidateId = await emailJobRepository.createWebVersionCandidate(job.id, candidateFor('Winter sale'));
+    const next = await runAttempt(job.id, 'new-run-recipient', { webVersionCandidateId: candidateId });
     expect((await view(WEB_VERSION_TOKEN))._getStatusCode()).toBe(404);
 
     await transportSuccess(next.id, 'new-message');
@@ -360,16 +367,35 @@ describe('GET /email/view/<token>', () => {
     const staff = await runAttempt(job.id, 'mixed-staff', {
       recipientEmail: 'ann@staff.example',
       isStaffOnly: false,
-      webVersionSourceAttemptId: null,
+      webVersionCandidateId: null,
     });
     await transportSuccess(staff.id, 'staff-message');
     expect((await view(WEB_VERSION_TOKEN))._getStatusCode()).toBe(404);
   });
 
-  it('keeps snapshot bodies out of ordinary job and attempt reads', async () => {
-    const { job, attempt } = await seed({ delivered: true });
+  it('publishes the run when its first recipient is erased before another recipient succeeds', async () => {
+    const { job, attempt, candidateId } = await seed({ delivered: false });
+    const remaining = await runAttempt(job.id, 'remaining-recipient', { webVersionCandidateId: candidateId });
+    const removed = await EmailSendAttempt.deleteOne({ recipientId: attempt.recipientId });
+    expect(removed.deletedCount).toBe(1);
+    expect(await EmailWebVersionCandidate.exists({ _id: candidateId, jobId: job.id })).not.toBeNull();
+    expect((await view(WEB_VERSION_TOKEN))._getStatusCode()).toBe(404);
+
+    await transportSuccess(remaining.id, 'remaining-message');
+
+    const published = await view(WEB_VERSION_TOKEN);
+    expect(published._getStatusCode()).toBe(200);
+    expect(published._getData()).toContain('Spring sale is live.');
+    expect(await EmailWebVersionCandidate.countDocuments({ jobId: job.id })).toBe(0);
+    await expect(emailJobRepository.createWebVersionCandidate(job.id, candidateFor('Later sale'))).resolves.toBeNull();
+  });
+
+  it('keeps provisional snapshots and candidate links out of ordinary reads', async () => {
+    const { job, attempt, candidateId } = await seed({ delivered: false });
 
     expect((await emailJobRepository.findById(job.id))?.webVersionSnapshot).toBeUndefined();
-    expect((await emailSendAttemptRepository.findById(attempt.id))?.webVersionCandidate).toBeUndefined();
+    expect((await emailSendAttemptRepository.findById(attempt.id))?.webVersionCandidateId).toBeUndefined();
+    expect((await EmailWebVersionCandidate.findById(candidateId).lean())?.snapshot).toBeUndefined();
+    expect(await EmailWebVersionCandidate.exists({ _id: candidateId })).not.toBeNull();
   });
 });

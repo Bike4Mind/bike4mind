@@ -6,12 +6,12 @@ import {
   EmailDeliveryOutcome,
   EmailSendFeedback,
   EmailSendStatus,
-  type EmailWebVersionSnapshot,
 } from '@bike4mind/common';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { EmailJob } from './EmailJobModel';
+import { EmailWebVersionCandidate } from './EmailWebVersionCandidateModel';
 import { emailWebVersionSnapshotSchema } from '../../../utils/emailWebVersionSnapshotSchema';
 
 export interface IEmailSendAttemptModel extends Model<IEmailSendAttemptDocument> {}
@@ -64,6 +64,8 @@ const EmailSendAttemptSchema = new Schema<IEmailSendAttemptDocument, IEmailSendA
       at: { type: Date },
       queued: { type: Boolean },
     },
+    webVersionCandidateId: { type: String, select: false },
+    // Retired anchor fields are not read for publication. Keep old rows hidden and export-redacted.
     webVersionSourceAttemptId: { type: String, select: false },
     webVersionCandidate: { type: emailWebVersionSnapshotSchema, select: false },
     webVersionTransportAcceptedAt: { type: Date, select: false },
@@ -147,7 +149,7 @@ const TRANSPORT_SUCCESS_STATUSES = [
 const publicAttempt = { isTestEmail: { $ne: true }, isStaffOnly: { $ne: true } };
 const webVersionAttempt = {
   ...publicAttempt,
-  $or: [{ webVersionSourceAttemptId: { $type: 'string' } }, { 'webVersionCandidate.sentAt': { $exists: true } }],
+  webVersionCandidateId: { $type: 'string' },
 };
 
 export class EmailSendAttemptRepository
@@ -352,10 +354,10 @@ export class EmailSendAttemptRepository
     return withTransaction(async session => {
       const attempt = await this.model
         .findOne({ _id: id, ...webVersionAttempt, webVersionTransportAcceptedAt: { $exists: false } })
-        .select('jobId status sentAt providerMessageId +webVersionSourceAttemptId')
+        .select('jobId status sentAt providerMessageId +webVersionCandidateId')
         .session(session)
         .lean();
-      if (!attempt) return null;
+      if (!attempt?.webVersionCandidateId) return null;
 
       const canMarkSent = SEND_OUTCOME_STATUSES.includes(attempt.status);
       if (!canMarkSent && !TRANSPORT_SUCCESS_STATUSES.includes(attempt.status)) return null;
@@ -376,7 +378,7 @@ export class EmailSendAttemptRepository
       );
       if (!sent.matchedCount) return null;
 
-      await this.finalizeWebVersion(attempt.jobId, id, attempt.webVersionSourceAttemptId ?? id, session);
+      await this.finalizeWebVersion(attempt.jobId, id, attempt.webVersionCandidateId, session);
       return attempt.jobId;
     });
   }
@@ -384,37 +386,35 @@ export class EmailSendAttemptRepository
   private async finalizeWebVersion(
     jobId: string,
     attemptId: string,
-    sourceId: string,
+    candidateId: string,
     session: mongoose.mongo.ClientSession
   ) {
     const unpublished = { _id: jobId, webVersionDeliveredAttemptId: { $exists: false } };
     if (!(await EmailJob.exists(unpublished).session(session))) return;
 
-    // Old attempts have no link (new ineligible ones explicitly carry null). A tied legacy success
-    // would be unknowable, so preserve the old snapshot and keep the link closed if one exists.
+    // Old attempts lack a job-owned candidate link. If one already succeeded, keep its
+    // unverified snapshot private. Both generations explicitly mark known ineligible rows with null.
     const unboundSuccess = await this.model
       .exists({
         jobId,
         ...publicAttempt,
-        webVersionSourceAttemptId: { $exists: false },
-        'webVersionCandidate.sentAt': { $exists: false },
+        webVersionCandidateId: { $exists: false },
+        $or: [{ webVersionSourceAttemptId: { $exists: false } }, { webVersionSourceAttemptId: { $type: 'string' } }],
         status: { $in: TRANSPORT_SUCCESS_STATUSES },
       })
       .session(session);
-    const source = unboundSuccess
+    const candidate = unboundSuccess
       ? null
-      : await this.model
-          .findOne({ _id: sourceId, jobId, ...publicAttempt, webVersionSourceAttemptId: { $exists: false } })
-          .select('_id +webVersionCandidate')
-          .session(session)
-          .lean<{ webVersionCandidate?: EmailWebVersionSnapshot }>();
-    const snapshot = source?.webVersionCandidate;
+      : await EmailWebVersionCandidate.findOne({ _id: candidateId, jobId }).select('snapshot').session(session).lean();
+    const snapshot = candidate?.snapshot;
     // Null is an immutable unresolved decision, distinct from an unelected snapshot. A later
     // success must not stand in for the first one if its candidate is missing or ambiguous.
     const published = snapshot
       ? { webVersionSnapshot: snapshot, webVersionDeliveredAttemptId: attemptId }
       : { webVersionDeliveredAttemptId: null };
-    await EmailJob.updateOne(unpublished, { $set: published }, { session, runValidators: true });
+    const result = await EmailJob.updateOne(unpublished, { $set: published }, { session, runValidators: true });
+    // Once the decision is immutable, no later outcome can require these provisional inputs.
+    if (result.modifiedCount) await EmailWebVersionCandidate.deleteMany({ jobId }, { session });
   }
 
   /**
