@@ -1,4 +1,5 @@
 import { isPreviewStage } from './constants';
+import { createAppSecurityGroup } from './appSecurityGroup';
 import { restrictNatIngressToVpc } from './natSecurityGroup';
 
 // The VPC is selected via the VPC_ID env var:
@@ -48,16 +49,13 @@ export const gatewayEndpoints = vpc
 // Exactly one of vpcId / vpc is set, so this is always defined.
 export const resolvedVpcId = vpcId ?? vpc!.id;
 
+export const appSecurityGroup = vpcId ? createAppSecurityGroup(vpcId) : undefined;
+
 // Cluster VPC configuration
 const clusterVpcConfig = vpcId
   ? {
       id: vpcId,
-      securityGroups: aws.ec2.getSecurityGroupsOutput({
-        filters: [
-          { name: 'vpc-id', values: [vpcId] },
-          { name: 'group-name', values: ['default'] },
-        ],
-      }).ids,
+      securityGroups: [appSecurityGroup!.id],
       serviceSubnets: aws.ec2.getSubnetsOutput({
         filters: [
           { name: 'vpc-id', values: [vpcId] },
@@ -76,12 +74,7 @@ const clusterVpcConfig = vpcId
 // Lambda VPC configuration
 const lambdaVpcConfig = vpcId
   ? {
-      securityGroups: aws.ec2.getSecurityGroupsOutput({
-        filters: [
-          { name: 'vpc-id', values: [vpcId] },
-          { name: 'group-name', values: ['default'] },
-        ],
-      }).ids,
+      securityGroups: [appSecurityGroup!.id],
       privateSubnets: aws.ec2.getSubnetsOutput({
         filters: [
           { name: 'vpc-id', values: [vpcId] },

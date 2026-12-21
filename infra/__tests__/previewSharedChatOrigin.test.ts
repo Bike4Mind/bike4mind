@@ -235,8 +235,10 @@ describe('ChatCompletion wiring for the shared preview load balancer', () => {
     expect(source.match(/createAlias\(\s*'ChatCompletionOrigin'/g)).toHaveLength(1);
   });
 
-  it('skips the per-stage task ingress rule in shared mode', () => {
-    expect(squashed).toContain('if (!sharedListenerTarget) { const defaultSecurityGroupId');
+  it('admits the shared load balancer to the stage app security group on the container port', () => {
+    expect(squashed).toContain("new aws.ec2.SecurityGroupRule('ChatCompletionAlbToTask'");
+    expect(squashed).toContain('securityGroupId: appSecurityGroup.id');
+    expect(squashed).toContain('aws.lb.getListenerOutput({ arn: sharedListenerArn }).loadBalancerArn');
   });
 
   it('hands the frontend the shared origin URL', () => {

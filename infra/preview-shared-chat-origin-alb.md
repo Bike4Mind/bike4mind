@@ -29,8 +29,8 @@ stage (`pr-<tag>-<digits>`) qualifies when `PREVIEW_CHAT_SHARED_TAG_BANDS` gives
   balancer, which it looks up from the listener ARN.
 - A Service without a load balancer links no URL, so the frontend receives the origin as
   `CHAT_COMPLETION_ORIGIN_URL`, which `chatCompletionBaseUrl()` prefers.
-- The stage adds no ingress rule to the VPC default security group; the shared load balancer's
-  owner adds one for all previews.
+- The stage admits the shared load balancer's security group on port 8080 to its own app
+  security group.
 
 The target group and rules are tagged `b4m:preview-stage=<stage>` and removed with the stage.
 
@@ -73,7 +73,7 @@ Rules for the variable:
 ## Ownership
 
 The load balancer, its security group (port 443 from the CloudFront origin-facing prefix list
-and the NAT egress IPs), the default security group's ingress rule on port 8080 from it, and the
+and the NAT egress IPs), and the
 HTTPS listener (shared wildcard certificate, fixed 403 default action) are owned by OpenTofu in
 the private infrastructure repository. The listener ARN is a stack output, which the deployer
 passes as `PREVIEW_CHAT_SHARED_LISTENER_ARN` on preview deploys only. No stage creates, changes
