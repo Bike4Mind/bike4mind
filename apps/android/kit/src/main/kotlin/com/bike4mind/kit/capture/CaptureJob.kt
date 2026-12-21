@@ -84,9 +84,7 @@ class CaptureJobStore(private val root: File) {
         File(jobs, "$id.json").delete()
     }
 
-    fun removeAll() {
-        root.deleteRecursively()
-    }
+    fun removeAll(): Boolean = root.deleteRecursively()
 
     fun payloadFile(jobId: String, name: String): File = File(File(File(root, "payloads"), jobId), name)
 

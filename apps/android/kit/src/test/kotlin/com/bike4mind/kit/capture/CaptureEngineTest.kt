@@ -85,8 +85,10 @@ class CaptureEngineTest {
             message: String,
             sessionId: String?,
             fileIds: List<String>,
+            beforeSessionRequest: suspend () -> Unit,
             onTurnRequest: suspend (sessionId: String) -> Unit,
         ): ChatReceipt {
+            if (sessionId == null) beforeSessionRequest()
             sent += Sent(message, sessionId, fileIds)
             failBeforeTheTurn?.let { failBeforeTheTurn = null; throw it }
             onTurnRequest(sessionId ?: "new-session")
@@ -97,8 +99,6 @@ class CaptureEngineTest {
 
     private fun TestScope.engine(maxFailures: Int = 10, maxPolls: Int = 2, dir: CaptureJobStore = store) = CaptureEngine(
         dir,
-        api,
-        sender,
         now = { clock++ },
         pollIntervalMs = 0,
         maxPollsPerPass = maxPolls,
@@ -106,8 +106,23 @@ class CaptureEngineTest {
         io = UnconfinedTestDispatcher(testScheduler),
     )
 
+    private suspend fun CaptureEngine.runPending() = runPending(api, sender) { true }
+
     private fun incoming(name: String, bytes: ByteArray, mime: String = "image/png") =
         IncomingFile(name, mime) { ByteArrayInputStream(bytes) }
+
+    @Test
+    fun anEndedPassLeavesTheNextLoginQueueForItsOwnWorker() = runTest {
+        val engine = engine()
+        val job = engine.enqueue(CaptureDestination.NewChat, "A queued note", emptyList())
+
+        assertEquals(CaptureEngine.RunResult.RETRY_LATER, engine.runPending(api, sender) { false })
+        assertTrue(sender.sent.isEmpty())
+        assertEquals(CaptureStage.PENDING, store.load(job.id)?.stage)
+
+        assertEquals(CaptureEngine.RunResult.SETTLED, engine.runPending())
+        assertEquals(CaptureStage.DONE, store.load(job.id)?.stage)
+    }
 
     private val session = CaptureDestination.Session("s1", "Notes")
 
@@ -536,7 +551,7 @@ class CaptureEngineTest {
 
     @Test
     fun anOldDoneJobIsPruned() = runTest {
-        val engine = CaptureEngine(store, api, sender, now = { clock }, pollIntervalMs = 0, doneRetentionMs = 100)
+        val engine = CaptureEngine(store, now = { clock }, pollIntervalMs = 0, doneRetentionMs = 100)
         engine.enqueueOne()
         engine.runPending()
         assertEquals(1, engine.jobs.value.size)

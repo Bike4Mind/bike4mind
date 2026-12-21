@@ -56,10 +56,12 @@ import com.bike4mind.kit.briefs.BriefWire
 import com.bike4mind.kit.briefs.BusyBlockBriefController
 import com.bike4mind.kit.briefs.BusyBlockSyncer
 import com.bike4mind.kit.briefs.BusyBlocksWire
+import com.bike4mind.kit.capture.CaptureDestination
 import com.bike4mind.kit.capture.CaptureEngine
 import com.bike4mind.kit.capture.CaptureJobStore
 import com.bike4mind.kit.capture.CaptureWire
 import com.bike4mind.kit.capture.ComposerAttachments
+import com.bike4mind.kit.capture.IncomingFile
 import com.bike4mind.kit.capture.TranscriptionWire
 import com.bike4mind.kit.capture.TurnSender
 import com.bike4mind.kit.capture.VoiceDictation
@@ -84,6 +86,7 @@ import com.bike4mind.kit.media.MediaFirstPageStore
 import com.bike4mind.kit.media.MediaGalleryController
 import com.bike4mind.kit.media.MediaItem
 import com.bike4mind.kit.media.MediaWire
+import com.bike4mind.kit.networking.ApiException
 import com.bike4mind.kit.networking.B4MTransport
 import com.bike4mind.kit.networking.ClientIdentity
 import com.bike4mind.kit.networking.ClientUpgradeSignal
@@ -251,9 +254,27 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     /** Shares from other apps, run by app/capture/CaptureWorker. One queue per server, like the tokens. */
     val capture = CaptureEngine(
         CaptureJobStore(File(context.filesDir, "capture/" + environment.host)),
-        captureWire,
-        TurnSender { message, sessionId, fileIds, onTurnRequest -> chatSend.send(message, sessionId, fileIds, onTurnRequest) },
     )
+
+    suspend fun enqueueCapture(destination: CaptureDestination, message: String, files: List<IncomingFile>) {
+        val login = session.captureLogin() ?: throw ApiException(401)
+        capture.enqueue(destination, message, files, login::isCurrent)
+    }
+
+    suspend fun runPendingCaptures(): CaptureEngine.RunResult {
+        val login = session.captureLogin() ?: return CaptureEngine.RunResult.SETTLED
+        val captureHttp = HttpClient(engine) { B4MTransport(identity, upgradeSignal, login, deletionSignal).install(this) }
+        try {
+            val api = CaptureWire(environment, captureHttp, storageHttp)
+            val wire = ChatSendWire(environment, captureHttp, defaultChatModel)
+            val sender = TurnSender { message, sessionId, fileIds, beforeSessionRequest, onTurnRequest ->
+                wire.send(message, sessionId, fileIds, beforeSessionRequest, onTurnRequest)
+            }
+            return capture.runPending(api, sender, login::isCurrent)
+        } finally {
+            captureHttp.close()
+        }
+    }
 
     /** Registers this install's FCM token with the server while signed in and notifications are allowed. */
     val push = PushRegistrationCoordinator(
@@ -368,7 +389,7 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     suspend fun onSessionEnded() {
         val generationReset = generations.beginReset()
         BusyBlockSyncWorker.endSession(appContext, busyBlockSyncer::reset)
-        capture.discardAll()
+        capture.discardAll { !session.isSignedIn.value }
         mediaFirstPages.invalidate()
         studioModels.invalidate()
         defaultChatModel.invalidate()
@@ -468,7 +489,10 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
             null -> SignInOutcome.Ignored
             is AuthorizationResult.Code -> {
                 pendingSignIn.clear()
-                session.complete(result.code, request, Build.MODEL)
+                // Capture state predates account ids on jobs. Keep it only when the server confirms the same account.
+                session.complete(result.code, request, Build.MODEL) {
+                    check(capture.discardAll()) { "Could not clear the previous Capture queue" }
+                }
                 SignInOutcome.SignedIn
             }
             AuthorizationResult.Denied -> {
@@ -495,14 +519,13 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     }
 
     suspend fun signOutLocally() {
-        tokenStore.clear()
-        capture.discardAll()
+        session.clearLogin()
+        capture.discardAll { !session.isSignedIn.value }
     }
 
     /** Signs out on this device only, for a session the server has already ended. */
     suspend fun endSessionLocally() {
         signOutLocally()
-        session.restore()
     }
 
     // The server revoked every session when it accepted the request, so there is nothing to call; the signal

@@ -1,5 +1,6 @@
 package com.bike4mind.kit.auth
 
+import com.bike4mind.kit.networking.ApiException
 import com.bike4mind.kit.networking.BearerTokens
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
@@ -41,7 +42,9 @@ class AuthSession(
     private val store: TokenStore,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) : BearerTokens {
-    private val tokens = MutableStateFlow<Tokens?>(null)
+    private data class Login(val credentials: Tokens, val identity: Any = Any())
+
+    private val login = MutableStateFlow<Login?>(null)
     private val refreshLock = Mutex()
     private val revocationLock = Mutex()
     private val retrying = AtomicBoolean(false)
@@ -49,29 +52,65 @@ class AuthSession(
 
     val isSignedIn: StateFlow<Boolean> = signedIn.asStateFlow()
 
-    suspend fun restore() {
-        set(store.load())
+    suspend fun restore() = refreshLock.withLock {
+        val saved = store.load()
+        if (saved != login.value?.credentials) set(saved?.let { Login(it) })
     }
 
-    override fun accessToken(): String? = tokens.value?.accessToken
+    override fun accessToken(): String? = login.value?.credentials?.accessToken
 
-    suspend fun complete(code: String, request: AuthorizationRequest, deviceName: String?) {
+    /** Allows a multi-request operation to use fresh tokens only for the login that started it. */
+    fun captureLogin(): CapturedLogin? = login.value?.let { CapturedLogin(it.identity) }
+
+    inner class CapturedLogin internal constructor(private val identity: Any) : BearerTokens {
+        fun isCurrent(): Boolean = login.value?.identity === identity
+
+        override fun accessToken(): String =
+            login.value?.takeIf { it.identity === identity }?.credentials?.accessToken ?: throw ApiException(401)
+
+        override suspend fun refreshAfterUnauthorized(rejectedAccessToken: String?): String? =
+            refreshFor(rejectedAccessToken, identity)
+    }
+
+    suspend fun complete(
+        code: String,
+        request: AuthorizationRequest,
+        deviceName: String?,
+        beforeEstablishingLogin: (suspend () -> Unit)? = null,
+    ) {
         val granted = api.exchange(code, request, deviceName)
-        store.save(granted)
-        set(granted)
+        refreshLock.withLock {
+            val current = login.value
+            if (beforeEstablishingLogin != null) {
+                if (current != null && api.confirmsSameAccount(current.credentials, granted)) {
+                    store.save(granted)
+                    set(current.copy(credentials = granted))
+                    return@withLock
+                }
+                // Stop in-flight work before clearing the queue and publishing the new credentials.
+                set(null)
+                store.clear()
+                beforeEstablishingLogin()
+            }
+            store.save(granted)
+            set(Login(granted))
+        }
     }
 
     /**
      * Called after a 401 that was sent with [rejectedAccessToken]. Returns the access token to retry with,
      * or null when the session is over (the user is signed out).
      */
-    override suspend fun refreshAfterUnauthorized(rejectedAccessToken: String?): String? = refreshLock.withLock {
-        val current = tokens.value ?: return null
-        if (current.accessToken != rejectedAccessToken) return current.accessToken
+    override suspend fun refreshAfterUnauthorized(rejectedAccessToken: String?): String? = refreshFor(rejectedAccessToken)
+
+    private suspend fun refreshFor(rejectedAccessToken: String?, identity: Any? = null): String? = refreshLock.withLock {
+        val current = login.value ?: return null
+        if (identity != null && current.identity !== identity) return null
+        if (current.credentials.accessToken != rejectedAccessToken) return current.credentials.accessToken
         try {
-            val refreshed = api.refresh(current.refreshToken)
+            val refreshed = api.refresh(current.credentials.refreshToken)
             store.save(refreshed)
-            set(refreshed)
+            set(current.copy(credentials = refreshed))
             refreshed.accessToken
         } catch (rejected: AuthException.Rejected) {
             signOutLocally()
@@ -85,20 +124,25 @@ class AuthSession(
      * it, once it is reachable again.
      */
     suspend fun signOut() {
-        val current = tokens.value
-        if (current != null && !tryLogout(current.accessToken)) {
+        val current = login.value
+        if (current != null && !tryLogout(current.credentials.accessToken)) {
             revocationLock.withLock {
                 store.savePendingRevocations(
                     PendingRevocation.bounded(
                         store.loadPendingRevocations() +
-                            PendingRevocation(api.baseUrl, current.refreshToken, nowMillis()),
+                            PendingRevocation(api.baseUrl, current.credentials.refreshToken, nowMillis()),
                         nowMillis(),
                     ),
                 )
             }
         }
-        signOutLocally()
+        refreshLock.withLock {
+            if (login.value?.identity === current?.identity) signOutLocally()
+        }
     }
+
+    /** Ends a login the server has already closed, or that belongs to a server the app is leaving. */
+    suspend fun clearLogin() = refreshLock.withLock { signOutLocally() }
 
     /** Finishes revocations an earlier sign-out on this server could not complete. Call at launch and on foreground. */
     suspend fun retryPendingRevocations() {
@@ -152,8 +196,8 @@ class AuthSession(
         set(null)
     }
 
-    private fun set(value: Tokens?) {
-        tokens.value = value
+    private fun set(value: Login?) {
+        login.value = value
         signedIn.value = value != null
     }
 }

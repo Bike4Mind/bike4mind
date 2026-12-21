@@ -1,6 +1,7 @@
 package com.bike4mind.kit.auth
 
 import com.bike4mind.kit.environment.ServerEnvironment
+import com.bike4mind.kit.networking.ApiException
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -12,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.async
@@ -74,6 +76,111 @@ class AuthSessionTest {
         assertEquals(listOf("a2", "a2", "a2"), retried)
         assertEquals(1, refreshes)
         assertEquals(Tokens("a2", "r1"), store.tokens)
+    }
+
+    @Test
+    fun aCapturedLoginFollowsItsRefreshAndSurvivesARestoreOfTheSameTokens() = runTest {
+        val engine = MockEngine { respond("""{"accessToken":"a2"}""", HttpStatusCode.OK, json) }
+        val store = MemoryStore(Tokens("a1", "r1"))
+        val session = AuthSession(AuthApi(environment, HttpClient(engine)), store, { NOW }).apply { restore() }
+        val captured = assertNotNull(session.captureLogin())
+
+        assertEquals("a2", captured.refreshAfterUnauthorized("a1"))
+        session.restore()
+
+        assertTrue(captured.isCurrent())
+        assertEquals("a2", captured.accessToken())
+    }
+
+    @Test
+    fun aNewAccountWaitsForThePreviousQueueToBeClearedAndEndsOldOperationCredentials() = runTest {
+        val engine = loginEngine(previousSubject = "alice", grantedSubject = "bob")
+        val store = MemoryStore(Tokens("a1", "r1"))
+        val session = AuthSession(AuthApi(environment, HttpClient(engine)), store, { NOW }).apply { restore() }
+        val captured = assertNotNull(session.captureLogin())
+        val request = AuthorizationRequest(environment, OAuthConfiguration.nonProduction, verifier = "v", state = "s")
+        var queueCleared = false
+
+        session.complete("code-1", request, deviceName = "Pixel") {
+            assertNull(session.captureLogin())
+            assertFalse(captured.isCurrent())
+            assertNull(store.tokens)
+            queueCleared = true
+        }
+
+        assertTrue(queueCleared)
+        assertEquals("b1", session.accessToken())
+        assertEquals(401, assertFailsWith<ApiException> { captured.accessToken() }.status)
+        assertNull(captured.refreshAfterUnauthorized("a1"))
+    }
+
+    @Test
+    fun reauthorizationForTheSameVerifiedAccountKeepsQueuedWorkAndActiveOperations() = runTest {
+        val engine = loginEngine(previousSubject = "alice", grantedSubject = "alice")
+        val store = MemoryStore(Tokens("a1", "r1"))
+        val session = AuthSession(AuthApi(environment, HttpClient(engine)), store, { NOW }).apply { restore() }
+        val captured = assertNotNull(session.captureLogin())
+        val request = AuthorizationRequest(environment, OAuthConfiguration.nonProduction, verifier = "v", state = "s")
+
+        session.complete("code-1", request, deviceName = "Pixel") {
+            error("A verified reauthorization must preserve queued work")
+        }
+
+        assertEquals(Tokens("b1", "s1"), store.tokens)
+        assertTrue(captured.isCurrent())
+        assertEquals("b1", captured.accessToken())
+    }
+
+    @Test
+    fun aFreshGrantWithoutAVerifiablePreviousAccountClearsQueuedWork() = runTest {
+        val engine = loginEngine(previousSubject = null, grantedSubject = "alice")
+        val store = MemoryStore(Tokens("a1", "r1"))
+        val session = AuthSession(AuthApi(environment, HttpClient(engine)), store, { NOW }).apply { restore() }
+        val captured = assertNotNull(session.captureLogin())
+        val request = AuthorizationRequest(environment, OAuthConfiguration.nonProduction, verifier = "v", state = "s")
+        var queueCleared = false
+
+        session.complete("code-1", request, deviceName = "Pixel") { queueCleared = true }
+
+        assertTrue(queueCleared)
+        assertFalse(captured.isCurrent())
+        assertEquals("b1", session.accessToken())
+    }
+
+    @Test
+    fun aQueueCleanupFailureDoesNotSaveOrExposeTheNewAccount() = runTest {
+        val engine = loginEngine(previousSubject = "alice", grantedSubject = "bob")
+        val store = MemoryStore(Tokens("a1", "r1"))
+        val session = AuthSession(AuthApi(environment, HttpClient(engine)), store, { NOW }).apply { restore() }
+        val request = AuthorizationRequest(environment, OAuthConfiguration.nonProduction, verifier = "v", state = "s")
+
+        assertFailsWith<IllegalStateException> {
+            session.complete("code-1", request, deviceName = "Pixel") { error("Could not clear the queue") }
+        }
+
+        session.restore()
+        assertNull(session.captureLogin())
+        assertNull(store.tokens)
+    }
+
+    private fun loginEngine(previousSubject: String?, grantedSubject: String) = MockEngine { request ->
+        when (request.url.encodedPath) {
+            "/api/oauth/token" ->
+                respond("""{"access_token":"b1","refresh_token":"s1","token_type":"Bearer"}""", HttpStatusCode.OK, json)
+            "/api/oauth/userinfo" -> {
+                val subject = when (request.headers[HttpHeaders.Authorization]) {
+                    "Bearer a1" -> previousSubject
+                    "Bearer b1" -> grantedSubject
+                    else -> error("Unexpected bearer on user info")
+                }
+                if (subject == null) {
+                    respond("", HttpStatusCode.Unauthorized)
+                } else {
+                    respond("""{"sub":"$subject"}""", HttpStatusCode.OK, json)
+                }
+            }
+            else -> error("unexpected ${request.url}")
+        }
     }
 
     @Test

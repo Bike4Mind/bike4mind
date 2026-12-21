@@ -54,17 +54,22 @@ class ChatSendWire(
 ) {
     /**
      * Sends into [sessionId], or starts a new session when it is null (the receipt then names it). [fileIds] are
-     * uploaded files that have scanned clean (see capture/CaptureWire.kt). [onTurnRequest] runs with the target session
+     * uploaded files that have scanned clean (see capture/CaptureWire.kt). [beforeSessionRequest] lets a caller
+     * verify a new chat is still needed after resolving the model. [onTurnRequest] runs with the target session
      * just before the turn is posted, so a caller can record that a send may have reached the server.
      */
     suspend fun send(
         message: String,
         sessionId: String?,
         fileIds: List<String> = emptyList(),
+        beforeSessionRequest: suspend () -> Unit = {},
         onTurnRequest: suspend (sessionId: String) -> Unit = {},
     ): ChatReceipt {
         val model = defaultModel.modelId()
-        val createdSessionId = if (sessionId == null) createSession() else null
+        val createdSessionId = if (sessionId == null) {
+            beforeSessionRequest()
+            createSession()
+        } else null
         val target = sessionId ?: createdSessionId!!
         onTurnRequest(target)
         try {

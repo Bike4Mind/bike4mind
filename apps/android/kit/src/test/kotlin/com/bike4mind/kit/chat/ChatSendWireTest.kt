@@ -125,6 +125,21 @@ class ChatSendWireTest {
     }
 
     @Test
+    fun abandoningANewConversationAfterModelResolutionSkipsSessionCreation() = runTest {
+        val abandoned = IllegalStateException("No longer queued")
+
+        val failure = assertFailsWith<IllegalStateException> {
+            wire().send("Hi", sessionId = null, beforeSessionRequest = {
+                assertEquals(1, configs)
+                throw abandoned
+            })
+        }
+
+        assertEquals(abandoned, failure)
+        assertTrue(seen.isEmpty())
+    }
+
+    @Test
     fun aFailedSessionCreateSendsNoTurnAndNoCallback() = runTest {
         sessionAnswer = { respond("", HttpStatusCode.Forbidden) }
         var called = false
