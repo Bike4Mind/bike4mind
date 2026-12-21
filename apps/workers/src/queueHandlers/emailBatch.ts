@@ -13,6 +13,7 @@ import { campaignUnsubscribeHeaders } from '@bike4mind/server-utils/email/campai
 import { renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
 import { campaignBonusVariables, unresolvableBonusTokens } from '@bike4mind/server-utils/gearPromotions/campaignPools';
+import { campaignContentTexts } from '@bike4mind/server-utils/email/campaignContent';
 import { SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
@@ -81,10 +82,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       // The send routes refuse these; a bonus removed after the send was queued still leaves them literal.
       const unresolvedTokens = unresolvableBonusTokens(
         bonusVariables.deadlines,
-        job.subject || template.subject,
-        template.preheader,
-        template.htmlContent,
-        template.textContent
+        ...campaignContentTexts(job, template)
       );
       if (unresolvedTokens.length > 0) {
         logger.error(`[EMAIL_UNRESOLVED_BONUS_TOKEN] ${unresolvedTokens.join(', ')}`);

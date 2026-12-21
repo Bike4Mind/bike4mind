@@ -14,11 +14,23 @@ const CHICAGO = 'America/Chicago';
 const NEW_YORK = 'America/New_York';
 
 describe('isValidTimeZone', () => {
-  it.each([CHICAGO, NEW_YORK, 'Asia/Manila', 'UTC', 'Asia/Calcutta'])('accepts %s', tz => {
+  it.each([CHICAGO, NEW_YORK, 'Asia/Manila', 'UTC', 'Asia/Calcutta', 'US/Central', 'Etc/UTC'])('accepts %s', tz => {
     expect(isValidTimeZone(tz)).toBe(true);
   });
 
-  it.each(['', 'Mars/Base', 'utc', 'america/chicago', '+05:00', 42, null, undefined])('rejects %s', tz => {
+  it.each([
+    '',
+    'Mars/Base',
+    'utc',
+    'america/chicago',
+    'us/central',
+    'etc/utc',
+    'America/CHICAGO',
+    '+05:00',
+    42,
+    null,
+    undefined,
+  ])('rejects %s', tz => {
     expect(isValidTimeZone(tz)).toBe(false);
   });
 

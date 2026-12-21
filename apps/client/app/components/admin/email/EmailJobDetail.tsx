@@ -224,6 +224,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const [previewRecipient, setPreviewRecipient] = useState<PreviewRecipientChoice | null>(null);
   const { currentUser } = useUser();
   const [previewReady, setPreviewReady] = useState(false);
+  const [unresolvedBonusTokens, setUnresolvedBonusTokens] = useState<string[]>([]);
   const [recipientPreviewError, setRecipientPreviewError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   // Send saves the form first, so its confirmation shows the form's template sender.
@@ -552,7 +553,13 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
   // Sending waits for a preview of the saved campaign, so what goes out is what the admin looked at.
   const previewCurrent = Boolean(isEditing && !hasUnsavedChanges && previewReady);
-  const canSend = Boolean(canSave && formData.recipientType && recipientPreviewData?.eligibleCount && previewCurrent);
+  const canSend = Boolean(
+    canSave &&
+    formData.recipientType &&
+    recipientPreviewData?.eligibleCount &&
+    previewCurrent &&
+    unresolvedBonusTokens.length === 0
+  );
   // Must name a reason for every way canSend can be false, or Send sits disabled with no explanation.
   // The audience-free test needs only a name and a template.
   const canSendMeTest = Boolean(formData.name && formData.templateId);
@@ -570,7 +577,9 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
             ? 'Save the campaign, then check its preview to send.'
             : !previewReady
               ? 'Waiting for the preview of the saved campaign.'
-              : null;
+              : unresolvedBonusTokens.length > 0
+                ? `Add a bonus for ${unresolvedBonusTokens.join(', ')} in Reward, or remove the token, to send.`
+                : null;
 
   // A send outside the staff domains is confirmed in a dialog, and by typing the count from
   // TYPED_CONFIRM_RECIPIENT_THRESHOLD recipients up; test sends go only to the typed test addresses.
@@ -1344,6 +1353,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
             onSelectionChange={setPreviewRecipient}
             onOpenFullscreen={() => setFullscreenPreviewOpen(true)}
             onReadyChange={setPreviewReady}
+            onUnresolvedTokensChange={setUnresolvedBonusTokens}
             title={
               <Typography level="title-md" sx={{ flexShrink: 0, mr: 'auto' }}>
                 Email Preview

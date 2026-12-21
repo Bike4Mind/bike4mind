@@ -12,6 +12,7 @@ import {
 import { emailSendAttemptRepository } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
 import { emailTemplateRepository } from '@bike4mind/database/models/infra/email/EmailTemplateModel';
 import { unresolvableCampaignBonusTokens } from '../gearPromotions/campaignPools';
+import { campaignContentTexts } from './campaignContent';
 import { BadRequestError, ConflictError, ForbiddenError } from '../utils/errors';
 import {
   configuredInternalStaffDomains,
@@ -153,21 +154,21 @@ export async function assertCampaignSendAllowed(input: {
 /**
  * Refuses a send whose content uses a `{{bonusEndsAt}}` / `{{bonusClaimBy}}` token (or a `:<key>` form)
  * that none of the campaign's bonuses fills, so a deadline never goes out as literal braces. Run by
- * send, start, schedule and test-send; a missing template is left to the route's own handling.
+ * send, start, schedule, test-send and the scheduler at fire time; a missing template is left to the
+ * caller's own handling.
  */
 export async function assertBonusTokensResolvable(job: {
   id: string;
   templateId: string;
   subject?: string | null;
+  variables?: Map<string, string> | Record<string, string> | null;
 }): Promise<void> {
   const template = await emailTemplateRepository.findById(job.templateId);
   if (!template) return;
-  const tokens = await unresolvableCampaignBonusTokens({ channel: 'email', id: job.id }, [
-    job.subject?.trim() ? job.subject : template.subject,
-    template.preheader,
-    template.htmlContent,
-    template.textContent,
-  ]);
+  const tokens = await unresolvableCampaignBonusTokens(
+    { channel: 'email', id: job.id },
+    campaignContentTexts(job, template)
+  );
   if (tokens.length > 0) {
     throw new BadRequestError(
       `The email uses ${tokens.join(', ')}, but no bonus on this campaign fills ${tokens.length === 1 ? 'it' : 'them'}. Add the bonus or remove the token.`,

@@ -28,7 +28,12 @@ const handler = adminApi({
     throw new NotFoundError('Job not found');
   }
 
-  await assertBonusTokensResolvable({ id, templateId: existingJob.templateId, subject: existingJob.subject });
+  await assertBonusTokensResolvable({
+    id,
+    templateId: existingJob.templateId,
+    subject: existingJob.subject,
+    variables: existingJob.variables,
+  });
 
   // The orchestrator sends a started job to its stored filter, never in test mode.
   const sendCheck = await assertCampaignSendAllowed({

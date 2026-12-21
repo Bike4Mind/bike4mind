@@ -52,7 +52,7 @@ const handler = adminApi({
   if (testMode && !job.testEmailAddresses?.length) {
     throw new BadRequestError('Test mode requires at least one test recipient email address.');
   }
-  await assertBonusTokensResolvable({ id, templateId: job.templateId, subject: job.subject });
+  await assertBonusTokensResolvable({ id, templateId: job.templateId, subject: job.subject, variables: job.variables });
 
   const sendCheck = await assertCampaignSendAllowed({
     jobId: id,

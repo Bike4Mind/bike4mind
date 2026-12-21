@@ -51,7 +51,12 @@ const handler = adminApi({
     throw new NotFoundError('Job not found');
   }
 
-  await assertBonusTokensResolvable({ id, templateId: existingJob.templateId, subject: existingJob.subject });
+  await assertBonusTokensResolvable({
+    id,
+    templateId: existingJob.templateId,
+    subject: existingJob.subject,
+    variables: existingJob.variables,
+  });
 
   const sendCheck = await assertCampaignSendAllowed({
     jobId: id,

@@ -32,6 +32,8 @@ interface EmailRecipientPreviewProps {
   testIdPrefix?: string;
   /** True once the saved campaign's preview has loaded and is current; the send step waits on it. */
   onReadyChange?: (ready: boolean) => void;
+  /** The bonus tokens the current preview left unfilled; the campaign cannot be sent while any remain. */
+  onUnresolvedTokensChange?: (tokens: string[]) => void;
 }
 
 const ME = '__me__';
@@ -54,6 +56,7 @@ export default function EmailRecipientPreview({
   frameTitle = 'Email Preview',
   testIdPrefix = 'email-job-preview',
   onReadyChange,
+  onUnresolvedTokensChange,
 }: EmailRecipientPreviewProps) {
   const target = selection ?? (currentUserId ? { id: currentUserId, type: 'user' as const } : null);
   const preview = usePreviewForUser(jobId && target ? { jobId, userId: target.id, type: target.type } : null);
@@ -61,6 +64,10 @@ export default function EmailRecipientPreview({
   useEffect(() => {
     onReadyChange?.(ready);
   }, [ready, onReadyChange]);
+  const unresolvedTokens = preview.data?.unresolvedTokens?.join(', ') ?? '';
+  useEffect(() => {
+    onUnresolvedTokensChange?.(unresolvedTokens ? unresolvedTokens.split(', ') : []);
+  }, [unresolvedTokens, onUnresolvedTokensChange]);
   // A 'direct' recipient is a bare address with no user or subscriber record to render against.
   const choices = (sampleRecipients ?? []).filter(
     (r): r is SampleRecipient & PreviewRecipientChoice => r.type === 'user' || r.type === 'subscriber'

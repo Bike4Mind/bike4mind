@@ -6,6 +6,7 @@ import { htmlToText } from '../utils/mailer/htmlToText';
 import { wrapLinksForTracking } from '../utils/mailer/trackedLinks';
 import { campaignUnsubscribePageUrl } from './campaignUnsubscribe';
 import { resolveUnknownGearLinks } from '../gearPromotions/campaignPools';
+import { campaignSubjectSource } from './campaignContent';
 
 // The campaign render shared by the send worker (apps/workers emailBatch) and the admin preview route
 // (apps/client pages/api/admin/email/jobs/[id]/preview-for-user), so a preview shows what is sent.
@@ -114,7 +115,7 @@ export function personalizeCampaignContent(params: {
   };
   const asIs = (value: string) => value;
 
-  const subject = substitute(params.subjectOverride?.trim() ? params.subjectOverride : template.subject, asIs);
+  const subject = substitute(campaignSubjectSource(params.subjectOverride, template.subject), asIs);
   const body = substitute(template.htmlContent, escapeHtml);
   // The text part links to the real URLs, not the click-tracking redirects, so it stays readable.
   // Derived before the preheader goes in, so htmlToText cannot repeat it.

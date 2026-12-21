@@ -62,7 +62,12 @@ const handler = adminApi({
     throw new NotFoundError('Job not found');
   }
 
-  await assertBonusTokensResolvable({ id, templateId: existingJob.templateId, subject: existingJob.subject });
+  await assertBonusTokensResolvable({
+    id,
+    templateId: existingJob.templateId,
+    subject: existingJob.subject,
+    variables: existingJob.variables,
+  });
 
   // Resolved before the claim so the transaction never waits on recipient resolution.
   const sendCheck = await assertCampaignSendAllowed({

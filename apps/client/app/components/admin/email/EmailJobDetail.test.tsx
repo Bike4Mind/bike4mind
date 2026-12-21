@@ -750,6 +750,31 @@ describe('EmailJobDetail', () => {
       );
     });
 
+    it('keeps Send disabled, naming the tokens, while the preview has bonus tokens no bonus fills', async () => {
+      const original = m.previewForUser.getMockImplementation();
+      m.previewForUser.mockImplementation(() => ({
+        data: {
+          subject: 'S',
+          preheader: '',
+          html: '<p>{{bonusEndsAt}}</p>',
+          text: '',
+          unresolvedTokens: ['{{bonusEndsAt}}'],
+        },
+        isLoading: false,
+        isError: false,
+        refetch: vi.fn(),
+      }));
+      try {
+        m.job = { ...draftJob(), recipientFilter: { segment: 'logged_in_users' } };
+        previewOf(3);
+        renderDetail('job1');
+        await waitFor(() => expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('{{bonusEndsAt}}'));
+        expect(screen.getByTestId('email-job-send-btn')).toBeDisabled();
+      } finally {
+        if (original) m.previewForUser.mockImplementation(original);
+      }
+    });
+
     it('asks for the typed recipient count before sending to active users from the threshold up', async () => {
       m.job = { ...draftJob(), recipientFilter: { segment: 'logged_in_users' } };
       previewOf(60);

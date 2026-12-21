@@ -10,11 +10,13 @@ const WALL_TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 type DateInput = Date | string | number;
 
 /**
- * True for an IANA zone name in its canonical casing. Intl accepts `utc` or `america/chicago`, but a
- * stored value must match the picker's option list exactly, so a name that only differs by case is rejected.
+ * True for an IANA zone name in its usual casing. Intl accepts `utc`, `us/central` or `america/chicago`,
+ * but a stored value should match a picker option, so a name with a lowercase-initial segment (no IANA
+ * name has one) or one differing from Intl's resolved name only by case is rejected.
  */
 export function isValidTimeZone(timeZone: unknown): timeZone is string {
   if (typeof timeZone !== 'string' || !isValidIanaTimeZone(timeZone)) return false;
+  if (timeZone.split('/').some(segment => !/^[A-Z]/.test(segment))) return false;
   const resolved = new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone;
   return resolved.toLowerCase() !== timeZone.toLowerCase() || resolved === timeZone;
 }
