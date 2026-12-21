@@ -41,7 +41,7 @@ function RefusedHostButton({ sessionId, callId, host }: { sessionId: string; cal
         >
           {/* The exact host the proxy refused, in ASCII: a look-alike Unicode name cannot pass for another. */}
           Allow{' '}
-          <Typography component="span" fontFamily="code" fontSize="inherit">
+          <Typography component="span" fontFamily="code" fontSize="inherit" sx={{ mx: 0.5 }}>
             {host}
           </Typography>{' '}
           for this project
