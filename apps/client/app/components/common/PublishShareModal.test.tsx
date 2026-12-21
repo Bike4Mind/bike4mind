@@ -11,6 +11,10 @@ import { PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import type { PublishResult, PublishVisibility } from '@bike4mind/common';
 import { toast } from 'sonner';
 
+const exploreFlag = vi.hoisted(() => ({ enabled: true }));
+vi.mock('@client/app/hooks/useExploreEnabled', () => ({
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled }),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 const userState = vi.hoisted(() => ({ currentUser: { id: 'me' } as { id: string } | null }));
 vi.mock('@client/app/contexts/UserContext', () => ({

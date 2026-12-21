@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
-const { listExplorePages, baseApiOptions } = vi.hoisted(() => ({
+const { listExplorePages, baseApiOptions, middlewares } = vi.hoisted(() => ({
   listExplorePages: vi.fn(async () => ({ items: [], nextSkip: null })),
   baseApiOptions: [] as unknown[],
+  middlewares: [] as unknown[],
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -12,12 +13,18 @@ vi.mock('@server/middlewares/baseApi', () => ({
     const h: Record<string, (req: unknown, res: unknown) => unknown> = {};
     const chain: Record<string, unknown> & ((req: { method?: string }, res: unknown) => unknown) = Object.assign(
       (req: { method?: string }, res: unknown) => h[req.method ?? 'GET']?.(req, res),
-      { get: (...fns: ((req: unknown, res: unknown) => unknown)[]) => ((h.GET = fns[fns.length - 1]), chain) }
+      {
+        use: (fn: unknown) => (middlewares.push(fn), chain),
+        get: (...fns: ((req: unknown, res: unknown) => unknown)[]) => ((h.GET = fns[fns.length - 1]), chain),
+      }
     );
     return chain;
   },
 }));
 vi.mock('@server/services/publish/listExplorePages', () => ({ listExplorePages }));
+vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
+  requireFeatureEnabled: (key: string) => ({ requiresFeature: key }),
+}));
 
 import handler from '../index';
 
@@ -33,6 +40,10 @@ describe('GET /api/explore', () => {
 
   it('is for signed-in app sessions only', () => {
     expect(baseApiOptions[0]).toMatchObject({ auth: 'jwtOnly', allowedMethods: ['GET'] });
+  });
+
+  it('answers only while the EnableExplore platform switch is on', () => {
+    expect(middlewares).toContainEqual({ requiresFeature: 'EnableExplore' });
   });
 
   it('passes the parsed query and the viewer to the listing', async () => {

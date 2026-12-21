@@ -6,6 +6,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 import { ExploreListingToggle, EXPLORE_LISTING_COPY } from './ExploreListingToggle';
 
+const exploreFlag = vi.hoisted(() => ({ enabled: true }));
+vi.mock('@client/app/hooks/useExploreEnabled', () => ({
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled }),
+}));
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn().mockResolvedValue({ data: {} }), delete: vi.fn() },
 }));
@@ -70,6 +74,16 @@ describe('ExploreListingToggle', () => {
     expect(
       screen.getByText('Anyone signed in to Bike4Mind can find this page in Explore, shown with your name and avatar.')
     ).toBeInTheDocument();
+  });
+
+  it('renders nothing while Explore is switched off', () => {
+    exploreFlag.enabled = false;
+    try {
+      renderToggle();
+      expect(screen.queryByTestId('explore-listing-toggle')).not.toBeInTheDocument();
+    } finally {
+      exploreFlag.enabled = true;
+    }
   });
 
   it('saves on and says so', async () => {

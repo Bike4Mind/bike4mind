@@ -31,6 +31,7 @@ import { isUnderRoutePrefix, useVisibleWorkspaces } from '@client/app/hooks/data
 import { WorkspaceIcon } from '@client/app/components/Session/workspaceIcons';
 import { useMeetingsAccess } from '@client/app/hooks/data/meetings';
 import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunctions';
+import { useExploreEnabled } from '@client/app/hooks/useExploreEnabled';
 import { useFileBrowser } from '@client/app/components/Files/Browser';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { useGearsNavSignal } from '@client/app/hooks/useVisibleGears';
@@ -135,6 +136,7 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
   // with product access, so an open-core build has no row and no dead-end.
   const isMeetingsEnabled = useMeetingsAccess();
   const callableFunctionsEnabled = useCallableFunctionsEnabled();
+  const { enabled: exploreEnabled } = useExploreEnabled();
   // /tavern is a codegen-mounted premium route; builds without the overlay
   // (open core) have no such route, so the entry must hide or it dead-ends.
   const tavernRouteExists = premiumRoutes.some(route => route.path.startsWith('/tavern'));
@@ -372,34 +374,38 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
         navigate({ to: '/artifacts' });
       },
     },
-    {
-      // Other people's listed pages. Directly under Artifacts and never folded, so the gallery is found.
-      key: 'explore',
-      priority: 0,
-      label: t('sidenav.explore', 'Explore'),
-      icon: (
-        <NavIcon>
-          <ExploreOutlinedIcon sx={{ fontSize: '18px' }} />
-        </NavIcon>
-      ),
-      isActive: location.pathname === '/explore' || location.pathname.startsWith('/explore/'),
-      // Until the first visit, which the /explore route records.
-      trailing: hasVisitedExplore ? undefined : (
-        <Chip
-          size="sm"
-          variant="soft"
-          color="neutral"
-          data-testid="sidenav-explore-new"
-          sx={{ ...navTagSx, ...inviteTagSx(theme) }}
-        >
-          {t('sidenav.exploreNew', 'NEW')}
-        </Chip>
-      ),
-      onClick: () => {
-        closeOnMobile();
-        navigate({ to: '/explore' });
-      },
-    },
+    ...(exploreEnabled
+      ? [
+          {
+            // Other people's listed pages. Directly under Artifacts and never folded, so the gallery is found.
+            key: 'explore',
+            priority: 0,
+            label: t('sidenav.explore', 'Explore'),
+            icon: (
+              <NavIcon>
+                <ExploreOutlinedIcon sx={{ fontSize: '18px' }} />
+              </NavIcon>
+            ),
+            isActive: location.pathname === '/explore' || location.pathname.startsWith('/explore/'),
+            // Until the first visit, which the /explore route records.
+            trailing: hasVisitedExplore ? undefined : (
+              <Chip
+                size="sm"
+                variant="soft"
+                color="neutral"
+                data-testid="sidenav-explore-new"
+                sx={{ ...navTagSx, ...inviteTagSx(theme) }}
+              >
+                {t('sidenav.exploreNew', 'NEW')}
+              </Chip>
+            ),
+            onClick: () => {
+              closeOnMobile();
+              navigate({ to: '/explore' });
+            },
+          },
+        ]
+      : []),
     ...(callableFunctionsEnabled
       ? [
           {

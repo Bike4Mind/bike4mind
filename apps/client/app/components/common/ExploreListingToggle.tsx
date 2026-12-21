@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { updatePublishedListedInExplore } from '@client/app/utils/publishApi';
+import { useExploreEnabled } from '@client/app/hooks/useExploreEnabled';
 
 export const EXPLORE_LISTING_COPY = {
   label: 'Show in Explore',
@@ -57,12 +58,16 @@ export function ExploreListingToggle({
 }: ExploreListingToggleProps) {
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
+  const { enabled: exploreEnabled } = useExploreEnabled();
 
   // A held choice must not re-arm itself if the page is widened again later. A saved listing is the
   // parent's to clear, once its visibility or gate write has succeeded (the server clears it then).
   useEffect(() => {
     if (!publicId && !eligible && listed) onListedChange(false);
   }, [publicId, eligible, listed, onListedChange]);
+
+  // With Explore switched off platform-wide there is no listing to offer; stored ones are kept.
+  if (!exploreEnabled) return null;
 
   const blockedForNonOwner = !isOwner && !listed;
   const helper = !eligible

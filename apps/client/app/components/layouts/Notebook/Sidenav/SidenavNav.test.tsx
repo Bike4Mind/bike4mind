@@ -54,6 +54,10 @@ const {
   adminSettings: { authedSettingsLoaded: false, spacesOn: false },
 }));
 
+const exploreFlag = vi.hoisted(() => ({ enabled: true }));
+vi.mock('@client/app/hooks/useExploreEnabled', () => ({
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled }),
+}));
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
   useFeatureEnabled: () => ({ isFeatureEnabled: useFeatureEnabledMock }),
 }));
@@ -215,6 +219,16 @@ describe('SidenavNav Explore row', () => {
     location.pathname = '/explore';
     renderNav();
     expect(screen.getByTestId('sidenav-nav-explore')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('has no Explore row while Explore is switched off', () => {
+    exploreFlag.enabled = false;
+    try {
+      renderNav();
+      expect(screen.queryByTestId('sidenav-nav-explore')).not.toBeInTheDocument();
+    } finally {
+      exploreFlag.enabled = true;
+    }
   });
 
   it('shows NEW until the user first visits, remembered per user', () => {
