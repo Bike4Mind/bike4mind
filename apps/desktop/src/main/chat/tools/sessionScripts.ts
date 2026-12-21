@@ -600,6 +600,7 @@ export async function sessionScriptRun(
   const own = new Set(await Promise.all(ownWrites.map(path => physicalFrom(startDirectory, path))));
   await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites, configWrites);
   if (found.size === 0 && hooks.size === 0 && configWrites.size === 0) return null;
+  const stateChanged = await callChangesShellState(command);
   const all = [...found.entries()];
   const runs = all.filter(([, run]) => !run.hook).map(([, run]) => run);
   const files: SessionScriptBody[] = [];
@@ -617,8 +618,9 @@ export async function sessionScriptRun(
     configWrites: [...configWrites.keys()],
     untracked: runs.some(run => run.generation === '*'),
     generation: [...runs.map(run => run.generation), ...hooks.values(), ...configWrites.values()].join(','),
-    bodies: { files, unlisted },
-    stateChanged: await callChangesShellState(command),
+    // git there may run hooks or config from places nothing listed, so none of it is read.
+    bodies: { files, unlisted: unlisted || (stateChanged && hooks.size > 0) },
+    stateChanged,
   };
 }
 

@@ -325,7 +325,9 @@ describe('sessionScriptRun', () => {
     const id = 'session-scripts-state';
     const repo = join(root, 'repo');
     await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, '.git/config'));
-    expect((await sessionScriptRun(command, repo, id))?.stateChanged).toBe(changed);
+    const run = await sessionScriptRun(command, repo, id);
+    expect(run?.stateChanged).toBe(changed);
+    if (changed) expect(run?.bodies.unlisted).toBe(true);
   });
 
   it('changes the generation when the script is written again', async () => {
