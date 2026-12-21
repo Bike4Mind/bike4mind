@@ -11,7 +11,7 @@ export const isStalePurge = (asset: Pick<IEmailAsset, 'purgingAt'>, now = Date.n
 /**
  * Deletes a purging image's object, its CDN copy and then its record. Every step is safe to repeat, so a
  * purge that stopped partway can be finished by calling this again. `onObjectDeleteError` runs when the
- * object delete fails, while nothing is destroyed yet, before the error is rethrown.
+ * object delete fails, before the error is rethrown; the delete may have removed some versions by then.
  */
 export async function finishEmailAssetPurge(
   asset: Pick<IEmailAsset, '_id' | 'key'>,
