@@ -356,6 +356,31 @@ function acknowledgedPicks(
   return picks;
 }
 
+/** Rollback baseline: per key and toggle, the value the latest successful save sent, and its write time. */
+interface PreferencesBaseline {
+  userId: string;
+  preferences: Partial<IUserPreferences>;
+  savedAt: number | undefined;
+}
+
+/** The newest server copy of the preferences this tab has seen, and its write time. */
+interface ServerPreferencesCopy {
+  userId: string;
+  preferences: Partial<IUserPreferences>;
+  writtenAt: number;
+}
+
+/** `baseline` with the copy's values for the keys it holds, when the copy is the same account's and newer. */
+function withNewerServerCopy(baseline: PreferencesBaseline, copy: ServerPreferencesCopy | null): PreferencesBaseline {
+  if (!copy || copy.userId !== baseline.userId) return baseline;
+  if (baseline.savedAt === undefined || copy.writtenAt <= baseline.savedAt) return baseline;
+  return {
+    userId: baseline.userId,
+    preferences: acknowledgedPicks(copy.preferences, baseline.preferences),
+    savedAt: copy.writtenAt,
+  };
+}
+
 export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children }) => {
   const queryClient = useQueryClient();
 
@@ -417,29 +442,29 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   // Per key and per toggle, the value the latest successful save sent for it: the rollback
   // baseline for a failed save, since the store copy may be an older echo that lacks it.
   // `savedAt` is the server write time of that baseline, when known.
-  const acknowledgedRef = useRef<{
-    userId: string;
-    preferences: Partial<IUserPreferences>;
-    savedAt: number | undefined;
-  } | null>(null);
+  const acknowledgedRef = useRef<PreferencesBaseline | null>(null);
+  // Kept whether or not a save has been acknowledged yet, so a server copy that lands before the
+  // first response still wins over that response when it was written later.
+  const latestServerCopyRef = useRef<ServerPreferencesCopy | null>(null);
+  // The preferences objects of this provider's optimistic store writes. Such a copy holds unsaved
+  // picks under the updatedAt of the copy it was spread from, so it must never count as a server value.
+  const localPreferencesRef = useRef(new WeakSet<object>());
 
   // A server copy written after the baseline holds the newest value of each key, so it becomes the
   // baseline for the keys the baseline holds: a failed save then restores what another tab saved
   // since, not this tab's older value. An older echo (written before it) leaves the baseline alone.
+  // The copy is also kept for the responses still to come, which merge it in the same way.
   useEffect(
     () =>
       useUser.subscribe(({ currentUser: user }) => {
-        const acknowledged = acknowledgedRef.current;
         const writtenAt = serverWriteTime(user);
-        if (!user || !acknowledged || acknowledged.userId !== user.id) return;
-        if (acknowledged.savedAt === undefined || writtenAt === undefined || writtenAt <= acknowledged.savedAt) {
-          return;
-        }
-        acknowledgedRef.current = {
-          userId: user.id,
-          preferences: acknowledgedPicks(user.preferences ?? {}, acknowledged.preferences),
-          savedAt: writtenAt,
-        };
+        if (!user || writtenAt === undefined) return;
+        if (user.preferences && localPreferencesRef.current.has(user.preferences)) return;
+        const latest = latestServerCopyRef.current;
+        if (latest?.userId === user.id && writtenAt <= latest.writtenAt) return;
+        const copy = { userId: user.id, preferences: user.preferences ?? {}, writtenAt };
+        latestServerCopyRef.current = copy;
+        if (acknowledgedRef.current) acknowledgedRef.current = withNewerServerCopy(acknowledgedRef.current, copy);
       }),
     []
   );
@@ -521,6 +546,7 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       const previousPreferences = currentUser.preferences;
       // Read when this save settles: a newer server copy can move the baseline while it is in flight.
       const readAcknowledged = () => (acknowledgedRef.current?.userId === userId ? acknowledgedRef.current : null);
+      localPreferencesRef.current.add(fullPreferences);
       useUser.getState().setCurrentUser({ ...currentUser, preferences: fullPreferences });
       const outcome = await persistPreferences(userId, fullPreferences, {
         logLabel: 'preferences',
@@ -555,11 +581,12 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       });
       if (!outcome) return undefined;
       const { savedAt } = outcome;
-      const acknowledged = readAcknowledged();
-      // A server copy written after this save already became the baseline (see the subscription).
-      if (!(savedAt !== undefined && acknowledged?.savedAt !== undefined && acknowledged.savedAt > savedAt)) {
-        acknowledgedRef.current = { userId, preferences: mergeDiffs(acknowledged?.preferences ?? {}, diff), savedAt };
-      }
+      // Newest confirmed value per key: a server copy written after this save, even one that landed
+      // before any save was acknowledged, wins over the values this save sent.
+      acknowledgedRef.current = withNewerServerCopy(
+        { userId, preferences: mergeDiffs(readAcknowledged()?.preferences ?? {}, diff), savedAt },
+        latestServerCopyRef.current
+      );
       const confirmed = releaseOwnKeys();
       const releasedToggles = releaseOwnToggles();
       const store = useUser.getState();
@@ -700,6 +727,7 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
     // Write through to the store as updatePreferences does: identify is reseeded from it on
     // reload, so a stale store language would bring the old value back.
     const previousPreferences = currentUser.preferences;
+    localPreferencesRef.current.add(fullPreferences);
     useUser.getState().setCurrentUser({ ...currentUser, preferences: fullPreferences });
     void persistPreferences(currentUser.id, fullPreferences, {
       logLabel: 'language preference',

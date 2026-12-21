@@ -1414,6 +1414,123 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(storedPrefs().textSize).toBe(125);
   });
 
+  it('keeps a size another tab saved before the first response arrives when the next save fails', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(2));
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { textSize: 150 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+    save(result, { showDebug: true });
+    expect(textSizes()).toEqual([110, 150, 125]);
+    expect(writes[2].preferences).toMatchObject({ showDebug: true, textSize: 125 });
+  });
+
+  it('keeps a toggle another tab flipped before the first response arrives when the next save fails', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    serverPush({ experimentalFeatures: { enableAgents: false } }, at(2));
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedFeatures().enableAgents).toBe(false);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(false);
+    save(result, { showDebug: true });
+    expect(writes[2].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: false } });
+  });
+
+  it('keeps the newer pushed size over an older echo when both land before the first response', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(3));
+    serverPush({ textSize: 100 }, at(2));
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { textSize: 150 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(125);
+  });
+
+  // Without a write time on the response the two cannot be ordered, so this tab's save stays the baseline.
+  it('keeps the saved size when its response has no write time, even after a timed push', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(2));
+    await settle(0, { response: {} });
+    save(result, { textSize: 150 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(110);
+  });
+
+  it("takes this account's newer copy after another account's copy written later", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u2', updatedAt: at(5), preferences: { textSize: 90 } } });
+    });
+    act(() => {
+      useUser.setState({
+        currentUser: { id: 'u1', updatedAt: at(2), preferences: { experimentalFeatures: {}, textSize: 125 } },
+      });
+    });
+    save(result, { textSize: 150 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(125);
+  });
+
+  it("never takes this tab's unsaved copy for a server value, whatever write time it carries", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { textSize: 150 });
+    // The store copy holding the unsaved 150 is re-stamped with a later write time.
+    act(() => {
+      useUser.setState({ currentUser: { ...storedUser(), updatedAt: at(3) } });
+    });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(110);
+    expect(result.current.settings.textSize).toBe(110);
+  });
+
+  it("never takes the language write's copy for a server value, whatever write time it carries", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { textSize: 150 });
+    act(() => {
+      useLanguage.getState().setLanguage('fr');
+    });
+    expect(storedPrefs()).toMatchObject({ language: 'fr', textSize: 150 });
+    act(() => {
+      useUser.setState({ currentUser: { ...storedUser(), updatedAt: at(3) } });
+    });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(110);
+  });
+
   it('shows the server toggle again when its save fails after an older push', async () => {
     const result = renderSettings();
 
