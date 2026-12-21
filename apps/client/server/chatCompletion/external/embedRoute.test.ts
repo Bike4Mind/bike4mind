@@ -162,6 +162,15 @@ vi.mock('@bike4mind/server-utils/billing/userLimitEvents', () => ({ recordUserLi
 
 const mockBuildEmbedDataSourceTools = vi.hoisted(() => vi.fn());
 vi.mock('@server/embed/embedDataSources', () => ({ buildEmbedDataSourceTools: mockBuildEmbedDataSourceTools }));
+const mockGetClientIp = vi.hoisted(() => vi.fn<(req: unknown) => string | undefined>(() => undefined));
+vi.mock('@bike4mind/server-utils/utils/ip', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/server-utils/utils/ip')>();
+  // A test may force a value; otherwise the real lookup runs.
+  return {
+    ...actual,
+    getClientIp: (req: Parameters<typeof actual.getClientIp>[0]) => mockGetClientIp(req) ?? actual.getClientIp(req),
+  };
+});
 
 import { buildPageContextBlock, registerEmbedRoutes, resolvePageContext } from './embedRoute';
 import { CUSTOM_MCP_DATA_NOTICE, spendCapExceededError } from '@bike4mind/common';
@@ -1670,5 +1679,16 @@ describe('POST /api/embed/chat - data sources', () => {
       expect.objectContaining({ ownerId: 'user-1', sessionId: 'sess-1' })
     );
     expect(mockExecuteCompletion.mock.calls[0][0].userId).toBe('end-user-1');
+  });
+
+  it("passes the visitor's IP to the data sources, and none when the IP is unknown", async () => {
+    mockVerifyEmbedApiKey.mockResolvedValue({ ...VALID_INFO, dataSources: ['c1'] });
+    mockGetClientIp.mockReturnValueOnce('203.0.113.7');
+    await (await post(CHAT)).text();
+    expect(mockBuildEmbedDataSourceTools.mock.calls[0][0].clientIp).toBe('203.0.113.7');
+
+    mockGetClientIp.mockReturnValueOnce('unknown');
+    await (await post(CHAT)).text();
+    expect(mockBuildEmbedDataSourceTools.mock.calls[1][0].clientIp).toBeUndefined();
   });
 });

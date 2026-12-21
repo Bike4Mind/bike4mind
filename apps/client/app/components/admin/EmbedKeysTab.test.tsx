@@ -719,6 +719,21 @@ describe('EmbedKeysTab - data sources', () => {
     expect(h.updateMutate).toHaveBeenCalledWith({ keyId: 'key-1', dataSources: [] });
   });
 
+  it('cannot pick a fourth data source once three are picked', () => {
+    mcp.connections.push({
+      id: 'c4',
+      ownerType: 'user',
+      displayName: 'More news',
+      auth: { kind: 'none' },
+      tools: [tool()],
+    });
+    h.keys = [{ ...embedKey, userId: 'u1', dataSources: ['c1', 'gone1', 'gone2'] }];
+    renderTab();
+    openConfigure('key-1');
+    expect(screen.getByTestId('embed-key-data-source-c4')).toBeDisabled();
+    expect(screen.getByTestId('embed-key-data-source-c1')).not.toBeDisabled();
+  });
+
   it('shows anyone else a read-only count', () => {
     h.keys = [{ ...embedKey, userId: 'someone-else', dataSources: ['c1', 'c2'] }];
     renderTab();

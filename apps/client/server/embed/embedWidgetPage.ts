@@ -193,7 +193,8 @@ export const EMBED_WIDGET_JS = `(function () {
   // Light markdown built as DOM nodes only (never innerHTML): [label](url), bare http(s) URLs,
   // **bold**. A link that is not http(s) stays plain text.
   function appendInline(parent, text) {
-    var re = /\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)|(https?:\\/\\/[^\\s<>()]+)|\\*\\*([^*\\n]+)\\*\\*/g;
+    // URLs may hold one level of balanced brackets, as in .../wiki/A_(b).
+    var re = /\\[([^\\]\\n]+)\\]\\(((?:[^()\\s]|\\([^()\\s]*\\))+)\\)|(https?:\\/\\/(?:[^\\s<>()]|\\([^\\s<>()]*\\))+)|\\*\\*([^*\\n]+)\\*\\*/g;
     var last = 0;
     var m;
     while ((m = re.exec(text))) {

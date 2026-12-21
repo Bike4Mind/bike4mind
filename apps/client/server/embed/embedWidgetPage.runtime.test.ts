@@ -433,6 +433,19 @@ describe('embed widget runtime - signed-in session from the host page', () => {
     expect(fetchMock.mock.calls.filter(c => c[0] === '/api/embed/history')).toHaveLength(1);
   });
 
+  it('formats saved assistant replies but keeps saved user turns plain', async () => {
+    setup(() => sseResponse('hi'), undefined, {}, [
+      { role: 'user', content: '**q** https://a.example.com' },
+      { role: 'assistant', content: '**Top** [story](https://news.example.com/s)' },
+    ]);
+    session('host-tok');
+    await vi.waitFor(() => expect(document.getElementById('b4m-transcript')!.childElementCount).toBe(2));
+    const [user, assistant] = [...document.getElementById('b4m-transcript')!.children] as HTMLElement[];
+    expect(user!.children).toHaveLength(0);
+    expect(assistant!.querySelector('strong')?.textContent).toBe('Top');
+    expect(assistant!.querySelector('a')?.getAttribute('href')).toBe('https://news.example.com/s');
+  });
+
   it('loads an empty saved conversation only once, not on every session refresh', async () => {
     const fetchMock = setup(() => sseResponse('hi'));
     session('host-tok');
@@ -576,6 +589,15 @@ describe('embed widget runtime - assistant reply formatting', () => {
       ['https://news.example.com/c', 'https://news.example.com/c', '_blank', 'noopener noreferrer'],
     ]);
     expect(bubble.textContent).toBe('See the story or https://news.example.com/c.');
+  });
+
+  it('keeps balanced brackets inside a link and leaves a closing bracket after it', async () => {
+    const bubble = await reply('[A](https://w.example.com/A_(b)) and (see https://w.example.com/B_(c)).');
+    expect([...bubble.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual([
+      'https://w.example.com/A_(b)',
+      'https://w.example.com/B_(c)',
+    ]);
+    expect(bubble.textContent).toBe('A and (see https://w.example.com/B_(c)).');
   });
 
   it('keeps javascript: and data: links as plain text', async () => {
