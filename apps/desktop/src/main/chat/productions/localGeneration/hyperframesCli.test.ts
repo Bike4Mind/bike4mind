@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Callback = (error: (Error & { code?: unknown; killed?: boolean }) | null, stdout: string, stderr: string) => void;
 
@@ -27,6 +27,10 @@ beforeEach(() => {
   findOnPath.mockReset();
   resetHyperframesLookupForTests();
   for (const key of Object.keys(loginVariables)) delete loginVariables[key];
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe('findHyperframes', () => {
@@ -101,7 +105,6 @@ describe('runHyperframes', () => {
     loginVariables.HYPERFRAMES_PYTHON = '/venv/bin/python';
     answer(null, 'done');
     await runHyperframes(['tts'], { cwd: '/tmp', signal: new AbortController().signal });
-    vi.unstubAllEnvs();
     const env = (execFile.mock.calls[1][2] as { env: NodeJS.ProcessEnv }).env;
     expect(env.HYPERFRAMES_PYTHON).toBe('/venv/bin/python');
     expect(env.PATH).toBe('/usr/bin');
