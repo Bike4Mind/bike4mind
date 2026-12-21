@@ -14,10 +14,12 @@ import { ChatService } from './ChatService';
 import { AttachmentStore } from './AttachmentStore';
 import { MessageQueue } from './MessageQueue';
 import { ArrivalBell } from './ArrivalBell';
+import type { ModelCatalog } from './ModelCatalog';
 import { SessionStore } from './SessionStore';
+import type { SkillCatalog } from './skills/SkillCatalog';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
-import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
+import { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import { MAX_CONSECUTIVE_WAKES } from './backgroundWake';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
@@ -783,6 +785,162 @@ describe('ChatService queued messages', () => {
       await finishReply(0, 'built');
       await waitForPost(2);
 
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      service.stop(id);
+    });
+
+    it('ends a bash_output wait for a typed message, which the next request then carries', async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-queue-wait-')));
+      const registry = new BackgroundProcessRegistry({ output: () => undefined, status: () => undefined });
+      const waiting = new ChatService({
+        store,
+        access: { list: async () => [root] } as unknown as AccessStore,
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        queue,
+        background: registry,
+        getApiClient: () => apiClient,
+        getEnvironmentUrl: () => 'http://localhost:3000',
+        emit,
+      });
+      try {
+        const { id } = await waiting.createSession();
+        await waiting.send(id, 'build it');
+        await waitForPost(1);
+        const { id: processId } = await registry.start({
+          sessionId: id,
+          command: 'sleep 20',
+          cwd: root,
+          roots: [root],
+          protectedPaths: [],
+          wakeOnExit: true,
+        });
+        const wait = JSON.stringify({ id: processId, wait_seconds: 60 });
+        streamFor(0).write(
+          frame({ type: 'tool_use', tools: [{ id: 'call_0', name: 'bash_output', arguments: wait }] })
+        );
+        streamFor(0).write(frame('[DONE]'));
+        await waitForEvent('tool-start');
+
+        await waiting.send(id, 'what are you waiting on?');
+        await waitForPost(2);
+
+        const wire = JSON.stringify(requestMessages(1));
+        expect(wire).toContain('Stopped waiting early');
+        expect(wire).toContain('what are you waiting on?');
+        waiting.stop(id);
+        await waitForEvent('done', 1);
+      } finally {
+        await registry.shutdown();
+      }
+    });
+
+    it('drops a ring left over from the turn before', async () => {
+      const { id } = await service.createSession();
+      arrivalBell.ring(id);
+      await service.send(id, 'build it');
+      await waitForPost(1);
+
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      service.stop(id);
+    });
+
+    it('does not ring for a relay, whether it arrives mid-turn or is still queued at turn start', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      queue.enqueueAutomatic(id, 'fix the checks', {
+        kind: 'auto-fix',
+        prUrl: 'https://github.com/example/project/pull/1',
+        prNumber: 1,
+        summary: 'Failing checks',
+      });
+      queue.enqueueRelay(id, 'child report', { fromSessionId: 'sender', fromTitle: 'Sender', hops: 1 });
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+
+      await finishReply(0, 'built');
+      await waitForPost(2);
+
+      expect(queue.list(id).map(message => message.text)).toEqual(['child report']);
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      service.stop(id);
+    });
+
+    it('does not ring for a /skill invocation, or for text merged into one', async () => {
+      const skilled = new ChatService({
+        store,
+        access: { list: async () => [] } as unknown as AccessStore,
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        queue,
+        arrivalBell,
+        skills: {
+          get: async () => ({ name: 'deploy' }),
+          forModel: async () => [],
+          readableDirectories: async () => [],
+          dispose: vi.fn(),
+        } as unknown as SkillCatalog,
+        getApiClient: () => apiClient,
+        getEnvironmentUrl: () => 'http://localhost:3000',
+        emit,
+      });
+      const { id } = await skilled.createSession();
+      await skilled.send(id, 'build it');
+      await waitForPost(1);
+
+      expect(await skilled.send(id, '/deploy staging')).toMatchObject({ ok: true, queued: true });
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      expect(await skilled.send(id, 'and check the logs')).toMatchObject({ ok: true, queued: true });
+      expect(queue.list(id).map(message => message.text)).toEqual(['/deploy staging\nand check the logs']);
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      skilled.stop(id);
+    });
+
+    it("tests an image against the running turn's model, not the one picked since", async () => {
+      const models = [
+        { id: 'blind', name: 'Blind', supportsVision: false },
+        { id: 'sighted', name: 'Sighted', supportsVision: true },
+      ];
+      const seeing = new ChatService({
+        store,
+        access: { list: async () => [] } as unknown as AccessStore,
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        queue,
+        arrivalBell,
+        models: { cached: () => models, list: async () => ({ models }) } as unknown as ModelCatalog,
+        getApiClient: () => apiClient,
+        getEnvironmentUrl: () => 'http://localhost:3000',
+        emit,
+      });
+      const { id } = await seeing.createSession();
+      await seeing.setSessionModel(id, 'blind');
+      await seeing.send(id, 'build it');
+      // With a catalog the session's title is a request of its own, so there may be two.
+      await vi.waitUntil(() => post.mock.calls.length >= 1, { timeout: 2000, interval: 5 });
+      await seeing.setSessionModel(id, 'sighted');
+
+      const image = {
+        id: 'shot',
+        kind: 'image' as const,
+        name: 'shot.png',
+        mediaType: 'image/png',
+        byteSize: 4,
+        sourceBytes: 4,
+      };
+      expect(await seeing.send(id, 'like this', [image])).toMatchObject({ ok: true, queued: true });
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      seeing.stop(id);
+    });
+
+    it('re-arms at a boundary that takes nothing, after the message that rang was cancelled', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      const queued = await service.send(id, 'never mind');
+      if (!queued.ok || !queued.queued) throw new Error('expected a queued send');
+      service.cancelQueued(id, queued.message.id);
+      expect(arrivalBell.signal(id).aborted).toBe(true);
+
+      askForTool(0);
+      await waitForPost(2);
       expect(arrivalBell.signal(id).aborted).toBe(false);
       service.stop(id);
     });

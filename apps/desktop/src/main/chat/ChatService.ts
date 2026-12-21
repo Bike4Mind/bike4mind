@@ -5937,14 +5937,14 @@ export class ChatService {
     isLoopTurn = false
   ): Promise<TurnOutcome> {
     const sessionId = session.id;
-    // A ring left over from before this turn answers nothing in it, but an entry still queued
+    // A ring left over from before this turn answers nothing in it, but a typed entry still queued
     // that this turn will take (typed while it was being accepted, or behind an automatic entry
-    // that went first) rings again.
+    // that went first) rings again. A relay is taken mid-turn too, but never cuts a wait short.
     this.turnModels.set(sessionId, session.model);
     this.arrivalBell.rearm(sessionId);
     if (
       !this.promoted.has(sessionId) &&
-      (this.deps.queue?.list(sessionId) ?? []).some(entry => this.takesMidTurn(entry, session.model))
+      (this.deps.queue?.list(sessionId) ?? []).some(entry => !entry.relay && this.takesMidTurn(entry, session.model))
     )
       this.arrivalBell.ring(sessionId);
     // A new id from each mid-turn message on: see takeArrivals and the round loop below.
@@ -7268,6 +7268,15 @@ export class ChatService {
     void this.strandRelay(sessionId, stranded).catch(() => undefined);
   }
 
+  /** Whether a running turn takes this queued entry between rounds. Shared with the arrival bell. */
+  private takesMidTurn(entry: ChatQueuedMessage, model: string): boolean {
+    return (
+      !entry.automatic &&
+      !(this.deps.skills && !entry.relay && parseSkillInvocation(entry.text.trim())) &&
+      !this.refuseUnreadableImages(model, entry.attachments ?? [])
+    );
+  }
+
   /**
    * What reached a running turn since its last request, taken for the next one: whatever the
    * user typed ahead, messages relayed from other sessions, and any background-exit notice. Two
@@ -7284,15 +7293,6 @@ export class ChatService {
    * The notice goes first, then the queue in its own order, so the last thing the model reads is
    * the newest message.
    */
-  /** Whether a running turn takes this queued entry between rounds. Shared with the arrival bell. */
-  private takesMidTurn(entry: ChatQueuedMessage, model: string): boolean {
-    return (
-      !entry.automatic &&
-      !(this.deps.skills && !entry.relay && parseSkillInvocation(entry.text.trim())) &&
-      !this.refuseUnreadableImages(model, entry.attachments ?? [])
-    );
-  }
-
   private async takeArrivals(sessionId: string, model: string): Promise<MidTurnArrival[]> {
     const queue = this.deps.queue;
     const queued = queue?.list(sessionId) ?? [];

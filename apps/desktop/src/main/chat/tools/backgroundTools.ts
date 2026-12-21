@@ -289,7 +289,7 @@ export const bashOutput: ToolDefinition = {
     // is read as usual. The cursor is not moved, so the read after exit is the same as without this.
     const current = registry.get(id, sessionId);
     if (arrival?.aborted && !context.signal.aborted && current?.status === 'running') {
-      const tail = registry.tail(id, sessionId, EARLY_STOP_TAIL_CHARS)?.trimEnd();
+      const tail = registry.tail(id, sessionId, Math.min(maxChars, EARLY_STOP_TAIL_CHARS))?.trimEnd();
       return capOutput(
         [header(current), '', ...(tail ? ['[latest output]', tail, ''] : []), earlyStopNote(id)].join('\n')
       );

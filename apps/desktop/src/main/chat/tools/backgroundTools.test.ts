@@ -208,7 +208,8 @@ describe('background tools', () => {
     }, 30_000);
 
     it('does not move the cursor: the next read returns what the early stop only showed', async () => {
-      const command = 'sleep 0.3; echo after-settle; sleep 20';
+      // Split by quotes so the header, which repeats the command, cannot match what it printed.
+      const command = "sleep 0.3; echo after-'settle'; sleep 20";
       const started = await startInBackground(command, listed(command));
       const id = /\[([0-9a-f]{8})\]/.exec(started)?.[1] ?? '';
       await vi.waitFor(() => expect(registry.tail(id, 'session-a', 2_000)).toContain('after-settle'), {
@@ -222,6 +223,51 @@ describe('background tools', () => {
       expect(early).toContain(earlyStopNote(id));
 
       expect(await bashOutput.run({ id }, context)).toContain('after-settle');
+    }, 30_000);
+
+    it('keeps the early-stop tail within max_chars', async () => {
+      const command = `printf '%01000d' 0; sleep 20`;
+      const started = await startInBackground(command, listed(command));
+      const id = /\[([0-9a-f]{8})\]/.exec(started)?.[1] ?? '';
+      await vi.waitFor(() => expect(registry.tail(id, 'session-a', 2_000)).toHaveLength(1_000));
+      const arrived = new AbortController();
+      arrived.abort();
+
+      const result = await bashOutput.run(
+        { id, wait_seconds: 60, max_chars: 200 },
+        { ...context, messageArrived: arrived.signal }
+      );
+
+      expect(/0{100,}/.exec(result)?.[0]).toHaveLength(200);
+    }, 30_000);
+
+    it('still reports the exit, once, when the process ends after an early stop', async () => {
+      const exited = vi.fn();
+      const waking = new BackgroundProcessRegistry({ output: () => undefined, status: () => undefined, exited });
+      try {
+        const { id } = await waking.start({
+          sessionId: 'session-a',
+          command: 'sleep 0.2; echo finished',
+          cwd: root,
+          roots: [root],
+          protectedPaths: [],
+          wakeOnExit: true,
+        });
+        const arrived = new AbortController();
+        arrived.abort();
+        const early = await bashOutput.run(
+          { id, wait_seconds: 60 },
+          { ...context, background: waking, messageArrived: arrived.signal }
+        );
+        expect(early).toContain(earlyStopNote(id));
+
+        await vi.waitFor(() => expect(exited).toHaveBeenCalled(), { timeout: 5_000 });
+        expect(exited.mock.calls).toEqual([['session-a', id]]);
+        expect(waking.takeExitNotice(id, 'session-a', 100)?.tail).toContain('finished');
+        expect(waking.takeExitNotice(id, 'session-a', 100)).toBeNull();
+      } finally {
+        await waking.shutdown();
+      }
     }, 30_000);
 
     it('ends at once when the message had already arrived before the wait began', async () => {
@@ -269,6 +315,53 @@ describe('background tools', () => {
 
       expect(result).toContain('exited 0');
       expect(result).toContain('done-line');
+      expect(result).not.toContain('Stopped waiting early');
+    }, 30_000);
+
+    it('reports the exit when the process ends in the same moment the message arrives', async () => {
+      const arrived = new AbortController();
+      const racing = new BackgroundProcessRegistry({
+        output: () => undefined,
+        status: (_sessionId, info) => {
+          if (info.status !== 'running') arrived.abort();
+        },
+      });
+      try {
+        const { id } = await racing.start({
+          sessionId: 'session-a',
+          command: 'sleep 0.1; echo finished',
+          cwd: root,
+          roots: [root],
+          protectedPaths: [],
+          wakeOnExit: true,
+        });
+        const result = await bashOutput.run(
+          { id, wait_seconds: 60 },
+          { ...context, background: racing, messageArrived: arrived.signal }
+        );
+
+        expect(arrived.signal.aborted).toBe(true);
+        expect(result).toContain('exited 0');
+        expect(result).not.toContain('Stopped waiting early');
+      } finally {
+        await racing.shutdown();
+      }
+    }, 30_000);
+
+    it('keeps waiting on a process started without an exit wake', async () => {
+      const { id } = await registry.start({
+        sessionId: 'session-a',
+        command: 'sleep 0.2; echo installed',
+        cwd: root,
+        roots: [root],
+        protectedPaths: [],
+      });
+      const arrived = new AbortController();
+      arrived.abort();
+
+      const result = await bashOutput.run({ id, wait_seconds: 60 }, { ...context, messageArrived: arrived.signal });
+
+      expect(result).toContain('exited 0');
       expect(result).not.toContain('Stopped waiting early');
     }, 30_000);
 
