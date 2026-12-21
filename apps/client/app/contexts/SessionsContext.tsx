@@ -113,7 +113,8 @@ interface WorkBenchStore {
   ) => void;
   deleteFabFile: (sessionId: string, fileId: string) => void;
   setWorkBenchHydrated: (sessionId: string, hydrated: boolean) => void;
-  clearAllSessions: () => void;
+  /** Drops every session's state except `keepSessionId`'s, when given. */
+  clearAllSessions: (keepSessionId?: string) => void;
 
   // Selectors
   getWorkBenchFiles: (sessionId: string) => IFabFileDocument[];
@@ -206,8 +207,13 @@ export const useWorkBenchStore = create<WorkBenchStore>((set, get) => ({
     });
   },
 
-  clearAllSessions: () => {
-    set({ sessionStates: {} });
+  clearAllSessions: (keepSessionId?: string) => {
+    set(state => ({
+      sessionStates:
+        keepSessionId !== undefined && state.sessionStates[keepSessionId]
+          ? { [keepSessionId]: state.sessionStates[keepSessionId] }
+          : {},
+    }));
   },
 
   getWorkBenchFiles: (sessionId: string) => {

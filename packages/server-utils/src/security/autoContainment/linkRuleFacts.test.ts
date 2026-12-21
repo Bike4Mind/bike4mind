@@ -1,6 +1,6 @@
 import { AutoContainmentConfigSchema } from '@bike4mind/common';
 import type { IUserSpendProfile, UserAccountRiskProfile, UserSignupLinkCandidate } from '@bike4mind/database';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadLinkRuleFacts, type LinkRuleFactsDeps } from './linkRuleFacts';
 
 // Plan price ids come from per-stage env vars, so which price counts as paid is a fixture.
@@ -13,6 +13,15 @@ vi.mock('../../entitlements/paidStanding', async importOriginal => ({
 const HOUR_MS = 60 * 60 * 1000;
 const SIGNUP = new Date('2026-11-20T10:00:00Z');
 const config = AutoContainmentConfigSchema.parse({});
+
+// Pin the wall clock near the fixtures so the 30-day spend lookback never depends on the run date.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(SIGNUP.getTime() + 24 * HOUR_MS));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const account = (id: string, over: Partial<UserAccountRiskProfile> = {}): UserAccountRiskProfile => ({
   id,

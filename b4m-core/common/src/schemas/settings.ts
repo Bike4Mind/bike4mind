@@ -447,6 +447,7 @@ export const SettingKeySchema = z.enum([
   'mailFrom',
   'campaignSenderDomains',
   'campaignBlockedSenderDomains',
+  'emailSendRatePerSecond',
   'MaxFileSize',
   'AiEditVersionRetention',
   'DefaultContext',
@@ -766,6 +767,8 @@ export const SettingKeySchema = z.enum([
   'elevenLabsPlanCycleStartDay',
   'elevenLabsPlanMonthlyCredits',
   'elevenLabsPlanAgentMinutes',
+  'voicePlatformMaxConcurrentCalls',
+  'voicePaidReservedCalls',
   'voiceSessionAiVoice',
   'voiceSessionTranscriptionModel',
   'voiceSessionVadType',
@@ -2645,6 +2648,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'voiceRealtimeEnabled', order: 13 },
       { key: 'voiceRealtimeAgentId', order: 14 },
       { key: 'voiceRealtimeVoices', order: 15 },
+      { key: 'voicePlatformMaxConcurrentCalls', order: 16 },
+      { key: 'voicePaidReservedCalls', order: 17 },
     ],
   },
   XAI: {
@@ -3023,6 +3028,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'remoteAccessEnabled', order: 8 },
       { key: 'campaignSenderDomains', order: 9 },
       { key: 'campaignBlockedSenderDomains', order: 10 },
+      { key: 'emailSendRatePerSecond', order: 11 },
     ],
   },
   REGISTRATION: {
@@ -5363,6 +5369,20 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 10,
     schema: z.array(z.string()),
+  }),
+  // Read by the send-rate limiter (packages/server-utils/src/utils/mailer/sendRateLimiter.ts).
+  emailSendRatePerSecond: makeNumberSetting({
+    key: 'emailSendRatePerSecond',
+    name: 'Email Send Rate (per second)',
+    defaultValue: 10,
+    min: 1,
+    max: 50,
+    int: true,
+    description:
+      'Target maximum email send rate across hosted email workers. Keep it below the provider account sending rate to leave room for delivery jitter. Campaign batches are paced below this rate to leave room for transactional mail. Changes apply within a minute. This setting does not affect self-hosted SMTP.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 11,
   }),
   MaxFileSize: makeNumberSetting({
     key: 'MaxFileSize',
@@ -8701,6 +8721,32 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 16,
+  }),
+  voicePlatformMaxConcurrentCalls: makeNumberSetting({
+    key: 'voicePlatformMaxConcurrentCalls',
+    name: 'Voice Call Concurrency Limit',
+    defaultValue: 10,
+    min: 0,
+    max: 1000,
+    int: true,
+    description:
+      'How many ElevenLabs voice calls (Voice and Voice v2) may be open at once across all users. Match it to the concurrent calls the ElevenLabs Agents plan includes (Creator: 10, Pro: 20, Scale: 30; ElevenLabs does not report it through its API). Burst calls above the plan limit cost twice as much, so a higher value buys availability with burst minutes. A caller over the limit is told Voice is busy and is not charged. 0 removes the limit.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 17,
+  }),
+  voicePaidReservedCalls: makeNumberSetting({
+    key: 'voicePaidReservedCalls',
+    name: 'Voice Calls Reserved for Paid Accounts',
+    defaultValue: 2,
+    min: 0,
+    max: 1000,
+    int: true,
+    description:
+      'Of the Voice Call Concurrency Limit, how many calls only paid accounts (and admins) may take: free accounts can hold at most the limit minus this many calls at once. 0 lets free accounts use every call. Ignored while the concurrency limit is 0.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 18,
   }),
   voiceSessionAiVoice: makeStringSetting({
     key: 'voiceSessionAiVoice',

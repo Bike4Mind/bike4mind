@@ -8,10 +8,23 @@ import { getMailBody, type StoredMailBody } from '@bike4mind/server-utils/utils/
 import { recordEmailDeliveryOutcome } from '@bike4mind/server-utils/utils/mailer/deliveryOutcome';
 import { findMailSinkDomain, parseMailSinkDomains } from '@bike4mind/server-utils/utils/mailer/sinkDomains';
 import {
+  acquireSendSlot,
+  EMAIL_SEND_RATE_KEY,
+  SendRateDeferredError,
+} from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
+import {
   isMailTestRequest,
   type LiveTestEmailResult,
   type MailTestRequest,
 } from '@bike4mind/server-utils/utils/mailer/testEmail';
+
+// Under the function's 20s default timeout, leaving room for the body read and the send itself.
+const SEND_SLOT_MAX_WAIT_MS = 8_000;
+const SEND_SLOT_RETRY_MS = 4_000;
+// Campaign mail only takes a slot at most this far out and keeps asking for up to the retry window,
+// so the send-key backlog ahead of a sign-in code never holds more than ~1s of campaign mail.
+export const CAMPAIGN_SEND_SLOT_HORIZON_MS = 1_000;
+const CAMPAIGN_SEND_SLOT_RETRY_MS = 12_000;
 
 const sinkDomainFor = (to: string) => findMailSinkDomain(to, parseMailSinkDomains(process.env.MAIL_SINK_DOMAINS));
 
@@ -57,7 +70,11 @@ const deliver = withEventContext(async (event, logger) => {
   if (sinkDomain) {
     logger.info('Email skipped: recipient is on a sink domain', { to: loggedTo, subject, sinkDomain });
     if (ref)
-      await recordEmailDeliveryOutcome(ref, { ok: false, error: 'Recipient domain is not delivered on this stage' });
+      await recordEmailDeliveryOutcome(
+        ref,
+        { ok: false, error: 'Recipient domain is not delivered on this stage' },
+        { requirePersistence: true }
+      );
     return;
   }
   let content: { html?: string; text?: string };
@@ -100,6 +117,32 @@ const deliver = withEventContext(async (event, logger) => {
     }));
   }
 
+  // A campaign attempt still deferred after its retry window is failed rather than left queued, which
+  // reconciliation counts as sent; other deferrals throw so the event retries.
+  let waitedMs: number;
+  try {
+    waitedMs = await acquireSendSlot(
+      ref?.kind === 'emailAttempt'
+        ? {
+            key: EMAIL_SEND_RATE_KEY,
+            maxWaitMs: CAMPAIGN_SEND_SLOT_HORIZON_MS,
+            retryForMs: CAMPAIGN_SEND_SLOT_RETRY_MS,
+          }
+        : { key: EMAIL_SEND_RATE_KEY, maxWaitMs: SEND_SLOT_MAX_WAIT_MS, retryForMs: SEND_SLOT_RETRY_MS }
+    );
+  } catch (error) {
+    if (!(error instanceof SendRateDeferredError)) throw error;
+    logger.error('Email send deferred by the send-rate cap', { to: loggedTo, subject, kind: ref?.kind });
+    if (ref?.kind !== 'emailAttempt') throw error;
+    await recordEmailDeliveryOutcome(
+      ref,
+      { ok: false, error: 'Deferred by the send-rate cap; not sent' },
+      { requirePersistence: true }
+    );
+    return;
+  }
+  if (waitedMs > 0) logger.info('Email send paced by the send-rate cap', { waitedMs });
+
   // The transport picks the SES configuration set for the category (packages/server-utils/src/utils/mailer).
   const result = await mailer.sendEmail(to, emailData, { category, mirror, logRecipient });
 
@@ -125,6 +168,12 @@ async function runMailTest({ mailTest: { to } }: MailTestRequest): Promise<LiveT
   }
   // A direct invoke skips withEventContext, and the sender is read from the mailFrom admin setting.
   await connectDB(Config.MONGODB_URI.replace('%STAGE%', Config.STAGE));
+  try {
+    await acquireSendSlot({ key: EMAIL_SEND_RATE_KEY, maxWaitMs: SEND_SLOT_MAX_WAIT_MS });
+  } catch (error) {
+    if (!(error instanceof SendRateDeferredError)) throw error;
+    return { success: false, error: 'Mail is sending at the configured rate cap; try again shortly.', transport };
+  }
   return { ...(await mailer.sendTestEmail(to)), transport };
 }
 

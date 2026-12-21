@@ -1097,13 +1097,11 @@ export function RailArtifactsIcon() {
   );
 }
 
-/** Stacked frames: everything made, kept. */
-export function RailLibraryIcon() {
+/** A folder: the Files place. */
+export function RailFilesIcon() {
   return (
     <Glyph size={RAIL_GLYPH}>
-      <rect x="2.5" y="5" width="9" height="8.5" rx="1.5" />
-      <path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7" />
-      <path d="m2.5 11.5 2.5-2.5 2 2 1.5-1.5 3 3" />
+      <path d="M2 4.5A1.5 1.5 0 013.5 3h2.4l1.3 1.6h5.3A1.5 1.5 0 0114 6.1v5.4A1.5 1.5 0 0112.5 13h-9A1.5 1.5 0 012 11.5z" />
     </Glyph>
   );
 }

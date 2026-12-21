@@ -348,6 +348,7 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     // No default: $inc needs the field absent or numeric, never null.
     voiceBilledCredits: { type: Number, required: false },
     voiceHoldUserId: { type: String, required: false },
+    voiceCallSlotId: { type: String, required: false },
     voiceHoldApiKeyId: { type: String, required: false },
     voiceMinimumCredits: { type: Number, required: false },
     voiceConnectBy: { type: Date, required: false },
@@ -942,6 +943,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceHoldApiKeyId: '',
           voiceMinimumCredits: '',
           voiceConnectBy: '',
+          voiceCallSlotId: '',
         },
       },
       {
@@ -982,6 +984,8 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       minimumCredits?: number | null;
       /** Billing starts here at the latest, even if no connect signal ever arrives. */
       connectBy?: Date;
+      /** The call's lease in the platform call cap, freed when the call ends. */
+      callSlotId?: string | null;
     }
   ) {
     // Conditional on the hold the bootstrap read: once it is settled (null) or, if it held no reserve
@@ -995,6 +999,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       ...(hold.realtime ? {} : { voiceBilledCredits: '' }),
       ...(hold.minimumCredits ? {} : { voiceMinimumCredits: '' }),
       ...(hold.connectBy ? {} : { voiceConnectBy: '' }),
+      ...(hold.callSlotId ? {} : { voiceCallSlotId: '' }),
     };
     const { matchedCount } = await this.sessionModel.updateOne(
       {
@@ -1015,6 +1020,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           ...(hold.minimumCredits ? { voiceMinimumCredits: hold.minimumCredits } : {}),
           ...(hold.connectBy ? { voiceConnectBy: hold.connectBy } : {}),
           ...(hold.apiKeyId ? { voiceHoldApiKeyId: hold.apiKeyId } : {}),
+          ...(hold.callSlotId ? { voiceCallSlotId: hold.callSlotId } : {}),
           // Realtime holds are billed per response against this marker (server/websocket/voiceSessionEnded.ts).
           ...(hold.realtime ? { voiceBilledCredits: 0 } : {}),
         },

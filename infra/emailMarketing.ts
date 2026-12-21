@@ -50,9 +50,11 @@ export const emailBatchQueueSubscription = subscribeUnlessPreview(
     permissions: [mailBodyPutPermission(appFilesBucket)],
   },
   {
-    // Handler already loops event.Records; report per-record failures instead of
-    // swallowing them so a transient failure is retried/DLQ'd instead of silently acked.
-    batch: { partialResponses: true },
+    // Keep the campaign backlog in SQS. Two invocations with five parallel attempts each need
+    // at most 12.5s of publish slots at the minimum 0.8/s, inside the worker's 20s slot horizon.
+    // A transient failure redelivers the original record; repeated failures still reach the DLQ.
+    batch: { size: 1, partialResponses: true },
+    transform: { eventSourceMapping: { scalingConfig: { maximumConcurrency: 2 } } },
   }
 );
 

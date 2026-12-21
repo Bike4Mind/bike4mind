@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { EmailJobOverallStatus, EmailJobStatus, EmailSendStatus } from '@bike4mind/common';
+import { EmailJobOverallStatus, EmailJobStatus, EmailSendStatus, NewsletterIssueSchema } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 
 // Passthrough so `dispatch` is the raw (event, ctx, logger) handler - the queue is
@@ -79,6 +79,15 @@ vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', async importOrig
 const mockPostSummary = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/email/campaignSlackSummary', () => ({ postCampaignRunSummary: mockPostSummary }));
 
+const mockAcquireSlot = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/utils/mailer/sendRateLimiter', () => ({
+  acquireSendSlot: mockAcquireSlot,
+  CAMPAIGN_RATE_SHARE: 0.8,
+  EMAIL_PUBLISH_RATE_KEY: 'email-publish-rate',
+  SendRateDeferredError: class SendRateDeferredError extends Error {},
+}));
+import { SendRateDeferredError } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
+
 const mockLogger = {
   info: vi.fn(),
   warn: vi.fn(),
@@ -90,6 +99,8 @@ const mockLogger = {
 import { buildSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import { dispatch } from './emailBatch';
 import { PREVIEW_TRACKING_TOKEN, renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
+import { renderNewsletterIssue } from '@bike4mind/server-utils/email/newsletter/renderNewsletterIssue';
+import { SAMPLE_ISSUE, SAMPLE_RENDER_OPTIONS } from '@bike4mind/server-utils/email/newsletter/__fixtures__/sampleIssue';
 
 function makeSqsEvent(messages: Array<{ messageId: string; body: Record<string, unknown> }>) {
   return {
@@ -191,6 +202,7 @@ describe('emailBatch delivery through the event bus', () => {
     sendMocks.markSendAccepted.mockResolvedValue(true);
     sendMocks.markQueued.mockResolvedValue(true);
     sendMocks.publish.mockResolvedValue({ FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] });
+    mockAcquireSlot.mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -263,6 +275,49 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sent.body).not.toContain('/api/email/track/click/');
     expect(sent.text).toBe(`View online: ${url}`);
     expect(sent.body).not.toContain('evil.example');
+  });
+
+  it('sends a rendered newsletter issue exactly as the shared preview renders it', async () => {
+    const issue = renderNewsletterIssue(NewsletterIssueSchema.parse(SAMPLE_ISSUE), SAMPLE_RENDER_OPTIONS);
+    const template = {
+      id: 'template-1',
+      subject: issue.subject,
+      preheader: issue.preheader,
+      htmlContent: issue.html,
+      textContent: issue.text,
+    };
+    const job = {
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: new Map<string, string>(),
+      computedVariables: [{ key: 'offerEndsAt', kind: 'offerEndsAt' as const, offsetHours: 48 }],
+      startedAt: new Date('2026-03-01T10:15:00Z'),
+    };
+    mockFindJobById.mockResolvedValue(job);
+    mockFindTemplateById.mockResolvedValue(template);
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+    const sent = sendMocks.publish.mock.calls[0][0];
+
+    const preview = await renderCampaignForRecipient({
+      job,
+      template: template as never,
+      recipientId: 'user-1',
+      recipientType: 'user',
+      email: 'to@example.org',
+      trackingToken: PREVIEW_TRACKING_TOKEN,
+      baseUrl: 'https://app.example.com',
+      sendStartedAt: job.startedAt,
+    });
+    const swap = (value: string) => value.split(PREVIEW_TRACKING_TOKEN).join('tok-1');
+
+    expect(sent.subject).toBe(swap(preview.subject));
+    expect(sent.body).toBe(swap(preview.html));
+    expect(sent.text).toBe(swap(preview.text));
+    expect(sent.body + sent.text).not.toContain('{{');
+    expect(sent.body).toContain('2026-03-03 10:15 UTC');
+    expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1"');
+    expect(sent.body.split(issue.preheader)).toHaveLength(2);
   });
 
   it('sends with the job subject override in place of the template subject', async () => {
@@ -575,6 +630,80 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sendMocks.publish).not.toHaveBeenCalled();
     expect(sendMocks.markQueued).not.toHaveBeenCalled();
     expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+  });
+
+  it('paces each publish on the publish-rate key before claiming the attempt', async () => {
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(mockAcquireSlot).toHaveBeenCalledExactlyOnceWith({
+      key: 'email-publish-rate',
+      maxWaitMs: 20_000,
+      rateShare: 0.8,
+    });
+    expect(mockAcquireSlot.mock.invocationCallOrder[0]).toBeLessThan(
+      sendMocks.claimForSend.mock.invocationCallOrder[0]
+    );
+    expect(sendMocks.publish).toHaveBeenCalledOnce();
+  });
+
+  it('redelivers a pace-deferred attempt without claiming it or recording a send failure', async () => {
+    mockAcquireSlot.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+
+    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+    expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+  });
+
+  it('redelivers the original record and only publishes the deferred attempt on retry', async () => {
+    const event = makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1', 'attempt-2']) }]);
+    const queued = new Set<string>();
+    mockFindAttemptById.mockImplementation(async (id: string) =>
+      pendingAttempt({ id, ...(queued.has(id) && { status: EmailSendStatus.QUEUED }) })
+    );
+    sendMocks.markQueued.mockImplementation(async (id: string) => {
+      queued.add(id);
+      return true;
+    });
+    mockAcquireSlot.mockResolvedValueOnce(0).mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+
+    await expect(dispatch(event, {} as never, mockLogger)).resolves.toEqual({
+      batchItemFailures: [{ itemIdentifier: 'msg-1' }],
+    });
+    expect([...queued]).toEqual(['attempt-1']);
+
+    await expect(dispatch(event, {} as never, mockLogger)).resolves.toEqual({ batchItemFailures: [] });
+    expect([...queued]).toEqual(['attempt-1', 'attempt-2']);
+    expect(sendMocks.publish.mock.calls).toEqual([
+      [expect.objectContaining({ ref: { kind: 'emailAttempt', attemptId: 'attempt-1' } })],
+      [expect.objectContaining({ ref: { kind: 'emailAttempt', attemptId: 'attempt-2' } })],
+    ]);
+  });
+
+  it('stops taking slots once the invocation runs short of time and leaves the rest unclaimed for redelivery', async () => {
+    const result = dispatch(
+      makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1']) }]),
+      { getRemainingTimeInMillis: () => 25_000 } as never,
+      mockLogger
+    );
+    await vi.runAllTimersAsync();
+
+    await expect(result).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+    expect(mockAcquireSlot).not.toHaveBeenCalled();
+    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+  });
+
+  it('bounds each slot wait by the time the invocation has left', async () => {
+    const result = dispatch(
+      makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1']) }]),
+      { getRemainingTimeInMillis: () => 40_000 } as never,
+      mockLogger
+    );
+    await vi.runAllTimersAsync();
+
+    await expect(result).resolves.toEqual({ batchItemFailures: [] });
+    expect(mockAcquireSlot).toHaveBeenCalledWith(expect.objectContaining({ maxWaitMs: 10_000 }));
   });
 
   it('skips an attempt that moved on before it could be claimed', async () => {
