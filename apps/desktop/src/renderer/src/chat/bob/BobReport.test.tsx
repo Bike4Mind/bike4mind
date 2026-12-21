@@ -401,4 +401,23 @@ describe('BobReport', () => {
     expect(calls[1].batchId).toBe(calls[0].batchId);
     expect(byTestId('bob-report-batch-note')?.textContent).toBe('Re-checked 2 of 2.');
   });
+
+  it('marks a signed-in run and hides share and re-check but keeps download', async () => {
+    const api = fakeApi({ report: vi.fn(async () => ({ ok: true as const, run: fullRun({ signedIn: true }) })) });
+    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await flush();
+    expect(byTestId('bob-report-signed-in-badge')?.textContent).toBe('Read signed in');
+    expect(byTestId('bob-report-share')).toBeNull();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).toBeNull();
+    expect(byTestId('bob-report-recheck-all-btn')).toBeNull();
+    expect(byTestId('bob-download-md-btn')).not.toBeNull();
+  });
+
+  it('keeps the badge off and the actions on for an ordinary run', async () => {
+    await mount(<BobReport runId={RUN_ID} api={fakeApi()} />);
+    await flush();
+    expect(byTestId('bob-report-signed-in-badge')).toBeNull();
+    expect(byTestId('bob-report-share')).not.toBeNull();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).not.toBeNull();
+  });
 });

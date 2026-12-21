@@ -43,6 +43,7 @@ import {
 import { ArchiveIcon, CloseIcon, MoreIcon, PenIcon, ReloadIcon, StarIcon, TrashIcon } from '../icons';
 import { thinScrollbarSx } from '../layout';
 import { useMenuDismiss } from '../rail/useMenuDismiss';
+import { BobSignedInBadge } from './BobSignedInBadge';
 import { BOB_RADIUS, bobScopeVars } from './bobStyles';
 import { siteHost } from './siteHost';
 
@@ -295,6 +296,7 @@ function HistoryRow({
           {rowSubtitle(row, reading)}
         </Typography>
       </Box>
+      {row.signedIn === true && <BobSignedInBadge testId="bob-history-row-signed-in" label="Signed in" />}
       {row.favorite && (
         <Box
           sx={{ display: 'flex', color: 'var(--bob-accent)', px: 0.25 }}
@@ -851,7 +853,11 @@ export function BobSidebar({
             sx={{ width: '26rem', maxWidth: '100%', borderRadius: BOB_RADIUS.lg }}
           >
             <DialogTitle>Delete this report?</DialogTitle>
-            <DialogContent>{`${rowTitle(deleting.row)} is removed for good, here and on the web.`}</DialogContent>
+            <DialogContent data-testid="bob-history-delete-text">
+              {deleting.row.signedIn === true
+                ? `${rowTitle(deleting.row)} is removed for good, and the pages Bob uploaded while reading it signed in are deleted with it.`
+                : `${rowTitle(deleting.row)} is removed for good, here and on the web.`}
+            </DialogContent>
             <DialogActions>
               <Button
                 color="danger"
