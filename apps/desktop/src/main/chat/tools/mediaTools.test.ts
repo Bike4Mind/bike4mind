@@ -262,6 +262,23 @@ describe('generate_image', () => {
     expect(h.media).toHaveLength(1);
   });
 
+  it('uploads and counts a reference given twice only once', async () => {
+    const h = await harness();
+    const path = join(h.root, 'photo.png');
+    await writeFile(path, PNG_BYTES);
+    const references = { referenceImagePaths: ['photo.png', path, 'photo.png'] };
+
+    const approval = await generateImageTool.approval!({ prompt: 'x', ...references }, h.context);
+    expect(approval.detail.split(path)).toHaveLength(2);
+    await runGeneration(h, 'x', references);
+
+    expect(h.client.uploadFile).toHaveBeenCalledTimes(1);
+    expect(h.client.createImageJob).toHaveBeenCalledWith(
+      expect.objectContaining({ inputs: [{ role: 'reference', file_id: UPLOADED_FILE_ID }] }),
+      expect.any(String)
+    );
+  });
+
   it('takes an image made earlier in the conversation as a reference, by its id', async () => {
     const h = await harness();
     const id = await generate(h);

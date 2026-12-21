@@ -186,16 +186,18 @@ async function prepareImage(input: Record<string, unknown>, context: ToolContext
   const media = requireMedia(context);
   const prompt = requireString(input, 'prompt');
   const references: InputImage[] = [];
+  // Keyed on the resolved path, so one file named two ways is uploaded and counted once.
+  const add = (image: InputImage | undefined) => {
+    if (image && !references.some(seen => seen.kind === image.kind && seen.path === image.path)) references.push(image);
+  };
   for (const reference of stringList(input, 'referenceAttachedImages')) {
-    references.push(await resolveAttachedImage(reference, media));
+    add(await resolveAttachedImage(reference, media));
   }
   for (const id of stringList(input, 'referenceGeneratedImages')) {
-    const image = await resolveInputImage(id, undefined, context, media.store);
-    if (image) references.push(image);
+    add(await resolveInputImage(id, undefined, context, media.store));
   }
   for (const path of stringList(input, 'referenceImagePaths')) {
-    const image = await resolveInputImage(undefined, path, context, media.store);
-    if (image) references.push(image);
+    add(await resolveInputImage(undefined, path, context, media.store));
   }
   const model = await resolveImageModel(media, optionalString(input, 'model'), references.length);
   return { prompt, model, size: optionalString(input, 'size'), references };
