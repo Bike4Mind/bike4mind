@@ -305,7 +305,8 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       }
       const platformEndUser = resolvePlatformEndUser(body.end_user_id, { userId, apiKeyInfo });
 
-      // A desktop loop run tags its calls so their credits count toward its loop's budgets.
+      // A desktop loop run tags its calls so their credits count toward its loop's budgets. Only completions
+      // through this route carry the tag; spend on other billed routes is not attributed to the run.
       const loopRunId = await resolveLoopRunTag(headers[LOOP_RUN_HEADER.toLowerCase()], userId, !!apiKeyInfo, logger);
       timing?.phase('rateLimited');
       logger.updateMetadata({ userId, model: body.model, apiKeyId: apiKeyInfo?.keyId });
