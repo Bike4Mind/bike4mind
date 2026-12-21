@@ -288,7 +288,17 @@ function remainingExportTime(expiresAt: number, limitMs = EXPORT_MAX_TIME_MS): n
 
 export type AdminUsersExportRow = Pick<
   IUserObject,
-  'name' | 'username' | 'email' | 'createdAt' | 'isAdmin' | 'isBanned'
+  | 'name'
+  | 'username'
+  | 'email'
+  | 'createdAt'
+  | 'isAdmin'
+  | 'isBanned'
+  | 'emailVerified'
+  | 'lastActiveAt'
+  | 'firstValueAt'
+  | 'isInternal'
+  | 'isSynthetic'
 > & {
   id: string;
   organizationName: string | null;
@@ -322,6 +332,11 @@ async function readAdminUsersExport(filter: AdminUsersFilter, now: Date, expires
         createdAt: 1,
         isAdmin: 1,
         isBanned: 1,
+        emailVerified: 1,
+        lastActiveAt: 1,
+        firstValueAt: 1,
+        isInternal: 1,
+        isSynthetic: 1,
         organizationId: 1,
         loginCount: { $size: { $ifNull: ['$loginRecords', []] } },
         lastLoginAt: { $max: '$loginRecords.loginTime' },

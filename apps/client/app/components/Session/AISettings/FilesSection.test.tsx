@@ -288,6 +288,28 @@ describe('FilesSection message-scoped files', () => {
     expect(mockInvalidateQueries).not.toHaveBeenCalled();
   });
 
+  it('names the remove button after its file, keeping &, / and quotes literal', () => {
+    // An icon-only button needs an accessible name; the name is built from the file's own text.
+    const name = 'A/B & "C".txt';
+    workBenchFiles = [fab('w1', name)];
+
+    renderPanel();
+
+    const btn = screen.getByRole('button', { name: `Remove ${name} from this chat` });
+    expect(btn.getAttribute('data-testid')).toBe('files-section-remove-btn-w1');
+    fireEvent.click(btn);
+    expect(mockRemove).toHaveBeenCalledWith(expect.anything(), 'w1');
+  });
+
+  it('names the remove button with the full file name, not the truncated row label', () => {
+    const name = 'quarterly-board-review-notes-final-v2.pdf';
+    workBenchFiles = [fab('w2', name)];
+
+    renderPanel();
+
+    expect(screen.getByRole('button', { name: `Remove ${name} from this chat` })).toBeTruthy();
+  });
+
   it('renders distinct reprocess testids when the same file id appears in both lists', () => {
     // Locks the fix: handleReprocessFile treats a file as possibly present in both the
     // system and workbench lists, so an unsuffixed testid would collide and getByTestId

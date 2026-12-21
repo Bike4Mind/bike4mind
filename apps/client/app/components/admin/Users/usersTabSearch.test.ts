@@ -210,6 +210,38 @@ describe('created-at window params', () => {
   });
 });
 
+describe('account-type and activity window params', () => {
+  const search = {
+    internal: 'yes',
+    synthetic: 'no',
+    lastActiveFrom: '2026-01-01T00:00:00.000Z',
+    lastActiveTo: '2026-01-08T00:00:00.000Z',
+    firstValueFrom: '2025-12-01T00:00:00.000Z',
+    firstValueTo: '2026-01-01T00:00:00.000Z',
+  };
+
+  it('round-trips through the URL as part of the view', () => {
+    const view = usersViewFromSearch(search);
+    expect(view).toMatchObject({
+      isInternal: 'yes',
+      isSynthetic: 'no',
+      lastActiveFrom: search.lastActiveFrom,
+      lastActiveTo: search.lastActiveTo,
+      firstValueFrom: search.firstValueFrom,
+      firstValueTo: search.firstValueTo,
+    });
+    expect(usersViewToSearch({ ...DEFAULT_USERS_PARAMS, ...view })).toMatchObject(search);
+  });
+
+  it('drops invalid values and counts each window once', () => {
+    expect(usersViewFromSearch({ page: 1, internal: 'maybe', lastActiveFrom: '2026-01-01' })).toMatchObject({
+      isInternal: undefined,
+      lastActiveFrom: undefined,
+    });
+    expect(countActiveFilters({ ...DEFAULT_USERS_PARAMS, ...usersViewFromSearch(search) })).toBe(4);
+  });
+});
+
 describe('AI advisory link', () => {
   it('accepts only the abuse verdict', () => {
     expect(USERS_SEARCH_PARSERS.aiVerdict('abuse')).toBe('abuse');

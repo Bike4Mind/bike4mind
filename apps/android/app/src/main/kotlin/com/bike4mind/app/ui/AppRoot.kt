@@ -269,7 +269,7 @@ fun AppRoot(
             }
             openStudio -> ScreenScope(key = Screen.Studio(graph)) {
                 BackHandler { openStudio = false }
-                MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
+                MediaGalleryRoute(graph = graph, onBack = { openStudio = false })
             }
             else -> panes.Panes {
                 ListDetailLayout(twoPane = twoPane, list = { Sessions() }, detail = shownChat?.let { chat -> { Chat(chat) } })

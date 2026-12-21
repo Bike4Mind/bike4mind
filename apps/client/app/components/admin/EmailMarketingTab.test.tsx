@@ -13,6 +13,7 @@ vi.mock('./email/EmailJobsPanel', () => ({
     />
   ),
 }));
+vi.mock('./email/AudienceCensusCard', () => ({ default: () => <div data-testid="email-audience-panel-stub" /> }));
 const router = vi.hoisted(() => ({ search: {} as Record<string, unknown>, navigate: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({
   useSearch: () => router.search,
@@ -62,6 +63,16 @@ describe('EmailMarketingTab', () => {
 
     fireEvent.click(templates);
     expect(screen.getByTestId('email-templates-panel-stub')).toBeInTheDocument();
+  });
+
+  it('shows the audience census only on the audience view', () => {
+    renderTab();
+    expect(screen.queryByTestId('email-audience-panel-stub')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('email-marketing-views-audience-btn'));
+    expect(screen.getByTestId('email-audience-panel-stub')).toBeInTheDocument();
+    expect(screen.queryByTestId('email-templates-panel-stub')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('email-campaigns-panel-stub')).not.toBeInTheDocument();
   });
 
   it('opens a linked campaign at its section, then clears the link from the URL', () => {

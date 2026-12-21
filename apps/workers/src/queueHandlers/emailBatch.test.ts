@@ -77,6 +77,15 @@ vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', async importOrig
 const mockPostSummary = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/email/campaignSlackSummary', () => ({ postCampaignRunSummary: mockPostSummary }));
 
+const mockAcquireSlot = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/utils/mailer/sendRateLimiter', () => ({
+  acquireSendSlot: mockAcquireSlot,
+  CAMPAIGN_RATE_SHARE: 0.8,
+  EMAIL_PUBLISH_RATE_KEY: 'email-publish-rate',
+  SendRateDeferredError: class SendRateDeferredError extends Error {},
+}));
+import { SendRateDeferredError } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
+
 const mockLogger = {
   info: vi.fn(),
   warn: vi.fn(),
@@ -188,6 +197,7 @@ describe('emailBatch delivery through the event bus', () => {
     sendMocks.markSendAccepted.mockResolvedValue(true);
     sendMocks.markQueued.mockResolvedValue(true);
     sendMocks.publish.mockResolvedValue({ FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] });
+    mockAcquireSlot.mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -469,6 +479,80 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sendMocks.publish).not.toHaveBeenCalled();
     expect(sendMocks.markQueued).not.toHaveBeenCalled();
     expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+  });
+
+  it('paces each publish on the publish-rate key before claiming the attempt', async () => {
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(mockAcquireSlot).toHaveBeenCalledExactlyOnceWith({
+      key: 'email-publish-rate',
+      maxWaitMs: 20_000,
+      rateShare: 0.8,
+    });
+    expect(mockAcquireSlot.mock.invocationCallOrder[0]).toBeLessThan(
+      sendMocks.claimForSend.mock.invocationCallOrder[0]
+    );
+    expect(sendMocks.publish).toHaveBeenCalledOnce();
+  });
+
+  it('redelivers a pace-deferred attempt without claiming it or recording a send failure', async () => {
+    mockAcquireSlot.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+
+    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+    expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+  });
+
+  it('redelivers the original record and only publishes the deferred attempt on retry', async () => {
+    const event = makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1', 'attempt-2']) }]);
+    const queued = new Set<string>();
+    mockFindAttemptById.mockImplementation(async (id: string) =>
+      pendingAttempt({ id, ...(queued.has(id) && { status: EmailSendStatus.QUEUED }) })
+    );
+    sendMocks.markQueued.mockImplementation(async (id: string) => {
+      queued.add(id);
+      return true;
+    });
+    mockAcquireSlot.mockResolvedValueOnce(0).mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+
+    await expect(dispatch(event, {} as never, mockLogger)).resolves.toEqual({
+      batchItemFailures: [{ itemIdentifier: 'msg-1' }],
+    });
+    expect([...queued]).toEqual(['attempt-1']);
+
+    await expect(dispatch(event, {} as never, mockLogger)).resolves.toEqual({ batchItemFailures: [] });
+    expect([...queued]).toEqual(['attempt-1', 'attempt-2']);
+    expect(sendMocks.publish.mock.calls).toEqual([
+      [expect.objectContaining({ ref: { kind: 'emailAttempt', attemptId: 'attempt-1' } })],
+      [expect.objectContaining({ ref: { kind: 'emailAttempt', attemptId: 'attempt-2' } })],
+    ]);
+  });
+
+  it('stops taking slots once the invocation runs short of time and leaves the rest unclaimed for redelivery', async () => {
+    const result = dispatch(
+      makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1']) }]),
+      { getRemainingTimeInMillis: () => 25_000 } as never,
+      mockLogger
+    );
+    await vi.runAllTimersAsync();
+
+    await expect(result).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+    expect(mockAcquireSlot).not.toHaveBeenCalled();
+    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+  });
+
+  it('bounds each slot wait by the time the invocation has left', async () => {
+    const result = dispatch(
+      makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1']) }]),
+      { getRemainingTimeInMillis: () => 40_000 } as never,
+      mockLogger
+    );
+    await vi.runAllTimersAsync();
+
+    await expect(result).resolves.toEqual({ batchItemFailures: [] });
+    expect(mockAcquireSlot).toHaveBeenCalledWith(expect.objectContaining({ maxWaitMs: 10_000 }));
   });
 
   it('skips an attempt that moved on before it could be claimed', async () => {
