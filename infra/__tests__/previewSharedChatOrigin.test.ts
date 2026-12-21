@@ -236,8 +236,7 @@ describe('ChatCompletion wiring for the shared preview load balancer', () => {
   });
 
   it('admits the shared load balancer to the stage app security group on the container port', () => {
-    expect(squashed).toContain("new aws.ec2.SecurityGroupRule( 'ChatCompletionAlbToTask'");
-    expect(squashed).toContain('{ deleteBeforeReplace: true }');
+    expect(squashed).toContain("new aws.ec2.SecurityGroupRule('ChatCompletionAlbToAppTask'");
     expect(squashed).toContain('securityGroupId: appSecurityGroup.id');
     expect(squashed).toContain('sharedListenerTarget.loadBalancer.securityGroups');
     expect(squashed).toContain('aws.lb.getListenerOutput({ arn: listenerArn }).loadBalancerArn');
@@ -245,7 +244,7 @@ describe('ChatCompletion wiring for the shared preview load balancer', () => {
 
   it('keeps the default group rule on own-load-balancer stages so pre-move tasks stay reachable', () => {
     expect(squashed).toContain(
-      "if (vpcId && !sharedListenerTarget) { new aws.ec2.SecurityGroupRule( 'ChatCompletionAlbToDefaultTask'"
+      "if (vpcId && !sharedListenerTarget) { new aws.ec2.SecurityGroupRule('ChatCompletionAlbToTask', {"
     );
     expect(squashed).toContain('securityGroupId: transitionalDefaultSecurityGroupIds(vpcId).apply(ids => ids[0])');
   });

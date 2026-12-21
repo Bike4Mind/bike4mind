@@ -612,43 +612,32 @@ if (!$dev) {
   // service. A top-level path because routing is by prefix and Next serves /api/v1/sessions/*.
   router.route(`${routePrefix}/api/v1/turns`, originUrl);
 
-  let appTaskIngress: aws.ec2.SecurityGroupRule | undefined;
   if (appSecurityGroup) {
-    // Keeps the original URN, so stages that held this rule on the default group move it: the old
-    // rule must go before the app-group copy is created or EC2 rejects it as a duplicate.
-    appTaskIngress = new aws.ec2.SecurityGroupRule(
-      'ChatCompletionAlbToTask',
-      {
-        type: 'ingress',
-        protocol: 'tcp',
-        fromPort: 8080,
-        toPort: 8080,
-        securityGroupId: appSecurityGroup.id,
-        sourceSecurityGroupId: sharedListenerTarget
-          ? sharedListenerTarget.loadBalancer.securityGroups.apply(sgs => sgs[0])
-          : chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
-        description: 'ChatCompletion ALB to task :8080 (health checks + traffic)',
-      },
-      { deleteBeforeReplace: true }
-    );
+    new aws.ec2.SecurityGroupRule('ChatCompletionAlbToAppTask', {
+      type: 'ingress',
+      protocol: 'tcp',
+      fromPort: 8080,
+      toPort: 8080,
+      securityGroupId: appSecurityGroup.id,
+      sourceSecurityGroupId: sharedListenerTarget
+        ? sharedListenerTarget.loadBalancer.securityGroups.apply(sgs => sgs[0])
+        : chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
+      description: 'ChatCompletion ALB to task :8080 (health checks + traffic)',
+    });
   }
 
-  // Tasks from before the move carry only the default group and must stay reachable while ECS
-  // rolls them. Ordered after the app-group rule so the old rule is gone before this one is made.
+  // Same name and inputs as before the app group existed, so it is kept, not replaced: tasks from
+  // before the move carry only the default group and must stay reachable while ECS rolls them.
   // Remove together with transitionalDefaultSecurityGroupIds.
   if (vpcId && !sharedListenerTarget) {
-    new aws.ec2.SecurityGroupRule(
-      'ChatCompletionAlbToDefaultTask',
-      {
-        type: 'ingress',
-        protocol: 'tcp',
-        fromPort: 8080,
-        toPort: 8080,
-        securityGroupId: transitionalDefaultSecurityGroupIds(vpcId).apply(ids => ids[0]),
-        sourceSecurityGroupId: chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
-        description: 'ChatCompletion ALB to task :8080 (health checks + traffic)',
-      },
-      { dependsOn: appTaskIngress ? [appTaskIngress] : [] }
-    );
+    new aws.ec2.SecurityGroupRule('ChatCompletionAlbToTask', {
+      type: 'ingress',
+      protocol: 'tcp',
+      fromPort: 8080,
+      toPort: 8080,
+      securityGroupId: transitionalDefaultSecurityGroupIds(vpcId).apply(ids => ids[0]),
+      sourceSecurityGroupId: chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
+      description: 'ChatCompletion ALB to task :8080 (health checks + traffic)',
+    });
   }
 }
