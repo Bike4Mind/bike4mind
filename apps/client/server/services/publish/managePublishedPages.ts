@@ -24,6 +24,7 @@ import {
   type PublishUser,
 } from '@server/services/publish';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
+import { organizationAudience } from './organizationAudience';
 import { mayManagePublication, ownerLivePublicationsFilter, type ControlledPublication } from './publicationControl';
 import { consumePublishAction } from './publishRateLimit';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
@@ -253,7 +254,15 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     // Same scope-tier policy as publish, so PATCH can't set a tier-invalid visibility.
     const viz = resolveVisibility(artifact.tier, patch.visibility);
     if (!viz.ok) fail(BadRequestError, 'invalid_override', viz.error, viz.code);
+    const audience = await organizationAudience({
+      tier: artifact.tier,
+      visibility: patch.visibility,
+      ownerId: artifact.ownerId,
+      current: artifact.visibility === 'organization' ? artifact.organizationId : null,
+    });
+    if (!audience.ok) fail(BadRequestError, 'invalid_override', audience.error, audience.code);
     artifact.visibility = patch.visibility;
+    artifact.organizationId = audience.organizationId;
     if (artifact.visibility === 'public') {
       await assertPublicationPublicLink({
         tier: artifact.tier,

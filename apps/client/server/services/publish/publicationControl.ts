@@ -42,6 +42,12 @@ async function loadOrgRoster(orgId: string): Promise<OrgRoleSubject | null> {
   };
 }
 
+/** Whether the user is a member (owner, admin, billing manager or member) of the organization. */
+export async function isOrganizationMember(orgId: string, userId: string): Promise<boolean> {
+  const org = await loadOrgRoster(orgId);
+  return !!org && organizationMemberRole(org, userId) !== null;
+}
+
 /**
  * The owner holds a publication while it is theirs to hold: always for user and project tiers, and
  * for the organization tier only while they are still a member of that org. A departure does not
@@ -51,8 +57,7 @@ async function loadOrgRoster(orgId: string): Promise<OrgRoleSubject | null> {
 export async function ownerHoldsPublication(artifact: ControlledPublication, userId: string): Promise<boolean> {
   if (artifact.ownerId !== userId) return false;
   if (artifact.tier !== 'organization') return true;
-  const org = await loadOrgRoster(artifact.scopeId);
-  return !!org && organizationMemberRole(org, userId) !== null;
+  return isOrganizationMember(artifact.scopeId, userId);
 }
 
 /**

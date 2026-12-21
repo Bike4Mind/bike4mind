@@ -616,6 +616,10 @@ export const PublishedArtifactSchema = z.object({
   tags: PublishTagsSchema.prefault([]),
 
   visibility: VisibilitySchema.prefault('private'),
+  /** The organization an `organization`-visible user or project page is shared with, recorded when
+   *  the page moves to that visibility (organizationAudience.ts). Null otherwise; an organization-tier
+   *  page is shared with its scopeId. */
+  organizationId: z.string().nullable().optional(),
   /** Group id a viewer must belong to when gated cross-scope. */
   gatedToGroupId: z.string().optional(),
 

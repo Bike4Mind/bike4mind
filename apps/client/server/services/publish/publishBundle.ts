@@ -4,6 +4,7 @@ import {
   publishedContentSnapshotFilter,
 } from '@bike4mind/server-utils/services/publish/currentIndex';
 import { assertPublicationPublicLink, type PublicationCredential } from '@server/services/publish/organizationPolicy';
+import { organizationAudience } from '@server/services/publish/organizationAudience';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
@@ -526,7 +527,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     deletedAt: null,
   })
     .select(
-      'publicId publishedAt ownerId lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
+      'publicId publishedAt ownerId lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
     )
     .lean<{
       publicId: string;
@@ -539,6 +540,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
       accessGate?: unknown;
       visibility?: string;
+      organizationId?: string | null;
       shareTokens?: PublishedArtifactShareToken[];
       source?: { artifactId?: string };
       v1ArtifactId?: string;
@@ -561,6 +563,13 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   // with live share links is publicly reachable whatever its visibility, so it is checked too.
   if (manifest.visibility === 'public' || (previous?.shareTokens?.length && liveShareTokens(previous).length > 0))
     await assertPublicationPublicLink({ ...manifest, ownerId: previous?.ownerId ?? user.id, credential });
+  const audience = await organizationAudience({
+    tier: manifest.tier,
+    visibility: viz.visibility,
+    ownerId: previous?.ownerId ?? user.id,
+    current: previous?.visibility === 'organization' ? previous.organizationId : null,
+  });
+  if (!audience.ok) throw new BadRequestError(audience.error, { errorCode: audience.code });
 
   // 3a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
   // survive in version history (served later via ?v={sha}). Read here because what it archives
@@ -848,6 +857,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       // Same add-only rule as tags: a re-publish that omits it keeps the stored image; PATCH clears it.
       ...(shareImageUrl ? { shareImageUrl } : {}),
       visibility: manifest.visibility,
+      organizationId: audience.organizationId,
       // Same de-arm as PATCH: a later public re-publish must not re-list the page on its own.
       ...(manifest.visibility !== 'public' && { listedInExplore: false }),
       gatedToGroupId: manifest.gatedToGroupId,

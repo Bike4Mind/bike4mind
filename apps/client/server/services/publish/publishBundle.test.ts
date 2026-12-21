@@ -23,6 +23,7 @@ const m = vi.hoisted(() => ({
   createConfirmation: vi.fn(),
   deleteFile: vi.fn(),
   anyTemporarySession: vi.fn(),
+  audience: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/sessions/temporarySessionGuard', () => ({
@@ -62,6 +63,7 @@ function projectGated(doc: unknown, fields: string): unknown {
 vi.mock('@server/services/publish/organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.policy(...a),
 }));
+vi.mock('@server/services/publish/organizationAudience', () => ({ organizationAudience: m.audience }));
 vi.mock('@server/services/publish/checkPublishQuota', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
   return { ...actual, checkPublishQuota: (...a: unknown[]) => m.quota(...a) };
@@ -108,6 +110,10 @@ const failure = async (p: Promise<unknown>) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.audience.mockImplementation(async (page: { tier: string; visibility: string }) => ({
+    ok: true,
+    organizationId: page.visibility === 'organization' && page.tier !== 'organization' ? 'org_owner' : null,
+  }));
   m.findOne.mockReset().mockReturnValue(null);
   m.findOneAndUpdate.mockReset().mockReturnValue({ visibility: 'private', publicId: 'pub1' });
   m.download.mockReset();
@@ -364,6 +370,42 @@ describe('finalizeBundle', () => {
     m.findOne.mockReturnValue({ publicId: 'p', ownerId: 'page-owner', publishedAt: new Date(), size: {} });
     await run({ user: { ...user, isAdmin: true }, credential });
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
+  });
+
+  it('records the org a personal page published at organization visibility is shared with', async () => {
+    setDraft(manifest({ visibility: 'organization' }));
+    await run();
+    expect(m.audience).toHaveBeenCalledWith({
+      tier: 'user',
+      visibility: 'organization',
+      ownerId: 'owner1',
+      current: null,
+    });
+    const set = (m.findOneAndUpdate.mock.calls[0][1] as { $set: Record<string, unknown> }).$set;
+    expect(set).toMatchObject({ visibility: 'organization', organizationId: 'org_owner' });
+  });
+
+  it('keeps the org of a republished page that is already organization-visible, under its owner', async () => {
+    setDraft(manifest({ visibility: 'organization' }));
+    m.findOne.mockReturnValue({
+      publicId: 'p',
+      ownerId: 'page-owner',
+      publishedAt: new Date(),
+      size: {},
+      visibility: 'organization',
+      organizationId: 'org_a',
+    });
+    await run({ user: { ...user, isAdmin: true } });
+    expect(m.audience).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', current: 'org_a' }));
+  });
+
+  it('refuses organization visibility with 400 invalid_override when the owner has no org, writing nothing', async () => {
+    m.audience.mockResolvedValueOnce({ ok: false, code: 'invalid_override', error: 'no org' });
+    setDraft(manifest({ visibility: 'organization' }));
+    const err = await failure(run());
+    expect(err?.statusCode).toBe(400);
+    expect(codeOf(err)).toBe('invalid_override');
+    expect(m.findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('answers 409 slug_taken when a create-only draft finds a page that appeared after the upload', async () => {

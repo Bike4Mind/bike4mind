@@ -36,6 +36,7 @@ import { consumePublishAction } from './publishRateLimit';
 import { enforceExposureCeiling, pageAudience } from './exposureCeiling';
 import { renderArtifactIndexHtml } from './renderArtifactHtml';
 import { resolveVisibility } from './resolveVisibility';
+import { organizationAudience } from './organizationAudience';
 import {
   ReactArtifactTranspileError,
   UnsupportedReactDependencyError,
@@ -201,7 +202,11 @@ async function writePage(
   input: Omit<PublishCommon, 'content'> & {
     slug: string;
     previous: PreviousPage | null;
-    settings: { visibility: PublishVisibility; accessGate: StoredAccessGate | null } | null;
+    settings: {
+      visibility: PublishVisibility;
+      organizationId: string | null;
+      accessGate: StoredAccessGate | null;
+    } | null;
     page: Awaited<ReturnType<typeof renderPage>>;
   }
 ): Promise<PublishedPage> {
@@ -282,6 +287,7 @@ async function writePage(
       ...(settings
         ? {
             visibility: settings.visibility,
+            organizationId: settings.organizationId,
             commentPolicy: 'none' as const,
             ...(settings.accessGate ? { accessGate: settings.accessGate } : {}),
           }
@@ -392,6 +398,8 @@ export async function publishStoredArtifact(
   }
   const viz = resolveVisibility('user', input.visibility);
   if (!viz.ok) throw new UnprocessableEntityError(viz.error);
+  const audience = await organizationAudience({ tier: 'user', visibility: viz.visibility, ownerId: user.id });
+  if (!audience.ok) throw new UnprocessableEntityError(audience.error);
   const accessGate = input.accessGate ? await buildAccessGate(input.accessGate) : null;
 
   if (viz.visibility === 'public') {
@@ -434,7 +442,7 @@ export async function publishStoredArtifact(
     logger,
     slug,
     previous: null,
-    settings: { visibility: viz.visibility, accessGate },
+    settings: { visibility: viz.visibility, organizationId: audience.organizationId, accessGate },
     page,
   });
 }
