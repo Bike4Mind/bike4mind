@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentExecutionModel, Inbox, Loop, LoopDirective, LoopEvent, WorkItem } from '@bike4mind/database';
+import { AgentExecutionModel, Inbox, Loop, LoopDirective, LoopEvent, LoopMirror, WorkItem } from '@bike4mind/database';
 import migration, { ensureIndexes, LOOP_INDEXES } from './20261209130410_ensure-loop-indexes';
 
 const models = [
@@ -9,6 +9,7 @@ const models = [
   [Loop, LOOP_INDEXES.loop],
   [LoopEvent, LOOP_INDEXES.loopEvent],
   [LoopDirective, LOOP_INDEXES.loopDirective],
+  [LoopMirror, LOOP_INDEXES.loopMirror],
 ] as const;
 
 afterEach(() => vi.restoreAllMocks());

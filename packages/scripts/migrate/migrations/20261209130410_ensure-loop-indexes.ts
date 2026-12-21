@@ -1,5 +1,5 @@
 import type { Model } from 'mongoose';
-import { AgentExecutionModel, Inbox, Loop, LoopDirective, LoopEvent, WorkItem } from '@bike4mind/database';
+import { AgentExecutionModel, Inbox, Loop, LoopDirective, LoopEvent, LoopMirror, WorkItem } from '@bike4mind/database';
 import { type MigrationFile } from './index';
 
 type IndexKey = Record<string, 1 | -1>;
@@ -27,13 +27,14 @@ export const ensureIndexes = async <T>(model: Model<T>, keys: IndexKey[]): Promi
  * they are listed so every loop index exists before the scheduler runs, not only once autoIndex gets to it.
  */
 export const LOOP_INDEXES: Record<
-  'agentExecution' | 'workItem' | 'inbox' | 'loop' | 'loopEvent' | 'loopDirective',
+  'agentExecution' | 'workItem' | 'inbox' | 'loop' | 'loopEvent' | 'loopDirective' | 'loopMirror',
   IndexKey[]
 > = {
   agentExecution: [
     { runnerLeaseUntil: 1 },
     { loopId: 1, ticketPriority: 1, createdAt: 1 },
     { loopId: 1, createdAt: 1 },
+    { loopSpendId: 1, createdAt: 1 },
   ],
   workItem: [
     { loopId: 1, deletedAt: 1, status: 1, stage: 1 },
@@ -64,6 +65,7 @@ export const LOOP_INDEXES: Record<
     { loopId: 1, state: 1, createdAt: 1 },
     { executionId: 1 },
   ],
+  loopMirror: [{ userId: 1, localLoopId: 1 }],
 };
 
 const migration: MigrationFile = {
@@ -78,6 +80,7 @@ const migration: MigrationFile = {
     await ensureIndexes(Loop, LOOP_INDEXES.loop);
     await ensureIndexes(LoopEvent, LOOP_INDEXES.loopEvent);
     await ensureIndexes(LoopDirective, LOOP_INDEXES.loopDirective);
+    await ensureIndexes(LoopMirror, LOOP_INDEXES.loopMirror);
   },
 
   down: async () => {
