@@ -708,6 +708,8 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                           size="sm"
                           variant="plain"
                           color="neutral"
+                          data-testid={`files-section-remove-btn-${file.id}`}
+                          aria-label={`Remove ${file.fileName} from this chat`}
                           onClick={e => {
                             e.stopPropagation();
                             handleRemove(file.id);
