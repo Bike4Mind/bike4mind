@@ -2642,6 +2642,21 @@ describe('PublishShareModal - Show in Explore', () => {
     await waitFor(() => expect(exploreToggle().checked).toBe(true));
     fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
     fireEvent.click(screen.getByTestId('publish-share-visibility-public'));
+    expect(exploreToggle().checked).toBe(true);
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: false });
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: true });
+  });
+
+  it('keeps an untouched listing when an update picks a passphrase and then none again', async () => {
+    renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(radio('passphrase')!);
+    expect(exploreToggle().checked).toBe(false);
+    fireEvent.click(radio('none')!);
+    expect(exploreToggle().checked).toBe(true);
 
     fireEvent.click(screen.getByTestId('publish-share-create'));
     await screen.findByTestId('publish-share-url');

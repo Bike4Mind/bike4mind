@@ -604,6 +604,19 @@ export function PublishShareModal({
   const isPublic = visibility === 'public';
   const exploreEligible =
     isPublic && (phase === 'shared' && storedGate !== undefined ? storedGate === null : gateKind === 'none');
+  const storedListed = !!existing?.listedInExplore;
+  useEffect(() => {
+    if (phase === 'choose' && mode === 'update' && exploreEligible && !exploreTouched.current) {
+      setExploreOn(storedListed);
+    }
+  }, [phase, mode, exploreEligible, storedListed]);
+  const onExploreChange = useCallback(
+    (next: boolean) => {
+      if (exploreEligible) exploreTouched.current = true;
+      setExploreOn(next);
+    },
+    [exploreEligible]
+  );
 
   // Visibility choices, ordered by openness. The Team (org) entry appears only when the caller
   // supplied `orgOption` (an org account context).
@@ -702,8 +715,7 @@ export function PublishShareModal({
       // "Publish as new" makes a separate page, which starts unlisted whatever the earlier one holds.
       const storedExplore = mode === 'update' && !!existing?.listedInExplore;
       // Turning it on is the owner's alone; anyone managing the page may still turn it off.
-      const heldExplore = mode === 'update' && !exploreTouched.current ? storedExplore : exploreOn;
-      const wantExplore = heldExplore && visibility === 'public' && gateKind === 'none' && exploreIsOwner;
+      const wantExplore = exploreOn && visibility === 'public' && gateKind === 'none' && exploreIsOwner;
       if (wantExplore !== storedExplore) {
         try {
           await updatePublishedListedInExplore(r.publicId, wantExplore);
@@ -1291,10 +1303,7 @@ export function PublishShareModal({
           <ExploreListingToggle
             publicId={result?.publicId}
             listed={exploreOn}
-            onListedChange={next => {
-              if (exploreEligible) exploreTouched.current = true;
-              setExploreOn(next);
-            }}
+            onListedChange={onExploreChange}
             eligible={exploreEligible}
             isOwner={exploreIsOwner}
             disabled={busy}
