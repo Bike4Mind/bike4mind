@@ -86,7 +86,9 @@ const handler = adminApi({
 
     const parsedBody = updateBodySchema.safeParse(req.body);
     if (!parsedBody.success) {
-      throw new BadRequestError('Invalid request body');
+      const issue = parsedBody.error.issues[0];
+      const where = issue?.path.length ? `${issue.path.join('.')}: ` : '';
+      throw new BadRequestError(`Invalid request body: ${where}${issue?.message ?? 'invalid value'}`);
     }
     const { name, templateId, subject, variables, computedVariables, recipientFilter, isTestMode, testEmailAddresses } =
       parsedBody.data;
