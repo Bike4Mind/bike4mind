@@ -447,6 +447,17 @@ describe('assertBonusTokensResolvable', () => {
     await expect(assertBonusTokensResolvable({ ...job, subject: '   ' })).rejects.toThrow('{{bonusEndsAt:gone}}');
   });
 
+  it('resolves nested job variables before checking that real bonus deadlines exist', async () => {
+    findTemplate.mockResolvedValue({ subject: 'Hi', htmlContent: '<p>{{offer}}</p>' });
+    const variables = { offer: '{{details}}', details: 'Ends {{bonusEndsAt}}', bonusEndsAt: 'Legacy saved value' };
+
+    listByCampaign.mockResolvedValueOnce([]);
+    await expect(assertBonusTokensResolvable({ ...job, variables })).rejects.toThrow('{{bonusEndsAt}}');
+
+    listByCampaign.mockResolvedValueOnce([bonus]);
+    await expect(assertBonusTokensResolvable({ ...job, variables })).resolves.toBeUndefined();
+  });
+
   it('refuses a token inside a job variable value the content uses, and ignores one it does not use', async () => {
     findTemplate.mockResolvedValue({ subject: 'Hi', htmlContent: '<p>{{offer}}</p>' });
     await expect(

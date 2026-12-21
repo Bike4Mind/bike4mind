@@ -17,12 +17,12 @@ describe('campaignContentTexts', () => {
     expect(campaignContentTexts({ subject: ' ' }, template)[0]).toBe('Template subject');
   });
 
-  it('adds the values of referenced job variables, from a Map or a plain object', () => {
+  it('substitutes referenced job variables from a Map or a plain object', () => {
     const variables = { offer: 'Ends {{bonusEndsAt}}', unused: 'x' };
-    expect(campaignContentTexts({ variables }, template)).toContain('Ends {{bonusEndsAt}}');
+    expect(campaignContentTexts({ variables }, template)).toContain('<p>Ends {{bonusEndsAt}}</p>');
     expect(campaignContentTexts({ variables }, template)).not.toContain('x');
     expect(campaignContentTexts({ variables: new Map(Object.entries(variables)) }, template)).toContain(
-      'Ends {{bonusEndsAt}}'
+      '<p>Ends {{bonusEndsAt}}</p>'
     );
   });
 });

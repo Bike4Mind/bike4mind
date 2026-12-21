@@ -12,7 +12,11 @@ import { resolveCampaignSender, resolveSendingPolicy } from '@bike4mind/server-u
 import { campaignUnsubscribeHeaders } from '@bike4mind/server-utils/email/campaignUnsubscribe';
 import { renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
-import { campaignBonusVariables, unresolvableBonusTokens } from '@bike4mind/server-utils/gearPromotions/campaignPools';
+import {
+  campaignBonusVariables,
+  findUnresolvedBonusTokens,
+  unresolvableBonusTokens,
+} from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import { campaignContentTexts } from '@bike4mind/server-utils/email/campaignContent';
 import {
   acquireSendSlot,
@@ -95,14 +99,13 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       const bonusVariables = appUrl
         ? await campaignBonusVariables({ channel: 'email', id: jobId }, appUrl)
         : { gearLinks: {}, deadlines: {} };
-      // The send routes refuse these; a bonus removed after the send was queued still leaves them literal.
-      const unresolvedTokens = unresolvableBonusTokens(
-        bonusVariables.deadlines,
-        ...campaignContentTexts(job, template)
-      );
-      if (unresolvedTokens.length > 0) {
-        logger.error(`[EMAIL_UNRESOLVED_BONUS_TOKEN] ${unresolvedTokens.join(', ')}`);
-      }
+      // A bonus can change after the send routes validated it. Only a successful bonus lookup can
+      // prove the content is invalid. Missing APP_URL is a retriable configuration error at render.
+      const unresolvedTokens = appUrl
+        ? unresolvableBonusTokens(bonusVariables.deadlines, ...campaignContentTexts(job, template))
+        : [];
+      if (unresolvedTokens.length) logger.error(unresolvedBonusMessage(unresolvedTokens));
+      const bonusContent = { ...bonusVariables, unresolvedTokens };
 
       // Fetch all attempts upfront for efficiency
       const attempts = await Promise.all(attemptIds.map(id => emailSendAttemptRepository.findById(id)));
@@ -134,7 +137,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         const chunk = openAttempts.slice(i, i + PARALLEL_SEND_SIZE);
 
         const results = await Promise.allSettled(
-          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs, bonusVariables))
+          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs, bonusContent))
         );
 
         for (const result of results) {
@@ -184,10 +187,7 @@ async function processAttempt(
   sender: { from?: string; replyTo?: string },
   logger: { error: (msg: string) => void; info: (msg: string) => void },
   publishMaxWaitMs: number,
-  bonusVariables: { gearLinks: Record<string, string>; deadlines: Record<string, string> } = {
-    gearLinks: {},
-    deadlines: {},
-  }
+  bonusContent: Awaited<ReturnType<typeof campaignBonusVariables>> & { unresolvedTokens: readonly string[] }
 ): Promise<AttemptOutcome> {
   const startRetryCount = attempt.retryCount || 0;
 
@@ -195,6 +195,10 @@ async function processAttempt(
   if (attempt.status === EmailSendStatus.PROCESSING && attempt.sendAccepted?.at) {
     await recordAccepted(attempt.id, attempt.sendAccepted, startRetryCount);
     return 'sent';
+  }
+
+  if (bonusContent.unresolvedTokens.length) {
+    return failForUnresolvedBonus(attempt.id, bonusContent.unresolvedTokens);
   }
 
   // Render once, outside the retry loop. In test mode, personalize with originalRecipient
@@ -211,9 +215,21 @@ async function processAttempt(
     trackingToken: attempt.trackingToken,
     baseUrl: requireEnv('APP_URL', process.env.APP_URL),
     sendStartedAt: job.startedAt,
-    gearLinks: bonusVariables.gearLinks,
-    bonusDeadlines: bonusVariables.deadlines,
+    gearLinks: bonusContent.gearLinks,
+    bonusDeadlines: bonusContent.deadlines,
   });
+
+  // Rendering can introduce a bonus token that is absent from the saved campaign text.
+  const unresolvedTokens = findUnresolvedBonusTokens(
+    rendered.subject,
+    rendered.preheader,
+    rendered.html,
+    rendered.text
+  );
+  if (unresolvedTokens.length) {
+    logger.error(unresolvedBonusMessage(unresolvedTokens));
+    return failForUnresolvedBonus(attempt.id, unresolvedTokens);
+  }
 
   const finalSubject = attempt.testSubjectIndicator ? `[TEST] ${rendered.subject}` : rendered.subject;
 
@@ -298,6 +314,20 @@ async function processAttempt(
     );
   }
   return 'sent';
+}
+
+function unresolvedBonusMessage(tokens: readonly string[]): string {
+  return `[EMAIL_UNRESOLVED_BONUS_TOKEN] ${tokens.join(', ')}`;
+}
+
+async function failForUnresolvedBonus(attemptId: string, tokens: readonly string[]): Promise<AttemptOutcome> {
+  const failed = await emailSendAttemptRepository.failSendBeforeClaim(attemptId, {
+    staleBefore: new Date(Date.now() - SEND_LEASE_MS),
+    errorMessage: unresolvedBonusMessage(tokens),
+  });
+  if (failed) return 'failed';
+  const status = (await emailSendAttemptRepository.findById(attemptId))?.status;
+  return status === EmailSendStatus.PENDING || status === EmailSendStatus.PROCESSING ? 'busy' : 'skipped';
 }
 
 /** Writes the status for mail the mailer accepted, retrying the write alone. */

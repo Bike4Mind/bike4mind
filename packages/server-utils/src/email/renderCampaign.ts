@@ -1,14 +1,18 @@
 import { subscriberRepository } from '@bike4mind/database/models/auth/SubscriberModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import type { EmailComputedVariable, EmailWebVersionSnapshot, IEmailTemplate } from '@bike4mind/common';
-import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { escapeHtml } from '../utils/mailer/emailHelpers';
 import { htmlToText } from '../utils/mailer/htmlToText';
 import { wrapLinksForTracking } from '../utils/mailer/trackedLinks';
 import { campaignUnsubscribePageUrl } from './campaignUnsubscribe';
 import { campaignPreferencesSettingsUrl, campaignWebVersionUrl } from './campaignWebVersion';
 import { resolveUnknownGearLinks } from '../gearPromotions/campaignPools';
-import { campaignSubjectSource } from './campaignContent';
+import {
+  campaignLiteralVariableEntries,
+  campaignSubjectSource,
+  isBonusDeadlineKey,
+  substituteCampaignVariables,
+} from './campaignContent';
 
 // The campaign render shared by the send worker (apps/workers emailBatch) and the admin preview route
 // (apps/client pages/api/admin/email/jobs/[id]/preview-for-user), so a preview shows what is sent. The public
@@ -60,7 +64,7 @@ export function formatCampaignUtc(date: Date): string {
 function computeJobVariables(rules: EmailComputedVariable[] | null | undefined, anchor: Date): Record<string, string> {
   const values: Record<string, string> = {};
   for (const rule of rules ?? []) {
-    if (rule.kind === 'offerEndsAt') {
+    if (rule.kind === 'offerEndsAt' && !isBonusDeadlineKey(rule.key)) {
       values[rule.key] = formatCampaignUtc(new Date(anchor.getTime() + rule.offsetHours * 3_600_000));
     }
   }
@@ -85,7 +89,7 @@ export function buildCampaignVariables(params: {
   const localPart = recipient.email.split('@')[0];
   return {
     ...params.gearLinks,
-    ...jobVariablesToRecord(job.variables),
+    ...Object.fromEntries(campaignLiteralVariableEntries(job.variables)),
     ...computeJobVariables(job.computedVariables, params.sendStartedAt ?? now),
     ...params.bonusDeadlines,
     recipientEmail: recipient.email,
@@ -118,13 +122,10 @@ export function personalizeCampaignContent(params: {
   const substitute = (source: string, encode: (value: string) => string) => {
     const encodedUrl = encode(unsubscribeUrl);
     const encodedWebVersionUrl = encode(webVersionUrl);
-    let out = source
+    const withSystemLinks = source
       .replace(/{{unsubscribeUrl}}|{{preferencesUrl}}/g, () => encodedUrl)
       .replace(/{{webVersionUrl}}/g, () => encodedWebVersionUrl);
-    for (const [key, value] of Object.entries(variables)) {
-      const encoded = encode(value);
-      out = out.replace(new RegExp(`{{${escapeRegex(key)}}}`, 'g'), () => encoded);
-    }
+    const out = substituteCampaignVariables(withSystemLinks, Object.entries(variables), encode);
     return baseUrl === undefined ? out : resolveUnknownGearLinks(out, baseUrl, encode);
   };
   const asIs = (value: string) => value;
@@ -242,7 +243,7 @@ export function buildWebVersionVariables(params: {
   const { job, sentAt } = params;
   return {
     ...params.gearLinks,
-    ...jobVariablesToRecord(job.variables),
+    ...Object.fromEntries(campaignLiteralVariableEntries(job.variables)),
     ...computeJobVariables(job.computedVariables, sentAt),
     ...params.bonusDeadlines,
     recipientEmail: '',

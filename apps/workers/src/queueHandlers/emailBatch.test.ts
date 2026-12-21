@@ -21,6 +21,7 @@ const sendMocks = vi.hoisted(() => ({
   publish: vi.fn(),
   smtpSendEmail: vi.fn(),
   claimForSend: vi.fn(),
+  failSendBeforeClaim: vi.fn(),
   markSendAccepted: vi.fn(),
   markQueued: vi.fn(),
   recordOutcome: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('@bike4mind/database', () => ({
     findById: (...args: unknown[]) => mockFindAttemptById(...args),
     count: (...args: unknown[]) => mockCountAttempts(...args),
     claimForSend: sendMocks.claimForSend,
+    failSendBeforeClaim: sendMocks.failSendBeforeClaim,
     markSendAccepted: sendMocks.markSendAccepted,
     markQueued: sendMocks.markQueued,
     recordDeliveryOutcome: sendMocks.recordOutcome,
@@ -203,6 +205,7 @@ describe('emailBatch delivery through the event bus', () => {
     mockFindAttemptById.mockResolvedValue(pendingAttempt());
     sendMocks.findUserById.mockResolvedValue({ name: 'Ada Lovelace' });
     sendMocks.claimForSend.mockResolvedValue(true);
+    sendMocks.failSendBeforeClaim.mockResolvedValue(true);
     sendMocks.markSendAccepted.mockResolvedValue(true);
     sendMocks.markQueued.mockResolvedValue(true);
     sendMocks.publish.mockResolvedValue({ FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] });
@@ -355,9 +358,14 @@ describe('emailBatch delivery through the event bus', () => {
       gearLinks: {},
       deadlines: { bonusEndsAt: 'Monday, December 21, 2026, 12:00 PM CT', 'bonusClaimBy:voice': 'Later CT' },
     });
+    mockFindJobById.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: { offer: '{{details}}', details: 'Ends {{bonusEndsAt}}', bonusEndsAt: 'Old value' },
+    });
     mockFindTemplateById.mockResolvedValue({
       id: 'template-1',
-      subject: 'Ends {{bonusEndsAt}}',
+      subject: '{{offer}}',
       htmlContent: '<p>Claim by {{bonusClaimBy:voice}}</p>',
     });
 
@@ -366,6 +374,74 @@ describe('emailBatch delivery through the event bus', () => {
     expect(mockBonusVariables).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' }, 'https://app.example.com');
     expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Ends Monday, December 21, 2026, 12:00 PM CT');
     expect(JSON.stringify(sendMocks.publish.mock.calls[0][0])).toContain('Claim by Later CT');
+  });
+
+  it('fails an unaccepted attempt before rendering when a queued campaign lost its bonus', async () => {
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1', subject: 'Ends {{bonusEndsAt}}', htmlContent: '' });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.failSendBeforeClaim).toHaveBeenCalledExactlyOnceWith('attempt-1', {
+      staleBefore: expect.any(Date),
+      errorMessage: '[EMAIL_UNRESOLVED_BONUS_TOKEN] {{bonusEndsAt}}',
+    });
+    expect(sendMocks.findUserById).not.toHaveBeenCalled();
+    expect(mockAcquireSlot).not.toHaveBeenCalled();
+    expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('fails an attempt when personalization introduces an unresolved bonus token', async () => {
+    sendMocks.findUserById.mockResolvedValue({ name: 'Ada {{bonusEndsAt}}' });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.findUserById).toHaveBeenCalledWith('user-1');
+    expect(sendMocks.failSendBeforeClaim).toHaveBeenCalledExactlyOnceWith(
+      'attempt-1',
+      expect.objectContaining({
+        errorMessage: '[EMAIL_UNRESOLVED_BONUS_TOKEN] {{bonusEndsAt}}',
+      })
+    );
+    expect(mockAcquireSlot).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('redelivers the record when another invocation still owns the unresolved attempt', async () => {
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1', subject: 'Ends {{bonusEndsAt}}', htmlContent: '' });
+    mockFindAttemptById.mockResolvedValue(pendingAttempt({ status: EmailSendStatus.PROCESSING }));
+    sendMocks.failSendBeforeClaim.mockResolvedValue(false);
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+
+    expect(sendMocks.failSendBeforeClaim).toHaveBeenCalledOnce();
+    expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('finishes recording an accepted send even if the campaign later lost its bonus', async () => {
+    const at = new Date('2026-01-02T00:00:00Z');
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1', subject: 'Ends {{bonusEndsAt}}', htmlContent: '' });
+    mockFindAttemptById.mockResolvedValue(
+      pendingAttempt({ status: EmailSendStatus.PROCESSING, sendAccepted: { at, queued: true } })
+    );
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.markQueued).toHaveBeenCalledExactlyOnceWith('attempt-1', { sentAt: at, retryCount: 0 });
+    expect(sendMocks.failSendBeforeClaim).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('retries when APP_URL is missing, without failing the attempt for bonus content', async () => {
+    vi.stubEnv('APP_URL', undefined);
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1', subject: 'Ends {{bonusEndsAt}}', htmlContent: '' });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+
+    expect(mockBonusVariables).not.toHaveBeenCalled();
+    expect(sendMocks.failSendBeforeClaim).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
   });
 
   it('counts an offer end rule from the send claim time, not the render time', async () => {

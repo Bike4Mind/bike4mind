@@ -8,6 +8,9 @@ import {
   type IGearPromotionDocument,
 } from '@bike4mind/database/models/content/GearPromotionModel';
 import { emailSendAttemptRepository } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
+import { findBonusTokens } from '../email/campaignContent';
+
+export { findBonusTokens };
 
 /**
  * Campaign-side upkeep for gear promotions (campaign bonuses), shared by the admin API
@@ -111,15 +114,6 @@ export async function campaignBonusVariables(
     },
     deadlines: bonusDeadlineVariables(promotions),
   };
-}
-
-const BONUS_TOKEN = /{{(bonus(?:EndsAt|ClaimBy)(?::[^{}]*)?)}}/g;
-
-/** The distinct `{{bonusEndsAt...}}` / `{{bonusClaimBy...}}` tokens in `texts`, as written. */
-export function findBonusTokens(...texts: ReadonlyArray<string | null | undefined>): string[] {
-  const found = new Set<string>();
-  for (const text of texts) for (const match of text?.matchAll(BONUS_TOKEN) ?? []) found.add(match[0]);
-  return [...found];
 }
 
 /** Bonus tokens left in rendered output: each names a deadline the campaign has no bonus for. */

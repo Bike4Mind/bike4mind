@@ -111,6 +111,16 @@ const statusUnlessFeedback = (status: EmailSendStatus) => ({
   $cond: [{ $in: ['$status', FEEDBACK_STATUSES] }, '$status', status],
 });
 
+const claimableSendAttempt = (id: string, staleBefore: Date) => ({
+  _id: id,
+  'sendAccepted.at': { $exists: false },
+  $or: [
+    { status: EmailSendStatus.PENDING },
+    { status: EmailSendStatus.PROCESSING, claimedAt: { $lt: staleBefore } },
+    { status: EmailSendStatus.PROCESSING, claimedAt: { $exists: false }, updatedAt: { $lt: staleBefore } },
+  ],
+});
+
 export class EmailSendAttemptRepository
   extends BaseRepository<IEmailSendAttemptDocument>
   implements IEmailSendAttemptRepository
@@ -341,16 +351,18 @@ export class EmailSendAttemptRepository
   ): Promise<boolean> {
     const { now, staleBefore, renderedSubject, renderedHtml } = options;
     const result = await this.model.updateOne(
-      {
-        _id: id,
-        'sendAccepted.at': { $exists: false },
-        $or: [
-          { status: EmailSendStatus.PENDING },
-          { status: EmailSendStatus.PROCESSING, claimedAt: { $lt: staleBefore } },
-          { status: EmailSendStatus.PROCESSING, claimedAt: { $exists: false }, updatedAt: { $lt: staleBefore } },
-        ],
-      },
+      claimableSendAttempt(id, staleBefore),
       { $set: { status: EmailSendStatus.PROCESSING, claimedAt: now, renderedSubject, renderedHtml } },
+      { runValidators: true }
+    );
+    return result.modifiedCount > 0;
+  }
+
+  /** Fails invalid mail before publishing, only if this invocation could claim it for sending. */
+  async failSendBeforeClaim(id: string, options: { staleBefore: Date; errorMessage: string }): Promise<boolean> {
+    const result = await this.model.updateOne(
+      claimableSendAttempt(id, options.staleBefore),
+      { $set: { status: EmailSendStatus.FAILED, errorMessage: options.errorMessage } },
       { runValidators: true }
     );
     return result.modifiedCount > 0;
