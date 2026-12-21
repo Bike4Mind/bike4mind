@@ -610,6 +610,7 @@ function BobRunView({
           runId={run.runId}
           api={api}
           reportMarkdown={run.reportMarkdown}
+          signedIn={run.signedIn}
           actionsTarget={actionsEl}
           footer={
             <Box sx={{ ...bobCardSx, mt: 6, maxHeight: '40vh', overflowY: 'auto', ...thinScrollbarSx }}>
