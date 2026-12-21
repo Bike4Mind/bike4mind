@@ -263,6 +263,12 @@ describe('sessionScriptRun', () => {
     ['./setup.sh', 'direct'],
     ['timeout 5 ./setup.sh', 'direct'],
     ['cd . && echo go && bash setup.sh', 'shell'],
+    ['set -e; bash setup.sh', 'shell'],
+    ['set -eux; bash setup.sh', 'shell'],
+    ['set +x; ./setup.sh', 'direct'],
+    ['set -euo pipefail; bash setup.sh', 'shell'],
+    ['set -o errexit -o nounset +o xtrace; bash setup.sh', 'shell'],
+    ['set -e -u -x; ./setup.sh', 'direct'],
   ])('lists the file %s runs, for its contents, as run by %s', async (command, runs) => {
     const bodies = (await sessionScriptRun(command, root, session))?.bodies;
     expect(bodies).toEqual({
@@ -300,6 +306,19 @@ describe('sessionScriptRun', () => {
     'select PATH in a; do bash setup.sh; done',
     'printf -v PATH x; bash setup.sh',
     '$(echo export) PATH=x; bash setup.sh',
+    // `set` forms a later shell or sourced script may feel.
+    'set; bash setup.sh',
+    'set -a; bash setup.sh',
+    'set -o allexport; bash setup.sh',
+    'set -o posix; bash setup.sh',
+    'set -f; bash setup.sh',
+    'set -o noglob; bash setup.sh',
+    'set -- a b; bash setup.sh',
+    'set - ; bash setup.sh',
+    'set a b; bash setup.sh',
+    'set -e foo; bash setup.sh',
+    'set -oe pipefail; bash setup.sh',
+    'set -o; bash setup.sh',
   ])('lists no readable contents for %s', async command => {
     const bodies = (await sessionScriptRun(command, root, session))?.bodies;
     expect(bodies?.unlisted).toBe(true);

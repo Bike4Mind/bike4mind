@@ -769,6 +769,25 @@ const HARMLESS_BUILTINS = new Set(['cd', 'echo', 'printf', 'test', '[', 'true', 
 /** Builtins that only assign the variables their words name, which the scan follows for git (`gitAssignments`). */
 const ASSIGNING_BUILTINS = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
 
+/** The `set -o` names a fresh shell does not inherit and that, in a sourced script, can only stop it or trace it. */
+const LOCAL_SET_OPTIONS = new Set(['pipefail', 'errexit', 'nounset', 'xtrace']);
+
+/**
+ * Whether `set` is given only -e, -u and -x (on or off, clustered or not) and `-o`/`+o` with a name in
+ * `LOCAL_SET_OPTIONS`: `set -euo pipefail`, `set +x`. A child shell inherits none of these, and in a sourced script they
+ * only stop it early or print a trace (run in bash 3.2 and 5.3). Anything else (allexport, posix, noglob, `--`,
+ * positional arguments, a bare `set`) may change what runs later.
+ */
+function setsOnlyLocalOptions(args: readonly string[]): boolean {
+  if (args.length === 0) return false;
+  for (let at = 0; at < args.length; at++) {
+    const cluster = /^[-+]([eux]*)(o?)$/.exec(args[at]);
+    if (!cluster || cluster[0].length < 2) return false;
+    if (cluster[2] === 'o' && !LOCAL_SET_OPTIONS.has(args[++at] ?? '')) return false;
+  }
+  return true;
+}
+
 /** The builtin a command runs, past `command`, `builtin` and a leading backslash; null for a name built at run time. */
 function builtinRun(tokens: readonly string[]): { name: string; args: readonly string[] } | null {
   let at = 0;
@@ -801,6 +820,7 @@ function changesShellState(root: Node, { assignments = true } = {}): boolean {
     if (run === null) return true;
     if (run.name === 'source' || run.name === '.') return commands.length > 1;
     if (run.name === 'printf' && run.args.some(arg => /^-[^-]*v/.test(arg))) return true;
+    if (run.name === 'set') return !setsOnlyLocalOptions(run.args);
     if (!assignments && ASSIGNING_BUILTINS.has(run.name)) return false;
     return BASH_BUILTINS.has(run.name) && !HARMLESS_BUILTINS.has(run.name);
   });
