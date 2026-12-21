@@ -199,3 +199,57 @@ describe('New Chat from an open notebook', () => {
     expect(filesShown()).toBe('0 file');
   });
 });
+
+describe('New Chat after a first send from New Chat', () => {
+  // The session ids useSendMessage sets on a first send (optimistic, then the real one). It never
+  // empties the '' bucket: the staged files become the new notebook's through knowledgeIds.
+  const firstSend = async (router: TestRouter) => {
+    stageWithNoChat(file('report'));
+    h.currentSessionId = 'optimistic-1';
+    await go(router, '/notebooks/optimistic-1');
+    h.currentSessionId = 'nb-x';
+    await go(router, '/notebooks/nb-x');
+    expect(useWorkBenchStore.getState().getWorkBenchFiles('').map(f => f.id)).toEqual(['report']);
+  };
+
+  // Deleting the open chat (SidenavItem) and an expired temporary chat (useCloseTemporaryChat) both
+  // navigate to /new without touching the current session, like the New Chat button.
+  it('shows no file on /new reached from the new notebook', async () => {
+    const router = buildRouter('/new');
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByTestId('session-container-files')).toBeTruthy();
+    await firstSend(router);
+
+    await go(router, '/new');
+
+    expect(filesShown()).toBe('0 file');
+    expect(useWorkBenchStore.getState().sessionStates).toEqual({});
+  });
+
+  it('shows no file on /new reached from Gears', async () => {
+    const router = buildRouter('/new');
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByTestId('session-container-files')).toBeTruthy();
+    await firstSend(router);
+
+    await go(router, '/gears');
+    await go(router, '/new');
+
+    expect(filesShown()).toBe('0 file');
+  });
+
+  it('keeps the file for a retry when the first send fails to dispatch', async () => {
+    // useSendMessage's dispatch-failure rollback clears the session, then navigates back to /new.
+    const router = buildRouter('/new');
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByTestId('session-container-files')).toBeTruthy();
+    stageWithNoChat(file('report'));
+    h.currentSessionId = 'optimistic-1';
+    await go(router, '/notebooks/optimistic-1');
+
+    h.currentSessionId = null;
+    await go(router, '/new');
+
+    expect(filesShown()).toBe('1 file');
+  });
+});
