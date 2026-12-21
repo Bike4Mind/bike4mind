@@ -1,7 +1,16 @@
 import type { ICompletionOptionTools } from '@bike4mind/llm-adapters';
 import type { ICliFeatureModule, FeatureCommand } from './ICliFeatureModule.js';
 import type { WebSocketConnectionManager } from '../ws/WebSocketConnectionManager.js';
+import type { ToolSource } from '../tools/gateway/toolDescriptor.js';
 import { logger } from '../utils/Logger.js';
+
+/** Where a feature module came from; its tools' catalog descriptors carry it (gateFeatureTools.ts). */
+export type FeatureModuleSource = Extract<ToolSource, { kind: 'builtin-module' | 'plugin' }>;
+
+export type FeatureTool = {
+  tool: ICompletionOptionTools;
+  source: FeatureModuleSource;
+};
 
 /**
  * Manages the lifecycle of opt-in CLI feature modules.
@@ -11,13 +20,21 @@ import { logger } from '../utils/Logger.js';
  */
 export class FeatureModuleRegistry {
   private readonly modules: ICliFeatureModule[] = [];
+  private readonly sources = new Map<ICliFeatureModule, FeatureModuleSource>();
 
-  /** Register a feature module */
-  register(module: ICliFeatureModule): void {
+  /**
+   * Register a feature module. `source` defaults to the least-trusted kind, a plugin, so a
+   * caller that forgets it cannot widen what the module's tools may do.
+   */
+  register(
+    module: ICliFeatureModule,
+    source: FeatureModuleSource = { kind: 'plugin', packageName: module.name }
+  ): void {
     if (this.modules.some(m => m.name === module.name)) {
       throw new Error(`Feature module '${module.name}' is already registered`);
     }
     this.modules.push(module);
+    this.sources.set(module, source);
   }
 
   /** Run a per-module accessor, skipping (with a warning) any module that throws. */
@@ -41,6 +58,14 @@ export class FeatureModuleRegistry {
   /** Collect all tools from all registered modules */
   getAllTools(): ICompletionOptionTools[] {
     return this.collectPerModule('getTools', m => m.getTools());
+  }
+
+  /** Every module tool paired with the module's source, for the permission gateway. */
+  getAllToolsWithSource(): FeatureTool[] {
+    return this.collectPerModule('getTools', m => {
+      const source = this.sources.get(m) ?? { kind: 'plugin', packageName: m.name };
+      return m.getTools().map(tool => ({ tool, source }));
+    });
   }
 
   /** Get all tool names from all registered modules */
