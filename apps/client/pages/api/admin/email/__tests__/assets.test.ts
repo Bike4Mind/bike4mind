@@ -22,7 +22,11 @@ const h = vi.hoisted(() => ({
 vi.mock('@server/middlewares/adminApi', () => ({
   adminApi: (options: unknown) => {
     h.adminOptions = options;
-    return { post: (fn: unknown) => ((h.routes.POST = fn), fn) };
+    const chain = {
+      get: (fn: unknown) => ((h.routes.GET = fn), chain),
+      post: (fn: unknown) => ((h.routes.POST = fn), fn),
+    };
+    return chain;
   },
 }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: h.audit }));
@@ -47,7 +51,7 @@ vi.mock('@bike4mind/utils/imageModeration', async importOriginal => ({
   },
 }));
 
-import { EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
+import { EMAIL_CAMPAIGNS_MANAGE, EMAIL_CAMPAIGNS_READ } from '@bike4mind/common';
 import {
   ImageModerationBlockedError,
   ModerationBudgetExceededError,
@@ -108,9 +112,12 @@ describe('POST /api/admin/email/assets', () => {
     delete process.env.B4M_SELF_HOST;
   });
 
-  it('is POST-only, JWT-only and requires an email-campaign manager', () => {
-    expect(h.adminOptions).toMatchObject({ adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE }, auth: 'jwtOnly' });
-    expect(Object.keys((h.adminOptions as { adminPermissions: object }).adminPermissions)).toEqual(['POST']);
+  it('is JWT-only: listing needs email-campaign read, uploading needs manage', () => {
+    expect(h.adminOptions).toMatchObject({
+      adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, POST: EMAIL_CAMPAIGNS_MANAGE },
+      auth: 'jwtOnly',
+    });
+    expect(Object.keys((h.adminOptions as { adminPermissions: object }).adminPermissions)).toEqual(['GET', 'POST']);
     expect(h.adminOptions).not.toHaveProperty('requiredScopes');
   });
 
