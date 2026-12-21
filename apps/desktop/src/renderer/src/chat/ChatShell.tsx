@@ -2846,21 +2846,25 @@ export function ChatShell({
             ready={!!studioSession.sessionId}
             unavailableReason={studioPlaceReason}
             productions={
-              <StudioProductions
-                onDirected={sendDirectedTurn}
-                onOpenInChat={openDirectedInChat}
-                directingProductionIds={directingProductionIds}
-                directedSessions={directedSessions}
-              />
+              <Suspense fallback={placeFallback}>
+                <StudioProductions
+                  onDirected={sendDirectedTurn}
+                  onOpenInChat={openDirectedInChat}
+                  directingProductionIds={directingProductionIds}
+                  directedSessions={directedSessions}
+                />
+              </Suspense>
             }
             library={
-              <LibraryMain
-                filter="all"
-                accountKey={studioAccountKey}
-                api={window.b4m.library}
-                onOpenSession={selectSession}
-                onOpenStudio={() => setStudioArea('create')}
-              />
+              <Suspense fallback={placeFallback}>
+                <LibraryMain
+                  filter="all"
+                  accountKey={studioAccountKey}
+                  api={window.b4m.library}
+                  onOpenSession={selectSession}
+                  onOpenStudio={() => setStudioArea('create')}
+                />
+              </Suspense>
             }
           />
         </Suspense>
