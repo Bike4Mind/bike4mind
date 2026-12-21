@@ -30,6 +30,7 @@ import {
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
 import { PaginationQuerySchema } from '../../schemas/pagination';
+import { NEEDS_CONFIRMATION_202 } from '../../schemas/mcpConfirmations';
 import { FileResponseSchema } from '../../schemas/publicFile';
 
 /**
@@ -269,7 +270,17 @@ export const addDataLakeFileContract = defineEndpoint({
       description: "The file is a member; the lake's updated totals.",
       schema: DataLakeFileMembershipResponseSchema,
     },
-    403: { description: WRITE_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
+    202: {
+      description:
+        'An MCP key or connector asked to add to a lake others can read (public, organization, gated or ' +
+        'granted): nothing was added yet. The add waits for the owner to approve it at `confirm_url`; poll ' +
+        '`GET /api/v1/mcp-confirmations/{id}` for the outcome. A connector gets a 403 instead.',
+      schema: NEEDS_CONFIRMATION_202.schema,
+    },
+    403: {
+      description: `${WRITE_FORBIDDEN} An MCP key or connector also gets this for a lake its owner does not own.`,
+      schema: ScopeForbiddenErrorSchema,
+    },
     404: {
       description:
         'The lake is not visible to the caller, or the file does not exist, was deleted, or is not one the ' +

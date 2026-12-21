@@ -64,8 +64,16 @@ describe('/api/v1/mcp-confirmations/[id]', () => {
 
   it('keeps approval and denial JWT-only and admits the candidate scopes for poll and withdrawal', () => {
     expect(contracts.map(c => [c.operationId, c.auth, c.scopes])).toEqual([
-      ['getMcpConfirmation', 'apiKeyOrJwt', ['artifacts:publish', 'ai:chat', 'ai:generate']],
-      ['withdrawMcpConfirmation', 'apiKeyOrJwt', ['artifacts:publish', 'ai:chat', 'ai:generate']],
+      [
+        'getMcpConfirmation',
+        'apiKeyOrJwt',
+        ['artifacts:publish', 'ai:chat', 'ai:generate', 'functions:author', 'datalake:write'],
+      ],
+      [
+        'withdrawMcpConfirmation',
+        'apiKeyOrJwt',
+        ['artifacts:publish', 'ai:chat', 'ai:generate', 'functions:author', 'datalake:write'],
+      ],
       ['approveMcpConfirmation', 'jwtOnly', undefined],
       ['denyMcpConfirmation', 'jwtOnly', undefined],
     ]);

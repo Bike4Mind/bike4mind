@@ -261,7 +261,7 @@ There are no approval prompts on any route. A change applies when you call it.
 
 An MCP client can run the same loop as tools. There are two servers.
 
-**The hosted MCP server.** The `research` toolset is opt-in. Create an MCP key with **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals** ticked, and connect to `https://app.bike4mind.com/mcp?toolsets=default,research`. See [Bike4Mind MCP Server](./mcp-server.md#opt-in-toolsets) for the keys and the toolset. Its `decide_research_proposal` takes one `proposal_id` per call.
+**The hosted MCP server.** The `research` toolset is opt-in. Create an MCP key with **Also create, change and delete data lakes you can edit and their files, sync the GitHub repos already connected to them, and manage their research: configure it, start runs (uses credits) and decide proposals** ticked, and connect to `https://app.bike4mind.com/mcp?toolsets=default,research`. See [Bike4Mind MCP Server](./mcp-server.md#opt-in-toolsets) for the keys and the toolset. Its `decide_research_proposal` takes one `proposal_id` per call. With an MCP key it declines or restores a proposal but cannot approve one, and `undo_lake_change` cannot undo a file removal: both would add a file to the lake, which an MCP key does only through `add_to_lake`. Approve those in the app.
 
 **The Bike4Mind CLI.** `b4m mcp serve` serves research tools over stdio:
 
