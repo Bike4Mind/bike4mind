@@ -223,6 +223,19 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: echo "base=$(bash scripts/resolve-guard-base.sh)" >> "$GITHUB_OUTPUT"
 
+      # The AST-based guards import `typescript` from the workspace root, so install just the root
+      # project's dependencies (no scripts, no other workspace package).
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+
+      - name: Install root dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+
       # The same script `pnpm verify` and the pre-push hook run. GUARD_HEAD is empty outside
       # pull_request, which skips the migration-id check: on push the squash commit would make a
       # long-lived PR's id look stale after it already passed. packages/scripts checks uniqueness.
