@@ -43,6 +43,7 @@ export default defineConfig({
     'src/llm/reranker/index.ts',
     'src/llm/intentClassifier.ts',
     'src/llm/modelAdmission.ts',
+    'src/llm/mementoGating.ts',
     'src/llm/shadowTier.ts',
     'src/llm/llmUsageSettledLog.ts',
     'src/llm/orgToolPolicy.ts',
