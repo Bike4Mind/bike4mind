@@ -1,11 +1,15 @@
 package com.bike4mind.kit.chat
 
 import com.bike4mind.client.B4MClientJson
+import com.bike4mind.client.models.GetClientConfigResponse200
+import com.bike4mind.kit.auth.AuthSession
 import com.bike4mind.kit.environment.ServerEnvironment
 import com.bike4mind.kit.networking.ApiException
 import io.ktor.client.HttpClient
 import io.ktor.client.request.accept
 import io.ktor.client.request.delete
+import io.ktor.client.request.get
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
@@ -50,6 +54,7 @@ class ChatSendWire(
     private val environment: ServerEnvironment,
     private val http: HttpClient,
     private val defaultModel: DefaultChatModel,
+    private val login: AuthSession.LoginIdentity,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     /**
@@ -65,7 +70,7 @@ class ChatSendWire(
         beforeSessionRequest: suspend () -> Unit = {},
         onTurnRequest: suspend (sessionId: String) -> Unit = {},
     ): ChatReceipt {
-        val model = defaultModel.modelId()
+        val model = defaultModel.modelId(login, ::fetchPersonalModelConfig)
         val createdSessionId = if (sessionId == null) {
             beforeSessionRequest()
             createSession()
@@ -81,6 +86,15 @@ class ChatSendWire(
             if (createdSessionId != null && error.status in 400..499) deleteQuietly(createdSessionId)
             throw error
         }
+    }
+
+    private suspend fun fetchPersonalModelConfig(): GetClientConfigResponse200 {
+        // The turn bills personal credits, so resolve availability against the same payer.
+        val response = http.get(environment.baseUrl + "/api/v1/client-config") {
+            parameter("billing_scope", "personal")
+        }
+        if (!response.status.isSuccess()) throw ApiException(response.status.value)
+        return B4MClientJson.decodeFromString(GetClientConfigResponse200.serializer(), response.bodyAsText())
     }
 
     private suspend fun createSession(): String {

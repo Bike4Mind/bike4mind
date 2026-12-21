@@ -42,7 +42,9 @@ class AuthSession(
     private val store: TokenStore,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) : BearerTokens {
-    private data class Login(val credentials: Tokens, val identity: Any = Any())
+    class LoginIdentity internal constructor()
+
+    private data class Login(val credentials: Tokens, val identity: LoginIdentity = LoginIdentity())
 
     private val login = MutableStateFlow<Login?>(null)
     private val refreshLock = Mutex()
@@ -62,7 +64,7 @@ class AuthSession(
     /** Allows a multi-request operation to use fresh tokens only for the login that started it. */
     fun captureLogin(): CapturedLogin? = login.value?.let { CapturedLogin(it.identity) }
 
-    inner class CapturedLogin internal constructor(private val identity: Any) : BearerTokens {
+    inner class CapturedLogin internal constructor(val identity: LoginIdentity) : BearerTokens {
         fun isCurrent(): Boolean = login.value?.identity === identity
 
         override fun accessToken(): String =
@@ -103,7 +105,7 @@ class AuthSession(
      */
     override suspend fun refreshAfterUnauthorized(rejectedAccessToken: String?): String? = refreshFor(rejectedAccessToken)
 
-    private suspend fun refreshFor(rejectedAccessToken: String?, identity: Any? = null): String? = refreshLock.withLock {
+    private suspend fun refreshFor(rejectedAccessToken: String?, identity: LoginIdentity? = null): String? = refreshLock.withLock {
         val current = login.value ?: return null
         if (identity != null && current.identity !== identity) return null
         if (current.credentials.accessToken != rejectedAccessToken) return current.credentials.accessToken

@@ -133,6 +133,9 @@ machine's sessions). The wire types, the method table (`HostMethods`) and the no
 - **JSON.** Pass `installB4MJson()` as each API's `httpClientConfig`: the generator installs no converter, and
   `B4MClientJson` ignores unknown keys and decodes omitted optionals as null. OpenAPI `number` maps to `Decimal`
   (an exact `BigDecimal`), free-form values to `JsonElement`.
-- `sendChatMessage` is excluded, as on iOS. Sending a chat message uses the sessions and turns routes through a hand-written wire (`ChatSendWire`), because the turns route streams and the generated client buffers whole bodies.
+- Chat, voice and Capture sends use the hand-written `ChatSendWire`. The generated client buffers whole bodies,
+  so it cannot read just the opening event from the turns stream. For personal-billed turns, the server must
+  support native-session admission on `POST /api/v1/turns` and `billing_scope=personal` on
+  `GET /api/v1/client-config` so the model catalog matches the payer.
 
 The two Python scripts `open_enums.py` and `strip_overlay_literals.py` are copies of the iOS ones; change both together.

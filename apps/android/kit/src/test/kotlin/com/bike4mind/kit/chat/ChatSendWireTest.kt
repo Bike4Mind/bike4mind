@@ -1,5 +1,12 @@
 package com.bike4mind.kit.chat
 
+import com.bike4mind.kit.auth.AuthApi
+import com.bike4mind.kit.auth.AuthSession
+import com.bike4mind.kit.auth.AuthorizationRequest
+import com.bike4mind.kit.auth.OAuthConfiguration
+import com.bike4mind.kit.auth.PendingRevocation
+import com.bike4mind.kit.auth.TokenStore
+import com.bike4mind.kit.auth.Tokens
 import com.bike4mind.kit.environment.ServerEnvironment
 import com.bike4mind.kit.networking.ApiException
 import com.bike4mind.kit.networking.B4MTransport
@@ -22,6 +29,7 @@ import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
@@ -42,7 +50,7 @@ class ChatSendWireTest {
     private fun turnEvent(questId: String = "q9", sessionId: String = "s9") =
         "event: turn\ndata: {\"type\":\"turn\",\"quest_id\":\"$questId\",\"session_id\":\"$sessionId\"}\n\n"
 
-    private val engine = MockEngine { request ->
+    private val engine = mockEngine { request ->
         record(request)
         when {
             request.url.encodedPath == "/api/v1/sessions" -> sessionAnswer()
@@ -55,12 +63,24 @@ class ChatSendWireTest {
         seen += Seen(request.method.value, request.url.encodedPath, request.body.toByteArray().decodeToString(), request.headers[HttpHeaders.Accept])
     }
 
-    private val defaultModel = DefaultChatModel({ configs++; chatConfig("model-1", listOf("model-1")) }, { "u1" })
+    private val defaultModel = DefaultChatModel()
+    private val login = AuthSession.LoginIdentity()
+
+    private fun mockEngine(handle: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData) = MockEngine { request ->
+        if (request.url.encodedPath == "/api/v1/client-config") {
+            configs++
+            val personal = request.url.parameters["billing_scope"] == "personal"
+            val available = if (personal) "model-1" else "org-fallback"
+            respond(chatConfigJson("model-1", listOf(available)), HttpStatusCode.OK, json)
+        } else {
+            handle(request)
+        }
+    }
 
     // 2026-03-05T07:09:59Z
     private val clock = { 1_772_694_599_000L }
 
-    private fun wire(http: HttpClient = HttpClient(engine)) = ChatSendWire(environment, http, defaultModel, clock)
+    private fun wire(http: HttpClient = HttpClient(engine)) = ChatSendWire(environment, http, defaultModel, login, clock)
 
     private fun paths() = seen.map { it.method + " " + it.path }
 
@@ -114,7 +134,7 @@ class ChatSendWireTest {
     @Test
     fun theCallbackRunsWithTheSessionBetweenTheCreateAndTheTurn() = runTest {
         val order = mutableListOf<String>()
-        val recording = MockEngine { request ->
+        val recording = mockEngine { request ->
             order += request.url.encodedPath
             if (request.url.encodedPath.endsWith("sessions")) respond("""{"id":"s9"}""", HttpStatusCode.OK, json) else respond(turnEvent(), HttpStatusCode.OK, sse)
         }
@@ -271,7 +291,7 @@ class ChatSendWireTest {
     fun anExpiredTokenIsRefreshedAndTheTurnRetriedThroughTheTransport() = runTest {
         val tokens = RotatingTokens()
         val authorizations = mutableListOf<String?>()
-        val engine = MockEngine { request ->
+        val engine = mockEngine { request ->
             authorizations += request.headers[HttpHeaders.Authorization]
             if (request.headers[HttpHeaders.Authorization] == "Bearer old") respond("", HttpStatusCode.Unauthorized) else respond(turnEvent(), HttpStatusCode.OK, sse)
         }
@@ -281,6 +301,46 @@ class ChatSendWireTest {
 
         assertEquals(listOf<String?>("Bearer old", "Bearer new"), authorizations)
         assertEquals(ChatReceipt.Accepted("q9", "s9"), receipt)
+    }
+
+    @Test
+    fun anAccountSwitchAfterSessionCreationPreventsTheTurnFromBeingPosted() = runTest {
+        val authEngine = MockEngine { request ->
+            assertEquals("/api/oauth/token", request.url.encodedPath)
+            respond("""{"access_token":"next","refresh_token":"new-refresh"}""", HttpStatusCode.OK, json)
+        }
+        val store = object : TokenStore {
+            private var credentials: Tokens? = Tokens("starting", "refresh")
+            override suspend fun load() = credentials
+            override suspend fun save(tokens: Tokens) { credentials = tokens }
+            override suspend fun clear() { credentials = null }
+            override suspend fun loadPendingRevocations(): List<PendingRevocation> = emptyList()
+            override suspend fun savePendingRevocations(revocations: List<PendingRevocation>) = Unit
+        }
+        val session = AuthSession(AuthApi(environment, HttpClient(authEngine)), store).apply { restore() }
+        val captured = assertNotNull(session.captureLogin())
+        val authorizations = mutableListOf<String?>()
+        val engine = MockEngine { request ->
+            authorizations += request.headers[HttpHeaders.Authorization]
+            when (request.url.encodedPath) {
+                "/api/v1/client-config" -> respond(chatConfigJson("model-1", listOf("model-1")), HttpStatusCode.OK, json)
+                "/api/v1/sessions" -> {
+                    val authorization = AuthorizationRequest(environment, OAuthConfiguration.nonProduction, verifier = "v", state = "s")
+                    session.complete("new-login", authorization, deviceName = null)
+                    respond("""{"id":"s9"}""", HttpStatusCode.OK, json)
+                }
+                else -> error("A stale send must never reach " + request.url.encodedPath)
+            }
+        }
+        val http = HttpClient(engine) { B4MTransport(ClientIdentity.android("1.4"), ClientUpgradeSignal(), captured).install(this) }
+        try {
+            val wire = ChatSendWire(environment, http, DefaultChatModel(), captured.identity, clock)
+            assertEquals(401, assertFailsWith<ApiException> { wire.send("Old draft", null) }.status)
+            assertEquals(listOf<String?>("Bearer starting", "Bearer starting"), authorizations)
+            assertEquals("next", session.accessToken())
+        } finally {
+            http.close()
+        }
     }
 
     private class RotatingTokens : BearerTokens {

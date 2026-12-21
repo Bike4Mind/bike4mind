@@ -1,5 +1,6 @@
 package com.bike4mind.kit.chat
 
+import com.bike4mind.kit.auth.AuthSession
 import com.bike4mind.kit.environment.ServerEnvironment
 import com.bike4mind.kit.networking.B4MTransport
 import com.bike4mind.kit.networking.BearerTokens
@@ -61,6 +62,15 @@ class ChatSendWireOpenStreamTest {
                             var number = 0
                             while (true) {
                                 val request = readRequest(it.getInputStream()) ?: break
+                                if (request.head.startsWith("GET /api/v1/client-config?billing_scope=personal ")) {
+                                    val json = chatConfigJson("m", listOf("m"))
+                                    val headers = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${json.toByteArray().size}\r\n\r\n"
+                                    socket.getOutputStream().apply {
+                                        write((headers + json).toByteArray())
+                                        flush()
+                                    }
+                                    continue
+                                }
                                 requests += request
                                 if (!onRequest(request, ++number, it)) break
                             }
@@ -79,7 +89,7 @@ class ChatSendWireOpenStreamTest {
     }
 
     private fun wire(baseUrl: String, http: HttpClient) =
-        ChatSendWire(ServerEnvironment.Custom(baseUrl), http, DefaultChatModel({ chatConfig("m", listOf("m")) }, { "u1" }))
+        ChatSendWire(ServerEnvironment.Custom(baseUrl), http, DefaultChatModel(), AuthSession.LoginIdentity())
 
     @Test
     fun sendReturnsAtTheTurnEventWhileTheServerKeepsTheStreamOpen() {

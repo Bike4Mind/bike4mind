@@ -1,6 +1,7 @@
 package com.bike4mind.kit.chat
 
 import com.bike4mind.client.models.GetClientConfigResponse200
+import com.bike4mind.kit.auth.AuthSession
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,25 +15,23 @@ import kotlinx.coroutines.test.runTest
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultChatModelTest {
     private var config = chatConfig("default", listOf("default"))
-    private var user: String? = "u1"
+    private val login = AuthSession.LoginIdentity()
     private var clock = 0L
     private var fetches = 0
     private var beforeAnswer: suspend () -> Unit = {}
     private var failure: Exception? = null
 
-    private val model = DefaultChatModel(
-        fetchConfig = {
-            fetches++
-            failure?.let { throw it }
-            val answer = config
-            beforeAnswer()
-            answer
-        },
-        resolveUserId = { user },
-        now = { clock },
-    )
+    private val model = DefaultChatModel(now = { clock })
 
-    private suspend fun pick(config: GetClientConfigResponse200): String = DefaultChatModel({ config }, { null }).modelId()
+    private suspend fun resolve(loginIdentity: AuthSession.LoginIdentity = login) = model.modelId(loginIdentity) {
+        fetches++
+        failure?.let { throw it }
+        val answer = config
+        beforeAnswer()
+        answer
+    }
+
+    private suspend fun pick(config: GetClientConfigResponse200): String = DefaultChatModel().modelId(login) { config }
 
     @Test
     fun theDefaultIsUsedWhenItIsAnAvailableTextModel() = runTest {
@@ -74,41 +73,32 @@ class DefaultChatModelTest {
 
     @Test
     fun theAnswerIsCachedForFiveMinutes() = runTest {
-        assertEquals("default", model.modelId())
+        assertEquals("default", resolve())
         clock = 5 * 60 * 1000L - 1
-        model.modelId()
+        resolve()
         assertEquals(1, fetches)
 
         clock = 5 * 60 * 1000L
-        model.modelId()
+        resolve()
         assertEquals(2, fetches)
     }
 
     @Test
-    fun anotherAccountDoesNotSeeTheCachedAnswer() = runTest {
-        model.modelId()
-        user = "u2"
+    fun anotherLoginDoesNotSeeTheCachedAnswer() = runTest {
+        resolve()
+        val nextLogin = AuthSession.LoginIdentity()
         config = chatConfig("second", listOf("second"))
 
-        assertEquals("second", model.modelId())
-        assertEquals(2, fetches)
-    }
-
-    @Test
-    fun anUnknownAccountIsNeverCached() = runTest {
-        user = null
-
-        model.modelId()
-        model.modelId()
-
+        assertEquals("second", resolve(nextLogin))
+        assertEquals("second", resolve(nextLogin))
         assertEquals(2, fetches)
     }
 
     @Test
     fun invalidateDropsTheCachedAnswer() = runTest {
-        model.modelId()
+        resolve()
         model.invalidate()
-        model.modelId()
+        resolve()
 
         assertEquals(2, fetches)
     }
@@ -116,57 +106,22 @@ class DefaultChatModelTest {
     @Test
     fun anAnswerFetchedAcrossAnInvalidateIsNotCached() = runTest {
         beforeAnswer = { model.invalidate() }
-        model.modelId()
+        resolve()
         beforeAnswer = {}
 
-        model.modelId()
-        model.modelId()
+        resolve()
+        resolve()
 
         assertEquals(2, fetches)
-    }
-
-    @Test
-    fun anAccountSwitchDuringTheFetchFetchesAgainForTheNewAccount() = runTest {
-        var first = true
-        beforeAnswer = {
-            if (first) {
-                first = false
-                user = "u2"
-                config = chatConfig("second", listOf("second"))
-            }
-        }
-
-        assertEquals("second", model.modelId())
-        assertEquals(2, fetches)
-        model.modelId()
-        assertEquals(2, fetches)
-    }
-
-    @Test
-    fun theFirstAnswerIsNotFiledUnderTheOldAccountAfterASwitch() = runTest {
-        var first = true
-        beforeAnswer = {
-            if (first) {
-                first = false
-                user = "u2"
-            }
-        }
-        model.modelId()
-        user = "u1"
-        fetches = 0
-
-        model.modelId()
-
-        assertEquals(1, fetches)
     }
 
     @Test
     fun aFetchFailurePropagatesAndCachesNothing() = runTest {
         failure = IOException("offline")
-        assertFailsWith<IOException> { model.modelId() }
+        assertFailsWith<IOException> { resolve() }
         failure = null
 
-        assertEquals("default", model.modelId())
+        assertEquals("default", resolve())
         assertEquals(2, fetches)
     }
 
@@ -174,8 +129,8 @@ class DefaultChatModelTest {
     fun concurrentCallsShareOneFetch() = runTest {
         val gate = CompletableDeferred<Unit>()
         beforeAnswer = { gate.await() }
-        val first = async { model.modelId() }
-        val second = async { model.modelId() }
+        val first = async { resolve() }
+        val second = async { resolve() }
         runCurrent()
         gate.complete(Unit)
 

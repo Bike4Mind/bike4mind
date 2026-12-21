@@ -9,7 +9,17 @@ internal fun chatConfig(
     available: List<String>,
     recommended: List<String> = emptyList(),
     superseded: List<String>? = null,
-): GetClientConfigResponse200 {
+): GetClientConfigResponse200 = B4MClientJson.decodeFromString(
+    GetClientConfigResponse200.serializer(),
+    chatConfigJson(default, available, recommended, superseded),
+)
+
+internal fun chatConfigJson(
+    default: String,
+    available: List<String>,
+    recommended: List<String> = emptyList(),
+    superseded: List<String>? = null,
+): String {
     fun quoted(values: List<String>) = values.joinToString(",") { "\"$it\"" }
     val models = available.joinToString(",") { entry ->
         val id = entry.substringBefore('@')
@@ -22,11 +32,10 @@ internal fun chatConfig(
         val old = ids.joinToString(",") { """{"id":"$it","name":"$it","replacement_id":"r","replacement_name":"r"}""" }
         ""","catalog":{"models":[],"locked_models":[],"superseded_models":[$old],"model_list_revision":null,"catalog_unavailable":false}"""
     }.orEmpty()
-    val json = """{"server":{"status":"ok","app_url":"https://x.test","support_email":null},
+    return """{"server":{"status":"ok","app_url":"https://x.test","support_email":null},
         "features":{"agents":false,"agent_mode":false,"artifacts":false,"data_lakes":false,"deep_research":false,"knowledge_base_search":false,
         "mcp_server":false,"custom_mcp_connectors":false,"mementos":false,"quest_master":false,"rapid_reply":false,"research_engine":false,
         "team_plan":false,"voice_sessions":false},
         "limits":{"max_upload_size_mb":1,"credits_enforced":false,"low_credits_threshold":1},
         "models":{"default_id":"$default","recommended_ids":[${quoted(recommended)}],"available":[$models]}$catalog}"""
-    return B4MClientJson.decodeFromString(GetClientConfigResponse200.serializer(), json)
 }

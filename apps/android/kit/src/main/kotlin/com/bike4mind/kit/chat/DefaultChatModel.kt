@@ -1,48 +1,45 @@
 package com.bike4mind.kit.chat
 
 import com.bike4mind.client.models.GetClientConfigResponse200
+import com.bike4mind.kit.auth.AuthSession
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
  * Picks the model a turn is sent with: the server's default, or the closest usable text model when the account
- * cannot call it. Cached per account for [maxAgeMillis]. Twin of apps/ios Chat/DefaultChatModel.swift.
+ * cannot call it. Cached for [maxAgeMillis] within the login that fetched it.
  */
 class DefaultChatModel(
-    private val fetchConfig: suspend () -> GetClientConfigResponse200,
-    private val resolveUserId: suspend () -> String?,
     private val now: () -> Long = System::currentTimeMillis,
     private val maxAgeMillis: Long = DEFAULT_MAX_AGE_MILLIS,
 ) {
-    private data class Entry(val userId: String, val model: String, val expiresAt: Long)
+    private data class Entry(
+        val login: AuthSession.LoginIdentity,
+        val model: String,
+        val expiresAt: Long,
+        val generation: Long,
+    )
 
     private val lock = Mutex()
-    @Volatile private var entry: Entry? = null
+    private val generation = AtomicLong()
+    private var entry: Entry? = null
 
-    // Bumped by invalidate() so a fetch already running cannot put its answer back.
-    @Volatile private var generation = 0
-
-    suspend fun modelId(): String = lock.withLock {
-        var model = ""
-        // A second pass only when the account changed during the fetch, so the new account gets its own model.
-        repeat(2) {
-            val userId = resolveUserId()
-            entry?.takeIf { it.userId == userId && it.expiresAt > now() }?.let { return it.model }
-            val startedIn = generation
-            model = pick(fetchConfig())
-            val answeredFor = resolveUserId()
-            if (answeredFor != null && answeredFor == userId && generation == startedIn) {
-                entry = Entry(answeredFor, model, now() + maxAgeMillis)
-            }
-            if (answeredFor == userId) return model
-        }
+    suspend fun modelId(
+        login: AuthSession.LoginIdentity,
+        fetchConfig: suspend () -> GetClientConfigResponse200,
+    ): String = lock.withLock {
+        val startedIn = generation.get()
+        entry?.takeIf { it.login === login && it.generation == startedIn && it.expiresAt > now() }
+            ?.let { return it.model }
+        val model = pick(fetchConfig())
+        if (generation.get() == startedIn) entry = Entry(login, model, now() + maxAgeMillis, startedIn)
         model
     }
 
-    /** Forgets the cached model, e.g. after the server refused it or the session ended. */
+    /** Invalidate cached results, including a fetch already under way. */
     fun invalidate() {
-        generation++
-        entry = null
+        generation.incrementAndGet()
     }
 
     private fun pick(config: GetClientConfigResponse200): String {

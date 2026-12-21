@@ -66,6 +66,7 @@ import com.bike4mind.kit.capture.TranscriptionWire
 import com.bike4mind.kit.capture.TurnSender
 import com.bike4mind.kit.capture.VoiceDictation
 import com.bike4mind.kit.chat.ChatController
+import com.bike4mind.kit.chat.ChatReceipt
 import com.bike4mind.kit.chat.ChatSendWire
 import com.bike4mind.kit.chat.DefaultChatModel
 import com.bike4mind.kit.chat.LiveChatBackend
@@ -180,12 +181,11 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     )
     private val account = AccountWire(environment, http) { session.accessToken()?.let(AccountProfile::userId) }
     private val stepUp = StepUpWire(environment, http)
-    private val defaultChatModel = DefaultChatModel(::clientConfig, { session.accessToken()?.let(AccountProfile::userId) })
-    private val chatSend = ChatSendWire(environment, http, defaultChatModel)
+    private val defaultChatModel = DefaultChatModel()
     private val pendingActions = PendingActionWire(environment, http)
     private val chatBackend = LiveChatBackend(
         sessions,
-        chatSend,
+        ::sendChat,
         RealtimeConnection(environment, http),
         pendingActions,
     )
@@ -261,18 +261,31 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         capture.enqueue(destination, message, files, login::isCurrent)
     }
 
+    private suspend fun sendChat(message: String, sessionId: String?, fileIds: List<String>): ChatReceipt {
+        val login = session.captureLogin() ?: throw ApiException(401)
+        return withTurnClient(login) { _, wire -> wire.send(message, sessionId, fileIds) }
+    }
+
     suspend fun runPendingCaptures(): CaptureEngine.RunResult {
         val login = session.captureLogin() ?: return CaptureEngine.RunResult.SETTLED
-        val captureHttp = HttpClient(engine) { B4MTransport(identity, upgradeSignal, login, deletionSignal).install(this) }
-        try {
-            val api = CaptureWire(environment, captureHttp, storageHttp)
-            val wire = ChatSendWire(environment, captureHttp, defaultChatModel)
+        return withTurnClient(login) { turnHttp, wire ->
+            val api = CaptureWire(environment, turnHttp, storageHttp)
             val sender = TurnSender { message, sessionId, fileIds, beforeSessionRequest, onTurnRequest ->
                 wire.send(message, sessionId, fileIds, beforeSessionRequest, onTurnRequest)
             }
-            return capture.runPending(api, sender, login::isCurrent)
+            capture.runPending(api, sender, login::isCurrent)
+        }
+    }
+
+    private suspend fun <T> withTurnClient(
+        login: AuthSession.CapturedLogin,
+        block: suspend (HttpClient, ChatSendWire) -> T,
+    ): T {
+        val turnHttp = HttpClient(engine) { B4MTransport(identity, upgradeSignal, login, deletionSignal).install(this) }
+        try {
+            return block(turnHttp, ChatSendWire(environment, turnHttp, defaultChatModel, login.identity))
         } finally {
-            captureHttp.close()
+            turnHttp.close()
         }
     }
 
