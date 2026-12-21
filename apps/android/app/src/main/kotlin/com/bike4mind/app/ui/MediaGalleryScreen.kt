@@ -345,7 +345,7 @@ fun MediaGalleryRoute(graph: AppGraph, onBack: () -> Unit, modifier: Modifier = 
         BackHandler(onBack = model::close)
         // Keyed so a file opened over another starts with fresh screen state.
         key(session) {
-            MediaDetailScreen(
+            MediaDetailRoute(
                 graph = graph,
                 session = session,
                 onBack = model::close,
