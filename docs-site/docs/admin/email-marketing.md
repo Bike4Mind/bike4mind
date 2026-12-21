@@ -215,7 +215,7 @@ With **Enable Test Mode** on, emails are composed for real recipients (to previe
 
 | Action | Description |
 |--------|-------------|
-| **Send Campaign** or **Send Test** | Sends now. Disabled until the **Preview** step shows the saved campaign, and when there are no eligible recipients. |
+| **Send Campaign** or **Send Test** | Sends now. For a saved campaign, disabled until the **Preview** step shows the saved version. A new campaign can use **Save & Send** directly. Also disabled when there are no eligible recipients. |
 | **Schedule** | For a saved campaign still in draft status. Pick a **Send At** time in the future, then select **Schedule**. Scheduled campaigns are checked every 5 minutes. A scheduled send uses the saved recipients and does not apply Test Mode, so it emails the real recipients even when Test Mode is on. |
 | **Cancel Schedule** | Cancels a scheduled send. |
 | **Cancel All Pending** | While a campaign is sending, cancels the emails not yet sent. |

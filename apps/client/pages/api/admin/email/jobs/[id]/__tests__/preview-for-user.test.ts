@@ -83,7 +83,7 @@ describe('GET /api/admin/email/jobs/:id/preview-for-user', () => {
     expect(body.subject).toBe('Hi Ada');
     expect(body.html).toContain('<p>Ada Lovelace $&amp;10</p>');
     expect(body.html).toContain('href="https://app.example.com/email/unsubscribe#token=preview-token"');
-    expect(body.html).toContain('/api/email/track/open/preview-token');
+    expect(body.html).not.toContain('/api/email/track/');
     expect(body.text).toContain('Ada Lovelace $&10');
     expect(body.recipient).toEqual({ id: USER_ID, email: 'ada@example.com', name: 'Ada Lovelace', type: 'user' });
   });

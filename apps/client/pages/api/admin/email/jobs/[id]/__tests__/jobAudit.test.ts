@@ -422,6 +422,12 @@ describe('PUT /api/admin/email/jobs/:id', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
+  it('names the failing field in the 400 message', async () => {
+    await expect(call(updateHandler, 'PUT', { variables: { 'a.b': 'x' } })).rejects.toThrow(
+      /^Invalid request body: variables/
+    );
+  });
+
   it('rejects a computed key that a stored variable already uses', async () => {
     h.findById.mockResolvedValue({ ...draftJob, variables: new Map([['ends', 'x']]) });
 

@@ -143,7 +143,7 @@ export function personalizeCampaignContent(params: {
   return { subject, preheader, html, text };
 }
 
-/** Personalizes the content, then adds the open pixel and click tracking for `trackingToken`. */
+/** Personalizes the content, then adds the open pixel and click tracking for `trackingToken` (none for the preview token). */
 export function renderCampaignEmail(params: {
   template: CampaignTemplate;
   subjectOverride?: string;
@@ -159,6 +159,8 @@ export function renderCampaignEmail(params: {
     unsubscribeUrl: campaignUnsubscribePageUrl(baseUrl, trackingToken),
     webVersionUrl: webVersionUrlFor(baseUrl, params.webVersionToken),
   });
+
+  if (trackingToken === PREVIEW_TRACKING_TOKEN) return personalized;
 
   const trackingPixel = `<img src="${baseUrl}/api/email/track/open/${trackingToken}" width="1" height="1" style="display:none;" alt="" />`;
   const withPixel = personalized.html.includes('</body>')

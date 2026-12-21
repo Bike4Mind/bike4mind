@@ -101,6 +101,7 @@ const handler = adminApi({
     });
   } catch (error) {
     // Same release as send.ts: the committed claim would otherwise leave the job SENDING for good.
+    // A timed-out call the queue did accept still runs the job, so this can allow a second claim; accepted as rare.
     await emailJobRepository.releaseSendingClaim(id, claimedAt, existingJob).catch(() => undefined);
     throw error;
   }
