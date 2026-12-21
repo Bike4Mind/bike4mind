@@ -349,6 +349,31 @@ describe('runLoopSchedulerTick', () => {
     expect(after.hold).toMatchObject({ kind: 'capacity', limit: 'user' });
   });
 
+  it('re-reads the server-wide run count before each claim, so slots taken by events mid-tick are not overshot', async () => {
+    const loops = [await createLoop(), await createLoop({ userId: 'user-2' }), await createLoop({ userId: 'user-3' })];
+    let n = 0;
+    h.startAgentExecution.mockImplementation(async () => {
+      if (n === 0) {
+        // Event-driven dispatches fill the remaining slots while this tick is dispatching.
+        for (let i = 0; i < MAX_ACTIVE_LOOP_RUNS - 1; i++) {
+          await createLoop({
+            userId: `other-${i}`,
+            activeExecutionIds: [`busy-${i}`],
+            nextRunAt: new Date(NOW.getTime() + 3_600_000),
+          });
+        }
+      }
+      return { ok: true, executionId: `exec-${++n}` };
+    });
+
+    await runLoopSchedulerTick(NOW, logger);
+
+    expect(h.startAgentExecution).toHaveBeenCalledTimes(1);
+    expect(await loopRepository.countInFlight()).toBe(MAX_ACTIVE_LOOP_RUNS);
+    const held = await Promise.all(loops.slice(1).map(loop => reload(loop.id)));
+    for (const loop of held) expect(loop).toMatchObject({ hold: { kind: 'capacity', limit: 'server' } });
+  });
+
   it('does not let a loop that could not start block the other due loops', async () => {
     const stuck = await createLoop({ nextRunAt: new Date(PAST.getTime() - 60_000) });
     const other = await createLoop({ userId: 'user-2' });
@@ -432,20 +457,25 @@ describe('runLoopSchedulerTick', () => {
     expect(after).toMatchObject({ status: 'live', nextRunAt: PAST });
   });
 
-  it(`counts a start that failed before any run as a failure, stopping the loop after ${MAX_CONSECUTIVE_FAILURES}`, async () => {
+  it('does not count a deployment-level start failure against the loop, and logs it as an error', async () => {
     const loop = await createLoop();
-    h.startAgentExecution.mockResolvedValue({ ok: false, reason: 'dispatch_failed', message: 'not configured' });
-
-    await runLoopSchedulerTick(NOW, logger);
-    expect(await reload(loop.id)).toMatchObject({
-      status: 'live',
-      consecutiveFailures: 1,
-      statusReason: 'not configured',
+    h.startAgentExecution.mockResolvedValue({
+      ok: false,
+      reason: 'dispatch_failed',
+      message: 'Agent execution is not available in this deployment.',
     });
-    expect((await reload(loop.id)).leaseUntil).toBeUndefined();
 
-    for (let i = 1; i < MAX_CONSECUTIVE_FAILURES; i++) await runLoopSchedulerTick(NOW, logger);
-    expect(await reload(loop.id)).toMatchObject({ status: 'error', consecutiveFailures: MAX_CONSECUTIVE_FAILURES });
+    for (let i = 0; i < MAX_CONSECUTIVE_FAILURES + 1; i++) await runLoopSchedulerTick(NOW, logger);
+
+    const after = await reload(loop.id);
+    expect(after).toMatchObject({
+      status: 'live',
+      statusReason: 'Agent execution is not available in this deployment.',
+      nextRunAt: PAST,
+    });
+    expect(after.consecutiveFailures ?? 0).toBe(0);
+    expect(after.leaseUntil).toBeUndefined();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(`Loop ${loop.id} not started`));
   });
 
   it('tracks an unconfirmed dispatch_failed run without failing it', async () => {
@@ -467,30 +497,38 @@ describe('runLoopSchedulerTick', () => {
     expect(markFailed).not.toHaveBeenCalled();
   });
 
-  it('fails a rejected dispatch_failed run at once so the next reconcile folds it as a failure', async () => {
+  it('fails a rejected run and reopens its ticket uncounted, without counting a loop failure', async () => {
     const loop = await createLoop();
-    const markFailed = vi.spyOn(agentExecutionRepository, 'markFailedIfActive').mockImplementation((async (
-      id: string
-    ) => {
-      executions[id] = { status: 'failed', updatedAt: NOW, createdAt: NOW, completedAt: NOW };
-      return true;
-    }) as never);
-    h.startAgentExecution.mockResolvedValueOnce({
-      ok: false,
-      reason: 'dispatch_failed',
-      message: 'rejected',
-      executionId: 'exec-7',
+    const ticket = (
+      await WorkItem.create({
+        userId: 'user-1',
+        loopId: loop.id,
+        title: 'Ship it',
+        stage: 'todo',
+        status: 'open',
+        dependencies: [],
+        priority: 'p2',
+      })
+    ).toJSON();
+    const markFailed = vi.spyOn(agentExecutionRepository, 'markFailedIfActive').mockResolvedValue(true);
+    h.startAgentExecution.mockImplementation(async (input: { beforeDispatch?: (id: string) => Promise<boolean> }) => {
+      expect(await input.beforeDispatch?.('exec-7')).toBe(true);
+      return { ok: false, reason: 'dispatch_failed', message: 'rejected', executionId: 'exec-7' };
     });
 
     await runLoopSchedulerTick(NOW, logger);
-    expect(markFailed).toHaveBeenCalledWith('exec-7', { message: 'rejected' });
-    expect((await reload(loop.id)).activeExecutionIds).toEqual(['exec-7']);
 
-    h.startAgentExecution.mockResolvedValue({ ok: false, reason: 'concurrent_limit', message: 'busy' });
-    await runLoopSchedulerTick(NOW, logger);
+    expect(h.startAgentExecution.mock.calls[0][0]).toMatchObject({ workItemId: ticket.id });
+    expect(markFailed).toHaveBeenCalledWith('exec-7', { message: 'rejected', failureReason: 'abandoned' });
     const after = await reload(loop.id);
     expect(after.activeExecutionIds ?? []).toEqual([]);
-    expect(after.consecutiveFailures).toBe(1);
+    expect(after.consecutiveFailures ?? 0).toBe(0);
+    expect(after.leaseUntil).toBeUndefined();
+    expect(after).toMatchObject({ status: 'live', nextRunAt: PAST, statusReason: 'rejected' });
+    const reopened = (await WorkItem.findById(ticket.id))!.toJSON();
+    expect(reopened.status).toBe('open');
+    expect(reopened.executionId).toBeUndefined();
+    expect(reopened.runCount ?? 0).toBe(0);
   });
 
   it('releases the lease when starting the run throws', async () => {
@@ -2220,7 +2258,7 @@ describe('runLoopSchedulerTick - liveness', () => {
       expect((await reload(under.id)).alarm).toMatchObject({ kind: 'long_run', reason: 'Run going for 61 min' });
     });
 
-    it('does not flag a run under 3x the median, waiting on children, or gate-paused', async () => {
+    it('does not flag a run under 3x the median, or gate-paused', async () => {
       vi.spyOn(agentExecutionRepository, 'listRecentForLoop').mockResolvedValue([
         completedRun('a', 40),
         completedRun('b', 40),
@@ -2230,14 +2268,29 @@ describe('runLoopSchedulerTick - liveness', () => {
       await runLoopSchedulerTick(NOW, logger);
       expect((await reload(under.id)).alarm).toBeUndefined();
 
-      executions['exec-long'] = { ...executions['exec-long'], status: 'awaiting_subagent', createdAt: minutesAgo(500) };
-      await runLoopSchedulerTick(NOW, logger);
-      expect((await reload(under.id)).alarm).toBeUndefined();
-
       executions['exec-long'] = { ...executions['exec-long'], status: 'paused', createdAt: minutesAgo(500) };
       await runLoopSchedulerTick(NOW, logger);
       expect((await reload(under.id)).alarm).toBeUndefined();
     });
+
+    it.each(['awaiting_subagent', 'awaiting_dag_children'])(
+      'flags a long run %s without folding it, however stale',
+      async status => {
+        vi.spyOn(agentExecutionRepository, 'listRecentForLoop').mockResolvedValue([] as never);
+        const loop = await startLong(500, { status, updatedAt: new Date(0) });
+
+        await runLoopSchedulerTick(NOW, logger);
+
+        const after = await reload(loop.id);
+        expect(after.activeExecutionIds).toEqual(['exec-long']);
+        expect(after.alarm).toMatchObject({
+          kind: 'long_run',
+          reason: 'Run going for 500 min',
+          executionId: 'exec-long',
+        });
+        expect(after.consecutiveFailures ?? 0).toBe(0);
+      }
+    );
   });
 
   describe('stranded tickets', () => {

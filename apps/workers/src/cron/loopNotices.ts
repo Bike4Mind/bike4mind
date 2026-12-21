@@ -62,12 +62,8 @@ const ALARM_NEXT_STEP: Record<LoopAlarmKind, string> = {
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 3)}...` : text);
 
 /**
- * The notices that should be open right now: one per loop whose status needs its owner
- * (`loopStatusNeedsOwner`, shared with the loop list marker) and one per blocked ticket of a loop
- * that still exists. The status is part of the key, so `paused` -> `error` replaces the notice.
- * Loops paused by their owner's all-loops budget share one notice per user instead. A loop with a
- * liveness alarm (set by the scheduler) gets one more, keyed by the alarm kind, and each of `urgent` past its
- * loop's service level (`serviceLevelBreach`) one keyed `:stale`; a new priority restarts its clock and clears it.
+ * The notices that should be open now: loops needing their owner (`loopStatusNeedsOwner`, one per user for the
+ * all-loops budget), alarms, blocked tickets, and urgent tickets past their service level. Keys carry the status.
  */
 export function desiredLoopNotices(
   loops: ILoop[],
@@ -151,20 +147,8 @@ export function desiredLoopNotices(
 }
 
 /**
- * Reconciles the owner inbox with loop state: opens a notice for every desired key that has none and
- * resolves every keyed `loop:` notice no longer desired (loop live again, ticket unblocked, closed or
- * deleted, loop deleted). Idempotent per tick; the inbox's unique `sourceKey` index dedupes overlapping
- * ticks. A changed reason on an unchanged key does not re-notify, and a notice the owner deleted keeps its
- * key (so is not re-sent) until its cause clears.
- *
- * Global, but bounded by what currently needs an owner rather than by all loops: each query reads
- * through an index and returns only loops whose status needs their owner (the {status, nextRunAt} index matches;
- * the newest-first sort is in memory over those matches, bounded by MAX_NOTICE_LOOPS_READ), blocked loop
- * tickets (the partial {status, loopId} index, entered at status 'blocked'), p0/p1  loop tickets not closed (the
- * partial {priority, status} index, bounded by MAX_URGENT_TICKETS_READ), alarmed loops (the partial
- * {alarm.kind} index, bounded by MAX_ALARMED_LOOPS_READ) and held `loop:` notices (the partial
- * unique sourceKey index, which `listKeyed` states `$exists` for). Live loops and open or closed tickets
- * are never read.
+ * Opens a notice per desired key that has none and resolves `loop:` notices no longer desired; the unique
+ * `sourceKey` index dedupes overlapping ticks. Every read is index-backed and capped (the MAX_*_READ constants).
  */
 export async function syncLoopNotices(logger: Logger): Promise<void> {
   const [statusLoops, tickets, held, alarmed, urgent] = await Promise.all([

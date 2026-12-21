@@ -128,12 +128,8 @@ export { pacedAllowance, pacedReadyAt, runCreditCap } from '@bike4mind/server-ut
 export { LOOP_PROMPT_ANSWERS, LOOP_PROMPT_DIRECTIVES } from '@bike4mind/server-utils/utils/loopMemory';
 
 /**
- * Loop scheduler (5-minute cron). Each tick first folds finished runs back into their
- * loops (and resumed unsure runs back into their tickets), then claims due `live` loops
- * and dispatches each as a headless agent execution.
- * Completion is observed here, by polling the execution doc, the same pull-based approach as
- * QuestMaster v5's reconcileQuestNodes. Events (a ticket moved, a run ended, Run now) also start
- * a loop within seconds through `dispatchLoopNow`; the tick is the sweep for whatever they miss.
+ * Loop scheduler (5-minute cron): folds finished runs by polling their execution docs, then dispatches due loops.
+ * Events start loops within seconds through `dispatchLoopNow`; the tick sweeps up whatever they miss.
  */
 export async function handler(_event: never, context: Context) {
   const logger = new Logger().withMetadata({
@@ -211,7 +207,7 @@ export async function runLoopSchedulerTick(now: Date, logger: Logger, remainingM
   const allowance = Math.min(MAX_DISPATCH_PER_TICK, maxActiveRuns - (await loopRepository.countInFlight()));
   const { skipped, capped } =
     allowance > 0
-      ? await dispatchDue(now, allowance, lanesPerUser, logger, allowance, remainingMs)
+      ? await dispatchDue(now, allowance, lanesPerUser, logger, allowance, remainingMs, maxActiveRuns)
       : { skipped: [], capped: true };
   if (capped) {
     await loopRepository
@@ -233,12 +229,8 @@ export async function runLoopSchedulerTick(now: Date, logger: Logger, remainingM
 }
 
 /**
- * Event-driven dispatch, from the loop dispatch queue (apps/workers/src/queueHandlers/loopDispatch.ts): folds
- * the loop's finished run, then fills free run slots one at a time through the tick's own `dispatchDue`, until
- * this loop has no free lane or ready ticket left, or the cap is reached. Each claim takes the longest-due loop,
- * so a run that frees a slot does not hand it straight back to its own loop, and a loop that went due silently
- * (its interval) does not keep this one waiting for the tick while slots are free. The claim's lease is the only
- * gate, so the tick and any number of events never start one loop twice. A no-op when nothing is due.
+ * Event-driven dispatch (apps/workers/src/queueHandlers/loopDispatch.ts): folds the loop's finished run, then fills
+ * free slots one claim at a time, longest-due loop first. The claim's lease is the only gate against a double start.
  */
 export async function dispatchLoopNow(
   loopId: string,
@@ -329,12 +321,9 @@ async function reopenParkedTickets(now: Date, logger: Logger): Promise<void> {
 }
 
 /**
- * Opens up to `allowance` lanes on due loops, round-robin by owner: each pass opens at most one lane per user,
- * so one user's many due loops or lanes cannot keep another user's loop out of the tick. A loop left due with a
- * free lane may be claimed again in a later pass. A loop that opened nothing (deferred, paused, held, lease
- * released) is skipped for the rest of the tick so it is not re-claimed in a hot loop; `skipped` lists those,
- * `claimed` every loop claimed, and `again` those left due with a free lane. `room` is the run slots the lane
- * credit split may assume (defaults to `allowance`).
+ * Opens up to `allowance` lanes on due loops, round-robin by owner so one user cannot crowd others out of the tick.
+ * A loop that opened nothing is skipped for the rest of the call; `again` lists loops left due with a free lane.
+ * With `maxActiveRuns`, the server-wide count is re-read before each claim, as event dispatches claim meanwhile.
  */
 async function dispatchDue(
   now: Date,
@@ -342,17 +331,28 @@ async function dispatchDue(
   lanesPerUser: number,
   logger: Logger,
   room = allowance,
-  remainingMs?: RemainingTime
+  remainingMs?: RemainingTime,
+  maxActiveRuns?: number
 ): Promise<{ claimed: string[]; skipped: string[]; again: string[]; capped: boolean }> {
   const claimed: string[] = [];
   const again: string[] = [];
   const skip: string[] = [];
   let served: string[] = [];
   let started = 0;
+  let serverFull = false;
   while (started < allowance && claimed.length < MAX_CLAIMS_PER_TICK) {
     if (remainingMs && remainingMs() < DISPATCH_TIME_MARGIN_MS) {
       logger.warn('[Loops] Stopping dispatch: too little Lambda time left to record another run');
       break;
+    }
+    let roomLeft = room - started;
+    if (maxActiveRuns !== undefined) {
+      const free = maxActiveRuns - (await loopRepository.countInFlight());
+      if (free <= 0) {
+        serverFull = true;
+        break;
+      }
+      roomLeft = Math.min(roomLeft, free);
     }
     const loop = await loopRepository.claimDue(now, LOOP_LEASE_MS, skip, served);
     if (!loop) {
@@ -364,7 +364,7 @@ async function dispatchDue(
     served.push(loop.userId);
     let opened: LaneOpened = false;
     try {
-      opened = await dispatchLoop(loop, now, logger, { lanesPerUser, allowanceLeft: room - started });
+      opened = await dispatchLoop(loop, now, logger, { lanesPerUser, allowanceLeft: roomLeft });
     } catch (error) {
       logger.error(`[Loops] Failed to dispatch loop ${loop.id}`, error as Error);
     }
@@ -375,14 +375,12 @@ async function dispatchDue(
     await pushLoopChanged(loop.userId, loop.id, logger);
   }
   // Stopping at MAX_CLAIMS_PER_TICK is not the run cap, so it does not count as capped.
-  return { claimed, skipped: skip, again, capped: started >= allowance };
+  return { claimed, skipped: skip, again, capped: serverFull || started >= allowance };
 }
 
 /**
- * Reopens loop tickets left `in_progress` with no run working them: (a) claimed but never linked to a run
- * (a crash between claim and `setExecution`), once the claim is older than a lease and the loop has no run
- * in flight that could still link it; (b) linked to a cloud run that is gone or finished and is not the
- * loop's active run, with no resumed event waiting to fold it. Desktop runs belong to the runner lease sweep.
+ * Reopens loop tickets left `in_progress` with no run working them (claimed but never linked, or linked to a
+ * finished cloud run nothing will fold). Desktop runs belong to the runner lease sweep.
  */
 async function recoverStrandedTickets(now: Date, logger: Logger): Promise<void> {
   const loops = new Map<string, ILoop | null>();
@@ -494,10 +492,8 @@ const WAITING_ON_CHILDREN = ['awaiting_subagent', 'awaiting_dag_children'];
 export const ABORT_GRACE_MS = 3 * 60_000;
 
 /**
- * Stop only sets `abortedAt` on a running run (`handleAbort`); its executor ends it at the next iteration. One
- * still active past ABORT_GRACE_MS lost its executor mid-tool, so it is aborted here and folds as aborted at once,
- * not as stalled once `updatedAt` (which the Stop write itself bumps) goes stale. 'raced' when it ended meanwhile:
- * the next reconcile reads where it ended.
+ * A Stop (`handleAbort`) still unanswered past ABORT_GRACE_MS means the executor died mid-tool: abort it here so it
+ * folds as aborted, not as stalled. 'raced' when it ended meanwhile; the next reconcile reads where it ended.
  */
 async function endUnansweredStop(
   execution: IAgentExecution,
@@ -562,7 +558,7 @@ async function reconcileRun(loop: ILoop, executionId: string, now: Date): Promis
   }
 
   if (execution && ACTIVE_AGENT_EXECUTION_STATUSES.includes(execution.status)) {
-    if (WAITING_ON_CHILDREN.includes(execution.status)) return;
+    if (WAITING_ON_CHILDREN.includes(execution.status)) return raiseLongRun(loop, execution, executionId, now);
     const stopped = await endUnansweredStop(execution, executionId, now);
     if (stopped === 'raced') return;
     if (stopped === 'aborted') execution.status = 'aborted';
@@ -798,10 +794,8 @@ async function parkUnsure(
 }
 
 /**
- * Folds a run its owner resumed from the gate back into its ticket once the run ends, as `reconcileLoop`
- * does for a loop's active run, but without touching the loop's memory, run count or failure count:
- * only the active run feeds those. A resumed run that pauses again is parked under a new event.
- * Returns whether its ticket changed.
+ * Folds a run resumed from the gate back into its ticket once it ends, leaving the loop's memory and counters to
+ * its active run. Returns whether its ticket changed.
  */
 async function foldResumedRun(event: ILoopEvent, now: Date): Promise<boolean> {
   const executionId = event.executionId;
@@ -904,10 +898,8 @@ async function pauseClaimed(loop: ILoop, patch: Record<string, unknown>): Promis
 }
 
 /**
- * Admission before a run (`loopAdmission`), acting on a refusal: an out-of-credits payer pauses the loop
- * for credits (no execution created), a spent loop budget or all-loops budget pauses until 00:00 UTC, and
- * a short paced allowance defers the loop, staying live, to when it covers one iteration. Returns the
- * run's credit cap (undefined: none), or null when it did not admit.
+ * Admission before a run (`loopAdmission`): on a refusal pauses or defers the loop, by kind. Returns the run's
+ * credit cap (undefined: none), or null when it did not admit.
  */
 async function admit(
   loop: ILoop,
@@ -991,10 +983,8 @@ async function nextRunModel(loop: ILoop, ready?: IWorkItem[], onlyPriorities?: W
 }
 
 /**
- * The loop's p2 daily cap (`p2RunsPerDay`), applied before a claim: the ready p2s beyond today's remaining p2 runs
- * are demoted to p3, newest first and never an owner-set one, and once none remain the pick is limited to p0/p1.
- * `cloudReady` says whether a p2/p3 ticket the limit now holds back was ready for a cloud run. Read per lane, so
- * lanes opened in one tick see each other's runs.
+ * Applies the p2 daily cap before a claim: demotes agent-set p2s past today's remaining runs and, once none remain,
+ * limits the pick to p0/p1. `cloudReady`: a ticket the limit holds back was ready for a cloud run.
  */
 async function applyP2Cap(
   loop: ILoop,
@@ -1214,8 +1204,7 @@ async function dispatchLoop(
       logger
     );
   } catch (error) {
-    // Nothing was started, so the loop may retry next tick. Once an execution exists the lease is left
-    // to run out instead, so a failed markDispatched doesn't free the loop for an immediate second run.
+    // No run was invoked (startAgentExecution fails any run it created before rethrowing), so free the loop now.
     if (ticket) await releaseTicket(ticket, logger);
     await loopRepository.releaseLease(loop.id);
     throw error;
@@ -1229,10 +1218,8 @@ async function dispatchLoop(
 }
 
 /**
- * A triage run: shown up to LOOP_TRIAGE_BATCH untriaged tickets, it sets their priorities (or splits them) with the
- * loop ticket tools, which every loop run gets from its `loopId`. It claims no ticket, runs on `triageModel`, and its
- * fold keeps the loop's memory. Its fold sets p2 on any ticket it was shown but left untriaged, so a skipped ticket
- * cannot hold the loop on triage; one that set nothing still folds as idle and backs off.
+ * A triage run: sets priorities on up to LOOP_TRIAGE_BATCH untriaged tickets and claims none. Its fold keeps the
+ * loop's memory and defaults any ticket it left untriaged to p2, so a skipped ticket cannot hold the loop on triage.
  */
 async function dispatchTriage(
   loop: ILoop,
@@ -1295,9 +1282,7 @@ function nextScheduledRunAt(loop: ILoop, now: Date): Date | null {
 
 /**
  * Puts the created run on the loop under its claim before the executor is invoked. Refuses it if the claim lapsed,
- * or, setting `race.lost`, if a concurrent dispatch of the owner's loops took the all-loops budget meanwhile.
- * When the budget fits only one of two racing dispatches, both re-checks see both reservations and both withdraw:
- * nothing overspends, the loops stay due and retry next tick, and may collide again. That costs delay, not credits.
+ * or (setting `race.lost`) if a concurrent dispatch took the all-loops budget; two racers may both withdraw.
  */
 function recordPendingRun(
   loop: ILoop,
@@ -1386,23 +1371,28 @@ async function settleDispatch(
     return more && free ? 'again' : true;
   }
 
-  if (result.reason === 'dispatch_failed' && result.executionId) {
-    // The execution doc exists. It may yet run (an unconfirmed self-host HTTP dispatch) or stay
-    // pending (a rejected invoke); either way track it rather than risk an overlapping run.
-    // Reconcile folds it once terminal or stale, and the loop retries right after.
-    // A multi-lane loop waits an interval, so a systemic invoke failure can't fill every lane with pending runs.
-    if (!result.dispatchUnconfirmed) {
-      // A rejected invoke never runs: fail it now so it neither holds a lane until stale nor counts as active.
-      await agentExecutionRepository
-        .markFailedIfActive(result.executionId, { message: result.message })
-        .catch(error =>
-          logger.warn('[Loops] Could not fail a rejected run', { executionId: result.executionId, error })
-        );
-    }
+  if (result.reason === 'dispatch_failed' && result.executionId && result.dispatchUnconfirmed) {
+    // It may yet run, so track it rather than risk an overlapping run; reconcile folds it once terminal or stale.
+    // A multi-lane loop waits an interval, so a systemic fault can't fill every lane with pending runs.
     const next = loopMaxConcurrent(loop) > 1 ? new Date(now.getTime() + loop.intervalMinutes * MINUTE_MS) : now;
     if (!(await recordDispatch(loop, ticket, result.executionId, next, undefined, logger))) return false;
     logger.warn(`[Loops] Dispatch of loop ${loop.id} unconfirmed; tracking ${result.executionId}`);
     return true;
+  }
+
+  if (result.reason === 'dispatch_failed' && result.executionId) {
+    // The run never started (invoke rejected, or the claim lapsed first): not the ticket's or the loop's failure.
+    const executionId = result.executionId;
+    await agentExecutionRepository
+      .markFailedIfActive(executionId, { message: result.message, failureReason: 'abandoned' })
+      .catch(error => logger.warn('[Loops] Could not fail a rejected run', { executionId, error }));
+    if (ticket) await releaseTicket(ticket, logger);
+    // Not on the loop when the claim lapsed before beforeDispatch; the lease is then another dispatch's to keep.
+    if (await loopRepository.foldRun(loop.id, executionId, { $set: { statusReason: result.message } })) {
+      await loopRepository.releaseLease(loop.id);
+    }
+    logger.warn(`[Loops] Loop ${loop.id} not started: run ${executionId} was not invoked; retrying next tick`);
+    return false;
   }
 
   if (result.reason === 'concurrent_limit') {
@@ -1412,11 +1402,16 @@ async function settleDispatch(
   }
 
   if (result.reason === 'dispatch_failed') {
-    // A failed run, so a lasting fault (a misconfigured executor) stops the loop at `error` instead of retrying
-    // every tick.
-    await loopRepository.recordDispatchFailure(loop.id, result.message);
-    await loopRepository.markErroredIfFailing(loop.id, MAX_CONSECUTIVE_FAILURES);
-    logger.info(`[Loops] Loop ${loop.id} not started (${result.reason}); retrying next tick`);
+    // With no run created, the executor is unlinked or misconfigured: a deployment fault, so no loop is charged a
+    // failure (which would stop every loop at `error`); the error log is what alarms.
+    logger.error(`[Loops] Loop ${loop.id} not started: ${result.message}`);
+    const noted = await loopRepository.updateForUser(
+      loop.id,
+      loop.userId,
+      { statusReason: result.message, leaseUntil: null },
+      'live'
+    );
+    if (!noted) await loopRepository.releaseLease(loop.id);
     return false;
   }
 
