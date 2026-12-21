@@ -599,8 +599,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     (!formData.isTestMode || parseTestEmails().length > 0) &&
     !jobVariablesErrors(formData.jobVariables).any;
 
-  // Sending waits for a preview of the saved campaign, so what goes out is what the admin looked at.
-  const previewCurrent = Boolean(isEditing && !hasUnsavedChanges && previewReady);
+  // A saved campaign sends only after a preview of it; a new one is saved as part of Save & Send.
+  const previewCurrent = Boolean(!isEditing || (!hasUnsavedChanges && previewReady));
   const canSend = Boolean(canSave && formData.recipientType && recipientPreviewData?.eligibleCount && previewCurrent);
   // Must name a reason for every way canSend can be false, or Send sits disabled with no explanation.
   // The audience-free test needs only a name and a template.
@@ -615,7 +615,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         ? 'This audience has no eligible recipients.'
         : !canSave
           ? 'Fill in the required campaign fields to send.'
-          : !isEditing || hasUnsavedChanges
+          : isEditing && hasUnsavedChanges
             ? 'Save the campaign, then check its preview to send.'
             : !previewReady
               ? 'Waiting for the preview of the saved campaign.'
@@ -889,7 +889,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                 <Typography level="body-sm" data-testid="email-compose-preview-status">
                   {previewCurrent
                     ? 'The preview shows the saved campaign as your chosen recipient will get it.'
-                    : !isEditing || hasUnsavedChanges
+                    : isEditing && hasUnsavedChanges
                       ? 'Save the campaign to preview it.'
                       : 'Loading the preview of the saved campaign...'}
                 </Typography>
@@ -1222,6 +1222,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                       data-testid="email-job-send-btn"
                     >
                       {formData.isTestMode ? 'Send Test' : 'Send Campaign'}
+                      {!isEditing && ' (Save & Send)'}
                     </Button>
                   )}
 
