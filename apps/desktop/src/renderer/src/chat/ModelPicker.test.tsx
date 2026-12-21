@@ -1020,6 +1020,7 @@ describe('ModelPicker model sources', () => {
         chip: { suffix: 'Team A', aria: ' on Engine, Team A' },
         headingSlot: <button data-testid="engine-account-toggle">Team A</button>,
         headingAside: 'Team plan',
+        belowHeading: <div data-testid="engine-below-heading">Account rows</div>,
         footer: <div data-testid="engine-footer">Billed to your plan.</div>,
         mark: () => ({ icon: null, label: 'Runs through the engine' }),
         select: engineSelect,
@@ -1036,6 +1037,9 @@ describe('ModelPicker model sources', () => {
     expect(groupLabels()).toEqual(['Engine', 'Hosted']);
     expect(el('engine-account-toggle').closest('[role="group"]')?.getAttribute('aria-label')).toBe('Engine');
     expect(el('engine-footer').textContent).toBe('Billed to your plan.');
+    const below = el('engine-below-heading');
+    const firstRow = options()[0]!;
+    expect(below.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(document.body.textContent).toContain('Team plan');
   });
 

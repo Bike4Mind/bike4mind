@@ -648,6 +648,7 @@ export function ModelPicker({
             {group.label && (headed || group.headingSlot || group.headingAside) && (
               <GroupHeading group={group} warn={leavingLocal} />
             )}
+            {group.belowHeading}
             {group.loading && group.rows.length === 0 && (
               <StatusLine color="text.tertiary">Loading models...</StatusLine>
             )}

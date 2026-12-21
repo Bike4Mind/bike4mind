@@ -49,6 +49,8 @@ export interface ModelGroup {
   headingSlot?: ReactNode;
   /** Right-aligned in the heading. */
   headingAside?: ReactNode;
+  /** Drawn between the heading and the rows, e.g. what a heading-slot toggle expands. */
+  belowHeading?: ReactNode;
   /** Appended to the heading in warning colour; rows' marks turn warning too. */
   warning?: string;
   /** Drawn under the rows, and alone when the group has none. */
