@@ -108,6 +108,23 @@ export function requiresMcpConnectionToolApproval(
   return !isReadOnlyMcpConnectionTool(tool);
 }
 
+/**
+ * Whether an embed bubble visitor may trigger this tool: reviewed, enabled, read-only and never
+ * asking for approval. Used by the embed key's Data sources picker, its save check and the embed
+ * tool host (apps/client/server/embed/embedDataSources.ts).
+ */
+export function isEmbedOfferableTool(
+  tool: Pick<IMcpConnectionTool, 'annotations' | 'approval' | 'enabled' | 'state'>,
+  requireApprovalForAll: boolean
+): boolean {
+  return (
+    tool.enabled &&
+    tool.state === 'active' &&
+    isReadOnlyMcpConnectionTool(tool) &&
+    !requiresMcpConnectionToolApproval(tool, requireApprovalForAll)
+  );
+}
+
 // The second sentence keeps the model from distrusting a success result and re-issuing a write the
 // user already approved, which would ask them to approve a duplicate.
 export const CUSTOM_MCP_DATA_NOTICE =
