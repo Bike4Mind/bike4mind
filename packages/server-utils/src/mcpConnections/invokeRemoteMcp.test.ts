@@ -1496,9 +1496,9 @@ describe('invokeRemoteMcp - embed bubble calls', () => {
       { runner, context: context(), embed }
     );
     expect(tryIncrement.mock.calls.map(call => [call[0], call[1]])).toEqual([
-      [`custom-mcp-embed:key:key-1:${id}`, 120],
       [`custom-mcp-embed:session:sess-1:${id}`, 10],
       [`custom-mcp-embed:ip:203.0.113.9:${id}`, 30],
+      [`custom-mcp-embed:key:key-1:${id}`, 120],
     ]);
     expect(state.audits[0]).toMatchObject({
       outcome: 'success',
@@ -1506,10 +1506,10 @@ describe('invokeRemoteMcp - embed bubble calls', () => {
     });
   });
 
-  it('a full session bucket refuses that visitor before any network', async () => {
+  it.each([':session:', ':ip:'])('a full %s bucket refuses that visitor without counting the key', async full => {
     const id = seed('/mcp');
     tryIncrement.mockImplementation(async (key: string) => ({
-      success: !key.includes(':session:'),
+      success: !key.includes(full),
       count: 1,
       expiresAt: new Date(),
     }));
@@ -1521,6 +1521,7 @@ describe('invokeRemoteMcp - embed bubble calls', () => {
         )
       ).rejects.toBeInstanceOf(TooManyRequestsError);
       expect(fixture.requests).toHaveLength(0);
+      expect(tryIncrement.mock.calls.some(call => String(call[0]).includes(':key:'))).toBe(false);
     } finally {
       tryIncrement.mockImplementation(async () => ({ success: state.allowCalls, count: 1, expiresAt: new Date() }));
     }

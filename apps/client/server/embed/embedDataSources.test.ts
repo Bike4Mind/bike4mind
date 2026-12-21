@@ -121,8 +121,9 @@ describe('createEmbedMcpToolHost', () => {
   it('lists nothing when connectors are off, and skips a missing, off, disconnected or blocked connection', async () => {
     seed('off', { enabled: false });
     seed('down', { status: 'needs_reconnect' });
+    seed('oauth', { auth: { kind: 'oauth' } });
     seed('someone-elses', { ownerKey: 'owner-2' });
-    expect(await host(['off', 'down', 'someone-elses', 'gone']).listConnections('owner-1')).toEqual([]);
+    expect(await host(['off', 'down', 'oauth', 'someone-elses', 'gone']).listConnections('owner-1')).toEqual([]);
 
     seed('c1');
     h.verdict = { allowed: false, reason: 'host_not_allowed', message: 'no' };
@@ -214,6 +215,24 @@ describe('validateEmbedDataSources', () => {
     await expect(validateEmbedDataSources({ callerId: 'admin', apiKey, ids: ['c1'] })).rejects.toThrow(/creator/);
   });
 
+  it('refuses more than the maximum number of data sources', async () => {
+    await expect(validateEmbedDataSources({ callerId: 'owner-1', apiKey, ids: ['a', 'b', 'c', 'd'] })).rejects.toThrow(
+      /At most 3/
+    );
+  });
+
+  it('refuses an OAuth, turned off or disconnected connection', async () => {
+    seed('oauth', { auth: { kind: 'oauth' } });
+    seed('off', { enabled: false });
+    seed('down', { status: 'needs_reconnect' });
+    await expect(validateEmbedDataSources({ callerId: 'owner-1', apiKey, ids: ['oauth'] })).rejects.toThrow(/OAuth/);
+    for (const id of ['off', 'down']) {
+      await expect(validateEmbedDataSources({ callerId: 'owner-1', apiKey, ids: [id] })).rejects.toThrow(
+        /turned off or not connected/
+      );
+    }
+  });
+
   it('refuses when connectors are off, the connection is not theirs, or the host is not allowed', async () => {
     seed('c1');
     seed('c2', { ownerKey: 'owner-2' });
@@ -254,6 +273,16 @@ describe('withEmbedToolBudget', () => {
     await budgetedA!.toolFn({});
     expect(await budgetedB!.toolFn({})).toBe(EMBED_DATA_SOURCE_BUDGET_REACHED);
     expect(b.toolFn).not.toHaveBeenCalled();
+  });
+
+  it('drops a result that would push parallel calls past the size budget', async () => {
+    const inner = make('z'.repeat(15));
+    const onCall = vi.fn();
+    const [budgeted] = withEmbedToolBudget([inner], { maxResultChars: 20, onCall });
+    const results = await Promise.all([budgeted!.toolFn({}), budgeted!.toolFn({}), budgeted!.toolFn({})]);
+    expect(inner.toolFn).toHaveBeenCalledTimes(3);
+    expect(results.filter(r => r === EMBED_DATA_SOURCE_BUDGET_REACHED)).toHaveLength(2);
+    expect(onCall.mock.calls.map(c => c[1]).sort()).toEqual(['budget', 'budget', 'ok']);
   });
 
   it('reports a failed call and rethrows it', async () => {

@@ -190,7 +190,7 @@ If no listener calls `preventDefault()`, the widget sends the reader to the `dat
 
 The chat can answer questions about your site's own data by calling a remote MCP server that you host, for example `https://data.example.com/mcp`.
 
-1. In Bike4Mind, add your server as a custom connector and review its tools. Mark only the tools a visitor may use. A tool is offered to the chat only when it is reviewed, switched on, marked read-only by your server, and never asks for approval.
+1. In Bike4Mind, add your server as a custom connector, with no sign-in or with an API key (connectors that sign in with OAuth cannot be data sources). Visitors' calls use that connector's credentials. Review its tools. Mark only the tools a visitor may use. A tool is offered to the chat only when it is reviewed, switched on, marked read-only by your server, and never asks for approval.
 2. Ask your organization admin to allow the connector's host in the organization's connector policy. The chat applies only the policy of the organization the key bills.
 3. Open the embed key's **Configure** dialog and pick up to 3 connectors under **Data sources**. Only the person who created the key can pick them, and only from their own connectors.
 
@@ -202,7 +202,7 @@ What your server receives:
 Limits:
 
 - Each connector allows at most 10 calls a minute per visitor session, 30 per visitor IP address and 120 per key.
-- Each chat turn makes at most 8 data source calls and reads at most about 40,000 characters of results. After that the chat answers from what it already has.
+- Each chat turn makes at most 8 data source calls and reads at most 40,000 characters of results (one larger result still counts). After that the chat answers from what it already has.
 - A failed call does not change the connector's status for you.
 
 When your server changes:

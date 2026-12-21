@@ -189,8 +189,9 @@ export interface InvokeRemoteMcpOptions {
   onRequestUrl?: (url: string) => void;
   /**
    * An embed bubble's call on the key owner's connection: read-only tools only, rate limits and the
-   * breaker per key, session and IP instead of per owner, and a failure never moves the shared
-   * connection's status. See apps/client/server/embed/embedDataSources.ts.
+   * breaker per key, session and IP instead of per owner, and a failed call never moves the shared
+   * connection's status. Embed binds only connections without OAuth, whose token refresh could.
+   * See apps/client/server/embed/embedDataSources.ts.
    */
   embed?: EmbedMcpCaller;
 }
@@ -366,32 +367,28 @@ async function buildAuthHeaders(
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-/** `[cacheKey, perMinuteLimit]` pairs the call must fit in; every bucket is counted. */
+/**
+ * `[cacheKey, perMinuteLimit]` pairs the call must fit in; every bucket is counted. Embed buckets run
+ * narrowest first, so a visitor refused by their own session or IP bucket never counts against the key.
+ */
 export function rateLimitBuckets(
   userId: string,
   connectionId: string,
   embed: EmbedMcpCaller | undefined
 ): Array<[string, number]> {
   if (!embed) return [[`custom-mcp-calls:${userId}:${connectionId}`, REMOTE_MCP_CALLS_PER_MINUTE]];
-  return [
-    [`custom-mcp-embed:key:${embed.keyId}:${connectionId}`, EMBED_MCP_CALLS_PER_MINUTE_PER_KEY],
-    ...(embed.sessionId
-      ? [
-          [`custom-mcp-embed:session:${embed.sessionId}:${connectionId}`, EMBED_MCP_CALLS_PER_MINUTE_PER_SESSION] as [
-            string,
-            number,
-          ],
-        ]
-      : []),
-    ...(embed.clientIp
-      ? [
-          [`custom-mcp-embed:ip:${embed.clientIp}:${connectionId}`, EMBED_MCP_CALLS_PER_MINUTE_PER_IP] as [
-            string,
-            number,
-          ],
-        ]
-      : []),
-  ];
+  const buckets: Array<[string, number]> = [];
+  if (embed.sessionId) {
+    buckets.push([
+      `custom-mcp-embed:session:${embed.sessionId}:${connectionId}`,
+      EMBED_MCP_CALLS_PER_MINUTE_PER_SESSION,
+    ]);
+  }
+  if (embed.clientIp) {
+    buckets.push([`custom-mcp-embed:ip:${embed.clientIp}:${connectionId}`, EMBED_MCP_CALLS_PER_MINUTE_PER_IP]);
+  }
+  buckets.push([`custom-mcp-embed:key:${embed.keyId}:${connectionId}`, EMBED_MCP_CALLS_PER_MINUTE_PER_KEY]);
+  return buckets;
 }
 
 function operationTypeFor(connection: IMcpConnectionDocument, request: InvokeRemoteMcpRequest): OperationType {

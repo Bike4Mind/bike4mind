@@ -1,6 +1,7 @@
 import {
   ApiKeyScope,
   EmbedBrandingSchema,
+  EMBED_MAX_DATA_SOURCES,
   EmbedOriginsSchema,
   IAgentRepository,
   IOrganizationRepository,
@@ -27,7 +28,7 @@ const updateEmbedKeySchema = z.object({
   identifiedClientIds: z.array(z.string().min(1).max(200)).max(10).optional(),
   identifiedOnly: z.boolean().optional(),
   // Custom MCP connection ids; `[]` clears. Ownership and policy are checked at the route.
-  dataSources: z.array(z.string().min(1).max(64)).max(3).optional(),
+  dataSources: z.array(z.string().min(1).max(64)).max(EMBED_MAX_DATA_SOURCES).optional(),
 });
 
 export type UpdateEmbedKeyParameters = z.infer<typeof updateEmbedKeySchema>;

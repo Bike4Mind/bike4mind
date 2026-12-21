@@ -41,6 +41,7 @@ import {
   IEmbedBranding,
   IOrganizationDocument,
   IUserApiKeyDocument,
+  EMBED_MAX_DATA_SOURCES,
   isEmbedOfferableTool,
   parseEmbedOrigin,
   WithId,
@@ -184,6 +185,8 @@ function normalizeBranding(branding: IEmbedBranding): IEmbedBranding | undefined
 
 const sameOrigins = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every(v => b.includes(v));
+
 const sameBranding = (a?: IEmbedBranding, b?: IEmbedBranding) =>
   (a?.displayName ?? '') === (b?.displayName ?? '') &&
   (a?.primaryColor ?? '') === (b?.primaryColor ?? '') &&
@@ -301,8 +304,6 @@ function EmbedKeyFormFields({
   );
 }
 
-const EMBED_MAX_DATA_SOURCES = 3;
-
 /**
  * The key creator's own custom connectors the bubble may read from (at most 3). Counts only tools a
  * visitor may trigger (isEmbedOfferableTool, without the org's approve-everything rule, which the
@@ -317,7 +318,7 @@ function EmbedDataSourcesField({
   onChange: (ids: string[]) => void;
   editable: boolean;
 }) {
-  const { data } = useMcpConnections({ enabled: editable });
+  const { data, isLoading } = useMcpConnections({ enabled: editable });
   if (!editable) {
     return (
       <FormControl>
@@ -329,7 +330,7 @@ function EmbedDataSourcesField({
     );
   }
   const own = (data ?? []).filter((c): c is IMcpConnectionPublic => c.ownerType === 'user');
-  const missing = value.filter(id => !own.some(c => c.id === id));
+  const missing = isLoading ? [] : value.filter(id => !own.some(c => c.id === id));
   const toggle = (id: string, checked: boolean) =>
     onChange(checked ? [...value, id] : value.filter(other => other !== id));
   return (
@@ -343,7 +344,8 @@ function EmbedDataSourcesField({
         )}
         {own.map(connection => {
           const checked = value.includes(connection.id);
-          const offerable = connection.tools.filter(tool => isEmbedOfferableTool(tool, false)).length;
+          const oauth = connection.auth.kind === 'oauth';
+          const offerable = oauth ? 0 : connection.tools.filter(tool => isEmbedOfferableTool(tool, false)).length;
           const needsReview = connection.tools.some(tool => tool.state === 'pending_review');
           return (
             <Stack key={connection.id} direction="row" sx={{ alignItems: 'center', gap: 1 }}>
@@ -355,7 +357,11 @@ function EmbedDataSourcesField({
                 slotProps={{ input: { 'data-testid': `embed-key-data-source-${connection.id}` } as object }}
               />
               <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-                {offerable === 1 ? '1 read-only tool' : `${offerable} read-only tools`}
+                {oauth
+                  ? 'Sign-in connectors cannot be data sources'
+                  : offerable === 1
+                    ? '1 read-only tool'
+                    : `${offerable} read-only tools`}
               </Typography>
               {needsReview && (
                 <Chip size="sm" color="warning" variant="soft">
@@ -375,8 +381,8 @@ function EmbedDataSourcesField({
           />
         ))}
         <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-          Up to {EMBED_MAX_DATA_SOURCES}. Visitors get only reviewed, read-only tools that never ask for approval. Your
-          organization must allow the connector&apos;s host.
+          Up to {EMBED_MAX_DATA_SOURCES}. Visitors use these connectors with your credentials, and get only reviewed,
+          read-only tools that never ask for approval. Your organization must allow the connector&apos;s host.
         </Typography>
       </Stack>
     </FormControl>
@@ -648,7 +654,7 @@ function ConfigureEmbedKeyModal({ embedKey, onClose }: { embedKey: IUserApiKeyDo
     }
     const nextBranding = normalizeBranding(form.branding);
     if (!sameBranding(nextBranding, embedKey.branding)) request.branding = nextBranding ?? {};
-    if (!sameOrigins(dataSources, embedKey.dataSources ?? [])) request.dataSources = dataSources;
+    if (!sameSet(dataSources, embedKey.dataSources ?? [])) request.dataSources = dataSources;
 
     if (
       request.agentId === undefined &&

@@ -108,6 +108,9 @@ export function requiresMcpConnectionToolApproval(
   return !isReadOnlyMcpConnectionTool(tool);
 }
 
+/** Most custom connections one embed key may bind as data sources. */
+export const EMBED_MAX_DATA_SOURCES = 3;
+
 /**
  * Whether an embed bubble visitor may trigger this tool: reviewed, enabled, read-only and never
  * asking for approval. Used by the embed key's Data sources picker, its save check and the embed

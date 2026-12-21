@@ -1,6 +1,7 @@
 import {
   BadRequestError,
   MCP_TOOLS_REDISCOVERY_TTL_MS,
+  EMBED_MAX_DATA_SOURCES,
   isEmbedOfferableTool,
   shouldRediscoverMcpTools,
   type IMcpConnectionDocument,
@@ -27,7 +28,6 @@ import { logEmbedEvent } from './embedEvents';
  * asking for approval. The call path (`invokeRemoteMcp` with `embed`) re-checks all of it.
  */
 
-export const EMBED_MAX_DATA_SOURCES = 3;
 /** Per embed turn, across every data source tool. */
 export const EMBED_DATA_SOURCE_MAX_CALLS = 8;
 export const EMBED_DATA_SOURCE_MAX_RESULT_CHARS = 40_000;
@@ -45,13 +45,20 @@ const policyAllows = (context: CustomMcpContext, connection: IMcpConnectionDocum
     url: connection.displayUrl,
   });
 
+/**
+ * Visitors run the tools with the owner's credentials. OAuth is left out: a refused token refresh
+ * would mark the shared connection for reconnect, and a sign-in grant is usually a private account.
+ */
+const embedUsable = (connection: IMcpConnectionDocument) =>
+  connection.enabled && connection.status === 'connected' && connection.auth.kind !== 'oauth';
+
 const requiresApprovalForAll = (context: CustomMcpContext) =>
   context.policies.some(policy => policy.requireApprovalForAll);
 
 /**
  * Refuses a data source list the key cannot use: set by someone other than the key's user, custom
- * connectors off for the key's org, or a connection that is missing, blocked by policy or offers
- * no tool a visitor may trigger.
+ * connectors off for the key's org, or a connection that is missing, OAuth, off, not connected,
+ * blocked by policy or offers no tool a visitor may trigger.
  */
 export async function validateEmbedDataSources({
   callerId,
@@ -75,6 +82,12 @@ export async function validateEmbedDataSources({
       ownerKey: apiKey.userId,
     });
     if (!connection) throw new BadRequestError('Data source not found');
+    if (connection.auth.kind === 'oauth') {
+      throw new BadRequestError(
+        `${connection.displayName} signs in with OAuth; only connectors with no sign-in or an API key can be data sources`
+      );
+    }
+    if (!embedUsable(connection)) throw new BadRequestError(`${connection.displayName} is turned off or not connected`);
     const verdict = policyAllows(context, connection);
     if (!verdict.allowed) {
       throw new BadRequestError(
@@ -129,8 +142,8 @@ async function rediscoverIfDue(
 
 /**
  * The tool host for one embed turn. `listConnections` takes the key's user id (the connections'
- * owner), never the visitor's; a bound connection that is missing, off, not connected or blocked is
- * skipped and logged.
+ * owner), never the visitor's; a bound connection that is missing, OAuth, off, not connected or
+ * blocked is skipped and logged.
  */
 export function createEmbedMcpToolHost({
   keyId,
@@ -159,7 +172,7 @@ export function createEmbedMcpToolHost({
       const offers = [];
       for (const id of dataSources.slice(0, EMBED_MAX_DATA_SOURCES)) {
         const stored = await mcpConnectionRepository.findByIdForOwner(id, { ownerType: 'user', ownerKey: ownerId });
-        if (!stored || !stored.enabled || stored.status !== 'connected' || !policyAllows(resolved, stored).allowed) {
+        if (!stored || !embedUsable(stored) || !policyAllows(resolved, stored).allowed) {
           logger.warn('[EMBED_CHAT] Skipping a data source that is missing, off or blocked', {
             keyId,
             connectionId: id,
@@ -196,9 +209,9 @@ type BudgetedTool = {
 };
 
 /**
- * Shares one per-turn budget across the given tools: at most `maxCalls` calls and, once the results
- * so far reach `maxResultChars`, no more. Counted before each call, so calls a model fires in
- * parallel in one round cannot all slip past it. `onCall` sees every outcome.
+ * Shares one per-turn budget across the given tools: at most `maxCalls` calls and at most
+ * `maxResultChars` of results (the first result always counts). Calls are counted before they run, so
+ * calls a model fires in parallel in one round cannot all slip past it. `onCall` sees every outcome.
  */
 export function withEmbedToolBudget<T extends BudgetedTool>(
   tools: T[],
@@ -224,6 +237,12 @@ export function withEmbedToolBudget<T extends BudgetedTool>(
       calls += 1;
       try {
         const result = await tool.toolFn(parameters, apiKey);
+        // Parallel calls all pass the check above; refusing here keeps the total a hard cap. A result is
+        // dropped whole, never cut, since a cut JSON result is invalid.
+        if (chars > 0 && chars + result.length > maxResultChars) {
+          onCall?.(tool.toolSchema.name, 'budget');
+          return EMBED_DATA_SOURCE_BUDGET_REACHED;
+        }
         chars += result.length;
         onCall?.(tool.toolSchema.name, 'ok');
         return result;

@@ -755,18 +755,15 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
       // buildSharedTools so their results never unlock URLs for web_fetch.
       const clientIp = getClientIp(req);
       const dataSourceTools = ctx.dataSources?.length
-        ? applyOrgToolPolicy(
-            await buildEmbedDataSourceTools({
-              keyId: ctx.keyId,
-              ownerId: ctx.userId,
-              organizationId: ctx.organizationId,
-              sessionId: ctx.sessionId,
-              clientIp: clientIp === 'unknown' ? undefined : clientIp,
-              dataSources: ctx.dataSources,
-              logger,
-            }),
-            orgToolPolicy
-          ).tools
+        ? await buildEmbedDataSourceTools({
+            keyId: ctx.keyId,
+            ownerId: ctx.userId,
+            organizationId: ctx.organizationId,
+            sessionId: ctx.sessionId,
+            clientIp: clientIp === 'unknown' ? undefined : clientIp,
+            dataSources: ctx.dataSources,
+            logger,
+          })
         : [];
       const allServerTools = [...(orgFiltered?.tools ?? []), ...dataSourceTools];
       const serverTools = allServerTools.length > 0 ? allServerTools : undefined;

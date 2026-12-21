@@ -676,10 +676,18 @@ describe('EmbedKeysTab - data sources', () => {
         id: 'c1',
         ownerType: 'user',
         displayName: 'News data',
+        auth: { kind: 'none' },
         tools: [tool(), tool({ name: 'new', state: 'pending_review', enabled: false })],
       },
-      { id: 'c2', ownerType: 'user', displayName: 'Writes only', tools: [tool({ annotations: {} })] },
-      { id: 'p1', ownerType: 'platform', displayName: 'Platform one', tools: [tool()] },
+      {
+        id: 'c2',
+        ownerType: 'user',
+        displayName: 'Writes only',
+        auth: { kind: 'api_key' },
+        tools: [tool({ annotations: {} })],
+      },
+      { id: 'c3', ownerType: 'user', displayName: 'Signs in', auth: { kind: 'oauth' }, tools: [tool()] },
+      { id: 'p1', ownerType: 'platform', displayName: 'Platform one', auth: { kind: 'none' }, tools: [tool()] },
     ];
   });
 
@@ -693,6 +701,9 @@ describe('EmbedKeysTab - data sources', () => {
     expect(screen.queryByText('Platform one')).not.toBeInTheDocument();
     // A connector with no tool a visitor may trigger cannot be picked.
     expect(screen.getByTestId('embed-key-data-source-c2')).toBeDisabled();
+    // Visitors would run on the owner's sign-in grant, so OAuth connectors cannot be picked either.
+    expect(screen.getByTestId('embed-key-data-source-c3')).toBeDisabled();
+    expect(screen.getByText('Sign-in connectors cannot be data sources')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('embed-key-data-source-c1'));
     fireEvent.click(screen.getByTestId('embed-key-save-btn'));
