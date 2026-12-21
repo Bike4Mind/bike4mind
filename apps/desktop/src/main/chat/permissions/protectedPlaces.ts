@@ -276,7 +276,7 @@ export function configFolders(userHome: string, env: NodeJS.ProcessEnv = process
 }
 
 /** Whether `candidate` is a folder (not a link) in the file system; false when it is missing. */
-function isRealFolder(candidate: string): boolean {
+export function isRealFolder(candidate: string): boolean {
   try {
     return lstatSync(candidate, { throwIfNoEntry: false })?.isDirectory() === true;
   } catch {
@@ -304,7 +304,9 @@ const named = (name: Name, segment: string): boolean => {
  * the first component below the folder, or `otherFiles` for a name directly in the folder that no entry names and
  * that is not an existing real folder (a file, a link, or a name not created yet: a new file in the folder is
  * protected, a new folder is made by creating it and its contents follow the ordinary rules). Undefined for the
- * folder itself, for working state below an unlisted folder and for a path outside the folder.
+ * folder itself, for working state below an unlisted folder, and for a path outside the folder. A missing
+ * working-state folder is an `otherFiles` name like any other: only the shell check releases it (shellTools.ts
+ * `reachesProtected`), for a call that runs in the sandbox that can create it.
  */
 export function protectedPlaceAt(folder: string, path: string): ProtectedPlace | undefined {
   if (path === folder || !guardFormWithin(folder, path)) return undefined;
@@ -316,6 +318,30 @@ export function protectedPlaceAt(folder: string, path: string): ProtectedPlace |
   if (rest.some(segment => segment !== '')) return undefined;
   if (isRealFolder(path)) return undefined;
   return entries.find(place => 'otherFiles' in place.name);
+}
+
+/**
+ * The folders of a Claude config folder that hold only an agent's working state, which a command may write. A
+ * name is added only when nothing loads it as code, settings or instructions; every other folder of the config
+ * folder, listed in the table or not, keeps the ordinary rules. A table entry for one of these names wins in the
+ * shell check and in the Seatbelt profile, which puts its denies after these allowances. The bubblewrap profile
+ * reopens every name here without reading the table (sandbox.ts `configFolderMounts`), so a name added to the table
+ * must also be removed from this list.
+ *
+ * - `orchestrations`: not read by the agent CLI at all; only the user's own tooling reads it, as notes.
+ * - `todos`: state the agent CLI writes and clears itself, and does not load back as instructions.
+ */
+export const CLAUDE_WORKING_STATE_FOLDERS: readonly string[] = ['orchestrations', 'todos'];
+
+/**
+ * Whether `path` is a working-state folder of the config folder `folder` or lies below one, both in guard form.
+ * `path` must already have `..` resolved; `placeForm` does not do it. Links are not followed. This compares names
+ * only, exactly but in any letter case, as the Seatbelt profile does: a trailing dot or space names another entry.
+ */
+export function inWorkingStateFolder(folder: string, path: string): boolean {
+  if (path === folder || !guardFormWithin(folder, path)) return false;
+  const [first] = path.slice(folder.length).replace(/^\/+/, '').split('/');
+  return CLAUDE_WORKING_STATE_FOLDERS.includes(first.toLowerCase());
 }
 
 /** Whether `path` is the config folder itself, which may not be deleted, renamed, moved or linked. */
