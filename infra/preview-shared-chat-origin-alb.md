@@ -73,11 +73,16 @@ Rules for the variable:
 ## Ownership
 
 The load balancer, its security group (port 443 from the CloudFront origin-facing prefix list
-and the NAT egress IPs), and the
-HTTPS listener (shared wildcard certificate, fixed 403 default action) are owned by OpenTofu in
-the private infrastructure repository. The listener ARN is a stack output, which the deployer
-passes as `PREVIEW_CHAT_SHARED_LISTENER_ARN` on preview deploys only. No stage creates, changes
-or deletes them.
+and the NAT egress IPs) and the HTTPS listener (shared wildcard certificate, fixed 403 default
+action) are owned by OpenTofu in the private infrastructure repository. The listener ARN is a
+stack output, which the deployer passes as `PREVIEW_CHAT_SHARED_LISTENER_ARN` on preview deploys
+only. No stage creates, changes or deletes them.
+
+The private repository also still owns an ingress rule on port 8080 from the load balancer's
+security group to the VPC default security group. Stages keep the default group attached beside
+their app group (`transitionalDefaultSecurityGroupIds` in `infra/appSecurityGroup.ts`) while
+rules managed outside this stack still key on it, so that rule stays in place until the default
+group is detached.
 
 ## Limits
 

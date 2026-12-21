@@ -346,7 +346,10 @@ function createSharedListenerTarget(listenerArn: string, host: string, slot: num
   ];
   // ECS refuses a target group that no listener uses yet, so the service waits on the rules through this ARN.
   const attachedTargetGroupArn = $util.all([targetGroup.arn, ...rules.map(rule => rule.arn)]).apply(([arn]) => arn);
-  return { attachedTargetGroupArn, rules };
+  const loadBalancer = aws.lb.getLoadBalancerOutput({
+    arn: aws.lb.getListenerOutput({ arn: listenerArn }).loadBalancerArn,
+  });
+  return { attachedTargetGroupArn, rules, loadBalancer };
 }
 
 const sharedListenerTarget =
@@ -562,11 +565,9 @@ function routableOriginUrl(
   return $util.all([url, ...aliasRecords.map(record => record.id)]).apply(([resolved]) => resolved);
 }
 
-function sharedRoutableOriginUrl(listenerArn: string, domainName: string, rules: aws.lb.ListenerRule[]) {
-  const listener = aws.lb.getListenerOutput({ arn: listenerArn });
-  const loadBalancer = aws.lb.getLoadBalancerOutput({ arn: listener.loadBalancerArn });
-  const ready = $util.all(rules.map(rule => rule.arn)).apply(() => `https://${domainName}/`);
-  return routableOriginUrl(domainName, loadBalancer, ready);
+function sharedRoutableOriginUrl(domainName: string, target: ReturnType<typeof createSharedListenerTarget>) {
+  const ready = $util.all(target.rules.map(rule => rule.arn)).apply(() => `https://${domainName}/`);
+  return routableOriginUrl(domainName, target.loadBalancer, ready);
 }
 
 /**
@@ -574,9 +575,7 @@ function sharedRoutableOriginUrl(listenerArn: string, domainName: string, rules:
  * Service without its own load balancer links no `url` (apps/client/server/utils/chatCompletionBaseUrl.ts).
  */
 export const chatCompletionSharedOriginUrl =
-  sharedListenerArn && originDomain && sharedListenerTarget
-    ? sharedRoutableOriginUrl(sharedListenerArn, originDomain, sharedListenerTarget.rules)
-    : undefined;
+  originDomain && sharedListenerTarget ? sharedRoutableOriginUrl(originDomain, sharedListenerTarget) : undefined;
 
 // Allow the service's internal ALB to reach the task on the container port (8080). On a shared
 // VPC the tasks run on the stage's own app security group, which has no ingress by default, so
@@ -619,12 +618,9 @@ if (!$dev) {
       fromPort: 8080,
       toPort: 8080,
       securityGroupId: appSecurityGroup.id,
-      sourceSecurityGroupId:
-        sharedListenerTarget && sharedListenerArn
-          ? aws.lb
-              .getLoadBalancerOutput({ arn: aws.lb.getListenerOutput({ arn: sharedListenerArn }).loadBalancerArn })
-              .securityGroups.apply(sgs => sgs[0])
-          : chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
+      sourceSecurityGroupId: sharedListenerTarget
+        ? sharedListenerTarget.loadBalancer.securityGroups.apply(sgs => sgs[0])
+        : chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
       description: 'ChatCompletion ALB to task :8080 (health checks + traffic)',
     });
   }
