@@ -54,7 +54,7 @@ export const appSecurityGroup = vpcId ? createAppSecurityGroup(vpcId) : undefine
 // Cluster services and VPC Lambdas both carry the app group plus the VPC's default group; see
 // transitionalDefaultSecurityGroupIds for why the default group is still attached.
 const stageSecurityGroups = vpcId
-  ? $resolve([appSecurityGroup!.id, transitionalDefaultSecurityGroupIds(vpcId)]).apply(([app, defaults]) => [
+  ? $resolve([appSecurityGroup!.id, transitionalDefaultSecurityGroupIds(vpcId)]).apply(([app, defaults]): string[] => [
       app,
       ...defaults,
     ])
