@@ -315,17 +315,21 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
 
   /**
    * Moves a job from one status to another only while it is still in `from` (and, when given, unwritten
-   * since `expectedUpdatedAt`); returns whether it matched.
+   * since `expectedUpdatedAt`), clearing any `unset` fields in the same write; returns whether it matched.
    */
   async transitionStatus(
     id: string,
     from: EmailJobStatus,
     to: EmailJobStatus,
-    expectedUpdatedAt?: Date
+    expectedUpdatedAt?: Date,
+    unset: readonly (keyof IEmailJob)[] = []
   ): Promise<boolean> {
     const result = await this.model.updateOne(
       { _id: id, status: from, ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }) },
-      { $set: { status: to } },
+      {
+        $set: { status: to },
+        ...(unset.length > 0 && { $unset: Object.fromEntries(unset.map(key => [key, ''])) }),
+      },
       { runValidators: true }
     );
     return result.matchedCount > 0;

@@ -86,7 +86,7 @@ const handler = adminApi({
   } catch (error) {
     // The claim committed QUEUED before the enqueue; hand it back to DRAFT so /start and /send accept it again.
     await emailJobRepository
-      .transitionStatus(id, EmailJobStatus.QUEUED, EmailJobStatus.DRAFT, job.updatedAt)
+      .transitionStatus(id, EmailJobStatus.QUEUED, EmailJobStatus.DRAFT, job.updatedAt, ['startedAt', 'startedBy'])
       .catch(() => undefined);
     throw error;
   }

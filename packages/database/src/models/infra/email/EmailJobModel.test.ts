@@ -214,6 +214,23 @@ describe('EmailJobRepository scheduling claims', () => {
   });
 });
 
+describe('EmailJobRepository.transitionStatus unset', () => {
+  it('clears the named fields in the same write', async () => {
+    const job = await createJob(EmailJobStatus.QUEUED);
+    await EmailJob.updateOne({ _id: job._id }, { $set: { startedBy: 'admin-1', startedAt: new Date() } }).exec();
+
+    await emailJobRepository.transitionStatus(job.id, EmailJobStatus.QUEUED, EmailJobStatus.DRAFT, undefined, [
+      'startedAt',
+      'startedBy',
+    ]);
+
+    const after = await EmailJob.findById(job.id);
+    expect(after?.status).toBe(EmailJobStatus.DRAFT);
+    expect(after?.startedAt).toBeUndefined();
+    expect(after?.startedBy).toBeUndefined();
+  });
+});
+
 describe('EmailJobRepository claim revision precondition', () => {
   it('claims for sending only while the job is unchanged since it was read', async () => {
     const job = await createJob(EmailJobStatus.DRAFT);
