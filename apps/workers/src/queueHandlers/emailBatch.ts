@@ -17,7 +17,7 @@ import {
   CAMPAIGN_RATE_SHARE,
   EMAIL_PUBLISH_RATE_KEY,
 } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
-import { gearLinkVariables, resolveUnknownGearLinks } from '@bike4mind/server-utils/gearPromotions/campaignPools';
+import { gearLinkVariables } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import type { Context, SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
