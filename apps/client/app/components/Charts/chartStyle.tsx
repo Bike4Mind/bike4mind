@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box } from '@mui/joy';
 import { useTheme } from '@mui/joy/styles';
-import { useRootFontScale } from '@client/app/hooks/useRootFontScale';
+import { useScaledPx } from '@client/app/hooks/useRootFontScale';
 
 /** Categorical colors for slices and bars whose categories carry no meaning of their own. */
 export const CATEGORY_COLORS = ['#e8c1a0', '#f47560', '#f1e15b', '#e8a838', '#61cdbb', '#97e3d5'] as const;
@@ -39,8 +39,7 @@ export function useChartStyle({
   fontSize = 11,
 }: { tickColor?: 'primary' | 'tertiary'; fontSize?: number } = {}): ChartStyle {
   const theme = useTheme();
-  const scale = useRootFontScale();
-  const px = (designPx: number) => Math.round(designPx * scale);
+  const px = useScaledPx();
   return {
     tick: { fill: theme.palette.text[tickColor], fontSize: px(fontSize) },
     tickLine: { stroke: '#777777' },

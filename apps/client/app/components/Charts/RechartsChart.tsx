@@ -30,7 +30,7 @@ import {
   Cell,
 } from 'recharts';
 import { Box, Typography, Alert } from '@mui/joy';
-import { useRootFontScale } from '@client/app/hooks/useRootFontScale';
+import { useScaledPx } from '@client/app/hooks/useRootFontScale';
 import { DEFAULT_CHART_COLORS, sanitizeChartConfig } from './sanitizeChartConfig';
 
 interface RechartsChartProps {
@@ -58,9 +58,9 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
   // Axis text inherits the page's rem font size; Recharts sizes the axes in px, so they scale with it.
   // 60 and 30 are Recharts' own implicit defaults (DEFAULT_Y_AXIS_WIDTH, implicitXAxis.height), which
   // is what keeps 100% unchanged - keep them in step with the pinned version.
-  const scale = useRootFontScale();
-  const yAxisWidth = Math.round(60 * scale);
-  const xAxisHeight = Math.round(30 * scale);
+  const px = useScaledPx();
+  const yAxisWidth = px(60);
+  const xAxisHeight = px(30);
 
   const chartComponent = useMemo(() => {
     const commonProps = {
@@ -212,7 +212,7 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
                 background
                 dataKey={radialValueKey}
                 cornerRadius={10}
-                label={{ position: 'right', fill: '#fff', fontSize: Math.round(11 * scale) }}
+                label={{ position: 'right', fill: '#fff', fontSize: px(11) }}
               >
                 {radialData.map((entry, index) => (
                   <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
@@ -427,7 +427,7 @@ const RechartsChart: React.FC<RechartsChartProps> = ({ config, title, descriptio
     responsive,
     axesConfig,
     childrenConfig,
-    scale,
+    px,
     yAxisWidth,
     xAxisHeight,
   ]);
