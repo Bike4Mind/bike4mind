@@ -15846,7 +15846,7 @@ export interface components {
       error: string;
       request_id?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'spend_frozen';
+      errorCode?: 'account_suspended' | 'spend_frozen' | 'voice_user_limit';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -15887,7 +15887,7 @@ export interface components {
       error: string;
       request_id?: string;
       /** @enum {string} */
-      errorCode?: 'provider_not_configured';
+      errorCode?: 'provider_not_configured' | 'voice_capacity_reached' | 'voice_provider_unavailable';
     };
     /**
      * @example {
@@ -46113,7 +46113,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (end one first). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46266,34 +46266,13 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description ElevenLabs failed to provision the conversation; any reserved credits are refunded. */
-      502: {
-        headers: {
-          /** @description Correlation id for this request; safe to log and quote in support requests. */
-          'X-Request-ID'?: string;
-          /** @description Request quota per minute. */
-          'X-RateLimit-Limit-Minute'?: number;
-          /** @description Requests remaining in the current minute. */
-          'X-RateLimit-Remaining-Minute'?: number;
-          /** @description Unix epoch (seconds) when the minute window resets. */
-          'X-RateLimit-Reset-Minute'?: number;
-          /** @description Request quota per day. */
-          'X-RateLimit-Limit-Day'?: number;
-          /** @description Requests remaining in the current day. */
-          'X-RateLimit-Remaining-Day'?: number;
-          /** @description Unix epoch (seconds) when the day window resets. */
-          'X-RateLimit-Reset-Day'?: number;
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorResponse'];
-        };
-      };
-      /** @description This deployment has no ElevenLabs server API key configured (`errorCode: "provider_not_configured"`). */
+      /** @description No ElevenLabs server API key is configured (`errorCode: "provider_not_configured"`); every voice call slot on this deployment is in use (`errorCode: "voice_capacity_reached"`); or ElevenLabs failed to provision the conversation or its agent cannot take calls (`errorCode: "voice_provider_unavailable"`). Nothing is reserved or charged; retry after `Retry-After`. */
       503: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying (busy refusals only). */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
