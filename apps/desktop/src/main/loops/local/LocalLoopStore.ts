@@ -6,6 +6,10 @@ const SCHEMA_VERSION = 1;
 
 type Table = 'loops' | 'tickets' | 'runs' | 'events' | 'directives';
 
+/** Rows `prune` keeps per loop; above what the loop view shows (200). */
+export const RUNS_KEPT = 500;
+export const EVENTS_KEPT = 500;
+
 /**
  * Desktop-owned loops: the source of truth for their loops, tickets, runs and events. `node:sqlite` in userData,
  * one scope (account + environment) at a time, like LocalHistory. Rows are JSON with the columns queries need.
@@ -165,11 +169,12 @@ export class LocalLoopStore {
   }
 
   /** The loop's runs, newest first; `since` (ISO) keeps those started at or after it. */
-  runs(loopId: string, since = ''): LocalRun[] {
+  runs(loopId: string, since = '', limit = -1): LocalRun[] {
     return this.rows<LocalRun>(
-      'SELECT data FROM runs WHERE scope = ? AND loop_id = ? AND started_at >= ? ORDER BY started_at DESC',
+      'SELECT data FROM runs WHERE scope = ? AND loop_id = ? AND started_at >= ? ORDER BY started_at DESC LIMIT ?',
       loopId,
-      since
+      since,
+      limit
     );
   }
 
@@ -207,11 +212,33 @@ export class LocalLoopStore {
     ).reduce((sum, run) => sum + run.credits, 0);
   }
 
-  events(loopId: string): LocalLoopEvent[] {
+  events(loopId: string, limit = -1): LocalLoopEvent[] {
     return this.rows<LocalLoopEvent>(
-      'SELECT data FROM events WHERE scope = ? AND loop_id = ? ORDER BY rowid DESC',
-      loopId
+      'SELECT data FROM events WHERE scope = ? AND loop_id = ? ORDER BY rowid DESC LIMIT ?',
+      loopId,
+      limit
     );
+  }
+
+  /**
+   * Drop the loop's oldest ended runs and events past the kept counts. Runs started today stay (the daily budget
+   * sums them), and so do `asked` events (the next run's prompt carries their answers).
+   */
+  prune(loopId: string, now: Date): void {
+    const scope = this.scope();
+    if (!scope) return;
+    this.db
+      .prepare(
+        `DELETE FROM runs WHERE scope = ? AND loop_id = ? AND ended = 1 AND started_at < ? AND id NOT IN
+           (SELECT id FROM runs WHERE scope = ? AND loop_id = ? ORDER BY started_at DESC LIMIT ?)`
+      )
+      .run(scope, loopId, startOfUtcDay(now).toISOString(), scope, loopId, RUNS_KEPT);
+    this.db
+      .prepare(
+        `DELETE FROM events WHERE scope = ? AND loop_id = ? AND json_extract(data, '$.kind') <> 'asked' AND rowid NOT IN
+           (SELECT rowid FROM events WHERE scope = ? AND loop_id = ? ORDER BY rowid DESC LIMIT ?)`
+      )
+      .run(scope, loopId, scope, loopId, EVENTS_KEPT);
   }
 
   event(id: string): LocalLoopEvent | null {
@@ -230,11 +257,12 @@ export class LocalLoopStore {
   }
 
   /** Sent to the loop and from it, newest first. */
-  directives(loopId: string): LocalLoopDirective[] {
+  directives(loopId: string, limit = -1): LocalLoopDirective[] {
     return this.rows<LocalLoopDirective>(
-      'SELECT data FROM directives WHERE scope = ? AND (loop_id = ? OR from_loop_id = ?) ORDER BY rowid DESC',
+      'SELECT data FROM directives WHERE scope = ? AND (loop_id = ? OR from_loop_id = ?) ORDER BY rowid DESC LIMIT ?',
       loopId,
-      loopId
+      loopId,
+      limit
     );
   }
 

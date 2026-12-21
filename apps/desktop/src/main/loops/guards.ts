@@ -1,4 +1,6 @@
 import { exec } from 'node:child_process';
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { BlockList, isIP, isIPv4 } from 'node:net';
 import type { PrMergeMethod, PrRef, PrSnapshot } from '@shared/pullRequest';
 import {
   DEFAULT_HOLD_LABELS,
@@ -51,20 +53,84 @@ export function stricterGuards(
   return { holdLabels, ...(deployWorkflow ? { deployWorkflow } : {}), ...(smoke ? { smoke } : {}) };
 }
 
+const PRIVATE_ADDRESSES = new BlockList();
+for (const [network, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.168.0.0', 16],
+] as const)
+  PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv4');
+for (const [network, prefix] of [
+  ['::', 127],
+  ['fc00::', 7],
+  ['fe80::', 10],
+] as const)
+  PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv6');
+
+/** Loopback, private, link-local, CGNAT or unspecified, IPv4 or IPv6 (IPv4-mapped included). */
+export function isPrivateAddress(address: string): boolean {
+  if (isIPv4(address)) return PRIVATE_ADDRESSES.check(address, 'ipv4');
+  // An IPv4 address in IPv6 form (any ::ffff:0:0/96 spelling) is judged as that IPv4 address.
+  const mapped = /^::ffff:(?:([0-9a-f]{1,4}):([0-9a-f]{1,4})|(\d+\.\d+\.\d+\.\d+))$/i.exec(address);
+  if (mapped?.[3]) return PRIVATE_ADDRESSES.check(mapped[3], 'ipv4');
+  if (mapped) {
+    const high = parseInt(mapped[1], 16);
+    const low = parseInt(mapped[2], 16);
+    return PRIVATE_ADDRESSES.check(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`, 'ipv4');
+  }
+  return PRIVATE_ADDRESSES.check(address, 'ipv6');
+}
+
+const LOCAL_NAME = /(^|\.)(localhost|local|internal)$/;
+
+/** Why a web-set smoke URL is not fetched from this Mac, or null: http(s) to a public address only. */
+export async function webSmokeUrlRefusal(
+  url: string,
+  lookup?: (host: string) => Promise<string[]>
+): Promise<string | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 'it is not a valid URL';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return 'it is not an http(s) URL';
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (isIP(host)) return isPrivateAddress(host) ? 'it points at a private address' : null;
+  if (LOCAL_NAME.test(host)) return 'it points at a local name';
+  // A failed lookup is left to the fetch, which then fails too.
+  const addresses = lookup ? await lookup(host).catch(() => []) : [];
+  return addresses.some(isPrivateAddress) ? 'it resolves to a private address' : null;
+}
+
 /**
- * A web loop's guards with any smoke command not named by this Mac's own policy taken out (returned as
- * `webSmokeCommand`). runSmoke exec()s a command outside the approval mode, and a claim's stage guards stay
- * editable on the web after the user approved the loop here. URL smokes pass through.
+ * A web loop's guards with any smoke this Mac's own policy does not name taken out when it is unsafe to run here: a
+ * command always (runSmoke exec()s it outside the approval mode), a URL when webSmokeUrlRefusal refuses it. A claim's
+ * stage guards stay editable on the web after the user approved the loop here.
  */
-export function localSmokeOnly(
+export async function localSmokeOnly(
   claimed: LoopStageGuards | undefined,
-  local: LoopStageGuards | undefined
-): { guards: LoopStageGuards | undefined; webSmokeCommand?: string } {
+  local: LoopStageGuards | undefined,
+  lookup?: (host: string) => Promise<string[]>
+): Promise<{
+  guards: LoopStageGuards | undefined;
+  webSmokeCommand?: string;
+  webSmokeUrl?: { url: string; refusal: string };
+}> {
   const smoke = claimed?.smoke;
-  if (!claimed || !smoke || !('command' in smoke)) return { guards: claimed };
+  if (!claimed || !smoke) return { guards: claimed };
   const localSmoke = local?.smoke;
-  if (localSmoke && 'command' in localSmoke && localSmoke.command === smoke.command) return { guards: claimed };
   const { smoke: _web, ...rest } = claimed;
+  if ('url' in smoke) {
+    if (localSmoke && 'url' in localSmoke && localSmoke.url === smoke.url) return { guards: claimed };
+    const refusal = await webSmokeUrlRefusal(smoke.url, lookup);
+    return refusal ? { guards: rest, webSmokeUrl: { url: smoke.url, refusal } } : { guards: claimed };
+  }
+  if (localSmoke && 'command' in localSmoke && localSmoke.command === smoke.command) return { guards: claimed };
   return { guards: rest, webSmokeCommand: smoke.command };
 }
 
@@ -188,10 +254,13 @@ const SMOKE_TIMEOUT_MS = 5 * 60_000;
 export interface SmokeDeps {
   fetch(url: string, init: { signal: AbortSignal }): Promise<{ status: number }>;
   run(command: string, cwd: string, timeoutMs: number): Promise<void>;
+  /** Every address `host` resolves to; without it a web smoke URL's host is checked only as written. */
+  lookup?(host: string): Promise<string[]>;
 }
 
 export const realSmokeDeps: SmokeDeps = {
   fetch: (url, init) => fetch(url, init),
+  lookup: async host => (await dnsLookup(host, { all: true })).map(entry => entry.address),
   run: (command, cwd, timeoutMs) =>
     new Promise((resolve, reject) => {
       exec(command, { cwd, timeout: timeoutMs }, error => (error ? reject(error) : resolve()));

@@ -196,9 +196,9 @@ export function registerLocalLoops(
     return {
       ...scheduler.summary(loop),
       tickets: store.tickets(id),
-      runs: store.runs(id).slice(0, 200),
-      events: store.events(id).slice(0, 200),
-      directives: store.directives(id).slice(0, 50),
+      runs: store.runs(id, '', 200),
+      events: store.events(id, 200),
+      directives: store.directives(id, 50),
     };
   };
   const loopIds = () => new Set(store.loops().map(loop => loop.id));

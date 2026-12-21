@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   ChatAutomaticOrigin,
   ChatApprovalMode,
@@ -11,7 +12,7 @@ import { parsePullRequestUrl, type PrRef } from '@shared/pullRequest';
 import type { AutomaticTurnResult } from '../chat/ChatService';
 import type { GhRunner } from '../pr/gh';
 import { admit, hardFloorBreached, laneCapFor, nextIdleDelay, type MachineSample } from './budget';
-import { localSmokeOnly, stricterGuards, type SmokeDeps } from './guards';
+import { localSmokeOnly, realSmokeDeps, stricterGuards, type SmokeDeps } from './guards';
 import {
   LeaseLost,
   USER_WIDE_REFUSALS,
@@ -103,6 +104,24 @@ const USER_WIDE_REASON: Record<string, string> = {
   user_budget: 'your loops have spent their daily budget',
 };
 
+/** Where buildLoopQuery (@bike4mind/common loops/memory.ts) ends the owner's text: goal, stage instructions, skills. */
+const RUN_PREAMBLE = '\n\n---\nYou are running as one scheduled run of a recurring loop.';
+
+/**
+ * What a claim's stage runs, minus the ticket and run-to-run state (after RUN_PREAMBLE, all quoted data). The model
+ * is left out: a stage escalates it between runs on its own.
+ */
+export function claimFingerprint(claim: RunnerClaim): string {
+  const end = claim.prompt.lastIndexOf(RUN_PREAMBLE);
+  const owner = end >= 0 ? claim.prompt.slice(0, end) : claim.prompt;
+  const tools = [...(claim.tools ?? [])].sort();
+  return createHash('sha256')
+    .update(JSON.stringify({ owner, tools, stage: claim.stage }))
+    .digest('hex');
+}
+
+const CHANGED_SINCE_APPROVAL = 'the loop changed since it was approved on this desktop; approve it there again';
+
 interface Lane {
   claim: RunnerClaim;
   policy: LoopPolicy;
@@ -134,6 +153,8 @@ interface Lane {
  */
 export class LoopRunner {
   private readonly lanes = new Map<string, Lane>();
+  /** Lanes held for a claim in flight, so the machine's lane pool counts them before their session opens. */
+  private reserved = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private gcTimer: ReturnType<typeof setInterval> | undefined;
   private idleDelay: number = RUNNER_MS.claimPoll;
@@ -183,7 +204,17 @@ export class LoopRunner {
   }
 
   get busy(): number {
-    return this.lanes.size;
+    return this.lanes.size + this.reserved;
+  }
+
+  /** Hold a lane now; the returned release is idempotent. */
+  private reserve(): () => void {
+    this.reserved++;
+    let held = true;
+    return () => {
+      if (held) this.reserved--;
+      held = false;
+    };
   }
 
   private schedule(ms: number): void {
@@ -252,23 +283,40 @@ export class LoopRunner {
       for (const ticket of tickets) {
         const policy = policies.get(ticket.loopId);
         if (!policy || running.has(ticket.ticketId)) continue;
-        const admission = admit(sample, previous, this.lanes.size + (this.deps.otherLanes?.() ?? 0), settings);
+        const admission = admit(sample, previous, this.busy + (this.deps.otherLanes?.() ?? 0), settings);
         if (!admission.ok) {
           this.waitingReason = admission.reason;
           break;
         }
         if ((this.creditStops.get(ticket.loopId) ?? 0) > this.now()) continue;
-        const claim = await this.deps.client.claim(ticket.ticketId);
-        if ('refused' in claim) {
-          // Shown, but other loops keep claiming: only this loop's organization dropped the user.
-          if (claim.refused === 'organization_not_found')
-            this.waitingReason ??= `${policy.loopName}: you are no longer a member of its organization`;
-          // Any other refusal is about this ticket only (taken, not open, its loop's budget).
-          if (!USER_WIDE_REFUSALS.has(claim.refused)) continue;
-          this.waitingReason = USER_WIDE_REASON[claim.refused] ?? claim.refused;
-          break;
+        const release = this.reserve();
+        try {
+          const claim = await this.deps.client.claim(ticket.ticketId);
+          if ('refused' in claim) {
+            // Shown, but other loops keep claiming: only this loop's organization dropped the user.
+            if (claim.refused === 'organization_not_found')
+              this.waitingReason ??= `${policy.loopName}: you are no longer a member of its organization`;
+            // Any other refusal is about this ticket only (taken, not open, its loop's budget).
+            if (!USER_WIDE_REFUSALS.has(claim.refused)) continue;
+            this.waitingReason = USER_WIDE_REASON[claim.refused] ?? claim.refused;
+            break;
+          }
+          const fingerprint = claimFingerprint(claim);
+          if (!(await this.deps.store.matchesApproval(env.key, ticket.loopId, claim.ticket.stage, fingerprint))) {
+            policies.delete(ticket.loopId);
+            unapproved.set(ticket.loopId, {
+              loopId: ticket.loopId,
+              loopName: ticket.loopName,
+              ...(ticket.repoHint ? { repoHint: ticket.repoHint } : {}),
+            });
+            this.pendingApprovals = [...unapproved.values()];
+            await this.report(claim.runId, this.now(), { outcome: 'released', reason: CHANGED_SINCE_APPROVAL });
+            continue;
+          }
+          await this.run(claim, policy, release);
+        } finally {
+          release();
         }
-        await this.run(claim, policy);
       }
       if (!this.waitingReason && heldApproved && this.lanes.size === busyBefore)
         this.waitingReason = `${heldApproved.loopName}: ${heldApproved.reason}`;
@@ -297,7 +345,7 @@ export class LoopRunner {
    * Work one claimed ticket. Whatever happens, the claim ends in a complete or a release: the
    * server never moves a desktop-stage ticket for us, and a lapsed lease is only the backstop.
    */
-  private async run(claim: RunnerClaim, policy: LoopPolicy): Promise<void> {
+  private async run(claim: RunnerClaim, policy: LoopPolicy, release: () => void): Promise<void> {
     const { runId } = claim;
     this.lastBlocked = undefined;
     const opened = await openLoopSession(this.deps.chat, {
@@ -330,6 +378,7 @@ export class LoopRunner {
         });
       }, RUNNER_MS.heartbeat),
     };
+    release();
     this.lanes.set(runId, lane);
     this.updateBlocker();
 
@@ -414,9 +463,11 @@ export class LoopRunner {
 
   /** After a merge: the stage's deploy workflow, then its smoke check. Either failing blocks the ticket. */
   private async postTurnChecks(lane: Lane, answer: string): Promise<Outcome> {
-    const { guards, webSmokeCommand } = localSmokeOnly(
+    const smoke = this.deps.smoke ?? realSmokeDeps;
+    const { guards, webSmokeCommand, webSmokeUrl } = await localSmokeOnly(
       stricterGuards(lane.claim.stage.guards, lane.policy.guards),
-      lane.policy.guards
+      lane.policy.guards,
+      smoke.lookup
     );
     const checked = await afterMergeChecks(
       { gh: this.deps.gh, smoke: this.deps.smoke, now: this.now, sleep: this.sleep },
@@ -430,6 +481,12 @@ export class LoopRunner {
       return {
         outcome: 'blocked',
         reason: `Merged, but the stage's smoke command is set on the web and is not run on this Mac; run it yourself: ${webSmokeCommand}`,
+        answer,
+      };
+    if (lane.merged && webSmokeUrl)
+      return {
+        outcome: 'blocked',
+        reason: `Merged, but the stage's smoke URL is set on the web and not fetched from this Mac (${webSmokeUrl.refusal}); check it yourself: ${webSmokeUrl.url}`,
         answer,
       };
     return { outcome: 'advanced', answer };

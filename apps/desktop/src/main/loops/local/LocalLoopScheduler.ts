@@ -119,6 +119,9 @@ const ERROR_STREAK_LIMIT = 3;
 /** A stream error this soon after the machine wakes is the sleep's doing (dropped connections), not the run's (ms). */
 const WAKE_GRACE_MS = 60_000;
 
+/** Asleep longer than this by the clock while the watchdog still ticks means powerMonitor's resume was missed (ms). */
+export const MAX_SLEEP_MS = 2 * 60 * 60_000;
+
 interface Lane {
   run: LocalRun;
   sessionId: string;
@@ -224,7 +227,19 @@ export class LocalLoopScheduler {
     this.running = true;
     this.quitting = false;
     this.reconcileOpenRuns();
+    this.prune();
     this.poke();
+  }
+
+  private prune(loopIds = this.deps.store.loops().map(loop => loop.id)): void {
+    const now = new Date(this.now());
+    for (const loopId of loopIds) {
+      try {
+        this.deps.store.prune(loopId, now);
+      } catch (err) {
+        this.deps.logger.warn(`LOOPS: pruning ${loopId} failed: ${String(err)}`);
+      }
+    }
   }
 
   stop(): void {
@@ -809,6 +824,7 @@ export class LocalLoopScheduler {
       this.lanes.delete(lane.run.id);
       this.updateBlocker();
     }
+    this.prune([lane.run.loopId]);
     await this.retire(lane).catch(err => this.deps.logger.warn(`LOOPS: local cleanup failed: ${String(err)}`));
     this.poke();
   }
@@ -1030,6 +1046,7 @@ export class LocalLoopScheduler {
       for (const loop of this.deps.store.loops())
         if (loop.status === 'live')
           this.raise(loop, { kind: 'auto_resumed', reason: `Resumed after the machine slept ${slept}` });
+      this.prune();
     }
     this.resumedAt = now;
     this.lastTickAt = now;
@@ -1046,6 +1063,7 @@ export class LocalLoopScheduler {
    * session died, and alarm on a loop with ready work and no run. Every action writes an event.
    */
   async watchdog(): Promise<void> {
+    if (this.asleepAt !== undefined && this.now() - this.asleepAt > MAX_SLEEP_MS) return this.resume();
     if (!this.running || this.asleepAt !== undefined) return;
     const { store } = this.deps;
     const now = this.now();

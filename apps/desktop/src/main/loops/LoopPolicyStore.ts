@@ -16,6 +16,8 @@ export interface RunnerWorktree {
 interface Stored {
   /** environment key -> loopId -> policy */
   policies: Record<string, Record<string, LoopPolicy>>;
+  /** environment key -> loopId -> stage -> fingerprint of what the stage runs, taken at its first claim after approval. */
+  approved: Record<string, Record<string, Record<string, string>>>;
   settings: Record<string, LoopRunnerSettings>;
   worktrees: RunnerWorktree[];
 }
@@ -43,6 +45,7 @@ export class LoopPolicyStore {
     }
     this.cache = {
       policies: parsed.policies ?? {},
+      approved: parsed.approved ?? {},
       settings: parsed.settings ?? {},
       worktrees: parsed.worktrees ?? [],
     };
@@ -71,23 +74,47 @@ export class LoopPolicyStore {
     return next;
   }
 
+  /** Approved loops only: a policy from before fingerprints, or one whose loop changed, needs approving again. */
   async policies(env: string): Promise<LoopPolicy[]> {
-    return Object.values((await this.load()).policies[env] ?? {});
+    const stored = await this.load();
+    const approved = stored.approved[env] ?? {};
+    return Object.values(stored.policies[env] ?? {}).filter(policy => approved[policy.loopId]);
   }
 
   async policy(env: string, loopId: string): Promise<LoopPolicy | null> {
-    return (await this.load()).policies[env]?.[loopId] ?? null;
+    const stored = await this.load();
+    return stored.approved[env]?.[loopId] ? (stored.policies[env]?.[loopId] ?? null) : null;
   }
 
   async approve(env: string, policy: LoopPolicy): Promise<void> {
     await this.save(stored => {
       stored.policies[env] = { ...stored.policies[env], [policy.loopId]: policy };
+      stored.approved[env] = { ...stored.approved[env], [policy.loopId]: {} };
     });
+  }
+
+  /**
+   * Whether `fingerprint` is what the loop's `stage` ran under this approval; the first claim of a stage records it.
+   * A different one withdraws the approval, so the loop's approval card shows again.
+   */
+  async matchesApproval(env: string, loopId: string, stage: string, fingerprint: string): Promise<boolean> {
+    const stages = (await this.load()).approved[env]?.[loopId];
+    if (!stages) return false;
+    if (stages[stage] === fingerprint) return true;
+    const first = stages[stage] === undefined;
+    await this.save(stored => {
+      const current = stored.approved[env]?.[loopId];
+      if (!current) return;
+      if (first) current[stage] = fingerprint;
+      else delete stored.approved[env][loopId];
+    });
+    return first;
   }
 
   async revoke(env: string, loopId: string): Promise<void> {
     await this.save(stored => {
       delete stored.policies[env]?.[loopId];
+      delete stored.approved[env]?.[loopId];
     });
   }
 

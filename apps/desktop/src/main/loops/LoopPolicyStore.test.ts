@@ -24,6 +24,30 @@ describe('LoopPolicyStore', () => {
     expect(await new LoopPolicyStore(file).policies('hosted')).toEqual([]);
   });
 
+  it('records each stage fingerprint once, and withdraws the approval when one differs', async () => {
+    const file = memoryFile();
+    const store = new LoopPolicyStore(file);
+    await store.approve('hosted', policy);
+    expect(await store.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(true);
+    expect(await store.matchesApproval('hosted', 'l1', 'review', 'b')).toBe(true);
+    const reloaded = new LoopPolicyStore(file);
+    expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(true);
+    expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'changed')).toBe(false);
+    expect(await reloaded.policies('hosted')).toEqual([]);
+    expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(false);
+    await reloaded.approve('hosted', policy);
+    expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'changed')).toBe(true);
+  });
+
+  it('asks again for a loop approved before approvals were tied to what it runs', async () => {
+    const file = memoryFile();
+    file.text = JSON.stringify({ policies: { hosted: { l1: policy } } });
+    const store = new LoopPolicyStore(file);
+    expect(await store.policies('hosted')).toEqual([]);
+    expect(await store.policy('hosted', 'l1')).toBeNull();
+    expect(await store.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(false);
+  });
+
   it('defaults settings to off and merges patches', async () => {
     const store = new LoopPolicyStore(memoryFile());
     expect(await store.settings('hosted')).toEqual({ enabled: false, runOnBattery: false });

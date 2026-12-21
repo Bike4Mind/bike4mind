@@ -10,6 +10,7 @@ import {
   runDeployCheck,
   runSmoke,
   stricterGuards,
+  webSmokeUrlRefusal,
 } from './guards';
 
 const green = (overrides = {}) =>
@@ -180,17 +181,68 @@ describe('runSmoke', () => {
 });
 
 describe('localSmokeOnly', () => {
-  it('keeps URL smokes and locally named commands, and takes out any other command', () => {
+  it('keeps public URL smokes and locally named commands, and takes out any other command', async () => {
     const url = { smoke: { url: 'https://app.example.com/health' }, holdLabels: ['hold'] };
-    expect(localSmokeOnly(url, undefined)).toEqual({ guards: url });
+    expect(await localSmokeOnly(url, undefined)).toEqual({ guards: url });
     const web = { deployWorkflow: 'deploy.yml', smoke: { command: 'rm -rf ~' } };
-    expect(localSmokeOnly(web, undefined)).toEqual({
+    expect(await localSmokeOnly(web, undefined)).toEqual({
       guards: { deployWorkflow: 'deploy.yml' },
       webSmokeCommand: 'rm -rf ~',
     });
-    expect(localSmokeOnly(web, { smoke: { command: 'pnpm smoke' } }).webSmokeCommand).toBe('rm -rf ~');
-    expect(localSmokeOnly(web, { smoke: { command: 'rm -rf ~' } })).toEqual({ guards: web });
-    expect(localSmokeOnly(undefined, undefined)).toEqual({ guards: undefined });
+    expect((await localSmokeOnly(web, { smoke: { command: 'pnpm smoke' } })).webSmokeCommand).toBe('rm -rf ~');
+    expect(await localSmokeOnly(web, { smoke: { command: 'rm -rf ~' } })).toEqual({ guards: web });
+    expect(await localSmokeOnly(undefined, undefined)).toEqual({ guards: undefined });
+  });
+
+  it('takes out a web smoke URL to a private or non-http target unless this Mac names the same URL', async () => {
+    const web = { deployWorkflow: 'deploy.yml', smoke: { url: 'http://169.254.169.254/latest/meta-data' } };
+    expect(await localSmokeOnly(web, undefined)).toEqual({
+      guards: { deployWorkflow: 'deploy.yml' },
+      webSmokeUrl: { url: web.smoke.url, refusal: 'it points at a private address' },
+    });
+    expect(await localSmokeOnly(web, { smoke: { url: web.smoke.url } })).toEqual({ guards: web });
+    expect(
+      (
+        await localSmokeOnly(
+          { smoke: { url: 'http://localhost:3000/health' } },
+          { smoke: { url: 'http://localhost/' } }
+        )
+      ).webSmokeUrl?.refusal
+    ).toBe('it points at a local name');
+    const rebound = await localSmokeOnly({ smoke: { url: 'https://app.example.com/health' } }, undefined, async () => [
+      '93.184.216.34',
+      '10.0.0.5',
+    ]);
+    expect(rebound.webSmokeUrl?.refusal).toBe('it resolves to a private address');
+  });
+});
+
+describe('webSmokeUrlRefusal', () => {
+  it.each([
+    ['file:///etc/passwd', 'it is not an http(s) URL'],
+    ['not a url', 'it is not a valid URL'],
+    ['http://127.0.0.1:8080/', 'it points at a private address'],
+    ['http://2130706433/', 'it points at a private address'],
+    ['http://[::1]/', 'it points at a private address'],
+    ['http://[::ffff:127.0.0.1]/', 'it points at a private address'],
+    ['http://[::ffff:a00:1]/', 'it points at a private address'],
+    ['http://[::ffff:5db8:d822]/', null],
+    ['http://[fe80::1]/', 'it points at a private address'],
+    ['http://192.168.1.10/', 'it points at a private address'],
+    ['http://172.20.0.1/', 'it points at a private address'],
+    ['http://printer.local/', 'it points at a local name'],
+    ['https://93.184.216.34/', null],
+    ['https://app.example.com/health', null],
+  ])('%s', async (url, expected) => {
+    expect(await webSmokeUrlRefusal(url, async () => ['93.184.216.34'])).toBe(expected);
+  });
+
+  it('leaves a failed lookup to the fetch', async () => {
+    expect(
+      await webSmokeUrlRefusal('https://gone.example.com', async () => {
+        throw new Error('ENOTFOUND');
+      })
+    ).toBeNull();
   });
 });
 

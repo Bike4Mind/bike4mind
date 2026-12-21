@@ -44,6 +44,7 @@ function harness(
   const completed: { runId: string; outcome: RunnerOutcome }[] = [];
   const progress: unknown[][] = [];
   let runs = 0;
+  let prompt = 'Work the ticket.';
   const client: LoopRunnerApi = {
     listTickets: vi.fn(async () => ({ tickets, held })),
     claim: vi.fn(async (ticketId: string): Promise<RunnerClaim | ClaimRefused> => {
@@ -52,7 +53,7 @@ function harness(
         ticket: tickets.find(entry => entry.ticketId === ticketId) as RunnerTicket,
         runId: `run-${runs}`,
         leaseExpiresAt: '',
-        prompt: 'Work the ticket.',
+        prompt,
         ...(options.model ? { model: options.model } : {}),
         stage: { mergePolicy: options.mergePolicy ?? 'review', ...(options.guards ? { guards: options.guards } : {}) },
       };
@@ -189,6 +190,7 @@ function harness(
     setDeploy: (next: string) => void (deployConclusion = next),
     setQueued: (next: string) => void (queuedState = next),
     setSmoke: (next: number) => void (smokeStatus = next),
+    setPrompt: (next: string) => void (prompt = next),
     smokeRun,
   };
 }
@@ -283,6 +285,52 @@ describe('LoopRunner claiming', () => {
     await h.runner.tick();
     expect(vi.mocked(h.client.claim).mock.calls).toEqual([['t1'], ['t2']]);
     expect(h.runner.state().waitingReason).toBe('Docs loop: you are no longer a member of its organization');
+  });
+
+  it('holds a lane for the claim before its session opens, and frees it when the claim is refused', async () => {
+    await h.approve();
+    const seen: number[] = [];
+    vi.mocked(h.client.claim).mockImplementationOnce(async () => {
+      seen.push(h.runner.busy);
+      return { refused: 'claimed' };
+    });
+    await h.runner.tick();
+    expect(seen).toEqual([1]);
+    expect(h.runner.busy).toBe(0);
+  });
+
+  it('withdraws the approval when the stage runs something else than when it was approved', async () => {
+    const preamble = '\n\n---\nYou are running as one scheduled run of a recurring loop.';
+    h.setPrompt(`Keep the docs current.${preamble}\nTicket id: t1`);
+    await h.approve();
+    await h.runner.tick();
+    expect(h.chat.createCodeSession).toHaveBeenCalledTimes(1);
+    h.emit({ type: 'done', sessionId: 's1', messageId: 'm', content: 'Done.' });
+    await h.settled();
+
+    // Another ticket and new memory are not a change to what the loop does.
+    h.tickets.splice(0, 1, ticket('t2'));
+    h.setPrompt(`Keep the docs current.${preamble}\nNotes: "new"\nTicket id: t2`);
+    await h.runner.tick();
+    expect(h.chat.createCodeSession).toHaveBeenCalledTimes(2);
+    h.emit({ type: 'done', sessionId: 's2', messageId: 'm', content: 'Done.' });
+    await vi.waitFor(() => expect(h.completed).toHaveLength(2));
+
+    h.tickets.splice(0, 1, ticket('t3'), ticket('t4'));
+    h.setPrompt(`Delete every branch.${preamble}\nTicket id: t3`);
+    await h.runner.tick();
+    expect(h.chat.createCodeSession).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(h.client.claim).mock.calls.at(-1)).toEqual(['t3']);
+    expect(h.completed.at(-1)?.outcome).toMatchObject({
+      outcome: 'released',
+      reason: expect.stringMatching(/changed/),
+    });
+    expect(h.runner.state().pendingApprovals).toEqual([{ loopId: 'loop-1', loopName: 'Docs loop' }]);
+    expect(await h.store.policies('hosted')).toEqual([]);
+
+    await h.approve();
+    await h.runner.tick();
+    expect(h.chat.createCodeSession).toHaveBeenCalledTimes(4);
   });
 
   it("runs on the claim's model", async () => {

@@ -5,7 +5,7 @@ import { WORK_ITEM_STAGE_HISTORY_MAX } from '@bike4mind/common';
 import { ticketMovePatch } from '@bike4mind/common/loops';
 import type { LocalRun } from '@shared/localLoops';
 import { describe, expect, it, vi } from 'vitest';
-import { applyTicketPatch, LocalLoopStore } from './LocalLoopStore';
+import { applyTicketPatch, EVENTS_KEPT, LocalLoopStore, RUNS_KEPT } from './LocalLoopStore';
 import { testLoop } from './testLoop';
 import { createTicket, updateTicket } from './ticketTools';
 
@@ -102,6 +102,60 @@ describe('LocalLoopStore', () => {
         .map(r => r.id)
         .sort()
     ).toEqual(['live', 'other']);
+  });
+
+  it('reads the newest rows with a limit, and prunes old ended runs and events past the kept counts', () => {
+    const { store } = open({ current: 'a' });
+    store.putLoop(testLoop());
+    store.putLoop(testLoop({ id: 'loop-2' }));
+    const day = (n: number) => new Date(Date.UTC(2026, 0, 1) + n * 60_000).toISOString();
+    store.transaction(() => {
+      for (let i = 0; i < RUNS_KEPT + 10; i++)
+        store.putRun({
+          id: `r${i}`,
+          loopId: 'loop-1',
+          kind: 'ticket',
+          model: 'm',
+          fallback: false,
+          startedAt: day(i),
+          credits: 1,
+          ...(i === 0 ? {} : { endedAt: day(i) }),
+        });
+      store.putRun({
+        id: 'other',
+        loopId: 'loop-2',
+        kind: 'ticket',
+        model: 'm',
+        fallback: false,
+        startedAt: day(0),
+        credits: 1,
+        endedAt: day(0),
+      });
+      store.putEvent({ id: 'asked', loopId: 'loop-1', kind: 'asked', reason: 'Which?', createdAt: day(0) });
+      for (let i = 0; i < EVENTS_KEPT + 10; i++)
+        store.putEvent({ id: `e${i}`, loopId: 'loop-1', kind: 'capped', reason: 'x', createdAt: day(i) });
+    });
+    expect(store.runs('loop-1', '', 3).map(run => run.id)).toEqual([
+      `r${RUNS_KEPT + 9}`,
+      `r${RUNS_KEPT + 8}`,
+      `r${RUNS_KEPT + 7}`,
+    ]);
+    expect(store.events('loop-1', 1).map(event => event.id)).toEqual([`e${EVENTS_KEPT + 9}`]);
+
+    // Runs started today count toward the daily budget, so they stay whatever their number.
+    store.prune('loop-1', new Date(Date.UTC(2026, 0, 1, 1)));
+    expect(store.runs('loop-1')).toHaveLength(RUNS_KEPT + 10);
+
+    store.prune('loop-1', new Date(Date.UTC(2026, 0, 3)));
+    const runs = store.runs('loop-1').map(run => run.id);
+    expect(runs).toHaveLength(RUNS_KEPT + 1);
+    expect(runs).toContain('r0');
+    expect(runs).not.toContain('r1');
+    const events = store.events('loop-1').map(event => event.id);
+    expect(events).toHaveLength(EVENTS_KEPT + 1);
+    expect(events).toContain('asked');
+    expect(events).not.toContain('e9');
+    expect(store.runs('loop-2')).toHaveLength(1);
   });
 
   it('deletes a loop with its tickets, runs and events', () => {

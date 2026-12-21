@@ -114,8 +114,7 @@ export function overseerTool(
               .slice(0, 10)
               .map(({ id, title, stage, statusReason }) => ({ id, title, stage, statusReason })),
             recentRuns: store
-              .runs(target.id)
-              .slice(0, 5)
+              .runs(target.id, '', 5)
               .map(({ model, outcome, stopReason, reason, startedAt, endedAt }) => ({
                 model,
                 outcome: outcome ?? stopReason ?? (endedAt ? 'ended' : 'running'),

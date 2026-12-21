@@ -8,7 +8,7 @@ import type { GhRunner } from '../../pr/gh';
 import { REF, snapshot } from '../../pr/prTestSupport';
 import type { MachineSample } from '../budget';
 import type { LoopMergeGithub } from '../session';
-import { LocalLoopScheduler, SCHEDULER_MS } from './LocalLoopScheduler';
+import { LocalLoopScheduler, MAX_SLEEP_MS, SCHEDULER_MS } from './LocalLoopScheduler';
 import { LocalLoopStore } from './LocalLoopStore';
 import { testLoop } from './testLoop';
 import { createTicket, updateTicket } from './ticketTools';
@@ -980,6 +980,22 @@ describe('LocalLoopScheduler', () => {
           reason: expect.stringMatching(/^Resumed after the machine slept \d{2}:\d{2}-\d{2}:\d{2}$/),
         })
       );
+    });
+
+    it('wakes itself when powerMonitor never reports the resume', async () => {
+      make();
+      scheduler.start();
+      await settle();
+      scheduler.suspend(new Date());
+      ticket('a');
+      await scheduler.watchdog();
+      await settle();
+      expect(chat.turns).toEqual([]);
+      vi.setSystemTime(Date.now() + MAX_SLEEP_MS + 1);
+      await scheduler.watchdog();
+      await settle();
+      expect(chat.turns).toHaveLength(1);
+      expect(scheduler.summary(store.loop('loop-1')!).asleepSince).toBeUndefined();
     });
 
     it('starts nothing when the machine suspends while a pass is under way', async () => {
