@@ -447,6 +447,7 @@ export const SettingKeySchema = z.enum([
   'mailFrom',
   'campaignSenderDomains',
   'campaignBlockedSenderDomains',
+  'emailSendRatePerSecond',
   'MaxFileSize',
   'AiEditVersionRetention',
   'DefaultContext',
@@ -3027,6 +3028,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'remoteAccessEnabled', order: 8 },
       { key: 'campaignSenderDomains', order: 9 },
       { key: 'campaignBlockedSenderDomains', order: 10 },
+      { key: 'emailSendRatePerSecond', order: 11 },
     ],
   },
   REGISTRATION: {
@@ -5367,6 +5369,20 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.ADMIN.id,
     order: 10,
     schema: z.array(z.string()),
+  }),
+  // Read by the send-rate limiter (packages/server-utils/src/utils/mailer/sendRateLimiter.ts).
+  emailSendRatePerSecond: makeNumberSetting({
+    key: 'emailSendRatePerSecond',
+    name: 'Email Send Rate (per second)',
+    defaultValue: 10,
+    min: 1,
+    max: 50,
+    int: true,
+    description:
+      'Target maximum email send rate across hosted email workers. Keep it below the provider account sending rate to leave room for delivery jitter. Campaign batches are paced below this rate to leave room for transactional mail. Changes apply within a minute. This setting does not affect self-hosted SMTP.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 11,
   }),
   MaxFileSize: makeNumberSetting({
     key: 'MaxFileSize',

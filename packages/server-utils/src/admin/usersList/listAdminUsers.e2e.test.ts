@@ -184,6 +184,48 @@ describe('listAdminUsers', () => {
     expect(withKey.totalUsers).toBe(1);
     expect(withoutKey.users.map(user => user.username).sort()).toEqual(['dead', 'none']);
   });
+
+  it('filters by the internal and synthetic flags and the last-active and first-value windows', async () => {
+    const inWindow = new Date(NOW.getTime() - 3 * DAY);
+    const outOfWindow = new Date(NOW.getTime() - 30 * DAY);
+    await seedUser('staff', { isInternal: true, lastActiveAt: inWindow });
+    await seedUser('bot', { isSynthetic: true, firstValueAt: inWindow });
+    await seedUser('plain', { isInternal: false, lastActiveAt: outOfWindow, firstValueAt: outOfWindow });
+    await seedUser('bare');
+    const window = { from: new Date(NOW.getTime() - 7 * DAY).toISOString(), to: NOW.toISOString() };
+    const namesFor = async (filter: Record<string, string>) =>
+      (await listAdminUsers({ ...params, ...filter }, viewer, { logError }, NOW)).users
+        .map(user => user.username)
+        .sort();
+
+    expect(await namesFor({ isInternal: 'yes' })).toEqual(['staff']);
+    expect(await namesFor({ isInternal: 'no' })).toEqual(['bare', 'bot', 'plain']);
+    expect(await namesFor({ isSynthetic: 'yes' })).toEqual(['bot']);
+    expect(await namesFor({ isSynthetic: 'no' })).toEqual(['bare', 'plain', 'staff']);
+    expect(await namesFor({ lastActiveFrom: window.from, lastActiveTo: window.to })).toEqual(['staff']);
+    expect(await namesFor({ firstValueFrom: window.from, firstValueTo: window.to })).toEqual(['bot']);
+  });
+
+  it('exports the verified, activity and account-type fields', async () => {
+    const lastActiveAt = new Date(NOW.getTime() - DAY);
+    const firstValueAt = new Date(NOW.getTime() - 2 * DAY);
+    await seedUser('full', { emailVerified: true, lastActiveAt, firstValueAt, isInternal: true, isSynthetic: true });
+    await seedUser('bare');
+
+    const { users } = await exportAdminUsers({}, viewer, NOW);
+    const byName = new Map(users.map(user => [user.username, user]));
+
+    expect(byName.get('full')).toMatchObject({
+      emailVerified: true,
+      lastActiveAt,
+      firstValueAt,
+      isInternal: true,
+      isSynthetic: true,
+    });
+    expect(byName.get('bare')).toMatchObject({ emailVerified: false });
+    expect(byName.get('bare')?.lastActiveAt).toBeUndefined();
+    expect(byName.get('bare')?.isInternal).toBeUndefined();
+  });
 });
 
 describe('analytics drill-down filters', () => {

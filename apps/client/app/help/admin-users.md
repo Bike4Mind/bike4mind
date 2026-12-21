@@ -90,9 +90,16 @@ Tags provide fine-grained permission control and user categorization:
 ## Activity & Profile
 
 ### Login Information
-- **Last Login**: Most recent successful authentication
-- **Last Active**: Latest platform activity timestamp
-- **Login Records**: Historical login data with device/location info
+- **Login Records**: Device and location details saved when a user completes an emailed sign-in code (when the browser sends device details), when an account registers with device details, and when a persona account signs in with its login code. Password, OAuth and SAML sign-ins do not add a record. The newest record comes first and only the latest 15 are kept.
+- **Logins** (export): The number of stored login records, so it never exceeds 15 and does not count sign-ins that save no record.
+- **Last Login** (export): The time of the newest stored login record, or N/A when there is none. A user who only signs in with a password or an identity provider can show N/A while still being active.
+- **Last Active**: Latest platform activity timestamp. Prefer it over Last Login to tell whether someone uses the product.
+- **First Value**: When the user first got value from the product (their first completed chat answer), empty if not yet.
+
+### Users list filters and export
+- **Internal** and **Synthetic** filters match the account flags; an account without the flag counts as No.
+- **Last active** and **First value** filters keep users whose timestamp falls in the chosen window (the end is exclusive). Users without that timestamp never match a window.
+- The CSV export follows the list's filters and adds **Email Verified**, **Last Active**, **First Value**, **Is Internal** and **Is Synthetic** columns (Yes/No, or an ISO timestamp that is empty when unset).
 
 ### Activity Metrics
 - **Created**: Account creation date
