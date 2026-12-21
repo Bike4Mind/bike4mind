@@ -55,6 +55,7 @@ const unsubscribeStamp = (viaAttemptId: string | undefined) =>
 /**
  * Filter clause letting an email link re-subscribe only when its email is newer than the latest unsubscribe, or that
  * same link made it. It sits in the update filter, so an unsubscribe landing just before the write still wins.
+ * Mirrors canLinkResubscribe in b4m-core/common/src/utils/emailResubscribeLink.ts (must stay in sync).
  */
 const linkMayResubscribe = (link: ResubscribeLink | undefined) =>
   link
