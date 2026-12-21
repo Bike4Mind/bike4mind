@@ -777,6 +777,11 @@ export function BobReport({
   } else if (reportMarkdown) {
     body = (
       <Box sx={{ fontSize: 'sm' }} data-testid="bob-report-markdown">
+        {signedInHint === true && (
+          <Box sx={{ mb: 2 }}>
+            <BobSignedInBadge testId="bob-report-signed-in-badge" />
+          </Box>
+        )}
         <ReplyMarkdown text={reportMarkdown} />
       </Box>
     );
