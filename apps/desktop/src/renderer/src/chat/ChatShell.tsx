@@ -217,7 +217,7 @@ import {
   writeSurface,
 } from './orchestrator/orchestratorPrefs';
 import { singlePaneLayout, type OrchestratorLayout } from './orchestrator/orchestratorLayout';
-import { ORCHESTRATOR_VIEW_INFO, useSceneStageCopy } from './orchestrator/ViewSwitcher';
+import { ORCHESTRATOR_VIEW_INFO, useSceneStageCopy } from './orchestrator/viewInfo';
 import { latestQuestReport } from './orchestrator/finale';
 import { agentStates, descendantIds } from './orchestrator/roster';
 import { prefersReducedMotion } from './orchestrator/motion';

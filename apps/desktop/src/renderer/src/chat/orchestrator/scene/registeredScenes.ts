@@ -1,5 +1,5 @@
 import { ORCHESTRATOR_VIEWS, type OrchestratorViewId } from '../orchestratorViews';
-import { ORCHESTRATOR_VIEW_INFO } from '../ViewSwitcher';
+import { ORCHESTRATOR_VIEW_INFO } from '../viewInfo';
 import { ORCHESTRATOR_VIEW_COMPONENTS } from '../viewRegistry';
 import { sceneViewOf } from './SceneStage';
 import type { SceneDefinition } from './sceneDefinition';
