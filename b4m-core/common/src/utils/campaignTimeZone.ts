@@ -1,0 +1,93 @@
+import dayjs from './dayjsConfig';
+import { isValidIanaTimeZone } from './ianaTimeZone';
+
+/** Zone a campaign bonus is read in when it carries none (rows saved before zones existed). */
+export const DEFAULT_CAMPAIGN_TIME_ZONE = 'America/Chicago';
+
+const WALL_TIME_FORMAT = 'YYYY-MM-DDTHH:mm';
+const WALL_TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+
+type DateInput = Date | string | number;
+
+/**
+ * True for an IANA zone name in its canonical casing. Intl accepts `utc` or `america/chicago`, but a
+ * stored value must match the picker's option list exactly, so a name that only differs by case is rejected.
+ */
+export function isValidTimeZone(timeZone: unknown): timeZone is string {
+  if (typeof timeZone !== 'string' || !isValidIanaTimeZone(timeZone)) return false;
+  const resolved = new Intl.DateTimeFormat('en-US', { timeZone }).resolvedOptions().timeZone;
+  return resolved.toLowerCase() !== timeZone.toLowerCase() || resolved === timeZone;
+}
+
+/**
+ * `YYYY-MM-DDTHH:mm` read as a wall-clock time in `timeZone`, as an ISO instant. Empty input is
+ * undefined. A time inside a spring-forward gap moves forward by the gap (02:30 -> 03:30); a time
+ * repeated by a fall-back resolves to its later, standard-time occurrence.
+ */
+export function zonedWallTimeToIso(value: string, timeZone: string): string | undefined {
+  if (!value || !WALL_TIME_PATTERN.test(value)) return undefined;
+  return dayjs.tz(value, WALL_TIME_FORMAT, timeZone).toISOString();
+}
+
+/** The wall-clock time an instant shows in `timeZone`, as `YYYY-MM-DDTHH:mm` (a datetime-local value). */
+export function isoToZonedWallTime(date: DateInput, timeZone: string): string {
+  return dayjs(date).tz(timeZone).format(WALL_TIME_FORMAT);
+}
+
+function partsOf(date: DateInput, timeZone: string, options: Intl.DateTimeFormatOptions): Record<string, string> {
+  const parts: Record<string, string> = {};
+  for (const part of new Intl.DateTimeFormat('en-US', { ...options, timeZone }).formatToParts(new Date(date))) {
+    if (part.type !== 'literal') parts[part.type] = part.value;
+  }
+  return parts;
+}
+
+/** `Monday, December 21, 2026, 12:00 PM CT`, built from parts because Intl's own join inserts ` at `. */
+export function formatCampaignDeadline(date: DateInput, timeZone: string): string {
+  const p = partsOf(date, timeZone, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'shortGeneric',
+  });
+  return `${p.weekday}, ${p.month} ${p.day}, ${p.year}, ${p.hour}:${p.minute} ${p.dayPeriod} ${p.timeZoneName}`;
+}
+
+/** `Sat, Jan 2, 11:59 PM CT`. */
+export function formatCampaignShort(date: DateInput, timeZone: string): string {
+  const p = partsOf(date, timeZone, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'shortGeneric',
+  });
+  return `${p.weekday}, ${p.month} ${p.day}, ${p.hour}:${p.minute} ${p.dayPeriod} ${p.timeZoneName}`;
+}
+
+/** `Sat Dec 26, 1:59 PM your time (GMT+8)`: the same instant on the viewer's own clock. */
+export function formatLocalEquivalent(date: DateInput, localTimeZone: string): string {
+  const p = partsOf(date, localTimeZone, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'shortOffset',
+  });
+  return `${p.weekday} ${p.month} ${p.day}, ${p.hour}:${p.minute} ${p.dayPeriod} your time (${p.timeZoneName})`;
+}
+
+/** True when both zones have the same UTC offset at that instant, so aliases and same-offset zones count as equal. */
+export function sameOffsetAt(date: DateInput, a: string, b: string): boolean {
+  return dayjs(date).tz(a).utcOffset() === dayjs(date).tz(b).utcOffset();
+}
+
+/** The runtime's own zone (the admin's browser on the client). */
+export function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
