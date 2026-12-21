@@ -102,7 +102,13 @@ function AccountFilesPane({
         <Typography level="body-sm">
           {feed.failure === 'offline' ? "You're offline" : "Couldn't load your files"}
         </Typography>
-        <Button size="sm" variant="outlined" color="neutral" onClick={() => setReloadTick(n => n + 1)}>
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          onClick={() => setReloadTick(n => n + 1)}
+          data-testid="files-pane-retry-btn"
+        >
           Try again
         </Button>
       </Stack>
@@ -140,7 +146,14 @@ function AccountFilesPane({
           <>
             <Box ref={sentinel.ref} sx={{ height: 1 }} />
             {feed.nextCursor && sentinel.stalled && !feed.loading && (
-              <Button size="sm" variant="plain" color="neutral" onClick={loadMore} sx={{ mx: 'auto', display: 'flex' }}>
+              <Button
+                size="sm"
+                variant="plain"
+                color="neutral"
+                onClick={loadMore}
+                sx={{ mx: 'auto', display: 'flex' }}
+                data-testid="files-pane-load-more-btn"
+              >
                 Load more
               </Button>
             )}

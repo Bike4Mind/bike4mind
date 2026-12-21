@@ -5,7 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountFile, AccountFilesApi } from '@shared/accountFiles';
 import { FilesPlace } from './FilesPlace';
-import type { FileUploads } from './useFileUploads';
+import type { FileUploadRow, FileUploads } from './useFileUploads';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -90,25 +90,32 @@ const uploads = (extra: Partial<FileUploads> = {}): FileUploads => ({
   ...extra,
 });
 
-async function mount(api: AccountFilesApi | undefined, props: Partial<React.ComponentProps<typeof FilesPlace>> = {}) {
+type PlaceProps = Partial<React.ComponentProps<typeof FilesPlace>>;
+
+const place = (api: AccountFilesApi | undefined, props: PlaceProps) => (
+  <CssVarsProvider>
+    <FilesPlace
+      api={api}
+      uploads={uploads()}
+      online
+      introVisible={false}
+      onDismissIntro={() => {}}
+      onShowGenerated={() => {}}
+      {...props}
+    />
+  </CssVarsProvider>
+);
+
+async function mount(api: AccountFilesApi | undefined, props: PlaceProps = {}) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  await act(async () =>
-    root?.render(
-      <CssVarsProvider>
-        <FilesPlace
-          api={api}
-          uploads={uploads()}
-          online
-          introVisible={false}
-          onDismissIntro={() => {}}
-          onShowGenerated={() => {}}
-          {...props}
-        />
-      </CssVarsProvider>
-    )
-  );
+  await act(async () => root?.render(place(api, props)));
+  await flush();
+}
+
+async function rerender(api: AccountFilesApi | undefined, props: PlaceProps) {
+  await act(async () => root?.render(place(api, props)));
   await flush();
 }
 
@@ -285,5 +292,46 @@ describe('the Files place', () => {
     });
     expect(byTestId('files-upload-u1')?.textContent).toContain('Waiting...');
     expect(byTestId('files-upload-u2')?.textContent).toContain('Your Bike4Mind storage is full');
+  });
+});
+
+describe('the Files place reload after uploads', () => {
+  const queued = (uploadId: string): FileUploadRow => ({ uploadId, name: `${uploadId}.txt`, state: 'queued' });
+  const failed = (uploadId: string): FileUploadRow => ({
+    uploadId,
+    name: `${uploadId}.txt`,
+    state: 'failed',
+    refusal: 'quota',
+  });
+  const show = (api: AccountFilesApi, rows: FileUploadRow[], landed: number) =>
+    (root ? rerender : mount)(api, { uploads: uploads({ rows, landed }) });
+
+  it('reloads the list once when a multi-file drop drains', async () => {
+    const api = fakeApi([file('a')]);
+    await show(api, [queued('u1'), queued('u2'), queued('u3')], 0);
+    expect(api.list).toHaveBeenCalledTimes(1);
+
+    await show(api, [queued('u2'), queued('u3')], 1);
+    await show(api, [queued('u3')], 2);
+    expect(api.list).toHaveBeenCalledTimes(1);
+
+    await show(api, [], 3);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(api.list).toHaveBeenLastCalledWith({});
+  });
+
+  it('still reloads once when an upload fails mid-queue', async () => {
+    const api = fakeApi([file('a')]);
+    await show(api, [failed('u1'), { ...queued('u2'), state: 'uploading' }], 0);
+    await show(api, [failed('u1')], 1);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(byTestId('files-upload-dismiss-u1')).not.toBeNull();
+  });
+
+  it('does not reload when every upload fails', async () => {
+    const api = fakeApi([file('a')]);
+    await show(api, [queued('u1'), queued('u2')], 0);
+    await show(api, [failed('u1'), failed('u2')], 0);
+    expect(api.list).toHaveBeenCalledTimes(1);
   });
 });
