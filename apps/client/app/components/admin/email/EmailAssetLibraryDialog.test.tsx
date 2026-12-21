@@ -290,4 +290,20 @@ describe('EmailAssetLibraryDialog', () => {
     expect(screen.getByText('Delete image permanently')).toBeInTheDocument();
     expect(screen.getByTestId('email-image-library-card')).toBeInTheDocument();
   });
+
+  it('warns how many templates still embed the image', async () => {
+    getMock().mockImplementation((async (url: string) =>
+      url.endsWith('/usage') ? { data: { templateCount: 2 } } : page([item('a')])) as typeof api.get);
+    await startDelete();
+    expect(await screen.findByTestId('email-image-library-delete-usage')).toHaveTextContent('Used in 2 templates.');
+    expect(api.get).toHaveBeenCalledWith('/api/admin/email/assets/a/usage');
+  });
+
+  it('shows no usage warning when no template embeds the image', async () => {
+    getMock().mockImplementation((async (url: string) =>
+      url.endsWith('/usage') ? { data: { templateCount: 0 } } : page([item('a')])) as typeof api.get);
+    await startDelete();
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/admin/email/assets/a/usage'));
+    expect(screen.queryByTestId('email-image-library-delete-usage')).not.toBeInTheDocument();
+  });
 });

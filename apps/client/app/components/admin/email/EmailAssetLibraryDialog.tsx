@@ -16,7 +16,7 @@ import {
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import DeleteForeverIcon from '@mui/icons-material/DeleteForever';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
-import { type InfiniteData, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { type InfiniteData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type EmailAssetListItem, isFullAdmin } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -196,6 +196,13 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
   const [deleting, setDeleting] = useState<EmailAssetListItem | null>(null);
   const [deletePending, setDeletePending] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deletingId = deleting?.id;
+  const usage = useQuery({
+    queryKey: ['email-asset-usage', deletingId],
+    queryFn: async () => (await api.get<{ templateCount: number }>(`/api/admin/email/assets/${deletingId}/usage`)).data,
+    enabled: !!deletingId,
+  });
+  const templateCount = usage.data?.templateCount ?? 0;
   const [hidden, setHidden] = useState<EmailAssetListItem | null>(null);
   const [undoPending, setUndoPending] = useState(false);
   const canDelete = isFullAdmin(useUser().currentUser);
@@ -460,6 +467,12 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
           onConfirm={purge}
           data-testid="email-image-library-delete-dialog"
         >
+          {templateCount > 0 && (
+            <Alert color="warning" variant="soft" data-testid="email-image-library-delete-usage">
+              Used in {templateCount} {templateCount === 1 ? 'template' : 'templates'}. Emails sent from{' '}
+              {templateCount === 1 ? 'it' : 'them'} after this show a broken image.
+            </Alert>
+          )}
           {deleteError && (
             <Alert color="danger" variant="soft" data-testid="email-image-library-delete-error">
               {deleteError}

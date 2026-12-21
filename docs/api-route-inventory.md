@@ -147,6 +147,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/email/assets/[id]` | DELETE | jwt | - | DELETE: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
 | `/api/admin/email/assets/[id]/purge` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
 | `/api/admin/email/assets/[id]/restore` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/usage` | GET | jwt | - | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
 | `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
 | `/api/admin/email/census` | GET | jwt | - | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/image-preflight` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailImagePreflightPanel.tsx` |
