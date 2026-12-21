@@ -143,7 +143,18 @@ describe('DependencyInstaller', () => {
     expect(text).toContain('abc12345');
     expect(text).toContain('Do not poll it with bash_output');
     expect(text).toContain(`bash_output call: id="abc12345", wait_seconds=${MAX_WAIT_SECONDS}`);
-    expect(text).not.toContain('Never end your turn');
+  });
+
+  it('never promises a wake for an install started without wakeOnExit', async () => {
+    const { registry, installer } = await setup();
+    await installer.maybeStart({ sessionId: 's1', workingDirectory: dir, outcome: 'created' });
+    expect(registry.start).toHaveBeenCalledWith(expect.not.objectContaining({ wakeOnExit: true }));
+    for (const spawned of [false, true]) {
+      const text = installer.promptLines('s1', { spawned }).join('\n');
+      expect(text).not.toMatch(/told automatically/i);
+      expect(text).toContain('Never end your turn to wait for it');
+    }
+    expect(installer.promptLines('s1').join('\n')).toContain('nothing wakes you when it finishes');
   });
 
   it('tells a spawned agent to block on the install inside its turn, never by ending it', async () => {

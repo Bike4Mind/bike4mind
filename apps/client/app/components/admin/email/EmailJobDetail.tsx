@@ -65,6 +65,7 @@ import {
   EmailJobOverallStatus,
   type EmailRecipientFilter,
   IEmailTemplateDocument,
+  randomUuid,
   TYPED_CONFIRM_RECIPIENT_THRESHOLD,
 } from '@bike4mind/common';
 import { getErrorMessage } from '@client/app/utils/error';
@@ -178,7 +179,21 @@ const recipientTypeOf = (filter: EmailRecipientFilter | undefined): RecipientTyp
   return null;
 };
 
-type ConfirmAction = { kind: 'send' | 'schedule'; recipientCount: number };
+type ConfirmAction = {
+  kind: 'send' | 'schedule';
+  recipientCount: number;
+  audience: 'test' | 'team' | 'external';
+};
+
+/** The confirm dialog's sentence: who a send or schedule reaches. */
+const confirmDescription = ({ kind, recipientCount, audience }: ConfirmAction) => {
+  const verb = kind === 'schedule' ? 'schedules an email to' : 'emails';
+  if (audience === 'test') {
+    return `This ${verb} ${recipientCount} test ${recipientCount === 1 ? 'address' : 'addresses'}.`;
+  }
+  const reach = audience === 'team' ? 'all on the team' : 'including people outside the team';
+  return `This ${verb} ${recipientsLabel(recipientCount)}, ${reach}.`;
+};
 
 interface EmailJobDetailProps {
   jobId?: string; // undefined for create mode
@@ -226,6 +241,14 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const [previewReady, setPreviewReady] = useState(false);
   const [recipientPreviewError, setRecipientPreviewError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  // One key per unsaved form: the server returns the job an earlier create with it made, never a second one.
+  const [draftKey] = useState(() => randomUuid());
+  // The job this unsaved form created, so a later Save or Save & Send updates it instead of creating another.
+  const createdJobIdRef = useRef<string | null>(null);
+  // Set once a create has been sent, so a retry after a lost response knows its replayed job may be stale.
+  const createAttemptedRef = useRef(false);
+  // Set synchronously on click, before any mutation is pending, so a double click cannot start two sends.
+  const sendInFlightRef = useRef(false);
   // Send saves the form first, so its confirmation shows the form's template sender.
   const { data: selectedTemplateData } = useEmailTemplate(formData.templateId);
   // Schedule sends the saved job, so its confirmation shows the saved template's sender.
@@ -364,15 +387,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
             testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
           });
       } else {
-        await createMutation.mutateAsync({
-          name: formData.name,
-          templateId: formData.templateId,
-          subject: formData.subject || undefined,
-          ...jobVariablesToPayload(formData.jobVariables),
-          recipientFilter,
-          isTestMode: formData.isTestMode,
-          testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
-        });
+        await saveUnsavedDraft();
         onBack();
       }
       setHasUnsavedChanges(false);
@@ -409,13 +424,40 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     setScheduleError(null);
   };
 
+  // Create mode: saves this form as a draft and returns its id. The first save creates the job and later ones
+  // update it. A create replayed on the same draftKey returns the stored job unchanged, so a retry after a
+  // create whose response was lost then updates that job with this form's fields.
+  const saveUnsavedDraft = async (): Promise<string> => {
+    const testEmailAddresses = parseTestEmails();
+    const fields = {
+      name: formData.name,
+      templateId: formData.templateId,
+      subject: formData.subject || undefined,
+      ...jobVariablesToPayload(formData.jobVariables),
+      recipientFilter: buildRecipientFilter(),
+      isTestMode: formData.isTestMode,
+      testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
+    };
+    const createdJobId = createdJobIdRef.current;
+    if (createdJobId) {
+      await updateMutation.mutateAsync({ id: createdJobId, ...fields });
+      return createdJobId;
+    }
+    const isRetry = createAttemptedRef.current;
+    createAttemptedRef.current = true;
+    const newJob = await createMutation.mutateAsync({ ...fields, draftKey });
+    createdJobIdRef.current = newJob.id;
+    if (isRetry) await updateMutation.mutateAsync({ id: newJob.id, ...fields });
+    return newJob.id;
+  };
+
   // Auto-saves the form (create new or update existing) and returns the job id to send, or null on error.
   const saveForSend = async (): Promise<string | null> => {
     const testEmailAddresses = parseTestEmails();
     const recipientFilter = buildRecipientFilter();
     try {
-      let targetJobId = jobId ?? null;
-      if (isEditing && jobId) {
+      let targetJobId: string;
+      if (jobId) {
         await updateMutation.mutateAsync({
           id: jobId,
           name: formData.name,
@@ -425,17 +467,9 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           isTestMode: audienceLocked ? undefined : formData.isTestMode,
           testEmailAddresses: !audienceLocked && formData.isTestMode ? testEmailAddresses : undefined,
         });
+        targetJobId = jobId;
       } else {
-        const newJob = await createMutation.mutateAsync({
-          name: formData.name,
-          templateId: formData.templateId,
-          subject: formData.subject || undefined,
-          ...jobVariablesToPayload(formData.jobVariables),
-          recipientFilter,
-          isTestMode: formData.isTestMode,
-          testEmailAddresses: formData.isTestMode ? testEmailAddresses : undefined,
-        });
-        targetJobId = newJob.id;
+        targetJobId = await saveUnsavedDraft();
       }
       setHasUnsavedChanges(false);
       return targetJobId;
@@ -458,6 +492,17 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     }
   };
 
+  /** Runs one send or schedule at a time; a click while one is in flight is dropped. */
+  const runExclusive = async (run: () => Promise<void>) => {
+    if (sendInFlightRef.current) return;
+    sendInFlightRef.current = true;
+    try {
+      await run();
+    } finally {
+      sendInFlightRef.current = false;
+    }
+  };
+
   const handleSend = async (confirmRecipientCount?: number) => {
     clearActionErrors();
     const testEmailAddresses = parseTestEmails();
@@ -474,6 +519,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         recipientFilter,
         confirmRecipientCount,
       });
+      // A campaign this Save & Send created has no page of its own yet; the list shows it sending.
+      if (!isEditing && !formData.isTestMode) onBack();
     } catch (error) {
       setActionError(getErrorMessage(error));
     }
@@ -543,6 +590,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const contentLocked = job?.status === EmailJobStatus.QUEUED || job?.status === EmailJobStatus.PROCESSING;
   const canEditContent = canEdit && !contentLocked;
   const isSaving = createMutation.isPending || updateMutation.isPending || savingReward;
+  // Save & Send, Schedule and the confirm's button all wait while any save or send is in flight.
+  const isSendBusy = isSaving || sendMutation.isPending || scheduleMutation.isPending || testSendMutation.isPending;
   const canSave =
     formData.name &&
     formData.templateId &&
@@ -550,8 +599,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     (!formData.isTestMode || parseTestEmails().length > 0) &&
     !jobVariablesErrors(formData.jobVariables).any;
 
-  // Sending waits for a preview of the saved campaign, so what goes out is what the admin looked at.
-  const previewCurrent = Boolean(isEditing && !hasUnsavedChanges && previewReady);
+  // A saved campaign sends only after a preview of it; a new one is saved as part of Save & Send.
+  const previewCurrent = Boolean(!isEditing || (!hasUnsavedChanges && previewReady));
   const canSend = Boolean(canSave && formData.recipientType && recipientPreviewData?.eligibleCount && previewCurrent);
   // Must name a reason for every way canSend can be false, or Send sits disabled with no explanation.
   // The audience-free test needs only a name and a template.
@@ -566,26 +615,30 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         ? 'This audience has no eligible recipients.'
         : !canSave
           ? 'Fill in the required campaign fields to send.'
-          : !isEditing || hasUnsavedChanges
+          : isEditing && hasUnsavedChanges
             ? 'Save the campaign, then check its preview to send.'
             : !previewReady
               ? 'Waiting for the preview of the saved campaign.'
               : null;
 
-  // A send outside the staff domains is confirmed in a dialog, and by typing the count from
-  // TYPED_CONFIRM_RECIPIENT_THRESHOLD recipients up; test sends go only to the typed test addresses.
-  // The server enforces the same rule (campaignSendSafeguards).
-  const requestConfirmed = (kind: ConfirmAction['kind'], run: () => Promise<void>) => {
+  // Every send and schedule, saved or not, is confirmed in a dialog. A send outside the staff domains also
+  // carries the confirmed count, typed from TYPED_CONFIRM_RECIPIENT_THRESHOLD recipients up; the server
+  // enforces that rule (campaignSendSafeguards). Test sends go only to the test addresses.
+  const requestConfirmed = (kind: ConfirmAction['kind']) => {
     // Both buttons wait for the preview, so the count to type is always the resolved one.
-    if (!recipientPreviewData) return;
+    if (!recipientPreviewData || isSendBusy || sendInFlightRef.current) return;
     // Schedule sends the saved job, so its test mode is the stored one; Send saves the form first.
     const testMode = kind === 'schedule' ? Boolean(job?.isTestMode) : formData.isTestMode;
-    const needsConfirm = !testMode && !recipientPreviewData.internalOnly;
-    if (needsConfirm) {
-      setConfirmAction({ kind, recipientCount: recipientPreviewData.eligibleCount });
+    if (testMode) {
+      const testCount = kind === 'schedule' ? (job?.testEmailAddresses?.length ?? 0) : parseTestEmails().length;
+      setConfirmAction({ kind, recipientCount: testCount, audience: 'test' });
       return;
     }
-    void run();
+    setConfirmAction({
+      kind,
+      recipientCount: recipientPreviewData.eligibleCount,
+      audience: recipientPreviewData.internalOnly ? 'team' : 'external',
+    });
   };
 
   const segmentCounts = {
@@ -836,7 +889,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                 <Typography level="body-sm" data-testid="email-compose-preview-status">
                   {previewCurrent
                     ? 'The preview shows the saved campaign as your chosen recipient will get it.'
-                    : !isEditing || hasUnsavedChanges
+                    : isEditing && hasUnsavedChanges
                       ? 'Save the campaign to preview it.'
                       : 'Loading the preview of the saved campaign...'}
                 </Typography>
@@ -1163,12 +1216,13 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                       variant="solid"
                       color="success"
                       startDecorator={<SendIcon />}
-                      onClick={() => requestConfirmed('send', () => handleSend())}
+                      onClick={() => requestConfirmed('send')}
                       loading={sendMutation.isPending || createMutation.isPending || updateMutation.isPending}
-                      disabled={!canSend || previewRecipientsMutation.isPending}
+                      disabled={!canSend || previewRecipientsMutation.isPending || isSendBusy}
                       data-testid="email-job-send-btn"
                     >
                       {formData.isTestMode ? 'Send Test' : 'Send Campaign'}
+                      {!isEditing && ' (Save & Send)'}
                     </Button>
                   )}
 
@@ -1292,9 +1346,10 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                           variant="solid"
                           color="primary"
                           startDecorator={<ScheduleIcon />}
-                          onClick={() => requestConfirmed('schedule', () => handleSchedule())}
+                          onClick={() => requestConfirmed('schedule')}
                           loading={scheduleMutation.isPending}
                           disabled={
+                            isSendBusy ||
                             !canSend ||
                             !scheduleDate ||
                             new Date(scheduleDate) <= new Date() ||
@@ -1378,10 +1433,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         open={confirmAction !== null}
         onClose={() => setConfirmAction(null)}
         title={confirmAction?.kind === 'schedule' ? 'Schedule campaign' : 'Send campaign'}
-        description={
-          confirmAction &&
-          `This ${confirmAction.kind === 'schedule' ? 'schedules an email to' : 'emails'} ${recipientsLabel(confirmAction.recipientCount)}, including people outside the team.`
-        }
+        description={confirmAction && confirmDescription(confirmAction)}
         reasonPresets={[]}
         reasonRequired={false}
         confirmLabel={
@@ -1391,7 +1443,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         }
         tone="danger"
         typedConfirm={
-          confirmAction && confirmAction.recipientCount >= TYPED_CONFIRM_RECIPIENT_THRESHOLD
+          confirmAction?.audience === 'external' && confirmAction.recipientCount >= TYPED_CONFIRM_RECIPIENT_THRESHOLD
             ? {
                 expected: String(confirmAction.recipientCount),
                 noun: 'recipient count',
@@ -1399,12 +1451,14 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               }
             : undefined
         }
-        pending={sendMutation.isPending || scheduleMutation.isPending}
+        pending={isSendBusy}
         onConfirm={async () => {
           if (!confirmAction) return;
-          const { kind, recipientCount } = confirmAction;
+          const { kind, recipientCount, audience } = confirmAction;
+          // Only a send outside the staff domains carries the confirmed count (campaignSendSafeguards).
+          const confirmed = audience === 'external' ? recipientCount : undefined;
           // Both handlers report their own failures in place, so the dialog closes either way.
-          await (kind === 'schedule' ? handleSchedule(recipientCount) : handleSend(recipientCount));
+          await runExclusive(() => (kind === 'schedule' ? handleSchedule(confirmed) : handleSend(confirmed)));
           setConfirmAction(null);
         }}
         data-testid="email-job-send-confirm-dialog"

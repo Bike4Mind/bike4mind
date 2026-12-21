@@ -35,6 +35,25 @@ describe('GearCard', () => {
     vi.clearAllMocks();
   });
 
+  it('tells the voice card on the Gears page that a finished call can take a few minutes to count', () => {
+    const voice = { ...gear, key: 'voice', unlocked: false, claimable: false } as GearStatus;
+    const { rerender } = render(
+      <GearCard gear={voice} ctaLabel="Learn more" onActivate={onActivate} onClaim={onClaim} />,
+      {
+        wrapper: Wrapper,
+      }
+    );
+
+    expect(screen.getByTestId('gear-voice-delay-note').textContent).toBe(
+      'Just finished a call? It can take a few minutes to count here.'
+    );
+
+    rerender(<GearCard gear={voice} ctaLabel="Learn more" onActivate={onActivate} />);
+    expect(screen.queryByTestId('gear-voice-delay-note')).toBeNull();
+    rerender(<GearCard gear={gear} ctaLabel="Learn more" onActivate={onActivate} onClaim={onClaim} />);
+    expect(screen.queryByTestId('gear-voice-delay-note')).toBeNull();
+  });
+
   it('falls through to the card when there is no onClaim', async () => {
     render(<GearCard gear={gear} ctaLabel="Learn more" onActivate={onActivate} />, { wrapper: Wrapper });
 

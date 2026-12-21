@@ -261,14 +261,43 @@ function closesUnlikeBash(root: Node, source: string): boolean {
   return false;
 }
 
+/** Node types whose text bash does not read as command words, so a line-start continuation in them joins no commands. */
+const TEXT_ONLY = new Set(['raw_string', 'string', 'heredoc_body', 'comment', 'ansi_c_string']);
+
+/**
+ * Whether a backslash begins a line (the script's first or after a newline), or is followed by a CR anywhere, outside
+ * quoted text and a here-doc body. At a line start bash removes a backslash-newline and runs the next line as its own
+ * command (`:\n\\\nk1` runs `k1`), or reads `\k1` as the command `k1`, while the parse keeps one command. Before a CR
+ * bash escapes the CR and the LF ends the command, while the parse joins the lines. Inside `$( )` it still counts.
+ */
+function continuationStartsLine(root: Node, source: string): boolean {
+  // Read from the source, as heredocBodyMisread does: the parse can hand a body line that starts with a backslash
+  // to the command as a word. An unquoted body's continuations are judged there.
+  const bodies = root.descendantsOfType('heredoc_redirect').flatMap(redirect => {
+    const start = redirect?.namedChildren.find(child => child?.type === 'heredoc_start');
+    if (!redirect || !start) return [];
+    const close = redirect.namedChildren.find(child => child?.type === 'heredoc_end');
+    return [{ from: source.indexOf('\n', start.endIndex), to: close ? close.startIndex : redirect.endIndex }];
+  });
+  for (let at = source.indexOf('\\'); at !== -1; at = source.indexOf('\\', at + 1)) {
+    // A backslash that starts a line, or that precedes a CR anywhere: the parse joins or splits these unlike bash.
+    if (!(at === 0 || source[at - 1] === '\n' || source[at + 1] === '\r')) continue;
+    if (bodies.some(body => body.from < at && at < body.to)) continue;
+    let node: Node | null = root.descendantForIndex(at);
+    while (node && !TEXT_ONLY.has(node.type) && node.type !== 'command_substitution') node = node.parent;
+    if (!node || node.type === 'command_substitution') return true;
+  }
+  return false;
+}
+
 /**
  * Whether the parse of `source` (the whole command, from which `root`'s positions count) may differ from what bash
- * runs: a here-doc the parse closes elsewhere than bash does, or, in an unquoted here-doc body, a backtick
- * substitution, an arithmetic expansion, a line continuation or a `$(` the parse does not read (see
- * heredocBodyMisread). The scan then treats the command as unreadable.
+ * runs: a here-doc the parse closes elsewhere than bash does, a line that begins with a line continuation (see
+ * continuationStartsLine), or, in an unquoted here-doc body, a backtick substitution, an arithmetic expansion, a line
+ * continuation or a `$(` the parse does not read (see heredocBodyMisread). The scan then treats the command as unreadable.
  */
 export function readsUnlikeBash(root: Node, source: string): boolean {
-  if (closesUnlikeBash(root, source)) return true;
+  if (closesUnlikeBash(root, source) || continuationStartsLine(root, source)) return true;
   return root
     .descendantsOfType('heredoc_redirect')
     .some(

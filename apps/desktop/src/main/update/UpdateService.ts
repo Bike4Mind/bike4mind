@@ -4,6 +4,7 @@ import {
   isBusy,
   reduceUpdate,
   type UpdateBusyReport,
+  type UpdateCheckResult,
   type UpdateEvent,
   type UpdateInstallResult,
   type UpdateState,
@@ -47,6 +48,8 @@ export class UpdateService {
   private state: UpdateState;
   /** Guards the one operation that must not overlap itself. */
   private inFlight = false;
+  /** The check now running, so a second caller can wait for its result. */
+  private pendingCheck: Promise<UpdateCheckResult> | null = null;
 
   constructor(private readonly deps: UpdateServiceDeps) {
     this.state = initialUpdateState(deps.currentVersion, deps.updater !== null);
@@ -90,25 +93,36 @@ export class UpdateService {
   }
 
   /**
-   * Ask the feed. Safe to call on a timer, on launch and from a button at once - a check
-   * already running is simply not started twice.
+   * Ask the feed. Safe to call on a timer, on launch and from a button at once - a call made
+   * while a check is running joins that check and gets its result.
    */
-  async check(): Promise<void> {
-    if (!this.deps.updater || this.inFlight) return;
-    if (this.state.status === 'downloading' || this.state.status === 'ready') return;
+  check(): Promise<UpdateCheckResult> {
+    if (this.pendingCheck) return this.pendingCheck;
+    if (!this.deps.updater || this.inFlight) return Promise.resolve('skipped');
+    if (this.state.status === 'downloading' || this.state.status === 'ready') return Promise.resolve('skipped');
 
+    const updater = this.deps.updater;
     this.inFlight = true;
     this.apply({ type: 'check-started' });
-    try {
-      // The outcome arrives as an event from the updater, not as this promise's value: it is
-      // the same path a check started by the timer takes, so there is one place it is handled.
-      await this.deps.updater.check();
-    } catch (error) {
-      this.deps.log?.(`[update] check failed: ${errorMessage(error)}`);
-      this.apply({ type: 'unreachable' });
-    } finally {
+    const run = (async (): Promise<UpdateCheckResult> => {
+      try {
+        // The outcome arrives as an event from the updater, not as this promise's value: it is
+        // the same path a check started by the timer takes, so there is one place it is handled.
+        await updater.check();
+        return 'checked';
+      } catch (error) {
+        this.deps.log?.(`[update] check failed: ${errorMessage(error)}`);
+        this.apply({ type: 'unreachable' });
+        return 'unreachable';
+      }
+    })();
+    // Cleared in a .finally callback, which always runs after this assignment, even when the
+    // updater throws synchronously.
+    this.pendingCheck = run.finally(() => {
       this.inFlight = false;
-    }
+      this.pendingCheck = null;
+    });
+    return this.pendingCheck;
   }
 
   async download(): Promise<void> {

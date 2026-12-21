@@ -5,14 +5,29 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import type { ExploreItem, ExplorePeriod } from '@bike4mind/common';
 import { Sparkline } from '@client/app/components/artifacts/library/Sparkline';
-import { ExplorePublisherAvatar, ExploreThumbnail, NEW_TAB_LINK } from './ExploreCard';
+import {
+  ExplorePublisherAvatar,
+  ExploreThumbnail,
+  NEW_TAB_LINK,
+  quickLookClick,
+  type OpenQuickLook,
+} from './ExploreCard';
+import { ReactionPills } from './ReactionBar';
 import { formatCompactCount, periodLabel, publisherName } from './exploreFormat';
 import { SPOTLIGHT_SIDE_BY_SIDE_QUERY as SIDE_BY_SIDE_QUERY } from './exploreLayout';
 
 const SPOTLIGHT_TAGS = 3;
 
 /** Trending's #1, given the width of the grid above the rest. */
-export function ExploreSpotlight({ item, period }: { item: ExploreItem; period: ExplorePeriod }) {
+export function ExploreSpotlight({
+  item,
+  period,
+  onOpen,
+}: {
+  item: ExploreItem;
+  period: ExplorePeriod;
+  onOpen?: OpenQuickLook;
+}) {
   const tags = item.tags.slice(0, SPOTLIGHT_TAGS);
   return (
     <Sheet
@@ -28,9 +43,18 @@ export function ExploreSpotlight({ item, period }: { item: ExploreItem; period: 
       }}
     >
       <Box
+        component="a"
+        href={item.url}
+        {...NEW_TAB_LINK}
+        onClick={quickLookClick(onOpen)}
+        aria-label={item.title}
+        data-explore-id={item.publicId}
+        data-testid="explore-spotlight-preview-link"
         sx={theme => ({
           position: 'relative',
+          display: 'block',
           minHeight: '11rem',
+          '&:focus-visible': { outline: `2px solid ${theme.vars.palette.primary[500]}`, outlineOffset: '-2px' },
           // Full shorthands with the token: a bare '1px solid' in a later rule would reset the color.
           borderBottom: `1px solid ${theme.vars.palette.divider}`,
           [SIDE_BY_SIDE_QUERY]: {
@@ -75,7 +99,16 @@ export function ExploreSpotlight({ item, period }: { item: ExploreItem; period: 
             {tags.length > 0 && ` \u00b7 ${tags.join(', ')}`}
           </Typography>
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, whiteSpace: 'nowrap' }}>
+        <Box
+          sx={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            columnGap: 1.5,
+            rowGap: 0.75,
+            whiteSpace: 'nowrap',
+          }}
+        >
           <Typography
             level="body-sm"
             textColor="text.secondary"
@@ -89,6 +122,7 @@ export function ExploreSpotlight({ item, period }: { item: ExploreItem; period: 
           <Box sx={{ width: '4rem', height: '1.125rem', '& svg': { width: '100%', height: '100%' } }}>
             <Sparkline values={item.dailyViews} width={64} height={18} />
           </Box>
+          <ReactionPills item={item} limit={2} />
         </Box>
         <Box sx={{ mt: 'auto', pt: 1 }}>
           <Button

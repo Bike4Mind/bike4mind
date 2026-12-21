@@ -71,6 +71,7 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     recipientCount: { type: Number, default: 0 },
     isTestMode: { type: Boolean, default: false },
     testEmailAddresses: [{ type: String }],
+    draftKey: { type: String },
     scheduledAt: { type: Date },
     confirmedRecipientCount: { type: Number, default: null },
     startedAt: { type: Date },
@@ -135,6 +136,11 @@ EmailJobSchema.index({ createdAt: -1 });
 EmailJobSchema.index({ templateId: 1 });
 EmailJobSchema.index({ createdBy: 1 });
 EmailJobSchema.index({ scheduledAt: 1 }, { sparse: true });
+// Serializes create-from-form: a second create carrying the same key collides instead of making a duplicate job.
+EmailJobSchema.index(
+  { draftKey: 1 },
+  { unique: true, partialFilterExpression: { draftKey: { $type: 'string' } }, name: 'draft_key_unique' }
+);
 
 export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implements IEmailJobRepository {
   constructor(model: IEmailJobModel) {
@@ -151,6 +157,11 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
       ],
     });
     return live !== null;
+  }
+
+  async findByDraftKey(draftKey: string): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOne({ draftKey });
+    return doc ? doc.toJSON() : null;
   }
 
   async findByWebVersionToken(token: string): Promise<IEmailJobDocument | null> {

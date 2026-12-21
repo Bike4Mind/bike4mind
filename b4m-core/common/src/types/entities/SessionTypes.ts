@@ -1107,6 +1107,12 @@ export interface ISession {
    * Absent for a hold billed by connected time alone.
    */
   voiceMinimumCredits?: number;
+
+  /**
+   * Latest point the open voice hold's billing starts, connect beat or not; set and cleared with
+   * voiceHoldUserId. Absent for a hold billed from its first connect signal alone.
+   */
+  voiceConnectBy?: Date;
 }
 
 ///////////
