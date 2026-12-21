@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
 
 const h = vi.hoisted(() => ({
@@ -60,6 +60,9 @@ describe('GET /api/admin/email/assets', () => {
     });
     h.listProducts.mockResolvedValue(['acme', 'beta']);
     process.env.NEXT_PUBLIC_CDN_URL = 'https://cdn.example.com';
+  });
+  afterEach(() => {
+    delete process.env.NEXT_PUBLIC_CDN_URL;
   });
 
   it('returns list items with CDN URLs, the next cursor and the product facet', async () => {
