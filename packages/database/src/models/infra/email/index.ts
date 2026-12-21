@@ -1,3 +1,4 @@
+export * from './EmailAssetModel';
 export * from './EmailJobModel';
 export * from './EmailPreferencesModel';
 export * from './EmailSendAttemptModel';
