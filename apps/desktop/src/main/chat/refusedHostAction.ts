@@ -1,4 +1,4 @@
-import type { ChatSession, ChatToolCall, SandboxNetworkSettings } from '@shared/chat';
+import type { ChatSession, SandboxNetworkSettings } from '@shared/chat';
 import type { SandboxNetworkStore } from './SandboxNetworkStore';
 import { validateHostInput } from './tools/sandboxHosts';
 
@@ -19,12 +19,13 @@ export function refusedHostsOf(hosts: readonly string[] | undefined): string[] {
 
 type Sessions = { get: (id: string) => Promise<ChatSession | null> };
 
-function findCall(session: ChatSession, callId: string): ChatToolCall | undefined {
-  for (const message of session.messages) {
-    const call = message.toolCalls?.find(entry => entry.id === callId);
-    if (call) return call;
-  }
-  return undefined;
+/** Whether any call with this id recorded the host as refused: a provider may reuse ids like `call_0` in one chat. */
+function refusedOnCall(session: ChatSession, callId: string, host: string): boolean {
+  return (session.messages ?? []).some(message =>
+    (message.toolCalls ?? []).some(
+      call => call.id === callId && Array.isArray(call.refusedHosts) && call.refusedHosts.includes(host)
+    )
+  );
 }
 
 /**
@@ -46,7 +47,6 @@ export async function allowRefusedHost(
   if (!session) throw new Error('That chat no longer exists.');
   const project = session.project?.directory;
   if (!project) throw new Error('This chat has no project to allow the host for.');
-  const call = findCall(session, callId);
-  if (!call?.refusedHosts?.includes(host)) throw new Error('Only a host the sandbox refused can be allowed here.');
+  if (!refusedOnCall(session, callId, host)) throw new Error('Only a host the sandbox refused can be allowed here.');
   return store.add('project', host, project);
 }

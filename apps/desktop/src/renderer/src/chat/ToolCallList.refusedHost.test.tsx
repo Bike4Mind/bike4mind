@@ -94,6 +94,13 @@ describe('ToolCallList refused host action', () => {
     expect(find('chat-refused-host-allow-btn')).not.toBeNull();
   });
 
+  it('says the host could not be allowed when the rejection carries no reason', async () => {
+    allowRefusedHost.mockRejectedValue(new Error("Error invoking remote method 'chat:allow-refused-host': Error: "));
+    render([refused()]);
+    await act(async () => find('chat-refused-host-allow-btn')?.click());
+    expect(find('chat-refused-host-error')?.textContent).toBe('The host could not be allowed.');
+  });
+
   it('offers nothing on a call the proxy refused nothing for', () => {
     render([refused({ refusedHosts: undefined })]);
     expect(find('chat-refused-hosts')).toBeNull();

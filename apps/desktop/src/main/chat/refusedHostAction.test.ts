@@ -72,6 +72,18 @@ describe('allowRefusedHost', () => {
     expect((await store.effectiveAllowlist('/work/other')).map(entry => entry.host)).not.toContain('cdn.example.com');
   });
 
+  it('finds the host on a later call that reused an earlier call id', async () => {
+    const reused = session();
+    reused.messages.push({
+      id: 'm3',
+      role: 'assistant',
+      content: '',
+      toolCalls: [{ id: 'c1', name: 'bash_execute', input: {}, status: 'done', refusedHosts: ['second.example.com'] }],
+    } as never);
+    await allowRefusedHost(sessionsWith(reused), store, 's1', 'c1', 'second.example.com');
+    expect(await projectHosts()).toEqual(['second.example.com']);
+  });
+
   it('adds an internationalized host in its punycode form', async () => {
     await allowRefusedHost(sessionsWith(session()), store, 's1', 'c1', 'xn--bcher-kva.example');
     expect(await projectHosts()).toEqual(['xn--bcher-kva.example']);

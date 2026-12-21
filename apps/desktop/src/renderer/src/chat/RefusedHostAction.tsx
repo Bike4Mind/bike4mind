@@ -11,9 +11,10 @@ function isPunycode(host: string): boolean {
 }
 
 function reasonOf(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  // Electron prefixes a rejected invoke with the channel; the reason is what follows.
-  return message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
+  const message = error instanceof Error ? error.message : '';
+  // Electron prefixes a rejected invoke with the channel and the error's name; the reason is what follows.
+  const reason = message.replace(/^Error invoking remote method '[^']*': (\w*Error: )?/, '').trim();
+  return reason || 'The host could not be allowed.';
 }
 
 function RefusedHostButton({ sessionId, callId, host }: { sessionId: string; callId: string; host: string }) {
