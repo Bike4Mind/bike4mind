@@ -4,6 +4,7 @@ import { copyFile, mkdir, readFile, stat } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import {
   ASPECT_RATIOS,
+  IMAGE_MODEL_CATALOG,
   ImageModels,
   RESOLUTION_TIERS,
   TTS_MAX_INPUT_CHARS,
@@ -113,12 +114,22 @@ async function reporting<T>(context: ToolContext, run: () => Promise<T>): Promis
  * a stack that holds no key for it. A named model the server does not offer is refused here,
  * with the offered ids in the message, rather than spent on a rejected request.
  */
-async function resolveImageModel(media: MediaContext, requested: string | undefined): Promise<string> {
+async function resolveImageModel(media: MediaContext, requested: string | undefined, references = 0): Promise<string> {
   const offered = await media.listImageModels();
+  const fits = (model: string) => references === 0 || maxReferenceImages(model) >= references;
+  const able = offered.filter(fits);
 
   if (requested) {
     if (offered.length > 0 && !offered.includes(requested)) {
       throw new Error(`This server does not offer the image model "${requested}". It offers: ${offered.join(', ')}.`);
+    }
+    if (!fits(requested)) {
+      const limit = maxReferenceImages(requested);
+      const takes = limit === 0 ? 'no reference images' : `at most ${limit} reference image(s)`;
+      throw new Error(
+        `The image model "${requested}" takes ${takes}, and this request has ${references}. ` +
+          (able.length > 0 ? `These take that many: ${able.join(', ')}.` : 'This server offers none that does.')
+      );
     }
     return requested;
   }
@@ -126,7 +137,55 @@ async function resolveImageModel(media: MediaContext, requested: string | undefi
   if (offered.length === 0) {
     throw new Error('This server offers no image-generation models, so there is nothing to generate with.');
   }
-  return offered.includes(PREFERRED_IMAGE_MODEL) ? PREFERRED_IMAGE_MODEL : offered[0];
+  if (able.length === 0) {
+    throw new Error(`This server offers no image model that takes ${references} reference image(s).`);
+  }
+  return able.includes(PREFERRED_IMAGE_MODEL) ? PREFERRED_IMAGE_MODEL : able[0];
+}
+
+/** The most reference images a model takes when generating, by the shared catalog; 0 for one it does not list. */
+function maxReferenceImages(model: string): number {
+  if (!Object.hasOwn(IMAGE_MODEL_CATALOG, model)) return 0;
+  return IMAGE_MODEL_CATALOG[model as ImageModels].modes.generate?.inputs.reference?.max ?? 0;
+}
+
+/** A list argument; a lone string is taken as a list of one, since models often send that. */
+function stringList(input: Record<string, unknown>, key: string): string[] {
+  const value = input[key];
+  if (value === undefined || value === null || value === '') return [];
+  if (typeof value === 'string') return [value];
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || item.length === 0)) {
+    throw new Error(`${key} must be a list of strings.`);
+  }
+  return value as string[];
+}
+
+interface ImageCall {
+  prompt: string;
+  model: string;
+  size: string | undefined;
+  references: InputImage[];
+}
+
+/** Worked out the same way at approval and at run time, as prepareVideo is and for the same reasons. */
+async function prepareImage(input: Record<string, unknown>, context: ToolContext): Promise<ImageCall> {
+  const media = requireMedia(context);
+  const prompt = requireString(input, 'prompt');
+  const references: InputImage[] = [];
+  for (const id of stringList(input, 'referenceGeneratedImages')) {
+    const image = await resolveInputImage(id, undefined, context, media.store);
+    if (image) references.push(image);
+  }
+  for (const path of stringList(input, 'referenceImagePaths')) {
+    const image = await resolveInputImage(undefined, path, context, media.store);
+    if (image) references.push(image);
+  }
+  const model = await resolveImageModel(media, optionalString(input, 'model'), references.length);
+  return { prompt, model, size: optionalString(input, 'size'), references };
+}
+
+function describeReference(image: InputImage): string {
+  return image.kind === 'generated' ? `the generated image ${image.name}` : image.path;
 }
 
 export const generateImageTool: ToolDefinition = {
@@ -134,6 +193,8 @@ export const generateImageTool: ToolDefinition = {
     name: GENERATED_IMAGE_TOOL,
     description:
       'Generate an image from a text prompt on the Bike4Mind server and show it to the user. ' +
+      'It can start from existing images: pass them as references to restyle a picture, change something in it, ' +
+      'or combine several into a new one. The originals are left untouched. ' +
       'Costs the user credits and takes tens of seconds. The result is attached for you to see too, when the ' +
       'current model reads images, so you can check it against the request and build on it (model it in 3D, ' +
       'animate it, save it into the project).',
@@ -146,44 +207,66 @@ export const generateImageTool: ToolDefinition = {
           description: 'Image model id. Omit to use this deployment default; a model it does not offer is refused.',
         },
         size: { type: 'string', description: 'Requested size, e.g. "1024x1024". Omit for the model default.' },
+        referenceGeneratedImages: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Ids of images generate_image made earlier in THIS conversation to base this one on, exactly as it ' +
+            'reported them.',
+        },
+        referenceImagePaths: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            "PNG, JPEG or WebP files inside the shared folders to base this one on. Each is uploaded to the user's " +
+            'Bike4Mind files first. How many a model takes varies; more than it takes is refused.',
+        },
       },
       required: ['prompt'],
     },
   },
 
   async approval(input, context) {
-    const media = requireMedia(context);
-    const prompt = requireString(input, 'prompt');
-    const model = await resolveImageModel(media, optionalString(input, 'model'));
-    const size = optionalString(input, 'size');
+    const { prompt, model, size, references } = await prepareImage(input, context);
+    const based = references.length
+      ? `Based on ${references.map(describeReference).join(', ')}, uploaded to your Bike4Mind files first.\n`
+      : '';
 
     return {
       detail:
         `Generate an image with ${model}${size ? ` at ${size}` : ''}.\n` +
+        based +
         'This spends credits on your Bike4Mind account.\n\n' +
         excerpt(prompt),
-      key: `generate_image:${model}:${size ?? ''}:${prompt}`,
+      key: `generate_image:${model}:${size ?? ''}:${references.map(image => image.path).join('|')}:${prompt}`,
     } satisfies ApprovalPrompt;
   },
 
   async run(input, context) {
     const media = requireMedia(context);
-    const prompt = requireString(input, 'prompt');
-    const model = await resolveImageModel(media, optionalString(input, 'model'));
+    const { prompt, model, size, references } = await prepareImage(input, context);
+    const progress = (text: string) => context.report?.progress(text);
 
     return reporting(context, async () => {
+      const referenceFileIds: string[] = [];
+      for (const image of references) {
+        referenceFileIds.push(await uploadInputImage(image, media.client, context.signal, progress));
+      }
+      if (context.signal.aborted) throw new MediaToolError('The generation was stopped.');
+
       const outcome = await generateImage(
         {
           prompt,
           model,
-          ...(optionalString(input, 'size') ? { size: optionalString(input, 'size') } : {}),
+          ...(size ? { size } : {}),
+          ...(referenceFileIds.length > 0 ? { referenceFileIds } : {}),
         },
         {
           client: media.client,
           store: media.store,
           sessionId: context.sessionId ?? '',
           signal: context.signal,
-          progress: text => context.report?.progress(text),
+          progress,
         }
       );
 

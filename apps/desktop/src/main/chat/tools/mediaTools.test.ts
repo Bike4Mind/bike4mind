@@ -2,6 +2,7 @@ import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { ImageModels } from '@bike4mind/common';
 import type { ChatMedia, ChatToolNotice } from '@shared/chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MediaApiClient } from '../media/MediaApiClient';
@@ -36,6 +37,8 @@ const IMAGE_JOB = {
 /** Real PNG and JPEG signatures: the tools sniff the bytes, not the name. */
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+
+const UPLOADED_FILE_ID = '0123456789abcdef01234567';
 
 interface Harness {
   context: ToolContext;
@@ -85,6 +88,8 @@ async function harness(
       saved: true,
       fabFileId: 'fab1',
     }),
+    uploadFile: vi.fn().mockResolvedValue({ id: UPLOADED_FILE_ID }),
+    getFile: vi.fn().mockResolvedValue({ moderation_status: 'clean' }),
   };
 
   const media: ChatMedia[] = [];
@@ -139,11 +144,11 @@ async function harness(
 }
 
 /** Runs generate_image with the gap before its first poll skipped rather than waited out. */
-async function runGeneration(h: Harness, prompt: string): Promise<string> {
+async function runGeneration(h: Harness, prompt: string, extra: Record<string, unknown> = {}): Promise<string> {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
     let settled = false;
-    const run = generateImageTool.run({ prompt }, h.context).finally(() => {
+    const run = generateImageTool.run({ prompt, ...extra }, h.context).finally(() => {
       settled = true;
     });
     run.catch(() => undefined);
@@ -236,6 +241,73 @@ describe('generate_image', () => {
     expect(h.shown).toEqual([]);
     expect(result).toMatch(/could not be shown the result: the current model does not accept images/);
     expect(result).toMatch(/Do not describe what you have not seen/);
+  });
+
+  it('uploads reference images and submits them as references of a generate job', async () => {
+    const h = await harness();
+    await writeFile(join(h.root, 'photo.png'), PNG_BYTES);
+    await runGeneration(h, 'the same mug, on a beach', { referenceImagePaths: ['photo.png'] });
+
+    expect(h.client.uploadFile).toHaveBeenCalledWith('photo.png', 'image/png', PNG_BYTES);
+    expect(h.client.createImageJob).toHaveBeenCalledWith(
+      {
+        model: 'gpt-image-1-mini',
+        mode: 'generate',
+        prompt: 'the same mug, on a beach',
+        inputs: [{ role: 'reference', file_id: UPLOADED_FILE_ID }],
+        count: 1,
+      },
+      expect.any(String)
+    );
+    expect(h.media).toHaveLength(1);
+  });
+
+  it('takes an image made earlier in the conversation as a reference, by its id', async () => {
+    const h = await harness();
+    const id = await generate(h);
+    await runGeneration(h, 'the lantern at night', { referenceGeneratedImages: [id] });
+
+    expect(h.client.uploadFile).toHaveBeenCalledWith(id, 'image/png', PNG_BYTES);
+    expect(h.client.createImageJob).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mode: 'generate', inputs: [{ role: 'reference', file_id: UPLOADED_FILE_ID }] }),
+      expect.any(String)
+    );
+    expect(h.media).toHaveLength(2);
+  });
+
+  it('names the reference in the approval, and keys the approval on it', async () => {
+    const h = await harness();
+    const path = join(h.root, 'photo.png');
+    await writeFile(path, PNG_BYTES);
+    const plain = await generateImageTool.approval!({ prompt: 'x' }, h.context);
+    const based = await generateImageTool.approval!({ prompt: 'x', referenceImagePaths: ['photo.png'] }, h.context);
+
+    expect(based.detail).toContain(path);
+    expect(based.detail).toMatch(/uploaded to your Bike4Mind files/);
+    expect(based.key).not.toBe(plain.key);
+  });
+
+  it('refuses a model that takes fewer references, and defaults to one that takes them', async () => {
+    const grok = ImageModels.GROK_IMAGINE_IMAGE_QUALITY;
+    const h = await harness({ imageModels: [grok, 'gpt-image-2'] });
+    await writeFile(join(h.root, 'photo.png'), PNG_BYTES);
+
+    await expect(
+      generateImageTool.approval!({ prompt: 'x', model: grok, referenceImagePaths: ['photo.png'] }, h.context)
+    ).rejects.toThrow(/takes no reference images.*gpt-image-2/s);
+    expect(
+      (await generateImageTool.approval!({ prompt: 'x', referenceImagePaths: ['photo.png'] }, h.context)).detail
+    ).toContain('gpt-image-2');
+  });
+
+  it('refuses a reference outside the shared folders, and uploads nothing', async () => {
+    const h = await harness();
+    const elsewhere = join(await realpath(await mkdtemp(join(tmpdir(), 'b4m-not-granted-'))), 'photo.png');
+    await writeFile(elsewhere, PNG_BYTES);
+
+    await expect(generateImageTool.run({ prompt: 'x', referenceImagePaths: [elsewhere] }, h.context)).rejects.toThrow();
+    expect(h.client.uploadFile).not.toHaveBeenCalled();
+    expect(h.client.createImageJob).not.toHaveBeenCalled();
   });
 
   it('refuses without a signed-in session rather than failing at the network', async () => {

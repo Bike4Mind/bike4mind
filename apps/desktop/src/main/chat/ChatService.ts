@@ -12043,7 +12043,8 @@ const WEB_GUIDANCE: readonly string[] = [
 
 const MEDIA_GUIDANCE: readonly string[] = [
   'You can also generate images and audio on the Bike4Mind server with generate_image,',
-  'generate_speech, generate_sound_effect and generate_music.',
+  'generate_speech, generate_sound_effect and generate_music. generate_image can start from existing',
+  'images passed as references, which is how to change or restyle a picture the user already has.',
   'Each of these SPENDS THE USER CREDITS and each asks them to approve it first, so use one only',
   'when the user has asked for that thing - never to check whether it works, and never as a',
   'flourish alongside a text answer. If they decline, do not try a variation; ask what they want.',

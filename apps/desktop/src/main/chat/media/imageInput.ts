@@ -131,7 +131,7 @@ export async function uploadInputImage(
     }
     if (Date.now() - startedAt > SCAN_DEADLINE_MS) {
       throw new MediaToolError(
-        'The input image was uploaded but the server had not finished checking it after 90s, so no video was ' +
+        'The input image was uploaded but the server had not finished checking it after 90s, so nothing was ' +
           'started and nothing was charged. Try again in a minute.'
       );
     }
