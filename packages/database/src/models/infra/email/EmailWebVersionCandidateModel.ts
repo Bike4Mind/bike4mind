@@ -11,6 +11,6 @@ const EmailWebVersionCandidateSchema = new Schema<CampaignCandidate>({
 });
 
 /** One recipient-neutral, job-owned snapshot for an orchestration whose outcome is undecided. */
-export const EmailWebVersionCandidate =
+export const EmailWebVersionCandidate: Model<CampaignCandidate> =
   (models.EmailWebVersionCandidate as Model<CampaignCandidate> | undefined) ??
-  model('EmailWebVersionCandidate', EmailWebVersionCandidateSchema);
+  model<CampaignCandidate>('EmailWebVersionCandidate', EmailWebVersionCandidateSchema);

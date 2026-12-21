@@ -150,7 +150,7 @@ const publicAttempt = { isTestEmail: { $ne: true }, isStaffOnly: { $ne: true } }
 const webVersionAttempt = {
   ...publicAttempt,
   webVersionCandidateId: { $type: 'string' },
-};
+} satisfies mongoose.QueryFilter<IEmailSendAttemptDocument>;
 
 export class EmailSendAttemptRepository
   extends BaseRepository<IEmailSendAttemptDocument>
