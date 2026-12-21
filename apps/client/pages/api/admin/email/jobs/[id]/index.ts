@@ -57,6 +57,25 @@ const CONTENT_LOCKED_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
   EmailJobStatus.PROCESSING,
 ]);
 
+function sameVariables(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && a[k] === b[k]);
+}
+
+type ComputedRule = { key: string; kind: string; offsetHours: number };
+
+// Rule order does not change the render, so compare by key.
+function sameComputedVariables(next: ComputedRule[], stored: ComputedRule[] | null | undefined): boolean {
+  const byKey = new Map((stored ?? []).map(r => [r.key, r]));
+  return (
+    next.length === byKey.size &&
+    next.every(r => {
+      const s = byKey.get(r.key);
+      return s !== undefined && s.kind === r.kind && s.offsetHours === r.offsetHours;
+    })
+  );
+}
+
 const handler = adminApi({
   adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, PUT: EMAIL_CAMPAIGNS_MANAGE },
   requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
@@ -102,8 +121,12 @@ const handler = adminApi({
     }
 
     // The worker renders the subject and both variable sets at send time, so changing any of them on a
-    // scheduled job changes what was approved.
-    const changesContent = subject !== undefined || variables !== undefined || computedVariables !== undefined;
+    // scheduled job changes what was approved. The editor sends them on every save, so only a value that
+    // differs from the stored one counts.
+    const changesContent =
+      (subject !== undefined && subject !== (existing.subject ?? '')) ||
+      (variables !== undefined && !sameVariables(variables, jobVariablesToRecord(existing.variables))) ||
+      (computedVariables !== undefined && !sameComputedVariables(computedVariables, existing.computedVariables));
     if (changesContent && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
       assertMayChangeLiveCampaignContent(campaignSenderOf(req));
     }

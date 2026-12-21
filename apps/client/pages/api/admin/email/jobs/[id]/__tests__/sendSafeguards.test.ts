@@ -388,7 +388,7 @@ describe('content lock on a scheduled campaign', () => {
 
   it.each([
     ['subject', { subject: 'Changed subject' }],
-    ['computed variables', { computedVariables: [] }],
+    ['computed variables', { computedVariables: [{ key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 24 }] }],
   ])('refuses a key changing the %s of a scheduled campaign', async (_field, body) => {
     h.findById.mockResolvedValue(scheduledJob);
 
@@ -407,6 +407,56 @@ describe('content lock on a scheduled campaign', () => {
         user: { id: 'u-1', isAdmin: false, adminPermissions: ['email:manage'], email: 'm@example.com' },
       })
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('lets a person with only email:manage rename a scheduled campaign when the content is unchanged', async () => {
+    h.findById.mockResolvedValue({
+      ...scheduledJob,
+      subject: 'Ends {{bonusEndsAt}}',
+      variables: new Map([
+        ['headline', 'Hello'],
+        ['cta', 'Go'],
+      ]),
+      computedVariables: [
+        { key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 24 },
+        { key: 'lastCall', kind: 'offerEndsAt', offsetHours: 48 },
+      ],
+    });
+
+    const res = await call(
+      jobHandler,
+      {
+        name: 'Renamed',
+        subject: 'Ends {{bonusEndsAt}}',
+        variables: { cta: 'Go', headline: 'Hello' },
+        computedVariables: [
+          { key: 'lastCall', kind: 'offerEndsAt', offsetHours: 48 },
+          { key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 24 },
+        ],
+      },
+      'PUT',
+      { user: { id: 'u-1', isAdmin: false, adminPermissions: ['email:manage'], email: 'm@example.com' } }
+    );
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ name: 'Renamed' }));
+  });
+
+  it.each([
+    ['subject', { subject: 'Ends soon' }],
+    ['a variable value', { variables: { headline: 'Changed', cta: 'Go' } }],
+    ['the variable set', { variables: { headline: 'Hello' } }],
+    ['a computed offset', { computedVariables: [{ key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 12 }] }],
+  ])('still refuses a key changing only the %s from the stored value', async (_what, body) => {
+    h.findById.mockResolvedValue({
+      ...scheduledJob,
+      subject: 'Ends {{bonusEndsAt}}',
+      variables: { headline: 'Hello', cta: 'Go' },
+      computedVariables: [{ key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 24 }],
+    });
+
+    await expect(call(jobHandler, body, 'PUT', asKey)).rejects.toMatchObject({ statusCode: 403 });
+    expect(h.update).not.toHaveBeenCalled();
   });
 
   it('lets a person who may send to anyone change them, and a key change them on a draft', async () => {

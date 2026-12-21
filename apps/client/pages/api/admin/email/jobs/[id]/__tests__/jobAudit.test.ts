@@ -373,9 +373,9 @@ describe('PUT /api/admin/email/jobs/:id', () => {
       await expect(call(updateHandler, 'PUT', { variables: { promoCode: 'SAVE10' } })).rejects.toThrow(
         'Cannot change the subject or variables'
       );
-      await expect(call(updateHandler, 'PUT', { computedVariables: [] })).rejects.toThrow(
-        'Cannot change the subject or variables'
-      );
+      await expect(
+        call(updateHandler, 'PUT', { computedVariables: [{ key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 24 }] })
+      ).rejects.toThrow('Cannot change the subject or variables');
     }
     expect(h.update).not.toHaveBeenCalled();
   });
