@@ -152,8 +152,8 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
   }
 
   // Reject unsupported/binary types (e.g. .exe), and the prior `mime.extension()` guard let generic
-  // binaries (application/octet-stream mapped to "bin") slip through. Audio and video are stored but
-  // never chunked: objectCreated skips the chunk enqueue for isMediaOnlyMimeType.
+  // binaries (application/octet-stream mapped to "bin") slip through. Audio is stored but never
+  // chunked: objectCreated skips the chunk enqueue for isMediaOnlyMimeType.
   const { mimeType, supported } = resolveSupportedMimeType(data.fileName, data.mimeType, {
     isAcceptable: isStorableFabFileMimeType,
   });
@@ -161,7 +161,7 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
     throw new BadRequestError(
       `File "${data.fileName}" has an unsupported file type${
         data.mimeType ? ` (${data.mimeType})` : ''
-      }. Supported types include documents, spreadsheets, images, code, text, audio, and video files.`
+      }. Supported types include documents, spreadsheets, images, code, text, and audio files.`
     );
 
   const ext = mime.extension(mimeType);
