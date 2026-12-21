@@ -23,7 +23,7 @@ The rail on the left switches between six places. Press Cmd (macOS) or Ctrl (Win
 | Studio | Cmd/Ctrl+3 | Create, Productions and Library, for generating media. Your conversation stays open underneath. |
 | Artifacts | Cmd/Ctrl+4 | A searchable list or grid of your account's artifacts, with status and access filters. |
 | Agents | Cmd/Ctrl+5 | A board of every session waiting on you, whatever place it lives in. |
-| Library | Cmd/Ctrl+6 | Your account's generated media. |
+| Files | Cmd/Ctrl+6 | Your account's files, the same ones as Files Manager on the web: search, upload, download, rename and delete. Generated media (the former Library) is under Generated media in its sidebar. |
 
 Chat and Code are where conversations live: each one filters the sidebar, and **New** starts a conversation of that kind.
 

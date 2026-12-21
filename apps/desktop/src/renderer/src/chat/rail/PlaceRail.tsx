@@ -11,7 +11,7 @@ import {
   RailBobIcon,
   RailChatIcon,
   RailCodeIcon,
-  RailLibraryIcon,
+  RailFilesIcon,
   RailStudioIcon,
 } from '../icons';
 import { hiddenScrollbarSx } from '../layout';
@@ -41,13 +41,13 @@ const ICONS: Record<Place, () => ReactNode> = {
   studio: RailStudioIcon,
   artifacts: RailArtifactsIcon,
   agents: RailAgentsIcon,
-  library: RailLibraryIcon,
+  library: RailFilesIcon,
   bob: RailBobIcon,
 };
 
 /** A tooltip's label with its shortcut beside it, dimmer, so the label is read first. */
-export function RailTooltipTitle({ label, shortcut }: { label: string; shortcut?: string }) {
-  return (
+export function RailTooltipTitle({ label, shortcut, note }: { label: string; shortcut?: string; note?: string }) {
+  const title = (
     <Stack direction="row" spacing={1} alignItems="baseline">
       <span>{label}</span>
       {shortcut && (
@@ -55,6 +55,15 @@ export function RailTooltipTitle({ label, shortcut }: { label: string; shortcut?
           {shortcut}
         </Typography>
       )}
+    </Stack>
+  );
+  if (!note) return title;
+  return (
+    <Stack>
+      {title}
+      <Typography level="body-xs" textColor="text.tertiary" component="span" data-testid="rail-tooltip-note">
+        {note}
+      </Typography>
     </Stack>
   );
 }
@@ -81,6 +90,7 @@ export function PlaceRail({
   sidebarCollapsed = false,
   onSelect,
   needsYou = 0,
+  filesIntro = false,
   account,
   optionalPlaces = [],
 }: {
@@ -90,6 +100,8 @@ export function PlaceRail({
   onSelect: (place: Place) => void;
   /** Sessions waiting on the user, badged on Agents: the dock badge's count (needsYouBadgeCount). */
   needsYou?: number;
+  /** The one-time "Library is here now" line on the Files tooltip (files/filesIntro.ts). */
+  filesIntro?: boolean;
   /** The avatar slot at the foot of the rail. */
   account?: ReactNode;
   /** The optional places (see PLACES) this server offers; the rest stay off the rail. */
@@ -129,55 +141,61 @@ export function PlaceRail({
         }}
         data-testid="rail-places"
       >
-        {PLACES.filter(entry => !entry.optional || optionalPlaces.includes(entry.place)).map(({ place: value, label, digit }) => {
-          const Icon = ICONS[value];
-          const active = place === value;
-          const badge = value === 'agents' ? needsYou : 0;
-          return (
-            <Tooltip
-              key={value}
-              title={
-                active && placeHasSidebar(value) ? (
-                  <RailTooltipTitle
-                    label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
-                    shortcut={sidebarShortcutLabel()}
-                  />
-                ) : (
-                  <RailTooltipTitle label={label} shortcut={placeShortcutLabel(digit)} />
-                )
-              }
-              placement="right"
-              size="sm"
-              variant="outlined"
-              enterDelay={400}
-            >
-              <IconButton
-                variant="plain"
-                aria-label={badge > 0 ? `${label}, ${badge} ${badge === 1 ? 'needs' : 'need'} you` : label}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => onSelect(value)}
-                sx={railButtonSx(active)}
-                data-testid={`place-rail-${value}-btn`}
+        {PLACES.filter(entry => !entry.optional || optionalPlaces.includes(entry.place)).map(
+          ({ place: value, label, digit }) => {
+            const Icon = ICONS[value];
+            const active = place === value;
+            const badge = value === 'agents' ? needsYou : 0;
+            return (
+              <Tooltip
+                key={value}
+                title={
+                  active && placeHasSidebar(value) ? (
+                    <RailTooltipTitle
+                      label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+                      shortcut={sidebarShortcutLabel()}
+                    />
+                  ) : (
+                    <RailTooltipTitle
+                      label={label}
+                      shortcut={placeShortcutLabel(digit)}
+                      note={value === 'library' && filesIntro ? 'Library is here now' : undefined}
+                    />
+                  )
+                }
+                placement="right"
+                size="sm"
+                variant="outlined"
+                enterDelay={400}
               >
-                {badge > 0 ? (
-                  <Badge
-                    badgeContent={badge}
-                    max={99}
-                    size="sm"
-                    color={stateJoyColor('needs-you')}
-                    badgeInset="-2px -4px auto auto"
-                    slotProps={{ badge: { 'aria-hidden': true, 'data-testid': `place-rail-${value}-badge` } }}
-                    sx={{ '--Badge-minHeight': '15px', '--Badge-paddingX': '3px' }}
-                  >
+                <IconButton
+                  variant="plain"
+                  aria-label={badge > 0 ? `${label}, ${badge} ${badge === 1 ? 'needs' : 'need'} you` : label}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => onSelect(value)}
+                  sx={railButtonSx(active)}
+                  data-testid={`place-rail-${value}-btn`}
+                >
+                  {badge > 0 ? (
+                    <Badge
+                      badgeContent={badge}
+                      max={99}
+                      size="sm"
+                      color={stateJoyColor('needs-you')}
+                      badgeInset="-2px -4px auto auto"
+                      slotProps={{ badge: { 'aria-hidden': true, 'data-testid': `place-rail-${value}-badge` } }}
+                      sx={{ '--Badge-minHeight': '15px', '--Badge-paddingX': '3px' }}
+                    >
+                      <Icon />
+                    </Badge>
+                  ) : (
                     <Icon />
-                  </Badge>
-                ) : (
-                  <Icon />
-                )}
-              </IconButton>
-            </Tooltip>
-          );
-        })}
+                  )}
+                </IconButton>
+              </Tooltip>
+            );
+          }
+        )}
       </Stack>
       <Stack sx={{ alignItems: 'center', gap: 0.5, flexShrink: 0 }} data-testid="rail-foot">
         {account}

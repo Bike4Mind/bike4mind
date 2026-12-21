@@ -1,6 +1,17 @@
 import { usdToCredits } from '@bike4mind/common';
 import type { CostEstimate, CreateSessionInput, CreateSessionResult, EndSessionResult, IVoiceTransport } from './types';
 
+/** A non-2xx ElevenLabs response; `status` lets callers tell a provider at capacity (429/503) from a fault. */
+export class ElevenLabsRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = 'ElevenLabsRequestError';
+  }
+}
+
 export interface ElevenLabsTransportConfig {
   apiKey: string;
   agentId: string;
@@ -68,7 +79,7 @@ export function createElevenLabsConversationalTransport(config: ElevenLabsTransp
 
       if (!res.ok) {
         const body = await res.text().catch(() => '');
-        throw new Error(`ElevenLabs signed-url fetch failed: ${res.status} ${body}`);
+        throw new ElevenLabsRequestError(`ElevenLabs signed-url fetch failed: ${res.status} ${body}`, res.status);
       }
 
       const json = (await res.json()) as { signed_url?: string };

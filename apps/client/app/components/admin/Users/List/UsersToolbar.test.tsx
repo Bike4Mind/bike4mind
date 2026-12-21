@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProfileTestWrapper } from '../Profile/profileTestUtils';
 import { DEFAULT_USERS_PARAMS } from '../usersTabSearch';
-import { UsersToolbar } from './UsersToolbar';
+import { UsersToolbar, presetActivityWindow } from './UsersToolbar';
 
 const ROLE_ID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const mocks = vi.hoisted(() => ({ get: vi.fn(), fetchClients: vi.fn(), canReadRoles: true }));
@@ -134,5 +134,36 @@ describe('UsersToolbar signup client filter', () => {
     mocks.fetchClients.mockReturnValue(new Promise<never>(() => {}));
     renderWithClient();
     expect(screen.getByTestId('admin-filter-signupClient')).toHaveTextContent('...');
+  });
+});
+
+describe('UsersToolbar activity windows', () => {
+  it('builds a preset window of whole UTC days ending at the start of tomorrow', () => {
+    expect(presetActivityWindow(7, new Date('2026-10-27T15:30:00.000Z'))).toEqual({
+      from: '2026-10-21T00:00:00.000Z',
+      to: '2026-10-28T00:00:00.000Z',
+    });
+  });
+
+  it('shows a window set by a link and clears both of its ends', () => {
+    mocks.get.mockResolvedValue({ data: { roles: [] } });
+    const onChange = vi.fn();
+    render(
+      <UsersToolbar
+        params={{
+          ...DEFAULT_USERS_PARAMS,
+          lastActiveFrom: '2026-10-01T00:00:00.000Z',
+          lastActiveTo: '2026-10-08T00:00:00.000Z',
+        }}
+        search=""
+        onSearchChange={vi.fn()}
+        onChange={onChange}
+      />,
+      { wrapper: ProfileTestWrapper }
+    );
+    expect(screen.getByTestId('admin-filter-lastActiveFrom')).toBeInTheDocument();
+    expect(screen.queryByTestId('admin-filter-firstValueFrom')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('admin-filter-clear-lastActiveFrom-btn'));
+    expect(onChange).toHaveBeenCalledWith({ lastActiveFrom: undefined, lastActiveTo: undefined, page: 1 });
   });
 });

@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import {
+  ACCOUNT_SUSPENDED_ERROR_CODE,
+  SPEND_FROZEN_ERROR_CODE,
+  VOICE_CAPACITY_REACHED_ERROR_CODE,
+  VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE,
+  VOICE_USER_LIMIT_ERROR_CODE,
+} from '../apiErrorCodes';
 
 /**
  * Wire schemas for the public `/api/v1/voice/*` contracts (api-contract/contracts/voice.contract.ts).
@@ -7,6 +14,18 @@ import { z } from 'zod';
  * them compatible with it. Imported directly (never through the schemas barrel) by the contract and
  * OpenAPI layers, so keep this file free of `@bike4mind/*` imports.
  */
+
+/** The `errorCode` a voice call start can be refused with, beyond the shared metered-route ones. */
+export const VOICE_START_FORBIDDEN_ERROR_CODES = [
+  ACCOUNT_SUSPENDED_ERROR_CODE,
+  SPEND_FROZEN_ERROR_CODE,
+  VOICE_USER_LIMIT_ERROR_CODE,
+] as const;
+export const VOICE_START_UNAVAILABLE_ERROR_CODES = [
+  'provider_not_configured',
+  VOICE_CAPACITY_REACHED_ERROR_CODE,
+  VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE,
+] as const;
 
 export const VoiceSchema = z.object({
   id: z.string().describe('ElevenLabs voice id.'),
