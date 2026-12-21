@@ -113,7 +113,11 @@ const RUN_PREAMBLE = '\n\n---\nYou are running as one scheduled run of a recurri
  */
 export function claimFingerprint(claim: RunnerClaim): string {
   const end = claim.prompt.lastIndexOf(RUN_PREAMBLE);
-  const owner = end >= 0 ? claim.prompt.slice(0, end) : claim.prompt;
+  let owner = end >= 0 ? claim.prompt.slice(0, end) : claim.prompt;
+  // Untrusted skill bodies are wrapped with a random per-render nonce (skillSafety.ts); hash it out.
+  for (const [, nonce] of owner.matchAll(/<<<UNTRUSTED_SKILL_CONTENT ([0-9a-f]+)>>>/g)) {
+    owner = owner.split(nonce).join('NONCE');
+  }
   const tools = [...(claim.tools ?? [])].sort();
   return createHash('sha256')
     .update(JSON.stringify({ owner, tools, stage: claim.stage }))

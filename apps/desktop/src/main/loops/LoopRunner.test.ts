@@ -910,3 +910,21 @@ describe('LoopRunner worktree collection', () => {
     expect(await h.store.worktrees()).toEqual([]);
   });
 });
+
+describe('claimFingerprint', () => {
+  it('ignores the per-render nonce of an untrusted skill body', async () => {
+    const { wrapUntrustedSkillBody } = await import('@bike4mind/common');
+    const { claimFingerprint } = await import('./LoopRunner');
+    const claimWith = (skill: string) =>
+      ({
+        prompt: `Goal\n\n${skill}\n\n---\nYou are running as one scheduled run of a recurring loop.`,
+        tools: [],
+        stage: 'build',
+      }) as unknown as Parameters<typeof claimFingerprint>[0];
+    const a = claimFingerprint(claimWith(wrapUntrustedSkillBody('s', 'body', 'another user')));
+    const b = claimFingerprint(claimWith(wrapUntrustedSkillBody('s', 'body', 'another user')));
+    const changed = claimFingerprint(claimWith(wrapUntrustedSkillBody('s', 'other body', 'another user')));
+    expect(a).toBe(b);
+    expect(a).not.toBe(changed);
+  });
+});
