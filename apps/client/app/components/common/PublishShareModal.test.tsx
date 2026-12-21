@@ -2637,6 +2637,27 @@ describe('PublishShareModal - Show in Explore', () => {
         ...extra,
       });
 
+  it('keeps an untouched listing when an update goes Private and back to Public', async () => {
+    renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-public'));
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: false });
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: true });
+  });
+
+  it('still unlists an update that ends Private', async () => {
+    renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await waitFor(() => listedPatch(false));
+  });
+
   it('starts a page published as new unlisted, even when the earlier page is listed', async () => {
     renderModal({ resolveExisting: listedExisting() });
     await waitFor(() => expect(exploreToggle().checked).toBe(true));

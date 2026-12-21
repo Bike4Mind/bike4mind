@@ -339,6 +339,8 @@ export function PublishShareModal({
   // "list this in Google" - that has to be a deliberate click.
   const [discoverableOn, setDiscoverableOn] = useState(false);
   const [exploreOn, setExploreOn] = useState(false);
+  // Set once the owner flips the switch while it is enabled; an untouched stored listing survives a round trip through an ineligible choice.
+  const exploreTouched = useRef(false);
   // Null until the record says otherwise: a page published from this dialog belongs to the caller.
   const [pageOwnerId, setPageOwnerId] = useState<string | null>(null);
   const currentUserId = useUser(s => s.currentUser?.id);
@@ -432,6 +434,7 @@ export function PublishShareModal({
       setCommentsOn(true);
       setDiscoverableOn(false);
       setExploreOn(false);
+      exploreTouched.current = false;
       setPageOwnerId(null);
       setAgentGrant(null);
       agentToggles.current = 0;
@@ -594,10 +597,13 @@ export function PublishShareModal({
   const changeMode = (next: PublishMode) => {
     setMode(next);
     setExploreOn(next === 'update' && !!existing?.listedInExplore);
+    exploreTouched.current = false;
     setPageOwnerId(next === 'update' ? (existing?.ownerId ?? null) : null);
   };
   const url = result ? toShareUrl(result) : '';
   const isPublic = visibility === 'public';
+  const exploreEligible =
+    isPublic && (phase === 'shared' && storedGate !== undefined ? storedGate === null : gateKind === 'none');
 
   // Visibility choices, ordered by openness. The Team (org) entry appears only when the caller
   // supplied `orgOption` (an org account context).
@@ -696,7 +702,8 @@ export function PublishShareModal({
       // "Publish as new" makes a separate page, which starts unlisted whatever the earlier one holds.
       const storedExplore = mode === 'update' && !!existing?.listedInExplore;
       // Turning it on is the owner's alone; anyone managing the page may still turn it off.
-      const wantExplore = exploreOn && visibility === 'public' && gateKind === 'none' && exploreIsOwner;
+      const heldExplore = mode === 'update' && !exploreTouched.current ? storedExplore : exploreOn;
+      const wantExplore = heldExplore && visibility === 'public' && gateKind === 'none' && exploreIsOwner;
       if (wantExplore !== storedExplore) {
         try {
           await updatePublishedListedInExplore(r.publicId, wantExplore);
@@ -1284,10 +1291,11 @@ export function PublishShareModal({
           <ExploreListingToggle
             publicId={result?.publicId}
             listed={exploreOn}
-            onListedChange={setExploreOn}
-            eligible={
-              isPublic && (phase === 'shared' && storedGate !== undefined ? storedGate === null : gateKind === 'none')
-            }
+            onListedChange={next => {
+              if (exploreEligible) exploreTouched.current = true;
+              setExploreOn(next);
+            }}
+            eligible={exploreEligible}
             isOwner={exploreIsOwner}
             disabled={busy}
             testIdPrefix="publish-share-explore-listing"
