@@ -1,9 +1,14 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
+import { createHash } from 'crypto';
 
 const h = vi.hoisted(() => ({
   upload: vi.fn(),
+  deletePermanently: vi.fn(),
+  findBySha256: vi.fn(),
+  reuseExisting: vi.fn(),
+  create: vi.fn(),
   audit: vi.fn(),
   adminOptions: undefined as unknown,
   routes: {} as Record<string, unknown>,
@@ -21,7 +26,12 @@ vi.mock('@server/middlewares/adminApi', () => ({
   },
 }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: h.audit }));
-vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getAppFilesStorage: () => ({ upload: h.upload }) }));
+vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
+  getAppFilesStorage: () => ({ upload: h.upload, deletePermanently: h.deletePermanently }),
+}));
+vi.mock('@bike4mind/database/models/infra/email/EmailAssetModel', () => ({
+  emailAssetRepository: { findBySha256: h.findBySha256, reuseExisting: h.reuseExisting, create: h.create },
+}));
 vi.mock('@bike4mind/database/infra', () => ({ adminSettingsRepository: { getSettingsValue: h.getSettingsValue } }));
 vi.mock('@bike4mind/server-utils/s3/imageModerationBudget', () => ({ reserveImageModerationCalls: h.reserve }));
 vi.mock('@bike4mind/server-utils/moderation/imageModerationIncidents', () => ({
@@ -60,8 +70,9 @@ const makeRes = () => {
   return res;
 };
 
-const makeReq = (contentType: string | undefined, chunks: Buffer[]) =>
+const makeReq = (contentType: string | undefined, chunks: Buffer[], query: Record<string, unknown> = {}) =>
   ({
+    query,
     headers: contentType === undefined ? {} : { 'content-type': contentType },
     user: { id: 'admin-1' },
     logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -71,8 +82,8 @@ const makeReq = (contentType: string | undefined, chunks: Buffer[]) =>
     },
   }) as unknown as Request & { destroy: ReturnType<typeof vi.fn> };
 
-const post = async (contentType: string | undefined, chunks: Buffer[]) => {
-  const req = makeReq(contentType, chunks);
+const post = async (contentType: string | undefined, chunks: Buffer[], query?: Record<string, unknown>) => {
+  const req = makeReq(contentType, chunks, query);
   const res = makeRes();
   await run(req, res);
   return { req, res };
@@ -82,6 +93,10 @@ describe('POST /api/admin/email/assets', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.upload.mockResolvedValue(undefined);
+    h.deletePermanently.mockResolvedValue(undefined);
+    h.findBySha256.mockResolvedValue(null);
+    h.reuseExisting.mockResolvedValue(null);
+    h.create.mockImplementation(async (input: Record<string, unknown>) => ({ _id: 'asset-new', ...input }));
     h.checkImage.mockResolvedValue(undefined);
     h.getSettingsValue.mockResolvedValue(undefined);
     h.reserve.mockResolvedValue(true);
@@ -269,6 +284,129 @@ describe('POST /api/admin/email/assets', () => {
     expect((await post('image/png', [over])).res.body).toMatchObject({
       bytes: EMAIL_IMAGE_WARN_BYTES + 1,
       sizeWarning: true,
+    });
+  });
+
+  describe('library record and dedupe', () => {
+    const existing = (overrides: Record<string, unknown> = {}) => ({
+      _id: 'asset-1',
+      key: 'email-assets/newsletters/2026-01/old.png',
+      bytes: PNG.length,
+      width: 1,
+      height: 1,
+      purgingAt: null,
+      ...overrides,
+    });
+
+    it('writes a record with the sha256, dimensions, name and product after storing the object', async () => {
+      const { res } = await post('image/png', [PNG], { product: 'notebooks', name: 'C:\\shots\\hero\u0007.png' });
+      expect(res.statusCode).toBe(200);
+      const key = res.body.key as string;
+      expect(h.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sha256: createHash('sha256').update(PNG).digest('hex'),
+          key,
+          contentType: 'image/png',
+          width: 1,
+          height: 1,
+          products: ['notebooks'],
+          originalName: 'hero.png',
+          uploadedBy: 'admin-1',
+          actor: 'session',
+        })
+      );
+      expect(h.upload.mock.invocationCallOrder[0]).toBeLessThan(h.create.mock.invocationCallOrder[0]);
+      expect(res.body).toMatchObject({ id: 'asset-new', width: 1, height: 1, deduped: false });
+    });
+
+    it('stores an untagged image with no name when neither param is given', async () => {
+      await post('image/png', [PNG]);
+      expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ products: [], originalName: null }));
+    });
+
+    it('reuses the existing image for identical bytes: same key and URL, tag added, no new object', async () => {
+      h.findBySha256.mockResolvedValue(existing({ hiddenAt: new Date() }));
+      h.reuseExisting.mockResolvedValue(existing({ products: ['notebooks'], hiddenAt: null }));
+      const { res } = await post('image/png', [PNG], { product: 'notebooks' });
+      expect(res.statusCode).toBe(200);
+      expect(h.reuseExisting).toHaveBeenCalledWith('asset-1', 'notebooks');
+      expect(h.upload).not.toHaveBeenCalled();
+      expect(h.create).not.toHaveBeenCalled();
+      expect(res.body).toMatchObject({
+        id: 'asset-1',
+        key: 'email-assets/newsletters/2026-01/old.png',
+        url: 'https://cdn.example.com/email-assets/newsletters/2026-01/old.png',
+        deduped: true,
+      });
+      expect(h.audit).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ details: expect.objectContaining({ deduped: true, product: 'notebooks' }) })
+      );
+    });
+
+    it('409s an image that is being deleted, without storing anything', async () => {
+      h.findBySha256.mockResolvedValue(existing({ purgingAt: new Date() }));
+      const { res } = await post('image/png', [PNG]);
+      expect(res.statusCode).toBe(409);
+      expect(h.reuseExisting).not.toHaveBeenCalled();
+      expect(h.upload).not.toHaveBeenCalled();
+    });
+
+    it('409s when the image starts purging between the lookup and the reuse', async () => {
+      h.findBySha256.mockResolvedValue(existing());
+      h.reuseExisting.mockResolvedValue(null);
+      const { res } = await post('image/png', [PNG]);
+      expect(res.statusCode).toBe(409);
+      expect(h.upload).not.toHaveBeenCalled();
+    });
+
+    it('on losing the unique-index race, deletes its own object and returns the winner', async () => {
+      h.create.mockRejectedValue(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));
+      h.findBySha256.mockResolvedValueOnce(null).mockResolvedValueOnce(existing());
+      h.reuseExisting.mockResolvedValue(existing());
+      const { res } = await post('image/png', [PNG]);
+      const ownKey = h.upload.mock.calls[0][1] as string;
+      expect(h.deletePermanently).toHaveBeenCalledWith(ownKey);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toMatchObject({ id: 'asset-1', key: 'email-assets/newsletters/2026-01/old.png', deduped: true });
+    });
+
+    it('still returns the winner when deleting its own duplicate object fails', async () => {
+      h.create.mockRejectedValue(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));
+      h.deletePermanently.mockRejectedValue(new Error('s3 down'));
+      h.findBySha256.mockResolvedValueOnce(null).mockResolvedValueOnce(existing());
+      h.reuseExisting.mockResolvedValue(existing());
+      const { req, res } = await post('image/png', [PNG]);
+      expect(res.statusCode).toBe(200);
+      expect(req.logger.warn).toHaveBeenCalled();
+    });
+
+    it('rethrows a record write failure that is not a duplicate key', async () => {
+      h.create.mockRejectedValue(new Error('db down'));
+      await expect(post('image/png', [PNG])).rejects.toThrow('db down');
+      expect(h.deletePermanently).not.toHaveBeenCalled();
+    });
+
+    it('writes no object and no record when moderation is unavailable', async () => {
+      h.checkImage.mockRejectedValue(new ModerationUnavailableError(3, new Error('down'), false));
+      const { res } = await post('image/png', [PNG]);
+      expect(res.statusCode).toBe(503);
+      expect(h.upload).not.toHaveBeenCalled();
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.findBySha256).not.toHaveBeenCalled();
+    });
+
+    it.each([[''], ['Bad'], ['has space'], [['a', 'b']]])('400s product %j before moderation', async product => {
+      const { res } = await post('image/png', [PNG], { product });
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error).toBe('Invalid product');
+      expect(h.checkImage).not.toHaveBeenCalled();
+      expect(h.upload).not.toHaveBeenCalled();
+    });
+
+    it('caps the original name at 255 characters', async () => {
+      await post('image/png', [PNG], { name: `${'a'.repeat(300)}.png` });
+      expect((h.create.mock.calls[0][0] as { originalName: string }).originalName).toHaveLength(255);
     });
   });
 });

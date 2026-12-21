@@ -1,14 +1,16 @@
-import { randomUUID } from 'crypto';
-import { EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
+import { createHash, randomUUID } from 'crypto';
+import { EMAIL_ASSET_PRODUCT_RE, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
-import { appFileKeyToCdnPath } from '@bike4mind/server-utils/utils/appFileProxy';
+import { emailAssetRepository, type IEmailAsset } from '@bike4mind/database/models/infra/email/EmailAssetModel';
+import { emailAssetUrl } from '@server/email/emailAssetUrl';
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { getAppFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
   detectEmailImageType,
   EMAIL_IMAGE_WARN_BYTES,
+  emailImageDimensions,
   isCompleteEmailImage,
   isEmailImageMime,
 } from '@server/email/emailAssetImage';
@@ -25,9 +27,10 @@ import { reserveImageModerationCalls } from '@bike4mind/server-utils/s3/imageMod
 import type { Request, Response } from 'express';
 
 /**
- * Uploads an image for use in email templates and returns its public CDN URL. The body is the raw
- * file; Content-Type is the declared type and must match the sniffed bytes. Objects are permanent
- * (sent mail keeps pointing at them), so there is no delete.
+ * Uploads an image for use in email templates, records it in the email image library, and returns its
+ * public CDN URL. The body is the raw file; Content-Type is the declared type and must match the sniffed
+ * bytes. `?product=<slug>` tags the image and `?name=<file name>` keeps its original name. Identical bytes
+ * resolve to the existing library image (same key and URL), so a re-upload never stores a second object.
  */
 
 export const MAX_EMAIL_IMAGE_BYTES = 1024 * 1024;
@@ -35,16 +38,40 @@ export const MAX_EMAIL_IMAGE_BYTES = 1024 * 1024;
 // ms. Well under the 60 s server Lambda timeout (infra/web.ts) so a slow scan still ends in this route's 503.
 export const EMAIL_IMAGE_SCAN_DEADLINE_MS = 30_000;
 
-function publicUrl(key: string): string {
-  const cdnBase = (process.env.NEXT_PUBLIC_CDN_URL || '').replace(/\/+$/, '');
-  const url = `${cdnBase}/${appFileKeyToCdnPath(key)}`;
-  // Self-host and personal dev stages use a relative CDN base; an email needs an absolute URL.
-  try {
-    return new URL(url, process.env.APP_URL).toString();
-  } catch {
-    return url;
-  }
+const MAX_ORIGINAL_NAME_LENGTH = 255;
+
+type QueryValue = string | string[] | undefined;
+
+/** Undefined when absent; null when present but not a single valid slug. */
+function parseProduct(value: QueryValue): string | undefined | null {
+  if (value === undefined) return undefined;
+  return typeof value === 'string' && EMAIL_ASSET_PRODUCT_RE.test(value) ? value : null;
 }
+
+function parseOriginalName(value: QueryValue): string | null {
+  if (typeof value !== 'string') return null;
+  const base = value.split(/[\\/]/).pop() ?? '';
+  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+  const cleaned = base
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, MAX_ORIGINAL_NAME_LENGTH);
+  return cleaned || null;
+}
+
+const isDuplicateKeyError = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 11000;
+
+const assetResponse = (asset: IEmailAsset, deduped: boolean) => ({
+  id: String(asset._id),
+  key: asset.key,
+  url: emailAssetUrl(asset.key),
+  bytes: asset.bytes,
+  width: asset.width,
+  height: asset.height,
+  sizeWarning: asset.bytes > EMAIL_IMAGE_WARN_BYTES,
+  deduped,
+});
 
 const handler = adminApi({
   adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
@@ -59,6 +86,11 @@ const handler = adminApi({
     if (!isEmailImageMime(declared)) {
       return res.status(400).json({ error: 'Only PNG, JPEG and GIF images are accepted' });
     }
+    const product = parseProduct(req.query.product as QueryValue);
+    if (product === null) {
+      return res.status(400).json({ error: 'Invalid product' });
+    }
+    const originalName = parseOriginalName(req.query.name as QueryValue);
 
     // Hard mid-stream cap so a missing or false Content-Length cannot buffer an unbounded body.
     const chunks: Buffer[] = [];
@@ -118,24 +150,78 @@ const handler = adminApi({
       return res.status(503).json({ error: "Images can't be checked right now. Try again in a few minutes." });
     }
 
+    const dims = emailImageDimensions(body, sniffed.mime);
+    if (!dims) {
+      return res.status(400).json({ error: 'Image file is incomplete or corrupt' });
+    }
+
+    const sha256 = createHash('sha256').update(body).digest('hex');
+    const audit = (asset: IEmailAsset, deduped: boolean) =>
+      recordAdminActionFromRequest(req, {
+        action: 'email.asset.uploaded',
+        target: { kind: 'settings', id: asset.key, displayName: asset.key },
+        summary: `uploaded email image ${asset.key}`,
+        details: { contentType: sniffed.mime, bytes: body.length, deduped, product: product ?? null },
+      });
+
+    // Identical bytes reuse the library image: same key and URL, tag added, un-hidden, no new object.
+    const reuse = async (): Promise<Response | null> => {
+      const existing = await emailAssetRepository.findBySha256(sha256);
+      if (!existing) return null;
+      const reused = existing.purgingAt
+        ? null
+        : await emailAssetRepository.reuseExisting(String(existing._id), product);
+      if (!reused) {
+        return res.status(409).json({ error: 'This image is being deleted. Try again in a moment.' });
+      }
+      req.logger.info('Email image upload matched an existing library image', { key: reused.key, userId: req.user.id });
+      await audit(reused, true);
+      return res.status(200).json(assetResponse(reused, true));
+    };
+
+    const reusedResponse = await reuse();
+    if (reusedResponse) return reusedResponse;
+
     const month = new Date().toISOString().slice(0, 7);
     const key = `${EMAIL_ASSETS_PREFIX}newsletters/${month}/${randomUUID()}.${sniffed.ext}`;
-    await getAppFilesStorage().upload(body, key, {
+    const storage = getAppFilesStorage();
+    await storage.upload(body, key, {
       ContentType: sniffed.mime,
       ContentLength: body.length,
       CacheControl: 'public, max-age=31536000, immutable',
     });
 
+    // The record is written only after the object exists, so a record never points at a missing object.
+    let asset: IEmailAsset;
+    try {
+      asset = await emailAssetRepository.create({
+        sha256,
+        key,
+        contentType: sniffed.mime,
+        bytes: body.length,
+        width: dims.width,
+        height: dims.height,
+        products: product ? [product] : [],
+        originalName,
+        uploadedBy: req.user.id,
+        actor: 'session',
+      });
+    } catch (err) {
+      if (!isDuplicateKeyError(err)) throw err;
+      // A concurrent upload of the same bytes won the unique sha256 index; drop our copy (its URL was never returned).
+      await storage
+        .deletePermanently(key)
+        .catch((deleteErr: unknown) =>
+          req.logger.warn('Could not delete a duplicate email image object', { key, error: deleteErr })
+        );
+      const winner = await reuse();
+      if (winner) return winner;
+      throw err;
+    }
+
     req.logger.info('Email image uploaded', { key, bytes: body.length, userId: req.user.id });
-    await recordAdminActionFromRequest(req, {
-      action: 'email.asset.uploaded',
-      target: { kind: 'settings', id: key, displayName: key },
-      summary: `uploaded email image ${key}`,
-      details: { contentType: sniffed.mime, bytes: body.length },
-    });
-    return res
-      .status(200)
-      .json({ key, url: publicUrl(key), bytes: body.length, sizeWarning: body.length > EMAIL_IMAGE_WARN_BYTES });
+    await audit(asset, false);
+    return res.status(200).json(assetResponse(asset, false));
   })
 );
 

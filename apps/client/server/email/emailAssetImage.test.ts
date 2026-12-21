@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { detectEmailImageType, isCompleteEmailImage, isEmailImageMime, type EmailImageMime } from './emailAssetImage';
+import {
+  detectEmailImageType,
+  emailImageDimensions,
+  isCompleteEmailImage,
+  isEmailImageMime,
+  type EmailImageMime,
+} from './emailAssetImage';
 import { makeAnimatedGif, makeAnimatedWebp, makeGif, makeJpeg, makePng, makeWebp } from './__fixtures__/emailImages';
 
 const bytes = (...parts: Array<number[] | string>) =>
@@ -99,5 +105,51 @@ describe('isEmailImageMime', () => {
   it('accepts only the three raster types', () => {
     expect(['image/png', 'image/jpeg', 'image/gif'].every(isEmailImageMime)).toBe(true);
     expect(['image/webp', 'image/svg+xml', 'text/plain', 'image/jpg', ''].some(isEmailImageMime)).toBe(false);
+  });
+});
+
+describe('emailImageDimensions', () => {
+  it('reads a PNG IHDR', () => {
+    const png = makePng();
+    png.writeUInt32BE(1200, 16);
+    png.writeUInt32BE(400, 20);
+    expect(emailImageDimensions(png, 'image/png')).toEqual({ width: 1200, height: 400 });
+  });
+
+  it('reads a GIF logical screen', () => {
+    const gif = makeGif();
+    gif.writeUInt16LE(640, 6);
+    gif.writeUInt16LE(80, 8);
+    expect(emailImageDimensions(gif, 'image/gif')).toEqual({ width: 640, height: 80 });
+  });
+
+  it('reads the first JPEG frame header', () => {
+    const jpeg = makeJpeg();
+    jpeg.writeUInt16BE(300, 7);
+    jpeg.writeUInt16BE(900, 9);
+    expect(emailImageDimensions(jpeg, 'image/jpeg')).toEqual({ width: 900, height: 300 });
+  });
+
+  it('skips JPEG segments before the frame header', () => {
+    const app0 = Buffer.from([0xff, 0xe0, 0x00, 0x04, 0x00, 0x00]);
+    const jpeg = makeJpeg();
+    expect(emailImageDimensions(Buffer.concat([jpeg.subarray(0, 2), app0, jpeg.subarray(2)]), 'image/jpeg')).toEqual({
+      width: 1,
+      height: 1,
+    });
+  });
+
+  it.each<[EmailImageMime, Buffer]>([
+    ['image/png', makePng().subarray(0, 20)],
+    ['image/gif', makeGif().subarray(0, 8)],
+    ['image/jpeg', makeJpeg().subarray(0, 8)],
+  ])('returns null for a truncated %s header', (mime, buf) => {
+    expect(emailImageDimensions(buf, mime)).toBeNull();
+  });
+
+  it('returns null for a zero dimension', () => {
+    const gif = makeGif();
+    gif.writeUInt16LE(0, 6);
+    expect(emailImageDimensions(gif, 'image/gif')).toBeNull();
   });
 });

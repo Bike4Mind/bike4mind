@@ -131,3 +131,43 @@ export function isCompleteEmailImage(buf: Buffer, mime: EmailImageMime): boolean
       return isGifComplete(buf);
   }
 }
+
+const jpegDimensions = (buf: Buffer): { width: number; height: number } | null => {
+  let offset = 2;
+  while (offset + 4 <= buf.length) {
+    if (buf[offset] !== 0xff) return null;
+    const marker = buf[offset + 1];
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+    const length = buf.readUInt16BE(offset + 2);
+    if (length < 2 || offset + 2 + length > buf.length) return null;
+    if (isSofMarker(marker)) {
+      if (length < 7) return null;
+      return { height: buf.readUInt16BE(offset + 5), width: buf.readUInt16BE(offset + 7) };
+    }
+    if (marker === 0xda) return null;
+    offset += 2 + length;
+  }
+  return null;
+};
+
+/** Pixel size from the header of an image detectEmailImageType identified; null when the header is cut short or zero. */
+export function emailImageDimensions(buf: Buffer, mime: EmailImageMime): { width: number; height: number } | null {
+  let dims: { width: number; height: number } | null = null;
+  if (mime === 'image/png') {
+    if (buf.length >= 24 && buf.toString('latin1', 12, 16) === 'IHDR') {
+      dims = { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+  } else if (mime === 'image/gif') {
+    if (buf.length >= 10) dims = { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+  } else {
+    dims = jpegDimensions(buf);
+  }
+  return dims && dims.width > 0 && dims.height > 0 ? dims : null;
+}
