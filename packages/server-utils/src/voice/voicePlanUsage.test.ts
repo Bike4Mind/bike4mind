@@ -114,6 +114,12 @@ describe('refuseFreeVoiceWhenPlanLow', () => {
     await expect(refuse()).resolves.toBeUndefined();
   });
 
+  it('treats a failed entitlement read as paid while paused', async () => {
+    usePlan(199);
+    await refuse().catch(() => undefined);
+    expect(h.isFreeVoiceCaller).toHaveBeenCalledWith(user, logger, { onReadFailure: 'paid' });
+  });
+
   it('reads no entitlements below the pause threshold', async () => {
     usePlan(179);
     await expect(refuse()).resolves.toBeUndefined();

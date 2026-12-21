@@ -124,7 +124,8 @@ export async function refuseFreeVoiceWhenPlanLow(params: {
   const { user, logger, route } = params;
   const status = await cachedVoicePlanMinuteStatus(logger);
   if (!status?.freeVoicePaused) return;
-  if (!(await isFreeVoiceCaller(user, logger))) return;
+  // An entitlement outage lets the call through rather than refusing paid accounts.
+  if (!(await isFreeVoiceCaller(user, logger, { onReadFailure: 'paid' }))) return;
   logger.warn('[voice-plan] free voice call refused: plan minutes over the pause threshold', {
     route,
     userId: user.id,
