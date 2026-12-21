@@ -58,6 +58,19 @@ describe('sessionRepository voice holds', () => {
     expect(holds[0].voiceSessionStartedAt).toBeInstanceOf(Date);
   });
 
+  it('counts only live holds started after the cutoff', async () => {
+    // beforeEach only soft-deletes, and countDocuments is not filtered by softDeletePlugin.
+    await Session.collection.deleteMany({});
+    await seed('recent', 100, minutesAgo(1));
+    await seed('recent-realtime', 100, minutesAgo(5), 0);
+    await seed('old', 100, minutesAgo(30));
+    await seed('no-reservation', null, minutesAgo(1));
+    await seed('zero-reservation', 0, minutesAgo(1));
+    await seed('settled', null, null);
+
+    expect(await sessionRepository.countOpenVoiceHolds(minutesAgo(10))).toBe(2);
+  });
+
   it('holds a realtime hold (billed per response) to its own, later cutoff', async () => {
     const elevenLabs = await seed('elevenlabs', 100, minutesAgo(45));
     await seed('live-realtime', 100, minutesAgo(45), 30);
