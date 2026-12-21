@@ -121,7 +121,8 @@ describe('a failed enqueue hands the claim back', () => {
       'job-1',
       'queued',
       'draft',
-      new Date('2026-03-01T00:00:00Z')
+      new Date('2026-03-01T00:00:00Z'),
+      ['startedAt', 'startedBy']
     );
   });
 

@@ -242,17 +242,27 @@ describe('emailBatch delivery through the event bus', () => {
       recipientId: 'user-1',
       recipientType: 'user',
       email: 'to@example.org',
+      trackingToken: 'tok-1',
+      baseUrl: 'https://app.example.com',
+    });
+    const untracked = await renderCampaignForRecipient({
+      job,
+      template: template as never,
+      recipientId: 'user-1',
+      recipientType: 'user',
+      email: 'to@example.org',
       trackingToken: PREVIEW_TRACKING_TOKEN,
       baseUrl: 'https://app.example.com',
     });
-    const swap = (value: string) => value.split(PREVIEW_TRACKING_TOKEN).join('tok-1');
 
     expect(sent.subject).toBe('Hi Ada, SAVE$&10');
     expect(sent.text.startsWith('Teaser SAVE$&10\n\n')).toBe(true);
-    expect(sent.subject).toBe(swap(preview.subject));
-    expect(sent.body).toBe(swap(preview.html));
-    expect(sent.text).toBe(swap(preview.text));
+    expect(sent.subject).toBe(preview.subject);
+    expect(sent.body).toBe(preview.html);
+    expect(sent.text).toBe(preview.text);
     expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1">Preferences');
+    expect(untracked.html).not.toContain('/api/email/track/');
+    expect(untracked.text).toBe(preview.text.split('tok-1').join(PREVIEW_TRACKING_TOKEN));
   });
 
   it('sends a rendered newsletter issue exactly as the shared preview renders it', async () => {
@@ -277,21 +287,24 @@ describe('emailBatch delivery through the event bus', () => {
     await expect(run()).resolves.toEqual({ batchItemFailures: [] });
     const sent = sendMocks.publish.mock.calls[0][0];
 
-    const preview = await renderCampaignForRecipient({
-      job,
-      template: template as never,
-      recipientId: 'user-1',
-      recipientType: 'user',
-      email: 'to@example.org',
-      trackingToken: PREVIEW_TRACKING_TOKEN,
-      baseUrl: 'https://app.example.com',
-      sendStartedAt: job.startedAt,
-    });
-    const swap = (value: string) => value.split(PREVIEW_TRACKING_TOKEN).join('tok-1');
+    const render = (trackingToken: string) =>
+      renderCampaignForRecipient({
+        job,
+        template: template as never,
+        recipientId: 'user-1',
+        recipientType: 'user',
+        email: 'to@example.org',
+        trackingToken,
+        baseUrl: 'https://app.example.com',
+        sendStartedAt: job.startedAt,
+      });
+    const preview = await render('tok-1');
+    const untracked = await render(PREVIEW_TRACKING_TOKEN);
 
-    expect(sent.subject).toBe(swap(preview.subject));
-    expect(sent.body).toBe(swap(preview.html));
-    expect(sent.text).toBe(swap(preview.text));
+    expect(sent.subject).toBe(preview.subject);
+    expect(sent.body).toBe(preview.html);
+    expect(sent.text).toBe(preview.text);
+    expect(untracked.html).not.toContain('/api/email/track/');
     expect(sent.body + sent.text).not.toContain('{{');
     expect(sent.body).toContain('2026-03-03 10:15 UTC');
     expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1"');

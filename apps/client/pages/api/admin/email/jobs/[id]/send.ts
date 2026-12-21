@@ -164,7 +164,8 @@ const handler = adminApi({
     });
   } catch (error) {
     // The claim committed before the enqueue; without this release the job stays SENDING and /send,
-    // /start and the scheduler all refuse it.
+    // /start and the scheduler all refuse it. If the queue accepted the message and only the call failed
+    // (a client timeout), the orchestrator still runs the job and this release allows a second claim; accepted as rare.
     await emailJobRepository.releaseSendingClaim(id, claimedAt, existingJob).catch(() => undefined);
     throw error;
   }

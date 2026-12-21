@@ -8,6 +8,8 @@ import {
   EmailCategory,
   IEmailJob,
   EMAIL_AUDIENCE_SEGMENTS,
+  EMAIL_VARIABLE_KEY_PATTERN,
+  EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
@@ -39,9 +41,14 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
       type: [
         {
           _id: false,
-          key: { type: String, required: true },
+          key: { type: String, required: true, match: EMAIL_VARIABLE_KEY_PATTERN },
           kind: { type: String, enum: ['offerEndsAt'], required: true },
-          offsetHours: { type: Number, required: true },
+          offsetHours: {
+            type: Number,
+            required: true,
+            min: 1,
+            max: EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS,
+          },
         },
       ],
       default: [],
@@ -315,17 +322,21 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
 
   /**
    * Moves a job from one status to another only while it is still in `from` (and, when given, unwritten
-   * since `expectedUpdatedAt`); returns whether it matched.
+   * since `expectedUpdatedAt`), clearing any `unset` fields in the same write; returns whether it matched.
    */
   async transitionStatus(
     id: string,
     from: EmailJobStatus,
     to: EmailJobStatus,
-    expectedUpdatedAt?: Date
+    expectedUpdatedAt?: Date,
+    unset: readonly (keyof IEmailJob)[] = []
   ): Promise<boolean> {
     const result = await this.model.updateOne(
       { _id: id, status: from, ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }) },
-      { $set: { status: to } },
+      {
+        $set: { status: to },
+        ...(unset.length > 0 && { $unset: Object.fromEntries(unset.map(key => [key, ''])) }),
+      },
       { runValidators: true }
     );
     return result.matchedCount > 0;

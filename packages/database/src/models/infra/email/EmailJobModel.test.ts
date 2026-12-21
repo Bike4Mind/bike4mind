@@ -214,6 +214,40 @@ describe('EmailJobRepository scheduling claims', () => {
   });
 });
 
+describe('EmailJobRepository.transitionStatus unset', () => {
+  it('clears the named fields in the same write', async () => {
+    const job = await createJob(EmailJobStatus.QUEUED);
+    await EmailJob.updateOne({ _id: job._id }, { $set: { startedBy: 'admin-1', startedAt: new Date() } }).exec();
+
+    await emailJobRepository.transitionStatus(job.id, EmailJobStatus.QUEUED, EmailJobStatus.DRAFT, undefined, [
+      'startedAt',
+      'startedBy',
+    ]);
+
+    const after = await EmailJob.findById(job.id);
+    expect(after?.status).toBe(EmailJobStatus.DRAFT);
+    expect(after?.startedAt).toBeUndefined();
+    expect(after?.startedBy).toBeUndefined();
+  });
+});
+
+describe('EmailJob computedVariables bounds', () => {
+  it.each([
+    ['a key with a dot', { key: 'a.b', kind: 'offerEndsAt', offsetHours: 1 }],
+    ['zero hours', { key: 'ends', kind: 'offerEndsAt', offsetHours: 0 }],
+    ['too many hours', { key: 'ends', kind: 'offerEndsAt', offsetHours: 8761 }],
+  ])('rejects %s', async (_label, rule) => {
+    const job = new EmailJob({
+      name: 'Launch',
+      templateId: 'tpl-1',
+      category: EmailCategory.MARKETING,
+      createdBy: 'admin-1',
+      computedVariables: [rule],
+    });
+    await expect(job.validate()).rejects.toThrow();
+  });
+});
+
 describe('EmailJobRepository claim revision precondition', () => {
   it('claims for sending only while the job is unchanged since it was read', async () => {
     const job = await createJob(EmailJobStatus.DRAFT);

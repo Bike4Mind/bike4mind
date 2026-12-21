@@ -1154,15 +1154,13 @@ describe('{{gearLink}} in the campaign preview', () => {
     const preview = await call(route.preview, 'GET', { query: { id: campaign.id, userId: String(user._id) } });
     expect(preview.status).toBe(200);
     expect(preview.body.subject).toBe('News https://app.example.com/gears?gear=voice-dec18');
-    // The preview renders like the sent email, so links go through click tracking with the preview token.
+    // The preview links straight to the targets and adds no tracking requests.
     const html: string = preview.body.html;
-    const hrefs = [...html.matchAll(/<a href="([^"]+)"/g)].map(m => new URL(m[1].replace(/&amp;/g, '&')));
-    expect(hrefs.map(u => u.pathname)).toEqual(Array(3).fill('/api/email/track/click/preview-token'));
-    expect(hrefs.map(u => u.searchParams.get('url'))).toEqual([
+    expect(html).not.toContain('/api/email/track/');
+    expect([...html.matchAll(/<a href="([^"]+)"/g)].map(m => m[1].replace(/&amp;/g, '&'))).toEqual([
       'https://app.example.com/gears?gear=voice-dec18',
       'https://app.example.com/gears?gear=image-dec20',
       'https://app.example.com/gears',
     ]);
-    expect(html).toContain('<img src="https://app.example.com/api/email/track/open/preview-token"');
   });
 });
