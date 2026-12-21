@@ -160,7 +160,8 @@ const DirectChatPanel = ({ sessionId, composition, progress, isRunning, onExport
                 ))}
               </Stack>
             )}
-            <Box sx={{ flexShrink: 0, width: '100%' }}>
+            {/* On phones SessionBottom sizes its box to the screen (100vw); this panel is narrower and clips it. */}
+            <Box sx={{ flexShrink: 0, width: '100%', '& .session-bottom-container': { width: '100%' } }}>
               <SessionBottom />
             </Box>
           </ChatCompletionProvider>
