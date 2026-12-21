@@ -54,6 +54,7 @@ import {
   bobUnderlineTabsSx,
 } from './bobStyles';
 import { BobSidebar, type BobStartedRun } from './BobSidebar';
+import { BobSignedInSites } from './BobSignedInSites';
 import {
   readOpenRun,
   readPendingRunStart,
@@ -436,6 +437,7 @@ function BobReadStart({
           </FormControl>
         </Box>
       </form>
+      <BobSignedInSites cookies={api.cookies} />
       <FailureAlert
         failure={formError}
         fields={[]}
