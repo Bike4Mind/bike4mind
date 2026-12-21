@@ -53,7 +53,9 @@ actor DefaultChatModel {
       if let account, let entry, entry.account == account, entry.expiresAt > now() { return entry.model }
 
       let started = generation
-      let response = try await requester.send(method: "GET", path: "api/v1/client-config")
+      // Turns explicitly bill personal credits, so use the model catalog for the same payer.
+      let response = try await requester.send(
+        method: "GET", path: "api/v1/client-config", query: [URLQueryItem(name: "billing_scope", value: "personal")])
       guard response.status == 200 else { throw APIError(status: response.status) }
       model = try Self.pick(from: response.body)
       // Keyed by the token that fetched it, so an account switch mid-fetch cannot file it under the old one.

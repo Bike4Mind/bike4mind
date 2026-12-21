@@ -12,6 +12,7 @@ import { createMocks } from 'node-mocks-http';
 import {
   ApiKeyScope,
   ClientConfigResponseSchema,
+  CreditHolderType,
   ModelBackend,
   settingsMap,
   userReadableSettingKeys,
@@ -103,8 +104,8 @@ const INTERNAL_SETTINGS: Record<string, string> = {
   signupGrantInviteBonusCredits: '424242',
 };
 
-function get() {
-  const { req, res } = createMocks({ method: 'GET' });
+function get(query: Record<string, string> = {}) {
+  const { req, res } = createMocks({ method: 'GET', query });
   Object.assign(req, { user: { id: 'u1', isAdmin: false }, logger });
   return { req, res };
 }
@@ -186,6 +187,51 @@ describe('GET /api/v1/client-config', () => {
     expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1', isAdmin: false }, logger, {
       organizationId: undefined,
     });
+  });
+
+  it('returns personal fallback models to a signed-in caller with a restricted home organization', async () => {
+    const organizationId = '5cada0000000000000000000';
+    const user = { id: 'u1', isAdmin: false, organizationId };
+    const catalog = {
+      lockedModels: [],
+      supersededModels: [],
+      modelListRevision: null,
+      catalogUnavailable: false,
+    };
+    getCallerModelList
+      .mockResolvedValueOnce({ ...catalog, models: [] })
+      .mockResolvedValueOnce({ ...catalog, models: [textModel('claude-opus-5')] });
+
+    const home = get();
+    Object.assign(home.req, { user });
+    await run(home.req, home.res);
+
+    const personal = get({ billing_scope: 'personal' });
+    Object.assign(personal.req, { user });
+    await run(personal.req, personal.res);
+
+    expect(getCallerModelList).toHaveBeenNthCalledWith(1, user, logger, { organizationId });
+    expect(home.res._getJSONData().models.available).toEqual([]);
+    expect(getCallerModelList).toHaveBeenNthCalledWith(2, user, logger, { organizationId: undefined });
+    expect(personal.res._getJSONData().models.recommended_ids).toEqual(['claude-opus-5']);
+  });
+
+  it('keeps the catalog scoped to the payer of an organization-billed API key', async () => {
+    const organizationId = '5cada0000000000000000000';
+    const { req, res } = get({ billing_scope: 'personal' });
+    Object.assign(req, { apiKeyInfo: { billingOwnerType: CreditHolderType.Organization, organizationId } });
+
+    await run(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1', isAdmin: false }, logger, { organizationId });
+  });
+
+  it('rejects an unsupported billing scope before fetching the catalog', async () => {
+    const { req, res } = get({ billing_scope: 'organization' });
+
+    await expect(run(req, res)).rejects.toMatchObject({ name: 'ZodError' });
+    expect(getCallerModelList).not.toHaveBeenCalled();
   });
 
   it('falls back to setting defaults when nothing is stored', async () => {

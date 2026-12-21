@@ -385,6 +385,21 @@ final class TurnSenderTests: XCTestCase {
     XCTAssertEqual(body["message_file_ids"] as? [String], ["f1"])
   }
 
+  func testTheModelLookupUsesTheSamePersonalPayerAsTheTurn() async throws {
+    let rig = rig(
+      config: F.config(
+        default: "paid-default", recommended: ["personal-fallback"], available: [("personal-fallback", "text")]))
+    _ = try await rig.client.sendChatMessage(ChatSendRequest(message: "Hi", target: .session("s1")))
+
+    let configRequests = await rig.transport.requests(to: "/api/v1/client-config")
+    let configURL = try XCTUnwrap(configRequests.first?.url)
+    XCTAssertEqual(configURL.query(), "billing_scope=personal")
+    let turnRequests = await rig.transport.requests(to: "/api/v1/turns")
+    let body = F.json(try XCTUnwrap(turnRequests.first))
+    XCTAssertEqual(body["model"] as? String, "personal-fallback")
+    XCTAssertTrue(body["organization_id"] is NSNull)
+  }
+
   func testANewConversationCreatesTheSessionThenSendsToIt() async throws {
     let rig = rig(turns: { _ in (200, F.stream(questID: "q1", sessionID: "s-new")) })
 
