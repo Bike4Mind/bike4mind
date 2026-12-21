@@ -378,6 +378,9 @@ describe('PUT /api/admin/email/jobs/:id', () => {
 
     expect(h.findTemplate).toHaveBeenCalledWith(templateId);
     expect(h.updateIfCurrent.mock.calls[0][1]).toMatchObject({ templateId, category: 'marketing' });
+    expect(h.audit.mock.calls[0][1]).toMatchObject({
+      details: { updatedFields: ['templateId'] },
+    });
   });
 
   it('answers 404 for a missing template, and rejects a malformed id, without saving', async () => {
