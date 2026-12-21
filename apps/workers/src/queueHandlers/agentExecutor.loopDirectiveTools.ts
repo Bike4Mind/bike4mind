@@ -35,20 +35,8 @@ import { Logger } from '@bike4mind/observability';
 // Only for the best-effort dispatch and push warnings; the tools have no request logger in scope.
 const logger = new Logger();
 
-/** Counted in the DB by `executionId`, so it holds across continuations; see `serialized` for parallel calls. */
+/** Reserved atomically on the run's execution doc, so it holds across continuations and parallel calls. */
 export const MAX_DIRECTIVES_PER_RUN = 5;
-
-const directiveLocks = new Map<string, Promise<unknown>>();
-/** Runs the count-then-create sections of one run one at a time, so parallel tool calls cannot pass the caps. */
-function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const run = (directiveLocks.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
-  directiveLocks.set(key, run);
-  const clear = () => {
-    if (directiveLocks.get(key) === run) directiveLocks.delete(key);
-  };
-  run.then(clear, clear);
-  return run;
-}
 
 const MEMORY_CHARS = 1000;
 const TICKET_SCAN_LIMIT = 100;
@@ -172,9 +160,16 @@ export function buildLoopDirectiveTools({
     return { overseer, target };
   };
 
-  const checkDirectiveCap = async () => {
-    if ((await loopDirectiveRepository.countByExecution(executionId)) >= MAX_DIRECTIVES_PER_RUN) {
+  /** Runs an action holding one of the run's directive slots; the slot is given back if the action throws. */
+  const withDirectiveSlot = async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (!(await agentExecutionRepository.reserveLoopDirectiveSlot(executionId, MAX_DIRECTIVES_PER_RUN))) {
       throw new BadRequestError(`at most ${MAX_DIRECTIVES_PER_RUN} directives can be issued per run`);
+    }
+    try {
+      return await fn();
+    } catch (error) {
+      await agentExecutionRepository.releaseLoopDirectiveSlot(executionId).catch(() => undefined);
+      throw error;
     }
   };
 
@@ -217,14 +212,13 @@ export function buildLoopDirectiveTools({
     implementation: () => ({
       toolFn: async value =>
         asToolResult(() =>
-          serialized(executionId, async () => {
+          withDirectiveSlot(async () => {
             const params = (value ?? {}) as { loopId?: unknown; reason?: unknown };
             const { overseer, target } = await watchedLoop(params.loopId);
             const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
             if (target.status !== 'live') {
               throw new BadRequestError(`loop is ${target.status}; only a live loop can be run now`);
             }
-            await checkDirectiveCap();
             if (!(await loopRepository.makeDueNow(target.id, new Date()))) {
               throw new ConflictError('loop changed before it could be run; it is no longer live');
             }
@@ -255,7 +249,7 @@ export function buildLoopDirectiveTools({
     implementation: () => ({
       toolFn: async value =>
         asToolResult(() =>
-          serialized(executionId, async () => {
+          withDirectiveSlot(async () => {
             const params = (value ?? {}) as { loopId?: unknown; reason?: unknown };
             const { overseer, target } = await watchedLoop(params.loopId);
             const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
@@ -272,7 +266,6 @@ export function buildLoopDirectiveTools({
             ) {
               throw new BadRequestError('already resumed in the last 24 h; leave it to the owner');
             }
-            await checkDirectiveCap();
             // Conditional on the status read above, so an owner edit landing first wins.
             const resumed = await loopRepository.updateForUser(
               target.id,
@@ -390,12 +383,11 @@ export function buildLoopDirectiveTools({
     implementation: () => ({
       toolFn: async value =>
         asToolResult(() =>
-          serialized(executionId, async () => {
+          withDirectiveSlot(async () => {
             const params = (value ?? {}) as { loopId?: unknown; instruction?: unknown; reason?: unknown };
             const { overseer, target } = await watchedLoop(params.loopId);
             const instruction = requiredText('instruction', params.instruction, LOOP_DIRECTIVE_INSTRUCTION_MAX);
             const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
-            await checkDirectiveCap();
             // Not made due now: the worker picks it up on its next scheduled run, so its pacing stays predictable.
             const created = await loopDirectiveRepository.create({
               loopId: target.id,

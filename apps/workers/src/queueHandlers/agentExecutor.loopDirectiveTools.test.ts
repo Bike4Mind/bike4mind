@@ -9,13 +9,17 @@ const loops = vi.hoisted(() => ({
 }));
 const directives = vi.hoisted(() => ({
   create: vi.fn(),
-  countByExecution: vi.fn(),
   countActionsSince: vi.fn(),
   findByIdForUser: vi.fn(),
   transition: vi.fn(),
   listToLoop: vi.fn(),
 }));
-const executions = vi.hoisted(() => ({ sumCreditsByLoop: vi.fn(), listRecentForLoop: vi.fn() }));
+const executions = vi.hoisted(() => ({
+  sumCreditsByLoop: vi.fn(),
+  listRecentForLoop: vi.fn(),
+  reserveLoopDirectiveSlot: vi.fn(),
+  releaseLoopDirectiveSlot: vi.fn(),
+}));
 const items = vi.hoisted(() => ({ listForUser: vi.fn() }));
 vi.mock('@bike4mind/database', () => ({
   loopRepository: loops,
@@ -84,7 +88,16 @@ beforeEach(() => {
     if (id === UNWATCHED) return loopDoc(id);
     return null;
   });
-  directives.countByExecution.mockResolvedValue(0);
+  const slots = new Map<string, number>();
+  executions.reserveLoopDirectiveSlot.mockImplementation(async (id: string, max: number) => {
+    const used = slots.get(id) ?? 0;
+    if (used >= max) return false;
+    slots.set(id, used + 1);
+    return true;
+  });
+  executions.releaseLoopDirectiveSlot.mockImplementation(async (id: string) => {
+    slots.set(id, (slots.get(id) ?? 1) - 1);
+  });
   directives.countActionsSince.mockResolvedValue(0);
   loops.updateForUser.mockImplementation(async (id: string, _u: string, patch: Record<string, unknown>) => ({
     ...loopDoc(id, workerOverrides),
@@ -207,7 +220,6 @@ describe('loop_directive_issue', () => {
 
   it('refuses the 6th directive of a run, counted across tool-set builds with the same executionId', async () => {
     let stored = 0;
-    directives.countByExecution.mockImplementation(async () => stored);
     directives.create.mockImplementation(async (doc: Record<string, unknown>) => ({ id: `d${++stored}`, ...doc }));
 
     const first = overseerTools('x-run');
@@ -217,12 +229,11 @@ describe('loop_directive_issue', () => {
     for (let i = 0; i < 2; i++) expect(await issue(continuation)).not.toMatch(/^Error/);
     expect(await issue(continuation)).toBe(`Error: at most ${MAX_DIRECTIVES_PER_RUN} directives can be issued per run`);
     expect(directives.create).toHaveBeenCalledTimes(MAX_DIRECTIVES_PER_RUN);
-    expect(directives.countByExecution).toHaveBeenCalledWith('x-run');
+    expect(executions.reserveLoopDirectiveSlot).toHaveBeenCalledWith('x-run', MAX_DIRECTIVES_PER_RUN);
   });
 
   it('holds the per-run cap when the model issues directives in parallel', async () => {
     let stored = 0;
-    directives.countByExecution.mockImplementation(async () => stored);
     directives.create.mockImplementation(async (doc: Record<string, unknown>) => {
       await new Promise(resolve => setTimeout(resolve, 1));
       return { id: `d${++stored}`, ...doc };
@@ -231,6 +242,14 @@ describe('loop_directive_issue', () => {
     const results = await Promise.all(Array.from({ length: MAX_DIRECTIVES_PER_RUN + 3 }, () => issue(tools)));
     expect(results.filter(result => result.startsWith('Error')).length).toBe(3);
     expect(directives.create).toHaveBeenCalledTimes(MAX_DIRECTIVES_PER_RUN);
+  });
+
+  it('gives the slot back when the directive cannot be created', async () => {
+    directives.create.mockRejectedValueOnce(new Error('db down'));
+    const tools = overseerTools('x-release');
+    await expect(issue(tools)).rejects.toThrow('db down');
+    expect(executions.releaseLoopDirectiveSlot).toHaveBeenCalledWith('x-release');
+    for (let i = 0; i < MAX_DIRECTIVES_PER_RUN; i++) expect(await issue(tools)).not.toMatch(/^Error/);
   });
 });
 
@@ -392,7 +411,7 @@ describe('overseer actions', () => {
     it('refuses an unwatched loop, a missing reason, and the 6th action of a run', async () => {
       expect(await act('loop_run_now', { loopId: UNWATCHED })).toBe('Error: loop not found');
       expect(await act('loop_run_now', { reason: ' ' })).toBe('Error: reason is required');
-      directives.countByExecution.mockResolvedValue(MAX_DIRECTIVES_PER_RUN);
+      executions.reserveLoopDirectiveSlot.mockResolvedValue(false);
       expect(await act('loop_run_now')).toBe(
         `Error: at most ${MAX_DIRECTIVES_PER_RUN} directives can be issued per run`
       );

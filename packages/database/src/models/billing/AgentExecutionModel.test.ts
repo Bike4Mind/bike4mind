@@ -205,6 +205,20 @@ describe('AgentExecutionRepository', () => {
       expect(await agentExecutionRepository.sumCreditsByLoop(['loopA'], ['sa'])).toEqual({ loopA: 107 });
     });
 
+    it('reads only the credits used, and takes directive slots up to the cap', async () => {
+      const run = await agentExecutionRepository.create(makeBaseExecution({ totalCreditsUsed: 12 }));
+      expect(await agentExecutionRepository.findCreditsUsed(run.id)).toEqual({ totalCreditsUsed: 12 });
+      expect(await agentExecutionRepository.findCreditsUsed(new mongoose.Types.ObjectId().toString())).toBeNull();
+
+      const taken = await Promise.all(
+        Array.from({ length: 8 }, () => agentExecutionRepository.reserveLoopDirectiveSlot(run.id, 5))
+      );
+      expect(taken.filter(Boolean)).toHaveLength(5);
+      await agentExecutionRepository.releaseLoopDirectiveSlot(run.id);
+      expect(await agentExecutionRepository.reserveLoopDirectiveSlot(run.id, 5)).toBe(true);
+      expect(await agentExecutionRepository.reserveLoopDirectiveSlot(run.id, 5)).toBe(false);
+    });
+
     it('returns nothing for no loops', async () => {
       expect(await agentExecutionRepository.sumCreditsByLoop([], [])).toEqual({});
     });

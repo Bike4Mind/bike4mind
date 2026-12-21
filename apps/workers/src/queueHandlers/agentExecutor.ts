@@ -2109,7 +2109,7 @@ async function runExecution(
             ? backgroundChildLoopFields(
                 execution,
                 cappedRunSpend(
-                  (await agentExecutionRepository.findById(executionId))?.totalCreditsUsed ?? 0,
+                  (await agentExecutionRepository.findCreditsUsed(executionId))?.totalCreditsUsed ?? 0,
                   await agentExecutionRepository.sumBackgroundChildCredits(executionId)
                 )
               )
@@ -3757,7 +3757,7 @@ async function runExecution(
             creditCap: execution.creditCap,
             readSpent: async () =>
               cappedRunSpend(
-                (await agentExecutionRepository.findById(executionId))?.totalCreditsUsed ?? 0,
+                (await agentExecutionRepository.findCreditsUsed(executionId))?.totalCreditsUsed ?? 0,
                 await agentExecutionRepository.sumBackgroundChildCredits(executionId)
               ),
             snapshot: () => {

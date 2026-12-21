@@ -409,6 +409,8 @@ export interface IAgentExecution {
   triageWorkItemIds?: string[];
   /** Tickets a loop run has created with the loop ticket tools, across its executor continuations. */
   loopTicketCreates?: number;
+  /** Directives and overseer actions a loop run has issued, across its executor continuations. */
+  loopDirectiveCreates?: number;
   /**
    * Set on a loop run a desktop runner works (packages/server-utils/src/utils/loopRunner.ts). No executor runs it:
    * the runner posts its progress and outcome, and its lease (`runnerLeaseUntil`) keeps it alive.
@@ -945,6 +947,7 @@ const AgentExecutionSchema = new mongoose.Schema(
     toolsErrored: { type: [String], default: undefined },
     triageWorkItemIds: { type: [String], default: undefined },
     loopTicketCreates: { type: Number },
+    loopDirectiveCreates: { type: Number },
     runner: { type: String, enum: ['desktop'] },
     runnerLeaseUntil: { type: Date },
     runnerDurationMs: { type: Number },
@@ -1358,6 +1361,12 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     return result?.toObject() ?? null;
   }
 
+  /** A run's `totalCreditsUsed` alone, without loading the document. */
+  async findCreditsUsed(id: string): Promise<{ totalCreditsUsed: number } | null> {
+    const doc = await this.model.findById(id).select('totalCreditsUsed').lean<{ totalCreditsUsed?: number }>();
+    return doc ? { totalCreditsUsed: doc.totalCreditsUsed ?? 0 } : null;
+  }
+
   async findByQuestId(questId: string): Promise<IAgentExecution | null> {
     const result = await this.model.findOne({ questId });
     return result?.toObject() ?? null;
@@ -1498,6 +1507,25 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     await this.model.updateOne(
       { _id: id, loopTicketCreates: { $gte: count } },
       { $inc: { loopTicketCreates: -count } },
+      { runValidators: true }
+    );
+  }
+
+  /** Takes one of a run's `max` directive slots; false when none is left. */
+  async reserveLoopDirectiveSlot(id: string, max: number): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: id, $or: [{ loopDirectiveCreates: { $exists: false } }, { loopDirectiveCreates: { $lt: max } }] },
+      { $inc: { loopDirectiveCreates: 1 } },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
+  }
+
+  /** Gives back a slot reserveLoopDirectiveSlot took for a directive that was not created. */
+  async releaseLoopDirectiveSlot(id: string): Promise<void> {
+    await this.model.updateOne(
+      { _id: id, loopDirectiveCreates: { $gte: 1 } },
+      { $inc: { loopDirectiveCreates: -1 } },
       { runValidators: true }
     );
   }
