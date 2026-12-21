@@ -22,17 +22,26 @@ const renderButton = (props: React.ComponentProps<typeof CreateAgentButton>) =>
 // phone from a desktop; read the authored rules that target the element instead.
 const authoredDisplayRules = (el: Element): string[] => {
   const found: string[] = [];
+  // Workers are reused across files, so sheets from other tests can hold selectors jsdom cannot
+  // parse (e.g. ::-moz-selection); those can never target this element.
+  const matches = (selector: string) => {
+    try {
+      return el.matches(selector);
+    } catch {
+      return false;
+    }
+  };
   const visit = (rules: CSSRuleList) => {
-    Array.from(rules).forEach((rule) => {
+    Array.from(rules).forEach(rule => {
       if ('cssRules' in rule && !('selectorText' in rule)) {
         visit((rule as CSSGroupingRule).cssRules);
-      } else if ('selectorText' in rule && el.matches((rule as CSSStyleRule).selectorText)) {
+      } else if ('selectorText' in rule && matches((rule as CSSStyleRule).selectorText)) {
         const display = (rule as CSSStyleRule).style.getPropertyValue('display');
         if (display) found.push(display);
       }
     });
   };
-  Array.from(document.styleSheets).forEach((sheet) => visit(sheet.cssRules));
+  Array.from(document.styleSheets).forEach(sheet => visit(sheet.cssRules));
   return found;
 };
 
