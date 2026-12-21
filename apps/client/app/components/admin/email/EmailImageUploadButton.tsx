@@ -13,7 +13,7 @@ export const EMAIL_IMAGE_WARN_BYTES = 200 * 1024;
 const uploadErrorMessage = (err: unknown): string => {
   const status = (err as { response?: { status?: number } } | null)?.response?.status;
   if (status === 422) return 'This image was blocked by content moderation. Choose a different image.';
-  if (status === 503) return 'Image scanning is unavailable right now, so the image was not uploaded. Try again later.';
+  if (status === 503) return "Images can't be checked right now. Try again in a few minutes.";
   return getErrorMessage(err);
 };
 
@@ -48,7 +48,7 @@ export default function EmailImageUploadButton({ onUploaded }: EmailImageUploadB
       onUploaded(response.data.url);
       if (response.data.sizeWarning) {
         setWarning(
-          `This image is ${Math.ceil(response.data.bytes / 1024)} KB. Images over ${EMAIL_IMAGE_WARN_BYTES / 1024} KB load slowly in email; consider a smaller file.`
+          `This image is ${Math.ceil(response.data.bytes / 1024)} KB. Images over ${EMAIL_IMAGE_WARN_BYTES / 1024} KB load slowly in email. Compress it if you can.`
         );
       }
     } catch (err) {

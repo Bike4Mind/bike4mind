@@ -90,7 +90,7 @@ The server also checks the file contents, so a file whose bytes are not a PNG, J
 Every upload is scanned by content moderation before it is stored, unless image moderation is turned off in the admin settings or the deployment is self-hosted. The upload is refused, and nothing is stored, when:
 
 - The image is blocked by content moderation. Choose a different image.
-- Image scanning is unavailable. Try again later.
+- Images can't be checked right now. Try again in a few minutes.
 - You have used your daily image scanning allowance. Try again the next day.
 - The scanner cannot process the image, for example because its resolution is too high. Try a smaller image.
 

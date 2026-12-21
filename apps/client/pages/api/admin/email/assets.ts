@@ -115,7 +115,7 @@ const handler = adminApi({
           .json({ error: 'You have reached your daily image scanning allowance. Try again tomorrow.' });
       }
       req.logger.error('Email image moderation unavailable; upload refused', { error: err, userId: req.user.id });
-      return res.status(503).json({ error: 'Image scanning is unavailable right now. Try again later.' });
+      return res.status(503).json({ error: "Images can't be checked right now. Try again in a few minutes." });
     }
 
     const month = new Date().toISOString().slice(0, 7);

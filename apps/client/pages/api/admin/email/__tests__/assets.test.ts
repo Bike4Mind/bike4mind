@@ -238,6 +238,7 @@ describe('POST /api/admin/email/assets', () => {
     h.checkImage.mockRejectedValue(makeErr());
     const { req, res } = await post('image/png', [PNG]);
     expect(res.statusCode).toBe(503);
+    expect(res.body.error).toBe("Images can't be checked right now. Try again in a few minutes.");
     expect(h.upload).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
     expect(req.logger.error).toHaveBeenCalled();

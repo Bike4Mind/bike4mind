@@ -53,7 +53,11 @@ describe('EmailImageUploadButton', () => {
     });
     const { onUploaded, choose } = setup();
     choose(new File([new Uint8Array([1])], 'big.png', { type: 'image/png' }));
-    await waitFor(() => expect(screen.getByTestId('email-image-upload-warning').textContent).toMatch(/300 KB/));
+    await waitFor(() =>
+      expect(screen.getByTestId('email-image-upload-warning').textContent).toBe(
+        'This image is 300 KB. Images over 200 KB load slowly in email. Compress it if you can.'
+      )
+    );
     expect(onUploaded).toHaveBeenCalled();
 
     choose(new File(['<svg/>'], 'logo.svg', { type: 'image/svg+xml' }));
@@ -71,7 +75,7 @@ describe('EmailImageUploadButton', () => {
 
   it.each([
     [422, /blocked by content moderation/],
-    [503, /scanning is unavailable right now/],
+    [503, /^Images can't be checked right now\. Try again in a few minutes\.$/],
   ])('shows specific copy for a %s response', async (status, copy) => {
     m.post.mockRejectedValue(Object.assign(new Error('Request failed'), { response: { status, data: {} } }));
     const { onUploaded, choose } = setup();
