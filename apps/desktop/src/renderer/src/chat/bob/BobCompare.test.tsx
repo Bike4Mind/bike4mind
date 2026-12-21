@@ -345,6 +345,25 @@ describe('comparing two sites in the Bob place', () => {
     expect(byTestId('bob-compare-share')).toBeNull();
   });
 
+  it('marks a signed-in them side and offers no share', async () => {
+    const { api, push } = fakeApi();
+    await mount(<BobMain api={api} accountKey="a" />);
+    await startComparison();
+    await push({
+      comparisonId: COMPARISON_ID,
+      comparison: comparison({
+        status: 'ok',
+        you: side('acme.io', { status: 'ok', reportMarkdown: 'Acme report.' }),
+        them: side('rival.io', { status: 'ok', reportMarkdown: 'Rival report.', signedIn: true }),
+        summaryMarkdown: '## Where each one loses visitors',
+      }),
+      stopped: { reason: 'settled' },
+    });
+    expect(byTestId('bob-compare-side-them-signed-in')?.textContent).toBe('Read signed in');
+    expect(byTestId('bob-compare-side-you-signed-in')).toBeNull();
+    expect(byTestId('bob-compare-share')).toBeNull();
+  });
+
   it('says when both sides failed', async () => {
     const failed = comparison({
       status: 'failed',
