@@ -22,7 +22,13 @@ import {
 import { generateImage } from '../media/imageGeneration';
 import { MediaToolError } from '../media/MediaApiClient';
 import { planMusicRequest, type MusicPlan } from '../media/musicModels';
-import { locateGeneratedImage, resolveInputImage, uploadInputImage, type InputImage } from '../media/imageInput';
+import {
+  locateGeneratedImage,
+  resolveAttachedImage,
+  resolveInputImage,
+  uploadInputImage,
+  type InputImage,
+} from '../media/imageInput';
 import {
   describeVideoModel,
   planVideoRequest,
@@ -172,6 +178,9 @@ async function prepareImage(input: Record<string, unknown>, context: ToolContext
   const media = requireMedia(context);
   const prompt = requireString(input, 'prompt');
   const references: InputImage[] = [];
+  for (const reference of stringList(input, 'referenceAttachedImages')) {
+    references.push(await resolveAttachedImage(reference, media));
+  }
   for (const id of stringList(input, 'referenceGeneratedImages')) {
     const image = await resolveInputImage(id, undefined, context, media.store);
     if (image) references.push(image);
@@ -185,7 +194,8 @@ async function prepareImage(input: Record<string, unknown>, context: ToolContext
 }
 
 function describeReference(image: InputImage): string {
-  return image.kind === 'generated' ? `the generated image ${image.name}` : image.path;
+  if (image.kind === 'generated') return `the generated image ${image.name}`;
+  return image.kind === 'attachment' ? `the attached image ${image.name}` : image.path;
 }
 
 export const generateImageTool: ToolDefinition = {
@@ -207,6 +217,13 @@ export const generateImageTool: ToolDefinition = {
           description: 'Image model id. Omit to use this deployment default; a model it does not offer is refused.',
         },
         size: { type: 'string', description: 'Requested size, e.g. "1024x1024". Omit for the model default.' },
+        referenceAttachedImages: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Images the user attached to a message in THIS conversation to base this one on, each by the path its ' +
+            'attached-image-file note gives, or by its name. Use this, not referenceImagePaths, for an attachment.',
+        },
         referenceGeneratedImages: {
           type: 'array',
           items: { type: 'string' },

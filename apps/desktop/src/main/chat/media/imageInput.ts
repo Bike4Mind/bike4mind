@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import { PathAccessDenied, physicalTarget, resolveWithinRoots, withinGuarded } from '../tools/paths';
 import { protectionFor } from '../tools/sandbox';
-import type { ToolContext } from '../tools/types';
+import type { MediaContext, ToolContext } from '../tools/types';
 import { MediaToolError, type MediaApiClient } from './MediaApiClient';
 import type { MediaStore } from './MediaStore';
 
@@ -22,7 +22,7 @@ const SCAN_POLL_MS = 2_000;
 const SCAN_DEADLINE_MS = 90_000;
 
 export interface InputImage {
-  kind: 'generated' | 'file';
+  kind: 'generated' | 'file' | 'attachment';
   /** What the approval card and the upload call it. */
   name: string;
   path: string;
@@ -103,6 +103,34 @@ export async function resolveInputImage(
     );
   }
   return { kind: 'file', name: basename(path), path, mimeType, size: info.size };
+}
+
+/**
+ * An image the user attached in this conversation. It is found through the conversation's own
+ * attachment records rather than by path, so the protected attachments folder is never opened to
+ * the path rules above and another conversation's attachment finds nothing.
+ */
+export async function resolveAttachedImage(
+  reference: string,
+  media: Pick<MediaContext, 'attachedImage'>
+): Promise<InputImage> {
+  const attached = await media.attachedImage?.(reference);
+  if (!attached) {
+    throw new Error(
+      `"${reference}" is not an image attached in this conversation. Use the path or name its ` +
+        'attached-image-file note gives.'
+    );
+  }
+  if (!Object.values(INPUT_IMAGE_TYPES).includes(attached.mediaType)) {
+    throw new Error(`The attached image ${attached.name} is not a PNG, JPEG or WebP image.`);
+  }
+  return {
+    kind: 'attachment',
+    name: attached.name,
+    path: attached.path,
+    mimeType: attached.mediaType,
+    size: attached.size,
+  };
 }
 
 /**

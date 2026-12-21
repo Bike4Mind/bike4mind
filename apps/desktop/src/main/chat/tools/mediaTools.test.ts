@@ -275,6 +275,39 @@ describe('generate_image', () => {
     expect(h.media).toHaveLength(2);
   });
 
+  it('takes an image the user attached as a reference, by the path its note gives', async () => {
+    const h = await harness();
+    // Stored without an extension, as the attachment store keeps it.
+    const stored = join(h.root, 'stored-attachment');
+    await writeFile(stored, PNG_BYTES);
+    h.context.media!.attachedImage = async reference =>
+      reference === stored ? { name: 'kite.png', path: stored, mediaType: 'image/png', size: PNG_BYTES.length } : null;
+    const input = { prompt: 'make the kite orange', referenceAttachedImages: [stored] };
+
+    expect((await generateImageTool.approval!(input, h.context)).detail).toContain('the attached image kite.png');
+    await runGeneration(h, input.prompt, { referenceAttachedImages: [stored] });
+
+    expect(h.client.uploadFile).toHaveBeenCalledWith('kite.png', 'image/png', PNG_BYTES);
+    expect(h.client.createImageJob).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mode: 'generate', inputs: [{ role: 'reference', file_id: UPLOADED_FILE_ID }] }),
+      expect.any(String)
+    );
+  });
+
+  it('refuses an attachment this conversation does not hold, and an attached type it cannot send', async () => {
+    const h = await harness();
+    h.context.media!.attachedImage = async reference =>
+      reference === 'anim.gif' ? { name: 'anim.gif', path: join(h.root, 'x'), mediaType: 'image/gif', size: 6 } : null;
+
+    await expect(
+      generateImageTool.approval!({ prompt: 'x', referenceAttachedImages: ['missing.png'] }, h.context)
+    ).rejects.toThrow(/not an image attached in this conversation/);
+    await expect(
+      generateImageTool.approval!({ prompt: 'x', referenceAttachedImages: ['anim.gif'] }, h.context)
+    ).rejects.toThrow(/not a PNG, JPEG or WebP/);
+    expect(h.client.uploadFile).not.toHaveBeenCalled();
+  });
+
   it('names the reference in the approval, and keys the approval on it', async () => {
     const h = await harness();
     const path = join(h.root, 'photo.png');

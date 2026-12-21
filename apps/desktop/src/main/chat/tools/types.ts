@@ -74,6 +74,20 @@ export interface MediaContext {
   listVideoModels(): Promise<VideoModel[]>;
   /** Records and follows a created video job. Absent where nothing can follow one. */
   videoJobs?: Pick<VideoJobScheduler, 'track'>;
+  /**
+   * An image the user attached in THIS conversation, by the stored path its attached-image-file
+   * note gives, its id or its name; null when the conversation holds none. Absent where there is
+   * no attachment store.
+   */
+  attachedImage?(reference: string): Promise<AttachedImage | null>;
+}
+
+/** An attached image as the attachment store holds it: the stored file has no extension, so the type comes from its record. */
+export interface AttachedImage {
+  name: string;
+  path: string;
+  mediaType: string;
+  size: number;
 }
 
 /**

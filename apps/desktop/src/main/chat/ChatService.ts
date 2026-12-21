@@ -45,7 +45,7 @@ import { LoopScheduler, type LoopOutcome } from './LoopScheduler';
 import { TurnMarkers } from './turnMarkers';
 import { realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
   COMPLETION_RUN_MAX_BUDGET_CREDITS,
@@ -457,6 +457,7 @@ import {
   type ExploreContext,
   type HostContext,
   type HostSessionView,
+  type AttachedImage,
   type MediaContext,
   type RelayOutcome,
   type QuestReadiness,
@@ -6030,7 +6031,7 @@ export class ChatService {
       const mediaRun: MediaRun | undefined = attribution
         ? { current: () => run, budgeted: runBudgeted, onRejected: dropRun, payer: attribution.payer }
         : undefined;
-      const media = api ? this.buildMediaContext(api, mediaRun) : undefined;
+      const media = api ? this.buildMediaContext(api, sessionId, mediaRun) : undefined;
       const productionId = normalizeProductionId(session.productionId);
       const directModes =
         api && productionId && this.deps.directModes
@@ -10086,7 +10087,7 @@ export class ChatService {
    *
    * Built per turn so the client is the one for this turn's signed-in session.
    */
-  private buildMediaContext(api: AuthenticatedApiClient, run?: MediaRun): MediaContext | undefined {
+  private buildMediaContext(api: AuthenticatedApiClient, sessionId: string, run?: MediaRun): MediaContext | undefined {
     const store = this.deps.media;
     const models = this.deps.models;
     if (!store) return undefined;
@@ -10097,7 +10098,32 @@ export class ChatService {
       listImageModels: () => models?.listImageModels() ?? Promise.resolve([]),
       listVideoModels: async () => (await models?.listVideoModels()) ?? [],
       ...(this.deps.videoJobs ? { videoJobs: this.deps.videoJobs } : {}),
+      ...(this.deps.attachments
+        ? { attachedImage: (reference: string) => this.findAttachedImage(sessionId, reference) }
+        : {}),
     };
+  }
+
+  /**
+   * Matched against this conversation's own messages, so a path into another conversation's
+   * attachment folder finds nothing. A name shared by several attachments means the latest.
+   */
+  private async findAttachedImage(sessionId: string, reference: string): Promise<AttachedImage | null> {
+    const store = this.deps.attachments;
+    const session = store ? await this.deps.store.get(sessionId) : null;
+    if (!store || !session) return null;
+
+    const images = session.messages
+      .flatMap(message => message.attachments ?? [])
+      .filter(attachment => attachment.kind === 'image');
+    const id = basename(reference);
+    const match =
+      images.find(attachment => attachment.id === id) ??
+      images.filter(attachment => attachment.name === reference).at(-1);
+    if (!match) return null;
+
+    const path = await store.locate(sessionId, match.id);
+    return path ? { name: match.name, path, mediaType: match.mediaType, size: match.byteSize } : null;
   }
 
   /**
@@ -12045,6 +12071,7 @@ const MEDIA_GUIDANCE: readonly string[] = [
   'You can also generate images and audio on the Bike4Mind server with generate_image,',
   'generate_speech, generate_sound_effect and generate_music. generate_image can start from existing',
   'images passed as references, which is how to change or restyle a picture the user already has.',
+  'An image the user attached to a message goes in referenceAttachedImages.',
   'Each of these SPENDS THE USER CREDITS and each asks them to approve it first, so use one only',
   'when the user has asked for that thing - never to check whether it works, and never as a',
   'flourish alongside a text answer. If they decline, do not try a variation; ask what they want.',
