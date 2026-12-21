@@ -143,6 +143,32 @@ describe('renderCampaignEmail', () => {
   });
 });
 
+describe('bonus links', () => {
+  it('resolves bonus links and sends an unknown {{gearLink:<key>}} to the Gears page', () => {
+    const { text, html } = render(
+      template('hi', '<a href="{{gearLink:gone}}">x</a>', '{{gearLink}} {{gearLink:image-dec20}} {{gearLink:gone}}'),
+      {
+        gearLink: 'https://app.example.com/gears?gear=voice-dec18',
+        'gearLink:image-dec20': 'https://app.example.com/gears?gear=image-dec20',
+      }
+    );
+    expect(text).toBe(
+      'https://app.example.com/gears?gear=voice-dec18 https://app.example.com/gears?gear=image-dec20 https://app.example.com/gears'
+    );
+    expect(html).not.toContain('{{gearLink');
+  });
+
+  it('lets a job variable override a bonus link', () => {
+    const vars = buildCampaignVariables({
+      job: { variables: { gearLink: 'https://example.com/custom' } },
+      recipient: { email: 'a@example.com' },
+      now: new Date(0),
+      gearLinks: { gearLink: 'https://app.example.com/gears?gear=voice-dec18' },
+    });
+    expect(vars.gearLink).toBe('https://example.com/custom');
+  });
+});
+
 describe('preheader', () => {
   const hidden = (inner: string) =>
     `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all" aria-hidden="true">${inner}</div>`;

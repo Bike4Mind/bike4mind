@@ -15,7 +15,8 @@ interface AgentConfigResponse {
   conversation_config?: {
     realtime_model?: string | null;
     conversation?: { max_duration_seconds?: number };
-    tts?: { supported_voices?: Array<{ label?: unknown }> };
+    // Field names per the SupportedVoice schema in the ElevenLabs API reference (GET /v1/convai/agents/{agent_id}).
+    tts?: { supported_voices?: Array<{ label?: unknown; voice_id?: unknown }> };
   };
   platform_settings?: {
     auth?: { enable_auth?: boolean };
@@ -28,7 +29,16 @@ export interface RealtimeAgentInfo {
   voiceOverride: boolean;
   /** Labels of the agent's supported voices, which a call can move to without reconnecting. */
   liveVoiceLabels: string[];
+  /** The agent's supported voices, as the admin voice list compares against them. */
+  supportedVoices: RealtimeAgentVoice[];
 }
+
+export interface RealtimeAgentVoice {
+  label: string;
+  voiceId?: string;
+}
+
+const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
 // Agents that passed the check on this instance, by id, with when the pass expires.
 const readyUntil = new Map<string, { until: number; info: RealtimeAgentInfo }>();
@@ -74,11 +84,14 @@ export async function assertRealtimeAgentReady(
       `agent allows conversations of ${maxDuration ?? 'unlimited'} seconds, more than ${MAX_SESSION_SECONDS}`
     );
   }
+  const supportedVoices = (agent.conversation_config.tts?.supported_voices ?? []).flatMap(
+    ({ label, voice_id: voiceId }): RealtimeAgentVoice[] =>
+      isNonEmptyString(label) ? [{ label, ...(isNonEmptyString(voiceId) ? { voiceId } : {}) }] : []
+  );
   const info: RealtimeAgentInfo = {
     voiceOverride: agent.platform_settings?.overrides?.conversation_config_override?.tts?.voice_id === true,
-    liveVoiceLabels: (agent.conversation_config.tts?.supported_voices ?? [])
-      .map(voice => voice.label)
-      .filter((label): label is string => typeof label === 'string' && label.length > 0),
+    liveVoiceLabels: supportedVoices.map(voice => voice.label),
+    supportedVoices,
   };
   readyUntil.set(agentId, { until: now + AGENT_CHECK_TTL_MS, info });
   return info;

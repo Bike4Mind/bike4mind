@@ -709,6 +709,59 @@ describe('useRealtimeVoiceStore', () => {
       expect(handle.sendContextualUpdate).not.toHaveBeenCalled();
     });
 
+    describe('with the list an admin set', () => {
+      const NOVA = { id: 'nova-id', name: 'Nova', label: 'Nova', description: 'Calm', hue: 300 };
+      const offer = async (voices: 'default' | 'nova') => {
+        const mod = await import('./realtimeVoices');
+        const [own] = mod.DEFAULT_REALTIME_VOICES;
+        mod.useOfferedRealtimeVoices
+          .getState()
+          .setVoices(voices === 'nova' ? [own, NOVA] : mod.DEFAULT_REALTIME_VOICES);
+      };
+
+      it('starts a call with the list the server last sent', async () => {
+        await offer('nova');
+        save(NOVA.id);
+        provision(true, ['Nova']);
+        await store.getState().start('nb-1');
+        callbacks().onConnect({ conversationId: 'conv-1' });
+
+        expect(await storedPick()).toBe(NOVA.id);
+        expect(handle.sendContextualUpdate.mock.calls[0][0]).toContain('<Nova></Nova>');
+        expect(store.getState().callVoiceId).toBe(NOVA.id);
+      });
+
+      it('keeps the list it started with when the list changes during the call', async () => {
+        provision(true, ['Sarah', 'Nova']);
+        await store.getState().start('nb-1');
+        callbacks().onConnect({ conversationId: 'conv-1' });
+        // The opening greeting is never reminded about, so the reply under test must come after it.
+        callbacks().onMessage({ source: 'ai', message: 'Hello there.' });
+        await offer('nova');
+
+        expect(store.getState().switchVoice(SARAH)).toBe(true);
+        callbacks().onMessage({ source: 'ai', message: 'Still the old voice.' });
+        expect(handle.sendContextualUpdate).toHaveBeenCalledTimes(2);
+        expect(handle.sendContextualUpdate.mock.calls[1][0]).toContain('<Sarah></Sarah>');
+        expect(store.getState().switchVoice(NOVA.id)).toBe(false);
+      });
+
+      it('reads a speaker off the list the call started with as off the list, even once the list has it', async () => {
+        provision(true, ['Sarah', 'Nova']);
+        await store.getState().start('nb-1');
+        callbacks().onConnect({ conversationId: 'conv-1' });
+        await offer('nova');
+        expect(store.getState().switchVoice(SARAH)).toBe(true);
+
+        callbacks().onAgentSpeakerChange(NOVA.id);
+        expect(store.getState().callVoiceId).toBe(SARAH);
+
+        callbacks().onAgentSpeakerChange(SARAH);
+        callbacks().onAgentSpeakerChange(NOVA.id);
+        expect(store.getState().callVoiceId).toBeNull();
+      });
+    });
+
     it.each([false, undefined])(
       'offers no picker when the agent does not take another voice (%s)',
       async voiceOverride => {

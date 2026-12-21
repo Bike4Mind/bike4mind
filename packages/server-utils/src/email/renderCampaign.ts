@@ -7,6 +7,7 @@ import { htmlToText } from '../utils/mailer/htmlToText';
 import { wrapLinksForTracking } from '../utils/mailer/trackedLinks';
 import { campaignUnsubscribePageUrl } from './campaignUnsubscribe';
 import { campaignPreferencesSettingsUrl, campaignWebVersionUrl } from './campaignWebVersion';
+import { resolveUnknownGearLinks } from '../gearPromotions/campaignPools';
 
 // The campaign render shared by the send worker (apps/workers emailBatch) and the admin preview route
 // (apps/client pages/api/admin/email/jobs/[id]/preview-for-user), so a preview shows what is sent. The public
@@ -74,10 +75,13 @@ export function buildCampaignVariables(params: {
   recipient: CampaignRecipient;
   now: Date;
   sendStartedAt?: Date | null;
+  /** The campaign's bonus links (gearLinkVariables in server-utils gearPromotions/campaignPools); job variables win. */
+  gearLinks?: Record<string, string>;
 }): Record<string, string> {
   const { job, recipient, now } = params;
   const localPart = recipient.email.split('@')[0];
   return {
+    ...params.gearLinks,
     ...jobVariablesToRecord(job.variables),
     ...computeJobVariables(job.computedVariables, params.sendStartedAt ?? now),
     recipientEmail: recipient.email,
@@ -100,8 +104,10 @@ export function personalizeCampaignContent(params: {
   variables: Record<string, string>;
   unsubscribeUrl: string;
   webVersionUrl?: string;
+  /** When set, a {{gearLink:<key>}} naming no bonus on the campaign points at this app's Gears page. */
+  baseUrl?: string;
 }): RenderedCampaign {
-  const { template, variables, unsubscribeUrl, webVersionUrl = '' } = params;
+  const { template, variables, unsubscribeUrl, webVersionUrl = '', baseUrl } = params;
 
   // Function replacers, not string replacements: a string replacement expands `$&`, `$1`, etc. in the
   // value, splicing raw template text into the output (and, in HTML, past escapeHtml).
@@ -115,7 +121,7 @@ export function personalizeCampaignContent(params: {
       const encoded = encode(value);
       out = out.replace(new RegExp(`{{${escapeRegex(key)}}}`, 'g'), () => encoded);
     }
-    return out;
+    return baseUrl === undefined ? out : resolveUnknownGearLinks(out, baseUrl, encode);
   };
   const asIs = (value: string) => value;
 
@@ -196,6 +202,7 @@ export async function renderCampaignForRecipient(params: {
   now?: Date;
   /** The send's claim time (job.startedAt, set by every send, start and scheduler claim); the preview leaves it unset. */
   sendStartedAt?: Date | null;
+  gearLinks?: Record<string, string>;
 }): Promise<RenderedCampaign> {
   const { job, template, email, trackingToken, baseUrl } = params;
   const recipientData = await getCampaignRecipientData(params.recipientId, params.recipientType);
@@ -204,6 +211,7 @@ export async function renderCampaignForRecipient(params: {
     recipient: { email, ...recipientData },
     now: params.now ?? new Date(),
     sendStartedAt: params.sendStartedAt,
+    gearLinks: params.gearLinks,
   });
   return renderCampaignEmail({
     template,
@@ -267,5 +275,6 @@ export function renderCampaignWebVersion(params: {
     variables: jobVariablesToRecord(snapshot.variables),
     unsubscribeUrl: campaignPreferencesSettingsUrl(baseUrl),
     webVersionUrl: webVersionUrlFor(baseUrl, params.webVersionToken),
+    baseUrl,
   });
 }

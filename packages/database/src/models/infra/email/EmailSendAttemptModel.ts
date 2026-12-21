@@ -161,6 +161,29 @@ export class EmailSendAttemptRepository
     return sent !== null;
   }
 
+  /** Signed-in users the job's real email reached (wasSentToUser's rule): who can earn its gear promotions. */
+  /** Distinct users, since a re-run of a job can write a second attempt for the same person. */
+  async countDeliveredUsers(jobId: string): Promise<number> {
+    const [result] = await this.model.aggregate<{ users: number }>([
+      {
+        $match: {
+          jobId,
+          recipientType: 'user',
+          isTestEmail: { $ne: true },
+          status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT.filter(status => status !== EmailSendStatus.BOUNCED) },
+        },
+      },
+      { $group: { _id: '$recipientId' } },
+      { $count: 'users' },
+    ]);
+    return result?.users ?? 0;
+  }
+
+  /** Real recipients of the job who clicked a link matching `linkPattern` at least once. */
+  async countClickersOfLink(jobId: string, linkPattern: RegExp): Promise<number> {
+    return this.model.countDocuments({ jobId, isTestEmail: { $ne: true }, clickedLinks: linkPattern });
+  }
+
   async findByTrackingToken(token: string): Promise<IEmailSendAttemptDocument | null> {
     const result = await this.model.findOne({ trackingToken: token });
     return result?.toJSON() ?? null;

@@ -20,7 +20,7 @@ export type BulkDeleteSession = {
   inspect: boolean;
 };
 
-export type BulkDeleteRequest = { id: string; removeWorktree: boolean };
+export type BulkDeleteRequest = { id: string; removeWorktree: boolean; allowDiscard?: boolean };
 
 /**
  * The bulk counterpart of DeleteSessionDialog. Each session is deleted alone, so the unselected
@@ -55,15 +55,32 @@ export function BulkDeleteDialog({
     async function inspect() {
       try {
         const found = await Promise.all(
-          ids.map(async id => [id, await window.b4m.chat.inspectWorktreeRemoval(id)] as const)
+          ids.map(async id => {
+            const alone = await window.b4m.chat.inspectWorktreeRemoval(id);
+            const inspection =
+              alone && !alone.removable && ids.length > 1
+                ? await window.b4m.chat.inspectWorktreeRemoval(
+                    id,
+                    ids.filter(other => other !== id)
+                  )
+                : alone;
+            return { id, inspection };
+          })
         );
         if (cancelled) return;
         const removable = new Map<string, SessionWorktreeRemoval>();
-        for (const [id, inspection] of found) if (inspection?.removable) removable.set(id, inspection);
+        const paths = new Set<string>();
+        const defaults = new Set<string>();
+        for (const { id, inspection } of found) {
+          if (!inspection?.removable || paths.has(inspection.path)) continue;
+          paths.add(inspection.path);
+          removable.set(id, inspection);
+          if (defaultRemoveWorktree && inspection.safe) defaults.add(id);
+        }
         setInspections(removable);
         if (!seeded.current) {
           seeded.current = true;
-          setRemoveIds(defaultRemoveWorktree ? new Set(removable.keys()) : new Set());
+          setRemoveIds(defaults);
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Could not check the worktrees');
@@ -87,7 +104,11 @@ export function BulkDeleteDialog({
 
   const confirm = () => {
     onConfirm(
-      sessions.map(({ id }) => ({ id, removeWorktree: removeIds.has(id) && inspections.get(id)?.removable === true }))
+      sessions.map(({ id }) => {
+        const inspection = inspections.get(id);
+        const removeWorktree = removeIds.has(id) && inspection?.removable === true;
+        return { id, removeWorktree, ...(removeWorktree && !inspection?.safe && { allowDiscard: true }) };
+      })
     );
   };
 

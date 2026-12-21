@@ -112,7 +112,8 @@ export interface SessionsController {
     sessionId: string,
     removeWorktree?: boolean,
     nestedIds?: readonly string[],
-    nestedWorktreeIds?: readonly string[]
+    nestedWorktreeIds?: readonly string[],
+    allowDiscard?: boolean
   ) => Promise<string[]>;
   togglePin: (session: ChatSessionSummary) => Promise<void>;
   setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => Promise<void>;
@@ -590,7 +591,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
       sessionId: string,
       removeWorktree = false,
       nestedIds: readonly string[] = [],
-      nestedWorktreeIds: readonly string[] = []
+      nestedWorktreeIds: readonly string[] = [],
+      allowDiscard = true
     ) => {
       const hostId = hostForSession(sessionId);
       const forget = (ids: readonly string[]) => {
@@ -604,7 +606,7 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
         editHostSessions(hostId, current => current.filter(session => !gone.has(session.id)));
       };
       if (nestedIds.length === 0) {
-        await hostChat.deleteSession(sessionId, { removeWorktree, allowDiscard: true });
+        await hostChat.deleteSession(sessionId, { removeWorktree, allowDiscard });
         forget([sessionId]);
         return [sessionId];
       }
@@ -613,7 +615,7 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
         [...nestedIds],
         removeWorktree,
         [...nestedWorktreeIds],
-        true
+        allowDiscard
       );
       forget(deleted);
       if (error) throw Object.assign(new Error(error), { deleted });

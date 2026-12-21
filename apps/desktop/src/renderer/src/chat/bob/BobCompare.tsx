@@ -25,7 +25,9 @@ import {
 } from '@shared/bob';
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
+import { BobLoading } from './BobFrame';
 import { BobShareMenu } from './BobShareMenu';
+import { BOB_RADIUS, BOB_TYPE, BOB_WIDTH, bobSecondaryButtonSx } from './bobStyles';
 import type { OpenRun, OpenRunResult } from './runMemory';
 import { siteHost } from './siteHost';
 import { quotaLine, useBobQuota } from './useBobQuota';
@@ -168,7 +170,7 @@ function CompareSide({ side, run }: { side: Side; run: BobRun | null }) {
   const reading = !run || run.status === 'reading';
   return (
     <Stack spacing={0.75} sx={{ flex: 1, minWidth: 0 }} data-testid={`bob-compare-side-${side}`}>
-      <Typography level="body-xs" textColor="text.tertiary">
+      <Typography level="body-xs" sx={BOB_TYPE.label}>
         {side === 'you' ? 'You' : 'Them'}
       </Typography>
       <Typography level="title-md" sx={{ overflowWrap: 'anywhere' }}>
@@ -197,7 +199,10 @@ function SideReport({ side, run }: { side: Side; run: BobRun | null }) {
   if (!run || run.status !== 'ok') return null;
   return (
     <Stack spacing={1} sx={{ flex: 1, minWidth: 0 }} data-testid={`bob-compare-report-${side}`}>
-      <Typography level="title-sm">{`${side === 'you' ? 'You' : 'Them'}: ${siteHost(run.url)}`}</Typography>
+      <Typography
+        level="title-sm"
+        sx={BOB_TYPE.label}
+      >{`${side === 'you' ? 'You' : 'Them'}: ${siteHost(run.url)}`}</Typography>
       {run.reportMarkdown ? (
         <Box sx={{ fontSize: 'sm', wordBreak: 'break-word' }}>
           <ReplyMarkdown text={run.reportMarkdown} />
@@ -259,7 +264,14 @@ export function BobCompareView({
 }) {
   const { comparison, error, stopped, settled, retry } = useBobComparison(api, comparisonId);
   const startOver = (
-    <Button size="sm" variant="outlined" color="neutral" onClick={onStartOver} data-testid="bob-compare-start-over-btn">
+    <Button
+      size="sm"
+      variant="outlined"
+      color="neutral"
+      onClick={onStartOver}
+      sx={bobSecondaryButtonSx}
+      data-testid="bob-compare-start-over-btn"
+    >
       Start another
     </Button>
   );
@@ -303,22 +315,32 @@ export function BobCompareView({
     comparison.them.status !== 'reading' &&
     !bobComparisonAwaitsWriteUp(comparison);
   return (
-    <Stack spacing={2.5} sx={{ maxWidth: '56rem', mx: 'auto', width: '100%' }} data-testid="bob-compare">
-      <Stack direction="row" alignItems="center" spacing={1}>
+    <Stack
+      spacing={2.5}
+      sx={{ maxWidth: BOB_WIDTH.report, mx: 'auto', width: '100%', pt: 6 }}
+      data-testid="bob-compare"
+    >
+      <Stack direction="row" alignItems="flex-start" spacing={1.5}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography level="body-xs" textColor="text.tertiary">
+          <Typography level="body-xs" sx={BOB_TYPE.label}>
             {reading ? 'Comparing' : 'Comparison'}
           </Typography>
-          <Typography level="title-lg" sx={{ overflowWrap: 'anywhere' }} data-testid="bob-compare-title">
+          <Typography
+            level="title-lg"
+            sx={{ ...BOB_TYPE.reportTitle, fontWeight: 600, overflowWrap: 'anywhere' }}
+            data-testid="bob-compare-title"
+          >
             {comparisonTitle(comparison)}
           </Typography>
         </Box>
-        {startOver}
+        <Stack direction="row" spacing={1.5} alignItems="flex-start">
+          {canPrepareCopy && (
+            <BobShareMenu publish={() => api.publishComparison(comparisonId)} testId="bob-compare-share" />
+          )}
+          {startOver}
+        </Stack>
       </Stack>
-      {canPrepareCopy && (
-        <BobShareMenu publish={() => api.publishComparison(comparisonId)} testId="bob-compare-share" />
-      )}
-      <Stack direction="row" spacing={3} data-testid="bob-compare-sides">
+      <Stack direction={{ xs: 'column', md: 'row' }} spacing={3} data-testid="bob-compare-sides">
         <CompareSide side="you" run={comparison.you} />
         <CompareSide side="them" run={comparison.them} />
       </Stack>
@@ -422,7 +444,7 @@ export function BobComparePicker({
               competitor's site, and it will show up here.
             </Typography>
           ) : (
-            <List size="sm" sx={{ '--ListItem-radius': '0.375rem' }}>
+            <List size="sm" sx={{ '--ListItem-radius': BOB_RADIUS.md }}>
               {candidates.map(candidate => (
                 <ListItem key={candidate.runId}>
                   <ListItemButton
@@ -477,8 +499,8 @@ function PairColumn({ side, state }: { side: Side; state: { run?: BobRun; error?
   }
   if (!state.run) {
     return (
-      <Box sx={{ flex: 1 }} data-testid={`bob-pair-${side}-loading`}>
-        <CircularProgress size="sm" />
+      <Box sx={{ flex: 1 }}>
+        <BobLoading label="Loading this run" testId={`bob-pair-${side}-loading`} />
       </Box>
     );
   }
@@ -506,7 +528,7 @@ export function BobRunPair({
   const you = usePairRun(api, runId);
   const them = usePairRun(api, otherRunId);
   return (
-    <Stack spacing={2.5} sx={{ maxWidth: '56rem', mx: 'auto', width: '100%' }} data-testid="bob-pair">
+    <Stack spacing={2.5} sx={{ maxWidth: BOB_WIDTH.report, mx: 'auto', width: '100%', pt: 6 }} data-testid="bob-pair">
       <Stack direction="row" alignItems="center" spacing={1}>
         <Typography
           level="title-lg"

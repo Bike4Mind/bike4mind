@@ -4,6 +4,7 @@ import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/er
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { PREVIEW_TRACKING_TOKEN, renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_READ, requireEnv } from '@bike4mind/common';
+import { gearLinkVariables } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 
 /**
  * GET /api/admin/email/jobs/:id/preview-for-user?userId=xxx&type=user|subscriber
@@ -50,6 +51,7 @@ const handler = adminApi({
     recipient = { id: user.id, email: user.email || '', name: user.name };
   }
 
+  const baseUrl = requireEnv('APP_URL', process.env.APP_URL);
   const rendered = await renderCampaignForRecipient({
     job,
     template,
@@ -57,7 +59,9 @@ const handler = adminApi({
     recipientType: type,
     email: recipient.email,
     trackingToken: PREVIEW_TRACKING_TOKEN,
-    baseUrl: requireEnv('APP_URL', process.env.APP_URL),
+    baseUrl,
+    // The campaign's bonus links, as the send path resolves them (apps/workers emailBatch.ts).
+    gearLinks: await gearLinkVariables({ channel: 'email', id }, baseUrl),
   });
 
   return res.json({

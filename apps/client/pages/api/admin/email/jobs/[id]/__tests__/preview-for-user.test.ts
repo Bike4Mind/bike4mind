@@ -22,6 +22,12 @@ vi.mock('@server/middlewares/adminApi', () => ({
     return chain;
   },
 }));
+// Bonus links come from the campaign's gear promotions; none here.
+vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', () => ({
+  gearLinkVariables: vi.fn().mockResolvedValue({}),
+  resolveUnknownGearLinks: (source: string) => source,
+}));
+
 vi.mock('@bike4mind/database', () => ({
   emailJobRepository: { findById: h.findJob },
   emailTemplateRepository: { findById: h.findTemplate },

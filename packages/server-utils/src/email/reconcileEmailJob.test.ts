@@ -7,8 +7,10 @@ const mocks = vi.hoisted(() => ({
   completeRun: vi.fn(),
   count: vi.fn(),
   postSummary: vi.fn(),
+  recomputePools: vi.fn(),
 }));
 vi.mock('./campaignSlackSummary', () => ({ postCampaignRunSummary: mocks.postSummary }));
+vi.mock('../gearPromotions/campaignPools', () => ({ recomputeCampaignPoolsSafely: mocks.recomputePools }));
 vi.mock('@bike4mind/database', () => ({
   emailJobRepository: { findById: mocks.findJob, updateCounts: mocks.updateCounts, completeRun: mocks.completeRun },
   emailSendAttemptRepository: { count: mocks.count },
@@ -185,6 +187,9 @@ describe('reconcileEmailJob', () => {
       withAttempts(Array.from({ length: 842 }, () => EmailSendStatus.QUEUED));
       for (let batch = 0; batch < 34; batch++) await reconcileEmailJob('job-1');
       expect(mocks.postSummary).toHaveBeenCalledTimes(1);
+      // The campaign's bonuses are re-capped on the delivered count once per completed run too.
+      expect(mocks.recomputePools).toHaveBeenCalledTimes(1);
+      expect(mocks.recomputePools).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' });
     });
 
     it("counts only this run's attempts in the summary, while the job keeps its lifetime totals", async () => {

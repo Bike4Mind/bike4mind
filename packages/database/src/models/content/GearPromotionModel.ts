@@ -54,6 +54,8 @@ export type GearPromotionReward = z.infer<typeof GearPromotionRewardSchema>;
 export interface GearPromotionPool {
   maxCredits?: number | null;
   maxClaims?: number | null;
+  /** The recipient count `maxCredits` was last computed from (audience estimate, then delivered count). */
+  recipients?: number | null;
 }
 
 /**
@@ -98,6 +100,8 @@ export interface IGearPromotionDocument extends Document {
   granted: GearPromotionGranted;
   startsAt: Date;
   endsAt: Date;
+  /** Days after Ends a reader who finished the action inside the window can still claim. Unset: 7. */
+  claimGraceDays?: number;
   status: GearPromotionStatus;
   title?: string | null;
   /** Card and banner text, e.g. "Finish a voice call of 30 seconds or more by Dec 25." */
@@ -107,6 +111,14 @@ export interface IGearPromotionDocument extends Document {
   createdAt: Date;
   updatedAt: Date;
 }
+
+export const DEFAULT_CLAIM_GRACE_DAYS = 7;
+export const MAX_CLAIM_GRACE_DAYS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The last moment a claim is accepted: Ends plus the bonus's claim grace days. */
+export const promotionClaimBy = (promotion: Pick<IGearPromotionDocument, 'endsAt' | 'claimGraceDays'>): Date =>
+  new Date(new Date(promotion.endsAt).getTime() + (promotion.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS) * DAY_MS);
 
 const GearPromotionSchema = new Schema(
   {
@@ -118,6 +130,7 @@ const GearPromotionSchema = new Schema(
     pool: {
       maxCredits: { type: Number, default: null, min: 1 },
       maxClaims: { type: Number, default: null, min: 1 },
+      recipients: { type: Number, default: null, min: 0 },
     },
     granted: {
       credits: { type: Number, required: true, default: 0, min: 0 },
@@ -125,6 +138,7 @@ const GearPromotionSchema = new Schema(
     },
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
+    claimGraceDays: { type: Number, default: DEFAULT_CLAIM_GRACE_DAYS, min: 0, max: MAX_CLAIM_GRACE_DAYS },
     status: { type: String, required: true, enum: ['draft', 'active', 'paused', 'ended'], default: 'draft' },
     title: { type: String, default: null, maxlength: 80 },
     blurb: { type: String, default: null, maxlength: 200 },
@@ -188,18 +202,107 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
       .lean<IGearPromotionDocument[]>();
   }
 
+  /** A campaign's promotions in creation order, the order `{{gearLink}}` and the admin list use. */
+  async listByCampaign(campaignRef: CampaignRef): Promise<IGearPromotionDocument[]> {
+    return this.model
+      .find({ 'campaignRef.channel': campaignRef.channel, 'campaignRef.id': campaignRef.id })
+      .sort({ createdAt: 1, _id: 1 })
+      .lean<IGearPromotionDocument[]>();
+  }
+
+  /** A channel's promotions across every campaign, newest window first, for the admin Promotions list. */
+  async listByChannel(channel: CampaignRef['channel'], limit: number): Promise<IGearPromotionDocument[]> {
+    return this.model
+      .find({ 'campaignRef.channel': channel })
+      .sort({ startsAt: -1, _id: -1 })
+      .limit(limit)
+      .lean<IGearPromotionDocument[]>();
+  }
+
+  /**
+   * Moves a promotion from one of `from` to `to`, with `set` applied in the same write, only if its
+   * status is still one of `from` and, when `unchanged` is given, its pool and grant totals still
+   * match it (a claim can grant in between). Returns the updated promotion, or null when either moved first.
+   */
+  async transition(
+    id: string,
+    from: readonly GearPromotionStatus[],
+    to: GearPromotionStatus,
+    set: Record<string, unknown> = {},
+    unchanged?: Pick<IGearPromotionDocument, 'pool' | 'granted'>
+  ): Promise<IGearPromotionDocument | null> {
+    const poolAndGrants = unchanged && {
+      'pool.maxCredits': unchanged.pool.maxCredits ?? null,
+      'pool.maxClaims': unchanged.pool.maxClaims ?? null,
+      'granted.credits': unchanged.granted.credits,
+      'granted.claims': unchanged.granted.claims,
+    };
+    return this.model
+      .findOneAndUpdate(
+        { _id: id, status: { $in: [...from] }, ...poolAndGrants },
+        { $set: { ...set, status: to } },
+        { new: true, runValidators: true }
+      )
+      .lean<IGearPromotionDocument>();
+  }
+
+  /** Deletes the promotion only while it is a draft. Returns whether it did. */
+  async deleteDraft(id: string): Promise<boolean> {
+    const result = await this.model.deleteOne({ _id: id, status: 'draft' });
+    return result.deletedCount === 1;
+  }
+
+  /**
+   * Re-caps a promotion on a new recipient count. `deliveredMaxCredits` is the cap the caller computed
+   * from the same `recipients`. Decided against the row as it is at write time, so a recount that read
+   * the promotion before an activation committed cannot undo it:
+   * - a draft takes `deliveredMaxCredits`;
+   * - an active or paused promotion only ever goes down to it, never above the cap a person confirmed;
+   * - an ended promotion is left alone;
+   * - the cap never drops below what has already been granted.
+   */
+  async setPoolCap(id: string, recipients: number, deliveredMaxCredits: number): Promise<void> {
+    const current = { $ifNull: ['$pool.maxCredits', null] };
+    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; both values are computed numbers
+    await this.model.updateOne(
+      { _id: id, status: { $ne: 'ended' } },
+      [
+        {
+          $set: {
+            'pool.recipients': recipients,
+            'pool.maxCredits': {
+              $switch: {
+                branches: [
+                  { case: { $eq: ['$status', 'draft'] }, then: { $max: [deliveredMaxCredits, '$granted.credits'] } },
+                  // A running promotion with no confirmed cap cannot pay (reserve needs a number); keep it so.
+                  { case: { $eq: [current, null] }, then: current },
+                ],
+                default: { $max: [{ $min: [deliveredMaxCredits, current] }, '$granted.credits'] },
+              },
+            },
+          },
+        },
+      ],
+      { updatePipeline: true }
+    );
+  }
+
   /**
    * Reserves one claim worth `credits` against the pool, unless that would pass any of its
-   * ceilings. Returns false when the pool cannot cover it. Run it inside the payout's
-   * transaction so a rollback releases the reservation.
+   * ceilings or `now` is at or past its claim-by (the same bound as promotionClaimBy). Returns false
+   * when it cannot. Run it inside the payout's transaction so a rollback releases the reservation.
    */
-  async reserve(id: string, credits: number): Promise<boolean> {
+  async reserve(id: string, credits: number, now: Date = new Date()): Promise<boolean> {
+    const claimBy = {
+      $add: ['$endsAt', { $multiply: [{ $ifNull: ['$claimGraceDays', DEFAULT_CLAIM_GRACE_DAYS] }, DAY_MS] }],
+    };
     const updated = await this.model.findOneAndUpdate(
       {
         _id: id,
         status: 'active',
         $expr: {
           $and: [
+            { $lt: [now, claimBy] },
             withinRequiredCeiling('$granted.credits', credits, '$pool.maxCredits'),
             withinOptionalCeiling('$granted.claims', 1, '$pool.maxClaims'),
           ],

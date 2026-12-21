@@ -47,6 +47,7 @@ const KNOWN_PERMISSION_CONSTANTS = new Set([
   'ADMIN_USERS_BULK_ROUTE_PERMISSIONS',
   'EMAIL_CAMPAIGNS_MANAGE',
   'EMAIL_CAMPAIGNS_SEND',
+  'EMAIL_CAMPAIGNS_BROAD_SEND',
 ]);
 
 /** The methods a route's `adminApi` declarations put on support:read, alone or in an any-of list. */

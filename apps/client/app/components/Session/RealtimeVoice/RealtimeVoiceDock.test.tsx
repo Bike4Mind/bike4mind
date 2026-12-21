@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   startCall: vi.fn(),
   enabled: { current: true },
   mobile: { current: true },
+  voices: { current: null as null | readonly RealtimeVoiceOption[] },
 }));
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post, put: h.put } }));
@@ -32,11 +33,12 @@ vi.mock('./useStartRealtimeCall', () => ({
   useStartRealtimeCall: () => ({ startCall: h.startCall, creditsModal: null }),
 }));
 vi.mock('./RealtimeVoiceGlow', () => ({ RealtimeVoiceGlow: () => <div data-testid="realtime-voice-glow" /> }));
+vi.mock('./useRealtimeVoices', () => ({ useRealtimeVoices: () => h.voices.current }));
 
 import { CALL_DOCK_ATTR } from './callBarState';
 import { RealtimeVoiceDock, resetRealtimeVoiceSaves } from './RealtimeVoiceDock';
 import { DOCK_EXIT_MS } from './RealtimeVoiceDockView';
-import { REALTIME_VOICES, useRealtimeVoicePreference } from './realtimeVoices';
+import { DEFAULT_REALTIME_VOICES, useRealtimeVoicePreference, type RealtimeVoiceOption } from './realtimeVoices';
 import { useRealtimeVoiceStore } from './useRealtimeVoice';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -66,6 +68,7 @@ const IDLE = {
 beforeEach(() => {
   h.enabled.current = true;
   h.mobile.current = true;
+  h.voices.current = DEFAULT_REALTIME_VOICES;
   h.startCall.mockClear();
   h.setCurrentUser.mockClear();
   h.put.mockReset();
@@ -175,7 +178,7 @@ describe('RealtimeVoiceDock', () => {
     useRealtimeVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), canPickVoice: true, switchVoice });
     renderDock();
     fireEvent.click(screen.getByTestId('realtime-voice-dock-settings-btn'));
-    const [, sarah, river] = REALTIME_VOICES;
+    const [, sarah, river] = DEFAULT_REALTIME_VOICES;
     const pick = (id: string | null, restMs: number) => {
       fireEvent.click(screen.getByTestId(`realtime-voice-option-${id}`));
       act(() => {
@@ -204,7 +207,7 @@ describe('RealtimeVoiceDock', () => {
   });
 
   describe('saving the pick', () => {
-    const [, sarah, river] = REALTIME_VOICES;
+    const [, sarah, river] = DEFAULT_REALTIME_VOICES;
     const PUT_URL = '/api/users/u-1/update';
     let switchVoice: ReturnType<typeof vi.fn>;
     let real: ReturnType<typeof useRealtimeVoiceStore.getState>;
@@ -356,5 +359,20 @@ describe('RealtimeVoiceDock', () => {
     useRealtimeVoiceStore.setState({ canPickVoice: false });
     renderDock();
     expect(screen.queryByTestId('realtime-voice-dock-settings-btn')).toBeNull();
+  });
+
+  it('offers the voices the server lists, and treats a pick no longer listed as the agent voice', () => {
+    const nova: RealtimeVoiceOption = { id: 'nova-id', name: 'Nova', label: 'Nova', description: 'Calm', hue: 300 };
+    h.voices.current = [DEFAULT_REALTIME_VOICES[0], nova];
+    useRealtimeVoicePreference.getState().setVoiceId(DEFAULT_REALTIME_VOICES[1].id);
+    useRealtimeVoiceStore.setState({ phase: 'connected', connectedAt: Date.now(), canPickVoice: true });
+    renderDock();
+    fireEvent.click(screen.getByTestId('realtime-voice-dock-settings-btn'));
+
+    expect(screen.getByTestId('realtime-voice-option-nova-id')).toBeInTheDocument();
+    expect(screen.queryByTestId(`realtime-voice-option-${DEFAULT_REALTIME_VOICES[1].id}`)).toBeNull();
+    expect(screen.getByTestId('realtime-voice-option-default')).toHaveAttribute('aria-pressed', 'true');
+
+    act(() => useRealtimeVoicePreference.getState().setVoiceId(null));
   });
 });

@@ -76,6 +76,7 @@ import {
   type NestedSecretGroup,
 } from './nestedSettingSecrets';
 import { ReleaseNotesConfigSchema } from './releaseNotes';
+import { DEFAULT_REALTIME_VOICES_SETTING, RealtimeVoicesSettingSchema } from './realtimeVoices';
 import {
   DEFAULT_STUDIO_RENDER_PRICING,
   StudioRenderPricingSchema,
@@ -526,6 +527,9 @@ export const SettingKeySchema = z.enum([
   'apiKeyUntrustedTokensPerMin',
   'apiKeyUntrustedMaxConcurrent',
   'gearRewardMinAccountAgeDays',
+  'gearPromotionMaxCredits',
+  'gearPromotionMaxPool',
+  'gearPromotionDefaultMinSeconds',
   'usagePatternSignalsEnabled',
   'usagePatternSignalsConfig',
   'abuseAssessmentEnabled',
@@ -755,6 +759,7 @@ export const SettingKeySchema = z.enum([
   'voiceV2Enabled',
   'voiceRealtimeEnabled',
   'voiceRealtimeAgentId',
+  'voiceRealtimeVoices',
   'elevenLabsServerApiKey',
   'elevenLabsMusicConcurrencyLimit',
   'elevenLabsSoundConcurrencyLimit',
@@ -2639,6 +2644,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'elevenLabsPlanAgentMinutes', order: 12 },
       { key: 'voiceRealtimeEnabled', order: 13 },
       { key: 'voiceRealtimeAgentId', order: 14 },
+      { key: 'voiceRealtimeVoices', order: 15 },
     ],
   },
   XAI: {
@@ -5536,6 +5542,38 @@ export const settingsMap = {
     int: true,
     description:
       'Account age, in days, before a verified account can claim Gears credit rewards. 0 lets new accounts claim at once. The Gears page quotes this value.',
+    category: 'Users',
+  }),
+  // Campaign bonuses (gear promotions): limits the admin API checks when a bonus is written or
+  // activated. See apps/client/server/services/gears/promotionAdmin.ts.
+  gearPromotionMaxCredits: makeNumberSetting({
+    key: 'gearPromotionMaxCredits',
+    name: 'Campaign Bonus Maximum per Person (credits)',
+    defaultValue: 10_000,
+    min: 1,
+    max: 1_000_000,
+    int: true,
+    description: 'The most credits one campaign bonus can pay one person.',
+    category: 'Users',
+  }),
+  gearPromotionMaxPool: makeNumberSetting({
+    key: 'gearPromotionMaxPool',
+    name: 'Campaign Bonus Maximum Spend (credits)',
+    defaultValue: 0,
+    min: 0,
+    int: true,
+    description:
+      "Optional safety ceiling on one campaign bonus's computed max spend (recipients x bonus). A bonus over it cannot be activated. 0 turns it off.",
+    category: 'Users',
+  }),
+  gearPromotionDefaultMinSeconds: makeNumberSetting({
+    key: 'gearPromotionDefaultMinSeconds',
+    name: 'Campaign Bonus Default Minimum Call Length (seconds)',
+    defaultValue: 30,
+    min: 1,
+    max: 3600,
+    int: true,
+    description: 'The minimum call length a new voice-call campaign bonus starts with.',
     category: 'Users',
   }),
   allowOpenRegistration: makeBooleanSetting({
@@ -8571,6 +8609,20 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 18,
+  }),
+  // Not userReadable: users get the list through /api/voice/realtime/voices, which drops the voices the
+  // agent cannot speak in.
+  voiceRealtimeVoices: makeObjectSetting({
+    key: 'voiceRealtimeVoices',
+    name: 'Realtime Voice Call Voices',
+    hideFromSettingsList: true, // has its own admin UI (Voice tab)
+    defaultValue: DEFAULT_REALTIME_VOICES_SETTING,
+    description:
+      "The voices offered on realtime voice calls: the agent's own voice, then the voices a call may move to. A voice is offered only while it is enabled and its label is among the agent's supported voices.",
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 19,
+    schema: RealtimeVoicesSettingSchema,
   }),
   elevenLabsServerApiKey: makeStringSetting({
     key: 'elevenLabsServerApiKey',

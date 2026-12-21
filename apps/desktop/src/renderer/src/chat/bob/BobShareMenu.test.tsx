@@ -86,4 +86,18 @@ describe('BobShareMenu on a comparison', () => {
       'https://app.example.com/p/u/u1/c'
     );
   });
+
+  it('opens its actions from a Share icon button', async () => {
+    const publish = vi.fn(async () => ({
+      ok: true as const,
+      share: { url: 'https://app.example.com/p/u/u1/c', visibility: 'private' as const, republished: false },
+    }));
+    await mount(<BobShareMenu publish={publish} testId="bob-compare-share" />);
+    const trigger = byTestId('bob-compare-share-trigger');
+    expect(trigger?.getAttribute('aria-label')).toBe('Share');
+    await act(async () => trigger?.click());
+    expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+    expect(byTestId('bob-compare-share-btn')?.textContent).toBe('Prepare web copy');
+    expect(byTestId('bob-compare-share-copy-btn')).toBeNull();
+  });
 });

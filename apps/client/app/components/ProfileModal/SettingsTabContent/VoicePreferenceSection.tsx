@@ -26,9 +26,10 @@ import StopIcon from '@mui/icons-material/Stop';
 import { AVAILABLE_TTS_VOICES, type TtsBase64Response } from '@bike4mind/common';
 import { toPlayableAudio } from '@client/app/utils/generatedAudio';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
-import { REALTIME_VOICES, resolveSavedVoiceId } from '@client/app/components/Session/RealtimeVoice/realtimeVoices';
+import { resolveSavedVoiceId } from '@client/app/components/Session/RealtimeVoice/realtimeVoices';
 import { cleanSpokenName } from '@client/app/components/Session/RealtimeVoice/callIntro';
 import { useRealtimeVoiceStore } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoice';
+import { useRealtimeVoices } from '@client/app/components/Session/RealtimeVoice/useRealtimeVoices';
 import { optionKey, useVoiceSample } from '@client/app/components/Session/RealtimeVoice/useVoiceSample';
 
 const NO_SAMPLE_HINT = 'No sample for this voice. Start a call to hear it.';
@@ -50,6 +51,7 @@ const VoicePreferenceSection = () => {
   const setSamplePlaying = useRealtimeVoiceStore(s => s.setSamplePlaying);
   const { playingKey: playingSampleKey, play: playSample, stop: stopSample } = useVoiceSample(setSamplePlaying);
   const realtimeEnabled = !!useGetSettingsValue('voiceRealtimeEnabled');
+  const realtimeVoices = useRealtimeVoices();
   const [sampleText, setSampleText] = useState(DEFAULT_SAMPLE_TEXT);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
@@ -101,7 +103,7 @@ const VoicePreferenceSection = () => {
 
       setCurrentUser(response.data);
 
-      const voice = REALTIME_VOICES.find(option => option.id === (newValue || null));
+      const voice = realtimeVoices.find(option => option.id === (newValue || null));
       if (newValue) {
         toast.success(`Live call voice updated to ${voice?.name}`);
       } else {
@@ -312,9 +314,9 @@ const VoicePreferenceSection = () => {
 
   const selectedVoice = currentUser?.preferredVoice || '';
   const selectedVoiceInfo = AVAILABLE_TTS_VOICES.find(voice => voice.value === selectedVoice);
-  const savedRealtimeVoiceId = resolveSavedVoiceId(currentUser?.preferredRealtimeVoice);
+  const savedRealtimeVoiceId = resolveSavedVoiceId(currentUser?.preferredRealtimeVoice, realtimeVoices);
   const selectedRealtimeVoice = savedRealtimeVoiceId ?? '';
-  const selectedRealtimeOption = REALTIME_VOICES.find(voice => voice.id === savedRealtimeVoiceId) ?? REALTIME_VOICES[0];
+  const selectedRealtimeOption = realtimeVoices.find(voice => voice.id === savedRealtimeVoiceId) ?? realtimeVoices[0];
   const sampleUrl = selectedRealtimeOption.sampleUrl;
   const isSamplePlaying = playingSampleKey === optionKey(selectedRealtimeOption.id);
 
@@ -496,7 +498,7 @@ const VoicePreferenceSection = () => {
                       sx={{ minWidth: '200px', maxWidth: { sm: '300px' } }}
                       startDecorator={isSavingRealtime && <CircularProgress size="sm" />}
                     >
-                      {REALTIME_VOICES.map(voice => (
+                      {realtimeVoices.map(voice => (
                         <Option
                           key={voice.id ?? 'default'}
                           value={voice.id ?? ''}

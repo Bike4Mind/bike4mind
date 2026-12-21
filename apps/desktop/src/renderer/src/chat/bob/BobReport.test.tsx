@@ -358,6 +358,25 @@ describe('BobReport', () => {
     expect(byTestId('bob-download-saved')?.textContent).toBe('Saved');
   });
 
+  it('renders the actions into the given target instead of above the title', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    await mount(<BobReport runId={RUN_ID} api={fakeApi()} actionsTarget={target} />);
+    await flush();
+    const actions = byTestId('bob-report-actions');
+    expect(actions).not.toBeNull();
+    expect(target.contains(actions)).toBe(true);
+    expect(byTestId('bob-report')?.contains(actions)).toBe(false);
+    expect(target.querySelector('[data-testid="bob-download-md-btn"]')).not.toBeNull();
+    target.remove();
+  });
+
+  it('keeps the actions inline above the title when there is no target', async () => {
+    await mount(<BobReport runId={RUN_ID} api={fakeApi()} />);
+    await flush();
+    expect(byTestId('bob-report')?.contains(byTestId('bob-report-actions'))).toBe(true);
+  });
+
   it('offers no share or download on a run that did not finish', async () => {
     const api = fakeApi({
       report: vi.fn(async () => ({
