@@ -24,12 +24,11 @@ describe('LoopPolicyStore', () => {
     expect(await new LoopPolicyStore(file).policies('hosted')).toEqual([]);
   });
 
-  it('records each stage fingerprint once, and withdraws the approval when one differs', async () => {
+  it('records the first claim, and withdraws the approval when a recorded stage differs', async () => {
     const file = memoryFile();
     const store = new LoopPolicyStore(file);
     await store.approve('hosted', policy);
     expect(await store.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(true);
-    expect(await store.matchesApproval('hosted', 'l1', 'review', 'b')).toBe(true);
     const reloaded = new LoopPolicyStore(file);
     expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(true);
     expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'changed')).toBe(false);
@@ -37,6 +36,31 @@ describe('LoopPolicyStore', () => {
     expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(false);
     await reloaded.approve('hosted', policy);
     expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'changed')).toBe(true);
+  });
+
+  it('withdraws the approval at the first claim of a stage not seen under it', async () => {
+    const store = new LoopPolicyStore(memoryFile());
+    await store.approve('hosted', policy);
+    expect(await store.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(true);
+    expect(await store.matchesApproval('hosted', 'l1', 'review', 'goal-edited')).toBe(false);
+    expect(await store.policies('hosted')).toEqual([]);
+  });
+
+  it('after re-approval, trusts each stage as it was at its withdrawal, so stages do not ask in turn', async () => {
+    const file = memoryFile();
+    const store = new LoopPolicyStore(file);
+    await store.approve('hosted', policy);
+    expect(await store.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(true);
+    expect(await store.matchesApproval('hosted', 'l1', 'review', 'b')).toBe(false);
+    await store.approve('hosted', policy);
+    const reloaded = new LoopPolicyStore(file);
+    expect(await reloaded.matchesApproval('hosted', 'l1', 'review', 'b')).toBe(true);
+    expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'a')).toBe(true);
+    expect(await reloaded.matchesApproval('hosted', 'l1', 'ship', 'c')).toBe(false);
+    await reloaded.revoke('hosted', 'l1');
+    await reloaded.approve('hosted', policy);
+    expect(await reloaded.matchesApproval('hosted', 'l1', 'build', 'x')).toBe(true);
+    expect(await reloaded.matchesApproval('hosted', 'l1', 'review', 'b')).toBe(false);
   });
 
   it('asks again for a loop approved before approvals were tied to what it runs', async () => {
