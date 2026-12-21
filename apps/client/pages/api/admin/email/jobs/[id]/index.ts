@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
 import {
   ApiKeyScope,
@@ -11,8 +12,9 @@ import {
   findEmailVariableKeyConflicts,
 } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
+import { campaignSubjectSource } from '@bike4mind/server-utils/email/campaignContent';
 import { jobVariablesToRecord } from '@bike4mind/server-utils/email/renderCampaign';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
@@ -103,7 +105,27 @@ const handler = adminApi({
       throw new BadRequestError('Cannot update campaign while sending is in progress');
     }
 
-    const parsedBody = updateBodySchema.safeParse(req.body);
+    const savedVariables = jobVariablesToRecord(existing.variables);
+    const savedComputedVariables = (existing.computedVariables ?? []).map(({ key, kind, offsetHours }) => ({
+      key,
+      kind,
+      offsetHours,
+    }));
+    const body: unknown = req.body;
+    // A saved variable may predate the current reserved keys. Exact echoes from the editor can be
+    // skipped, while new or changed values still go through the strict schema below.
+    const update =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? {
+            ...body,
+            ...('variables' in body && isDeepStrictEqual(body.variables, savedVariables) && { variables: undefined }),
+            ...('computedVariables' in body &&
+              isDeepStrictEqual(body.computedVariables, savedComputedVariables) && {
+                computedVariables: undefined,
+              }),
+          }
+        : body;
+    const parsedBody = updateBodySchema.safeParse(update);
     if (!parsedBody.success) {
       const issue = parsedBody.error.issues[0];
       const where = issue?.path.length ? `${issue.path.join('.')}: ` : '';
@@ -113,8 +135,8 @@ const handler = adminApi({
       parsedBody.data;
     // A partial update is checked against the stored half it leaves in place.
     const conflicts = findEmailVariableKeyConflicts(
-      variables ?? jobVariablesToRecord(existing.variables),
-      computedVariables ?? existing.computedVariables
+      variables ?? savedVariables,
+      computedVariables ?? savedComputedVariables
     );
     if (conflicts.length > 0) {
       throw new BadRequestError(`Variable set both as a value and as a computed rule: ${conflicts.join(', ')}`);
@@ -125,11 +147,11 @@ const handler = adminApi({
     // differs from the stored one counts.
     // Unchanged content fields are also left out of the write, so a metadata save cannot put back a stale
     // copy over a content save that landed after this request read the job.
-    const subjectChanged = subject !== undefined && subject !== (existing.subject ?? '');
-    const variablesChanged =
-      variables !== undefined && !sameVariables(variables, jobVariablesToRecord(existing.variables));
+    const subjectChanged =
+      subject !== undefined && campaignSubjectSource(subject, '') !== campaignSubjectSource(existing.subject, '');
+    const variablesChanged = variables !== undefined && !sameVariables(variables, savedVariables);
     const computedChanged =
-      computedVariables !== undefined && !sameComputedVariables(computedVariables, existing.computedVariables);
+      computedVariables !== undefined && !sameComputedVariables(computedVariables, savedComputedVariables);
     const changesContent = subjectChanged || variablesChanged || computedChanged;
     if (changesContent && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
       assertMayChangeLiveCampaignContent(campaignSenderOf(req));
@@ -166,7 +188,13 @@ const handler = adminApi({
       ...(isTestMode !== undefined && { isTestMode }),
       ...(testEmailAddresses !== undefined && { testEmailAddresses }),
     };
-    const updated = await emailJobRepository.update({ id, ...changes });
+    const guardWrite = changesContent || changesSendTarget;
+    const updated = guardWrite
+      ? await emailJobRepository.updateIfCurrent(existing, changes)
+      : await emailJobRepository.update({ id, ...changes });
+    if (guardWrite && !updated) {
+      throw new ConflictError('The campaign changed while it was being saved. Reload it before saving again.');
+    }
 
     await recordAdminActionFromRequest(req, {
       action: 'email.job.updated',

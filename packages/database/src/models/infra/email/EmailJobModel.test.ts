@@ -29,6 +29,40 @@ const createJob = (status: EmailJobStatus) =>
     createdBy: 'admin-1',
   });
 
+describe('EmailJobRepository.updateIfCurrent', () => {
+  it('refuses to write draft content after the scheduler claims the job', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const originalRevision = new Date('2026-01-01T00:00:00Z');
+    await EmailJob.updateOne({ _id: job.id }, { $set: { updatedAt: originalRevision } }, { timestamps: false });
+    const draft = (await emailJobRepository.findById(job.id))!;
+
+    const scheduled = await emailJobRepository.claimForSchedule(job.id, draft.updatedAt, {});
+    expect(scheduled?.updatedAt.getTime()).toBeGreaterThan(originalRevision.getTime());
+    expect(await emailJobRepository.updateIfCurrent(draft, { subject: 'Late edit' })).toBeNull();
+    expect((await emailJobRepository.findById(job.id))?.subject).toBeUndefined();
+  });
+
+  it('refuses a same-status update after a manual send claim', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const draft = (await emailJobRepository.findById(job.id))!;
+    const sending = await emailJobRepository.claimForSending(job.id);
+    expect(sending?.status).toBe(draft.status);
+    expect(await emailJobRepository.updateIfCurrent(draft, { subject: 'Late edit' })).toBeNull();
+  });
+
+  it('accepts a legacy job without a timestamp once and rejects that same stale snapshot', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    await EmailJob.updateOne({ _id: job.id }, { $unset: { updatedAt: '' } }, { timestamps: false });
+    const draft = (await emailJobRepository.findById(job.id))!;
+    expect(draft.updatedAt).toBeUndefined();
+
+    const updated = await emailJobRepository.updateIfCurrent(draft, { subject: 'First edit' });
+    expect(updated?.subject).toBe('First edit');
+    expect(updated?.updatedAt).toBeInstanceOf(Date);
+    expect(await emailJobRepository.updateIfCurrent(draft, { subject: 'Late edit' })).toBeNull();
+  });
+});
+
 describe('EmailJobRepository.claimForStart', () => {
   it('moves a draft job to queued and records who started it', async () => {
     const job = await createJob(EmailJobStatus.DRAFT);

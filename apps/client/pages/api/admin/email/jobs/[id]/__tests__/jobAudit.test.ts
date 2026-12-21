@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   audit: vi.fn(),
   findById: vi.fn(),
   update: vi.fn(),
+  updateIfCurrent: vi.fn(),
   claimForSchedule: vi.fn(),
   create: vi.fn(),
   claimForSending: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('@bike4mind/database', () => ({
   emailJobRepository: {
     findById: h.findById,
     update: h.update,
+    updateIfCurrent: h.updateIfCurrent,
     claimForSchedule: h.claimForSchedule,
     create: h.create,
     claimForSending: h.claimForSending,
@@ -92,6 +94,10 @@ beforeEach(() => {
   h.audit.mockResolvedValue(null);
   h.findById.mockResolvedValue(draftJob);
   h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...draftJob, ...input }));
+  h.updateIfCurrent.mockImplementation(async (existing: typeof draftJob, input: Record<string, unknown>) => ({
+    ...existing,
+    ...input,
+  }));
   h.claimForSchedule.mockImplementation(async (_id: string, _at: Date, input: Record<string, unknown>) => ({
     ...draftJob,
     status: 'scheduled',
@@ -346,13 +352,22 @@ describe('PUT /api/admin/email/jobs/:id', () => {
       target: { kind: 'settings', id: 'job-1' },
       details: { updatedFields: ['name', 'subject'] },
     });
-    expect(h.update.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
+    expect(h.updateIfCurrent.mock.invocationCallOrder[0]).toBeLessThan(h.audit.mock.invocationCallOrder[0]);
+  });
+
+  it('answers 409 and does not audit an edit when the checked campaign state is stale', async () => {
+    h.updateIfCurrent.mockResolvedValueOnce(null);
+
+    await expect(call(updateHandler, 'PUT', { subject: 'New subject' })).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.updateIfCurrent).toHaveBeenCalledExactlyOnceWith(draftJob, { subject: 'New subject' });
+    expect(h.update).not.toHaveBeenCalled();
+    expect(h.audit).not.toHaveBeenCalled();
   });
 
   it('clears a stored subject override when sent an empty subject', async () => {
     await call(updateHandler, 'PUT', { subject: '' });
 
-    expect(h.update.mock.calls[0][0]).toMatchObject({ subject: '' });
+    expect(h.updateIfCurrent.mock.calls[0][1]).toMatchObject({ subject: '' });
   });
 
   it('changes the template and takes its category', async () => {
@@ -362,7 +377,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
     await call(updateHandler, 'PUT', { templateId });
 
     expect(h.findTemplate).toHaveBeenCalledWith(templateId);
-    expect(h.update.mock.calls[0][0]).toMatchObject({ templateId, category: 'marketing' });
+    expect(h.updateIfCurrent.mock.calls[0][1]).toMatchObject({ templateId, category: 'marketing' });
   });
 
   it('answers 404 for a missing template, and rejects a malformed id, without saving', async () => {
@@ -370,6 +385,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
     await expect(call(updateHandler, 'PUT', { templateId: 'b'.repeat(24) })).rejects.toThrow('Template not found');
     await expect(call(updateHandler, 'PUT', { templateId: 'tpl-2' })).rejects.toThrow('Invalid request body');
     expect(h.update).not.toHaveBeenCalled();
+    expect(h.updateIfCurrent).not.toHaveBeenCalled();
   });
 
   it('refuses subject and variable edits while a started campaign is queued or processing', async () => {
@@ -386,6 +402,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
       ).rejects.toThrow('Cannot change the subject or variables');
     }
     expect(h.update).not.toHaveBeenCalled();
+    expect(h.updateIfCurrent).not.toHaveBeenCalled();
   });
 
   it('still accepts subject edits on a scheduled campaign', async () => {
@@ -393,7 +410,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
 
     await call(updateHandler, 'PUT', { subject: 'New subject' });
 
-    expect(h.update.mock.calls[0][0]).toMatchObject({ subject: 'New subject' });
+    expect(h.updateIfCurrent.mock.calls[0][1]).toMatchObject({ subject: 'New subject' });
   });
 
   it('refuses a template change on a scheduled campaign', async () => {
@@ -404,6 +421,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
     );
     expect(h.findTemplate).not.toHaveBeenCalled();
     expect(h.update).not.toHaveBeenCalled();
+    expect(h.updateIfCurrent).not.toHaveBeenCalled();
   });
 
   it('saves variables and computed variables', async () => {
@@ -411,7 +429,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
 
     await call(updateHandler, 'PUT', { variables: { promoCode: 'SAVE10' }, computedVariables });
 
-    expect(h.update.mock.calls[0][0]).toMatchObject({ variables: { promoCode: 'SAVE10' }, computedVariables });
+    expect(h.updateIfCurrent.mock.calls[0][1]).toMatchObject({ variables: { promoCode: 'SAVE10' }, computedVariables });
   });
 
   it.each([
@@ -422,6 +440,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
   ])('rejects %s without saving', async (_label, body) => {
     await expect(call(updateHandler, 'PUT', body)).rejects.toThrow('Invalid request body');
     expect(h.update).not.toHaveBeenCalled();
+    expect(h.updateIfCurrent).not.toHaveBeenCalled();
   });
 
   it('names the failing field in the 400 message', async () => {
@@ -452,10 +471,14 @@ describe('PUT /api/admin/email/jobs/:id', () => {
   it('keeps a content save that lands after an overlapping rename read the job', async () => {
     const readByRename = { ...draftJob, subject: 'Old' };
     let stored: Record<string, unknown> = { ...readByRename };
-    h.update.mockImplementation(async (changes: Record<string, unknown>) => {
+    const write = (changes: Record<string, unknown>) => {
       stored = { ...stored, ...changes };
       return stored;
-    });
+    };
+    h.update.mockImplementation(async (changes: Record<string, unknown>) => write(changes));
+    h.updateIfCurrent.mockImplementation(async (_existing: unknown, changes: Record<string, unknown>) =>
+      write(changes)
+    );
 
     h.findById.mockResolvedValueOnce({ ...stored });
     await call(updateHandler, 'PUT', { subject: 'New' });
@@ -472,5 +495,6 @@ describe('PUT /api/admin/email/jobs/:id', () => {
       call(updateHandler, 'PUT', { computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 1 }] })
     ).rejects.toThrow('both as a value and as a computed rule: ends');
     expect(h.update).not.toHaveBeenCalled();
+    expect(h.updateIfCurrent).not.toHaveBeenCalled();
   });
 });

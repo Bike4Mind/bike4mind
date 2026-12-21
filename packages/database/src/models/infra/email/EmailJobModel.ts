@@ -154,6 +154,24 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     super(model);
   }
 
+  /** Edits approved content or audience only while the same job state still holds. */
+  async updateIfCurrent(
+    expected: Pick<IEmailJobDocument, 'id' | 'status' | 'updatedAt'>,
+    updates: Partial<IEmailJob>
+  ): Promise<IEmailJobDocument | null> {
+    return this._plainUpdate(
+      {
+        _id: expected.id,
+        status: expected.status,
+        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        // MongoDB matches both null and a missing field in a legacy record.
+        updatedAt: expected.updatedAt ?? null,
+      },
+      { ...updates },
+      { runValidators: true }
+    );
+  }
+
   /** Whether a scheduled, queued or sending campaign uses this template, so its content is already approved. */
   async hasLiveJobForTemplate(templateId: string): Promise<boolean> {
     const live = await this.model.exists({

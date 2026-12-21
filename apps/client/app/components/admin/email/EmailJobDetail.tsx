@@ -1,4 +1,5 @@
 import { useState, useEffect, type ReactNode, useMemo, useRef } from 'react';
+import isEqual from 'lodash/isEqual';
 import {
   Box,
   Button,
@@ -593,12 +594,14 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const isSaving = createMutation.isPending || updateMutation.isPending || savingReward;
   // Save & Send, Schedule and the confirm's button all wait while any save or send is in flight.
   const isSendBusy = isSaving || sendMutation.isPending || scheduleMutation.isPending || testSendMutation.isPending;
+  const canSaveJobVariables =
+    !jobVariablesErrors(formData.jobVariables).any || (job && isEqual(formData.jobVariables, jobVariablesFromJob(job)));
   const canSave =
     formData.name &&
     formData.templateId &&
     (formData.recipientType !== 'specific_emails' || parseEmailList(formData.specificEmails).length > 0) &&
     (!formData.isTestMode || parseTestEmails().length > 0) &&
-    !jobVariablesErrors(formData.jobVariables).any;
+    canSaveJobVariables;
 
   // A saved campaign sends only after a preview of it; a new one is saved as part of Save & Send.
   const previewCurrent = Boolean(!isEditing || (!hasUnsavedChanges && previewReady));

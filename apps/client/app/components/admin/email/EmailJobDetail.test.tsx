@@ -523,6 +523,29 @@ describe('EmailJobDetail', () => {
       expect(screen.getByRole('button', { name: /^Save$/ })).toBeDisabled();
     });
 
+    it('allows a scheduled rename with saved reserved variables and still blocks edits to them', async () => {
+      m.job = {
+        ...m.job,
+        status: EmailJobStatus.SCHEDULED,
+        variables: { bonusEndsAt: 'Saved text' },
+        computedVariables: [{ key: 'bonusClaimBy', kind: 'offerEndsAt', offsetHours: 48 }],
+      };
+      m.update.mockResolvedValue({});
+      renderDetail('job1');
+      const save = screen.getByRole('button', { name: /^Save$/ });
+
+      expect(screen.getByTestId('email-job-variable-key-0')).toHaveValue('bonusEndsAt');
+      fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
+      expect(save).toBeEnabled();
+      fireEvent.click(save);
+      await waitFor(() =>
+        expect(m.update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'Renamed' }))
+      );
+
+      fireEvent.change(screen.getByTestId('email-job-variable-value-0'), { target: { value: 'Different value' } });
+      expect(save).toBeDisabled();
+    });
+
     it('clears a stored subject override on save', async () => {
       m.job = { ...m.job, subject: 'Old override' };
       m.update.mockResolvedValue({});
