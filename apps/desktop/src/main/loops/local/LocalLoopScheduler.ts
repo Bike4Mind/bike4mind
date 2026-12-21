@@ -33,7 +33,7 @@ import type {
 } from '@shared/localLoops';
 import { parsePullRequestUrl } from '@shared/pullRequest';
 import type { GhRunner } from '../../pr/gh';
-import { admit, type BudgetSettings, type MachineSample } from '../budget';
+import { admit, BUDGET, type BudgetSettings, type MachineSample } from '../budget';
 import type { SmokeDeps } from '../guards';
 import {
   afterMergeChecks,
@@ -119,7 +119,10 @@ const ERROR_STREAK_LIMIT = 3;
 /** A stream error this soon after the machine wakes is the sleep's doing (dropped connections), not the run's (ms). */
 const WAKE_GRACE_MS = 60_000;
 
-/** Asleep longer than this by the clock while the watchdog still ticks means powerMonitor's resume was missed (ms). */
+/**
+ * Asleep longer than this by the clock while the watchdog still ticks, with the user at the machine, means
+ * powerMonitor's resume was missed (ms).
+ */
 export const MAX_SLEEP_MS = 2 * 60 * 60_000;
 
 interface Lane {
@@ -1059,7 +1062,12 @@ export class LocalLoopScheduler {
    * session died, and alarm on a loop with ready work and no run. Every action writes an event.
    */
   async watchdog(): Promise<void> {
-    if (this.asleepAt !== undefined && this.now() - this.asleepAt > MAX_SLEEP_MS) return this.resume();
+    if (this.asleepAt !== undefined && this.now() - this.asleepAt > MAX_SLEEP_MS) {
+      // A Power Nap dark wake runs this too, with no user input: only recent input shows the machine really woke.
+      const machine = await this.deps.machine().catch(() => undefined);
+      if (this.asleepAt !== undefined && machine && machine.sample.idleSeconds < BUDGET.idleSeconds) this.resume();
+      return;
+    }
     if (!this.running || this.asleepAt !== undefined) return;
     const { store } = this.deps;
     const now = this.now();

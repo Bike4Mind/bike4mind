@@ -993,8 +993,18 @@ describe('LocalLoopScheduler', () => {
       await settle();
       expect(chat.turns).toEqual([]);
       vi.setSystemTime(Date.now() + MAX_SLEEP_MS + 1);
+      // A dark wake: the clock moved on, but nobody has touched the machine.
       await scheduler.watchdog();
       await settle();
+      expect(chat.turns).toEqual([]);
+      const idleSeconds = sample.idleSeconds;
+      sample.idleSeconds = 5;
+      try {
+        await scheduler.watchdog();
+        await settle();
+      } finally {
+        sample.idleSeconds = idleSeconds;
+      }
       expect(chat.turns).toHaveLength(1);
       expect(scheduler.summary(store.loop('loop-1')!).asleepSince).toBeUndefined();
     });
