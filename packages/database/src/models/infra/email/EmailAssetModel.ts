@@ -9,8 +9,9 @@ import {
 } from '@bike4mind/common';
 
 /**
- * One image in the email image library. The S3 object at `key` is written before this record, so a
- * record never points at a missing object; `sha256` is unique so identical bytes resolve to one record.
+ * One image in the email image library. The S3 object at `key` is written before this record and deleted only
+ * once `purgingAt` is set, so only a purging record can point at a missing object; `sha256` is unique so
+ * identical bytes resolve to one record.
  */
 export type IEmailAsset = {
   _id: mongoose.Types.ObjectId;
@@ -131,18 +132,30 @@ export const emailAssetRepository = {
     ).lean<IEmailAsset>();
   },
 
-  /** Hide and mark as being purged, so it drops out of the list and cannot be reused while the object is deleted. */
-  async markPurging(id: string): Promise<IEmailAsset | null> {
-    await emailAssetRepository.hide(id);
+  /**
+   * Hides and marks as being purged in one write, so the image drops out of the list and cannot be reused or
+   * restored while its object is deleted. Returns the record as it was before, or null when it does not exist.
+   */
+  async markPurging(id: string, at: Date): Promise<IEmailAsset | null> {
     return EmailAsset.findOneAndUpdate(
       { _id: id },
-      { $set: { purgingAt: new Date() } },
-      { new: true, runValidators: true }
+      { $set: { hiddenAt: at, purgingAt: at } },
+      { new: false, runValidators: true }
     ).lean<IEmailAsset>();
   },
 
-  async deleteById(id: string): Promise<boolean> {
-    const result = await EmailAsset.deleteOne({ _id: id });
+  /** Undoes markPurging(id, at) when nothing was deleted yet; a no-op once another purge has re-marked it. */
+  async releasePurge(id: string, at: Date, previous: Pick<IEmailAsset, 'hiddenAt' | 'purgingAt'>): Promise<void> {
+    await EmailAsset.updateOne(
+      { _id: id, purgingAt: at },
+      { $set: { hiddenAt: previous.hiddenAt, purgingAt: previous.purgingAt } },
+      { runValidators: true }
+    );
+  },
+
+  /** Deletes the record only while it is purging, so a purge never removes a record that was released. */
+  async deletePurging(id: string): Promise<boolean> {
+    const result = await EmailAsset.deleteOne({ _id: id, purgingAt: { $ne: null } });
     return result.deletedCount === 1;
   },
 };

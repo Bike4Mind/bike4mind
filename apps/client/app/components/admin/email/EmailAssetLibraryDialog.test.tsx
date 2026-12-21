@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { EmailAssetListItem } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { api } from '@client/app/contexts/ApiContext';
-import { UndoToastProvider } from '@client/app/components/admin/shared/UndoToast';
 import EmailAssetLibraryDialog from './EmailAssetLibraryDialog';
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
@@ -45,9 +44,7 @@ const renderDialog = () => {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <CssVarsProvider theme={appTheme}>
-        <UndoToastProvider>
-          <EmailAssetLibraryDialog open onClose={onClose} onInsert={onInsert} />
-        </UndoToastProvider>
+        <EmailAssetLibraryDialog open onClose={onClose} onInsert={onInsert} />
       </CssVarsProvider>
     </QueryClientProvider>
   );
@@ -213,13 +210,29 @@ describe('EmailAssetLibraryDialog', () => {
     await waitFor(() => expect(screen.getAllByTestId('email-image-library-card')).toHaveLength(1));
     expect(api.delete).toHaveBeenCalledWith('/api/admin/email/assets/a');
     expect(screen.getByTestId('email-image-library-insert-btn')).toBeDisabled();
-    expect(screen.getByTestId('undo-toast-message')).toHaveTextContent('Image hidden from the library.');
+    expect(screen.getByTestId('email-image-library-hidden-notice')).toHaveTextContent('Image hidden from the library.');
 
     const callsBeforeUndo = getMock().mock.calls.length;
-    fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
+    fireEvent.click(screen.getByTestId('email-image-library-undo-hide-btn'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/admin/email/assets/a/restore'));
     await waitFor(() => expect(getMock().mock.calls.length).toBeGreaterThan(callsBeforeUndo));
     expect(await screen.findAllByTestId('email-image-library-card')).toHaveLength(2);
+    expect(screen.queryByTestId('email-image-library-hidden-notice')).not.toBeInTheDocument();
+  });
+
+  it('keeps the hidden notice and shows an error when Undo fails', async () => {
+    getMock().mockResolvedValue(page([item('a')]));
+    vi.mocked(api.delete).mockResolvedValue({ data: { ok: true } });
+    vi.mocked(api.post).mockRejectedValue(new Error('gone'));
+    renderDialog();
+    await openCardMenu();
+    fireEvent.click(await screen.findByTestId('email-image-library-hide-item'));
+    fireEvent.click(await screen.findByTestId('email-image-library-undo-hide-btn'));
+
+    expect(await screen.findByTestId('email-image-library-action-error')).toHaveTextContent(
+      'The image could not be restored.'
+    );
+    expect(screen.getByTestId('email-image-library-hidden-notice')).toBeInTheDocument();
   });
 
   it('keeps the card and shows an error when hiding fails', async () => {
@@ -232,7 +245,7 @@ describe('EmailAssetLibraryDialog', () => {
       'The image could not be hidden.'
     );
     expect(screen.getByTestId('email-image-library-card')).toBeInTheDocument();
-    expect(screen.queryByTestId('undo-toast-message')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('email-image-library-hidden-notice')).not.toBeInTheDocument();
   });
 
   const startDelete = async () => {

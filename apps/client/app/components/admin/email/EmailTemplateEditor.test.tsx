@@ -4,7 +4,6 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { api } from '@client/app/contexts/ApiContext';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { UndoToastProvider } from '@client/app/components/admin/shared/UndoToast';
 import EmailTemplateEditor from './EmailTemplateEditor';
 
 // The editor syncs form state from `existingTemplate` in an effect, so the mocked hooks must return
@@ -37,9 +36,7 @@ const renderEditor = () =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <CssVarsProvider theme={appTheme}>
-        <UndoToastProvider>
-          <EmailTemplateEditor templateId="t1" existingSlugs={[]} onBack={() => {}} onSaved={() => {}} />
-        </UndoToastProvider>
+        <EmailTemplateEditor templateId="t1" existingSlugs={[]} onBack={() => {}} onSaved={() => {}} />
       </CssVarsProvider>
     </QueryClientProvider>
   );

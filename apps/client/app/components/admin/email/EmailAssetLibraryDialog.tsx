@@ -32,7 +32,6 @@ import {
   LoadingState,
   RowActionsMenu,
 } from '@client/app/components/admin/shared';
-import { useUndoToast } from '@client/app/components/admin/shared/UndoToast';
 import EmailImageUploadButton, { type UploadedEmailImage } from './EmailImageUploadButton';
 
 export interface EmailAssetPage {
@@ -197,7 +196,8 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
   const [deleting, setDeleting] = useState<EmailAssetListItem | null>(null);
   const [deletePending, setDeletePending] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const showUndoToast = useUndoToast();
+  const [hidden, setHidden] = useState<EmailAssetListItem | null>(null);
+  const [undoPending, setUndoPending] = useState(false);
   const canDelete = isFullAdmin(useUser().currentUser);
 
   const query = useInfiniteQuery({
@@ -239,13 +239,22 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
       return;
     }
     removeFromCache(asset.id);
-    showUndoToast({
-      message: 'Image hidden from the library.',
-      onUndo: async () => {
-        await api.post(`/api/admin/email/assets/${asset.id}/restore`);
-        await queryClient.invalidateQueries({ queryKey: EMAIL_ASSETS_QUERY_KEY });
-      },
-    });
+    setHidden(asset);
+  };
+
+  const undoHide = async () => {
+    if (!hidden) return;
+    setUndoPending(true);
+    setActionError(null);
+    try {
+      await api.post(`/api/admin/email/assets/${hidden.id}/restore`);
+      setHidden(null);
+      await queryClient.invalidateQueries({ queryKey: EMAIL_ASSETS_QUERY_KEY });
+    } catch (error) {
+      setActionError(`The image could not be restored. ${getErrorMessage(error)}`);
+    } finally {
+      setUndoPending(false);
+    }
   };
 
   const openDelete = (asset: EmailAssetListItem) => {
@@ -409,6 +418,27 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
           />
           {(assets.length > 0 || product) && uploadButton}
         </Stack>
+        {hidden && (
+          // Inline rather than the shared undo toast: the modal's focus trap keeps keyboard focus off a toast.
+          <Alert
+            color="neutral"
+            variant="soft"
+            data-testid="email-image-library-hidden-notice"
+            endDecorator={
+              <Button
+                size="sm"
+                variant="plain"
+                loading={undoPending}
+                onClick={() => void undoHide()}
+                data-testid="email-image-library-undo-hide-btn"
+              >
+                Undo
+              </Button>
+            }
+          >
+            Image hidden from the library.
+          </Alert>
+        )}
         {actionError && (
           <Alert color="danger" variant="soft" data-testid="email-image-library-action-error">
             {actionError}

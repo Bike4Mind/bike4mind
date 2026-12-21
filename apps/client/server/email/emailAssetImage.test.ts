@@ -130,6 +130,53 @@ describe('emailImageDimensions', () => {
     expect(emailImageDimensions(jpeg, 'image/jpeg')).toEqual({ width: 900, height: 300 });
   });
 
+  // APP1 Exif segment with one IFD0 entry: Orientation (0x0112), type SHORT, count 1.
+  const exifApp1 = (orientation: number, littleEndian: boolean) => {
+    const tiff = Buffer.alloc(26);
+    if (littleEndian) {
+      tiff.write('II', 0, 'latin1');
+      tiff.writeUInt16LE(42, 2);
+      tiff.writeUInt32LE(8, 4);
+      tiff.writeUInt16LE(1, 8);
+      tiff.writeUInt16LE(0x0112, 10);
+      tiff.writeUInt16LE(3, 12);
+      tiff.writeUInt32LE(1, 14);
+      tiff.writeUInt16LE(orientation, 18);
+    } else {
+      tiff.write('MM', 0, 'latin1');
+      tiff.writeUInt16BE(42, 2);
+      tiff.writeUInt32BE(8, 4);
+      tiff.writeUInt16BE(1, 8);
+      tiff.writeUInt16BE(0x0112, 10);
+      tiff.writeUInt16BE(3, 12);
+      tiff.writeUInt32BE(1, 14);
+      tiff.writeUInt16BE(orientation, 18);
+    }
+    const data = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiff]);
+    const header = Buffer.from([0xff, 0xe1, 0x00, 0x00]);
+    header.writeUInt16BE(data.length + 2, 2);
+    return Buffer.concat([header, data]);
+  };
+
+  const jpegWithExif = (orientation: number, littleEndian: boolean) => {
+    const jpeg = makeJpeg();
+    jpeg.writeUInt16BE(300, 7);
+    jpeg.writeUInt16BE(900, 9);
+    return Buffer.concat([jpeg.subarray(0, 2), exifApp1(orientation, littleEndian), jpeg.subarray(2)]);
+  };
+
+  it.each([
+    [6, true],
+    [8, false],
+    [5, true],
+  ])('reports the displayed size of a JPEG with EXIF orientation %i (little-endian %s)', (orientation, le) => {
+    expect(emailImageDimensions(jpegWithExif(orientation, le), 'image/jpeg')).toEqual({ width: 300, height: 900 });
+  });
+
+  it.each([1, 3, 4])('keeps the stored size for EXIF orientation %i', orientation => {
+    expect(emailImageDimensions(jpegWithExif(orientation, false), 'image/jpeg')).toEqual({ width: 900, height: 300 });
+  });
+
   it('skips JPEG segments before the frame header', () => {
     const app0 = Buffer.from([0xff, 0xe0, 0x00, 0x04, 0x00, 0x00]);
     const jpeg = makeJpeg();

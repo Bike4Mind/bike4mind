@@ -3,9 +3,8 @@ import { EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { emailAssetRepository } from '@bike4mind/database/models/infra/email/EmailAssetModel';
-import { getAppFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
-import { appFileCdnPath, invalidateRouterPaths } from '@bike4mind/server-utils/services/cdn/invalidateRouterCdn';
 import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { finishEmailAssetPurge } from '@server/email/emailAssetPurge';
 import type { Request, Response } from 'express';
 
 /**
@@ -21,23 +20,24 @@ const handler = adminApi({
     const { id } = req.query;
     if (typeof id !== 'string' || !isValidObjectId(id)) return res.status(400).json({ error: 'Invalid image id' });
     const reason = parseAdminActionReason((req.body as { reason?: unknown } | undefined)?.reason);
-    const asset = await emailAssetRepository.findById(id);
+    // Marked first, so no upload of the same bytes can reuse the image once this request has claimed it. A
+    // failure after that leaves a hidden, purging record that a retry, or the next upload of the same bytes
+    // once it is stale, finishes. The audit write is strict, so a failed audit releases the mark untouched.
+    const purgingAt = new Date();
+    const asset = await emailAssetRepository.markPurging(id, purgingAt);
     if (!asset) return res.status(404).json({ error: 'Image not found' });
-
-    // Ordered so a failure at any step leaves a hidden, purging record whose object may be gone, never a
-    // listed record pointing at a missing object; a retry of the purge is safe from any step. The audit
-    // write is strict (adminAuditCatalogue), so a failed audit stops before anything is destroyed.
-    await recordAdminActionFromRequest(req, {
-      action: 'email.asset.purged',
-      target: { kind: 'settings', id: asset.key, displayName: asset.originalName ?? asset.key },
-      summary: `permanently deleted email image ${asset.key}`,
-      reason,
-    });
-    await emailAssetRepository.markPurging(id);
-    await getAppFilesStorage().deletePermanently(asset.key);
-    const cdnPath = appFileCdnPath(asset.key);
-    if (cdnPath) await invalidateRouterPaths([cdnPath], { label: 'email-asset', logger: req.logger });
-    await emailAssetRepository.deleteById(id);
+    try {
+      await recordAdminActionFromRequest(req, {
+        action: 'email.asset.purged',
+        target: { kind: 'settings', id: asset.key, displayName: asset.originalName ?? asset.key },
+        summary: `permanently deleted email image ${asset.key}`,
+        reason,
+      });
+    } catch (err) {
+      await emailAssetRepository.releasePurge(id, purgingAt, asset);
+      throw err;
+    }
+    await finishEmailAssetPurge(asset, req.logger);
     req.logger.info('Email image purged', { key: asset.key, userId: req.user.id });
     return res.status(200).json({ ok: true });
   })

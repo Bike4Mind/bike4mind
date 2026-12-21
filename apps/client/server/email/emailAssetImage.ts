@@ -132,8 +132,28 @@ export function isCompleteEmailImage(buf: Buffer, mime: EmailImageMime): boolean
   }
 }
 
+/** EXIF Orientation tag (0x0112) from an APP1 segment whose data spans [start, end); null when absent. */
+const exifOrientation = (buf: Buffer, start: number, end: number): number | null => {
+  if (end - start < 14 || buf.toString('latin1', start, start + 6) !== 'Exif\0\0') return null;
+  const tiff = start + 6;
+  const order = buf.toString('latin1', tiff, tiff + 2);
+  if (order !== 'II' && order !== 'MM') return null;
+  const u16 = (o: number) => (order === 'II' ? buf.readUInt16LE(o) : buf.readUInt16BE(o));
+  const ifd = tiff + (order === 'II' ? buf.readUInt32LE(tiff + 4) : buf.readUInt32BE(tiff + 4));
+  if (ifd + 2 > end) return null;
+  const count = u16(ifd);
+  for (let i = 0; i < count; i++) {
+    const entry = ifd + 2 + i * 12;
+    if (entry + 12 > end) return null;
+    if (u16(entry) === 0x0112) return u16(entry + 8);
+  }
+  return null;
+};
+
+// Displayed size: mail clients and browsers apply EXIF orientation, and values 5-8 turn the image a quarter.
 const jpegDimensions = (buf: Buffer): { width: number; height: number } | null => {
   let offset = 2;
+  let orientation: number | null = null;
   while (offset + 4 <= buf.length) {
     if (buf[offset] !== 0xff) return null;
     const marker = buf[offset + 1];
@@ -149,8 +169,13 @@ const jpegDimensions = (buf: Buffer): { width: number; height: number } | null =
     if (length < 2 || offset + 2 + length > buf.length) return null;
     if (isSofMarker(marker)) {
       if (length < 7) return null;
-      return { height: buf.readUInt16BE(offset + 5), width: buf.readUInt16BE(offset + 7) };
+      const height = buf.readUInt16BE(offset + 5);
+      const width = buf.readUInt16BE(offset + 7);
+      return orientation !== null && orientation >= 5 && orientation <= 8
+        ? { width: height, height: width }
+        : { width, height };
     }
+    if (marker === 0xe1 && orientation === null) orientation = exifOrientation(buf, offset + 4, offset + 2 + length);
     if (marker === 0xda) return null;
     offset += 2 + length;
   }

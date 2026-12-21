@@ -582,8 +582,8 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
                 <EmailAssetLibraryDialog open onClose={() => setLibraryOpen(false)} onInsert={handleLibraryInsert} />
               )}
               <FormHelperText>
-                Uploaded images are public and permanent. Check images before sending: only images on this site&apos;s
-                own CDN or app host pass.
+                Uploaded images are public, and deleting one breaks every email that uses it. Check images before
+                sending: only images on this site&apos;s own CDN or app host pass.
               </FormHelperText>
             </FormControl>
 

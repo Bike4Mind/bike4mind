@@ -6,6 +6,7 @@ import { createHash } from 'crypto';
 const h = vi.hoisted(() => ({
   upload: vi.fn(),
   deletePermanently: vi.fn(),
+  finishPurge: vi.fn(),
   findBySha256: vi.fn(),
   reuseExisting: vi.fn(),
   create: vi.fn(),
@@ -36,6 +37,10 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
 vi.mock('@bike4mind/database/models/infra/email/EmailAssetModel', () => ({
   emailAssetRepository: { findBySha256: h.findBySha256, reuseExisting: h.reuseExisting, create: h.create },
 }));
+vi.mock('@server/email/emailAssetPurge', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/email/emailAssetPurge')>()),
+  finishEmailAssetPurge: h.finishPurge,
+}));
 vi.mock('@bike4mind/database/infra', () => ({ adminSettingsRepository: { getSettingsValue: h.getSettingsValue } }));
 vi.mock('@bike4mind/server-utils/s3/imageModerationBudget', () => ({ reserveImageModerationCalls: h.reserve }));
 vi.mock('@bike4mind/server-utils/moderation/imageModerationIncidents', () => ({
@@ -59,6 +64,7 @@ import {
   UnsupportedImageFormatError,
 } from '@bike4mind/utils/imageModeration';
 import { EMAIL_IMAGE_WARN_BYTES } from '@server/email/emailAssetImage';
+import { EMAIL_ASSET_PURGE_STALE_MS } from '@server/email/emailAssetPurge';
 import { makeAnimatedWebp, makeJpeg, makePng, makeWebp } from '@server/email/__fixtures__/emailImages';
 
 const { default: handler, MAX_EMAIL_IMAGE_BYTES, EMAIL_IMAGE_SCAN_DEADLINE_MS } = await import('../assets');
@@ -355,8 +361,22 @@ describe('POST /api/admin/email/assets', () => {
       h.findBySha256.mockResolvedValue(existing({ purgingAt: new Date() }));
       const { res } = await post('image/png', [PNG]);
       expect(res.statusCode).toBe(409);
+      expect(h.finishPurge).not.toHaveBeenCalled();
       expect(h.reuseExisting).not.toHaveBeenCalled();
       expect(h.upload).not.toHaveBeenCalled();
+    });
+
+    it('finishes a purge that stopped partway, then stores the bytes as a new image', async () => {
+      const stale = existing({ purgingAt: new Date(Date.now() - EMAIL_ASSET_PURGE_STALE_MS - 1000) });
+      h.findBySha256.mockResolvedValue(stale);
+      h.finishPurge.mockResolvedValue(undefined);
+      const { res } = await post('image/png', [PNG]);
+      expect(res.statusCode).toBe(200);
+      expect(h.finishPurge).toHaveBeenCalledWith(stale, expect.anything());
+      expect(h.reuseExisting).not.toHaveBeenCalled();
+      expect(h.upload).toHaveBeenCalledTimes(1);
+      expect(h.create).toHaveBeenCalledTimes(1);
+      expect(h.finishPurge.mock.invocationCallOrder[0]).toBeLessThan(h.upload.mock.invocationCallOrder[0]);
     });
 
     it('409s when the image starts purging between the lookup and the reuse', async () => {

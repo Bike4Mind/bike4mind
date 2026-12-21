@@ -105,12 +105,52 @@ describe('emailAssetRepository.reuseExisting', () => {
   it('returns null for an image being purged, and restore refuses it too', async () => {
     const doc = await emailAssetRepository.create(asset());
     const id = String(doc._id);
-    const purging = await emailAssetRepository.markPurging(id);
-    expect(purging?.purgingAt).toBeInstanceOf(Date);
-    expect(purging?.hiddenAt).toBeInstanceOf(Date);
+    const at = new Date();
+    const before = await emailAssetRepository.markPurging(id, at);
+    expect(before?.purgingAt).toBeNull();
+    expect(before?.hiddenAt).toBeNull();
+    const purging = await emailAssetRepository.findById(id);
+    expect(purging?.purgingAt).toEqual(at);
+    expect(purging?.hiddenAt).toEqual(at);
 
     expect(await emailAssetRepository.reuseExisting(id, 'agents')).toBeNull();
     expect(await emailAssetRepository.restore(id)).toBeNull();
+  });
+
+  it('returns null when marking a missing image as purging', async () => {
+    expect(await emailAssetRepository.markPurging(String(new mongoose.Types.ObjectId()), new Date())).toBeNull();
+  });
+
+  it('releasePurge restores the prior state only while its own mark stands', async () => {
+    const hiddenAt = new Date('2026-01-01T00:00:00Z');
+    const doc = await emailAssetRepository.create(asset());
+    const id = String(doc._id);
+    await emailAssetRepository.hide(id);
+    await EmailAsset.updateOne({ _id: id }, { $set: { hiddenAt } });
+
+    const at = new Date();
+    const before = await emailAssetRepository.markPurging(id, at);
+    if (!before) throw new Error('missing record');
+    await emailAssetRepository.releasePurge(id, at, before);
+    const released = await emailAssetRepository.findById(id);
+    expect(released?.purgingAt).toBeNull();
+    expect(released?.hiddenAt).toEqual(hiddenAt);
+
+    const first = new Date(Date.now() - 1000);
+    await emailAssetRepository.markPurging(id, first);
+    const second = new Date();
+    await emailAssetRepository.markPurging(id, second);
+    await emailAssetRepository.releasePurge(id, first, { hiddenAt: null, purgingAt: null });
+    expect((await emailAssetRepository.findById(id))?.purgingAt).toEqual(second);
+  });
+
+  it('deletePurging deletes only a purging record', async () => {
+    const doc = await emailAssetRepository.create(asset());
+    const id = String(doc._id);
+    expect(await emailAssetRepository.deletePurging(id)).toBe(false);
+    await emailAssetRepository.markPurging(id, new Date());
+    expect(await emailAssetRepository.deletePurging(id)).toBe(true);
+    expect(await emailAssetRepository.findById(id)).toBeNull();
   });
 });
 
@@ -122,7 +162,5 @@ describe('emailAssetRepository.hide', () => {
     const second = await emailAssetRepository.hide(id);
     expect(second?.hiddenAt?.getTime()).toBe(first?.hiddenAt?.getTime());
     expect((await emailAssetRepository.restore(id))?.hiddenAt).toBeNull();
-    expect(await emailAssetRepository.deleteById(id)).toBe(true);
-    expect(await emailAssetRepository.findById(id)).toBeNull();
   });
 });

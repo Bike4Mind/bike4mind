@@ -127,7 +127,7 @@ Uploaded images are public. Anyone with the URL can open them, so do not upload 
 
 Each card in the library has an actions menu (**...**), shown when you hover over, focus or select the card:
 
-- **Hide from library** removes the image from the library list but keeps it stored, so templates and emails that already use it keep showing it. A notice offers **Undo** for a short time. Uploading the same file again also brings a hidden image back.
+- **Hide from library** removes the image from the library list but keeps it stored, so templates and emails that already use it keep showing it. A notice in the library offers **Undo** until you hide another image or close the library. Uploading the same file again also brings a hidden image back.
 - **Delete permanently** is shown to full administrators only. It asks for a reason and for the file name to be typed, then removes the image from storage. Once caches clear, which can take a few minutes, the image stops loading everywhere it is used, including emails that were already sent, so prefer **Hide from library** unless the image must not be served at all. The delete is recorded in the admin audit log.
 
 #### Checking images before sending

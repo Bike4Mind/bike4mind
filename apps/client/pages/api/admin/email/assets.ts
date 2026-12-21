@@ -10,6 +10,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { emailAssetRepository, type IEmailAsset } from '@bike4mind/database/models/infra/email/EmailAssetModel';
 import { emailAssetUrl } from '@server/email/emailAssetUrl';
+import { finishEmailAssetPurge, isStalePurge } from '@server/email/emailAssetPurge';
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { getAppFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -231,11 +232,17 @@ const handler = adminApi({
       const reuse = async (): Promise<Response | null> => {
         const existing = await emailAssetRepository.findBySha256(sha256);
         if (!existing) return null;
+        if (existing.purgingAt && isStalePurge(existing)) {
+          // A purge that stopped partway: finish it, then store these bytes as a new image.
+          req.logger.warn('Finishing an abandoned email image purge before upload', { key: existing.key });
+          await finishEmailAssetPurge(existing, req.logger);
+          return null;
+        }
         const reused = existing.purgingAt
           ? null
           : await emailAssetRepository.reuseExisting(String(existing._id), product);
         if (!reused) {
-          return res.status(409).json({ error: 'This image is being deleted. Try again in a moment.' });
+          return res.status(409).json({ error: 'This image is being deleted. Try again in a few minutes.' });
         }
         req.logger.info('Email image upload matched an existing library image', {
           key: reused.key,
@@ -257,7 +264,7 @@ const handler = adminApi({
         CacheControl: 'public, max-age=31536000, immutable',
       });
 
-      // The record is written only after the object exists, so a record never points at a missing object.
+      // The record is written only after the object exists, so only a purging record can point at a missing object.
       let asset: IEmailAsset;
       try {
         asset = await emailAssetRepository.create({
