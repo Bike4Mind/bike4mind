@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
-import { test, expect, openPageAs } from './fixtures';
+import { test, expect } from './fixtures';
 import { TIMEOUTS } from './constants';
 import { apiCreateThrowawayUser } from './helpers/api';
-import { getTestUsers } from './helpers/test-users';
+import { cleanupOAuthClient } from './helpers/oauth-clients';
 
 // Per-client roles: an admin defines a role on an OAuth client, assigns it from a user's profile,
 // sees the holder on the client, then removes the assignment and the role.
@@ -91,15 +91,8 @@ test.describe.serial('Admin - OAuth client roles', () => {
 
   test.afterAll(async ({ browser, baseURL }) => {
     if (!clientId) return;
-    const { page, close } = await openPageAs(browser, baseURL, getTestUsers().admin);
-    try {
-      await page.goto('/admin?tab=oauth-clients');
-      await page.getByTestId(`oauth-client-toggle-${clientId}`).click({ timeout: TIMEOUTS.NAVIGATION });
-      await page.getByTestId('oauth-client-deactivate-modal-reason-input-preset-0').click();
-      await page.getByTestId('oauth-client-deactivate-confirm-btn').click();
-      await expect(page.getByTestId(`oauth-client-toggle-${clientId}`)).not.toBeChecked();
-    } finally {
-      await close();
-    }
+    // Room for a fresh admin page to hydrate and list the clients on a loaded stage.
+    test.setTimeout(2 * TIMEOUTS.TEST);
+    await cleanupOAuthClient(browser, baseURL, clientId);
   });
 });
