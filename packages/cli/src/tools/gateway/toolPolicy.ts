@@ -48,14 +48,15 @@ export function canTrustTool(descriptor: ToolDescriptor | undefined): boolean {
 const AUTO_ACCEPT_EDIT_SOURCES: ReadonlySet<ToolSource['kind']> = new Set(['core', 'cli']);
 
 /**
- * Whether auto-accept mode (Shift+Tab) may skip this tool's prompt: every prompt_default tool
- * except a plugin's (a plugin cannot skip its first prompt, see categoryCeiling), plus a core
+ * Whether auto-accept mode (Shift+Tab) may skip this tool's prompt: every resolved
+ * prompt_default tool except a plugin's (a plugin cannot skip its first prompt, see
+ * categoryCeiling; an unresolved tool may be one a hot-reload just removed), plus a core
  * file edit that declares `writePathArg`, which the gateway checkpoints before the write so
  * /undo can restore it (stages/checkpoint.ts). Every other prompt_always tool (shell, git,
  * skill, MCP, hook) keeps prompting. Must stay in sync with the StatusBar auto-accept label.
  */
 export function isAutoAcceptable(descriptor: ToolDescriptor | undefined): boolean {
-  if (descriptor?.source.kind === 'plugin') return false;
+  if (!descriptor || descriptor.source.kind === 'plugin') return false;
   if (toolCategory(descriptor) !== 'prompt_always') return true;
   if (!descriptor || !AUTO_ACCEPT_EDIT_SOURCES.has(descriptor.source.kind)) return false;
   return descriptor.effect === 'write' && descriptor.writePathArg !== undefined;

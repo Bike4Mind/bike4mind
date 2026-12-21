@@ -4109,6 +4109,10 @@ function CliApp() {
     // Hot-reload feature modules if features changed
     let newFeatureRegistry = state.featureRegistry;
     if (featuresChanged && state.agent) {
+      const featureToolWrapDeps = state.featureToolWrapDeps;
+      if (!featureToolWrapDeps) {
+        throw new Error('Feature tools cannot be reloaded before the session wires the permission gateway');
+      }
       // Dispose old registry (unsubscribes WS handlers)
       state.featureRegistry?.disposeAll();
 
@@ -4156,10 +4160,7 @@ function CliApp() {
       }
 
       // Hot-swap agent tools: remove old feature tools, add new ones
-      if (!state.featureToolWrapDeps) {
-        throw new Error('Feature tools cannot be reloaded before the session wires the permission gateway');
-      }
-      const newFeatureTools = gateFeatureTools(newFeatureRegistry, state.featureToolWrapDeps, oldFeatureToolNames);
+      const newFeatureTools = gateFeatureTools(newFeatureRegistry, featureToolWrapDeps, oldFeatureToolNames);
       // A peer toggle or deferred tool search may have changed this array during registry loading.
       // Publish from the current live list and retain its identity for tool_search.
       const liveTools = state.agent.getTools();

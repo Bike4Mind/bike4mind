@@ -176,6 +176,32 @@ describe('gateFeatureTools', () => {
     });
   });
 
+  it('keeps the tools when a session re-init gates a fresh registry on the same catalog', () => {
+    const deps = makeDeps(allowOnce());
+    const build = () => {
+      const registry = new FeatureModuleRegistry();
+      registry.register(makeModule('tavern', [makeTool('tavern_status')]), {
+        kind: 'builtin-module',
+        module: 'tavern',
+      });
+      return registry;
+    };
+    gateFeatureTools(build(), deps);
+
+    const gated = gateFeatureTools(build(), deps);
+    expect(gated.map(t => t.toolSchema.name)).toEqual(['tavern_status']);
+  });
+
+  it('does not replace a descriptor that came from somewhere other than a feature module', () => {
+    const deps = makeDeps(allowOnce());
+    deps.permissionManager.catalog.markMcpTool('server__tool');
+    const registry = new FeatureModuleRegistry();
+    registry.register(makeModule('mod', [makeTool('server__tool')]));
+
+    expect(gateFeatureTools(registry, deps)).toEqual([]);
+    expect(deps.permissionManager.catalog.resolve('server__tool')?.source.kind).toBe('mcp');
+  });
+
   it('replaces the previous registry tools on a hot-reload', () => {
     const deps = makeDeps(allowOnce());
     const first = new FeatureModuleRegistry();

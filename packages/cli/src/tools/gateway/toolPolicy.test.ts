@@ -123,9 +123,12 @@ describe('sandboxedCommandArg', () => {
 describe('isAutoAcceptable', () => {
   const fileEdit = { effect: 'write' as const, approval: 'prompt_always' as const, writePathArg: 'path' };
 
-  it('covers prompt_default tools and an unresolved tool', () => {
+  it('covers prompt_default tools', () => {
     expect(isAutoAcceptable(descriptor())).toBe(true);
-    expect(isAutoAcceptable(undefined)).toBe(true);
+  });
+
+  it('excludes a tool the catalog cannot resolve', () => {
+    expect(isAutoAcceptable(undefined)).toBe(false);
   });
 
   it('excludes plugin tools, which cannot skip their first prompt', () => {
