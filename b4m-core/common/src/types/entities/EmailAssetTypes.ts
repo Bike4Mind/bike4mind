@@ -9,7 +9,7 @@ export const EMAIL_ASSET_ACTORS = ['session', 'apiKey'] as const;
 export type EmailAssetActor = (typeof EMAIL_ASSET_ACTORS)[number];
 
 /** One image in the email image library, as the admin list route returns it. */
-export interface EmailAssetListItem {
+export type EmailAssetListItem = {
   id: string;
   key: string;
   url: string;
@@ -22,4 +22,6 @@ export interface EmailAssetListItem {
   createdAt: string;
   /** Over the size the editor warns about for email images. */
   large: boolean;
-}
+  /** A full admin can retry deletion, but the image cannot be inserted. */
+  purging: boolean;
+};

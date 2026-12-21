@@ -128,6 +128,15 @@ describe('uploadEmailAsset', () => {
     h.findBySha256.mockResolvedValue({ _id: 'asset-1', key: 'k', purgingAt: new Date() });
     expect(await upload()).toMatchObject({ ok: false, status: 409 });
   });
+
+  it('asks for a retry when the duplicate-key winner is gone before the lookup', async () => {
+    h.create.mockRejectedValue(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));
+    expect(await upload()).toEqual({
+      ok: false,
+      status: 409,
+      error: 'The image library changed during upload. Try uploading again.',
+    });
+  });
 });
 
 describe('parseOriginalName', () => {

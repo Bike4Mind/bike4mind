@@ -43,6 +43,8 @@ export interface EmailAssetPage {
 /** The image the editor inserts: list items and fresh uploads both carry these. */
 export type EmailLibraryImage = Pick<EmailAssetListItem, 'id' | 'url' | 'width'>;
 
+type ImageSelection = { source: 'library'; id: string } | { source: 'upload'; id: string; image: EmailLibraryImage };
+
 export const EMAIL_ASSETS_QUERY_KEY = ['admin', 'email-assets'] as const;
 
 interface EmailAssetLibraryDialogProps {
@@ -72,6 +74,7 @@ function AssetCard({
   onDelete: () => void;
 }) {
   const name = fileNameOf(asset);
+  const selectable = !asset.purging;
   const onKeyDown = (event: KeyboardEvent) => {
     // Keys pressed in the card's actions menu bubble here through the React tree.
     if (event.target !== event.currentTarget) return;
@@ -82,12 +85,12 @@ function AssetCard({
   };
   return (
     <Box
-      role="button"
-      tabIndex={0}
-      aria-pressed={selected}
-      aria-label={name}
-      onClick={onSelect}
-      onKeyDown={onKeyDown}
+      role={selectable ? 'button' : undefined}
+      tabIndex={selectable ? 0 : undefined}
+      aria-pressed={selectable ? selected : undefined}
+      aria-label={selectable ? name : undefined}
+      onClick={selectable ? onSelect : undefined}
+      onKeyDown={selectable ? onKeyDown : undefined}
       data-testid="email-image-library-card"
       data-selected={selected}
       sx={{
@@ -97,12 +100,12 @@ function AssetCard({
         gap: 0.5,
         p: 1,
         minWidth: 0,
-        cursor: 'pointer',
+        cursor: selectable ? 'pointer' : 'default',
         borderRadius: '12px',
         border: selected ? '2px solid' : '1px solid',
         borderColor: selected ? 'primary.solidBg' : 'neutral.outlinedBorder',
         '&:focus-visible': { outline: '2px solid', outlineColor: 'focusVisible', outlineOffset: '2px' },
-        '& [data-card-actions]': { opacity: selected ? 1 : 0 },
+        '& [data-card-actions]': { opacity: selected || !selectable ? 1 : 0 },
         '&:hover [data-card-actions], &:focus-within [data-card-actions]': { opacity: 1 },
         '@media (hover: none)': { '& [data-card-actions]': { opacity: 1 } },
       }}
@@ -131,13 +134,19 @@ function AssetCard({
           overflow: 'hidden',
         }}
       >
-        <Box
-          component="img"
-          src={asset.url}
-          alt=""
-          loading="lazy"
-          sx={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
-        />
+        {asset.purging ? (
+          <Chip size="sm" color="warning" variant="soft">
+            Deletion pending
+          </Chip>
+        ) : (
+          <Box
+            component="img"
+            src={asset.url}
+            alt=""
+            loading="lazy"
+            sx={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+          />
+        )}
       </Box>
       <Stack direction="row" alignItems="center" gap={0.5} sx={{ minWidth: 0 }}>
         <Typography level="body-xs" fontFamily="code" noWrap title={name} sx={{ flex: 1, minWidth: 0 }}>
@@ -149,18 +158,20 @@ function AssetCard({
             ariaLabel={`Image actions for ${name}`}
             stopRowClick
           >
-            <MenuItem onClick={onHide} data-testid="email-image-library-hide-item">
-              <ListItemDecorator>
-                <VisibilityOffIcon />
-              </ListItemDecorator>
-              Hide from library
-            </MenuItem>
+            {selectable && (
+              <MenuItem onClick={onHide} data-testid="email-image-library-hide-item">
+                <ListItemDecorator>
+                  <VisibilityOffIcon />
+                </ListItemDecorator>
+                Hide from library
+              </MenuItem>
+            )}
             {canDelete && (
               <MenuItem color="danger" onClick={onDelete} data-testid="email-image-library-delete-item">
                 <ListItemDecorator>
                   <DeleteForeverIcon />
                 </ListItemDecorator>
-                Delete permanently
+                {asset.purging ? 'Retry permanent deletion' : 'Delete permanently'}
               </MenuItem>
             )}
           </RowActionsMenu>
@@ -190,7 +201,7 @@ function AssetCard({
 export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: EmailAssetLibraryDialogProps) {
   const queryClient = useQueryClient();
   const [product, setProduct] = useState<string | undefined>(undefined);
-  const [selected, setSelected] = useState<EmailLibraryImage | null>(null);
+  const [selection, setSelection] = useState<ImageSelection | null>(null);
   const [alt, setAlt] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<EmailAssetListItem | null>(null);
@@ -202,13 +213,14 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
     queryFn: async () => (await api.get<{ templateCount: number }>(`/api/admin/email/assets/${deletingId}/usage`)).data,
     enabled: !!deletingId,
   });
-  const templateCount = usage.data?.templateCount ?? 0;
+  const checkingUsage = usage.isPending || usage.isFetching;
+  const templateCount = usage.isSuccess && !checkingUsage ? usage.data.templateCount : 0;
   const [hidden, setHidden] = useState<EmailAssetListItem | null>(null);
   const [undoPending, setUndoPending] = useState(false);
   const canDelete = isFullAdmin(useUser().currentUser);
 
   const query = useInfiniteQuery({
-    queryKey: [...EMAIL_ASSETS_QUERY_KEY, product ?? ''],
+    queryKey: [...EMAIL_ASSETS_QUERY_KEY, canDelete, product ?? ''],
     queryFn: async ({ pageParam }) => {
       const params: Record<string, string> = {};
       if (product) params.product = product;
@@ -222,9 +234,13 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
 
   const assets = query.data?.pages.flatMap(page => page.items) ?? [];
   const products = query.data?.pages[0]?.products ?? [];
+  const selectedAsset = assets.find(asset => asset.id === selection?.id);
+  const uploadedImage = selection?.source === 'upload' ? selection.image : null;
+  const selectedImage = selectedAsset?.purging ? null : (selectedAsset ?? uploadedImage);
 
   const handleUploaded = (_url: string, uploaded: UploadedEmailImage) => {
-    setSelected({ id: uploaded.id, url: uploaded.url, width: uploaded.width });
+    const { id, url, width } = uploaded;
+    setSelection({ source: 'upload', id, image: { id, url, width } });
     void queryClient.invalidateQueries({ queryKey: EMAIL_ASSETS_QUERY_KEY });
   };
 
@@ -234,7 +250,7 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
         ? { ...data, pages: data.pages.map(page => ({ ...page, items: page.items.filter(item => item.id !== id) })) }
         : data
     );
-    setSelected(current => (current?.id === id ? null : current));
+    setSelection(current => (current?.id === id ? null : current));
   };
 
   const hide = async (asset: EmailAssetListItem) => {
@@ -273,27 +289,30 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
     if (!deleting) return;
     setDeletePending(true);
     setDeleteError(null);
+    setSelection(current => (current?.id === deleting.id ? null : current));
     try {
       await api.post(`/api/admin/email/assets/${deleting.id}/purge`, { reason });
       removeFromCache(deleting.id);
       setDeleting(null);
     } catch (error) {
       setDeleteError(`The image could not be deleted. ${getErrorMessage(error)}`);
+      void queryClient.invalidateQueries({ queryKey: EMAIL_ASSETS_QUERY_KEY });
     } finally {
       setDeletePending(false);
     }
   };
 
   const close = () => {
-    setSelected(null);
+    setSelection(null);
     setAlt('');
     setActionError(null);
     onClose();
   };
 
   const insert = () => {
-    if (!selected) return;
-    onInsert(selected, alt.trim());
+    if (!selectedImage) return;
+    const { id, url, width } = selectedImage;
+    onInsert({ id, url, width }, alt.trim());
     close();
   };
 
@@ -351,8 +370,8 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
             <AssetCard
               key={asset.id}
               asset={asset}
-              selected={selected?.id === asset.id}
-              onSelect={() => setSelected({ id: asset.id, url: asset.url, width: asset.width })}
+              selected={selectedImage?.id === asset.id}
+              onSelect={() => setSelection({ source: 'library', id: asset.id })}
               canDelete={canDelete}
               onHide={() => void hide(asset)}
               onDelete={() => openDelete(asset)}
@@ -396,7 +415,7 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
             <FormHelperText>Screen readers read this, and mail apps show it when images are blocked.</FormHelperText>
           </FormControl>
           <AdminDialogFooter>
-            {!selected && (
+            {!selectedImage && (
               <Typography level="body-xs" textColor="text.tertiary" sx={{ mr: 'auto' }}>
                 Select an image to insert.
               </Typography>
@@ -404,7 +423,7 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
             <Button variant="plain" color="neutral" onClick={close} data-testid="email-image-library-cancel-btn">
               Cancel
             </Button>
-            <Button disabled={!selected} onClick={insert} data-testid="email-image-library-insert-btn">
+            <Button disabled={!selectedImage} onClick={insert} data-testid="email-image-library-insert-btn">
               Insert image
             </Button>
           </AdminDialogFooter>
@@ -420,7 +439,7 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
             value={product}
             onChange={value => {
               setProduct(value);
-              setSelected(null);
+              setSelection(null);
             }}
           />
           {(assets.length > 0 || product) && uploadButton}
@@ -458,15 +477,21 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
           open
           onClose={() => setDeleting(null)}
           title="Delete image permanently"
-          description={`${fileNameOf(deleting)} is removed from storage and stops loading everywhere it is used, including emails already sent.`}
+          description={`${fileNameOf(deleting)} is removed from storage. Once caches clear, it stops loading in templates and emails that use it.`}
           reasonPresets={ADMIN_REASON_PRESETS.emailAssetDelete}
           typedConfirm={{ expected: fileNameOf(deleting), noun: 'file name' }}
           confirmLabel="Delete permanently"
           tone="danger"
           pending={deletePending}
+          blockedReason={checkingUsage ? 'Checking where this image is used.' : null}
           onConfirm={purge}
           data-testid="email-image-library-delete-dialog"
         >
+          {usage.isError && !checkingUsage && (
+            <Alert color="warning" variant="soft" data-testid="email-image-library-delete-usage-error">
+              Could not check which templates use this image.
+            </Alert>
+          )}
           {templateCount > 0 && (
             <Alert color="warning" variant="soft" data-testid="email-image-library-delete-usage">
               Used in {templateCount} {templateCount === 1 ? 'template' : 'templates'}. Emails sent from{' '}

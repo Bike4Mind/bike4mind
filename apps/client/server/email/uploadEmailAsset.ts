@@ -192,7 +192,8 @@ export async function uploadEmailAsset(req: Request, input: UploadEmailAssetInpu
       );
     const winner = await reuse();
     if (winner) return winner;
-    throw err;
+    // The winner can be permanently deleted before we look it up again.
+    return fail(409, 'The image library changed during upload. Try uploading again.');
   }
 
   req.logger.info('Email image uploaded', { key, bytes: body.length, userId: req.user.id });

@@ -10,7 +10,8 @@ export const isStalePurge = (asset: Pick<IEmailAsset, 'purgingAt'>, now = Date.n
 
 /**
  * Deletes a purging image's object, its CDN copy and then its record. Every step is safe to repeat, so a
- * purge that stopped partway can be finished by calling this again.
+ * purge that stopped partway can be finished by calling this again. On any failure the record stays marked:
+ * a failed object delete may already have removed versions, so the record must not be reused.
  */
 export async function finishEmailAssetPurge(
   asset: Pick<IEmailAsset, '_id' | 'key'>,
@@ -18,6 +19,6 @@ export async function finishEmailAssetPurge(
 ): Promise<void> {
   await getAppFilesStorage().deletePermanently(asset.key);
   const cdnPath = appFileCdnPath(asset.key);
-  if (cdnPath) await invalidateRouterPaths([cdnPath], { label: 'email-asset', logger });
+  if (cdnPath) await invalidateRouterPaths([cdnPath], { label: 'email-asset', logger, requireSuccess: true });
   await emailAssetRepository.deletePurging(String(asset._id));
 }

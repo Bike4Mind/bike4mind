@@ -20,23 +20,18 @@ const handler = adminApi({
     const { id } = req.query;
     if (typeof id !== 'string' || !isValidObjectId(id)) return res.status(400).json({ error: 'Invalid image id' });
     const reason = parseAdminActionReason((req.body as { reason?: unknown } | undefined)?.reason);
-    // Marked first, so no upload of the same bytes can reuse the image once this request has claimed it. A
-    // failure after that leaves a hidden, purging record that a retry, or the next upload of the same bytes
-    // once it is stale, finishes. The audit write is strict, so a failed audit releases the mark untouched.
-    const purgingAt = new Date();
-    const asset = await emailAssetRepository.markPurging(id, purgingAt);
+    const existing = await emailAssetRepository.findById(id);
+    if (!existing) return res.status(404).json({ error: 'Image not found' });
+    // A mark authorizes later crash recovery. Write the strict audit before marking so failed
+    // or interrupted audits cannot leave an image eligible for deletion.
+    await recordAdminActionFromRequest(req, {
+      action: 'email.asset.purged',
+      target: { kind: 'settings', id: existing.key, displayName: existing.originalName ?? existing.key },
+      summary: `requested permanent deletion of email image ${existing.key}`,
+      reason,
+    });
+    const asset = await emailAssetRepository.markPurging(id, new Date());
     if (!asset) return res.status(404).json({ error: 'Image not found' });
-    try {
-      await recordAdminActionFromRequest(req, {
-        action: 'email.asset.purged',
-        target: { kind: 'settings', id: asset.key, displayName: asset.originalName ?? asset.key },
-        summary: `permanently deleted email image ${asset.key}`,
-        reason,
-      });
-    } catch (err) {
-      await emailAssetRepository.releasePurge(id, purgingAt, asset);
-      throw err;
-    }
     await finishEmailAssetPurge(asset, req.logger);
     req.logger.info('Email image purged', { key: asset.key, userId: req.user.id });
     return res.status(200).json({ ok: true });

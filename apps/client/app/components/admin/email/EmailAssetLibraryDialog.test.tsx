@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { EmailAssetListItem } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { api } from '@client/app/contexts/ApiContext';
-import EmailAssetLibraryDialog from './EmailAssetLibraryDialog';
+import EmailAssetLibraryDialog, { EMAIL_ASSETS_QUERY_KEY } from './EmailAssetLibraryDialog';
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
@@ -31,6 +31,7 @@ const item = (id: string, overrides: Partial<EmailAssetListItem> = {}): EmailAss
   originalName: `${id}.png`,
   createdAt: '2026-12-01T00:00:00.000Z',
   large: false,
+  purging: false,
   ...overrides,
 });
 
@@ -41,14 +42,15 @@ const page = (items: EmailAssetListItem[], nextCursor: string | null = null, pro
 const renderDialog = () => {
   const onInsert = vi.fn();
   const onClose = vi.fn();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={queryClient}>
       <CssVarsProvider theme={appTheme}>
         <EmailAssetLibraryDialog open onClose={onClose} onInsert={onInsert} />
       </CssVarsProvider>
     </QueryClientProvider>
   );
-  return { onInsert, onClose };
+  return { onInsert, onClose, queryClient };
 };
 
 const getMock = () => vi.mocked(api.get);
@@ -109,6 +111,20 @@ describe('EmailAssetLibraryDialog', () => {
     fireEvent.click(screen.getByTestId('email-image-library-insert-btn'));
     expect(onInsert).toHaveBeenCalledWith({ id: 'a', url: item('a').url, width: 800 }, 'Team photo');
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('clears the insertion action when a selected library image disappears on refetch', async () => {
+    getMock().mockResolvedValue(page([item('a')]));
+    const { queryClient } = renderDialog();
+    fireEvent.click(await screen.findByTestId('email-image-library-card'));
+    const insert = screen.getByTestId('email-image-library-insert-btn');
+    expect(insert).not.toBeDisabled();
+
+    getMock().mockResolvedValue(page([]));
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: EMAIL_ASSETS_QUERY_KEY });
+    });
+    await waitFor(() => expect(insert).toBeDisabled());
   });
 
   it('shows the size, dimensions, large tag and product tags on a card', async () => {
@@ -257,6 +273,38 @@ describe('EmailAssetLibraryDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Uploaded by mistake' }));
   };
 
+  it('lets a full admin retry a pending deletion without letting them select or hide the image', async () => {
+    getMock().mockImplementation((async (url: string) =>
+      url.endsWith('/usage')
+        ? { data: { templateCount: 0 } }
+        : page([item('a', { purging: true })])) as typeof api.get);
+    vi.mocked(api.post).mockResolvedValue({ data: { ok: true } });
+    currentUser.value = { isAdmin: true, adminPermissions: [] };
+    const { onInsert } = renderDialog();
+    const card = await screen.findByTestId('email-image-library-card');
+    expect(within(card).getByText('Deletion pending')).toBeInTheDocument();
+    expect(card.querySelector('img')).toBeNull();
+    fireEvent.click(card);
+    expect(screen.getByTestId('email-image-library-insert-btn')).toBeDisabled();
+    expect(onInsert).not.toHaveBeenCalled();
+
+    await openCardMenu();
+    expect(screen.queryByTestId('email-image-library-hide-item')).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Retry permanent deletion' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Uploaded by mistake' }));
+    fireEvent.change(screen.getByTestId('email-image-library-delete-dialog-typed-input'), {
+      target: { value: 'a.png' },
+    });
+    const confirm = screen.getByTestId('email-image-library-delete-dialog-confirm-btn');
+    await waitFor(() => expect(confirm).not.toBeDisabled());
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(screen.queryByTestId('email-image-library-card')).not.toBeInTheDocument());
+    expect(api.post).toHaveBeenCalledWith('/api/admin/email/assets/a/purge', {
+      reason: expect.stringContaining('Uploaded by mistake'),
+    });
+  });
+
   it('deletes permanently only after the file name is typed, sending the reason', async () => {
     getMock().mockResolvedValue(page([item('a'), item('b')]));
     vi.mocked(api.post).mockResolvedValue({ data: { ok: true } });
@@ -266,7 +314,7 @@ describe('EmailAssetLibraryDialog', () => {
     fireEvent.change(screen.getByTestId('email-image-library-delete-dialog-typed-input'), {
       target: { value: 'a.png' },
     });
-    expect(confirm).not.toBeDisabled();
+    await waitFor(() => expect(confirm).not.toBeDisabled());
     fireEvent.click(confirm);
 
     await waitFor(() => expect(screen.queryByText('Delete image permanently')).not.toBeInTheDocument());
@@ -276,19 +324,27 @@ describe('EmailAssetLibraryDialog', () => {
     expect(screen.getAllByTestId('email-image-library-card')).toHaveLength(1);
   });
 
-  it('keeps the delete dialog open with the error when the delete fails', async () => {
-    getMock().mockResolvedValue(page([item('a')]));
-    vi.mocked(api.post).mockRejectedValue(new Error('storage down'));
+  it('refreshes the card and leaves the confirmation open with an error when the delete fails', async () => {
+    let purging = false;
+    getMock().mockImplementation((async (url: string) =>
+      url.endsWith('/usage') ? { data: { templateCount: 0 } } : page([item('a', { purging })])) as typeof api.get);
+    vi.mocked(api.post).mockImplementation(async () => {
+      purging = true;
+      throw new Error('storage down');
+    });
     await startDelete();
     fireEvent.change(screen.getByTestId('email-image-library-delete-dialog-typed-input'), {
       target: { value: 'a.png' },
     });
-    fireEvent.click(screen.getByTestId('email-image-library-delete-dialog-confirm-btn'));
+    const confirm = screen.getByTestId('email-image-library-delete-dialog-confirm-btn');
+    await waitFor(() => expect(confirm).not.toBeDisabled());
+    fireEvent.click(confirm);
     expect(await screen.findByTestId('email-image-library-delete-error')).toHaveTextContent(
       'The image could not be deleted.'
     );
     expect(screen.getByText('Delete image permanently')).toBeInTheDocument();
-    expect(screen.getByTestId('email-image-library-card')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('email-image-library-delete-dialog-cancel-btn'));
+    expect(await screen.findByText('Deletion pending')).toBeInTheDocument();
   });
 
   it('warns how many templates still embed the image', async () => {
@@ -303,7 +359,37 @@ describe('EmailAssetLibraryDialog', () => {
     getMock().mockImplementation((async (url: string) =>
       url.endsWith('/usage') ? { data: { templateCount: 0 } } : page([item('a')])) as typeof api.get);
     await startDelete();
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/admin/email/assets/a/usage'));
+    await waitFor(() =>
+      expect(screen.getByTestId('email-image-library-delete-dialog-hint')).toHaveTextContent('Type the file name')
+    );
     expect(screen.queryByTestId('email-image-library-delete-usage')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('email-image-library-delete-usage-error')).not.toBeInTheDocument();
+  });
+
+  it('says the usage check is still running instead of showing no warning', async () => {
+    getMock().mockImplementation(((url: string) =>
+      url.endsWith('/usage')
+        ? new Promise(() => undefined)
+        : Promise.resolve(page([item('a')]))) as unknown as typeof api.get);
+    await startDelete();
+    fireEvent.change(screen.getByTestId('email-image-library-delete-dialog-typed-input'), {
+      target: { value: 'a.png' },
+    });
+    expect(await screen.findByTestId('email-image-library-delete-dialog-hint')).toHaveTextContent(
+      'Checking where this image is used.'
+    );
+    expect(screen.getByTestId('email-image-library-delete-dialog-confirm-btn')).toBeDisabled();
+  });
+
+  it('says the usage check failed instead of showing no warning', async () => {
+    getMock().mockImplementation((async (url: string) => {
+      if (url.endsWith('/usage')) throw new Error('usage down');
+      return page([item('a')]);
+    }) as typeof api.get);
+    await startDelete();
+    expect(await screen.findByTestId('email-image-library-delete-usage-error')).toHaveTextContent(
+      'Could not check which templates use this image.'
+    );
+    expect(screen.getByTestId('email-image-library-delete-dialog-hint')).toHaveTextContent('Type the file name');
   });
 });

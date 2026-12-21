@@ -73,6 +73,19 @@ describe('emailAssetRepository.list', () => {
     expect(second.nextCursor).toBeNull();
   });
 
+  it('includes pending purges for full admins while keeping hidden images out', async () => {
+    const pending = await emailAssetRepository.create(asset({ products: ['agents'] }));
+    const hidden = await emailAssetRepository.create(asset({ products: ['notebooks'] }));
+    await emailAssetRepository.markPurging(String(pending._id), new Date());
+    await emailAssetRepository.hide(String(hidden._id));
+
+    const page = await emailAssetRepository.list({ limit: 10, includePurging: true });
+    expect(page.items.map(image => image._id)).toEqual([pending._id]);
+    expect(await emailAssetRepository.listProducts(true)).toEqual(['agents']);
+    expect((await emailAssetRepository.list({ limit: 10 })).items).toEqual([]);
+    expect(await emailAssetRepository.listProducts()).toEqual([]);
+  });
+
   it('filters by product and lists the visible product tags', async () => {
     const tagged = await emailAssetRepository.create(asset({ products: ['notebooks', 'agents'] }));
     await emailAssetRepository.create(asset());
@@ -106,10 +119,7 @@ describe('emailAssetRepository.reuseExisting', () => {
     const doc = await emailAssetRepository.create(asset());
     const id = String(doc._id);
     const at = new Date();
-    const before = await emailAssetRepository.markPurging(id, at);
-    expect(before?.purgingAt).toBeNull();
-    expect(before?.hiddenAt).toBeNull();
-    const purging = await emailAssetRepository.findById(id);
+    const purging = await emailAssetRepository.markPurging(id, at);
     expect(purging?.purgingAt).toEqual(at);
     expect(purging?.hiddenAt).toEqual(at);
 
@@ -119,29 +129,6 @@ describe('emailAssetRepository.reuseExisting', () => {
 
   it('returns null when marking a missing image as purging', async () => {
     expect(await emailAssetRepository.markPurging(String(new mongoose.Types.ObjectId()), new Date())).toBeNull();
-  });
-
-  it('releasePurge restores the prior state only while its own mark stands', async () => {
-    const hiddenAt = new Date('2026-01-01T00:00:00Z');
-    const doc = await emailAssetRepository.create(asset());
-    const id = String(doc._id);
-    await emailAssetRepository.hide(id);
-    await EmailAsset.updateOne({ _id: id }, { $set: { hiddenAt } });
-
-    const at = new Date();
-    const before = await emailAssetRepository.markPurging(id, at);
-    if (!before) throw new Error('missing record');
-    await emailAssetRepository.releasePurge(id, at, before);
-    const released = await emailAssetRepository.findById(id);
-    expect(released?.purgingAt).toBeNull();
-    expect(released?.hiddenAt).toEqual(hiddenAt);
-
-    const first = new Date(Date.now() - 1000);
-    await emailAssetRepository.markPurging(id, first);
-    const second = new Date();
-    await emailAssetRepository.markPurging(id, second);
-    await emailAssetRepository.releasePurge(id, first, { hiddenAt: null, purgingAt: null });
-    expect((await emailAssetRepository.findById(id))?.purgingAt).toEqual(second);
   });
 
   it('deletePurging deletes only a purging record', async () => {
