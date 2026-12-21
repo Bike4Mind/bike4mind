@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { emailJobRepository, emailPreferencesRepository, emailSendAttemptRepository } from '@bike4mind/database';
 import {
+  canLinkResubscribe,
   EMAIL_CATEGORY_LABELS,
   EmailCategory,
   type IEmailSendAttemptDocument,
@@ -75,6 +76,7 @@ const handler = baseApi({ auth: false })
       ...(job?.category && { category: job.category }),
       preferences: toEmailPreferencesView(prefs),
       categories: Object.values(EmailCategory),
+      canResubscribe: canLinkResubscribe(prefs, linkOf(attempt)),
     });
   })
   .post(async (req, res) => {

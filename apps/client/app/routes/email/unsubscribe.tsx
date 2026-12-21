@@ -1,8 +1,12 @@
-import { useState, useEffect } from 'react';
+import { forwardRef, useState, useEffect } from 'react';
+import type { ComponentPropsWithoutRef } from 'react';
 import { isAxiosError } from 'axios';
+import { createLink } from '@tanstack/react-router';
 import { Box, Button, Card, Chip, CircularProgress, Divider, Sheet, Stack, Typography, Alert } from '@mui/joy';
+import type { ButtonProps } from '@mui/joy/Button';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import ErrorIcon from '@mui/icons-material/Error';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import {
   EMAIL_CATEGORY_DESCRIPTIONS,
   EMAIL_CATEGORY_LABELS,
@@ -21,7 +25,35 @@ interface PreferencesData {
   categories: EmailCategory[];
   /** The category the email with this link was sent under; absent when its campaign is gone. */
   category?: EmailCategory;
+  /** False when this link's email predates the latest unsubscribe made elsewhere: it can still unsubscribe. */
+  canResubscribe: boolean;
 }
+
+// Joy's polymorphic `component` prop can't infer Tanstack's generic Link type, so the router-aware
+// component is built through createLink instead, wrapping a Button that always renders as an anchor.
+const SettingsAnchor = forwardRef<
+  HTMLAnchorElement,
+  ComponentPropsWithoutRef<'a'> & Pick<ButtonProps, 'size' | 'variant' | 'color'>
+>(({ size, variant, color, ...anchorProps }, ref) => (
+  <Button component="a" ref={ref} size={size} variant={variant} color={color} {...anchorProps} />
+));
+SettingsAnchor.displayName = 'SettingsAnchor';
+
+const RouterSettingsButton = createLink(SettingsAnchor);
+
+/** Links to the General sub-tab of Settings, where email preferences live. Real link semantics, not onClick. */
+const OpenSettingsButton = ({ size, variant, color }: Pick<ButtonProps, 'size' | 'variant' | 'color'>) => (
+  <RouterSettingsButton
+    to="/profile"
+    search={{ tab: 'settings' }}
+    size={size}
+    variant={variant}
+    color={color}
+    data-testid="stale-link-settings"
+  >
+    Open Settings
+  </RouterSettingsButton>
+);
 
 /** The email's own category first, so the list opens on what the reader came to stop; the rest keep their order. */
 const listedCategories = (data: PreferencesData) =>
@@ -84,12 +116,17 @@ export default function UnsubscribePage() {
     fetchPreferences();
   }, [token]);
 
-  /** Posts one change and, on success, applies `update` to the page's copy of the preferences. */
+  /**
+   * Posts one change and, on success, applies `update` to the page's copy of the preferences.
+   * `marksLatestUnsubscribe` is set by the unsubscribe actions (never the re-subscribe ones): this
+   * link now made the latest unsubscribe, so it may resubscribe too, without waiting on a reload.
+   */
   const submit = async (
     target: Exclude<Pending, null>,
     body: Record<string, unknown>,
     fallbackError: string,
-    update: (preferences: EmailPreferencesView) => EmailPreferencesView
+    update: (preferences: EmailPreferencesView) => EmailPreferencesView,
+    marksLatestUnsubscribe = false
   ) => {
     if (!token || !data) return;
     setPending(target);
@@ -98,7 +135,14 @@ export default function UnsubscribePage() {
     try {
       const response = await api.post('/api/email/unsubscribe', body, tokenHeader(token));
       setSuccessMessage(response.data.message);
-      setData(current => current && { ...current, preferences: update(current.preferences) });
+      setData(
+        current =>
+          current && {
+            ...current,
+            preferences: update(current.preferences),
+            ...(marksLatestUnsubscribe && { canResubscribe: true }),
+          }
+      );
     } catch (err) {
       setError(serverReason(err) || fallbackError);
     } finally {
@@ -107,10 +151,16 @@ export default function UnsubscribePage() {
   };
 
   const handleUnsubscribeCategory = (category: EmailCategory) =>
-    submit(category, { category }, 'Failed to update preferences', preferences => ({
-      ...preferences,
-      unsubscribedCategories: [...preferences.unsubscribedCategories, category],
-    }));
+    submit(
+      category,
+      { category },
+      'Failed to update preferences',
+      preferences => ({
+        ...preferences,
+        unsubscribedCategories: [...preferences.unsubscribedCategories, category],
+      }),
+      true
+    );
 
   const handleResubscribeCategory = (category: EmailCategory) =>
     submit(
@@ -124,10 +174,16 @@ export default function UnsubscribePage() {
     );
 
   const handleGlobalUnsubscribe = () =>
-    submit('global', { globalUnsubscribe: true }, 'Failed to update preferences', preferences => ({
-      ...preferences,
-      globalUnsubscribe: true,
-    }));
+    submit(
+      'global',
+      { globalUnsubscribe: true },
+      'Failed to update preferences',
+      preferences => ({
+        ...preferences,
+        globalUnsubscribe: true,
+      }),
+      true
+    );
 
   const handleGlobalResubscribe = () =>
     submit('global', { globalUnsubscribe: false }, 'Could not re-subscribe you. Try again.', preferences => ({
@@ -201,18 +257,32 @@ export default function UnsubscribePage() {
               {error}
             </Alert>
           )}
-          <Typography level="body-sm" sx={{ color: 'text.secondary', mb: 1.5 }}>
-            Unsubscribed by mistake?
-          </Typography>
-          <Button
-            variant="outlined"
-            color="primary"
-            onClick={handleGlobalResubscribe}
-            loading={pending === 'global'}
-            data-testid="global-resubscribe"
-          >
-            Re-subscribe
-          </Button>
+          {data.canResubscribe ? (
+            <>
+              <Typography level="body-sm" sx={{ color: 'text.secondary', mb: 1.5 }}>
+                Unsubscribed by mistake?
+              </Typography>
+              <Button
+                variant="outlined"
+                color="primary"
+                onClick={handleGlobalResubscribe}
+                loading={pending === 'global'}
+                data-testid="global-resubscribe"
+              >
+                Re-subscribe
+              </Button>
+            </>
+          ) : (
+            <Stack spacing={1.5} alignItems="center" data-testid="unsubscribe-stale-link-block">
+              <Typography level="body-sm" sx={{ color: 'text.secondary' }}>
+                This link is from an older email, so it can&apos;t turn emails back on.
+              </Typography>
+              <OpenSettingsButton variant="outlined" color="primary" />
+              <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+                Or use the unsubscribe link in a newer email from us.
+              </Typography>
+            </Stack>
+          )}
         </Card>
       </Box>
     );
@@ -237,6 +307,21 @@ export default function UnsubscribePage() {
         {error && (
           <Alert color="danger" role="alert" sx={{ mb: 3 }} startDecorator={<ErrorIcon />}>
             {error}
+          </Alert>
+        )}
+
+        {data && !data.canResubscribe && data.preferences.unsubscribedCategories.length > 0 && (
+          <Alert
+            data-testid="unsubscribe-stale-link-notice"
+            role="status"
+            variant="soft"
+            color="neutral"
+            startDecorator={<InfoOutlinedIcon />}
+            endDecorator={<OpenSettingsButton size="sm" variant="outlined" color="neutral" />}
+            sx={{ mb: 3 }}
+          >
+            This link is from an older email, so it can only unsubscribe. To get emails back, open Settings or use a
+            newer email.
           </Alert>
         )}
 
@@ -296,18 +381,20 @@ export default function UnsubscribePage() {
                     </Box>
 
                     {isUnsubscribed ? (
-                      <Button
-                        size="sm"
-                        variant="outlined"
-                        color="primary"
-                        onClick={() => handleResubscribeCategory(category)}
-                        loading={pending === category}
-                        disabled={pending !== null && pending !== category}
-                        data-testid={`resubscribe-${category}`}
-                        sx={{ flexShrink: 0 }}
-                      >
-                        Re-subscribe
-                      </Button>
+                      data.canResubscribe && (
+                        <Button
+                          size="sm"
+                          variant="outlined"
+                          color="primary"
+                          onClick={() => handleResubscribeCategory(category)}
+                          loading={pending === category}
+                          disabled={pending !== null && pending !== category}
+                          data-testid={`resubscribe-${category}`}
+                          sx={{ flexShrink: 0 }}
+                        >
+                          Re-subscribe
+                        </Button>
+                      )
                     ) : (
                       <Button
                         size="sm"

@@ -133,6 +133,40 @@ describe('/api/email/unsubscribe', () => {
     ).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  describe('GET canResubscribe', () => {
+    it('is true for a fresh link with no unsubscribedAt', async () => {
+      const res = await run('GET', { headers: TOKEN });
+      expect(res._getJSONData().canResubscribe).toBe(true);
+    });
+
+    it('is false for a stale link, an unsubscribe later than the email with no attempt on it', async () => {
+      mocks.findOrCreate.mockResolvedValue({
+        unsubscribedCategories: [],
+        globalUnsubscribe: false,
+        unsubscribedAt: new Date('2026-04-01T00:00:00Z'),
+      });
+      const res = await run('GET', { headers: TOKEN });
+      expect(res._getJSONData().canResubscribe).toBe(false);
+    });
+
+    it('is true when this same link made the latest unsubscribe, though its email is older', async () => {
+      mocks.findOrCreate.mockResolvedValue({
+        unsubscribedCategories: [],
+        globalUnsubscribe: false,
+        unsubscribedAt: new Date('2026-04-01T00:00:00Z'),
+        unsubscribedViaAttemptId: 'attempt-1',
+      });
+      const res = await run('GET', { headers: TOKEN });
+      expect(res._getJSONData().canResubscribe).toBe(true);
+    });
+
+    it('is true for a freshly created preferences row with no unsubscribedAt', async () => {
+      mocks.findOrCreate.mockResolvedValue({ unsubscribedCategories: [], globalUnsubscribe: false });
+      const res = await run('GET', { headers: TOKEN });
+      expect(res._getJSONData().canResubscribe).toBe(true);
+    });
+  });
+
   it('GET reports a suppression so the page can show the stopped-address card', async () => {
     const at = new Date('2026-01-02T00:00:00Z');
     mocks.findOrCreate.mockResolvedValue({
