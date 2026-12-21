@@ -232,10 +232,15 @@ describe('createPresignedUpload - upload allowance', () => {
   });
 
   // mp4 is admitted only for the admin What's New upload (createFabFile.ts isModalVideo).
-  it('refuses an mp4', async () => {
-    await expect(
-      createPresignedUpload(req, { ...upload(), fileName: 'clip.mp4', mimeType: 'video/mp4' } as never)
-    ).rejects.toThrow(/unsupported file type/);
+  it.each([
+    ['clip.mp4', 'video/mp4'],
+    ['clip', 'video/mp4'],
+    ['x.exe', 'application/octet-stream'],
+  ])('refuses %s claimed as %s', async (fileName, mimeType) => {
+    await expect(createPresignedUpload(req, { ...upload(), fileName, mimeType } as never)).rejects.toThrow(
+      /unsupported file type/
+    );
+    expect(h.createFabFile).not.toHaveBeenCalled();
   });
 });
 
