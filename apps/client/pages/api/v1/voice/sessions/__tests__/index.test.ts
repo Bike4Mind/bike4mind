@@ -8,7 +8,13 @@ vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
 }));
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ApiKeyScope, CreditHolderType, TooManyRequestsError } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  CreditHolderType,
+  HTTPError,
+  TooManyRequestsError,
+  VOICE_FREE_PAUSED_ERROR_CODE,
+} from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   signToken: vi.fn(),
@@ -19,6 +25,7 @@ const h = vi.hoisted(() => ({
   reserve: vi.fn(),
   findKeySpendState: vi.fn(),
   admitCall: vi.fn(),
+  refuseFree: vi.fn(),
   releaseSlot: vi.fn(),
   assertCallLength: vi.fn(),
   transportCreate: vi.fn(),
@@ -88,6 +95,7 @@ vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
 }));
 vi.mock('@server/voice/voiceSessionToken', () => ({ signVoiceSessionToken: h.signToken }));
 vi.mock('@server/voice/realtimeVoiceAgent', () => ({ assertVoiceAgentCallLengthCapped: h.assertCallLength }));
+vi.mock('@bike4mind/server-utils/voice/voicePlanUsage', () => ({ refuseFreeVoiceWhenPlanLow: h.refuseFree }));
 vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/voice/voiceCallCapacity')>()),
   admitVoiceCall: h.admitCall,
@@ -389,6 +397,28 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     expect(h.releaseSlot).not.toHaveBeenCalled();
   });
 
+  it('checks the free-tier pause for the caller before the platform call cap', async () => {
+    await start();
+    expect(h.refuseFree).toHaveBeenCalledWith(
+      expect.objectContaining({ user: expect.objectContaining({ id: 'owner-1' }), route: 'v2' })
+    );
+    expect(h.refuseFree.mock.invocationCallOrder[0]).toBeLessThan(h.admitCall.mock.invocationCallOrder[0]);
+  });
+
+  it('refuses a paused free account with 403 voice_free_paused before a slot, the provider, a notebook or a hold', async () => {
+    h.refuseFree.mockRejectedValueOnce(
+      new HTTPError(403, 'Voice is paused for free accounts', { errorCode: VOICE_FREE_PAUSED_ERROR_CODE })
+    );
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'voice_free_paused' },
+    });
+    expect(h.admitCall).not.toHaveBeenCalled();
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.transportCreate).not.toHaveBeenCalled();
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
   it('refuses a full platform with 503 voice_capacity_reached before a notebook, the provider or a hold', async () => {
     h.admitCall.mockRejectedValue(voiceCapacityReachedError());
     await expect(start()).rejects.toMatchObject({
@@ -400,7 +430,7 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     expect(h.reserve).not.toHaveBeenCalled();
   });
 
-  it('admits a reconnect of an open call without taking another slot', async () => {
+  it('admits a reconnect of an open call without taking another slot or checking the free-tier pause', async () => {
     h.findSession.mockResolvedValue({
       id: SESSION_ID,
       voiceReservedCredits: 100,
@@ -408,6 +438,8 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     });
     h.admitCall.mockRejectedValue(voiceCapacityReachedError());
     await start({ sessionId: SESSION_ID, isReconnect: true });
+    // A call already running is never paused mid-call.
+    expect(h.refuseFree).not.toHaveBeenCalled();
     expect(h.admitCall).not.toHaveBeenCalled();
     expect(h.transportCreate).toHaveBeenCalledOnce();
   });
