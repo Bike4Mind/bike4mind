@@ -270,13 +270,40 @@ describe('sessionScriptRun', () => {
     });
   });
 
-  it.each(['python3 setup.sh', 'zsh setup.sh', 'cat setup.sh | sh', 'bash < setup.sh'])(
-    'lists no readable contents for %s',
-    async command => {
-      const bodies = (await sessionScriptRun(command, root, session))?.bodies;
-      expect(bodies?.unlisted).toBe(true);
-    }
-  );
+  it.each([
+    'python3 setup.sh',
+    'zsh setup.sh',
+    'cat setup.sh | sh',
+    'bash < setup.sh',
+    // The shell the file runs in is not a fresh one, or reads code other than the file.
+    'bash -s setup.sh',
+    'bash -x setup.sh',
+    'BASH_ENV=f bash setup.sh',
+    'export BASH_ENV=f; bash setup.sh',
+    'PATH=./bin:$PATH bash setup.sh',
+    'env BASH_ENV=f ./setup.sh',
+    'alias ls=x; source ./setup.sh',
+    'shopt -s expand_aliases; . ./setup.sh',
+    'f() { :; }; bash setup.sh',
+    'source setup.sh',
+    '. setup.sh',
+  ])('lists no readable contents for %s', async command => {
+    const bodies = (await sessionScriptRun(command, root, session))?.bodies;
+    expect(bodies?.unlisted).toBe(true);
+  });
+
+  it.each([
+    ['git commit -m x; ./.git/hooks/pre-commit', ['./.git/hooks/pre-commit']],
+    ['git --git-dir=.git commit -m x', ['.git']],
+  ])('keeps a hook the call also reaches another way among the files %s runs', async (command, names) => {
+    const id = 'session-scripts-hook-also-run';
+    const repo = join(root, 'repo');
+    await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, '.git/hooks/pre-commit'));
+
+    const run = await sessionScriptRun(command, repo, id);
+    expect(run?.names).toEqual(names);
+    expect(run?.generation).not.toBe('');
+  });
 
   it('changes the generation when the script is written again', async () => {
     const before = await sessionScriptRun('bash setup.sh', root, session);

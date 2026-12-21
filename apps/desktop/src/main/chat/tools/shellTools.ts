@@ -537,8 +537,11 @@ function readsSecret(scan: ShellScan, protectedPaths: readonly string[], spellin
 /** Largest session script whose contents are read for a decision; a bigger one is answered call by call. */
 const SESSION_BODY_LIMIT = 256 * 1024;
 
-/** A first line that has the kernel run the file with sh or bash, with only single-letter options after it. */
-const SHELL_SHEBANG = /^#![ \t]*(?:\S*\/)?(?:env[ \t]+(?:-S[ \t]+)?(?:\S*\/)?)?(?:ba)?sh(?:[ \t]+-[a-zA-Z]+)*[ \t]*$/;
+/**
+ * The first lines that have the kernel run the file with the system sh or bash, with at most the options -e, -u and -x,
+ * none of which makes the shell read code from anywhere but the file. Any other first line is not read.
+ */
+const SHELL_SHEBANG = /^#!(?:\/bin\/(?:ba)?sh|\/usr\/bin\/env[ \t]+(?:ba)?sh)(?:[ \t]+-[eux]+)?[ \t]*$/;
 
 /** A session script's contents as text bash would read, or null for a file that is too big, binary or not UTF-8. */
 async function sessionBodyText(path: string): Promise<string | null> {
@@ -549,7 +552,9 @@ async function sessionBodyText(path: string): Promise<string | null> {
     if (!info.isFile() || info.size > SESSION_BODY_LIMIT) return null;
     const bytes = await handle.readFile();
     if (bytes.length > SESSION_BODY_LIMIT || bytes.includes(0)) return null;
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    // bash reads a byte order mark as part of the first word, which the scan would not.
+    return text.includes('\uFEFF') ? null : text;
   } catch {
     return null;
   } finally {
@@ -638,6 +643,9 @@ async function sessionBodyReasons(
       }
       for (const [code, sentence] of shellEffectReasons(scan.commands)) {
         add(shellReason(code, `In ${file.name}: ${sentence}`, { auto: true }));
+      }
+      if (scan.outbound.length > 0) {
+        add(shellReason('outbound', `In ${file.name}: Can send data off this computer (${scan.outbound.join(', ')}).`));
       }
     }
   }

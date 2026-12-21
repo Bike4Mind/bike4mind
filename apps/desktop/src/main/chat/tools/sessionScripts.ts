@@ -723,6 +723,40 @@ async function gitPlace(physical: string): Promise<GitPlace> {
 }
 
 /** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
+/** Builtins that change what a shell started after them, or a script sourced after them, inherits or reads. */
+const SHELL_STATE = new Set([
+  'alias',
+  'shopt',
+  'set',
+  'enable',
+  'hash',
+  'unset',
+  'trap',
+  'eval',
+  'exec',
+  'export',
+  'declare',
+  'typeset',
+  'readonly',
+  'local',
+]);
+
+/**
+ * Whether a call sets anything a shell it starts, or a script it sources, inherits: a variable (BASH_ENV, ENV, PATH,
+ * CDPATH and the rest), a function, an alias or a shell option. A session script run after any of these is not read
+ * as it would run in a fresh shell, so its contents are not listed for checking.
+ */
+function changesShellState(root: Node): boolean {
+  if (
+    root.descendantsOfType(['variable_assignment', 'declaration_command', 'function_definition', 'unset_command'])
+      .length > 0
+  )
+    return true;
+  return root
+    .descendantsOfType('command')
+    .some(command => command !== null && SHELL_STATE.has(programName(unquote(words(command)[0] ?? ''))));
+}
+
 async function scanScripts(
   command: string,
   startDirectory: string,
@@ -731,7 +765,9 @@ async function scanScripts(
   hooks: Map<string, number>,
   ownWrites: ReadonlySet<string>,
   hookWrites: Set<string>,
-  configWrites: Map<string, number>
+  configWrites: Map<string, number>,
+  /** Set when an enclosing call already changes what a shell it starts inherits (`changesShellState`). */
+  inherited = false
 ): Promise<void> {
   const stored = sessionId ? await sessionRecord(sessionId) : undefined;
   const record = stored ?? (sessionId && evicted.has(sessionId) ? undefined : null);
@@ -747,6 +783,9 @@ async function scanScripts(
   const { home } = await shellHome(startDirectory);
   let cwd = startDirectory;
   const gitAssigned = gitAssignments(tree.rootNode);
+  const inherits = inherited || changesShellState(tree.rootNode);
+  // Whether the command being visited starts its programs in a fresh shell state; see `visitCommand`.
+  let commandFresh = !inherits;
   const bindings = await literalBindings(tree.rootNode, written.keys(), startDirectory);
 
   const newestWrite = (): number | '*' => {
@@ -793,6 +832,7 @@ async function scanScripts(
         if (skip.has(physical)) continue;
         const seen = found.get(physical);
         if (seen) {
+          if (seen.hook) Object.assign(seen, { name: text, hook: undefined });
           seen.roles.add(role);
           seen.directories.add(directory);
           continue;
@@ -871,7 +911,11 @@ async function scanScripts(
       for (const target of operandTargets(base, text)) {
         const physical = await physicalFrom(base, target);
         for (const [file, generation] of written) {
-          if (!found.has(file) && isWithin(physical, file)) found.set(file, { name: text, generation, ...unplaced() });
+          if (!isWithin(physical, file)) continue;
+          const seen = found.get(file);
+          // A hook listed for its contents only becomes a run of its own once the call reaches it another way.
+          if (seen?.hook) Object.assign(seen, { name: text, hook: undefined }).roles.add('unknown');
+          else if (!seen) found.set(file, { name: text, generation, ...unplaced() });
         }
         for (const [tree, generation] of trees) {
           if (!found.has(tree) && (isWithin(physical, tree) || isWithin(tree, physical))) {
@@ -947,7 +991,7 @@ async function scanScripts(
       [...trees.keys()].some(tree => hooksFolders.some(folder => isWithin(folder, tree) || isWithin(tree, folder))) ||
       (!resolved &&
         [...written.keys(), ...trees.keys()].some(path => gitDirs.some(dir => isWithin(dir, path)) && !inHooks(path)));
-    if (unlistable) {
+    if (unlistable || !commandFresh) {
       found.set(`${repository}\x00hooks`, { name: repository, generation, hook: true, ...unplaced() });
     }
     for (const [path, fileGeneration] of written) {
@@ -1047,7 +1091,7 @@ async function scanScripts(
     const bisect = args.indexOf('bisect');
     if (bisect !== -1 && args[bisect + 1] === 'run') runCommands.push(args.slice(bisect + 2).join(' '));
     for (const runCommand of runCommands) {
-      await scanScripts(runCommand, directory, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
+      await scanScripts(runCommand, directory, sessionId, found, hooks, ownWrites, hookWrites, configWrites, inherits);
     }
     const assigned = (variable: string): (string | null)[] => gitAssigned.get(variable) ?? [];
     // git reads config and hooks from its git dir, runs an editor, pager or askpass the environment names, and
@@ -1077,8 +1121,11 @@ async function scanScripts(
   const visitCommand = async (node: Node, piped: boolean): Promise<void> => {
     const tokens = words(node).map(unquote);
     const split = splitString(words(node));
-    if (split) await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
+    if (split)
+      await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites, inherits);
     const { start, wrapped, launched, launchers } = skipWrappers(tokens);
+    // A wrapper that sets the environment (`env BASH_ENV=f`, `env -S`) changes the shell a program starts in.
+    commandFresh = !inherits && !tokens.slice(0, start).some(word => word.includes('=') || programName(word) === 'env');
     // `env -C DIR` runs the command from DIR.
     const from = wrapperEffects(words(node)).folders.reduce(
       (folder, value) => resolveOperand(folder, wordValue(value)),
@@ -1106,7 +1153,8 @@ async function scanScripts(
       }
     }
     const programConsidered = executable.includes('/') || launched || /^["']?\$/.test(executable);
-    if (programConsidered) await consider(executable, from, false, new Set(), true, launched ? 'other' : 'direct');
+    const directRole = launched ? 'other' : commandFresh ? 'direct' : 'unknown';
+    if (programConsidered) await consider(executable, from, false, new Set(), true, directRole);
     const module = /^python[\d.]*$/.test(name) ? leadingOptionValues(args, ['-m'])[0] : undefined;
     const runner = module ?? name;
     if (CONFIGURED_RUNNERS.has(runner) || args.some(arg => CONFIGURED_RUNNERS.has(arg))) {
@@ -1128,8 +1176,14 @@ async function scanScripts(
     if (runs) {
       // An interpreter's script is its first operand.
       const script = INTERPRETER.test(name) && code === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
-      // bash reads its script as shell code whatever the file's first line says; `source` and `.` run it in this shell.
-      const role = /^(sh|bash|source|\.)$/.test(name) ? 'shell' : 'other';
+      // bash reads its script as shell code whatever the file's first line says, and only when it is the first word
+      // after the shell: an option before it can make the shell read other code. `source` and `.` run it in this
+      // shell, and look a name with no slash up on PATH first.
+      const shellRun =
+        script !== undefined &&
+        commandFresh &&
+        (/^(sh|bash)$/.test(name) ? args[0] === script : /^(source|\.)$/.test(name) && script.includes('/'));
+      const role = !/^(sh|bash|source|\.)$/.test(name) ? 'other' : shellRun ? 'shell' : 'unknown';
       if (script !== undefined) await consider(script, from, false, new Set(), true, role);
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
       for (const word of code === -1 ? operands : body === undefined ? [] : [body]) {
@@ -1148,7 +1202,7 @@ async function scanScripts(
       }
     }
     if (inlineScript !== undefined)
-      await scanScripts(inlineScript, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
+      await scanScripts(inlineScript, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites, inherits);
     const project = PROJECT_FILES.get(runner);
     if (project) {
       const named = [...directoryOptionValues(tokens.slice(start)), ...cwdOptionValues(args)];

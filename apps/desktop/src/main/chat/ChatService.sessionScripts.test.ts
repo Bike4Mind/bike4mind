@@ -320,6 +320,16 @@ describe('ChatService running a script written in the same session', () => {
         '#!/usr/bin/env python3\nprint(1)\n',
         'could not read',
       ],
+      ['starts with a byte order mark', 'setup.sh', 'bash setup.sh', '\uFEFF# x\nls\n', 'could not read'],
+      [
+        'has a first line that reads code from stdin',
+        'setup.sh',
+        './setup.sh',
+        '#!/bin/bash -s\nls\n',
+        'could not read',
+      ],
+      ['runs in a shell the call changed', 'setup.sh', 'BASH_ENV=f bash setup.sh', 'ls\n', 'could not read'],
+      ['is sourced by a name bash looks up on PATH', 'setup.sh', 'source setup.sh', 'ls\n', 'could not read'],
     ])('asks for a script that %s', async (_, name, command, content, reason) => {
       await reply(await session('auto'), [write(name, content), shell(command)], 'ask');
 
