@@ -939,6 +939,12 @@ describe('ChatService approval record', () => {
         await run('auto', "mkdir -p .husky && printf 'exit 0' > .husky/pre-commit && git status");
         return 'c1';
       },
+      'session-code-unchecked': async () => {
+        host.sandboxAvailable = false;
+        // Python reads the file, so its contents are not checked as shell code.
+        await run('auto', "printf 'print(1)' > tool.py && python3 tool.py");
+        return 'c1';
+      },
       'sandbox-escape': async () => {
         host.shellSandbox = true;
         // Leaving the sandbox asks only after a sandboxed run of the command was refused.
