@@ -38,6 +38,7 @@ import {
   secrets,
 } from './secrets';
 import { secretsAtRestDecryptPermission, secretsAtRestKey } from './secretsAtRestKey';
+import { transitionalDefaultSecurityGroupIds } from './appSecurityGroup';
 import { appSecurityGroup, cluster, resolvedVpcId, vpc, vpcId } from './vpc';
 import { websocketApi } from './websocket';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
@@ -612,7 +613,7 @@ if (!$dev) {
   router.route(`${routePrefix}/api/v1/turns`, originUrl);
 
   if (appSecurityGroup) {
-    new aws.ec2.SecurityGroupRule('ChatCompletionAlbToTask', {
+    new aws.ec2.SecurityGroupRule('ChatCompletionAlbToAppTask', {
       type: 'ingress',
       protocol: 'tcp',
       fromPort: 8080,
@@ -621,6 +622,21 @@ if (!$dev) {
       sourceSecurityGroupId: sharedListenerTarget
         ? sharedListenerTarget.loadBalancer.securityGroups.apply(sgs => sgs[0])
         : chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
+      description: 'ChatCompletion ALB to task :8080 (health checks + traffic)',
+    });
+  }
+
+  // Same name and inputs as before the app group existed, so it is kept, not replaced: tasks from
+  // before the move carry only the default group and must stay reachable while ECS rolls them.
+  // Remove together with transitionalDefaultSecurityGroupIds.
+  if (vpcId && !sharedListenerTarget) {
+    new aws.ec2.SecurityGroupRule('ChatCompletionAlbToTask', {
+      type: 'ingress',
+      protocol: 'tcp',
+      fromPort: 8080,
+      toPort: 8080,
+      securityGroupId: transitionalDefaultSecurityGroupIds(vpcId).apply(ids => ids[0]),
+      sourceSecurityGroupId: chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
       description: 'ChatCompletion ALB to task :8080 (health checks + traffic)',
     });
   }
