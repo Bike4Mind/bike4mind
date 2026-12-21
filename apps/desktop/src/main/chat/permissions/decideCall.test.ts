@@ -3,7 +3,7 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
-import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
+import { OUTBOUND_WRITE_RULE, OUTSIDE_SANDBOX_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
 import { scratchDirectory } from '../scratchDirectory';
 import { ApprovalGate } from '../tools/ApprovalGate';
 import { bashBackground } from '../tools/backgroundTools';
@@ -371,6 +371,70 @@ it.each([
     { kind: 'command', effect: 'write', step: 'mode', verdict: 'ask' },
     { kind: 'call', effect, step: 'allow-rule', verdict: 'allow', rule },
   ]);
+});
+
+describe('a saved rule for a call outside the sandbox', () => {
+  const name = 'bash_execute';
+  const desktop = { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' };
+  const decideOutside = (
+    effects: ApprovalPrompt['effects'],
+    lists: { allow: string[]; ask?: string[] },
+    extra: Partial<ApprovalPrompt> = {}
+  ) => {
+    const prompt: ApprovalPrompt = {
+      key: 'outside-sandbox',
+      detail: 'Shell call outside the sandbox',
+      effects,
+      reasonCodes: [],
+      always: {
+        namespace: name,
+        commands: [{ text: 'bash setup.sh', pattern: 'bash setup.sh', coverable: true }],
+        directories: [],
+      },
+      ...extra,
+    };
+    const input = { command: 'bash setup.sh' };
+    const rules = new PermissionRuleSet(
+      [
+        ...ruleSet({ allow: lists.allow, ask: [], deny: [] }, desktop).rules,
+        ...ruleSet({ allow: [], ask: lists.ask ?? [], deny: [] }).rules,
+      ],
+      [workspace.userData]
+    );
+    return decideCall({
+      name,
+      prompt,
+      subject: permissionSubject({ name, input }, prompt, { roots: [workspace.main] }),
+      rules,
+      command: 'bash setup.sh',
+      mode: 'auto',
+      looping: false,
+      sessionId: 'outside-sandbox',
+    }).decision;
+  };
+
+  it('lets the legacy sandbox rule settle an escape alone but not an escape that also runs session code', () => {
+    expect(decideOutside(['escape'], { allow: [SANDBOX_ESCAPE_RULE] }).verdict).toBe('allow');
+    expect(decideOutside(['escape', 'session-code-outside'], { allow: [SANDBOX_ESCAPE_RULE] }).verdict).toBe('ask');
+  });
+
+  it('lets the outside-sandbox rule settle session code with the sandbox off or unavailable', () => {
+    for (const sandboxed of [undefined, false]) {
+      const decision = decideOutside(['session-code-outside'], { allow: [OUTSIDE_SANDBOX_RULE] }, { sandboxed });
+      expect(decision.verdict).toBe('allow');
+      expect(decision.parts).toContainEqual(
+        expect.objectContaining({ kind: 'call', effect: 'session-code-outside', rule: OUTSIDE_SANDBOX_RULE })
+      );
+    }
+  });
+
+  it('keeps an ask rule that names the command over the outside-sandbox rule', () => {
+    const decision = decideOutside(
+      ['session-code-outside'],
+      { allow: [OUTSIDE_SANDBOX_RULE], ask: ['Bash(bash setup.sh:*)'] }
+    );
+    expect(decision.verdict).toBe('ask');
+  });
 });
 
 describe('the live decision on the labelled sets', () => {

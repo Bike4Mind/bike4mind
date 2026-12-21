@@ -10532,11 +10532,13 @@ export class ChatService {
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
     // An ask rule outranks any allow, so a rule saved from its card would never apply.
+    // A legacy SandboxEscape rule covers only an escape, so a session-code call still gets the OutsideSandbox offer.
     const canSaveOutsideSandbox =
       !decided.outsideSandboxRule &&
       !floorHeld &&
       !prompt.irreversible &&
-      (prompt.sessionScriptOutside || (!decided.sandboxEscapeRule && isOutsideSandboxShell(call.name, prompt)));
+      isOutsideSandboxShell(call.name, prompt) &&
+      (!decided.sandboxEscapeRule || prompt.effects?.includes('session-code-outside'));
     const canSaveOutboundWrite =
       !decided.outboundWriteRule && !floorHeld && !prompt.irreversible && isShellOutboundWrite(call.name, prompt);
     const desktopWideRules = [
