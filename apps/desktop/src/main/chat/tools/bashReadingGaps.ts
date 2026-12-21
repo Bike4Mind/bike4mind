@@ -290,10 +290,13 @@ function continuationStartsLine(root: Node, source: string): boolean {
   return false;
 }
 
-/** Whether the node at `at` sits in quoted text, a comment or a here-doc body, looking no higher than `limit`. */
-function inTextOnly(root: Node, at: number, limit: Node): boolean {
+/**
+ * Whether the position `at` is not part of `limit`'s own words: quoted text, a comment, a here-doc body, or a
+ * substitution, whose commands are checked on their own.
+ */
+function outsideOwnWords(root: Node, at: number, limit: Node): boolean {
   for (let node: Node | null = root.descendantForIndex(at); node && node.id !== limit.id; node = node.parent) {
-    if (TEXT_ONLY.has(node.type)) return true;
+    if (TEXT_ONLY.has(node.type) || isSubstitution(node)) return true;
   }
   return false;
 }
@@ -314,7 +317,7 @@ function continuedProgram(root: Node, source: string): boolean {
       at = source.indexOf('\\', at + 1)
     ) {
       if (escaped(source, at) || !endsLine(source, at)) continue;
-      if (!inTextOnly(root, at, command)) return true;
+      if (!outsideOwnWords(root, at, command)) return true;
     }
     return false;
   });

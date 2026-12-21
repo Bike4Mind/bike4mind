@@ -210,6 +210,7 @@ describe('reading shell text as bash does', () => {
       'x="a\\\nb" git status',
       "x='a\\\nb' git status",
       'x=1 git status \\\n  --short',
+      'x=$(echo a \\\nb) git status',
     ])('keeps reading a continuation outside the program word: %j', async command => {
       expect(await scan(command)).not.toBeNull();
     });
