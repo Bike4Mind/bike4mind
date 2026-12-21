@@ -150,7 +150,9 @@ Required: `fileName` and `contentBase64`. Optional: `product`, a tag for filteri
 - `201`: a new image.
 - `200` with `deduped: true`: the same bytes were uploaded before, so you get that image back. It shows in the library again if it was hidden.
 - `413`: larger than 1 MB.
-- `422`: blocked by content moderation. `429` and `503`: the image could not be checked now; try again later.
+- `422`: blocked by content moderation.
+- `429`: the daily image-scan allowance is used up; retry tomorrow.
+- `503`: the image could not be checked now; retry shortly.
 
 ## Runbook: a weekly newsletter
 
