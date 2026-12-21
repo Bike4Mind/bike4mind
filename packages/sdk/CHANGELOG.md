@@ -1,5 +1,13 @@
 # @bike4mind/sdk
 
+## 7.13.0
+
+### Minor Changes
+
+- [#10638](https://github.com/Bike4Mind/bike4mind/pull/10638) [`2811dc4`](https://github.com/Bike4Mind/bike4mind/commit/2811dc4e6b5fe785e1ec538c8db5293198664e0b) Thanks [@jjmarfa](https://github.com/jjmarfa)! - functions_author toolset, add_to_lake and get_usage
+
+- [#10808](https://github.com/Bike4Mind/bike4mind/pull/10808) [`ccaa300`](https://github.com/Bike4Mind/bike4mind/commit/ccaa3006436a05d3b8f22dabd6abfc43f73d0a7d) Thanks [@onoya](https://github.com/onoya)! - cap concurrent voice calls platform-wide with a friendly busy refusal
+
 ## 7.12.0
 
 ### Minor Changes
