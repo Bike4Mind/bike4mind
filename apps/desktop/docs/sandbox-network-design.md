@@ -166,6 +166,8 @@ Additions:
   - The action runs in the main process only, never as a model tool call.
   - It shows the exact host in ASCII, and in punycode for an internationalized name.
   - It offers only the host the proxy refused, never a value taken from other model output.
+  - The action shows under the tool row, even when the call then ran again outside and succeeded
+    (4.9). Allowing the host keeps the next run of that call inside the sandbox.
 
 **Decision (v1):** a host not on the list gets `403` with a one-line body naming the host. The
 call is logged, and the sandboxed command fails. The model may retry with `unsandboxed: true`.
