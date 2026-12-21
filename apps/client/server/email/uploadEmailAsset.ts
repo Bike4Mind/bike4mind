@@ -27,8 +27,8 @@ import type { Request } from 'express';
 
 /**
  * Stores an email library image after sniffing, moderation and sha256 dedupe, and audits it. Shared by the
- * admin upload route (raw body, session) and the public v1 route (base64 JSON, API key); both map the result
- * to their own response.
+ * raw-body admin upload route (../../pages/api/admin/email/assets.ts) and the base64 JSON route that also accepts
+ * API keys (../../pages/api/admin/email/assets/upload.ts); each maps the result to its own response.
  */
 
 export const MAX_EMAIL_IMAGE_BYTES = 1024 * 1024;

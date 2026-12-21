@@ -98,6 +98,7 @@ import {
 } from '@bike4mind/utils/imageModeration';
 import { emailAssetRepository } from '@bike4mind/database/models/infra/email/EmailAssetModel';
 import { makePng, makeWebp } from '@server/email/__fixtures__/emailImages';
+import { MAX_EMAIL_IMAGE_BYTES } from '@server/email/uploadEmailAsset';
 import handler, { MAX_EMAIL_IMAGE_BASE64_LENGTH } from '../upload';
 
 const PNG_B64 = makePng().toString('base64');
@@ -205,16 +206,27 @@ describe('POST /api/admin/email/assets/upload with an API key', () => {
     expect(h.checkImage).not.toHaveBeenCalled();
   });
 
-  it('accepts base64 exactly at the length cap past the length gate, and 413s one block over before decoding', async () => {
-    const atCap = await upload({ fileName: 'a.png', contentBase64: 'A'.repeat(MAX_EMAIL_IMAGE_BASE64_LENGTH) });
-    expect(atCap._getStatusCode()).toBe(413);
-    expect(atCap._getJSONData().error).toBe('Image is larger than 1 MB');
+  it('stores an image of exactly MAX_EMAIL_IMAGE_BYTES, whose padded base64 sits exactly at the length cap (201)', async () => {
+    const atCap = makePng(MAX_EMAIL_IMAGE_BYTES).toString('base64');
+    expect(atCap.length).toBe(MAX_EMAIL_IMAGE_BASE64_LENGTH);
+    const res = await upload({ fileName: 'a.png', contentBase64: atCap });
+    expect(res._getStatusCode()).toBe(201);
+    expect(res._getJSONData()).toMatchObject({ bytes: MAX_EMAIL_IMAGE_BYTES, deduped: false });
+  });
 
+  it('413s base64 one block over the length cap without decoding it', async () => {
     const fromSpy = vi.spyOn(Buffer, 'from');
     const over = await upload({ fileName: 'a.png', contentBase64: 'A'.repeat(MAX_EMAIL_IMAGE_BASE64_LENGTH + 4) });
     expect(over._getStatusCode()).toBe(413);
+    expect(over._getJSONData().error).toBe('Image is larger than 1 MB');
     expect(fromSpy.mock.calls.some(([, enc]) => enc === 'base64')).toBe(false);
     fromSpy.mockRestore();
+    expect(h.checkImage).not.toHaveBeenCalled();
+  });
+
+  it('413s base64 within the length cap that decodes past MAX_EMAIL_IMAGE_BYTES', async () => {
+    const res = await upload({ fileName: 'a.png', contentBase64: 'A'.repeat(MAX_EMAIL_IMAGE_BASE64_LENGTH) });
+    expect(res._getStatusCode()).toBe(413);
     expect(h.checkImage).not.toHaveBeenCalled();
   });
 
@@ -226,6 +238,12 @@ describe('POST /api/admin/email/assets/upload with an API key', () => {
     const res = await upload({ fileName: 'a.png', contentBase64 });
     expect(res._getStatusCode()).toBe(400);
     expect(h.checkImage).not.toHaveBeenCalled();
+  });
+
+  it('says why line-wrapped base64 is refused', async () => {
+    const res = await upload({ fileName: 'a.png', contentBase64: `${PNG_B64.slice(0, 8)}\n${PNG_B64.slice(8)}` });
+    expect(res._getStatusCode()).toBe(400);
+    expect(res._getJSONData().error).toContain('line breaks');
   });
 
   it.each([
