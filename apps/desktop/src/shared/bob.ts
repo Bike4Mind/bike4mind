@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import type {
+  ChromeCookieHost,
+  ChromeProfile,
+  CookieImportRequest,
+  CookieImportSkip,
+  CookieImportState,
+} from './browserCookies';
 
 /**
  * Bob, the site reader, over its `/api/premium-bob/*` routes. Main makes every call (see
@@ -486,7 +493,28 @@ export interface BobComparisonChangedEvent {
   stopped?: { reason: BobPollStopReason; error?: string };
 }
 
+/**
+ * Bob's own signed-in jar, separate from the browser pane's. Reached from the start screen and
+ * nowhere else; like @shared/browserCookies, nothing here carries a cookie name or value.
+ */
+export interface BobCookiesApi {
+  state(): Promise<BobResult<{ state: CookieImportState }>>;
+  profiles(): Promise<BobResult<{ profiles: ChromeProfile[] }>>;
+  /** Decrypts nothing; the Keychain is untouched. */
+  hosts(request: { profileDir: string }): Promise<BobResult<{ hosts: ChromeCookieHost[] }>>;
+  /** Prompts the Keychain. Only `hosts` are read, and only they go into Bob's jar. */
+  importSites(
+    request: CookieImportRequest
+  ): Promise<BobResult<{ state: CookieImportState; imported: ChromeCookieHost[]; skipped: CookieImportSkip[] }>>;
+  forget(request: { host: string }): Promise<BobResult<{ state: CookieImportState }>>;
+  /** Empties Bob's jar, imported or not. */
+  clear(): Promise<BobResult<{ state: CookieImportState }>>;
+  /** Whether a read of this url would carry imported cookies. */
+  usesImportedCookies(request: { url: string }): Promise<BobResult<{ signedIn: boolean }>>;
+}
+
 export interface BobApi {
+  cookies: BobCookiesApi;
   /** Probed once per signed-in account and server, then cached. */
   availability(): Promise<BobAvailability>;
   /** Start a read billed to the selected account; main mints the run id and starts watching it. */
