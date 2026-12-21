@@ -131,6 +131,7 @@ private fun SignInReleasePreview() {
 }
 
 @Preview(name = "Sign-in failed", showBackground = true)
+@Preview(name = "Sign-in failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun SignInFailedPreview() {
     SignInPreview(error = stringResource(R.string.signin_failed))
@@ -150,6 +151,7 @@ private fun SignInServerEditedPreview() {
 }
 
 @Preview(name = "Debug server rejected", showBackground = true)
+@Preview(name = "Debug server rejected, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun SignInServerRejectedPreview() {
     SignInPreview(server = SignInServerPicker(url = "not a url", current = PREVIEW_SERVER, problem = "Enter an http or https URL"))
