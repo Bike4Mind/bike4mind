@@ -117,6 +117,13 @@ describe('invalidateRouterPaths', () => {
     ).resolves.toBeUndefined();
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('throttled'));
   });
+
+  it('reports a failed CloudFront request to a caller that must retain retry state', async () => {
+    sendMock.mockRejectedValue(new Error('throttled'));
+    await expect(
+      invalidateRouterPaths(['/email-assets/newsletters/example.png'], { label: 'email-asset', requireSuccess: true })
+    ).rejects.toThrow('Could not start CDN invalidation');
+  });
 });
 
 describe('createCdnInvalidationBatch', () => {

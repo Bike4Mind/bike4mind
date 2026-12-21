@@ -134,26 +134,17 @@ export const emailAssetRepository = {
 
   /**
    * Hides and marks as being purged in one write, so the image drops out of the list and cannot be reused or
-   * restored while its object is deleted. Returns the record as it was before, or null when it does not exist.
+   * restored while its object is deleted. The caller must record the strict audit before marking.
    */
   async markPurging(id: string, at: Date): Promise<IEmailAsset | null> {
     return EmailAsset.findOneAndUpdate(
       { _id: id },
       { $set: { hiddenAt: at, purgingAt: at } },
-      { returnDocument: 'before', runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<IEmailAsset>();
   },
 
-  /** Undoes markPurging(id, at) when nothing was deleted yet; a no-op once another purge has re-marked it. */
-  async releasePurge(id: string, at: Date, previous: Pick<IEmailAsset, 'hiddenAt' | 'purgingAt'>): Promise<void> {
-    await EmailAsset.updateOne(
-      { _id: id, purgingAt: at },
-      { $set: { hiddenAt: previous.hiddenAt, purgingAt: previous.purgingAt } },
-      { runValidators: true }
-    );
-  },
-
-  /** Deletes the record only while it is purging, so a purge never removes a record that was released. */
+  /** Deletes the record only while it is purging. */
   async deletePurging(id: string): Promise<boolean> {
     const result = await EmailAsset.deleteOne({ _id: id, purgingAt: { $ne: null } });
     return result.deletedCount === 1;

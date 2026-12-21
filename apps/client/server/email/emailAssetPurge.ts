@@ -19,6 +19,6 @@ export async function finishEmailAssetPurge(
 ): Promise<void> {
   await getAppFilesStorage().deletePermanently(asset.key);
   const cdnPath = appFileCdnPath(asset.key);
-  if (cdnPath) await invalidateRouterPaths([cdnPath], { label: 'email-asset', logger });
+  if (cdnPath) await invalidateRouterPaths([cdnPath], { label: 'email-asset', logger, requireSuccess: true });
   await emailAssetRepository.deletePurging(String(asset._id));
 }

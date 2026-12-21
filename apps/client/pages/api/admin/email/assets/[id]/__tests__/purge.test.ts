@@ -5,8 +5,8 @@ import type { Request, Response } from 'express';
 // The real adminApi runs over a stubbed baseApi, so the full-admin gate under test is the production one.
 const h = vi.hoisted(() => ({
   guard: undefined as unknown,
+  findById: vi.fn(),
   markPurging: vi.fn(),
-  releasePurge: vi.fn(),
   deletePurging: vi.fn(),
   deletePermanently: vi.fn(),
   invalidate: vi.fn(),
@@ -31,8 +31,8 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
 }));
 vi.mock('@bike4mind/database/models/infra/email/EmailAssetModel', () => ({
   emailAssetRepository: {
+    findById: h.findById,
     markPurging: h.markPurging,
-    releasePurge: h.releasePurge,
     deletePurging: h.deletePurging,
   },
 }));
@@ -65,9 +65,9 @@ const purge = async (user: object, body: unknown = { reason: 'Uploaded by mistak
 describe('POST /api/admin/email/assets/[id]/purge', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.findById.mockResolvedValue(BEFORE);
     h.markPurging.mockResolvedValue(BEFORE);
     h.audit.mockResolvedValue(null);
-    h.releasePurge.mockResolvedValue(undefined);
     h.deletePermanently.mockResolvedValue(undefined);
     h.invalidate.mockResolvedValue(undefined);
     h.deletePurging.mockResolvedValue(true);
@@ -75,22 +75,32 @@ describe('POST /api/admin/email/assets/[id]/purge', () => {
 
   it('refuses an email-campaign manager who is not a full admin, before touching anything', async () => {
     await expect(purge(MANAGER)).rejects.toThrow('Only full administrators');
+    expect(h.findById).not.toHaveBeenCalled();
     expect(h.markPurging).not.toHaveBeenCalled();
     expect(h.deletePermanently).not.toHaveBeenCalled();
   });
 
-  it('marks purging, audits, deletes the object, invalidates the CDN, then deletes the record', async () => {
-    const res = await purge(FULL_ADMIN);
+  it('waits for the audit before marking, then deletes the object, invalidates the CDN and deletes the record', async () => {
+    const audit = Promise.withResolvers<null>();
+    h.audit.mockReturnValueOnce(audit.promise);
+    const result = purge(FULL_ADMIN);
+    await vi.waitFor(() => expect(h.audit).toHaveBeenCalledOnce());
+    expect(h.markPurging).not.toHaveBeenCalled();
+    expect(h.deletePermanently).not.toHaveBeenCalled();
+    audit.resolve(null);
+    const res = await result;
     expect(res.statusCode).toBe(200);
     expect(h.audit).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ action: 'email.asset.purged', reason: 'Uploaded by mistake' })
     );
     expect(h.deletePermanently).toHaveBeenCalledWith(KEY);
-    expect(h.invalidate).toHaveBeenCalledWith([`/files/${KEY}`], expect.objectContaining({ label: 'email-asset' }));
+    expect(h.invalidate).toHaveBeenCalledWith(
+      [`/files/${KEY}`],
+      expect.objectContaining({ label: 'email-asset', requireSuccess: true })
+    );
     expect(h.deletePurging).toHaveBeenCalledWith(ID);
-    expect(h.releasePurge).not.toHaveBeenCalled();
-    const order = [h.markPurging, h.audit, h.deletePermanently, h.invalidate, h.deletePurging].map(
+    const order = [h.findById, h.audit, h.markPurging, h.deletePermanently, h.invalidate, h.deletePurging].map(
       fn => fn.mock.invocationCallOrder[0]
     );
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -99,7 +109,6 @@ describe('POST /api/admin/email/assets/[id]/purge', () => {
   it('keeps the hidden, purging record when the storage delete fails, since versions may already be gone', async () => {
     h.deletePermanently.mockRejectedValue(new Error('storage down'));
     await expect(purge(FULL_ADMIN)).rejects.toThrow('storage down');
-    expect(h.releasePurge).not.toHaveBeenCalled();
     expect(h.invalidate).not.toHaveBeenCalled();
     expect(h.deletePurging).not.toHaveBeenCalled();
   });
@@ -108,14 +117,23 @@ describe('POST /api/admin/email/assets/[id]/purge', () => {
     h.deletePurging.mockRejectedValue(new Error('db down'));
     await expect(purge(FULL_ADMIN)).rejects.toThrow('db down');
     expect(h.deletePermanently).toHaveBeenCalled();
-    expect(h.releasePurge).not.toHaveBeenCalled();
   });
 
-  it('destroys nothing and releases its own mark when the audit write fails', async () => {
+  it('keeps the record fenced if CDN invalidation fails, then completes a later retry', async () => {
+    h.invalidate.mockRejectedValueOnce(new Error('could not start invalidation'));
+    await expect(purge(FULL_ADMIN)).rejects.toThrow('could not start invalidation');
+    expect(h.deletePermanently).toHaveBeenCalledOnce();
+    expect(h.deletePurging).not.toHaveBeenCalled();
+
+    expect((await purge(FULL_ADMIN)).statusCode).toBe(200);
+    expect(h.deletePermanently).toHaveBeenCalledTimes(2);
+    expect(h.deletePurging).toHaveBeenCalledExactlyOnceWith(ID);
+  });
+
+  it('creates no purge marker when the audit write fails', async () => {
     h.audit.mockRejectedValue(new Error('audit down'));
     await expect(purge(FULL_ADMIN)).rejects.toThrow('audit down');
-    const at = h.markPurging.mock.calls[0][1];
-    expect(h.releasePurge).toHaveBeenCalledWith(ID, at, BEFORE);
+    expect(h.markPurging).not.toHaveBeenCalled();
     expect(h.deletePermanently).not.toHaveBeenCalled();
     expect(h.deletePurging).not.toHaveBeenCalled();
   });
@@ -123,7 +141,7 @@ describe('POST /api/admin/email/assets/[id]/purge', () => {
   it('requires a reason, a valid id and an existing image', async () => {
     await expect(purge(FULL_ADMIN, {})).rejects.toThrow();
     expect((await purge(FULL_ADMIN, undefined, 'nope')).statusCode).toBe(400);
-    h.markPurging.mockResolvedValue(null);
+    h.findById.mockResolvedValue(null);
     expect((await purge(FULL_ADMIN)).statusCode).toBe(404);
     expect(h.audit).not.toHaveBeenCalled();
   });
