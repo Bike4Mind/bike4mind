@@ -1183,6 +1183,116 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
   });
 
+  // The server holds the first save's value, so a failed save after it rolls back to that value,
+  // not to the older update in the store, and the next save of any key carries it.
+  it.each([
+    ['after the save ahead settles', false],
+    ['before the save ahead settles', true],
+  ])(
+    'keeps a saved toggle when the queued flip of it fails and an older update lands %s',
+    async (_when, echoFirst) => {
+      const result = renderSettings();
+
+      save(result, { experimentalFeatures: { enableAgents: true } });
+      save(result, { experimentalFeatures: { enableAgents: false } });
+      if (echoFirst) serverEcho({ textSize: 150 });
+      await settle(0);
+      if (!echoFirst) serverEcho({ textSize: 150 });
+      await settle(1, { error: axiosError(500) });
+
+      expect(writes[1].preferences.experimentalFeatures).toEqual({ enableAgents: false });
+      expect(storedFeatures().enableAgents).toBe(true);
+      expect(result.current.rawExperimentalPreferences.enableAgents).toBe(true);
+      expect(result.current.settings.experimentalFeatures.enableAgents).toBe(true);
+      save(result, { showDebug: true });
+      expect(writes[2].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: true } });
+    }
+  );
+
+  it.each([
+    ['after the save ahead settles', false],
+    ['before the save ahead settles', true],
+  ])(
+    'keeps a saved size when the queued save of a newer size fails and an older echo lands %s',
+    async (_when, echoFirst) => {
+      const result = renderSettings();
+
+      click(result, 'smaller');
+      click(result, 'smaller');
+      if (echoFirst) serverEcho({ textSize: 150 });
+      await settle(0);
+      if (!echoFirst) serverEcho({ textSize: 150 });
+      await settle(1, { error: axiosError(500) });
+
+      expect(textSizes()).toEqual([125, 110]);
+      expect(storedPrefs().textSize).toBe(125);
+      expect(result.current.settings.textSize).toBe(125);
+      save(result, { showDebug: true });
+      expect(writes[2].preferences).toMatchObject({ showDebug: true, textSize: 125 });
+    }
+  );
+
+  it('restores a size saved two saves back when a later save of it fails under an older echo', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    save(result, { showDebug: true });
+    await settle(0);
+    await settle(1);
+    click(result, 'smaller');
+    serverEcho({ textSize: 150 });
+    await settle(2, { error: axiosError(500) });
+
+    expect(textSizes()).toEqual([125, 125, 110]);
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+  });
+
+  it('keeps a push for another key that lands while the failing save is in flight', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    await settle(0);
+    // Another tab turns debug on; its push still carries the size the first save confirmed.
+    serverEcho({ textSize: 125, showDebug: true });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs()).toMatchObject({ textSize: 125, showDebug: true });
+    expect(result.current.settings.showDebug).toBe(true);
+  });
+
+  it('leaves a new account alone when the save in flight from the old one fails', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    await settle(0);
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u2', preferences: { experimentalFeatures: {}, textSize: 90 } } });
+    });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedUser().id).toBe('u2');
+    expect(storedPrefs().textSize).toBe(90);
+  });
+
+  it("does not restore one account's saved value into another account's failed save", async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    await settle(0);
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u2', preferences: { experimentalFeatures: {}, textSize: 90 } } });
+    });
+    click(result, 'larger');
+    await settle(1, { error: axiosError(500) });
+
+    expect(writes[1].preferences.textSize).toBe(100);
+    expect(storedPrefs().textSize).toBe(90);
+    expect(result.current.settings.textSize).toBe(90);
+  });
+
   it('still sends the saves behind one that throws, and resolves its caller with undefined', async () => {
     const result = renderSettings();
     const { setCurrentUser } = useUser.getState();

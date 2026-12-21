@@ -309,6 +309,23 @@ function mergeDiffs(older: Partial<IUserPreferences>, newer: Partial<IUserPrefer
   return merged;
 }
 
+/** The acknowledged values of the keys and toggles `diff` carries, for those a save has acknowledged. */
+function acknowledgedPicks(
+  acknowledged: Partial<IUserPreferences>,
+  diff: Partial<IUserPreferences>
+): Partial<IUserPreferences> {
+  const keys = (Object.keys(diff) as Array<keyof IUserPreferences>).filter(
+    key => key !== 'experimentalFeatures' && key in acknowledged
+  );
+  const picks: Partial<IUserPreferences> = Object.fromEntries(keys.map(key => [key, acknowledged[key]]));
+  const ackToggles = acknowledged.experimentalFeatures ?? {};
+  const toggles = Object.keys(diff.experimentalFeatures ?? {}).filter(feature => feature in ackToggles);
+  if (toggles.length > 0) {
+    picks.experimentalFeatures = Object.fromEntries(toggles.map(feature => [feature, ackToggles[feature]]));
+  }
+  return picks;
+}
+
 export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children }) => {
   const queryClient = useQueryClient();
 
@@ -364,6 +381,9 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   // older pick. Calls made while a save is in flight wait here, merged into one trailing save.
   const writeQueueRef = useRef<QueuedPreferencesWrite[]>([]);
   const writeInFlightRef = useRef(false);
+  // Per key and per toggle, the value the latest successful save sent for it: the rollback
+  // baseline for a failed save, since the store copy may be an older echo that lacks it.
+  const acknowledgedRef = useRef<{ userId: string; preferences: Partial<IUserPreferences> } | null>(null);
 
   // Apply server preferences when content changes (not on every reference change).
   // An absent preferences object is a real state, not just "not loaded yet" - the model
@@ -437,6 +457,8 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       // reseeded as identify initialData (5-min staleTime skips the refetch), reverting on reload when
       // the `users` socket is silent. See useGetIdentify initialData guard.
       const previousPreferences = currentUser.preferences;
+      // Saves go one at a time, so no other save moves this baseline before this one settles.
+      const acknowledged = acknowledgedRef.current?.userId === userId ? acknowledgedRef.current.preferences : {};
       useUser.getState().setCurrentUser({ ...currentUser, preferences: fullPreferences });
       const result = await persistPreferences(userId, fullPreferences, {
         logLabel: 'preferences',
@@ -445,12 +467,21 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
         rollback: () => {
           const released = releaseOwnKeys();
           const store = useUser.getState();
+          // The keys this save carried go back to what the server last acknowledged, not to the
+          // copy an older echo left in the store; the queued save of a re-picked key sends its own.
+          const picks = acknowledgedPicks(acknowledged, diff);
+          const hasPicks = Object.keys(picks).length > 0;
           // The store holds the very object this save set, so a different reference means a
-          // server echo landed after us and must not be undone.
-          if (store.currentUser && store.currentUser.preferences === fullPreferences) {
+          // server echo landed after us and must not be undone beyond those keys.
+          const ownCopy = store.currentUser?.preferences === fullPreferences;
+          if (store.currentUser && (ownCopy || (hasPicks && store.currentUser.id === userId))) {
+            const base = ownCopy ? previousPreferences : store.currentUser.preferences;
             // Restore only preferences: other fields may have moved since (a credits push, say),
             // and reinstating the whole snapshot would revert those too.
-            store.setCurrentUser({ ...store.currentUser, preferences: previousPreferences });
+            store.setCurrentUser({
+              ...store.currentUser,
+              preferences: hasPicks ? mergeDiffs(base ?? {}, picks) : base,
+            });
             // identify is seeded from the store behind a 5-minute staleTime, so ask for a
             // reconcile instead of waiting for a socket push to correct it.
             void queryClient.invalidateQueries({ queryKey: ['identify'] });
@@ -460,6 +491,7 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
         },
       });
       if (!result) return undefined;
+      acknowledgedRef.current = { userId, preferences: mergeDiffs(acknowledged, diff) };
       const confirmed = releaseOwnKeys();
       const store = useUser.getState();
       const storedPreferences = store.currentUser?.preferences;
