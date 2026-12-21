@@ -87,7 +87,7 @@ export const emailAssetRepository = {
     return EmailAsset.findOneAndUpdate(
       { _id: id, purgingAt: null },
       { $set: { hiddenAt: null }, ...(product ? { $addToSet: { products: product } } : {}) },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<IEmailAsset>();
   },
 
@@ -128,7 +128,7 @@ export const emailAssetRepository = {
     return EmailAsset.findOneAndUpdate(
       { _id: id, purgingAt: null },
       { $set: { hiddenAt: null } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).lean<IEmailAsset>();
   },
 
@@ -140,7 +140,7 @@ export const emailAssetRepository = {
     return EmailAsset.findOneAndUpdate(
       { _id: id },
       { $set: { hiddenAt: at, purgingAt: at } },
-      { new: false, runValidators: true }
+      { returnDocument: 'before', runValidators: true }
     ).lean<IEmailAsset>();
   },
 
