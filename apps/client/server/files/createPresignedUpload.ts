@@ -151,9 +151,9 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
     await dataLakeService.assertBatchOwnership(userId, data.batchId, { db: { batches: dataLakeBatchRepository } });
   }
 
-  // Reject unsupported/binary types (e.g. .exe), and the prior `mime.extension()` guard let generic
-  // binaries (application/octet-stream mapped to "bin") slip through. Audio is stored but never
-  // chunked: objectCreated skips the chunk enqueue for isMediaOnlyMimeType.
+  // Reject unsupported/binary types (e.g. .exe); the old `mime.extension()` guard admitted generic
+  // binaries (application/octet-stream mapped to "bin"). Audio is stored but never chunked:
+  // objectCreated skips the chunk enqueue for isMediaOnlyMimeType.
   const { mimeType, supported } = resolveSupportedMimeType(data.fileName, data.mimeType, {
     isAcceptable: isStorableFabFileMimeType,
   });
