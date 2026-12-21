@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
+  sentWhileWorking,
   SESSION_EXPIRED_STOP,
   type BackgroundProcessInfo,
   type ChatQueueEvent,
@@ -967,6 +968,32 @@ describe('ChatService queued messages', () => {
         ['assistant', 'reply', undefined],
         ['user', 'from the other conversation', 1],
         ['assistant', '', undefined],
+      ]);
+    });
+
+    it('marks only a typed message that reached the running turn as sent while working', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      await service.send(id, 'typed mid-turn');
+      queue.enqueueRelay(id, 'relayed mid-turn', relayFrom);
+      askForTool(0);
+      await waitForPost(2);
+
+      // The reply ends on this request, so this one goes out as a turn of its own.
+      await service.send(id, 'typed for the next turn');
+      await finishReply(1);
+      await waitForPost(3);
+
+      const session = await service.getSession(id);
+      const marks = session?.messages
+        .filter(message => message.role === 'user')
+        .map(message => [message.content, sentWhileWorking(message)]);
+      expect(marks).toEqual([
+        ['build it', false],
+        ['typed mid-turn', true],
+        ['relayed mid-turn', false],
+        ['typed for the next turn', false],
       ]);
     });
 

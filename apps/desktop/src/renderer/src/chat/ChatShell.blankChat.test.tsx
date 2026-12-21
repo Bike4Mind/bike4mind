@@ -340,6 +340,7 @@ describe('queued messages in the chat history', () => {
 
     const row = () => document.querySelector('[data-testid="chat-thread"] [data-testid="thread-queued-message"]');
     expect(row()?.querySelector('[data-testid="thread-queued-send-now-btn"]')).toBeNull();
+    expect(row()?.querySelector('[data-testid="thread-queued-hint"]')).not.toBeNull();
     await act(async () => row()?.querySelector<HTMLElement>('[data-testid="thread-queued-cancel-btn"]')?.click());
     expect(cancelQueuedMessage).toHaveBeenCalledWith('blank-1', 'q1');
   });
