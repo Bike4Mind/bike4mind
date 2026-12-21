@@ -81,6 +81,14 @@ describe('modelSwitches', () => {
     expect(result.pending?.label).toBe('Switched to retired \u00b7 gpu box');
   });
 
+  it('draws a switch between two machines running a model of the same name', () => {
+    const result = switches(
+      [prompt('u1'), reply('a1', 'local:ollama:llama3'), prompt('u2'), reply('a2', 'local:srv-abc123:llama3')],
+      null
+    );
+    expect(labels(result)).toEqual({ u2: 'Switched to llama3 \u00b7 gpu box' });
+  });
+
   it('treats route twins of one model as the same model', () => {
     const result = switches(
       [prompt('u1'), reply('a1', 'claude-sonnet'), prompt('u2'), reply('a2', 'bedrock.claude-sonnet')],

@@ -68,6 +68,7 @@ function mount(
     hasHistory?: boolean;
     sessionId?: string;
     error?: string;
+    loading?: boolean;
     local?: boolean;
     noLocal?: NoLocalModels;
     onOpenModels?: () => void;
@@ -76,7 +77,12 @@ function mount(
 ) {
   const onSelect = vi.fn<(model: string) => void>();
   const reload = vi.fn(async () => {});
-  const catalog: ModelCatalogController = { models, loading: false, error: extra.error ?? null, reload };
+  const catalog: ModelCatalogController = {
+    models,
+    loading: extra.loading ?? false,
+    error: extra.error ?? null,
+    reload,
+  };
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -1088,5 +1094,83 @@ describe('ModelPicker model sources', () => {
       expect.stringContaining('Engine Small'),
     ]);
     expect(el('engine-footer')).toBeTruthy();
+  });
+});
+
+describe('ModelPicker built-in source groups', () => {
+  const hosted: ChatModelOption = { id: 'claude-sonnet', name: 'Claude Sonnet' };
+  const local: ChatModelOption = { id: 'local:ollama:qwen3:8b', name: 'qwen3:8b' };
+  const onServer: ChatModelOption = {
+    id: 'local:srv-abc123:llama3',
+    name: 'llama3',
+    server: { id: 'abc123', name: 'gpu box' },
+  };
+  const groups = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[data-testid="model-picker-group"]')).map(
+      node => node.dataset.group
+    );
+
+  it('keeps this computer first when the catalog lists a server or a hosted model before it', () => {
+    mount([hosted, onServer, local], hosted.id);
+    expect(groupLabels()).toEqual(['This computer', 'gpu box', 'Hosted']);
+  });
+
+  it('draws no hosted group when the list holds only local models', () => {
+    mount([local], local.id);
+    expect(groups()).toEqual([LOCAL_SERVER_ID]);
+  });
+
+  it('says the list is loading or empty in the hosted group, and nothing about a server while signed out', () => {
+    mount([], undefined, undefined, { loading: true });
+    expect(document.body.textContent).toContain('Loading models...');
+    expect(document.querySelector('[data-testid="model-picker-empty"]')).toBeNull();
+    unmount();
+    mount([]);
+    expect(el('model-picker-empty').textContent).toContain('This server offers no models');
+    unmount();
+    mount([], undefined, undefined, { local: true });
+    expect(document.querySelector('[data-testid="model-picker-empty"]')).toBeNull();
+  });
+
+  it('marks hosted rows as leaving this device only for a conversation that has run locally', () => {
+    mount([local, hosted], local.id, undefined, { hasHistory: true });
+    expect(groupLabels()[1]).toBe('Hosted - sends this conversation to Bike4Mind');
+    unmount();
+    mount([local, hosted], hosted.id, undefined, { hasHistory: true });
+    expect(groupLabels()[1]).toBe('Hosted');
+  });
+
+  it('does not call the saved model unavailable while a source claims a pick it has yet to list', () => {
+    const claiming: ModelSource = {
+      id: 'claiming',
+      filter: { key: 'claiming', label: 'Claiming' },
+      useGroups: () => [
+        {
+          key: 'claiming',
+          label: 'Claiming',
+          order: 50,
+          location: 'claiming',
+          rows: [],
+          current: 'Claimed',
+          mark: () => ({ icon: null, label: 'Claimed' }),
+        },
+      ],
+    };
+    mount([hosted], 'retired-model', undefined, { sources: [claiming, ...BUILT_IN_MODEL_SOURCES] });
+    expect(document.querySelector('[data-testid="model-picker-unavailable"]')).toBeNull();
+    expect(el('model-picker-btn').textContent).toBe('Claimed');
+  });
+
+  it("clears a provider or server choice when the location becomes another source's", () => {
+    expect(changeFilters({ location: 'hosted', provider: 'bedrock', server: null }, { location: 'other' })).toEqual({
+      location: 'other',
+      provider: null,
+      server: null,
+    });
+    expect(changeFilters({ location: 'local', provider: null, server: 'abc123' }, { location: 'other' })).toEqual({
+      location: 'other',
+      provider: null,
+      server: null,
+    });
   });
 });
