@@ -74,9 +74,12 @@ describe('the Library place', () => {
     await mount(
       <LibrarySidebar width={240} filter="all" onSelectFilter={onSelectFilter} onToggleCollapsed={() => {}} />
     );
-    expect(byTestId('sidebar-place-title')?.textContent).toBe('Library');
+    expect(byTestId('sidebar-place-title')?.textContent).toBe('Files');
+    expect(byTestId('library-sidebar-footer')?.textContent).toContain('Files Manager');
+    act(() => byTestId('library-filter-files-btn')?.click());
+    expect(onSelectFilter).toHaveBeenLastCalledWith('files');
     act(() => byTestId('library-filter-video-btn')?.click());
-    expect(onSelectFilter).toHaveBeenCalledExactlyOnceWith('video');
+    expect(onSelectFilter).toHaveBeenLastCalledWith('video');
   });
 
   it('shows both media merged newest first, with thumbnails from the local cache', async () => {
