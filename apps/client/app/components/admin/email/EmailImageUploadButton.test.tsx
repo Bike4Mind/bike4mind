@@ -35,12 +35,46 @@ describe('EmailImageUploadButton', () => {
     await waitFor(() => expect(onUploaded).toHaveBeenCalledWith(url));
     expect(m.post).toHaveBeenCalledWith('/api/admin/email/assets', file, { headers: { 'Content-Type': 'image/png' } });
     expect(screen.queryByTestId('email-image-upload-error')).toBeNull();
+    expect(screen.queryByTestId('email-image-upload-warning')).toBeNull();
+  });
+
+  it('rejects a WebP without calling the server', () => {
+    const { choose } = setup();
+    choose(new File([new Uint8Array([1])], 'photo.webp', { type: 'image/webp' }));
+    expect(screen.getByTestId('email-image-upload-error').textContent).toBe(
+      'Choose a PNG, JPEG or GIF image. SVG and WebP are not supported in email.'
+    );
+    expect(m.post).not.toHaveBeenCalled();
+  });
+
+  it('warns about a large image after inserting it, and clears the warning on the next pick', async () => {
+    m.post.mockResolvedValue({
+      data: { key: 'k', url: 'https://cdn.example.com/a.png', bytes: 300 * 1024, sizeWarning: true },
+    });
+    const { onUploaded, choose } = setup();
+    choose(new File([new Uint8Array([1])], 'big.png', { type: 'image/png' }));
+    await waitFor(() => expect(screen.getByTestId('email-image-upload-warning').textContent).toMatch(/300 KB/));
+    expect(onUploaded).toHaveBeenCalled();
+
+    choose(new File(['<svg/>'], 'logo.svg', { type: 'image/svg+xml' }));
+    expect(screen.queryByTestId('email-image-upload-warning')).toBeNull();
+  });
+
+  it.each([
+    [422, /blocked by content moderation/],
+    [503, /scanning is unavailable right now/],
+  ])('shows specific copy for a %s response', async (status, copy) => {
+    m.post.mockRejectedValue(Object.assign(new Error('Request failed'), { response: { status, data: {} } }));
+    const { onUploaded, choose } = setup();
+    choose(new File([new Uint8Array([1])], 'logo.png', { type: 'image/png' }));
+    await waitFor(() => expect(screen.getByTestId('email-image-upload-error').textContent).toMatch(copy));
+    expect(onUploaded).not.toHaveBeenCalled();
   });
 
   it('rejects an SVG without calling the server', () => {
     const { onUploaded, choose } = setup();
     choose(new File(['<svg/>'], 'logo.svg', { type: 'image/svg+xml' }));
-    expect(screen.getByTestId('email-image-upload-error').textContent).toMatch(/PNG, JPEG, GIF or WebP/);
+    expect(screen.getByTestId('email-image-upload-error').textContent).toMatch(/PNG, JPEG or GIF/);
     expect(m.post).not.toHaveBeenCalled();
     expect(onUploaded).not.toHaveBeenCalled();
   });
@@ -53,7 +87,7 @@ describe('EmailImageUploadButton', () => {
   });
 
   it('shows the server error when the upload is refused', async () => {
-    m.post.mockRejectedValue(new Error('File contents do not match a PNG, JPEG, GIF or WebP image'));
+    m.post.mockRejectedValue(new Error('File contents do not match a PNG, JPEG or GIF image'));
     const { onUploaded, choose } = setup();
     choose(new File(['not really'], 'fake.png', { type: 'image/png' }));
     await waitFor(() =>
