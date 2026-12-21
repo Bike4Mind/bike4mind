@@ -7898,7 +7898,7 @@ export class ChatService {
           reportSandboxRun(undefined);
         });
         // Resolved by now: the finally above settles it if the tool never reported. A project list needs a project.
-        if (scope.permissions?.project) refusedHosts = refusedHostsOf((await networkReport)?.networkHosts);
+        if (scope.permissions?.project) refusedHosts = refusedHostsOf((await networkReport)?.unlistedHosts);
         let settled: ChatToolCall;
         if (outcome.kind === 'abandoned') {
           abandoned = true;

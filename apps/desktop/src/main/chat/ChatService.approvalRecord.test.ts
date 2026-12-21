@@ -260,7 +260,10 @@ describe('ChatService approval record', () => {
             { host: 'cdn.example.com', allowed: false },
             { host: 'xn--bcher-kva.example', allowed: false },
             { host: '10.0.0.1', allowed: false },
+            // Listed, but its connection failed: adding it again could not help.
+            { host: 'github.com', allowed: false },
           ],
+          unlistedHosts: ['cdn.example.com', 'xn--bcher-kva.example', '10.0.0.1'],
         });
         return 'ok';
       });
@@ -287,7 +290,10 @@ describe('ChatService approval record', () => {
 
     it('offers no allow action on a chat without a project, which has no project list', async () => {
       vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
-        context.reportSandboxNetwork?.({ networkHosts: [{ host: 'cdn.example.com', allowed: false }] });
+        context.reportSandboxNetwork?.({
+          networkHosts: [{ host: 'cdn.example.com', allowed: false }],
+          unlistedHosts: ['cdn.example.com'],
+        });
         return 'ok';
       });
       await run('auto', 'curl -sf https://cdn.example.com/x');

@@ -362,7 +362,13 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(result).not.toContain(INSTALL_RAN_TWICE_NOTE);
       expect(result).not.toContain('403');
       expect(result).not.toContain('unsandboxed');
-      expect(reports).toEqual([{ networkHosts: [{ host: 'evil.example', allowed: false }], fallback: 'refused' }]);
+      expect(reports).toEqual([
+        {
+          networkHosts: [{ host: 'evil.example', allowed: false }],
+          unlistedHosts: ['evil.example'],
+          fallback: 'refused',
+        },
+      ]);
     });
 
     it.each([

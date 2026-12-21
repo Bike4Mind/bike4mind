@@ -198,6 +198,11 @@ export type ProxyFallbackReason =
  */
 export type SandboxNetworkReport = {
   networkHosts: NetworkHost[];
+  /**
+   * Hosts refused only because no list entry matched them (`refused-host`): the ones adding to the project list
+   * would let through. A port, address or rate refusal, or a failed connection to a listed host, is not one.
+   */
+  unlistedHosts?: string[];
   fallback?: ProxyFallbackReason;
   install?: InstallRunReport;
   github?: GitHubRunReport;
@@ -228,6 +233,11 @@ function withheldFailed(record: GitHubRequestRecord): boolean {
 }
 
 export type InstallRunReport = { proxyWrites: string[]; sessionCode: boolean };
+
+/** The hosts the proxy refused for not being on the list, each once; see `SandboxNetworkReport.unlistedHosts`. */
+export function unlistedHosts(entries: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]): string[] {
+  return [...new Set(entries.filter(entry => entry.decision === 'refused-host').map(entry => entry.host))];
+}
 
 export function networkHosts(entries: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]): NetworkHost[] {
   const hosts = new Map<string, boolean>();

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commandEnv } from './commandLaunch';
 import {
   networkHosts,
+  unlistedHosts,
   proxiedRunFallback,
   proxyLaunch,
   redactLaunchSecrets,
@@ -131,6 +132,22 @@ describe('networkHosts', () => {
       { host: 'a.example', allowed: true },
       { host: 'b.example', allowed: false },
     ]);
+  });
+});
+
+describe('unlistedHosts', () => {
+  it('lists each host refused for not being on the list, and no other refusal or failure', () => {
+    expect(
+      unlistedHosts([
+        { host: 'a.example', decision: 'refused-port' },
+        { host: 'b.example', decision: 'refused-host' },
+        { host: 'b.example', decision: 'refused-host' },
+        { host: 'c.example', decision: 'refused-address' },
+        { host: 'd.example', decision: 'refused-limit' },
+        { host: 'github.com', decision: 'failed' },
+        { host: 'api.github.com', decision: 'allowed' },
+      ])
+    ).toEqual(['b.example']);
   });
 });
 

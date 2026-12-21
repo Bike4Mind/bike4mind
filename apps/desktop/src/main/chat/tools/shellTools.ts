@@ -102,6 +102,7 @@ import { wasDeniedRecently } from './sandboxDenialRecord';
 import type { SandboxRunReport } from './sandboxRunNote';
 import {
   networkHosts as networkHostsOf,
+  unlistedHosts as unlistedHostsOf,
   githubRunReport,
   proxiedRunFallback,
   redactLaunchSecrets,
@@ -1810,6 +1811,12 @@ async function runPlanned(
   }
 }
 
+/** The report's `unlistedHosts`, left out when the proxy refused no host for being off the list. */
+function unlistedOf(connections: Parameters<typeof unlistedHostsOf>[0]): Pick<SandboxNetworkReport, 'unlistedHosts'> {
+  const hosts = unlistedHostsOf(connections);
+  return hosts.length > 0 ? { unlistedHosts: hosts } : {};
+}
+
 /**
  * A run under the full profile with network through the sandbox proxy (design 4.6 step 5). Returns the result, or,
  * when the run is not one to keep (sandboxNetwork.ts `proxiedRunFallback`), what it reached and why it falls back:
@@ -1884,7 +1891,13 @@ async function runProxied(
     } catch (error) {
       // Only a failure to start lands here, so running the call as planned cannot repeat anything.
       if (context.signal.aborted) throw error;
-      return { networkHosts: networkHostsOf(call.finish()), fallback: 'launch-failed', ...installReport };
+      const finished = call.finish();
+      return {
+        networkHosts: networkHostsOf(finished),
+        ...unlistedOf(finished),
+        fallback: 'launch-failed',
+        ...installReport,
+      };
     }
     // An install that exits 0 is still checked for denials (sandboxNetwork.ts `proxiedRunFallback`).
     const denials =
@@ -1894,6 +1907,7 @@ async function runProxied(
     const connections = call.finish();
     const requests = call.githubRequests();
     const hosts = networkHostsOf(connections);
+    const unlisted = unlistedOf(connections);
     const githubReport: Pick<SandboxNetworkReport, 'github'> = route.read
       ? { github: githubRunReport('read', requests) }
       : {};
@@ -1901,8 +1915,10 @@ async function runProxied(
     const fallback = context.signal.aborted
       ? null
       : proxiedRunFallback({ outcome, connections, denials, install: install !== null, github: requests });
-    if (fallback && !route.sandboxOnly) return { networkHosts: hosts, fallback, ...installReport, ...githubReport };
-    context.reportSandboxNetwork?.({ networkHosts: hosts, ...installReport, ...githubReport });
+    if (fallback && !route.sandboxOnly) {
+      return { networkHosts: hosts, ...unlisted, fallback, ...installReport, ...githubReport };
+    }
+    context.reportSandboxNetwork?.({ networkHosts: hosts, ...unlisted, ...installReport, ...githubReport });
     const result = redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch);
     return capOutputMiddle(fallback ? `${result}\n\nSandbox proxy reported ${fallback}.` : result);
   } finally {

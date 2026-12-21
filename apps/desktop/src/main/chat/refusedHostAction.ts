@@ -1,17 +1,16 @@
 import type { ChatSession, ChatToolCall, SandboxNetworkSettings } from '@shared/chat';
 import type { SandboxNetworkStore } from './SandboxNetworkStore';
-import type { NetworkHost } from './tools/sandboxNetwork';
 import { validateHostInput } from './tools/sandboxHosts';
 
 /**
- * The hosts a call's "Allow <host> for this project" action may offer (design 4.3): only what the proxy refused,
- * in ASCII (punycode for an internationalized name). An address, a wildcard or anything the Settings list would not
- * take is left out, since adding it could only fail.
+ * The hosts a call's "Allow <host> for this project" action may offer (design 4.3): only those the proxy refused
+ * for not being on the list (`SandboxNetworkReport.unlistedHosts`), in ASCII (punycode for an internationalized
+ * name). An address, a wildcard or anything the Settings list would not take is left out, since adding it could
+ * only fail.
  */
-export function refusedHostsOf(hosts: readonly NetworkHost[] | undefined): string[] {
+export function refusedHostsOf(hosts: readonly string[] | undefined): string[] {
   const refused = new Set<string>();
-  for (const { host, allowed } of hosts ?? []) {
-    if (allowed) continue;
+  for (const host of hosts ?? []) {
     const checked = validateHostInput(host);
     if (checked.ok && !checked.host.startsWith('*.')) refused.add(checked.host);
   }

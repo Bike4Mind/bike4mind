@@ -7,16 +7,9 @@ import { allowRefusedHost, refusedHostsOf } from './refusedHostAction';
 import { SandboxNetworkStore } from './SandboxNetworkStore';
 
 describe('refusedHostsOf', () => {
-  it('keeps only refused host names, once each, in ASCII', () => {
+  it('keeps host names, once each, in ASCII', () => {
     expect(
-      refusedHostsOf([
-        { host: 'api.github.com', allowed: true },
-        { host: 'CDN.Example.com', allowed: false },
-        { host: 'cdn.example.com', allowed: false },
-        { host: 'b\u00fccher.example', allowed: false },
-        { host: '10.0.0.1', allowed: false },
-        { host: 'localhost', allowed: false },
-      ])
+      refusedHostsOf(['CDN.Example.com', 'cdn.example.com', 'b\u00fccher.example', '10.0.0.1', 'localhost'])
     ).toEqual(['cdn.example.com', 'xn--bcher-kva.example']);
   });
 
