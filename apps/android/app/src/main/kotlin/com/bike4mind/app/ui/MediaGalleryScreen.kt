@@ -317,7 +317,7 @@ fun MediaGalleryRoute(graph: AppGraph, onBack: () -> Unit, modifier: Modifier = 
     regionEdit?.let { edit ->
         BackHandler(onBack = model::closeRegionEdit)
         key(edit) {
-            RegionEditScreen(
+            RegionEditRoute(
                 graph = graph,
                 controller = edit.controller,
                 imageUrl = edit.imageUrl,
@@ -331,7 +331,7 @@ fun MediaGalleryRoute(graph: AppGraph, onBack: () -> Unit, modifier: Modifier = 
     scene?.let { composing ->
         BackHandler(onBack = model::closeScene)
         key(composing) {
-            SceneComposerScreen(
+            SceneComposerRoute(
                 graph = graph,
                 controller = composing.controller,
                 onClose = model::closeScene,

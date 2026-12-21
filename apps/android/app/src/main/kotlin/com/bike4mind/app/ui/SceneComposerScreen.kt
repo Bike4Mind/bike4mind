@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
@@ -66,6 +67,7 @@ import com.bike4mind.kit.studio.SceneComposerController
 import com.bike4mind.kit.studio.SceneComposerState
 import com.bike4mind.kit.studio.SceneDraft
 import com.bike4mind.kit.studio.SceneIssue
+import com.bike4mind.kit.studio.StudioSubmitError
 import java.time.Instant
 
 /**
@@ -74,14 +76,20 @@ import java.time.Instant
  * the background: [onStarted] hands over to its Studio tile. Twin of apps/ios Features/Studio/SceneComposerView.swift.
  */
 @Composable
-fun SceneComposerScreen(graph: AppGraph, controller: SceneComposerController, onClose: () -> Unit, onStarted: () -> Unit) {
+fun SceneComposerRoute(
+    graph: AppGraph,
+    controller: SceneComposerController,
+    onClose: () -> Unit,
+    onStarted: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val state by controller.state.collectAsStateWithLifecycle()
     val started by rememberUpdatedState(onStarted)
     LaunchedEffect(state.started) {
         if (state.started) started()
     }
 
-    SceneComposerContent(
+    SceneComposerScreen(
         state = state,
         onPick = controller::pick,
         onClearCover = controller::clearCover,
@@ -90,13 +98,14 @@ fun SceneComposerScreen(graph: AppGraph, controller: SceneComposerController, on
         onTitle = controller::setTitle,
         onSubmit = controller::submit,
         onClose = onClose,
+        modifier = modifier,
         thumbnail = graph.mediaImages::thumbnail,
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SceneComposerContent(
+fun SceneComposerScreen(
     state: SceneComposerState,
     onPick: (MediaItem) -> Unit,
     onClearCover: () -> Unit,
@@ -367,18 +376,13 @@ private val PREVIEW_TRACKS = listOf(
     MediaItem("a1", MediaKind.AUDIO, "Beach waltz.mp3", "audio/mpeg", Instant.EPOCH, prompt = "A gentle waltz"),
     MediaItem("a2", MediaKind.AUDIO, "Night drive.mp3", "audio/mpeg", Instant.EPOCH),
 )
+private val PREVIEW_READY = SceneDraft(video = PREVIEW_VIDEO, audio = PREVIEW_TRACKS[0])
 
-@Preview(showBackground = true)
 @Composable
-private fun SceneComposerPreview() {
+private fun ScenePreview(state: SceneComposerState) {
     B4MTheme {
-        SceneComposerContent(
-            state = SceneComposerState(
-                draft = SceneDraft(video = PREVIEW_VIDEO, audio = PREVIEW_TRACKS[0]),
-                openSlot = MediaKind.AUDIO,
-                partners = SceneChoices.Loaded(PREVIEW_TRACKS),
-                covers = SceneChoices.Loaded(emptyList()),
-            ),
+        SceneComposerScreen(
+            state = state,
             onPick = {},
             onClearCover = {},
             onFit = {},
@@ -390,19 +394,77 @@ private fun SceneComposerPreview() {
     }
 }
 
-@Preview(showBackground = true)
+@Preview(name = "Picking music", showBackground = true)
+@Preview(name = "Picking music, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SceneComposerPickingPreview() {
+    ScenePreview(
+        SceneComposerState(
+            draft = PREVIEW_READY,
+            openSlot = MediaKind.AUDIO,
+            partners = SceneChoices.Loaded(PREVIEW_TRACKS),
+            covers = SceneChoices.Loaded(emptyList()),
+        ),
+    )
+}
+
+@Preview(name = "Loading videos", showBackground = true)
 @Composable
 private fun SceneComposerLoadingPreview() {
-    B4MTheme {
-        SceneComposerContent(
-            state = SceneComposerState(draft = SceneDraft(audio = PREVIEW_TRACKS[1]), openSlot = MediaKind.VIDEO),
-            onPick = {},
-            onClearCover = {},
-            onFit = {},
-            onFades = {},
-            onTitle = {},
-            onSubmit = {},
-            onClose = {},
-        )
-    }
+    ScenePreview(SceneComposerState(draft = SceneDraft(audio = PREVIEW_TRACKS[1]), openSlot = MediaKind.VIDEO))
+}
+
+@Preview(name = "Videos failed", showBackground = true)
+@Composable
+private fun SceneComposerFailedPreview() {
+    ScenePreview(
+        SceneComposerState(draft = SceneDraft(audio = PREVIEW_TRACKS[1]), openSlot = MediaKind.VIDEO, partners = SceneChoices.Failed),
+    )
+}
+
+@Preview(name = "No music yet", showBackground = true)
+@Composable
+private fun SceneComposerEmptyPreview() {
+    ScenePreview(
+        SceneComposerState(
+            draft = SceneDraft(video = PREVIEW_VIDEO),
+            openSlot = MediaKind.AUDIO,
+            partners = SceneChoices.Loaded(emptyList()),
+            covers = SceneChoices.Loaded(emptyList()),
+        ),
+    )
+}
+
+@Preview(name = "Title too long", showBackground = true)
+@Composable
+private fun SceneComposerTitleTooLongPreview() {
+    ScenePreview(
+        SceneComposerState(
+            draft = PREVIEW_READY.copy(title = "a".repeat(SceneDraft.MAXIMUM_TITLE_LENGTH + 1)),
+            openSlot = null,
+            covers = SceneChoices.Loaded(emptyList()),
+        ),
+    )
+}
+
+@Preview(name = "Submitting", showBackground = true)
+@Composable
+private fun SceneComposerSubmittingPreview() {
+    ScenePreview(
+        SceneComposerState(draft = PREVIEW_READY, openSlot = null, covers = SceneChoices.Loaded(emptyList()), submitting = true),
+    )
+}
+
+@Preview(name = "Submit failed", showBackground = true)
+@Preview(name = "Submit failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SceneComposerErrorPreview() {
+    ScenePreview(
+        SceneComposerState(
+            draft = PREVIEW_READY,
+            openSlot = null,
+            covers = SceneChoices.Loaded(emptyList()),
+            error = StudioSubmitError.Rejected(code = null, message = "The video is too long for a Scene."),
+        ),
+    )
 }
