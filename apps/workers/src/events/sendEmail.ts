@@ -8,6 +8,11 @@ import { getMailBody, type StoredMailBody } from '@bike4mind/server-utils/utils/
 import { recordEmailDeliveryOutcome } from '@bike4mind/server-utils/utils/mailer/deliveryOutcome';
 import { findMailSinkDomain, parseMailSinkDomains } from '@bike4mind/server-utils/utils/mailer/sinkDomains';
 import {
+  classifyMailSendError,
+  MAIL_SEND_FINAL_FAILURE_LOG,
+  MAIL_SEND_RETRY_LOG,
+} from '@bike4mind/server-utils/utils/mailer/sendFailure';
+import {
   acquireSendSlot,
   EMAIL_SEND_RATE_KEY,
   SendRateDeferredError,
@@ -25,6 +30,17 @@ const SEND_SLOT_RETRY_MS = 4_000;
 // so the send-key backlog ahead of a sign-in code never holds more than ~1s of campaign mail.
 export const CAMPAIGN_SEND_SLOT_HORIZON_MS = 1_000;
 const CAMPAIGN_SEND_SLOT_RETRY_MS = 12_000;
+
+/**
+ * Thrown so Lambda retries the async invoke (twice, then emailEventsDLQ, whose alarm pages). Its message
+ * stays clear of MAIL_SEND_FINAL_FAILURE_LOG, because the runtime and withEventContext log it too.
+ */
+export class MailSendRetryableError extends Error {
+  constructor(kind: string) {
+    super(`Mail transport refused the send (${kind}); retrying`);
+    this.name = 'MailSendRetryableError';
+  }
+}
 
 const sinkDomainFor = (to: string) => findMailSinkDomain(to, parseMailSinkDomains(process.env.MAIL_SINK_DOMAINS));
 
@@ -144,20 +160,40 @@ const deliver = withEventContext(async (event, logger) => {
   if (waitedMs > 0) logger.info('Email send paced by the send-rate cap', { waitedMs });
 
   // The transport picks the SES configuration set for the category (packages/server-utils/src/utils/mailer).
-  const result = await mailer.sendEmail(to, emailData, { category, mirror, logRecipient });
+  const outcome = await mailer.trySendEmail(to, emailData, { category, mirror, logRecipient });
 
-  if (result === false) {
-    logger.error('Email delivery failed - check MailService logs for details', { to: loggedTo, subject });
+  if (!outcome.ok) {
+    const failure = classifyMailSendError(outcome.error);
+    const error = describeError(outcome.error);
+    if (failure !== 'permanent') {
+      // Recorded so mail that runs out of retries ends FAILED; a retry that sends overwrites it.
+      if (ref)
+        await recordEmailDeliveryOutcome(ref, { ok: false, error: 'The mail transport did not accept the message' });
+      logger.warn(MAIL_SEND_RETRY_LOG, { to: loggedTo, subject, failure, error });
+      throw new MailSendRetryableError(failure);
+    }
+    // Not thrown: a retry would be refused the same way. Recorded before the log, so a failed write retries
+    // the event without a second final-failure line, the one line infra/mailAlarms.ts counts.
     if (ref)
-      await recordEmailDeliveryOutcome(ref, { ok: false, error: 'The mail transport did not accept the message' });
-    // Throwing fails the async invoke, so EventBridge retries it and a final failure lands in emailEventsDLQ.
-    throw new Error('Email delivery failed');
+      await recordEmailDeliveryOutcome(
+        ref,
+        { ok: false, error: 'The mail transport did not accept the message' },
+        { requirePersistence: true }
+      );
+    logger.error(MAIL_SEND_FINAL_FAILURE_LOG, { to: loggedTo, subject, transport: mailer.transport.describe(), error });
+    return;
   }
+  const result = outcome.result;
   logger.info('Email delivered successfully', { to: loggedTo, subject, messageId: result.messageId });
   // The message id is what SES bounce and complaint events are matched back by (queueHandlers/sesFeedback.ts).
   if (ref)
     await recordEmailDeliveryOutcome(ref, { ok: true, at: new Date(), messageId: result.messageId || undefined });
 });
+
+function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return error.name && error.name !== 'Error' ? `${error.name}: ${error.message}` : error.message;
+}
 
 /** The System Health test email: sent by the transport this worker delivers with, result returned to the caller. */
 async function runMailTest({ mailTest: { to } }: MailTestRequest): Promise<LiveTestEmailResult> {
