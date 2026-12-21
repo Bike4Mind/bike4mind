@@ -132,7 +132,7 @@ function serverOfLocalId(modelId: string, context: PlaceContext): ServerRef | nu
 }
 
 function nameOf(modelId: string, context: PlaceContext): string {
-  return findModelOption(context.models, modelId)?.name ?? modelId;
+  return findModelOption(context.models, modelId)?.name ?? parseLocalModelId(modelId)?.model ?? modelId;
 }
 
 /**

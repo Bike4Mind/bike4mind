@@ -72,6 +72,15 @@ describe('modelSwitches', () => {
     expect(labels(back)).toEqual({ u2: 'Switched to llama3 \u00b7 gpu box' });
   });
 
+  it('names a local model the catalog no longer lists by its model, not its stored id', () => {
+    const result = switches(
+      [prompt('u1'), reply('a1', 'gpt-5'), prompt('u2'), reply('a2', 'local:ollama:removed:7b')],
+      'local:srv-abc123:retired'
+    );
+    expect(labels(result)).toEqual({ u2: 'Switched to removed:7b \u00b7 This computer' });
+    expect(result.pending?.label).toBe('Switched to retired \u00b7 gpu box');
+  });
+
   it('treats route twins of one model as the same model', () => {
     const result = switches(
       [prompt('u1'), reply('a1', 'claude-sonnet'), prompt('u2'), reply('a2', 'bedrock.claude-sonnet')],
