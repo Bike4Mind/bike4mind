@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -257,6 +257,27 @@ describe('sessionScriptRun', () => {
     expect(await runs('bash setup.sh', 'another-session')).toBeNull();
   });
 
+  it.each([
+    ['bash setup.sh', 'shell'],
+    ['. ./setup.sh', 'shell'],
+    ['./setup.sh', 'direct'],
+    ['timeout 5 ./setup.sh', 'direct'],
+  ])('lists the file %s runs, for its contents, as run by %s', async (command, runs) => {
+    const bodies = (await sessionScriptRun(command, root, session))?.bodies;
+    expect(bodies).toEqual({
+      files: [expect.objectContaining({ path: expect.stringMatching(/[\\/]setup\.sh$/), runs, directories: [root] })],
+      unlisted: false,
+    });
+  });
+
+  it.each(['python3 setup.sh', 'zsh setup.sh', 'cat setup.sh | sh', 'bash < setup.sh'])(
+    'lists no readable contents for %s',
+    async command => {
+      const bodies = (await sessionScriptRun(command, root, session))?.bodies;
+      expect(bodies?.unlisted).toBe(true);
+    }
+  );
+
   it('changes the generation when the script is written again', async () => {
     const before = await sessionScriptRun('bash setup.sh', root, session);
     await recordSessionWrite(context, join(root, 'setup.sh'));
@@ -271,6 +292,11 @@ describe('sessionScriptRun', () => {
 
     const run = await sessionScriptRun('git commit -m x', repo, id);
     expect(run?.hooks.map(([repository]) => repository)).toEqual([repo]);
+    // The hook is listed for its contents only: git runs it as a program from the repository.
+    expect(run?.names).toEqual([]);
+    expect(run?.bodies.files.map(({ path, runs, directories }) => [basename(path), runs, directories])).toEqual([
+      ['pre-commit', 'direct', [repo]],
+    ]);
     expect(await sessionScriptRun('git status', root, id)).toBeNull();
     expect(await sessionScriptRun(`git -C ${repo} status`, root, id)).not.toBeNull();
     expect(await sessionScriptRun('timeout -s KILL 5 git status', repo, id)).not.toBeNull();

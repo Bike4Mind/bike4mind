@@ -127,6 +127,7 @@ describe('shellApproval per part', () => {
         configWrites: [],
         untracked: false,
         generation: '1',
+        bodies: { files: [], unlisted: true },
       });
     else check.mockRejectedValueOnce(new Error('cannot inspect scripts'));
     const prompt = await approve(command, { sessionId: 'written-script' });

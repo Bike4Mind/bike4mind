@@ -189,7 +189,8 @@ describe('ChatService running a script written in the same session', () => {
       );
     });
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
-    const next = await reply(await session('auto'), [write('vitest.config.mts'), shell('pnpm exec vitest run')]);
+    // A shell script the scan reads clean: config another program interprets is answered call by call instead.
+    const next = await reply(await session('auto'), [write('setup.sh'), shell('bash setup.sh')]);
     const first = await awaitCall('bash_execute', 'awaiting-approval');
     expect(first.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
     approvals.resolve(first.approvalId!, { decision: 'always', everywhere: true });
@@ -239,14 +240,22 @@ describe('ChatService running a script written in the same session', () => {
 
   // The write record overflowed, so any script on disk counts as possibly written in this session.
   const untrackedRun = () =>
-    vi.spyOn(sessionScripts, 'sessionScriptRun').mockResolvedValue({
-      names: ['run.sh'],
-      hooks: [],
-      hookWrites: [],
-      configWrites: [],
-      untracked: true,
-      generation: '*',
-    });
+    vi.spyOn(sessionScripts, 'sessionScriptRun').mockImplementation(async command =>
+      command !== 'bash run.sh'
+        ? null
+        : {
+            names: ['run.sh'],
+            hooks: [],
+            hookWrites: [],
+            configWrites: [],
+            untracked: true,
+            generation: '*',
+            bodies: {
+              files: [{ path: join(root, 'run.sh'), name: 'run.sh', directories: [root], runs: 'shell' }],
+              unlisted: false,
+            },
+          }
+    );
 
   it('offers OutsideSandbox on a script that may have been written in this session', async () => {
     untrackedRun();
@@ -269,6 +278,54 @@ describe('ChatService running a script written in the same session', () => {
     expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
       asked: false,
       decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
+    });
+  });
+
+  describe('under a saved OutsideSandbox rule, the contents of a chat-written script', () => {
+    beforeEach(() => {
+      rules = desktopAllows(OUTSIDE_SANDBOX_RULE);
+      vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+    });
+
+    it.each([
+      ['bash setup.sh', 'echo hi\n'],
+      ['./setup.sh', '#!/bin/bash\nset -euo pipefail\nls -la\ngrep -rn TODO . || true\n'],
+      ['sh ./setup.sh', 'printf "%s\\n" "$PWD"\ncat README.md\n'],
+    ])('runs %s unasked when the scan reads it clean', async (command, content) => {
+      await reply(await session('auto'), [write('setup.sh', content), shell(command)]);
+
+      await settled('bash_execute');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
+        asked: false,
+        decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
+      });
+    });
+
+    it.each([
+      ['deletes recursively', 'setup.sh', 'bash setup.sh', 'rm -rf build\n', 'deletes files recursively'],
+      [
+        'writes a protected location',
+        'setup.sh',
+        'bash setup.sh',
+        'mkdir -p .claude\necho "{}" > .claude/settings.local.json\n',
+        'reaches a location Desktop protects',
+      ],
+      ['runs code the scan cannot read', 'setup.sh', './setup.sh', 'eval "$(cat payload)"\n', 'could not read'],
+      ['is read by another interpreter', 'setup.py', 'python3 setup.py', 'print("hi")\n', 'could not read'],
+      [
+        'names another interpreter on its first line',
+        'setup',
+        './setup',
+        '#!/usr/bin/env python3\nprint(1)\n',
+        'could not read',
+      ],
+    ])('asks for a script that %s', async (_, name, command, content, reason) => {
+      await reply(await session('auto'), [write(name, content), shell(command)], 'ask');
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain(reason);
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
   });
 

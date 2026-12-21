@@ -556,7 +556,25 @@ export interface SessionScriptRun {
   untracked: boolean;
   /** Changes whenever one of those files is written again, so a remembered answer can lapse with it. */
   generation: string;
+  /**
+   * The session-written files the call runs as shell code, hooks git runs included, with the folders each runs from, so
+   * their contents can be scanned as a typed command would be. `unlisted` is set when some session code the call runs
+   * is not one of these: a file another program interprets, a folder, a value the scan cannot place, or a rewritten
+   * hooks folder.
+   */
+  bodies: { files: SessionScriptBody[]; unlisted: boolean };
 }
+
+/** A session-written file a call runs, and how: `shell` read by sh or bash whatever its first line, `direct` executed. */
+export interface SessionScriptBody {
+  path: string;
+  name: string;
+  directories: string[];
+  runs: 'shell' | 'direct';
+}
+
+/** How a call runs a file: `other` is an interpreter that is not sh or bash, `unknown` any role the scan cannot name. */
+type RunRole = 'shell' | 'direct' | 'other' | 'unknown';
 
 /**
  * The files this session wrote that `command` would execute: as the program, as an operand or
@@ -576,7 +594,16 @@ export async function sessionScriptRun(
   const own = new Set(await Promise.all(ownWrites.map(path => physicalFrom(startDirectory, path))));
   await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites, configWrites);
   if (found.size === 0 && hooks.size === 0 && configWrites.size === 0) return null;
-  const runs = [...found.values()];
+  const all = [...found.entries()];
+  const runs = all.filter(([, run]) => !run.hook).map(([, run]) => run);
+  const files: SessionScriptBody[] = [];
+  let unlisted = configWrites.size > 0;
+  for (const [path, run] of all) {
+    const role = run.roles.size === 1 ? [...run.roles][0] : undefined;
+    if ((role === 'shell' || role === 'direct') && run.directories.size > 0) {
+      files.push({ path, name: run.name, directories: [...run.directories], runs: role });
+    } else unlisted = true;
+  }
   return {
     names: [...new Set(runs.map(run => run.name))],
     hooks: [...hooks],
@@ -584,10 +611,23 @@ export async function sessionScriptRun(
     configWrites: [...configWrites.keys()],
     untracked: runs.some(run => run.generation === '*'),
     generation: [...runs.map(run => run.generation), ...hooks.values(), ...configWrites.values()].join(','),
+    bodies: { files, unlisted },
   };
 }
 
-type FoundRuns = Map<string, { name: string; generation: number | '*' }>;
+type FoundRuns = Map<
+  string,
+  {
+    name: string;
+    generation: number | '*';
+    /** Every way the call was seen to run the file. */
+    roles: Set<RunRole>;
+    /** The folders the call runs it from. */
+    directories: Set<string>;
+    /** A hook git runs, listed for its contents only: not one of `names` and outside `generation`. */
+    hook?: true;
+  }
+>;
 
 const inSameDistro = (a: string, b: string): boolean =>
   wslLocation(a)?.distro.toLowerCase() === wslLocation(b)?.distro.toLowerCase();
@@ -729,30 +769,41 @@ async function scanScripts(
   /**
    * `skip`: files a candidate may not be, here the files this same call writes. `program`: the word is the program a
    * part runs or an interpreter's script, so a variable in it is followed to the literal values the call gives it.
+   * `role`: how the call runs the file, for `SessionScriptRun.bodies`.
    */
   const consider = async (
     raw: string,
     directory: string,
     exact = false,
     skip: ReadonlySet<string> = new Set(),
-    program = false
+    program = false,
+    role: RunRole = 'unknown'
   ): Promise<void> => {
     const text = expandHome(unquote(raw), home).replace(PWD_PREFIX, '.');
     if (!text) return;
     if (text.includes('$') || text.includes('`')) {
-      if (program) for (const value of expandBound(text, bindings)) await consider(value, directory, exact, skip);
+      if (program) {
+        for (const value of expandBound(text, bindings)) await consider(value, directory, exact, skip, false, role);
+      }
       return;
     }
     for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
       for (const target of operandTargets(base, text)) {
         const physical = await physicalFrom(base, target);
-        if (found.has(physical) || skip.has(physical)) continue;
+        if (skip.has(physical)) continue;
+        const seen = found.get(physical);
+        if (seen) {
+          seen.roles.add(role);
+          seen.directories.add(directory);
+          continue;
+        }
         const own = written.get(physical);
         const inTree = await treeGeneration(physical);
         const generation = own === undefined ? inTree : Math.max(own, inTree ?? own);
-        if (generation !== undefined) found.set(physical, { name: text, generation });
+        const sighting = { roles: new Set([role]), directories: new Set([directory]) };
+        if (generation !== undefined) found.set(physical, { name: text, generation, ...sighting });
         else if (overflowed && (await stat(physical).catch(() => null))?.isFile()) {
-          found.set(physical, { name: text, generation: '*' });
+          found.set(physical, { name: text, generation: '*', ...sighting });
         }
       }
     }
@@ -800,6 +851,9 @@ async function scanScripts(
     return programs;
   };
 
+  /** A run reached through a folder or variable, whose contents are never read as one script. */
+  const unplaced = () => ({ roles: new Set<RunRole>(['unknown']), directories: new Set<string>() });
+
   /**
    * Adds a written file or rewritten folder at or under `value`, a folder git reads config, hooks or programs from,
    * given as bash passes it. A folder bash fills in may be any the session wrote to, or on PATH any holding a program.
@@ -810,22 +864,22 @@ async function scanScripts(
     if (!text) return;
     if (text.includes('$') || text.includes('`')) {
       if (!found.has(text) && (!onPath || (await wroteProgram())))
-        found.set(text, { name: text, generation: newestWrite() });
+        found.set(text, { name: text, generation: newestWrite(), ...unplaced() });
       return;
     }
     for (const base of new Set([directory, startDirectory])) {
       for (const target of operandTargets(base, text)) {
         const physical = await physicalFrom(base, target);
         for (const [file, generation] of written) {
-          if (!found.has(file) && isWithin(physical, file)) found.set(file, { name: text, generation });
+          if (!found.has(file) && isWithin(physical, file)) found.set(file, { name: text, generation, ...unplaced() });
         }
         for (const [tree, generation] of trees) {
           if (!found.has(tree) && (isWithin(physical, tree) || isWithin(tree, physical))) {
-            found.set(tree, { name: text, generation });
+            found.set(tree, { name: text, generation, ...unplaced() });
           }
         }
         if (overflowed && !found.has(physical) && (await stat(physical).catch(() => null))?.isDirectory()) {
-          found.set(physical, { name: text, generation: '*' });
+          found.set(physical, { name: text, generation: '*', ...unplaced() });
         }
       }
     }
@@ -879,6 +933,39 @@ async function scanScripts(
       if (holds || (!resolved && inGitDir(tree))) newest = Math.max(newest, generation);
     }
     return newest > 0 ? [repository, newest] : null;
+  };
+
+  /**
+   * Lists the hooks this session wrote in `place`'s hooks folders for `SessionScriptRun.bodies`: git runs each as a
+   * program from the repository. A rewritten folder, a forgotten write or an unresolved hooks folder lists as unplaced.
+   */
+  const listHooks = (place: GitPlace, generation: number): void => {
+    const { repository, hooksFolders, resolved, gitDirs } = place;
+    const inHooks = (path: string): boolean => hooksFolders.some(folder => isWithin(folder, path));
+    const unlistable =
+      overflowed ||
+      [...trees.keys()].some(tree => hooksFolders.some(folder => isWithin(folder, tree) || isWithin(tree, folder))) ||
+      (!resolved &&
+        [...written.keys(), ...trees.keys()].some(path => gitDirs.some(dir => isWithin(dir, path)) && !inHooks(path)));
+    if (unlistable) {
+      found.set(`${repository}\x00hooks`, { name: repository, generation, hook: true, ...unplaced() });
+    }
+    for (const [path, fileGeneration] of written) {
+      if (!inHooks(path)) continue;
+      const seen = found.get(path);
+      if (seen) {
+        seen.roles.add('direct');
+        seen.directories.add(repository);
+      } else {
+        found.set(path, {
+          name: path,
+          generation: fileGeneration,
+          hook: true,
+          roles: new Set(['direct']),
+          directories: new Set([repository]),
+        });
+      }
+    }
   };
 
   /** The session's write of config file `file` that counts as its own (not git's plain write), else 0. */
@@ -939,6 +1026,7 @@ async function scanScripts(
       if (folderWrite) {
         add(hooks, folderWrite);
         hookWrites.add(folderWrite[0]);
+        listHooks(place, folderWrite[1]);
       }
       const fileWrite = await configFileWrite(place);
       if (fileWrite) add(configWrites, fileWrite);
@@ -1017,8 +1105,8 @@ async function scanScripts(
         if (programName(command[at] ?? '') === 'git') await visitGit(command.slice(at), from);
       }
     }
-    if (executable.includes('/') || launched || /^["']?\$/.test(executable))
-      await consider(executable, from, false, new Set(), true);
+    const programConsidered = executable.includes('/') || launched || /^["']?\$/.test(executable);
+    if (programConsidered) await consider(executable, from, false, new Set(), true, launched ? 'other' : 'direct');
     const module = /^python[\d.]*$/.test(name) ? leadingOptionValues(args, ['-m'])[0] : undefined;
     const runner = module ?? name;
     if (CONFIGURED_RUNNERS.has(runner) || args.some(arg => CONFIGURED_RUNNERS.has(arg))) {
@@ -1040,9 +1128,13 @@ async function scanScripts(
     if (runs) {
       // An interpreter's script is its first operand.
       const script = INTERPRETER.test(name) && code === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
-      if (script !== undefined) await consider(script, from, false, new Set(), true);
+      // bash reads its script as shell code whatever the file's first line says; `source` and `.` run it in this shell.
+      const role = /^(sh|bash|source|\.)$/.test(name) ? 'shell' : 'other';
+      if (script !== undefined) await consider(script, from, false, new Set(), true, role);
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
       for (const word of code === -1 ? operands : body === undefined ? [] : [body]) {
+        // Already considered above in the role it runs in.
+        if (word === script || (programConsidered && word === executable)) continue;
         // `eval` in the string can run a file it just wrote, which the scan of the string does not find.
         const skip = word === inlineScript && !/\beval\b/.test(word) ? ownWrites : undefined;
         for (const path of pathsIn(word)) await consider(path, from, false, skip);

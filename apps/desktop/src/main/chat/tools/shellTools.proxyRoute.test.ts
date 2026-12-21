@@ -1024,6 +1024,7 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the GitHub read g
       configWrites: [],
       untracked: false,
       generation: '1',
+      bodies: { files: [], unlisted: true },
       ...overrides,
     });
     afterEach(() => vi.restoreAllMocks());

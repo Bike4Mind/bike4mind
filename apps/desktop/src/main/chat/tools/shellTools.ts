@@ -10,6 +10,7 @@ import { inspectReadOnlySkill } from './readOnlySkillScript';
 import {
   deletesFiles,
   inUngrantedDistro,
+  scanNotFullyRead,
   scanWritesUnread,
   scanShell,
   scanUnchecked,
@@ -26,6 +27,7 @@ import {
   recordSessionWrite,
   sessionScriptRun,
   shellCommandRan,
+  type SessionScriptRun,
 } from './sessionScripts';
 import { gitOwnProgram, gitWritesArePlain } from './gitSessionProgram';
 import { commandEnv, launchCommand, spawnFailure, spawnsDetached } from './commandLaunch';
@@ -532,6 +534,116 @@ function readsSecret(scan: ShellScan, protectedPaths: readonly string[], spellin
   );
 }
 
+/** Largest session script whose contents are read for a decision; a bigger one is answered call by call. */
+const SESSION_BODY_LIMIT = 256 * 1024;
+
+/** A first line that has the kernel run the file with sh or bash, with only single-letter options after it. */
+const SHELL_SHEBANG = /^#![ \t]*(?:\S*\/)?(?:env[ \t]+(?:-S[ \t]+)?(?:\S*\/)?)?(?:ba)?sh(?:[ \t]+-[a-zA-Z]+)*[ \t]*$/;
+
+/** A session script's contents as text bash would read, or null for a file that is too big, binary or not UTF-8. */
+async function sessionBodyText(path: string): Promise<string | null> {
+  const handle = await open(path, 'r').catch(() => null);
+  if (!handle) return null;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > SESSION_BODY_LIMIT) return null;
+    const bytes = await handle.readFile();
+    if (bytes.length > SESSION_BODY_LIMIT || bytes.includes(0)) return null;
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Why the session code a call runs outside the full sandbox still needs the user, with a saved OutsideSandbox rule:
+ * the same scan a typed command gets, run on the contents of each session-written file the call runs as shell code.
+ * Code whose contents cannot be read as one bash script (another interpreter, a folder, a git setting, a binary), a
+ * script that runs further session code, and one that deletes recursively give `session-code-unchecked`, which no
+ * saved rule covers (decideCall.ts `isOutsideSandboxShell`). Floor items and effects found in the contents are
+ * reported under their own codes, as for the typed command.
+ */
+async function sessionBodyReasons(
+  script: SessionScriptRun | null,
+  ownGitProgram: string | null,
+  context: ToolContext,
+  protectedPaths: readonly string[],
+  spellings: GuardSpellings
+): Promise<ShellReason[]> {
+  const reasons: ShellReason[] = [];
+  // One sentence per code: the first file that gives it names it.
+  const add = (reason: ShellReason): void => {
+    if (!reasons.some(held => held.code === reason.code)) reasons.push(reason);
+  };
+  const checks = (sentence: string): void => add(shellReason('session-code-unchecked', sentence, { auto: true }));
+  const unread = 'Runs code written in this session whose contents Desktop could not read, so it asks each time.';
+  if (ownGitProgram !== null || !script || script.bodies.unlisted) checks(unread);
+  for (const file of script?.bodies.files ?? []) {
+    const body = await sessionBodyText(file.path);
+    const firstLine = body?.split('\n', 1)[0] ?? '';
+    if (body === null || (file.runs === 'direct' && firstLine.startsWith('#!') && !SHELL_SHEBANG.test(firstLine))) {
+      checks(unread);
+      continue;
+    }
+    if (refusedShellCommand(body)) {
+      checks(`Runs ${file.name}, written in this session, which holds a command Desktop refuses.`);
+      continue;
+    }
+    for (const directory of file.directories) {
+      const scan = await scanShell(body, directory, context.roots).catch(() => null);
+      if (scan === null || scanNotFullyRead(scan) || scanWritesUnread(scan)) {
+        checks(unread);
+        continue;
+      }
+      // A script that runs more session code is not followed further.
+      const nested = await sessionScriptRun(body, directory, context.sessionId, scan.writes).catch(() => undefined);
+      if (nested !== null) checks(unread);
+      if (scan.commands.some(entry => entry.deletes)) {
+        checks(`Runs ${file.name}, written in this session, which deletes files recursively.`);
+      }
+      const permissionRoots = context.uncoverablePaths ?? [];
+      const writesProtected =
+        !scan.readOnly &&
+        reachesProtected(
+          body,
+          { ...scan, paths: scan.writtenPlaces ?? scan.paths },
+          protectedPaths,
+          permissionRoots,
+          spellings
+        );
+      if (writesProtected || readsSecret(scan, protectedPaths, spellings) || scan.envFiles.length > 0) {
+        add(
+          shellReason(
+            'protected-location',
+            `Runs ${file.name}, written in this session, which reaches a location Desktop protects or a file that usually holds secrets.`,
+            { auto: true, full: true }
+          )
+        );
+      }
+      for (const [code, sentence] of shellFloorReasons({
+        commands: scan.commands.map(entry => ({
+          words: entry.words,
+          ...(entry.deletes ? { deletesOutside: true as const } : {}),
+          ...(entry.outbound?.target?.kind === 'push'
+            ? { push: { destinations: entry.outbound.target.destinations, force: entry.outbound.target.force } }
+            : {}),
+        })),
+        envFiles: scan.envFiles,
+        outbound: scan.outbound,
+        writes: scan.writes,
+      })) {
+        add(shellReason(code, `In ${file.name}: ${sentence}`, { auto: true, full: true }));
+      }
+      for (const [code, sentence] of shellEffectReasons(scan.commands)) {
+        add(shellReason(code, `In ${file.name}: ${sentence}`, { auto: true }));
+      }
+    }
+  }
+  return reasons;
+}
+
 /** `scan` again with the linked read-only places as roots, when `scan` only reads and reached outside. */
 async function withLinkedRoots(
   scan: ShellScan | null,
@@ -1006,6 +1118,11 @@ export async function shellApproval(
   }
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionCodeOutside = sessionCode && !containsSessionCode(launchPlan);
+  // A failed check already asks and can only be allowed once.
+  const sessionBody =
+    sessionCodeOutside && !scriptCheckFailed
+      ? await sessionBodyReasons(script, ownGitProgram, context, protectedPaths, spellings)
+      : [];
   // A call holding the Nix daemon socket can fetch through the daemon and pass the socket to child processes.
   const contained = (sandboxed || sandboxOnly) && !gitUnread(scan) && !nixDaemon;
   const secret = readsSecret(scan, protectedPaths, spellings);
@@ -1098,6 +1215,7 @@ export async function shellApproval(
     ...(sessionCodeOutside
       ? [shellReason('session-code-outside', 'Runs code set up in this session outside the sandbox.', { auto: true })]
       : []),
+    ...sessionBody,
     ...(!sessionCodeOutside && sessionHooks
       ? [
           shellReason(
