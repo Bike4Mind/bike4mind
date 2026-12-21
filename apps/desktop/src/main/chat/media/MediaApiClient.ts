@@ -340,6 +340,14 @@ export class MediaApiClient {
     }
   }
 
+  async deleteFile(fileId: string): Promise<void> {
+    try {
+      await this.api.delete(`/api/v1/files/${encodeURIComponent(fileId)}`, { timeout: TIMEOUT_MS.download });
+    } catch (error) {
+      throw toMediaError(error, 'Removing the input image');
+    }
+  }
+
   /**
    * Open a finished clip for streaming to disk. Same origin rule as `fetchGenerated`: a signed
    * absolute URL is fetched bare so the access token never reaches storage, and a relative one

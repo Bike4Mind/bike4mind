@@ -282,10 +282,16 @@ export const generateImageTool: ToolDefinition = {
 
     return reporting(context, async () => {
       const referenceFileIds: string[] = [];
-      for (const image of references) {
-        referenceFileIds.push(await uploadInputImage(image, media.client, context.signal, progress));
+      try {
+        for (const image of references) {
+          referenceFileIds.push(await uploadInputImage(image, media.client, context.signal, progress));
+        }
+        if (context.signal.aborted) throw new MediaToolError('The generation was stopped.');
+      } catch (error) {
+        // Only before submitting: once the job is sent, it may hold these files even if the answer was lost.
+        await Promise.allSettled(referenceFileIds.map(id => media.client.deleteFile(id)));
+        throw error;
       }
-      if (context.signal.aborted) throw new MediaToolError('The generation was stopped.');
 
       const outcome = await generateImage(
         {

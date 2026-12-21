@@ -90,6 +90,7 @@ async function harness(
     }),
     uploadFile: vi.fn().mockResolvedValue({ id: UPLOADED_FILE_ID }),
     getFile: vi.fn().mockResolvedValue({ moderation_status: 'clean' }),
+    deleteFile: vi.fn().mockResolvedValue(undefined),
   };
 
   const media: ChatMedia[] = [];
@@ -260,6 +261,36 @@ describe('generate_image', () => {
       expect.any(String)
     );
     expect(h.media).toHaveLength(1);
+  });
+
+  it('removes the references it uploaded when a later one fails before the job is sent', async () => {
+    const h = await harness();
+    await writeFile(join(h.root, 'a.png'), PNG_BYTES);
+    await writeFile(join(h.root, 'b.png'), PNG_BYTES);
+    h.client.uploadFile.mockResolvedValueOnce({ id: 'first' }).mockResolvedValueOnce({ id: 'second' });
+    h.client.getFile.mockImplementation(async (id: string) => ({
+      moderation_status: id === 'second' ? 'blocked' : 'clean',
+    }));
+    h.client.deleteFile.mockRejectedValue(new Error('offline'));
+
+    await expect(
+      generateImageTool.run({ prompt: 'x', referenceImagePaths: ['a.png', 'b.png'] }, h.context)
+    ).rejects.toThrow(/refused the input image/);
+    expect(h.client.deleteFile).toHaveBeenCalledTimes(1);
+    expect(h.client.deleteFile).toHaveBeenCalledWith('first');
+    expect(h.client.createImageJob).not.toHaveBeenCalled();
+  });
+
+  it('keeps the uploaded references once the job is sent', async () => {
+    const h = await harness();
+    await writeFile(join(h.root, 'photo.png'), PNG_BYTES);
+    h.client.createImageJob.mockRejectedValue(new Error('network dropped'));
+
+    await expect(
+      generateImageTool.run({ prompt: 'x', referenceImagePaths: ['photo.png'] }, h.context)
+    ).rejects.toThrow();
+    expect(h.client.uploadFile).toHaveBeenCalledTimes(1);
+    expect(h.client.deleteFile).not.toHaveBeenCalled();
   });
 
   it('uploads and counts a reference given twice only once', async () => {
