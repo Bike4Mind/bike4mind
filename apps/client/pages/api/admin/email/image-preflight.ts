@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ApiKeyScope } from '@bike4mind/common';
+import { EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { preflightEmailImages } from '@server/email/emailImagePreflight';
@@ -10,9 +10,9 @@ const bodySchema = z.object({ html: z.string().min(1).max(MAX_PREFLIGHT_HTML_CHA
 
 /** Checks that every image in an email body is reachable on this deployment's CDN or app host before it is sent. */
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
+  // Same permission as the upload route (assets.ts); the editor shows both buttons together.
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
   auth: 'jwtOnly',
-  requiredScopes: [ApiKeyScope.ADMIN],
 }).post(async (req, res) => {
   const parsed = bodySchema.safeParse(req.body);
   if (!parsed.success) {

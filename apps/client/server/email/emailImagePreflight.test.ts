@@ -38,6 +38,7 @@ describe('preflightEmailImages', () => {
   it.each([
     ['text/html', 'not-image'],
     ['image/svg+xml', 'not-image'],
+    ['image/webp', 'not-image'],
     [undefined, 'not-image'],
   ])('flags content type %s as %s', async (contentType, reason) => {
     const fetcher = fetcherOf(() => respond(200, contentType));
@@ -129,7 +130,7 @@ describe('preflightEmailImages', () => {
 
   it('checks srcset candidates and dedupes repeated URLs', async () => {
     const big = 'https://cdn.example.com/b.png';
-    const fetcher = fetcherOf(() => respond(200, 'image/webp'));
+    const fetcher = fetcherOf(() => respond(200, 'image/png'));
     const html = `<img src="${GOOD}" srcset="${GOOD} 1x, ${big} 2x"><img src=" ${GOOD} ">`;
     const result = await preflightEmailImages(html, { fetcher, allowedHosts: HOSTS });
     expect(result.results.map(r => r.src)).toEqual([GOOD, big]);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { EmailCategory } from '@bike4mind/common';
+import { canLinkResubscribe, EmailCategory } from '@bike4mind/common';
 import { EmailPreferences, emailPreferencesRepository as repo } from './EmailPreferencesModel';
 import { setupMongoTest } from '../../../__test__/utils';
 
@@ -136,6 +136,85 @@ describe('EmailPreferencesRepository re-subscribe', () => {
         ok: false,
         reason: 'suppressed',
       });
+    });
+  });
+
+  describe('canLinkResubscribe agrees with resubscribeToCategory', () => {
+    const SENT_AT = new Date('2026-03-01T00:00:00Z');
+    const link = { attemptId: 'attempt-1', sentAt: SENT_AT };
+
+    const checkAgreement = async (email: string) => {
+      const prefs = await repo.findByEmail(email);
+      const result = await repo.resubscribeToCategory(email, EmailCategory.NEWSLETTER, link);
+      expect(result.ok).toBe(canLinkResubscribe(prefs, link));
+      return result;
+    };
+
+    it('agrees when there is no unsubscribedAt', async () => {
+      await repo.findOrCreate('no-unsub@example.com');
+      expect(await checkAgreement('no-unsub@example.com')).toEqual({ ok: true });
+    });
+
+    it('agrees when unsubscribedAt is earlier than the link email', async () => {
+      await repo.findOrCreate('earlier@example.com');
+      await EmailPreferences.updateOne(
+        { email: 'earlier@example.com' },
+        {
+          $set: {
+            unsubscribedAt: new Date('2026-02-01T00:00:00Z'),
+            unsubscribedCategories: [EmailCategory.NEWSLETTER],
+          },
+        }
+      );
+      expect(await checkAgreement('earlier@example.com')).toEqual({ ok: true });
+    });
+
+    it('agrees when a later unsubscribe was made by another link', async () => {
+      await repo.findOrCreate('other-link@example.com');
+      await EmailPreferences.updateOne(
+        { email: 'other-link@example.com' },
+        {
+          $set: {
+            unsubscribedAt: new Date('2026-04-01T00:00:00Z'),
+            unsubscribedViaAttemptId: 'attempt-other',
+            unsubscribedCategories: [EmailCategory.NEWSLETTER],
+          },
+        }
+      );
+      expect(await checkAgreement('other-link@example.com')).toEqual({ ok: false, reason: 'stale_link' });
+    });
+
+    it('agrees when a later unsubscribe was made by no link at all', async () => {
+      await repo.findOrCreate('no-link@example.com');
+      await EmailPreferences.updateOne(
+        { email: 'no-link@example.com' },
+        {
+          $set: {
+            unsubscribedAt: new Date('2026-04-01T00:00:00Z'),
+            unsubscribedCategories: [EmailCategory.NEWSLETTER],
+          },
+        }
+      );
+      expect(await checkAgreement('no-link@example.com')).toEqual({ ok: false, reason: 'stale_link' });
+    });
+
+    it('agrees when a later unsubscribe was made by this same link', async () => {
+      await repo.findOrCreate('same-link@example.com');
+      await EmailPreferences.updateOne(
+        { email: 'same-link@example.com' },
+        {
+          $set: {
+            unsubscribedAt: new Date('2026-04-01T00:00:00Z'),
+            unsubscribedViaAttemptId: link.attemptId,
+            unsubscribedCategories: [EmailCategory.NEWSLETTER],
+          },
+        }
+      );
+      expect(await checkAgreement('same-link@example.com')).toEqual({ ok: true });
+    });
+
+    it('agrees when there is no preferences row at all', async () => {
+      expect(await checkAgreement('nobody-resub@example.com')).toEqual({ ok: true });
     });
   });
 });

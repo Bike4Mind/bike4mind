@@ -175,6 +175,7 @@ export * from './utils/excerptLead';
 export * from './utils/emailAlias';
 export * from './utils/referralMilestones';
 export * from './utils/emailDomain';
+export * from './utils/emailResubscribeLink';
 export * from './utils/pythonArtifactDataOrigins';
 export * from './utils/callableFunctionsPromptNote';
 export * from './utils/canonicalEmail';

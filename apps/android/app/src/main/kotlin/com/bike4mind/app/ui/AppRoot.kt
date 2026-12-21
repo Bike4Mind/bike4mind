@@ -231,7 +231,7 @@ fun AppRoot(
                 SignInScreen(app = app, graph = graph, signInError = signInError)
             }
             deletion != null -> ScreenScope(key = Screen.Restore(graph)) {
-                AccountRestoreScreen(graph = graph, scheduledFor = deletion?.scheduledFor)
+                AccountRestoreRoute(graph = graph, scheduledFor = deletion?.scheduledFor)
             }
             openSettings == DELETE_ACCOUNT -> ScreenScope(key = Screen.DeleteAccount(graph)) {
                 BackHandler { openSettings = SETTINGS }
