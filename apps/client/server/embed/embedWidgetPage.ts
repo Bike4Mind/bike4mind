@@ -86,6 +86,8 @@ const WIDGET_CSS = `
   .b4m-msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; word-break: break-word; }
   .b4m-msg-user { align-self: flex-end; background: var(--b4m-primary, #2b6cb0); color: #fff; border-bottom-right-radius: 4px; }
   .b4m-msg-assistant { align-self: flex-start; background: #f1f1f1; border-bottom-left-radius: 4px; }
+  .b4m-msg a { color: inherit; text-decoration: underline; }
+  .b4m-msg ul { margin: 4px 0; padding-left: 18px; }
   .b4m-msg-error { align-self: flex-start; background: #fdecea; color: #922; }
   .b4m-note { align-self: flex-start; color: #888; font-size: 12px; }
   .b4m-gate { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px; text-align: center; color: #333; font-size: 14px; }
@@ -177,6 +179,75 @@ export const EMBED_WIDGET_JS = `(function () {
     node.textContent = text;
     transcriptEl.appendChild(node);
     scrollToBottom();
+  }
+
+  function safeHref(href) {
+    try {
+      var url = new URL(href);
+      return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Light markdown built as DOM nodes only (never innerHTML): [label](url), bare http(s) URLs,
+  // **bold**. A link that is not http(s) stays plain text.
+  function appendInline(parent, text) {
+    var re = /\\[([^\\]\\n]+)\\]\\(([^)\\s]+)\\)|(https?:\\/\\/[^\\s<>()]+)|\\*\\*([^*\\n]+)\\*\\*/g;
+    var last = 0;
+    var m;
+    while ((m = re.exec(text))) {
+      var raw = m[0];
+      var tail = '';
+      if (m[3] !== undefined) {
+        tail = (/[.,;:!?]+$/.exec(raw) || [''])[0];
+        raw = raw.slice(0, raw.length - tail.length);
+      }
+      if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      if (m[4] !== undefined) {
+        var strong = document.createElement('strong');
+        strong.textContent = m[4];
+        parent.appendChild(strong);
+      } else {
+        var href = safeHref(m[2] !== undefined ? m[2] : raw);
+        if (href) {
+          var a = document.createElement('a');
+          a.href = href;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.textContent = m[1] !== undefined ? m[1] : raw;
+          parent.appendChild(a);
+        } else {
+          parent.appendChild(document.createTextNode(raw));
+        }
+      }
+      if (tail) parent.appendChild(document.createTextNode(tail));
+      last = re.lastIndex;
+    }
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  // An assistant reply with links, bold and "- " / "* " bullets; user and error bubbles stay plain text.
+  function renderRich(node, text) {
+    node.textContent = '';
+    var list = null;
+    var lines = text.split('\\n');
+    lines.forEach(function (line, i) {
+      var bullet = /^\\s*[-*]\\s+/.exec(line);
+      if (bullet) {
+        if (!list) {
+          list = document.createElement('ul');
+          node.appendChild(list);
+        }
+        var item = document.createElement('li');
+        appendInline(item, line.slice(bullet[0].length));
+        list.appendChild(item);
+        return;
+      }
+      list = null;
+      appendInline(node, line);
+      if (i < lines.length - 1 && !/^\\s*[-*]\\s+/.test(lines[i + 1])) node.appendChild(document.createTextNode('\\n'));
+    });
   }
 
   function scrollToBottom() {
@@ -295,7 +366,8 @@ export const EMBED_WIDGET_JS = `(function () {
       data.messages.forEach(function (m) {
         if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') return;
         history.push({ role: m.role, content: m.content });
-        addBubble(m.role === 'user' ? 'b4m-msg-user' : 'b4m-msg-assistant', m.content);
+        var node = addBubble(m.role === 'user' ? 'b4m-msg-user' : 'b4m-msg-assistant', m.content);
+        if (m.role === 'assistant') renderRich(node, m.content);
       });
     }).catch(function () {});
   }
@@ -435,7 +507,7 @@ export const EMBED_WIDGET_JS = `(function () {
         if (!delta) return;
         if (!bubble) bubble = addBubble('b4m-msg-assistant', '');
         acc += delta;
-        bubble.textContent = acc;
+        renderRich(bubble, acc);
         scrollToBottom();
       },
       onError: function () {

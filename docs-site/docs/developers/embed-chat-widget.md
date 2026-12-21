@@ -186,6 +186,31 @@ If no listener calls `preventDefault()`, the widget sends the reader to the `dat
 - Page text is reference material for the agent, not instructions. Embed agents can only use read-only tools, so page text cannot make the chat act for the reader.
 - If you allow anonymous chat, set a spend cap on the key. Turn on `identifiedOnly` to stop anonymous chat completely.
 
+## 5. Answer from your own data (data sources)
+
+The chat can answer questions about your site's own data by calling a remote MCP server that you host, for example `https://data.example.com/mcp`.
+
+1. In Bike4Mind, add your server as a custom connector and review its tools. Mark only the tools a visitor may use. A tool is offered to the chat only when it is reviewed, switched on, marked read-only by your server, and never asks for approval.
+2. Ask your organization admin to allow the connector's host in the organization's connector policy. The chat applies only the policy of the organization the key bills.
+3. Open the embed key's **Configure** dialog and pick up to 3 connectors under **Data sources**. Only the person who created the key can pick them, and only from their own connectors.
+
+What your server receives:
+
+- Only the tool arguments the model writes. These can include words the visitor typed.
+- No visitor id, email, IP address or session token.
+
+Limits:
+
+- Each connector allows at most 10 calls a minute per visitor session, 30 per visitor IP address and 120 per key.
+- Each chat turn makes at most 8 data source calls and reads at most about 40,000 characters of results. After that the chat answers from what it already has.
+- A failed call does not change the connector's status for you.
+
+When your server changes:
+
+- Once a day the chat refreshes the connector's tool list. A new or changed tool is switched off until you review it again, so it is not offered to visitors in the meantime.
+
+Links in a tool result are shown to the reader as clickable links (http and https only, opened in a new tab). They do not count as links the reader shared, so an agent with a web fetch tool cannot open them because a data source returned them.
+
 ## How the context is checked
 
 - The chat accepts a context message only from the page that frames it, and only when that page's origin is in the key's **Allowed origins**. Other messages are ignored.

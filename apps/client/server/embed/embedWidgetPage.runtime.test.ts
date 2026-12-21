@@ -546,3 +546,59 @@ describe('embed widget runtime - signed-in session from the host page', () => {
     expect(lastBubble()).toBe(text);
   });
 });
+
+describe('embed widget runtime - assistant reply formatting', () => {
+  async function reply(text: string): Promise<HTMLElement> {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url === '/api/embed/session'
+          ? { ok: true, status: 200, json: async () => ({ session_token: 'tok' }) }
+          : sseResponse(text)
+      )
+    );
+    mountWidget();
+    type('hi');
+    let bubble: HTMLElement | null = null;
+    await vi.waitFor(() => {
+      bubble = document.querySelector('.b4m-msg-assistant');
+      expect(bubble).not.toBeNull();
+      expect((document.getElementById('b4m-input') as HTMLTextAreaElement).disabled).toBe(false);
+    });
+    return bubble!;
+  }
+
+  it('turns markdown and bare https links into new-tab anchors with noopener', async () => {
+    const bubble = await reply('See [the story](https://news.example.com/a?b=1) or https://news.example.com/c.');
+    const links = [...bubble.querySelectorAll('a')];
+    expect(links.map(a => [a.textContent, a.getAttribute('href'), a.target, a.rel])).toEqual([
+      ['the story', 'https://news.example.com/a?b=1', '_blank', 'noopener noreferrer'],
+      ['https://news.example.com/c', 'https://news.example.com/c', '_blank', 'noopener noreferrer'],
+    ]);
+    expect(bubble.textContent).toBe('See the story or https://news.example.com/c.');
+  });
+
+  it('keeps javascript: and data: links as plain text', async () => {
+    const bubble = await reply('[click](javascript:alert(1)) and [img](data:text/html,hi)');
+    expect(bubble.querySelector('a')).toBeNull();
+    expect(bubble.textContent).toContain('javascript:alert');
+    expect(bubble.textContent).toContain('data:text/html,hi');
+  });
+
+  it('renders bold and bullet lists, and never parses reply text as HTML', async () => {
+    const bubble = await reply('**Top stories**\n- one <img src=x onerror=alert(1)>\n* two');
+    expect(bubble.querySelector('strong')?.textContent).toBe('Top stories');
+    expect([...bubble.querySelectorAll('li')].map(li => li.textContent)).toEqual([
+      'one <img src=x onerror=alert(1)>',
+      'two',
+    ]);
+    expect(bubble.querySelector('img')).toBeNull();
+  });
+
+  it('user bubbles stay plain text', async () => {
+    await reply('ok');
+    const user = document.querySelector('.b4m-msg-user')!;
+    expect(user.textContent).toBe('hi');
+    expect(user.children).toHaveLength(0);
+  });
+});
