@@ -14,7 +14,7 @@ import type { BobFailure, BobResult } from '@shared/bob';
 import type { CookieImporter } from '../chat/browser/cookies/CookieImporter';
 
 /** In memory, not `persist:`: nothing a signed-in read leaves behind outlives the app. */
-export const BOB_COOKIE_PARTITION = 'b4m-bob-signed-in';
+export const BOB_COOKIE_PARTITION = 'bob-signed-in';
 
 export type BobCookieJar = Pick<
   CookieImporter,
