@@ -430,6 +430,41 @@ describe('PUT /api/admin/email/jobs/:id', () => {
     );
   });
 
+  it('leaves unchanged subject and variables out of the write and the audit', async () => {
+    const computedVariables = [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 48 }];
+    h.findById.mockResolvedValue({
+      ...draftJob,
+      variables: new Map([['promoCode', 'SAVE10']]),
+      computedVariables,
+    });
+
+    await call(updateHandler, 'PUT', {
+      name: 'Renamed',
+      subject: 'Hi',
+      variables: { promoCode: 'SAVE10' },
+      computedVariables,
+    });
+
+    expect(h.update).toHaveBeenCalledWith({ id: 'job-1', name: 'Renamed' });
+    expect(h.audit.mock.calls[0][1]).toMatchObject({ details: { updatedFields: ['name'] } });
+  });
+
+  it('keeps a content save that lands after an overlapping rename read the job', async () => {
+    const readByRename = { ...draftJob, subject: 'Old' };
+    let stored: Record<string, unknown> = { ...readByRename };
+    h.update.mockImplementation(async (changes: Record<string, unknown>) => {
+      stored = { ...stored, ...changes };
+      return stored;
+    });
+
+    h.findById.mockResolvedValueOnce({ ...stored });
+    await call(updateHandler, 'PUT', { subject: 'New' });
+    h.findById.mockResolvedValueOnce(readByRename);
+    await call(updateHandler, 'PUT', { name: 'Renamed', subject: 'Old' });
+
+    expect(stored).toMatchObject({ name: 'Renamed', subject: 'New' });
+  });
+
   it('rejects a computed key that a stored variable already uses', async () => {
     h.findById.mockResolvedValue({ ...draftJob, variables: new Map([['ends', 'x']]) });
 

@@ -602,6 +602,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
   // A saved campaign sends only after a preview of it; a new one is saved as part of Save & Send.
   const previewCurrent = Boolean(!isEditing || (!hasUnsavedChanges && previewReady));
+  // What the Preview step shows; a new campaign passes the send gate above without having been previewed.
+  const previewChecked = Boolean(isEditing && !hasUnsavedChanges && previewReady);
   const canSend = Boolean(
     canSave &&
     formData.recipientType &&
@@ -887,7 +889,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
             <EmailComposeStep
               id="preview"
               badge={
-                previewCurrent ? (
+                previewChecked ? (
                   <Chip size="sm" color="success" variant="soft">
                     Checked
                   </Chip>
@@ -896,9 +898,9 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
             >
               <Stack spacing={1.5} sx={{ pt: 1 }}>
                 <Typography level="body-sm" data-testid="email-compose-preview-status">
-                  {previewCurrent
+                  {previewChecked
                     ? 'The preview shows the saved campaign as your chosen recipient will get it.'
-                    : isEditing && hasUnsavedChanges
+                    : !isEditing || hasUnsavedChanges
                       ? 'Save the campaign to preview it.'
                       : 'Loading the preview of the saved campaign...'}
                 </Typography>
@@ -908,7 +910,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                   color="neutral"
                   startDecorator={<FullscreenIcon />}
                   onClick={() => setFullscreenPreviewOpen(true)}
-                  disabled={!previewCurrent}
+                  disabled={!previewChecked}
                   sx={{ alignSelf: 'flex-start' }}
                   data-testid="email-compose-open-preview-btn"
                 >

@@ -1162,6 +1162,14 @@ describe('EmailJobDetail', () => {
       expect(screen.getByTestId('email-compose-open-preview-btn')).toBeDisabled();
     });
 
+    it('does not show a new campaign as previewed', () => {
+      renderDetail();
+
+      expect(screen.getByTestId('email-compose-preview-status')).toHaveTextContent('Save the campaign to preview it.');
+      expect(screen.getByTestId('email-compose-step-preview')).not.toHaveTextContent('Checked');
+      expect(screen.getByTestId('email-compose-open-preview-btn')).toBeDisabled();
+    });
+
     it('enables Send once the preview loads and disables it again on an unsaved edit', async () => {
       renderDetail('job1');
       await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());

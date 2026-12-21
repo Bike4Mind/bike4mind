@@ -14,7 +14,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
 import { jobVariablesToRecord } from '@bike4mind/server-utils/email/renderCampaign';
-import { definedKeys, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
   assertMayChangeLiveCampaignContent,
   campaignSenderOf,
@@ -123,10 +123,14 @@ const handler = adminApi({
     // The worker renders the subject and both variable sets at send time, so changing any of them on a
     // scheduled job changes what was approved. The editor sends them on every save, so only a value that
     // differs from the stored one counts.
-    const changesContent =
-      (subject !== undefined && subject !== (existing.subject ?? '')) ||
-      (variables !== undefined && !sameVariables(variables, jobVariablesToRecord(existing.variables))) ||
-      (computedVariables !== undefined && !sameComputedVariables(computedVariables, existing.computedVariables));
+    // Unchanged content fields are also left out of the write, so a metadata save cannot put back a stale
+    // copy over a content save that landed after this request read the job.
+    const subjectChanged = subject !== undefined && subject !== (existing.subject ?? '');
+    const variablesChanged =
+      variables !== undefined && !sameVariables(variables, jobVariablesToRecord(existing.variables));
+    const computedChanged =
+      computedVariables !== undefined && !sameComputedVariables(computedVariables, existing.computedVariables);
+    const changesContent = subjectChanged || variablesChanged || computedChanged;
     if (changesContent && AUDIENCE_LOCKED_STATUSES.has(existing.status)) {
       assertMayChangeLiveCampaignContent(campaignSenderOf(req));
     }
@@ -155,9 +159,9 @@ const handler = adminApi({
     const changes = {
       ...(name !== undefined && { name }),
       ...(template && { templateId: template.id, category: template.category }),
-      ...(subject !== undefined && { subject }),
-      ...(variables !== undefined && { variables }),
-      ...(computedVariables !== undefined && { computedVariables }),
+      ...(subjectChanged && { subject }),
+      ...(variablesChanged && { variables }),
+      ...(computedChanged && { computedVariables }),
       ...(recipientFilter !== undefined && { recipientFilter }),
       ...(isTestMode !== undefined && { isTestMode }),
       ...(testEmailAddresses !== undefined && { testEmailAddresses }),
@@ -169,7 +173,7 @@ const handler = adminApi({
       target: { kind: 'settings', id, displayName: updated?.name ?? existing.name },
       summary: `updated email job ${updated?.name ?? existing.name}`,
       details: {
-        updatedFields: definedKeys(parsedBody.data),
+        updatedFields: Object.keys(changes).filter(key => key !== 'category'),
       },
     });
 
