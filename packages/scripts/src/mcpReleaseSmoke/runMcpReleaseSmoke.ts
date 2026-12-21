@@ -40,6 +40,8 @@ export interface SmokeConfig {
   mcpKey: string;
   /** API key (artifacts:publish) of a second account in the owner's organization. */
   commenterKey: string;
+  /** Id of the organization both accounts belong to; the page is published at organization tier under it. */
+  orgId: string;
   /** A signed-in owner's access token: confirmations are approved through the API instead of by a person. */
   ownerToken?: string;
   confirmTimeoutMs: number;
@@ -240,6 +242,8 @@ export async function runMcpReleaseSmoke(config: SmokeConfig, deps: SmokeDeps): 
       const { structured, confirmed } = await act('publish_live_artifact', {
         title: `MCP release smoke ${nonce}`,
         files: [{ path: 'index.html', content: INDEX_HTML(nonce, 'v1') }],
+        tier: 'organization',
+        scope_id: config.orgId,
       });
       if (confirmed) fail('a private first publish asked for confirmation: is the key ceiling private?');
       const result = structured.result ?? {};

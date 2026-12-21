@@ -451,7 +451,7 @@ waits at most `REQUEST_TIMEOUT_MS` (default 30 s), and the cleanup's requests sh
 
 ```bash
 BASE_URL=https://<deployment> B4M_SMOKE_MCP_KEY=b4m_... B4M_SMOKE_COMMENTER_KEY=b4m_... \
-  pnpm --filter @bike4mind/scripts smoke:mcp-release
+  B4M_SMOKE_ORG_ID=<organization id> pnpm --filter @bike4mind/scripts smoke:mcp-release
 ```
 
 - `B4M_SMOKE_MCP_KEY`: an MCP key with `artifacts:publish` and a private exposure ceiling, owned by
@@ -460,6 +460,8 @@ BASE_URL=https://<deployment> B4M_SMOKE_MCP_KEY=b4m_... B4M_SMOKE_COMMENTER_KEY=
 - `B4M_SMOKE_COMMENTER_KEY`: an API key with `artifacts:publish` from a second account in the same
   organization. Before running the smoke, verify which account owns each key. Two different
   keys can belong to the same account.
+- `B4M_SMOKE_ORG_ID`: the id of that organization. The page is published at organization tier under
+  it, and the keys must be minted by members of it with it as their active organization.
 - Confirmations: by default the run prints each confirm page URL and waits (`CONFIRM_TIMEOUT_MS`,
   default 10 minutes) while the owner approves it there. With `B4M_SMOKE_OWNER_TOKEN`, a signed-in
   owner's access token, the run approves through the API instead and needs no one at the keyboard.

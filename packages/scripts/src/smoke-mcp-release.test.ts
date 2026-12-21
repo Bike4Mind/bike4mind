@@ -11,6 +11,7 @@ beforeEach(() => {
   vi.stubEnv('BASE_URL', 'https://smoke.example.test');
   vi.stubEnv('B4M_SMOKE_MCP_KEY', 'b4m_owner-test-key');
   vi.stubEnv('B4M_SMOKE_COMMENTER_KEY', 'b4m_commenter-test-key');
+  vi.stubEnv('B4M_SMOKE_ORG_ID', 'org-test-id');
   vi.stubEnv('B4M_SMOKE_OWNER_TOKEN', undefined);
   vi.stubEnv('CONFIRM_TIMEOUT_MS', undefined);
   vi.stubEnv('POLL_INTERVAL_MS', undefined);
@@ -55,6 +56,13 @@ describe('smoke:mcp-release CLI', () => {
     expect(smoke).not.toHaveBeenCalled();
   });
 
+  it('rejects a missing organization id', async () => {
+    vi.stubEnv('B4M_SMOKE_ORG_ID', undefined);
+    await expect(run()).rejects.toThrow('exit 2');
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('B4M_SMOKE_ORG_ID is required'));
+    expect(smoke).not.toHaveBeenCalled();
+  });
+
   it('starts the smoke runner when called without arguments', async () => {
     await run();
     expect(smoke).toHaveBeenCalledExactlyOnceWith(
@@ -62,6 +70,7 @@ describe('smoke:mcp-release CLI', () => {
         baseUrl: 'https://smoke.example.test',
         mcpKey: 'b4m_owner-test-key',
         commenterKey: 'b4m_commenter-test-key',
+        orgId: 'org-test-id',
       }),
       expect.anything()
     );

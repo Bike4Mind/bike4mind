@@ -55,6 +55,8 @@ function fakeDeployment({
   const tools: Record<string, (a: Record<string, unknown>) => unknown> = {
     publish_live_artifact: a => {
       if (!a.page) {
+        if (a.tier !== 'organization' || a.scope_id !== 'org-1')
+          return toolError('first publish must be organization tier');
         return done({
           public_id: page.id,
           sha256_index: page.sha,
@@ -216,6 +218,7 @@ function run(
     baseUrl: 'https://app.test',
     mcpKey: MCP_KEY,
     commenterKey: COMMENTER_KEY,
+    orgId: 'org-1',
     ownerToken: OWNER_TOKEN,
     confirmTimeoutMs: 10_000,
     pollIntervalMs: 1_000,
