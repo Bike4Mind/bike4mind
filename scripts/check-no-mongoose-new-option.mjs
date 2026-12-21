@@ -5,7 +5,8 @@
 //
 // Only a literal `new:` key at the top level of that options object is flagged, so unrelated objects
 // with a `new` key (UI state maps, `$set: { new: true }` update payloads) pass. An options object
-// held in a variable is not followed. Comments and string contents are ignored.
+// held in a variable is not followed. Source is parsed with the TypeScript AST, so comments and
+// string contents are ignored.
 //
 // Runs from repo-guards.sh (CI, `pnpm verify`, pre-push) and the husky pre-commit, which passes
 // --staged to check the index instead of the working tree.
@@ -15,117 +16,49 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
-const CALL_PATTERN = /\b(?:findOneAndUpdate|findByIdAndUpdate|findOneAndReplace)\s*(?:<[^()]*>)?\s*\(/g;
-const NEW_OPTION_PATTERN = /^new\s*:\s*(?:true|false)(?![A-Za-z0-9_$])/;
-const OPENERS = '([{';
-const CLOSERS = ')]}';
+const CALLEES = new Set(['findOneAndUpdate', 'findByIdAndUpdate', 'findOneAndReplace']);
 
-/** Index just past the string, template or comment starting at `index`, or `index` when there is none. */
-function skipLiteral(source, index) {
-  const char = source[index];
-  if (char === '/' && source[index + 1] === '/') {
-    const end = source.indexOf('\n', index);
-    return end === -1 ? source.length : end;
-  }
-  if (char === '/' && source[index + 1] === '*') {
-    const end = source.indexOf('*/', index + 2);
-    return end === -1 ? source.length : end + 2;
-  }
-  if (char === "'" || char === '"' || char === '`') {
-    let cursor = index + 1;
-    while (cursor < source.length && source[cursor] !== char) cursor += source[cursor] === '\\' ? 2 : 1;
-    return cursor + 1;
-  }
-  return index;
+function scriptKindFor(fileName) {
+  if (/\.tsx$/i.test(fileName)) return ts.ScriptKind.TSX;
+  if (/\.jsx$/i.test(fileName)) return ts.ScriptKind.JSX;
+  if (/\.(?:js|mjs|cjs)$/i.test(fileName)) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
 }
 
-/**
- * `source` with every comment and the inside of every string or template replaced by spaces
- * (newlines and quote marks kept), so calls named in comments or example strings never match.
- */
-function blankLiterals(source) {
-  let result = '';
-  for (let index = 0; index < source.length; ) {
-    const skipped = skipLiteral(source, index);
-    if (skipped === index) {
-      result += source[index];
-      index += 1;
-      continue;
-    }
-    const chunk = source.slice(index, skipped);
-    const isComment = chunk[0] === '/';
-    const blanked = chunk.replace(/[^\n]/g, ' ');
-    result += isComment ? blanked : `${chunk[0]}${blanked.slice(1, -1)}${chunk.at(-1)}`;
-    index = skipped;
-  }
-  return result;
+function calleeName(expression) {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  return undefined;
 }
 
-/**
- * Splits the call whose `(` is at `openIndex` into its top-level arguments.
- * Returns `[start, end)` offsets per argument, or null when the call never closes.
- */
-function splitArguments(source, openIndex) {
-  const args = [];
-  let depth = 0;
-  let argStart = openIndex + 1;
-  for (let index = openIndex; index < source.length; ) {
-    const skipped = skipLiteral(source, index);
-    if (skipped !== index) {
-      index = skipped;
-      continue;
-    }
-    const char = source[index];
-    if (OPENERS.includes(char)) depth += 1;
-    else if (CLOSERS.includes(char)) {
-      depth -= 1;
-      if (depth === 0) {
-        args.push([argStart, index]);
-        return args;
-      }
-    } else if (char === ',' && depth === 1) {
-      args.push([argStart, index]);
-      argStart = index + 1;
-    }
-    index += 1;
-  }
-  return null;
+function isNewKey(name) {
+  return (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === 'new';
 }
 
-/** Offset of a top-level `new: <boolean>` key inside the object literal `text`, or -1. */
-function findTopLevelNewKey(text) {
-  let depth = 0;
-  for (let index = 0; index < text.length; ) {
-    const skipped = skipLiteral(text, index);
-    if (skipped !== index) {
-      index = skipped;
-      continue;
-    }
-    const char = text[index];
-    if (OPENERS.includes(char)) depth += 1;
-    else if (CLOSERS.includes(char)) depth -= 1;
-    else if (depth === 1 && char === 'n' && !/[A-Za-z0-9_$.]/.test(text[index - 1] ?? '')) {
-      if (NEW_OPTION_PATTERN.test(text.slice(index))) return index;
-    }
-    index += 1;
-  }
-  return -1;
-}
-
-/** 1-based line numbers of every deprecated `new` option found in `source`. */
-export function findNewOptionLines(rawSource) {
-  const source = blankLiterals(rawSource);
+/** 1-based line numbers of every deprecated `new` option found in `rawSource`. */
+export function findNewOptionLines(rawSource, fileName = 'file.ts') {
+  const sourceFile = ts.createSourceFile(fileName, rawSource, ts.ScriptTarget.Latest, true, scriptKindFor(fileName));
   const lines = [];
-  for (const call of source.matchAll(CALL_PATTERN)) {
-    const args = splitArguments(source, call.index + call[0].length - 1);
-    const options = args?.[2];
-    if (!options) continue;
-    const offset = findTopLevelNewKey(source.slice(options[0], options[1]));
-    if (offset === -1) continue;
-    const position = options[0] + offset;
-    lines.push(source.slice(0, position).split('\n').length);
-  }
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && CALLEES.has(calleeName(node.expression))) {
+      const options = node.arguments[2];
+      if (options && ts.isObjectLiteralExpression(options)) {
+        for (const prop of options.properties) {
+          if (
+            ts.isPropertyAssignment(prop) &&
+            isNewKey(prop.name) &&
+            (prop.initializer.kind === ts.SyntaxKind.TrueKeyword || prop.initializer.kind === ts.SyntaxKind.FalseKeyword)
+          ) {
+            lines.push(sourceFile.getLineAndCharacterOfPosition(prop.getStart(sourceFile)).line + 1);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
   return lines;
 }
 
@@ -165,7 +98,7 @@ function main() {
       continue;
     }
     if (!/findOneAndUpdate|findByIdAndUpdate|findOneAndReplace/.test(source)) continue;
-    for (const line of findNewOptionLines(source)) violations.push(`${path}:${line}`);
+    for (const line of findNewOptionLines(source, path)) violations.push(`${path}:${line}`);
   }
 
   if (violations.length > 0) {

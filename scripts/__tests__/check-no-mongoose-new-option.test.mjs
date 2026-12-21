@@ -54,4 +54,24 @@ describe('findNewOptionLines', () => {
     ].join('\n');
     expect(findNewOptionLines(source)).toEqual([3]);
   });
+
+  it('flags a call inside a template interpolation', () => {
+    const source = 'const s = `${await M.findOneAndUpdate(a, b, { new: true })}`;';
+    expect(findNewOptionLines(source)).toEqual([1]);
+  });
+
+  it('flags a call after a regex literal containing a quote', () => {
+    const source = "const r = s.replace(/'/g, '');\nM.findOneAndUpdate(a, b, { new: true });\nconst t = 'x';";
+    expect(findNewOptionLines(source)).toEqual([2]);
+  });
+
+  it('flags a call after JSX text with an apostrophe', () => {
+    const source = "const C = () => <p>Don't</p>;\nM.findOneAndUpdate(a, b, { new: true });\nconst t = 'x';";
+    expect(findNewOptionLines(source, 'C.tsx')).toEqual([2]);
+  });
+
+  it('flags a quoted new key', () => {
+    const source = `M.findOneAndUpdate(a, b, { 'new': true });`;
+    expect(findNewOptionLines(source)).toEqual([1]);
+  });
 });
