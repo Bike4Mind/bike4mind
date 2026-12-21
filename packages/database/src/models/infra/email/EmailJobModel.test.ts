@@ -231,6 +231,23 @@ describe('EmailJobRepository.transitionStatus unset', () => {
   });
 });
 
+describe('EmailJob computedVariables bounds', () => {
+  it.each([
+    ['a key with a dot', { key: 'a.b', kind: 'offerEndsAt', offsetHours: 1 }],
+    ['zero hours', { key: 'ends', kind: 'offerEndsAt', offsetHours: 0 }],
+    ['too many hours', { key: 'ends', kind: 'offerEndsAt', offsetHours: 8761 }],
+  ])('rejects %s', async (_label, rule) => {
+    const job = new EmailJob({
+      name: 'Launch',
+      templateId: 'tpl-1',
+      category: EmailCategory.MARKETING,
+      createdBy: 'admin-1',
+      computedVariables: [rule],
+    });
+    await expect(job.validate()).rejects.toThrow();
+  });
+});
+
 describe('EmailJobRepository claim revision precondition', () => {
   it('claims for sending only while the job is unchanged since it was read', async () => {
     const job = await createJob(EmailJobStatus.DRAFT);

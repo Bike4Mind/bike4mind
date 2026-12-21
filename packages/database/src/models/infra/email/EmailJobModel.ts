@@ -8,6 +8,8 @@ import {
   EmailCategory,
   IEmailJob,
   EMAIL_AUDIENCE_SEGMENTS,
+  EMAIL_VARIABLE_KEY_PATTERN,
+  EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
@@ -39,9 +41,14 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
       type: [
         {
           _id: false,
-          key: { type: String, required: true },
+          key: { type: String, required: true, match: EMAIL_VARIABLE_KEY_PATTERN },
           kind: { type: String, enum: ['offerEndsAt'], required: true },
-          offsetHours: { type: Number, required: true },
+          offsetHours: {
+            type: Number,
+            required: true,
+            min: 1,
+            max: EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS,
+          },
         },
       ],
       default: [],
