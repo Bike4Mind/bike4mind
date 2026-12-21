@@ -247,6 +247,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
 
     let memory: Promise<string[]> | null = null;
     let memorySent = false;
+    let savedVoiceApplied = false;
     // Called when the call connects and when its handle arrives: the facts go out after the last of the three.
     const sendMemory = () =>
       void memory?.then(facts => {
@@ -255,6 +256,10 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
         if (!note) return;
         memorySent = true;
         conversation.sendContextualUpdate(note);
+        // The note lands after the saved voice was applied; repeat the voice so it stays the most recent instruction.
+        const { callVoiceId, callStartVoiceId } = get();
+        const voice = savedVoiceApplied && callVoices.find(option => option.id === callVoiceId);
+        if (voice) conversation.sendContextualUpdate(voiceSwitchNote(voice, callStartVoiceId));
       });
 
     let boot: SessionsResponse;
@@ -309,6 +314,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       if (!savedVoiceId) return;
       // The picker must not show a voice this call is not using.
       const applied = get().canPickVoice && get().switchVoice(savedVoiceId);
+      savedVoiceApplied = applied;
       if (!applied) useRealtimeVoicePreference.getState().setVoiceId(null);
     };
     // Sent before the saved voice so the voice instruction stays the most recent one.

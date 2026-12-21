@@ -818,6 +818,32 @@ describe('useRealtimeVoiceStore', () => {
       expect(await storedPick()).toBe(SARAH);
     });
 
+    it('keeps the saved voice as the last update when the memory note goes out after it', async () => {
+      save(SARAH);
+      h.post.mockImplementation(async (url: string) =>
+        url === SESSIONS
+          ? {
+              data: {
+                sessionId: 'nb-1',
+                isNewSession: false,
+                conversationToken: 'tok',
+                voiceOverride: true,
+                liveVoiceLabels: ['Sarah'],
+              },
+            }
+          : url === '/api/voice/realtime/memory'
+            ? { data: { facts: ['Lives in Lisbon'] } }
+            : { data: {} }
+      );
+      await store.getState().start('nb-1');
+      callbacks().onConnect({ conversationId: 'conv-1' });
+      await flush();
+
+      const updates = handle.sendContextualUpdate.mock.calls.map(call => call[0] as string);
+      expect(updates.some(update => update.includes('- Lives in Lisbon'))).toBe(true);
+      expect(updates.at(-1)).toContain('<Sarah></Sarah>');
+    });
+
     it('applies the saved voice once, however often the SDK reports a connect', async () => {
       save(SARAH);
       provision(true, ['Sarah']);
