@@ -341,6 +341,22 @@ describe('POST /api/loops', () => {
     expect(repo.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['an empty catalog (every model locked) as a 400', () => getCallerModelList.mockResolvedValue({ models: [] }), 400],
+    [
+      'an unavailable catalog as a 503',
+      () => getCallerModelList.mockResolvedValue({ models: [], catalogUnavailable: true }),
+      503,
+    ],
+    ['a failed catalog lookup as a 503', () => getCallerModelList.mockRejectedValue(new Error('down')), 503],
+  ])('reports %s', async (_label, arrange, statusCode) => {
+    arrange();
+    await expect(call('collection', 'post', { body: { ...validBody, model: 'm1' } }).result).rejects.toMatchObject({
+      statusCode,
+    });
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
   it('rejects a built-in tool the caller is not offered', async () => {
     resolveToolAvailability.mockResolvedValue({ web_search: false });
     await expect(

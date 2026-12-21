@@ -104,8 +104,15 @@ export async function assertLoopRunnable(user: IUserDocument, logger: Logger, in
   if (models.length > 0) {
     // Lazy: callerModelList pulls in the entitlements and billing graph, which most importers do not need.
     const { getCallerModelList } = await import('@server/utils/callerModelList');
-    const catalog = (await getCallerModelList(user, logger)).models;
-    if (catalog.length === 0) throw new ServiceUnavailableError('Model catalog is unavailable; try again shortly');
+    const list = await getCallerModelList(user, logger).catch((error: unknown) => {
+      logger.warn('Loop model check: catalog lookup failed', { error });
+      return null;
+    });
+    if (!list || list.catalogUnavailable) {
+      throw new ServiceUnavailableError('Model catalog is unavailable; try again shortly');
+    }
+    const catalog = list.models;
+    if (catalog.length === 0) throw new BadRequestError('No models are available to your account');
     for (const id of models) {
       if (!catalog.some(model => model.id === id && model.type === 'text')) {
         throw new BadRequestError(`Model is not available: ${id}`);
