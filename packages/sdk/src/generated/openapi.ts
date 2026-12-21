@@ -7757,12 +7757,14 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`). */
       operation: string;
       public_id: string | null;
-      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
+      /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -7780,12 +7782,14 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`). */
       operation: string;
       public_id: string | null;
-      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
+      /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -7814,12 +7818,14 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`). */
       operation: string;
       public_id: string | null;
-      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
+      /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -7848,12 +7854,14 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`). */
       operation: string;
       public_id: string | null;
-      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
+      /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -12950,6 +12958,16 @@ export interface components {
       file_id: string;
       file_count: number;
       total_size_bytes: number;
+    };
+    addDataLakeFileResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
     };
     removeDataLakeFileResponse200: {
       lake_id: string;
@@ -21196,6 +21214,16 @@ export interface components {
            */
           approval: 'default' | 'always_allow' | 'always_ask';
         };
+    deleteFunctionResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
+    };
     setFunctionExamplesResponse200: {
       data: {
         id: string;
@@ -27339,7 +27367,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, `functions:author` for a function delete, `datalake:write` for a data lake file, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -27442,7 +27470,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, `functions:author` for a function delete, `datalake:write` for a data lake file, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -39779,6 +39807,29 @@ export interface operations {
           'application/json': components['schemas']['addDataLakeFileResponse200'];
         };
       };
+      /** @description An MCP key or connector asked to add to a lake others can read (public, organization, gated or granted): nothing was added yet. The add waits for the owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. A connector gets a 403 instead. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['addDataLakeFileResponse202'];
+        };
+      };
       /** @description The file does not meet the lake's admission policy (for example, its passages were chunked to a size the lake does not accept). Reprocess the file to the required size, then add it again. */
       400: {
         headers: {
@@ -39813,7 +39864,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not change its membership (including every built-in lake, which is read-only), or Data Lakes are disabled on this deployment. */
+      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not change its membership (including every built-in lake, which is read-only), or Data Lakes are disabled on this deployment. An MCP key or connector also gets this for a lake its owner does not own. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -62670,6 +62721,29 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
+      /** @description An MCP key or connector asked: nothing was deleted yet. The delete waits for the owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. A connector gets a 403 instead. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['deleteFunctionResponse202'];
+        };
+      };
       /** @description Deleted. */
       204: {
         headers: {

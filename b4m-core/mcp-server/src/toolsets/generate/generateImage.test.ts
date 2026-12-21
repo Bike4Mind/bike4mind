@@ -96,7 +96,7 @@ describe('generate_image', () => {
     );
     const res = await run({}, transport);
     expect((res.content[0] as { text: string }).text).toBe(
-      'Could not generate the image: Size not supported. (unsupported_size).'
+      'Could not generate the image: Size not supported (unsupported_size).'
     );
   });
 

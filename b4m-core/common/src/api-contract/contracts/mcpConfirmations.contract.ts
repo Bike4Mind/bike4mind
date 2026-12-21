@@ -15,10 +15,17 @@ import { startAgentExecutionContract } from './agentExecutions.contract';
  */
 
 const TAGS = ['Published pages'];
-const SCOPES = [ApiKeyScope.ARTIFACTS_PUBLISH, ...startAgentExecutionContract.scopes];
+const SCOPES = [
+  ApiKeyScope.ARTIFACTS_PUBLISH,
+  ...startAgentExecutionContract.scopes,
+  ApiKeyScope.FUNCTIONS_AUTHOR,
+  ApiKeyScope.DATALAKE_WRITE,
+];
 
 const SCOPE_REFUSAL = {
-  description: 'The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions.',
+  description:
+    'The key needs `ai:chat` or `ai:generate` for an agent run, `functions:author` for a function delete, ' +
+    '`datalake:write` for a data lake file, or `artifacts:publish` for other actions.',
   schema: ScopeForbiddenErrorSchema,
 };
 

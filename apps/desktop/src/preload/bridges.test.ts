@@ -66,6 +66,7 @@ describe('the main preload Bob bridge', () => {
       'compareStart',
       'compareUnwatch',
       'compareWatch',
+      'cookies',
       'deletePanel',
       'deleteReader',
       'deleteRun',
@@ -158,6 +159,35 @@ describe('the main preload Bob bridge', () => {
       [IPC_CHANNELS.bobHistory, history],
       [IPC_CHANNELS.bobUpdateRun, update],
       [IPC_CHANNELS.bobDeleteRun, 'r'],
+    ]);
+
+    invoke.mockClear();
+    const cookies = (bob as unknown as { cookies: Record<string, (...args: unknown[]) => unknown> }).cookies;
+    expect(Object.keys(cookies).sort()).toEqual([
+      'clear',
+      'forget',
+      'hosts',
+      'importSites',
+      'profiles',
+      'state',
+      'usesImportedCookies',
+    ]);
+    const importRequest = { profileDir: 'Default', hosts: ['acme.io'] };
+    await cookies.state();
+    await cookies.profiles();
+    await cookies.hosts({ profileDir: 'Default' });
+    await cookies.importSites(importRequest);
+    await cookies.forget({ host: 'acme.io' });
+    await cookies.clear();
+    await cookies.usesImportedCookies({ url: 'acme.io' });
+    expect(invoke.mock.calls).toEqual([
+      [IPC_CHANNELS.bobCookiesState],
+      [IPC_CHANNELS.bobCookiesProfiles],
+      [IPC_CHANNELS.bobCookiesHosts, { profileDir: 'Default' }],
+      [IPC_CHANNELS.bobCookiesImport, importRequest],
+      [IPC_CHANNELS.bobCookiesForget, { host: 'acme.io' }],
+      [IPC_CHANNELS.bobCookiesClear],
+      [IPC_CHANNELS.bobCookiesUsesImported, { url: 'acme.io' }],
     ]);
 
     const listener = vi.fn();

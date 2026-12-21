@@ -982,7 +982,7 @@ describe('UserApiKeysTab - MCP access level', () => {
     expect(label(ApiKeyScope.WRITE_FILES)).toContain('upload, change and delete files');
     expect(label(ApiKeyScope.READ_PROJECTS)).toContain('with their members and invites');
     expect(label(ApiKeyScope.DATALAKE_WRITE)).toContain('create, change and delete data lakes');
-    expect(label(ApiKeyScope.DATALAKE_WRITE)).toContain('connect and sync GitHub repos and Google Drive folders');
+    expect(label(ApiKeyScope.DATALAKE_WRITE)).toContain('sync the GitHub repos already connected to them');
     expect(label(ApiKeyScope.READ_AGENTS)).toContain('waits for your approval');
     expect(label(ApiKeyScope.BOB_READ)).toContain('Bob reports');
     expect(label(ApiKeyScope.BOB_RUN)).toContain('publishes its report as you');

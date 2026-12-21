@@ -291,13 +291,74 @@ function continuationStartsLine(root: Node, source: string): boolean {
 }
 
 /**
+ * Whether the position `at` is not part of `limit`'s own words: quoted text, a comment, a here-doc body, or a
+ * substitution, whose commands are checked on their own.
+ */
+function outsideOwnWords(root: Node, at: number, limit: Node): boolean {
+  for (let node: Node | null = root.descendantForIndex(at); node && node.id !== limit.id; node = node.parent) {
+    if (TEXT_ONLY.has(node.type) || isSubstitution(node)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a command has a line continuation from its start to the end of its program word, an assignment or redirect
+ * before it included (`x=1 \<newline>git push`, `g\<newline>it push`). Bash removes the backslash-newline before it
+ * splits words, so which word runs as the program is not taken from the parse. The parse can end the program word just
+ * before a glued backslash, so one there counts too.
+ */
+function continuedProgram(root: Node, source: string): boolean {
+  return root.descendantsOfType('command').some(command => {
+    const name = command?.childForFieldName('name');
+    if (!command || !name) return false;
+    for (
+      let at = source.indexOf('\\', command.startIndex);
+      at !== -1 && at <= name.endIndex;
+      at = source.indexOf('\\', at + 1)
+    ) {
+      if (escaped(source, at) || !endsLine(source, at)) continue;
+      if (!outsideOwnWords(root, at, command)) return true;
+    }
+    return false;
+  });
+}
+
+const ESCAPED_BLANK_NEWLINE = /\\[ \t\f\v]\r?\n/g;
+
+/**
+ * Whether an assignment, as parsed, runs past a newline that follows a backslash and a blank (`x=\<space><newline>k1`).
+ * Bash reads the backslash as escaping the blank, so the newline ends the assignment and the next line runs as its own
+ * command, while the parse keeps both lines in the value.
+ */
+function assignmentSpansEscapedBlank(root: Node, source: string): boolean {
+  for (const match of source.matchAll(ESCAPED_BLANK_NEWLINE)) {
+    const at = match.index;
+    if (escaped(source, at)) continue;
+    const newline = at + match[0].length - 1;
+    let node: Node | null = root.descendantForIndex(at);
+    while (node && !TEXT_ONLY.has(node.type) && node.type !== 'variable_assignment') node = node.parent;
+    if (node?.type === 'variable_assignment' && node.endIndex > newline) return true;
+  }
+  return false;
+}
+
+/**
  * Whether the parse of `source` (the whole command, from which `root`'s positions count) may differ from what bash
  * runs: a here-doc the parse closes elsewhere than bash does, a line that begins with a line continuation (see
- * continuationStartsLine), or, in an unquoted here-doc body, a backtick substitution, an arithmetic expansion, a line
- * continuation or a `$(` the parse does not read (see heredocBodyMisread). The scan then treats the command as unreadable.
+ * continuationStartsLine), a continuation in a prefixed program word (see continuedProgram), an assignment that runs
+ * past an escaped blank and a newline (see assignmentSpansEscapedBlank), or, in an unquoted here-doc body, a backtick
+ * substitution, an arithmetic expansion, a line continuation or a `$(` the parse does not read (see
+ * heredocBodyMisread). The scan then treats the command as unreadable.
  */
 export function readsUnlikeBash(root: Node, source: string): boolean {
-  if (closesUnlikeBash(root, source) || continuationStartsLine(root, source)) return true;
+  if (
+    closesUnlikeBash(root, source) ||
+    continuationStartsLine(root, source) ||
+    continuedProgram(root, source) ||
+    assignmentSpansEscapedBlank(root, source)
+  ) {
+    return true;
+  }
   return root
     .descendantsOfType('heredoc_redirect')
     .some(

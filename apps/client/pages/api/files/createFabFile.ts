@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { signBrowserFileResponse } from '@server/files/signBrowserFileResponse';
 import { z } from 'zod';
 import {
@@ -139,6 +140,8 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_OR_RELEASE_NOTES_SCOPES })
       // a lake the caller only reads. Full actor (ctx) + the grant repo so a transferred owner /
       // curator / org admin can create-into their lake too, matching the presign doors.
       const requestedTagNames = (params.tags ?? []).map(t => t.name);
+      // A tag or a batch can place the new file in a lake (meta-tag or prefix), outside the owner-gated add.
+      if (requestedTagNames.length > 0 || params.batchId) refuseMcpKeyLakeJoin(req.apiKeyInfo);
       // Covers both membership signals for this new file: a `datalake:*` meta-tag, and a plain
       // content tag matching one of the caller's OWN lakes' `fileTagPrefix` (the prefix arm - see
       // assertDataLakeTagWriteScope's own doc comment). Only the latter needs `user.id` - this

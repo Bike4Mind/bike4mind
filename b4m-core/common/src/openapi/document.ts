@@ -154,7 +154,9 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
       '`PATCH /api/v1/published-pages/{public_id}/comments/{comment_id}` (a new comment text), ' +
       '`POST /api/v1/artifacts/{id}/publish`, ' +
       '`DELETE /api/v1/artifacts/{id}/publish` and `POST /api/v1/artifacts/{id}/republish`. A notebook delete ' +
-      '(`DELETE /api/sessions/{id}`) from such a key is always held the same way. The key owner ' +
+      '(`DELETE /api/sessions/{id}`) and a function delete (`DELETE /api/v1/functions/{id}`) from such a key are ' +
+      'always held the same way, and so is its file add to a data lake other people can read ' +
+      '(`POST /api/v1/data-lakes/{id}/files/{file_id}`). The key owner ' +
       'approves it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` with `confirmation_id` until ' +
       '`status` is `approved`, `failed`, `declined`, `expired` or `withdrawn`.',
     '- **File uploads** (`POST /api/v1/files`) return a presigned `upload_url`; after the `PUT`, poll ' +

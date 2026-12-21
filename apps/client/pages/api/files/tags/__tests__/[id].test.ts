@@ -80,6 +80,7 @@ vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({
   assertDataLakeWriteScope: h.assertDataLakeWriteScope,
 }));
 
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 import handler from '../[id]';
 
 const makeRes = () => {
@@ -165,6 +166,21 @@ describe('PUT /api/files/tags/[id]', () => {
       principalId: 'key-abc',
       onBehalfOfUserId: 'u1',
     });
+  });
+
+  it('refuses an MCP key a rename before the service, and still lets it delete', async () => {
+    const apiKeyInfo = { keyId: 'k', exposureCeiling: 'private' };
+
+    await expect(
+      call(
+        { method: 'PUT', query: { id: 't1' }, body: { id: 't1', name: 'acme:legal' }, user: { id: 'u1' }, apiKeyInfo },
+        makeRes().res
+      )
+    ).rejects.toMatchObject({ statusCode: 403, message: MCP_KEY_LAKE_JOIN_REFUSED });
+    expect(h.update).not.toHaveBeenCalled();
+
+    await call({ method: 'DELETE', query: { id: 't1' }, user: { id: 'u1' }, apiKeyInfo }, makeRes().res);
+    expect(h.remove).toHaveBeenCalled();
   });
 
   it('passes no auditPrincipal for an ordinary session rename', async () => {

@@ -4,6 +4,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { PutObjectCommandInput } from '@aws-sdk/client-s3';
 import { presignPutForReal, signedHeaders } from '@server/files/__tests__/presignPutForReal';
 import { settingsMap } from '@bike4mind/common';
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 
 const h = vi.hoisted(() => ({
   createFabFile: vi.fn(),
@@ -341,6 +342,26 @@ describe('POST /api/files/generate-presigned-urls-batch - data-lake tags', () =>
       'orga',
       'orga',
     ]);
+  });
+
+  it('refuses an MCP key a lake, batch or tagged upload, and still presigns a plain one', async () => {
+    const mcp = { apiKeyInfo: { keyId: 'k', scopes: ['files:write', 'datalake:write'], exposureCeiling: 'private' } };
+    for (const body of [
+      { files: [file()], dataLakeSlug: 'acme-2026' },
+      { files: [file()], batchId: 'b1' },
+      { files: [file({ tags: [{ name: 'acme:legal', strength: 1 }] })] },
+    ]) {
+      await expect(run(body, makeRes().res, mcp)).rejects.toMatchObject({
+        statusCode: 403,
+        message: MCP_KEY_LAKE_JOIN_REFUSED,
+      });
+    }
+    expect(h.assertLakeWriteAccess).not.toHaveBeenCalled();
+    expect(h.batchFindById).not.toHaveBeenCalled();
+    expect(h.createFabFile).not.toHaveBeenCalled();
+
+    await run({ files: [file()] }, makeRes().res, mcp);
+    expect(h.createFabFile).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a personal lake's files personal", async () => {
