@@ -62,16 +62,20 @@ for (const [network, prefix] of [
   ['169.254.0.0', 16],
   ['172.16.0.0', 12],
   ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['224.0.0.0', 4],
+  ['240.0.0.0', 4],
 ] as const)
   PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv4');
 for (const [network, prefix] of [
-  ['::', 127],
+  // Unspecified, loopback and every IPv4-compatible ::a.b.c.d address.
+  ['::', 96],
   ['fc00::', 7],
   ['fe80::', 10],
 ] as const)
   PRIVATE_ADDRESSES.addSubnet(network, prefix, 'ipv6');
 
-/** Loopback, private, link-local, CGNAT or unspecified, IPv4 or IPv6 (IPv4-mapped included). */
+/** Loopback, private, link-local, CGNAT, benchmark, multicast, reserved or unspecified, IPv4 or IPv6 (IPv4-mapped included). */
 export function isPrivateAddress(address: string): boolean {
   if (isIPv4(address)) return PRIVATE_ADDRESSES.check(address, 'ipv4');
   // An IPv4 address in IPv6 form (any ::ffff:0:0/96 spelling) is judged as that IPv4 address.
@@ -252,7 +256,10 @@ export async function runDeployCheck(
 const SMOKE_TIMEOUT_MS = 5 * 60_000;
 
 export interface SmokeDeps {
-  fetch(url: string, init: { signal: AbortSignal }): Promise<{ status: number }>;
+  fetch(
+    url: string,
+    init: { signal: AbortSignal; redirect: 'manual' }
+  ): Promise<{ status: number; headers?: { get(name: string): string | null } }>;
   run(command: string, cwd: string, timeoutMs: number): Promise<void>;
   /** Every address `host` resolves to; without it a web smoke URL's host is checked only as written. */
   lookup?(host: string): Promise<string[]>;
@@ -267,17 +274,32 @@ export const realSmokeDeps: SmokeDeps = {
     }),
 };
 
+const MAX_SMOKE_REDIRECTS = 5;
+
+/** Follows redirects itself so a public smoke URL cannot hop to an address webSmokeUrlRefusal refuses. */
+async function smokeUrl(url: string, deps: SmokeDeps): Promise<CheckResult> {
+  const signal = AbortSignal.timeout(60_000);
+  const guarded = (await webSmokeUrlRefusal(url, deps.lookup?.bind(deps))) === null;
+  let current = url;
+  for (let hop = 0; hop <= MAX_SMOKE_REDIRECTS; hop++) {
+    const response = await deps.fetch(current, { signal, redirect: 'manual' });
+    if (response.status >= 200 && response.status < 300) return { ok: true };
+    const location = response.status >= 300 && response.status < 400 ? response.headers?.get('location') : null;
+    if (!location) return { ok: false, reason: `smoke check failed: ${current} answered ${response.status}` };
+    current = new URL(location, current).toString();
+    if (guarded && (await webSmokeUrlRefusal(current, deps.lookup?.bind(deps))))
+      return { ok: false, reason: `smoke check failed: ${url} redirected to an address this Mac does not fetch` };
+  }
+  return { ok: false, reason: `smoke check failed: ${url} redirected more than ${MAX_SMOKE_REDIRECTS} times` };
+}
+
 export async function runSmoke(
   smoke: LoopSmokeCheck,
   cwd: string,
   deps: SmokeDeps = realSmokeDeps
 ): Promise<CheckResult> {
   try {
-    if ('url' in smoke) {
-      const response = await deps.fetch(smoke.url, { signal: AbortSignal.timeout(60_000) });
-      if (response.status >= 200 && response.status < 300) return { ok: true };
-      return { ok: false, reason: `smoke check failed: ${smoke.url} answered ${response.status}` };
-    }
+    if ('url' in smoke) return await smokeUrl(smoke.url, deps);
     await deps.run(smoke.command, cwd, SMOKE_TIMEOUT_MS);
     return { ok: true };
   } catch (err) {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_HOLD_LABELS } from '@shared/loopRunner';
 import { check, REF, snapshot } from '../pr/prTestSupport';
 import type { GhRunner } from '../pr/gh';
@@ -171,6 +171,42 @@ describe('runSmoke', () => {
     expect(await runSmoke({ url: 'https://example.com' }, '/', deps(502))).toMatchObject({ ok: false });
   });
 
+  it('follows a redirect only while every hop stays on a public address', async () => {
+    const hops = (chain: Record<string, string>) => ({
+      fetch: vi.fn(async (url: string) => ({
+        status: chain[url] ? 302 : 200,
+        headers: { get: () => chain[url] ?? null },
+      })),
+      run: async () => undefined,
+      lookup: async (host: string) => (host === 'rebind.example.com' ? ['127.0.0.1'] : ['93.184.216.34']),
+    });
+    const ok = hops({ 'https://example.com/': '/health' });
+    expect(await runSmoke({ url: 'https://example.com/' }, '/', ok)).toEqual({ ok: true });
+    expect(ok.fetch).toHaveBeenLastCalledWith(
+      'https://example.com/health',
+      expect.objectContaining({ redirect: 'manual' })
+    );
+
+    for (const target of ['http://127.0.0.1:8080/admin', 'http://rebind.example.com/']) {
+      const blocked = hops({ 'https://example.com/': target });
+      const result = await runSmoke({ url: 'https://example.com/' }, '/', blocked);
+      expect(result).toEqual({
+        ok: false,
+        reason: 'smoke check failed: https://example.com/ redirected to an address this Mac does not fetch',
+      });
+      expect(blocked.fetch).toHaveBeenCalledTimes(1);
+    }
+
+    const local = hops({ 'http://localhost:3000/': 'http://localhost:3000/health' });
+    expect(await runSmoke({ url: 'http://localhost:3000/' }, '/', local)).toEqual({ ok: true });
+
+    const loop = hops({ 'https://example.com/a': '/b', 'https://example.com/b': '/a' });
+    expect(await runSmoke({ url: 'https://example.com/a' }, '/', loop)).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/redirected more than/),
+    });
+  });
+
   it('checks a command for exit 0', async () => {
     expect(await runSmoke({ command: 'true' }, '/', deps(200))).toEqual({ ok: true });
     expect(await runSmoke({ command: 'false' }, '/', deps(200, true))).toMatchObject({
@@ -230,6 +266,12 @@ describe('webSmokeUrlRefusal', () => {
     ['http://[fe80::1]/', 'it points at a private address'],
     ['http://192.168.1.10/', 'it points at a private address'],
     ['http://172.20.0.1/', 'it points at a private address'],
+    ['http://198.19.0.1/', 'it points at a private address'],
+    ['http://224.0.0.251/', 'it points at a private address'],
+    ['http://255.255.255.255/', 'it points at a private address'],
+    ['http://[::127.0.0.1]/', 'it points at a private address'],
+    ['http://[::a00:1]/', 'it points at a private address'],
+    ['http://[2606:4700::1111]/', null],
     ['http://printer.local/', 'it points at a local name'],
     ['https://93.184.216.34/', null],
     ['https://app.example.com/health', null],
