@@ -5,6 +5,8 @@ import {
   FabFileSourceType,
   FileEvents,
   FileGeneratePresignedUrlRequestInputType,
+  isAudioMimeType,
+  isSupportedFabFileMimeType,
   KnowledgeType,
   StorageLimitError,
 } from '@bike4mind/common';
@@ -150,15 +152,19 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
     await dataLakeService.assertBatchOwnership(userId, data.batchId, { db: { batches: dataLakeBatchRepository } });
   }
 
-  // Reject unsupported/binary types (e.g. .exe) - the chunker can't
-  // vectorize them, and the prior `mime.extension()` guard let generic
-  // binaries (application/octet-stream mapped to "bin") slip through.
-  const { mimeType, supported } = resolveSupportedMimeType(data.fileName, data.mimeType);
+  // Reject unsupported/binary types (e.g. .exe); the old `mime.extension()` guard admitted generic
+  // binaries (application/octet-stream mapped to "bin"). Audio is stored but never chunked:
+  // objectCreated skips the chunk enqueue for isMediaOnlyMimeType. Not isStorableFabFileMimeType: an
+  // extensionless name keeps its claimed type, so video/* would get past the admin-only mp4 rule
+  // (createFabFile.ts isModalVideo).
+  const { mimeType, supported } = resolveSupportedMimeType(data.fileName, data.mimeType, {
+    isAcceptable: m => isSupportedFabFileMimeType(m) || isAudioMimeType(m),
+  });
   if (!supported)
     throw new BadRequestError(
       `File "${data.fileName}" has an unsupported file type${
         data.mimeType ? ` (${data.mimeType})` : ''
-      }. Supported types include documents, spreadsheets, images, code, and text files.`
+      }. Supported types include documents, spreadsheets, images, code, text, and audio files.`
     );
 
   const ext = mime.extension(mimeType);
