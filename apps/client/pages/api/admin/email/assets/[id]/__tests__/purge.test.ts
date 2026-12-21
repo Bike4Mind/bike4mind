@@ -96,12 +96,19 @@ describe('POST /api/admin/email/assets/[id]/purge', () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it('keeps the hidden, purging record when the storage delete fails', async () => {
+  it('releases its own mark when the storage delete fails, so the image can be retried', async () => {
     h.deletePermanently.mockRejectedValue(new Error('storage down'));
     await expect(purge(FULL_ADMIN)).rejects.toThrow('storage down');
-    expect(h.markPurging).toHaveBeenCalledWith(ID, expect.any(Date));
-    expect(h.releasePurge).not.toHaveBeenCalled();
+    const at = h.markPurging.mock.calls[0][1];
+    expect(h.releasePurge).toHaveBeenCalledWith(ID, at, BEFORE);
     expect(h.deletePurging).not.toHaveBeenCalled();
+  });
+
+  it('keeps the hidden, purging record when a step after the object delete fails', async () => {
+    h.deletePurging.mockRejectedValue(new Error('db down'));
+    await expect(purge(FULL_ADMIN)).rejects.toThrow('db down');
+    expect(h.deletePermanently).toHaveBeenCalled();
+    expect(h.releasePurge).not.toHaveBeenCalled();
   });
 
   it('destroys nothing and releases its own mark when the audit write fails', async () => {

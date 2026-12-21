@@ -21,8 +21,9 @@ const handler = adminApi({
     if (typeof id !== 'string' || !isValidObjectId(id)) return res.status(400).json({ error: 'Invalid image id' });
     const reason = parseAdminActionReason((req.body as { reason?: unknown } | undefined)?.reason);
     // Marked first, so no upload of the same bytes can reuse the image once this request has claimed it. A
-    // failure after that leaves a hidden, purging record that a retry, or the next upload of the same bytes
-    // once it is stale, finishes. The audit write is strict, so a failed audit releases the mark untouched.
+    // failed audit or object delete releases the mark, so the image is back in the library to retry. A failure
+    // after the object is gone leaves a hidden, purging record that the next upload of the same bytes finishes
+    // once it is stale.
     const purgingAt = new Date();
     const asset = await emailAssetRepository.markPurging(id, purgingAt);
     if (!asset) return res.status(404).json({ error: 'Image not found' });
@@ -37,7 +38,7 @@ const handler = adminApi({
       await emailAssetRepository.releasePurge(id, purgingAt, asset);
       throw err;
     }
-    await finishEmailAssetPurge(asset, req.logger);
+    await finishEmailAssetPurge(asset, req.logger, () => emailAssetRepository.releasePurge(id, purgingAt, asset));
     req.logger.info('Email image purged', { key: asset.key, userId: req.user.id });
     return res.status(200).json({ ok: true });
   })

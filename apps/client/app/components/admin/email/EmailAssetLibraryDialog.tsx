@@ -467,6 +467,20 @@ export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: Ema
           onConfirm={purge}
           data-testid="email-image-library-delete-dialog"
         >
+          {usage.isPending && (
+            <Typography
+              level="body-sm"
+              textColor="text.tertiary"
+              data-testid="email-image-library-delete-usage-pending"
+            >
+              Checking where this image is used.
+            </Typography>
+          )}
+          {usage.isError && (
+            <Alert color="warning" variant="soft" data-testid="email-image-library-delete-usage-error">
+              Could not check which templates use this image.
+            </Alert>
+          )}
           {templateCount > 0 && (
             <Alert color="warning" variant="soft" data-testid="email-image-library-delete-usage">
               Used in {templateCount} {templateCount === 1 ? 'template' : 'templates'}. Emails sent from{' '}

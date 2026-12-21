@@ -305,5 +305,31 @@ describe('EmailAssetLibraryDialog', () => {
     await startDelete();
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/admin/email/assets/a/usage'));
     expect(screen.queryByTestId('email-image-library-delete-usage')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('email-image-library-delete-usage-pending')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('email-image-library-delete-usage-error')).not.toBeInTheDocument();
+  });
+
+  it('says the usage check is still running instead of showing no warning', async () => {
+    getMock().mockImplementation(((url: string) =>
+      url.endsWith('/usage')
+        ? new Promise(() => undefined)
+        : Promise.resolve(page([item('a')]))) as unknown as typeof api.get);
+    await startDelete();
+    expect(await screen.findByTestId('email-image-library-delete-usage-pending')).toHaveTextContent(
+      'Checking where this image is used.'
+    );
+    expect(screen.queryByTestId('email-image-library-delete-usage')).not.toBeInTheDocument();
+  });
+
+  it('says the usage check failed instead of showing no warning', async () => {
+    getMock().mockImplementation((async (url: string) => {
+      if (url.endsWith('/usage')) throw new Error('usage down');
+      return page([item('a')]);
+    }) as typeof api.get);
+    await startDelete();
+    expect(await screen.findByTestId('email-image-library-delete-usage-error')).toHaveTextContent(
+      'Could not check which templates use this image.'
+    );
+    expect(screen.queryByTestId('email-image-library-delete-usage-pending')).not.toBeInTheDocument();
   });
 });
