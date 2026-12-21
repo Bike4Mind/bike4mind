@@ -46,6 +46,7 @@ vi.mock('@bike4mind/database', () => ({
   },
   liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),
   mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
+  Organization: { findById: () => ({ select: () => ({ lean: async () => ({ name: 'Acme' }) }) }) },
 }));
 const GATED_FIELDS = [
   'ownerId',
@@ -493,6 +494,15 @@ describe('finalizeBundle', () => {
       expect(m.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
+    it('names and freezes the organization an organization publish shares the page with', async () => {
+      setDraft(manifest({ visibility: 'organization', allowanceActionId: 'act-1' }));
+      expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+      const [pending] = m.createConfirmation.mock.calls[0] as [Record<string, Record<string, unknown>>];
+      expect(pending.frozen).toMatchObject({ visibility: 'organization', organizationId: 'org_owner' });
+      expect(pending.summary).toMatchObject({ to: 'organization', to_organization: 'Acme' });
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
     it('publishes within the ceiling without asking', async () => {
       await run({ credential: key('public') });
       expect(m.createConfirmation).not.toHaveBeenCalled();
@@ -507,6 +517,21 @@ describe('finalizeBundle', () => {
         m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: grant });
         await run({ credential: key('private') });
         expect(m.createConfirmation).not.toHaveBeenCalled();
+        expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      });
+
+      it('asks when the republish moves an organization page to another organization, not while it keeps it', async () => {
+        const orgGrant = { ...grant, visibility: 'organization' };
+        const orgPage = { ...existing, visibility: 'organization', agentUpdatePermission: orgGrant };
+        setDraft(manifest({ visibility: 'organization', allowanceActionId: 'act-1' }));
+
+        m.findOne.mockReturnValue({ ...orgPage, organizationId: 'org_a' });
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+
+        m.findOne.mockReturnValue({ ...orgPage, organizationId: 'org_owner' });
+        await run({ credential: key('private') });
+        expect(m.createConfirmation).toHaveBeenCalledTimes(1);
         expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
       });
 

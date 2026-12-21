@@ -763,6 +763,47 @@ describe('exposure ceiling', () => {
     expect(mocks.createConfirmation).toHaveBeenCalledTimes(1);
   });
 
+  it('holds a move to another organization under the same visibility, naming and freezing both', async () => {
+    const artifact = makeArtifact({ visibility: 'organization', organizationId: 'org_a' });
+    await expect(update({ visibility: 'organization' }, key('private'), artifact)).rejects.toMatchObject({
+      statusCode: 202,
+    });
+    const created = (mocks.createConfirmation.mock.calls[0] as unknown as [Record<string, Record<string, unknown>>])[0];
+    expect(created.summary).toMatchObject({
+      from: 'organization',
+      to: 'organization',
+      from_organization: 'org_a',
+      to_organization: 'org_owner',
+    });
+    expect(created.frozen).toMatchObject({ organizationId: 'org_owner', before: { organizationId: 'org_a' } });
+    expect(artifact.save).not.toHaveBeenCalled();
+  });
+
+  it('lets an organization page that keeps its organization through without asking', async () => {
+    const artifact = makeArtifact({ visibility: 'organization', organizationId: 'org_owner' });
+    await update({ visibility: 'organization' }, key('private'), artifact);
+    expect(mocks.createConfirmation).not.toHaveBeenCalled();
+    expect(artifact.save).toHaveBeenCalled();
+  });
+
+  it('runs a replay only while it would reach the organization that was approved', async () => {
+    await expect(update({ visibility: 'organization' }, key('private'))).rejects.toMatchObject({ statusCode: 202 });
+    const { operation, frozen } = (mocks.createConfirmation.mock.calls[0] as unknown as [Record<string, never>])[0];
+    const confirmation = { id: 'conf-1', operation, frozen };
+
+    mocks.organizationAudience.mockResolvedValueOnce({ ok: true, organizationId: 'org_other' });
+    const elsewhere = makeArtifact({ visibility: 'private' });
+    await expect(
+      update({ visibility: 'organization' }, key('private', { confirmation }), elsewhere)
+    ).rejects.toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
+    expect(elsewhere.save).not.toHaveBeenCalled();
+
+    const same = makeArtifact({ visibility: 'private' });
+    await update({ visibility: 'organization' }, key('private', { confirmation }), same);
+    expect(same.save).toHaveBeenCalled();
+    expect(same.organizationId).toBe('org_owner');
+  });
+
   it('does not hold opening comments on a page only the owner can see', async () => {
     await update({ commentPolicy: 'open' }, key('private'));
     expect(mocks.createConfirmation).not.toHaveBeenCalled();

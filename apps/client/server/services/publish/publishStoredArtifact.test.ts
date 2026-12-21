@@ -34,6 +34,7 @@ const query = (value: unknown) => ({
 vi.mock('@bike4mind/database', () => ({
   liveShareTokens: (page: { shareTokens?: unknown[] }) => page.shareTokens ?? [],
   mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
+  Organization: { findById: () => ({ select: () => ({ lean: async () => ({ name: 'Acme' }) }) }) },
   PublishedArtifact: {
     create: (...a: unknown[]) => m.create(...a),
     findOne: (...a: unknown[]) => m.findOne(...a),
@@ -407,6 +408,17 @@ describe('exposure ceiling', () => {
     expect(m.create).not.toHaveBeenCalled();
     expect(m.upload).not.toHaveBeenCalled();
     expect(m.consumePublishAction).not.toHaveBeenCalled();
+  });
+
+  it('names and freezes the organization an organization publish shares the page with', async () => {
+    await expect(
+      publishStoredArtifact({ ...publish, visibility: 'organization', credential: key('private') })
+    ).rejects.toMatchObject({ statusCode: 202 });
+    expect(pendingOf()).toMatchObject({
+      frozen: { organizationId: 'org_owner' },
+      summary: { to: 'organization', to_organization: 'Acme' },
+    });
+    expect(m.create).not.toHaveBeenCalled();
   });
 
   it('publishes within the ceiling without asking', async () => {

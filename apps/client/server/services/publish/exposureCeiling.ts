@@ -99,6 +99,12 @@ export interface ExposureCheck {
   /** For the owner's confirm page. */
   summary: { title?: string; from?: PublishVisibility };
   /**
+   * The organizations an `organization`-visible page is shared with before and after the action (ids), named
+   * on the confirm page. Bind the destination in `frozen` too, so a replay that would reach another
+   * organization is stale.
+   */
+  organizations?: { from?: string | null; to?: string | null };
+  /**
    * JSON data: `params` the executor replays, plus the state the action must still find when it runs
    * (the page's visibility, file hashes, ...). Secrets go in hashed, never in plain text.
    */
@@ -133,6 +139,16 @@ function coveredByStandingPermission(check: ExposureCheck, to: PublishVisibility
   return VISIBILITY_ORDER.indexOf(to) <= VISIBILITY_ORDER.indexOf(pageAudience(page));
 }
 
+async function organizationNames(ids: ExposureCheck['organizations']) {
+  if (!ids?.to) return {};
+  const { Organization } = await import('@bike4mind/database');
+  const nameOf = async (id: string) =>
+    (await Organization.findById(id).select('name').lean<{ name?: string } | null>())?.name || id;
+  const previous = ids.from && ids.from !== ids.to ? ids.from : null;
+  const [to, from] = await Promise.all([nameOf(ids.to), previous ? nameOf(previous) : undefined]);
+  return { to_organization: to, ...(from ? { from_organization: from } : {}) };
+}
+
 /**
  * Lets the action proceed, or freezes it and throws {@link ConfirmationRequiredError}. When the executor
  * replays an approved action, the replay must reach this check with the same operation and identical frozen
@@ -164,7 +180,11 @@ export async function enforceExposureCeiling(check: ExposureCheck): Promise<void
     operation,
     publicId: check.publicId ?? null,
     frozen,
-    summary: { ...check.summary, to: to ?? check.summary.from ?? 'private' },
+    summary: {
+      ...check.summary,
+      to: to ?? check.summary.from ?? 'private',
+      ...(await organizationNames(check.organizations)),
+    },
     allowanceActionId: check.allowanceActionId ?? null,
   });
   throw new ConfirmationRequiredError(pending);

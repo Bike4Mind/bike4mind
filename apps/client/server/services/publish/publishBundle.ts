@@ -563,11 +563,12 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   // with live share links is publicly reachable whatever its visibility, so it is checked too.
   if (manifest.visibility === 'public' || (previous?.shareTokens?.length && liveShareTokens(previous).length > 0))
     await assertPublicationPublicLink({ ...manifest, ownerId: previous?.ownerId ?? user.id, credential });
+  const previousOrganization = previous?.visibility === 'organization' ? (previous.organizationId ?? null) : null;
   const audience = await organizationAudience({
     tier: manifest.tier,
     visibility: viz.visibility,
     ownerId: previous?.ownerId ?? user.id,
-    current: previous?.visibility === 'organization' ? previous.organizationId : null,
+    current: previousOrganization,
   });
   if (!audience.ok) throw new BadRequestError(audience.error, { errorCode: audience.code });
 
@@ -698,9 +699,11 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     // A live share link keeps a republished page reachable by anyone holding it, whatever its visibility.
     to: () => (previous && liveShareTokens(previous).length > 0 ? 'public' : manifest.visibility),
     summary: { title: manifest.title, from: previous?.visibility as PublishVisibility | undefined },
+    organizations: { from: previousOrganization, to: audience.organizationId },
     frozen: {
       params: { draftId },
       visibility: manifest.visibility,
+      ...(audience.organizationId ? { organizationId: audience.organizationId } : {}),
       files: filesWithMeta.map(f => ({ path: f.path, sha256: f.sha256 })),
       previousSha256Index: previous?.sha256Index ?? null,
       previousVisibility: previous?.visibility ?? null,
@@ -709,14 +712,16 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     page: previous ? { ...previous, visibility: previous.visibility ?? 'private' } : undefined,
     // Raw origins against the stored normalized list: a spelling difference reads as new, which only confirms.
     // A raised stored visibility counts too: a live share link already reads as `public` in `to`, so the
-    // audience comparison alone cannot see it, and the raise outlives the link.
+    // audience comparison alone cannot see it, and the raise outlives the link. So does a move to another
+    // organization, which keeps the `organization` label.
     widensOtherwise:
       !!previous &&
       (VISIBILITY_ORDER.indexOf(manifest.visibility) >
         VISIBILITY_ORDER.indexOf((previous.visibility ?? 'private') as PublishVisibility) ||
         opensComments(previous.commentPolicy, manifest.commentPolicy ?? previous.commentPolicy) ||
         (manifest.embedOrigins ?? []).some(origin => !(previous.embedOrigins ?? []).includes(origin)) ||
-        (manifest.gatedToGroupId !== undefined && manifest.gatedToGroupId !== previous.gatedToGroupId)),
+        (manifest.gatedToGroupId !== undefined && manifest.gatedToGroupId !== previous.gatedToGroupId) ||
+        (audience.organizationId !== null && audience.organizationId !== previousOrganization)),
   });
 
   // 5. Locate index.html (required)

@@ -429,8 +429,10 @@ export async function publishStoredArtifact(
     operation: 'publishStored',
     to: viz.visibility,
     summary: { title: artifact.title },
+    organizations: { to: audience.organizationId },
     frozen: {
       params: { artifactId: artifact.id, slug, visibility: viz.visibility, accessGate },
+      ...(audience.organizationId ? { organizationId: audience.organizationId } : {}),
       ...contentState(artifact, content),
     },
   });
