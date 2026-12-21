@@ -12,11 +12,11 @@ import { mergeDecision, readLabels, runDeployCheck, runSmoke, type SmokeDeps } f
  * turn; its merge goes through the stage's policy.
  */
 
-/**
- * A completions refusal at the credit cap: the run stops and the ticket goes back, never retried.
- * Matches both of completions.ts toRequestError's forms, with and without the server's body.
- */
-export const CREDIT_STOP = /status 422\b/;
+const CREDIT_STOP_CODES = new Set(['insufficient_credits', 'spend_cap_exceeded']);
+
+/** A completions refusal at the credit or spend cap: the run stops and the ticket goes back, never retried. */
+export const isCreditStop = (event: ChatStreamEvent): boolean =>
+  event.type === 'error' && !!event.errorCode && CREDIT_STOP_CODES.has(event.errorCode);
 
 /** Prefixed to every run prompt: the agent otherwise went looking for the repository on disk. */
 export const WORKTREE_LINE =

@@ -2175,6 +2175,8 @@ type ChatStreamEventBody =
       messageId: string;
       message: string;
       stopReason?: string;
+      /** The server's machine-readable refusal classifier, when the failed request carried one. */
+      errorCode?: string;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
       /** What was measured before it failed; absent when the reply was already stored whole. */
       stats?: ChatReplyStats;

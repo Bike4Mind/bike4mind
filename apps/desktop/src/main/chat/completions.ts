@@ -344,7 +344,7 @@ async function streamOnce(
           throw exhausted;
         }
       }
-      const failure = toRequestError(err, body?.message);
+      const failure = toRequestError(err, body?.message, body?.errorCode);
       logError(failure, 'request', context, {
         ...(isAxiosError(err) && err.response?.status ? { status: err.response.status } : {}),
         ...(isAxiosError(err) && !err.response?.status && err.code ? { code: err.code } : {}),
@@ -566,7 +566,13 @@ export async function withRunFallback<T>(
  * 401 that does arrive is one whose body says the credential was accepted, and a 403 is "not
  * allowed", so neither is described as an expiry.
  */
-function toRequestError(error: unknown, body?: string): Error {
+function toRequestError(error: unknown, body?: string, errorCode?: string): Error {
+  const failure = toStatusError(error, body);
+  if (errorCode && failure !== error) Object.assign(failure, { errorCode });
+  return failure;
+}
+
+function toStatusError(error: unknown, body?: string): Error {
   if (isAxiosError(error)) {
     const status = error.response?.status;
     if (status === 403) {

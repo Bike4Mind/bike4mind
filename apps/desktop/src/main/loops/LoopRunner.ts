@@ -24,7 +24,7 @@ import type { LoopPolicyStore } from './LoopPolicyStore';
 import { ProgressBatcher } from './progress';
 import {
   afterMergeChecks,
-  CREDIT_STOP,
+  isCreditStop,
   mergeLoopPr,
   openLoopSession,
   opensPr,
@@ -145,11 +145,9 @@ interface Lane {
 }
 
 /**
- * Claims tickets of desktop-run loop stages and works each one in its own worktree session,
- * unattended, within the machine budget. See shared/loopRunner.ts for what the user sees.
- *
- * Only ever stops, kills or deletes sessions it started (and their spawned children, which
- * ChatService marks with the same run id), and only removes worktrees it recorded.
+ * Claims tickets of desktop-run loop stages and works each in its own worktree session, unattended, within the
+ * machine budget. Only stops, kills or deletes sessions it started (and their children), and only removes worktrees
+ * it recorded. See shared/loopRunner.ts for what the user sees.
  */
 export class LoopRunner {
   private readonly lanes = new Map<string, Lane>();
@@ -415,7 +413,7 @@ export class LoopRunner {
     }
     if (event.type === 'tool-end' && (event.call.status === 'done' || event.call.status === 'error')) lane.ran++;
     lane.batcher.push(event);
-    if (event.type === 'error' && CREDIT_STOP.test(event.message)) {
+    if (isCreditStop(event)) {
       this.creditStop(lane.claim.ticket.loopId);
       void this.finish(lane, { outcome: 'released', reason: 'out of credits' });
     } else if (event.type === 'error') void this.finish(lane, { outcome: 'failed', reason: event.message });

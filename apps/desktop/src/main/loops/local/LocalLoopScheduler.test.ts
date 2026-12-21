@@ -252,6 +252,7 @@ describe('LocalLoopScheduler', () => {
       sessionId: chat.turns[0].sessionId,
       messageId: 'm',
       message: 'Request failed with status 422',
+      errorCode: 'spend_cap_exceeded',
     });
     await settle();
     expect(store.loop('loop-1')).toMatchObject({ capReason: 'credits', cappedUntil: '2026-01-03T00:00:00.000Z' });

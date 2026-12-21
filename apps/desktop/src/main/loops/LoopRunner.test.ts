@@ -446,6 +446,7 @@ describe('LoopRunner runs', () => {
       sessionId: 's1',
       messageId: 'm',
       message: 'The completion request failed with status 422.',
+      errorCode: 'insufficient_credits',
     });
     await h.settled();
     expect(h.completed[0].outcome).toMatchObject({ outcome: 'released', reason: 'out of credits' });

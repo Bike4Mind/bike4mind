@@ -37,7 +37,7 @@ import { admit, type BudgetSettings, type MachineSample } from '../budget';
 import type { SmokeDeps } from '../guards';
 import {
   afterMergeChecks,
-  CREDIT_STOP,
+  isCreditStop,
   mergeLoopPr,
   openLoopSession,
   opensPr,
@@ -165,14 +165,10 @@ const CAP_TEXT: Record<LocalLoopCapReason, string> = {
 };
 
 /**
- * Schedules and runs Desktop-owned loops: the server's loop tick (apps/workers/src/cron/loopScheduler.ts), here
- * and event-driven. A tick runs on every poke (ticket created or moved, run ended, loop resumed, start), at the
- * earliest cap or pacing reset, and every SCHEDULER_MS.recheck while a loop is live. Per live loop it reopens
- * parked tickets, lifts due caps, then fills free lanes: triage first, then ready tickets by priority, each admitted
- * by the machine gate, the budgets and pacing.
- *
- * Only ever stops, kills or deletes sessions it started (and their spawned children, which ChatService marks with
- * the same run id).
+ * Schedules and runs Desktop-owned loops: the server's loop tick (apps/workers/src/cron/loopScheduler.ts), here and
+ * event-driven (pokes, cap or pacing resets, a recheck while a loop is live). Per live loop it reopens parked
+ * tickets, lifts due caps, then fills free lanes through the machine gate, the budgets and pacing. Only stops, kills
+ * or deletes sessions it started.
  */
 
 /** The owner's local HH:MM, as the cap banner and alert show it. */
@@ -669,7 +665,7 @@ export class LocalLoopScheduler {
       lane.lastDenied = event.call.approvalDetail ? lane.pending : (event.call.error ?? lane.pending);
     }
     if (event.type === 'tool-end' && (event.call.status === 'done' || event.call.status === 'error')) lane.ran++;
-    if (event.type === 'error' && CREDIT_STOP.test(event.message)) {
+    if (isCreditStop(event)) {
       const loop = this.deps.store.loop(lane.run.loopId);
       if (loop && !loop.cappedUntil) this.cap(loop, 'credits', new Date(this.now()));
       void this.finish(lane, { outcome: 'budget_stopped', reason: 'Out of credits' });

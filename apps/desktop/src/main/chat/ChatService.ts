@@ -7150,6 +7150,8 @@ export class ChatService {
             ? 'CHAT: reply paused: the run budget is used up'
             : `CHAT: reply failed: ${message}`
       );
+      const thrownCode: unknown = err instanceof Error ? (err as Error & { errorCode?: unknown }).errorCode : undefined;
+      const errorCode = typeof thrownCode === 'string' ? thrownCode : undefined;
       const stop = expired
         ? { stopReason: SESSION_EXPIRED_STOP }
         : budgetStopped
@@ -7165,7 +7167,14 @@ export class ChatService {
         // rewrite from the raw stream would drop them, so only the failure is added.
         const updated = await this.deps.store.updateMessage(sessionId, replyId, { error: message, ...stop });
         if (updated) this.captureSessionHistory(updated, historyScope);
-        this.emit({ type: 'error', sessionId, messageId: replyId, message, ...stop });
+        this.emit({
+          type: 'error',
+          sessionId,
+          messageId: replyId,
+          message,
+          ...stop,
+          ...(errorCode ? { errorCode } : {}),
+        });
         return expired ? 'expired' : 'failed';
       }
       const stats = replyStats(Date.now());
@@ -7211,6 +7220,7 @@ export class ChatService {
         messageId: replyId,
         message,
         ...stop,
+        ...(errorCode ? { errorCode } : {}),
         ...(contextSnapshot ? { contextSnapshot } : {}),
         ...(stats ? { stats } : {}),
       });

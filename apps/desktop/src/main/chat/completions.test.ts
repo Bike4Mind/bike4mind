@@ -456,6 +456,23 @@ describe('streamCompletion', () => {
     expect((err as Error).message).toBe('Model not enabled for this organization (status 403)');
   });
 
+  it("keeps the server's errorCode on a refused request", async () => {
+    const post = vi.fn().mockRejectedValue(
+      Object.assign(new Error('Request failed'), {
+        isAxiosError: true,
+        response: {
+          status: 422,
+          data: JSON.stringify({ message: 'Out of credits', errorCode: 'insufficient_credits' }),
+        },
+      })
+    );
+    const instance = { post } as unknown as AxiosInstance;
+
+    const err = await streamCompletion(instance, '/c', REQUEST, () => {}).catch((caught: Error) => caught);
+
+    expect(err).toMatchObject({ message: 'Out of credits (status 422)', errorCode: 'insufficient_credits' });
+  });
+
   it.each(['ECONNABORTED', 'ETIMEDOUT'])(
     'describes a %s header timeout as a slow server and a stopped turn, not the raw axios text',
     async code => {
