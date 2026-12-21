@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import mongoose from 'mongoose';
 import type { SQSEvent, SQSHandler } from 'aws-lambda';
 import {
   adminSettingsRepository,
@@ -27,7 +28,7 @@ import {
 } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import { ChatModels, ModelBackend, type ModelInfo } from '@bike4mind/common';
-import { triageEmail, EmailTriageReplyError } from './emailTriage';
+import { triageEmail, EmailTriageReplyError, removeDeletedEmailTriage } from './emailTriage';
 import {
   latchUsage,
   priceCompletionUsage,
@@ -61,6 +62,8 @@ const providerRejections = new Map<ModelBackend, z.ZodType>([
 const PERSISTENCE_RESERVE_MS = 55_000;
 const MIN_DISPATCH_BUDGET_MS = 70_000;
 const MAX_PROVIDER_MS = 25_000;
+// Match the email analyzer's Lambda timeout in infra/emailIngestion.ts.
+const MAX_ANALYZER_RUNTIME_MS = 120_000;
 
 export function meterEmailBackend(
   stage: EmailAnalysisStage,
@@ -267,7 +270,7 @@ function parseTemperature(value: unknown, logger: Logger): number {
 }
 
 async function hasReachedDailyAnalysisLimit(userId: string): Promise<boolean> {
-  const limit = Number((await adminSettingsRepository.getSettingsValue('MaxDailyEmailAnalyses')) ?? 100);
+  const limit = (await adminSettingsRepository.getSettingsValue('MaxDailyEmailAnalyses')) ?? 100;
   const count = await IngestedEmailModel.countDocuments({
     userId,
     'aiAnalysis.summary': { $exists: true },
@@ -278,7 +281,7 @@ async function hasReachedDailyAnalysisLimit(userId: string): Promise<boolean> {
 
 export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, context, logger: Logger) => {
   const { emailId } = EmailAnalysisPayload.parse(JSON.parse(event.Records[0].body));
-  const remainingTime = () => context.getRemainingTimeInMillis?.() ?? 120_000;
+  const remainingTime = () => context.getRemainingTimeInMillis?.() ?? MAX_ANALYZER_RUNTIME_MS;
   logger.updateMetadata({ emailId });
   const receipt = async (stage: EmailAnalysisStage) => {
     const attempt = await attempts.get(emailId, stage);
@@ -286,9 +289,22 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
       return attempts.flushUsage(emailId, stage);
     return attempt;
   };
+  const triageCleanup = {
+    items: emailTriageItemRepository,
+    removeBriefItems: (userId: string, ids: string[]) => assistantBriefRepository.removeEmailSourcedItems(userId, ids),
+    logger,
+  };
   const email = await ingestedEmailRepository.findById(emailId);
   if (!email) {
     await attempts.eraseEmail(emailId);
+    if (!mongoose.isObjectIdOrHexString(emailId)) return;
+    // The earlier delivery may have failed to remove derived items after the source was soft-deleted.
+    const deleted = await IngestedEmailModel.findOne({ _id: emailId, deletedAt: { $ne: null } })
+      .setOptions({ includeDeleted: true })
+      .select('userId')
+      .lean();
+    if (deleted && !(await removeDeletedEmailTriage(triageCleanup, { id: emailId, userId: deleted.userId })))
+      throw new EmailAnalysisRecoveryError('Deleted email triage cleanup requires recovery');
     return;
   }
   const analysisAttempt = await receipt('analysis');
@@ -297,6 +313,13 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
   if (email.aiAnalysis?.summary && !analysisAttempt) return;
   if (triageAttempt?.state === 'completed') return;
   if (analysisAttempt?.state === 'completed' && !email.aiAnalysis?.summary) return;
+  for (const attempt of [analysisAttempt, triageAttempt]) {
+    if (
+      attempt?.state === 'dispatched' &&
+      (!attempt.dispatchedAt || Date.now() - attempt.dispatchedAt.getTime() >= MAX_ANALYZER_RUNTIME_MS)
+    )
+      logger.error('Email model stage is stuck with an unresolved dispatch', { stage: attempt.stage });
+  }
 
   const user = await User.findById(email.userId);
   if (!user) throw new NotFoundError('Email owner is unavailable');
@@ -407,6 +430,7 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
   try {
     outcome = await triageEmail(
       {
+        ...triageCleanup,
         throwOnFailure: true,
         enabled: async () => true,
         items: {
@@ -415,7 +439,6 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
           deleteByEmailIds: emailTriageItemRepository.deleteByEmailIds,
         },
         emailExists: async id => (await ingestedEmailRepository.findById(id)) !== null,
-        removeBriefItems: (userId, ids) => assistantBriefRepository.removeEmailSourcedItems(userId, ids),
         complete: async prompt => {
           const llmBackend = meterEmailBackend('triage', owner, deps);
           await llmBackend.complete(
@@ -431,7 +454,6 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
           const saved = await attempts.get(emailId, 'triage');
           return { reply, model: saved?.model ?? configuredModel, tokensUsed };
         },
-        logger,
       },
       {
         email: {
@@ -460,6 +482,10 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
     }
     throw error;
   }
+  if (outcome === 'email_deleted' || outcome === 'source_unavailable') {
+    await attempts.eraseEmail(emailId);
+    return;
+  }
   const saved = await attempts.get(emailId, 'triage');
   if (saved?.state === 'outcome_known') {
     if (saved.accounting === 'pending') throw new EmailAnalysisRecoveryError();
@@ -471,9 +497,7 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
       await attempts.retire(emailId, 'triage');
       return;
     }
-    if (outcome === 'failed') throw new EmailAnalysisRecoveryError('Email triage projection requires recovery');
   }
   if (saved?.state === 'dispatched')
     throw new EmailAnalysisRecoveryError('Email triage dispatch outcome is unresolved');
-  if (outcome === 'email_deleted' || outcome === 'source_unavailable') await attempts.eraseEmail(emailId);
 });

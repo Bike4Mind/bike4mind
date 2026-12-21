@@ -75,6 +75,7 @@ beforeAll(async () => {
     EmailAnalysisSubjectFence,
   ])
     await model.createCollection();
+  await EmailAnalysisResult.createIndexes();
 });
 afterAll(async () => {
   await mongoose.disconnect();

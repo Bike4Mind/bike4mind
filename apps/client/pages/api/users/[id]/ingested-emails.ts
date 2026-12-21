@@ -1,11 +1,9 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
-import {
-  assistantBriefRepository,
-  emailTriageItemRepository,
-  IngestedEmailModel,
-  emailAnalysisAttemptStore,
-} from '@bike4mind/database';
+import { assistantBriefRepository } from '@bike4mind/database/models/content/AssistantBriefModel';
+import { emailAnalysisAttemptStore } from '@bike4mind/database/models/infra/email/EmailAnalysisAttemptModel';
+import { emailTriageItemRepository } from '@bike4mind/database/models/infra/email/EmailTriageItemModel';
+import { IngestedEmailModel } from '@bike4mind/database/models/infra/email/IngestedEmailModel';
 import mongoose from 'mongoose';
 
 /**

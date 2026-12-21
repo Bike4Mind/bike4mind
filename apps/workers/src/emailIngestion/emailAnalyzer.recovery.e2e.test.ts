@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import mongoose from 'mongoose';
 import type { Context, Handler, SQSEvent } from 'aws-lambda';
 import {
+  AdminSettings,
   User,
   Organization,
   UsageEvent,
@@ -12,6 +13,8 @@ import {
   EmailAnalysisSubjectFence,
   emailAnalysisAttemptStore as attempts,
   adminSettingsRepository,
+  assistantBriefRepository,
+  emailTriageItemRepository,
 } from '@bike4mind/database';
 import { ChatModels, CreditHolderType, ModelBackend, type ModelInfo } from '@bike4mind/common';
 import {
@@ -97,6 +100,7 @@ beforeAll(async () => {
   ])
     await model.createCollection();
   await EmailTriageItemModel.createIndexes();
+  await EmailAnalysisResult.createIndexes();
 });
 afterAll(async () => {
   await mongoose.disconnect();
@@ -162,6 +166,26 @@ it('records both stages with frozen native pricing and zero-credit organization 
   expect((await attempts.get(emailId, 'analysis'))?.state).toBe('completed');
   expect((await attempts.get(emailId, 'triage'))?.state).toBe('completed');
   expect(JSON.stringify(rows)).not.toMatch(/Fixture body|sender@example/);
+});
+it.each([
+  { storedLimit: '', expectedCalls: [2000, 1200] },
+  { storedLimit: 0, expectedCalls: [] },
+])('uses the effective cap when the stored value is $storedLimit', async ({ storedLimit, expectedCalls }) => {
+  const { insertedId } = await AdminSettings.collection.insertOne({
+    settingName: 'MaxDailyEmailAnalyses',
+    settingValue: storedLimit,
+  });
+  vi.mocked(adminSettingsRepository.getSettingsValue).mockImplementation(async name =>
+    name === 'MaxDailyEmailAnalyses'
+      ? ((await adminSettingsRepository.getSettingsValueWithSource(name)).value as never)
+      : (settings[name] as never)
+  );
+  try {
+    await run();
+    expect(stages()).toEqual(expectedCalls);
+  } finally {
+    await AdminSettings.collection.deleteOne({ _id: insertedId });
+  }
 });
 it.each(['analysis', 'triage'] as const)(
   'repairs a rejected %s ledger insert without repeating either paid stage',
@@ -277,7 +301,11 @@ it('does not repeat analysis after its successful projection acknowledgement is 
 it('keeps provider dispatch unresolved if no outcome could be saved', async () => {
   vi.spyOn(attempts, 'stageOutcome').mockRejectedValueOnce(new Error('outcome storage unavailable'));
   await expect(run()).rejects.toThrow('outcome storage unavailable');
+  await EmailAnalysisAttempt.updateOne({ emailId, stage: 'analysis' }, { $set: { dispatchedAt: new Date(0) } });
   await expect(run()).rejects.toThrow('outcome is unresolved');
+  expect(h.logger.error).toHaveBeenCalledWith('Email model stage is stuck with an unresolved dispatch', {
+    stage: 'analysis',
+  });
   expect(stages()).toEqual([2000]);
   expect(await countEvents()).toBe(0);
 });
@@ -298,9 +326,32 @@ it('fails closed to concurrent SQS delivery before any second provider dispatch'
   const winner = Promise.resolve(run());
   await entered.promise;
   await expect(run()).rejects.toThrow('outcome is unresolved');
+  expect(h.logger.error).not.toHaveBeenCalled();
   expect(stages()).toEqual([2000]);
   release.resolve();
   await winner;
+  expect(stages()).toEqual([2000, 1200]);
+  expect(await countEvents()).toBe(2);
+});
+it('retries failed triage cleanup after source deletion without calling the model again', async () => {
+  const project = attempts.projectTriage.bind(attempts);
+  vi.spyOn(attempts, 'projectTriage').mockImplementationOnce(async (...args) => {
+    const stored = await project(...args);
+    await IngestedEmailModel.deleteMany({ _id: emailId, userId });
+    return stored;
+  });
+  vi.spyOn(emailTriageItemRepository, 'deleteByEmailIds').mockRejectedValueOnce(new Error('cleanup unavailable'));
+  const removeBriefItems = vi.spyOn(assistantBriefRepository, 'removeEmailSourcedItems');
+
+  await expect(run()).rejects.toThrow('Deleted email triage cleanup requires recovery');
+  expect(removeBriefItems).toHaveBeenCalledWith(userId, [emailId]);
+  expect(await EmailTriageItemModel.countDocuments({ emailId })).toBe(1);
+  expect(await attempts.get(emailId, 'triage')).toMatchObject({ state: 'outcome_known', projected: true });
+
+  await run();
+  expect(await EmailTriageItemModel.countDocuments({ emailId })).toBe(0);
+  expect(await attempts.get(emailId, 'triage')).toMatchObject({ state: 'erased' });
+  expect(removeBriefItems).toHaveBeenCalledTimes(2);
   expect(stages()).toEqual([2000, 1200]);
   expect(await countEvents()).toBe(2);
 });

@@ -127,10 +127,37 @@ export type EmailTriageDeps = {
 export type TriageOutcome =
   'disabled' | 'exists' | 'created' | 'duplicate' | 'source_unavailable' | 'email_deleted' | 'failed';
 
-/**
- * Never throws: the email is already analyzed, so a retry would skip triage at the analyzer's idempotency
- * check and only re-bill the analysis.
- */
+export async function removeDeletedEmailTriage(
+  deps: { items: Pick<EmailTriageDeps['items'], 'deleteByEmailIds'> } & Pick<
+    EmailTriageDeps,
+    'removeBriefItems' | 'logger'
+  >,
+  { id, userId }: Pick<TriageEmail, 'id' | 'userId'>
+): Promise<boolean> {
+  let cleaned = true;
+  // Try both deletions even if one fails.
+  try {
+    await deps.items.deleteByEmailIds(userId, [id]);
+  } catch (error) {
+    cleaned = false;
+    deps.logger.warn('Could not drop the triage item of a deleted email', {
+      emailId: id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  try {
+    await deps.removeBriefItems(userId, [id]);
+  } catch (error) {
+    cleaned = false;
+    deps.logger.warn('Could not drop the brief items of a deleted email', {
+      emailId: id,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return cleaned;
+}
+
+/** Recovery callers opt into throwing on failure so they can retry persistence or deletion. */
 export async function triageEmail(
   deps: EmailTriageDeps,
   input: { email: TriageEmail; analysis: TriageAnalysis }
@@ -162,27 +189,10 @@ export async function triageEmail(
     const created = stored.status === 'created';
     // Admission serialized with source deletion. Keep defensive cleanup for deletion after commit.
     if (created && !(await deps.emailExists(email.id))) {
-      let cleanupFailed = false;
-      // Independent steps: a failed triage-item delete must not leave the brief items behind.
-      try {
-        await deps.items.deleteByEmailIds(email.userId, [email.id]);
-      } catch (error) {
-        cleanupFailed = true;
-        deps.logger.warn('Could not drop the triage item of a deleted email', {
-          emailId: email.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
+      if (!(await removeDeletedEmailTriage(deps, email))) {
+        if (deps.throwOnFailure) throw new Error('Deleted email triage cleanup requires recovery');
+        return 'failed';
       }
-      try {
-        await deps.removeBriefItems(email.userId, [email.id]);
-      } catch (error) {
-        cleanupFailed = true;
-        deps.logger.warn('Could not drop the brief items of a deleted email', {
-          emailId: email.id,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-      if (cleanupFailed) return 'failed';
       deps.logger.info('Email deleted after triage admission; cleaned up its derived items', { emailId: email.id });
       return 'email_deleted';
     }

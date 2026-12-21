@@ -34,14 +34,20 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 
-vi.mock('@bike4mind/database', () => ({
+vi.mock('@bike4mind/database/models/infra/email/EmailAnalysisAttemptModel', () => ({
   emailAnalysisAttemptStore: { eraseEmails: (...args: unknown[]) => mockEraseRecovery(...args) },
+}));
+vi.mock('@bike4mind/database/models/infra/email/IngestedEmailModel', () => ({
   IngestedEmailModel: {
     find: (...args: unknown[]) => mockFind(...args),
     countDocuments: (...args: unknown[]) => mockCountDocuments(...args),
     deleteMany: (...args: unknown[]) => mockDeleteMany(...args),
   },
+}));
+vi.mock('@bike4mind/database/models/infra/email/EmailTriageItemModel', () => ({
   emailTriageItemRepository: { deleteByEmailIds: (...args: unknown[]) => mockDeleteTriage(...args) },
+}));
+vi.mock('@bike4mind/database/models/content/AssistantBriefModel', () => ({
   assistantBriefRepository: { removeEmailSourcedItems: (...args: unknown[]) => mockRemoveBriefItems(...args) },
 }));
 

@@ -1,7 +1,7 @@
 import '../../../registerMongoosePlugins';
 import { createHash, randomUUID } from 'node:crypto';
 import mongoose, { Schema, type Model } from 'mongoose';
-import { CreditHolderType, type IAttributedUsageEventInput } from '@bike4mind/common';
+import { AttributedUsageEvent, CreditHolderType, type IAttributedUsageEventInput } from '@bike4mind/common';
 import { User } from '../../auth/UserModel';
 import { Organization } from '../admin/OrganizationModel';
 import { UsageEvent } from '../../billing/UsageEventModel';
@@ -61,7 +61,6 @@ const schema = new Schema<EmailAnalysisAttemptRecord>(
 );
 schema.index({ userId: 1 });
 schema.index({ emailId: 1 });
-schema.index({ state: 1, accounting: 1 });
 export const EmailAnalysisAttempt: Model<EmailAnalysisAttemptRecord> =
   (mongoose.models.EmailAnalysisAttempt as Model<EmailAnalysisAttemptRecord> | undefined) ??
   mongoose.model<EmailAnalysisAttemptRecord>('EmailAnalysisAttempt', schema);
@@ -189,14 +188,6 @@ export class EmailAnalysisAttemptStore {
     );
   }
   async register(input: { emailId: string; userId: string; organizationId?: string; stage: EmailAnalysisStage }) {
-    for (const model of [EmailAnalysisAttempt, EmailAnalysisResult, EmailAnalysisSubjectFence]) {
-      try {
-        await database().createCollection(model.collection.name, { timeoutMS });
-      } catch (error) {
-        if ((error as { code?: number }).code !== 48) throw error;
-      }
-    }
-    await this.ensureResultRetention();
     const existing = await this.get(input.emailId, input.stage);
     if (existing) return existing;
     const attempt: EmailAnalysisAttemptRecord = {
@@ -235,14 +226,26 @@ export class EmailAnalysisAttemptStore {
       throw error;
     }
   }
-  private async ensureResultRetention(): Promise<void> {
-    await this.results().createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, timeoutMS });
+  private async requireResultRetention(): Promise<void> {
+    // Deploy migrations own DDL. Keep inference and result writes gated on the actual TTL index.
+    const indexes = await this.results().listIndexes({ timeoutMS }).toArray();
+    if (
+      !indexes.some(
+        index =>
+          index.key.expiresAt === 1 &&
+          Object.keys(index.key).length === 1 &&
+          index.expireAfterSeconds === 0 &&
+          !index.partialFilterExpression &&
+          !index.buildUUID
+      )
+    )
+      throw new EmailAnalysisRecoveryError('Email analysis result TTL index is missing');
   }
   async claimDispatch(
     attempt: EmailAnalysisAttemptRecord,
     model: { id: string; backend: string }
   ): Promise<string | null> {
-    await this.ensureResultRetention();
+    await this.requireResultRetention();
     const token = randomUUID();
     try {
       return await this.transaction(async session => {
@@ -292,7 +295,7 @@ export class EmailAnalysisAttemptStore {
     token: string,
     outcome: EmailAnalysisStageOutcome
   ): Promise<void> {
-    await this.ensureResultRetention();
+    await this.requireResultRetention();
     await this.transaction(async session => {
       await this.guardOwner(attempt, session);
       await this.guardEmail(attempt, session);
@@ -328,10 +331,12 @@ export class EmailAnalysisAttemptStore {
       await this.guardOwner(attempt, session);
       await this.guardEmail(attempt, session);
       const fact = attempt.usage;
-      if (!fact || fact.creditsCharged !== 0) throw new EmailAnalysisRecoveryError('Invalid email usage receipt');
-      const document = new UsageEvent({
+      // This transactional insert is record-only. Any debit must go through the spend-freeze
+      // gate and be added to spendFreezeGatedDebits.repo.test.ts.
+      if (!fact || fact.creditsCharged !== 0 || !mongoose.isObjectIdOrHexString(attempt.usageEventId))
+        throw new EmailAnalysisRecoveryError('Invalid email usage receipt');
+      const attributedUsage = AttributedUsageEvent.parse({
         ...fact,
-        _id: new mongoose.Types.ObjectId(attempt.usageEventId),
         requestId: attempt.requestId,
         userId: attempt.userId,
         ownerId: attempt.organizationId ?? attempt.userId,
@@ -339,6 +344,7 @@ export class EmailAnalysisAttemptStore {
         createdAt: attempt.dispatchedAt,
         updatedAt: attempt.dispatchedAt,
       });
+      const document = new UsageEvent({ ...attributedUsage, _id: new mongoose.Types.ObjectId(attempt.usageEventId) });
       const validationError = document.validateSync();
       if (validationError) throw validationError;
       const events = database().collection(UsageEvent.collection.name);

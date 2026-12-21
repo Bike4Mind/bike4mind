@@ -66,7 +66,9 @@ describe('email analysis attempt recovery with real transactions', () => {
     replSet = await createMongoReplSet();
     await mongoose.connect(replSet.getUri(), { autoIndex: false });
     await settleAutoIndexBuilds(mongoose);
+    await EmailAnalysisAttempt.createIndexes();
     await EmailAnalysisResult.createIndexes();
+    await EmailAnalysisSubjectFence.createCollection();
     await UsageEvent.createCollection();
   });
 
@@ -95,54 +97,33 @@ describe('email analysis attempt recovery with real transactions', () => {
     await replSet?.stop();
   });
 
-  it('creates recovery collections outside a transaction before registering', async () => {
-    const create = vi.spyOn(mongoose.connection.db!, 'createCollection');
-    await store().register(input);
-    const names = [EmailAnalysisAttempt, EmailAnalysisResult, EmailAnalysisSubjectFence].map(
-      model => model.collection.name
-    );
-    expect(create.mock.calls.map(call => call[0])).toEqual(names);
-    for (const [, options] of create.mock.calls) expect(options).not.toHaveProperty('session');
+  it('registers, dispatches and stages without creating collections or indexes at runtime', async () => {
+    const createCollection = vi.spyOn(mongoose.connection.db!, 'createCollection');
+    const createIndex = vi.spyOn(mongoose.mongo.Collection.prototype, 'createIndex');
+    await stage();
+    expect(createCollection).not.toHaveBeenCalled();
+    expect(createIndex).not.toHaveBeenCalled();
   });
 
-  it('repairs a missing result TTL index outside a transaction before dispatch', async () => {
+  it('blocks dispatch and result staging while the result TTL index is missing', async () => {
+    const attempt = await store().register(input);
+    const token = await store().claimDispatch(attempt, model);
     await EmailAnalysisResult.collection.dropIndex('expiresAt_1');
-    const db = mongoose.connection.db!;
-    const getCollection = db.collection.bind(db);
-    const results = getCollection(EmailAnalysisResult.collection.name);
-    vi.spyOn(db, 'collection').mockImplementation((...args) =>
-      args[0] === EmailAnalysisResult.collection.name ? results : getCollection(...args)
-    );
-    const createIndex = vi.spyOn(results, 'createIndex');
-    const attempt = await store().register(input);
-    expect(createIndex).toHaveBeenCalledWith({ expiresAt: 1 }, expect.objectContaining({ expireAfterSeconds: 0 }));
-    for (const [, options] of createIndex.mock.calls) expect(options).not.toHaveProperty('session');
-    expect(
-      (await EmailAnalysisResult.collection.indexes()).some(
-        index => index.key.expiresAt === 1 && index.expireAfterSeconds === 0
-      )
-    ).toBe(true);
-    expect(await store().claimDispatch(attempt, model)).toBeTypeOf('string');
-  });
-
-  it('blocks dispatch and result staging when result TTL index setup fails', async () => {
-    const attempt = await store().register(input);
-    const db = mongoose.connection.db!;
-    const getCollection = db.collection.bind(db);
-    const results = getCollection(EmailAnalysisResult.collection.name);
-    vi.spyOn(db, 'collection').mockImplementation((...args) =>
-      args[0] === EmailAnalysisResult.collection.name ? results : getCollection(...args)
-    );
-    vi.spyOn(results, 'createIndex').mockRejectedValue(new Error('result TTL unavailable'));
-    await expect(store().register(input)).rejects.toThrow('result TTL unavailable');
-    await expect(store().claimDispatch(attempt, model)).rejects.toThrow('result TTL unavailable');
-    await expect(store().stageOutcome(attempt, 'unissued-token', { usage, result })).rejects.toThrow(
-      'result TTL unavailable'
-    );
-    expect(await store().get(emailId, 'analysis')).toMatchObject({ state: 'registered' });
-    expect(await EmailAnalysisResult.countDocuments()).toBe(0);
-    expect(await UsageEvent.countDocuments()).toBe(0);
-    expect(await store().getResult(attempt)).toBeNull();
+    try {
+      const triage = await store().register({ ...input, stage: 'triage' });
+      await expect(store().claimDispatch(triage, model)).rejects.toThrow('Email analysis result TTL index is missing');
+      await expect(store().stageOutcome(attempt, token!, { usage, result })).rejects.toThrow(
+        'Email analysis result TTL index is missing'
+      );
+      expect(await store().get(emailId, 'analysis')).toMatchObject({ state: 'dispatched' });
+      expect(await store().get(emailId, 'triage')).toMatchObject({ state: 'registered' });
+      expect(await EmailAnalysisResult.countDocuments()).toBe(0);
+      expect(await UsageEvent.countDocuments()).toBe(0);
+    } finally {
+      await EmailAnalysisResult.createIndexes();
+    }
+    await store().stageOutcome(attempt, token!, { usage, result });
+    expect(await store().getResult(attempt)).not.toBeNull();
   });
 
   it('keeps analysis and triage identities distinct and registration stable', async () => {
