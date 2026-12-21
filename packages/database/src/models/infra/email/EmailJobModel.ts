@@ -14,7 +14,7 @@ import {
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
-import { emailWebVersionSnapshotSchema } from './EmailWebVersionSnapshotSchema';
+import { emailWebVersionSnapshotSchema } from '../../../utils/emailWebVersionSnapshotSchema';
 
 export interface IEmailJobModel extends Model<IEmailJobDocument> {}
 

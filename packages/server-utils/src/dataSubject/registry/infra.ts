@@ -376,7 +376,8 @@ export const infraHolders = {
       'recipientFilter.allSubscribers',
       'recipientFilter.subscriberIds',
     ],
-    secretPaths: ['webVersionToken'],
+    // The bearer token, frozen campaign content and the winning recipient's attempt are publication-only.
+    secretPaths: ['webVersionToken', 'webVersionSnapshot', 'webVersionDeliveredAttemptId'],
   },
   EmailPreferences: {
     kind: 'holder',
@@ -403,7 +404,9 @@ export const infraHolders = {
       { path: 'originalRecipient', matchBy: 'email', action: 'deleteDocument' },
       { path: 'sentBy', matchBy: 'userId', action: 'anonymize' },
     ],
-    secretPaths: ['trackingToken'],
+    // A candidate is run-wide, and its source can be another recipient's attempt. Keep the transport
+    // receipt internal to snapshot publication as well.
+    secretPaths: ['trackingToken', 'webVersionCandidate', 'webVersionSourceAttemptId', 'webVersionTransportAcceptedAt'],
     unrelatedPaths: ['isTestEmail'],
   },
   EmailTemplate: {

@@ -12,7 +12,7 @@ import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { EmailJob } from './EmailJobModel';
-import { emailWebVersionSnapshotSchema } from './EmailWebVersionSnapshotSchema';
+import { emailWebVersionSnapshotSchema } from '../../../utils/emailWebVersionSnapshotSchema';
 
 export interface IEmailSendAttemptModel extends Model<IEmailSendAttemptDocument> {}
 
