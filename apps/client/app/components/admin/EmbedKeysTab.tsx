@@ -354,7 +354,7 @@ function EmbedDataSourcesField({
                 checked={checked}
                 disabled={!checked && (value.length >= EMBED_MAX_DATA_SOURCES || offerable === 0)}
                 onChange={event => toggle(connection.id, event.target.checked)}
-                slotProps={{ input: { 'data-testid': `embed-key-data-source-${connection.id}` } as object }}
+                slotProps={{ input: { 'data-testid': `embed-key-data-source-${connection.id}` } }}
               />
               <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
                 {oauth
@@ -377,7 +377,7 @@ function EmbedDataSourcesField({
             label="Missing connector"
             checked
             onChange={() => toggle(id, false)}
-            slotProps={{ input: { 'data-testid': `embed-key-data-source-${id}` } as object }}
+            slotProps={{ input: { 'data-testid': `embed-key-data-source-${id}` } }}
           />
         ))}
         <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
