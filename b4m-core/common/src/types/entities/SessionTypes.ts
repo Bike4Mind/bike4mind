@@ -1467,6 +1467,12 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
   countActiveVoiceSessionsByUserId: (userId: string) => Promise<number>;
 
   /**
+   * Count open voice holds platform-wide that started after `startedAfter` (pass the longest a call can
+   * run, so holds left open by calls that never ended drop out). Feeds the ActiveCalls voice metric.
+   */
+  countOpenVoiceHolds: (startedAfter: Date) => Promise<number>;
+
+  /**
    * Add `credits` to the billed total of the voice hold that started at `startedAt`. Resolves the
    * total billed before this charge, or null when that hold is no longer open.
    */

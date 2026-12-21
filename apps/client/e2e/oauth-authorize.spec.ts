@@ -3,8 +3,8 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { test, expect, openPageAs } from './fixtures';
 import { TIMEOUTS } from './constants';
 import { apiAcceptPolicies, apiCreateThrowawayUser } from './helpers/api';
+import { cleanupOAuthClient } from './helpers/oauth-clients';
 import { signInThroughForm } from './helpers/signInThroughForm';
-import { getTestUsers } from './helpers/test-users';
 import { bypassTurnstile } from './helpers/turnstile';
 import { fetchWithWafBypass, installWafBypass, wafBypassHeaders } from './helpers/waf-bypass';
 import { LoginPage } from './pages/LoginPage';
@@ -230,16 +230,8 @@ test.describe.serial('OAuth sign-in through /oauth/authorize', () => {
   test.afterAll(async ({ browser, baseURL }) => {
     await allowContext?.close();
     if (!clientId) return;
-    const { page, close } = await openPageAs(browser, baseURL, getTestUsers().admin);
-    try {
-      await page.goto('/admin?tab=oauth-clients');
-      await page.getByTestId(`oauth-client-toggle-${clientId}`).click({ timeout: TIMEOUTS.NAVIGATION });
-      // Deactivate stays disabled until an admin reason is picked.
-      await page.getByTestId('oauth-client-deactivate-modal-reason-input-preset-0').click();
-      await page.getByTestId('oauth-client-deactivate-confirm-btn').click();
-      await expect(page.getByTestId(`oauth-client-toggle-${clientId}`)).not.toBeChecked();
-    } finally {
-      await close();
-    }
+    // Room for a fresh admin page to hydrate and list the clients on a loaded stage.
+    test.setTimeout(2 * TIMEOUTS.TEST);
+    await cleanupOAuthClient(browser, baseURL, clientId);
   });
 });

@@ -360,7 +360,11 @@ export function FilesPlace({
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
-  const { feed, setFeed, loadMore } = useAccountFilesFeed(api, search, `${reloadTick}:${uploads.landed}`);
+  // Reload once a drop drains, not per landed file; failed rows wait for Try again, so they don't hold it.
+  const busy = uploads.rows.some(row => row.state !== 'failed');
+  const [settled, setSettled] = useState(uploads.landed);
+  if (!busy && settled !== uploads.landed) setSettled(uploads.landed);
+  const { feed, setFeed, loadMore } = useAccountFilesFeed(api, search, `${reloadTick}:${settled}`);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -785,6 +789,7 @@ export function FilesPlace({
                           color="neutral"
                           aria-label="Dismiss"
                           onClick={() => uploads.dismiss(row.uploadId)}
+                          data-testid={`files-upload-dismiss-${row.uploadId}`}
                         >
                           <CloseIcon />
                         </IconButton>
@@ -809,6 +814,7 @@ export function FilesPlace({
                 color="neutral"
                 aria-label="Clear selection"
                 onClick={() => setSelected(new Set())}
+                data-testid="files-selection-clear-btn"
               >
                 <CloseIcon />
               </IconButton>
@@ -841,6 +847,7 @@ export function FilesPlace({
                   variant="plain"
                   disabled={selected.size > MAX_FILES_PER_NEW_CHAT || pickBlocked(selectedFiles)}
                   onClick={() => onUseInNewChat(selectedFiles)}
+                  data-testid="files-selection-use-btn"
                 >
                   Use in a new chat
                 </Button>
@@ -900,6 +907,7 @@ export function FilesPlace({
             key="open"
             disabled={pickBlocked([menu.file]) || !canOpenKind(fileKind(menu.file))}
             onClick={() => (setMenu(null), void open(menu.file))}
+            data-testid="file-row-menu-open"
           >
             Open
           </MenuItem>,
@@ -908,6 +916,7 @@ export function FilesPlace({
               key="use"
               disabled={pickBlocked([menu.file])}
               onClick={() => (setMenu(null), onUseInNewChat([menu.file]))}
+              data-testid="file-row-menu-use"
             >
               Use in a new chat
             </MenuItem>
@@ -916,6 +925,7 @@ export function FilesPlace({
             key="download"
             disabled={pickBlocked([menu.file])}
             onClick={() => (setMenu(null), void download(menu.file))}
+            data-testid="file-row-menu-download"
           >
             Download
           </MenuItem>,
@@ -953,7 +963,12 @@ export function FilesPlace({
         }}
         endDecorator={
           message?.action ? (
-            <Button size="sm" variant="plain" onClick={() => (message.action?.run(), setMessage(null))}>
+            <Button
+              size="sm"
+              variant="plain"
+              onClick={() => (message.action?.run(), setMessage(null))}
+              data-testid="files-message-action-btn"
+            >
               {message.action.label}
             </Button>
           ) : undefined

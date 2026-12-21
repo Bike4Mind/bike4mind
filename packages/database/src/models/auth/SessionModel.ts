@@ -854,6 +854,14 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     return before ? (before.voiceBilledCredits ?? 0) : null;
   }
 
+  async countOpenVoiceHolds(startedAfter: Date) {
+    // Same partial index as findStaleVoiceHolds: keep the top-level `voiceReservedCredits: { $gt: 0 }`.
+    return this.sessionModel.countDocuments({
+      voiceReservedCredits: { $gt: 0 },
+      voiceSessionStartedAt: { $gt: startedAfter },
+    });
+  }
+
   async findStaleVoiceHolds(startedBefore: Date, realtimeStartedBefore: Date, limit: number) {
     // Served by the partial voiceSessionStartedAt_1_openVoiceHold index; keep the top-level
     // `voiceReservedCredits: { $gt: 0 }`, which is what lets the planner use it.

@@ -181,6 +181,11 @@ describe('isFreeVoiceCaller', () => {
     getUserEntitlements.mockRejectedValueOnce(new Error('stripe down'));
     expect(await isFreeVoiceCaller(user('x'), logger)).toBe(true);
   });
+
+  it("counts the caller as paid when the entitlement read fails and onReadFailure is 'paid'", async () => {
+    getUserEntitlements.mockRejectedValueOnce(new Error('stripe down'));
+    expect(await isFreeVoiceCaller(user('x'), logger, { onReadFailure: 'paid' })).toBe(false);
+  });
 });
 
 describe('admitVoiceCall', () => {

@@ -93,6 +93,10 @@ vi.mock('@bike4mind/utils', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   getSettingsMap: (...a: unknown[]) => mocks.getSettingsMap(...a),
 }));
+vi.mock('@bike4mind/utils/settings', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getSettingsMap: (...a: unknown[]) => mocks.getSettingsMap(...a),
+}));
 
 vi.mock('@bike4mind/voice', async orig => ({
   ...(await orig<Record<string, unknown>>()),
@@ -256,6 +260,7 @@ import legacyVoicesHandler from '../../../voice/v2/voices';
 import legacySessionsHandler from '../../../voice/v2/sessions';
 import legacyEndHandler from '../../../voice/v2/sessions/[id]/end';
 import { MAX_SESSION_SECONDS, VOICE_SESSION_TOKEN_TTL_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
+import { __resetVoicePlanStatusCache } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import legacyAgentsHandler from '../../../voice/v2/agents';
 import {
   ApiKeyScope,
@@ -312,6 +317,7 @@ function settings(overrides: Record<string, string> = {}) {
 }
 
 beforeEach(() => {
+  __resetVoicePlanStatusCache();
   vi.clearAllMocks();
   mocks.assertModelAdmission.mockReset().mockResolvedValue(undefined);
   mocks.userFindById.mockResolvedValue({ ...JWT_USER });
@@ -455,8 +461,12 @@ describe('POST /api/v1/voice/sessions', () => {
     const { res, run } = fireSessions();
     await run();
     expect(res._getStatusCode()).toBe(200);
-    // The route's own settings are read once, uncached; the new-account spend cap makes its own cached read.
-    const directReads = mocks.getSettingsMap.mock.calls.filter(([, options]) => options?.skipCache);
+    // Two uncached reads, in order: the route's own settings, then the plan-minute settings behind the
+    // free-tier pause. The new-account spend cap makes its own cached read.
+    const directReadIndexes = mocks.getSettingsMap.mock.calls.flatMap(([, options], index) =>
+      options?.skipCache ? [index] : []
+    );
+    const directReads = directReadIndexes.map(index => mocks.getSettingsMap.mock.calls[index]);
     expect(directReads).toEqual([
       [
         { adminSettings: adminSettingsRepository },
@@ -471,7 +481,23 @@ describe('POST /api/v1/voice/sessions', () => {
           skipCache: true,
         },
       ],
+      [
+        { adminSettings: adminSettingsRepository },
+        {
+          names: [
+            'elevenLabsPlanCycleStartDay',
+            'elevenLabsPlanAgentMinutes',
+            'elevenLabsMinutesWarnPercent',
+            'elevenLabsFreeTierPausePercent',
+          ],
+          skipCache: true,
+        },
+      ],
     ]);
+    const provisionedAt = mocks.createTransportSession.mock.invocationCallOrder[0];
+    for (const index of directReadIndexes) {
+      expect(mocks.getSettingsMap.mock.invocationCallOrder[index]).toBeLessThan(provisionedAt);
+    }
   });
 
   it('rejects a key lacking ai:generate (403) before taking a credit hold', async () => {
