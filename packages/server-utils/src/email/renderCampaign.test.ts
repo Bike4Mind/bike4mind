@@ -7,6 +7,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 import {
+  PREVIEW_TRACKING_TOKEN,
   buildCampaignVariables,
   jobVariablesToRecord,
   personalizeCampaignContent,
@@ -80,6 +81,17 @@ describe('renderCampaignEmail', () => {
     );
     expect(out.html).toContain("href='mailto:a@b.c'");
     expect(out.html).toMatch(/\/api\/email\/track\/open\/tok-1" [^>]*\/><\/body>$/);
+  });
+
+  it('adds no tracking for the preview token but keeps the real unsubscribe URL', () => {
+    const out = render(
+      template('hi', '<body><a href="https://example.com/x">x</a><a href="{{unsubscribeUrl}}">u</a></body>'),
+      {},
+      PREVIEW_TRACKING_TOKEN
+    );
+    expect(out.html).not.toContain('/api/email/track/');
+    expect(out.html).toContain('href="https://example.com/x"');
+    expect(out.html).toContain(`${baseUrl}/email/unsubscribe#token=${PREVIEW_TRACKING_TOKEN}`);
   });
 
   it('derives the text from the HTML when the template has none, with real link targets and no pixel', () => {
