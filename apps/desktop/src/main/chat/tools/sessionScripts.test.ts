@@ -10,6 +10,7 @@ import {
   gitRunsConfiguredProgram,
   recordSessionTreeWrite,
   recordSessionWrite,
+  runsComputedCode,
   sessionScriptRun,
   shellCommandRan,
 } from './sessionScripts';
@@ -269,6 +270,10 @@ describe('sessionScriptRun', () => {
     ['set -euo pipefail; bash setup.sh', 'shell'],
     ['set -o errexit -o nounset +o xtrace; bash setup.sh', 'shell'],
     ['set -e -u -x; ./setup.sh', 'direct'],
+    ['[ -f setup.sh ] && bash setup.sh', 'shell'],
+    ['if [ -d . ]; then bash setup.sh; fi', 'shell'],
+    ['{ echo "${HOME:-x}"; } && bash setup.sh', 'shell'],
+    ["printf '%s\\n' x | cat; bash setup.sh", 'shell'],
   ])('lists the file %s runs, for its contents, as run by %s', async (command, runs) => {
     const bodies = (await sessionScriptRun(command, root, session))?.bodies;
     expect(bodies).toEqual({
@@ -319,6 +324,31 @@ describe('sessionScriptRun', () => {
     'set -e foo; bash setup.sh',
     'set -oe pipefail; bash setup.sh',
     'set -o; bash setup.sh',
+    // Shapes whose effect the scan does not model: arithmetic, subscripts, keywords, names it cannot read as typed.
+    '(( HOME = 1 )); bash ./setup.sh',
+    ': $(( HOME = 1 )); bash setup.sh',
+    'echo $((HOME=1)); bash setup.sh',
+    'true $[HOME=1]; bash setup.sh',
+    ': ${a[HOME=1]}; bash setup.sh',
+    '[[ 1 -eq HOME=1 ]]; bash setup.sh',
+    'if (( HOME = 1 )); then bash setup.sh; fi',
+    'wait $((HOME=1)); bash setup.sh',
+    'wait -p HOME; bash setup.sh',
+    'test -v "a[HOME=1]"; bash setup.sh',
+    '[ -v "a[HOME=1]" ]; bash setup.sh',
+    '[ -n "$op" ] && bash setup.sh',
+    ': ${HOME:=h}; bash setup.sh',
+    ': ${!x}; bash setup.sh',
+    ': ${x@P}; bash setup.sh',
+    '! true; bash setup.sh',
+    'time read HOME <<< h; bash setup.sh',
+    're\\ad HOME <<< h; bash setup.sh',
+    "le''t HOME=1; bash setup.sh",
+    "so''urce ./a.sh; bash setup.sh",
+    'co""mmand export PATH=x; bash setup.sh',
+    "printf $'-v' PATH x; bash setup.sh",
+    "printf '-v' PATH x; bash setup.sh",
+    'printf "$f" PATH; bash setup.sh',
   ])('lists no readable contents for %s', async command => {
     const bodies = (await sessionScriptRun(command, root, session))?.bodies;
     expect(bodies?.unlisted).toBe(true);
@@ -340,6 +370,15 @@ describe('sessionScriptRun', () => {
   it.each([
     ['read HOME <<< h; git status', true],
     ['git status', false],
+    ['export PATH=x; git status', false],
+    ['[ -f x ] && git status', false],
+    ["printf '%s' x; git status", false],
+    ['(( HOME = 1 )); git status', true],
+    ["e''xport HOME=h; git status", true],
+    ['declare -i x=HOME=1; git status', true],
+    ['declare -n x=HOME; git status', true],
+    ['export "$v"; git status', true],
+    ['export -n HOME; git status', true],
   ])('says whether %s changes what the programs it starts inherit', async (command, changed) => {
     const id = 'session-scripts-state';
     const repo = join(root, 'repo');
@@ -790,4 +829,28 @@ describe('gitRunsConfiguredProgram', () => {
   ])('ignores %s', command => {
     expect(gitRunsConfiguredProgram([{ words: command }])).toBeNull();
   });
+});
+
+describe('runsComputedCode', () => {
+  it.each([
+    'bash "$(dirname "$0")/y.sh"',
+    '$tool --x',
+    'bash ./y*.sh',
+    'bash ./y.s?',
+    'bash ./[y].sh',
+    'bash ./{y,z}.sh',
+    '~/y.sh',
+    'cd - && ./y.sh',
+    'cd ~- && ./y.sh',
+    'bash "$OLDPWD/y.sh"',
+  ])('says %s runs a file it names at run time', async script => {
+    expect(await runsComputedCode(script)).toBe(true);
+  });
+
+  it.each(['bash ./y.sh', "python3 -c 'print({1})'", 'echo *.ts', "bash './y*.sh'", 'cd sub && ./y.sh'])(
+    'says %s runs only files it names as typed',
+    async script => {
+      expect(await runsComputedCode(script)).toBe(false);
+    }
+  );
 });

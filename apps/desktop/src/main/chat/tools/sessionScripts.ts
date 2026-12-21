@@ -734,19 +734,25 @@ async function gitPlace(physical: string): Promise<GitPlace> {
 /** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
 /**
  * Whether a script runs a program, or hands an interpreter or `source` a script, whose name is built at run time
- * (`bash "$(dirname "$0")/y.sh"`), so the files it runs cannot be listed. Null when the script cannot be parsed.
+ * (`bash "$(dirname "$0")/y.sh"`, `bash ./y*.sh`, `~/y.sh`), or that moves to the previous directory (`cd -`,
+ * `~-`, `OLDPWD`), so the files it runs cannot be listed. Null when the script cannot be parsed.
  */
 export async function runsComputedCode(script: string): Promise<boolean | null> {
+  if (/OLDPWD|~-/.test(script)) return true;
   const tree = await parseBash(script);
   if (!tree) return null;
+  // Glob, brace and tilde characters expand only outside quotes.
+  const expands = (word: string): boolean =>
+    /[$`]/.test(word) || /[*?[{~]/.test(word.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, ''));
   try {
     return tree.rootNode.descendantsOfType('command').some(command => {
       if (command === null) return false;
-      const tokens = words(command).map(unquote);
-      const { start } = skipWrappers(tokens);
+      const tokens = words(command);
+      const { start } = skipWrappers(tokens.map(unquote));
       const [executable = '', ...args] = tokens.slice(start);
-      if (/[$`]/.test(executable)) return true;
-      return INTERPRETER.test(programName(executable)) && args.some(arg => /[$`]/.test(arg));
+      if (expands(executable)) return true;
+      if (programName(unquote(executable)) === 'cd' && args.some(arg => unquote(arg) === '-')) return true;
+      return INTERPRETER.test(programName(unquote(executable))) && args.some(expands);
     });
   } finally {
     tree.delete();
@@ -765,9 +771,6 @@ const BASH_BUILTINS = new Set(
 
 /** Builtins that change nothing a later program inherits; `cd` is followed by the scan itself. */
 const HARMLESS_BUILTINS = new Set(['cd', 'echo', 'printf', 'test', '[', 'true', 'false', ':', 'pwd', 'wait']);
-
-/** Builtins that only assign the variables their words name, which the scan follows for git (`gitAssignments`). */
-const ASSIGNING_BUILTINS = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
 
 /** The `set -o` names a fresh shell does not inherit and that, in a sourced script, can only stop it or trace it. */
 const LOCAL_SET_OPTIONS = new Set(['pipefail', 'errexit', 'nounset', 'xtrace']);
@@ -788,40 +791,146 @@ function setsOnlyLocalOptions(args: readonly string[]): boolean {
   return true;
 }
 
-/** The builtin a command runs, past `command`, `builtin` and a leading backslash; null for a name built at run time. */
+/**
+ * The parse-tree node types a fresh call may hold. A type not listed (arithmetic in any form, `[[ ]]`, subscripts,
+ * negation, loops over a variable, functions, `unset`, a parse error) keeps the call from being fresh, so a shape
+ * the parser or bash handles in a way this file does not model asks instead of being read as plain.
+ */
+const FRESH_NODE_TYPES = new Set([
+  'program',
+  'comment',
+  'list',
+  'pipeline',
+  'command',
+  'command_name',
+  'word',
+  'number',
+  'raw_string',
+  'ansi_c_string',
+  'string',
+  'string_content',
+  'concatenation',
+  'simple_expansion',
+  'expansion',
+  'variable_name',
+  'special_variable_name',
+  'command_substitution',
+  'process_substitution',
+  'redirected_statement',
+  'file_redirect',
+  'file_descriptor',
+  'herestring_redirect',
+  'heredoc_redirect',
+  'heredoc_start',
+  'heredoc_body',
+  'heredoc_content',
+  'heredoc_end',
+  'subshell',
+  'compound_statement',
+  'if_statement',
+  'elif_clause',
+  'else_clause',
+  'while_statement',
+  'do_group',
+  'case_statement',
+  'case_item',
+  'extglob_pattern',
+  'variable_assignment',
+  'declaration_command',
+  'test_command',
+  'unary_expression',
+  'binary_expression',
+  'parenthesized_expression',
+  'test_operator',
+]);
+
+/** The `${...}` tokens that only read a variable: no assignment (`:=`), offset (`:`), transform (`@`) or indirection (`!`). */
+const READING_EXPANSION_TOKENS = new Set('${ } :- - :+ + :? ? # ## % %% / // /# /% , ,, ^ ^^'.split(' '));
+
+/** A command or builtin name exactly as typed: no quote, backslash or expansion that could hide which one runs. */
+const LITERAL_NAME = /^(?:[A-Za-z0-9_./+-]+|:)$/;
+
+/** Shell keywords the parser can read as a command name (`time read HOME`); none is a plain command. */
+const KEYWORD_NAMES = new Set(['time', 'coproc', 'select', 'function', '!', '[[', ']]', '{', '}']);
+
+/** A `[`/`test` operand list that cannot name a variable for bash to evaluate (`-v a[HOME=1]`) or split into one. */
+function plainTest(args: readonly string[]): boolean {
+  return args.every(arg => !/[$`[]/.test(arg.replace(/\]$/, '')) && !/^-[vR]$/.test(unquote(arg)));
+}
+
+/** The builtin a command runs, past `command` and `builtin`; null when a name is not typed as a plain literal. */
 function builtinRun(tokens: readonly string[]): { name: string; args: readonly string[] } | null {
   let at = 0;
   for (;;) {
-    const word = (tokens[at] ?? '').replace(/^\\/, '');
-    if (/[$`]/.test(word)) return null;
+    const word = tokens[at] ?? '';
+    if (!LITERAL_NAME.test(word)) return null;
     if (word !== 'command' && word !== 'builtin') return { name: word, args: tokens.slice(at + 1) };
     at++;
     while ((tokens[at] ?? '').startsWith('-')) at++;
   }
 }
 
+/** Whether every node in a tree is of a type `FRESH_NODE_TYPES` lists, with only reading `${...}` and `[ ]` forms. */
+function onlyFreshNodes(root: Node): boolean {
+  // Iterative: a long `[ x -a x -a ... ]` nests deeper than the call stack allows.
+  const pending: Node[] = [root];
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (!node.isNamed) continue;
+    if (!FRESH_NODE_TYPES.has(node.type)) return false;
+    const tokens = node.children.filter((child): child is Node => child !== null);
+    if (
+      node.type === 'expansion' &&
+      tokens.some(child => !child.isNamed && !READING_EXPANSION_TOKENS.has(child.type))
+    ) {
+      return false;
+    }
+    if (node.type === 'test_command') {
+      if (node.child(0)?.type !== '[') return false;
+      if (!plainTest(node.text.slice(1).trim().split(/\s+/))) return false;
+    }
+    pending.push(...tokens);
+  }
+  return true;
+}
+
+/** Whether a declaration only assigns or exports names it spells out, with no attribute (`-i`, `-n`) or computed word. */
+function plainDeclaration(node: Node): boolean {
+  return node.namedChildren.every(child => {
+    if (!child) return true;
+    if (child.type === 'variable_assignment') return child.child(0)?.type === 'variable_name';
+    return child.type === 'variable_name' || (child.type === 'word' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(child.text));
+  });
+}
+
 /**
- * Whether a call may change what a shell it starts, or a script it sources, inherits or runs: an assignment, a
- * function, a loop variable, any builtin outside a short harmless list (export, alias, shopt, hash, read, ...), a
- * program named at run time, or a sourced file followed by anything else, as the sourced file may change directory
- * or PATH. A session script run in such a call is not read as a fresh shell would run it, so its contents are not
- * listed for checking. An allowlist: a builtin not named here keeps the call from being fresh.
+ * Whether a call may change what a shell it starts, or a script it sources, inherits or runs. A call is fresh only
+ * when every node in its tree is of a listed type (`FRESH_NODE_TYPES`), every command name is typed as a plain
+ * literal, and every builtin it runs is on a short harmless list: an assignment, a function, a loop variable, any
+ * other builtin (export, alias, shopt, hash, read, ...), a program named at run time, or a sourced file followed by
+ * anything else, as the sourced file may change directory or PATH, all make it not fresh. A session script run in a
+ * call that is not fresh is not read as a fresh shell would run it, so its contents are not listed for checking.
+ * With `assignments: false`, assignments and declarations that only name what they set are allowed, as the git
+ * scan follows those itself (`gitAssignments`).
  */
 function changesShellState(root: Node, { assignments = true } = {}): boolean {
-  const shapes = [
-    ...(assignments ? ['variable_assignment', 'declaration_command'] : []),
-    'function_definition',
-    'unset_command',
-  ];
-  if (root.descendantsOfType([...shapes, 'for_statement', 'c_style_for_statement']).length > 0) return true;
+  if (!onlyFreshNodes(root)) return true;
+  if (assignments && root.descendantsOfType(['variable_assignment', 'declaration_command']).length > 0) return true;
+  const declarations = root.descendantsOfType('declaration_command').filter((node): node is Node => node !== null);
+  if (!declarations.every(plainDeclaration)) return true;
   const commands = root.descendantsOfType('command').filter((command): command is Node => command !== null);
   return commands.some(command => {
-    const run = builtinRun(words(command).map(unquote));
-    if (run === null) return true;
+    const run = builtinRun(words(command));
+    if (run === null || KEYWORD_NAMES.has(run.name)) return true;
+    const args = run.args.map(unquote);
     if (run.name === 'source' || run.name === '.') return commands.length > 1;
-    if (run.name === 'printf' && run.args.some(arg => /^-[^-]*v/.test(arg))) return true;
-    if (run.name === 'set') return !setsOnlyLocalOptions(run.args);
-    if (!assignments && ASSIGNING_BUILTINS.has(run.name)) return false;
+    if (run.name === 'printf') {
+      // `printf -v NAME` assigns; a format built at run time or quoted into `-v` could too.
+      const format = run.args[0] ?? '';
+      return /^'.*'$/s.test(format) ? unquote(format).startsWith('-') : /^["'\\]*-|[$`]/.test(format);
+    }
+    if (run.name === 'set') return !setsOnlyLocalOptions(args);
+    if (run.name === 'test') return !plainTest(run.args);
+    if (run.name === 'wait') return run.args.some(arg => /^[-+$`]/.test(arg));
     return BASH_BUILTINS.has(run.name) && !HARMLESS_BUILTINS.has(run.name);
   });
 }
