@@ -11,6 +11,9 @@ export interface IInboxObject extends IInboxDocument {
 
 export interface IInboxModel extends mongoose.Model<IInboxDocument> {}
 
+/** Bounds the held-notice read; past it a notice is not resolved this sweep and a duplicate create is a no-op. */
+const LIST_KEYED_LIMIT = 5000;
+
 const InboxSchema = new mongoose.Schema<IInboxObject>(
   {
     userId: { type: String, required: true },
@@ -177,6 +180,7 @@ class InboxRepository extends BaseRepository<IInboxDocument> implements IInboxRe
     const docs = await this.model
       // $exists lets the planner use the partial unique sourceKey index; it cannot infer that from $regex.
       .find({ sourceKey: { $exists: true, $regex: `^${escapeRegex(prefix)}` } }, { sourceKey: 1 })
+      .limit(LIST_KEYED_LIMIT)
       .setOptions({ includeDeleted: true });
     return docs.map(doc => ({ id: doc.id, sourceKey: doc.sourceKey! }));
   }
