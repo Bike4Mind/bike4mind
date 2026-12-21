@@ -1106,6 +1106,11 @@ AgentExecutionSchema.index(
 );
 // The loop stats read of a loop's runs in a window (listLoopRunsSince), triage and goal runs included.
 AgentExecutionSchema.index({ loopId: 1, createdAt: 1 }, { partialFilterExpression: { loopId: { $exists: true } } });
+// The loop budget sums' background-child branch (sumCreditsByLoop, sumLoopCreditsForUser).
+AgentExecutionSchema.index(
+  { loopSpendId: 1, createdAt: 1 },
+  { partialFilterExpression: { loopSpendId: { $exists: true } } }
+);
 AgentExecutionSchema.index({ createdAt: 1 }, { expireAfterSeconds: 7776000 }); // 90-day TTL - preserves billing/audit data
 // Per-app run outcome counts. Partial, so it holds only exchange-key runs.
 // Pre-built by 20261115120000_ensure-side-app-attribution-indexes.
@@ -1321,9 +1326,9 @@ const LOOP_PARKED: mongoose.QueryFilter<IAgentExecution> = {
 const NOT_LOOP_PARKED: mongoose.QueryFilter<IAgentExecution> = { $nor: [LOOP_PARKED, { runner: 'desktop' }] };
 
 /** A run's credits, or its `creditCap` while it is still in flight and that is higher (a budget reservation). */
-/** Created since `since`, or with `inFlight` also any run still active (each branch has its own index). */
-const sinceOrInFlight = (since: Date, inFlight: boolean) =>
-  inFlight
+/** Created since `since`, or with `inFlight` true also any run still active (each branch has its own index). */
+const sinceOrInFlight = (since: Date, inFlight: boolean | 'since') =>
+  inFlight === true
     ? { $or: [{ createdAt: { $gte: since } }, { status: { $in: [...ACTIVE_AGENT_EXECUTION_STATUSES] } }] }
     : { createdAt: { $gte: since } };
 
@@ -1410,13 +1415,13 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * they narrow the scan to the {sessionId, status} index, while `loopId` leaves out any chat a user starts
    * by hand in a loop's notebook. With `since`, only runs created since then count, so a finished run that crossed
    * midnight counts toward the day it started. `reserveInFlight` as in `sumLoopCreditsForUser`: a loop's
-   * desktop runs run in parallel with each other and with its cloud run.
+   * desktop runs run in parallel with each other and with its cloud run. 'since' reserves only runs created since then.
    */
   async sumCreditsByLoop(
     loopIds: string[],
     sessionIds: string[],
     since?: Date,
-    reserveInFlight = false
+    reserveInFlight: boolean | 'since' = false
   ): Promise<Record<string, number>> {
     if (loopIds.length === 0) return {};
     const rows = await this.model.aggregate<{ _id: string; credits: number }>([
@@ -1447,7 +1452,11 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * that is higher, so parallel capped runs cannot each be admitted against the same remaining budget, and
    * counts one started before `since` too, so a run still spending across midnight is never outside both days.
    */
-  async sumLoopCreditsForUser(userId: string, since: Date, reserveInFlight = false): Promise<number> {
+  async sumLoopCreditsForUser(
+    userId: string,
+    since: Date,
+    reserveInFlight: boolean | 'since' = false
+  ): Promise<number> {
     const credits = reserveInFlight ? RESERVED_CREDITS : '$totalCreditsUsed';
     const [row] = await this.model.aggregate<{ credits: number }>([
       {

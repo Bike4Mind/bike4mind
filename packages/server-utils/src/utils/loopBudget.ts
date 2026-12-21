@@ -115,6 +115,13 @@ export async function p2RunsLeft(loop: Pick<ILoop, 'id' | 'p2RunsPerDay'>, now: 
   return Math.max(0, loop.p2RunsPerDay - used);
 }
 
+/** A run still in flight from before midnight holds the budget: retry after an interval instead of pausing the day. */
+const carriedOver = (loop: ILoop, now: Date): LoopAdmission => ({
+  ok: false,
+  kind: 'paced',
+  readyAt: new Date(now.getTime() + loop.intervalMinutes * MINUTE_MS),
+});
+
 /**
  * Admission before a loop run on `model`, in order: the payer can cover one iteration, the loop's daily budget
  * and the owner's all-loops budget each have one iteration left, and their paced allowances cover one. Side-effect
@@ -140,6 +147,11 @@ export async function loopAdmission(loop: ILoop, model: string, now: Date): Prom
       (await agentExecutionRepository.sumCreditsByLoop([loop.id], [loop.sessionId], today, true))[loop.id] ?? 0;
     const runPrice = await budgetPrice();
     if (loop.budgetCreditsPerDay - spent < runPrice) {
+      const startedToday = async () =>
+        (await agentExecutionRepository.sumCreditsByLoop([loop.id], [loop.sessionId], today, 'since'))[loop.id] ?? 0;
+      if (loop.budgetCreditsPerDay >= runPrice && loop.budgetCreditsPerDay - (await startedToday()) >= runPrice) {
+        return carriedOver(loop, now);
+      }
       return loop.budgetCreditsPerDay < runPrice
         ? { ok: false, kind: 'loop_budget', belowOneRun: runPrice }
         : { ok: false, kind: 'loop_budget' };
@@ -150,7 +162,12 @@ export async function loopAdmission(loop: ILoop, model: string, now: Date): Prom
   const userCap = (await userLoopsDailyCap(loop.userId)).effective;
   if (userCap) {
     const spent = await agentExecutionRepository.sumLoopCreditsForUser(loop.userId, today, true);
-    if (userCap - spent < (await budgetPrice())) return { ok: false, kind: 'user_budget' };
+    if (userCap - spent < (await budgetPrice())) {
+      const startedToday = await agentExecutionRepository.sumLoopCreditsForUser(loop.userId, today, 'since');
+      return userCap - startedToday >= (await budgetPrice())
+        ? carriedOver(loop, now)
+        : { ok: false, kind: 'user_budget' };
+    }
     budgets.push({ budget: userCap, spent });
   }
 
