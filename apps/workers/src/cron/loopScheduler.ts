@@ -100,6 +100,9 @@ export const LOOP_LEASE_MS = 5 * 60 * 1000;
 export const MAX_DISPATCH_PER_TICK = 25;
 /** Non-credit failures in a row before a loop stops at `error`. */
 export const MAX_CONSECUTIVE_FAILURES = 3;
+
+/** Prefixes a statusReason the scheduler sets when a run could not be started; the next started run clears it. */
+export const NOT_STARTED_PREFIX = 'Run not started: ';
 /** Resumed unsure runs folded per tick; the rest wait for the next one. */
 export const MAX_RESUMED_FOLDS_PER_TICK = 100;
 /** Due loops claimed per tick, started or not (a deferred or paused loop does not use a run slot). */
@@ -1329,9 +1332,11 @@ async function recordDispatch(
   executionId: string,
   nextRunAt: Date | null,
   laneHoldAt: Date | undefined,
-  logger: Logger
+  logger: Logger,
+  started = false
 ): Promise<boolean> {
-  if (await loopRepository.markDispatched(loop.id, executionId, nextRunAt, laneHoldAt, loop.leaseUntil)) {
+  const stale = started && loop.statusReason?.startsWith(NOT_STARTED_PREFIX) ? loop.statusReason : undefined;
+  if (await loopRepository.markDispatched(loop.id, executionId, nextRunAt, laneHoldAt, loop.leaseUntil, stale)) {
     if (ticket) await workItemRepository.setExecution(ticket.id, executionId);
     return true;
   }
@@ -1364,7 +1369,8 @@ async function settleDispatch(
       result.executionId,
       more && free ? now : nextScheduledRunAt(loop, now),
       more && !free && loopMaxConcurrent(loop) > 1 ? now : undefined,
-      logger
+      logger,
+      true
     );
     if (!recorded) return false;
     logger.info(`[Loops] Dispatched loop ${loop.id}`, { executionId: result.executionId });
@@ -1381,15 +1387,24 @@ async function settleDispatch(
   }
 
   if (result.reason === 'dispatch_failed' && result.executionId) {
-    // The run never started (invoke rejected, or the claim lapsed first): not the ticket's or the loop's failure.
+    // The run never started (invoke rejected, or the claim lapsed first): not the ticket's failure, and one
+    // rejection is not the loop's either. The same rejection again with no start between counts as a failure.
     const executionId = result.executionId;
     await agentExecutionRepository
       .markFailedIfActive(executionId, { message: result.message, failureReason: 'abandoned' })
       .catch(error => logger.warn('[Loops] Could not fail a rejected run', { executionId, error }));
     if (ticket) await releaseTicket(ticket, logger);
+    const statusReason = `${NOT_STARTED_PREFIX}${result.message}`;
+    const repeated = loop.statusReason === statusReason;
     // Not on the loop when the claim lapsed before beforeDispatch; the lease is then another dispatch's to keep.
-    if (await loopRepository.foldRun(loop.id, executionId, { $set: { statusReason: result.message } })) {
+    if (
+      await loopRepository.foldRun(loop.id, executionId, {
+        $set: { statusReason },
+        ...(repeated && { $inc: { consecutiveFailures: 1 } }),
+      })
+    ) {
       await loopRepository.releaseLease(loop.id);
+      if (repeated) await loopRepository.markErroredIfFailing(loop.id, MAX_CONSECUTIVE_FAILURES);
     }
     logger.warn(`[Loops] Loop ${loop.id} not started: run ${executionId} was not invoked; retrying next tick`);
     return false;
@@ -1408,7 +1423,7 @@ async function settleDispatch(
     const noted = await loopRepository.updateForUser(
       loop.id,
       loop.userId,
-      { statusReason: result.message, leaseUntil: null },
+      { statusReason: `${NOT_STARTED_PREFIX}${result.message}`, leaseUntil: null },
       'live'
     );
     if (!noted) await loopRepository.releaseLease(loop.id);

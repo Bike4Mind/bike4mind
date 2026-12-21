@@ -555,14 +555,15 @@ export interface ILoopRepository extends IBaseRepository<ILoop> {
    * Adds the run to `activeExecutionIds` (once, if `recordPendingExecution` already did) and releases the claim. `laneHoldAt` marks the loop held on its own
    * lane limit from then (all lanes now busy with ready tickets waiting); without it any hold is cleared. A null
    * `nextRunAt` unsets it (a `tickets` wake-mode loop). With `leaseUntil` (the claim's), writes only while that
-   * claim is still held; false when it was not.
+   * claim is still held; false when it was not. `clearStatusReason` is removed if it is still the loop's statusReason.
    */
   markDispatched(
     id: string,
     executionId: string,
     nextRunAt: Date | null,
     laneHoldAt?: Date,
-    leaseUntil?: Date
+    leaseUntil?: Date,
+    clearStatusReason?: string
   ): Promise<boolean>;
   listInFlight(): Promise<ILoop[]>;
   /** Cloud lanes in flight across all loops, and for one user. */

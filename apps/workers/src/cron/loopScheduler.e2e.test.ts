@@ -56,6 +56,7 @@ import {
   LOOP_LEASE_MS,
   MAX_CONSECUTIVE_FAILURES,
   MEMBER_CAP_PAUSE_REASON,
+  NOT_STARTED_PREFIX,
   runLoopSchedulerTick,
   USER_BUDGET_PAUSE_REASON,
 } from './loopScheduler';
@@ -470,12 +471,44 @@ describe('runLoopSchedulerTick', () => {
     const after = await reload(loop.id);
     expect(after).toMatchObject({
       status: 'live',
-      statusReason: 'Agent execution is not available in this deployment.',
+      statusReason: `${NOT_STARTED_PREFIX}Agent execution is not available in this deployment.`,
       nextRunAt: PAST,
     });
     expect(after.consecutiveFailures ?? 0).toBe(0);
     expect(after.leaseUntil).toBeUndefined();
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(`Loop ${loop.id} not started`));
+  });
+
+  it('counts a rejection repeated with no start between as a failure, and stops the loop at the limit', async () => {
+    const loop = await createLoop();
+    vi.spyOn(agentExecutionRepository, 'markFailedIfActive').mockResolvedValue(true);
+    let n = 0;
+    h.startAgentExecution.mockImplementation(async (input: { beforeDispatch?: (id: string) => Promise<boolean> }) => {
+      const id = `exec-r${++n}`;
+      await input.beforeDispatch?.(id);
+      return { ok: false, reason: 'dispatch_failed', message: 'rejected', executionId: id };
+    });
+
+    await runLoopSchedulerTick(NOW, logger);
+    expect((await reload(loop.id)).consecutiveFailures ?? 0).toBe(0);
+    for (let i = 0; i < MAX_CONSECUTIVE_FAILURES; i++) await runLoopSchedulerTick(NOW, logger);
+
+    const after = await reload(loop.id);
+    expect(after).toMatchObject({ status: 'error', consecutiveFailures: MAX_CONSECUTIVE_FAILURES });
+    expect(h.startAgentExecution).toHaveBeenCalledTimes(MAX_CONSECUTIVE_FAILURES + 1);
+  });
+
+  it('clears a not-started reason once a run starts, and leaves any other reason', async () => {
+    const stale = await createLoop({ statusReason: `${NOT_STARTED_PREFIX}rejected` });
+    const other = await createLoop({
+      userId: 'user-2',
+      statusReason: 'Last run stopped at its credit cap (5 credits)',
+    });
+
+    await runLoopSchedulerTick(NOW, logger);
+
+    expect((await reload(stale.id)).statusReason).toBeUndefined();
+    expect((await reload(other.id)).statusReason).toBe('Last run stopped at its credit cap (5 credits)');
   });
 
   it('tracks an unconfirmed dispatch_failed run without failing it', async () => {
@@ -524,7 +557,7 @@ describe('runLoopSchedulerTick', () => {
     expect(after.activeExecutionIds ?? []).toEqual([]);
     expect(after.consecutiveFailures ?? 0).toBe(0);
     expect(after.leaseUntil).toBeUndefined();
-    expect(after).toMatchObject({ status: 'live', nextRunAt: PAST, statusReason: 'rejected' });
+    expect(after).toMatchObject({ status: 'live', nextRunAt: PAST, statusReason: `${NOT_STARTED_PREFIX}rejected` });
     const reopened = (await WorkItem.findById(ticket.id))!.toJSON();
     expect(reopened.status).toBe('open');
     expect(reopened.executionId).toBeUndefined();
@@ -2469,6 +2502,7 @@ describe('runLoopSchedulerTick - parallel lanes', () => {
       reason: 'dispatch_failed',
       message: 'unconfirmed',
       executionId: 'exec-7',
+      dispatchUnconfirmed: true,
     });
 
     await runLoopSchedulerTick(NOW, logger);

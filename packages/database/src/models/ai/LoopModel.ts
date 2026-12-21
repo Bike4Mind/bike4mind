@@ -184,7 +184,8 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
     executionId: string,
     nextRunAt: Date | null,
     laneHoldAt?: Date,
-    leaseUntil?: Date
+    leaseUntil?: Date,
+    clearStatusReason?: string
   ): Promise<boolean> {
     const result = await this.loopModel.updateOne(
       { _id: id, ...(leaseUntil && { leaseUntil }) },
@@ -209,6 +210,11 @@ export class LoopRepository extends BaseRepository<ILoop> implements ILoopReposi
             hold: laneHoldAt ? { $literal: { kind: 'capacity', limit: 'loop', at: laneHoldAt } } : '$$REMOVE',
             // Another lane's long_run alarm stays; an idle alarm ends with this run.
             alarm: { $cond: [{ $eq: ['$alarm.kind', 'idle_with_work'] }, '$$REMOVE', '$alarm'] },
+            ...(clearStatusReason && {
+              statusReason: {
+                $cond: [{ $eq: ['$statusReason', { $literal: clearStatusReason }] }, '$$REMOVE', '$statusReason'],
+              },
+            }),
           },
         },
         { $unset: ['leaseUntil'] },
