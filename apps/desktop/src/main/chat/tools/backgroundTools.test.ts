@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
-import { bashBackground, bashKill, bashList, bashOutput, SETTLE_MS } from './backgroundTools';
+import { bashBackground, bashKill, bashList, bashOutput, earlyStopNote, SETTLE_MS } from './backgroundTools';
 import { approvedRun } from './shellApproval.testHelper';
 import { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import { bashExecute } from './shellTools';
@@ -186,6 +186,110 @@ describe('background tools', () => {
     expect(await pending).toContain('running');
     expect(Date.now() - startedAt).toBeLessThan(5_000);
   }, 30_000);
+
+  describe('a message arriving during the wait', () => {
+    it('ends the wait early, says the process is still running, and leaves the read cursor alone', async () => {
+      const command = 'echo early-line; sleep 20';
+      const started = await startInBackground(command, listed(command));
+      const id = /\[([0-9a-f]{8})\]/.exec(started)?.[1] ?? '';
+      // bash_background's own read consumed early-line; this one is new after it.
+      await vi.waitFor(() => expect(registry.tail(id, 'session-a', 2_000)).toContain('early-line'));
+      const arrived = new AbortController();
+
+      const startedAt = Date.now();
+      const pending = bashOutput.run({ id, wait_seconds: 60 }, { ...context, messageArrived: arrived.signal });
+      setTimeout(() => arrived.abort(), 100);
+      const result = await pending;
+
+      expect(Date.now() - startedAt).toBeLessThan(5_000);
+      expect(result).toContain(earlyStopNote(id));
+      expect(result).toContain('- running');
+      expect(result).not.toContain('still running after waiting');
+      const read = registry.readForModel(id, 'session-a', 8_000);
+      expect(read?.info.status).toBe('running');
+    }, 30_000);
+
+    it('does not move the cursor: the next read returns what the early stop only showed', async () => {
+      const command = 'sleep 0.3; echo after-settle; sleep 20';
+      const started = await startInBackground(command, listed(command));
+      const id = /\[([0-9a-f]{8})\]/.exec(started)?.[1] ?? '';
+      await vi.waitFor(() => expect(registry.tail(id, 'session-a', 2_000)).toContain('after-settle'), {
+        timeout: 5_000,
+      });
+      const arrived = new AbortController();
+      arrived.abort();
+
+      const early = await bashOutput.run({ id, wait_seconds: 60 }, { ...context, messageArrived: arrived.signal });
+      expect(early).toContain('after-settle');
+      expect(early).toContain(earlyStopNote(id));
+
+      expect(await bashOutput.run({ id }, context)).toContain('after-settle');
+    }, 30_000);
+
+    it('ends at once when the message had already arrived before the wait began', async () => {
+      const started = await startInBackground('sleep 20', listed('sleep 20'));
+      const id = /\[([0-9a-f]{8})\]/.exec(started)?.[1] ?? '';
+      const arrived = new AbortController();
+      arrived.abort();
+
+      const startedAt = Date.now();
+      const result = await bashOutput.run({ id, wait_seconds: 60 }, { ...context, messageArrived: arrived.signal });
+
+      expect(Date.now() - startedAt).toBeLessThan(2_000);
+      expect(result).toContain(earlyStopNote(id));
+    }, 30_000);
+
+    it('keeps waiting on a keeps_running process, whose exit does not reach the session', async () => {
+      const started = await startInBackground('sleep 20', listed('sleep 20'), { keeps_running: true });
+      const id = /\[([0-9a-f]{8})\]/.exec(started)?.[1] ?? '';
+      const arrived = new AbortController();
+      arrived.abort();
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const pending = bashOutput.run({ id, wait_seconds: 1 }, { ...context, messageArrived: arrived.signal });
+      await vi.advanceTimersByTimeAsync(1_000);
+      const result = await pending;
+      vi.useRealTimers();
+
+      expect(result).toContain('still running after waiting 1s');
+      expect(result).not.toContain('Stopped waiting early');
+    }, 30_000);
+
+    it('reads as usual when the process has already exited', async () => {
+      const command = 'echo done-line';
+      const started = await startInBackground(command, () =>
+        registry.list('session-a').some(info => info.command === command && info.status !== 'running')
+      );
+      const id = /\[([0-9a-f]{8})\]/.exec(started)?.[1] ?? '';
+      const arrived = new AbortController();
+      arrived.abort();
+
+      const result = await bashOutput.run(
+        { id, wait_seconds: 60, from_start: true },
+        { ...context, messageArrived: arrived.signal }
+      );
+
+      expect(result).toContain('exited 0');
+      expect(result).toContain('done-line');
+      expect(result).not.toContain('Stopped waiting early');
+    }, 30_000);
+
+    it('treats a stopped turn as a stop, not as a message', async () => {
+      const started = await startInBackground('sleep 20', listed('sleep 20'));
+      const id = /\[([0-9a-f]{8})\]/.exec(started)?.[1] ?? '';
+      const turn = new AbortController();
+      turn.abort();
+      const arrived = new AbortController();
+      arrived.abort();
+
+      const result = await bashOutput.run(
+        { id, wait_seconds: 60 },
+        { ...context, signal: turn.signal, messageArrived: arrived.signal }
+      );
+
+      expect(result).not.toContain('Stopped waiting early');
+    }, 30_000);
+  });
 
   it('tells the model plainly when a handle is not one of its own', async () => {
     await expect(bashOutput.run({ id: 'deadbeef' }, context)).rejects.toThrow(/No background process/);

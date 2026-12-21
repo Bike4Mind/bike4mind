@@ -21,6 +21,8 @@ import {
 export const SETTLE_MS = 2_000;
 
 const DEFAULT_READ_CHARS = 8_000;
+/** Output shown when a wait ends early for a new message; the read cursor is left where it was. */
+const EARLY_STOP_TAIL_CHARS = 2_000;
 const MAX_READ_CHARS = 20_000;
 /** Ceiling on `bash_output`'s wait_seconds: long enough for a cold monorepo install. */
 export const MAX_WAIT_SECONDS = 600;
@@ -49,24 +51,34 @@ export function describeStatus(info: BackgroundProcessInfo): string {
   }
 }
 
-/** Resolves once the process ends, `ms` passes, or the turn is stopped - whichever is first. */
+/**
+ * Resolves once the process ends, `ms` passes, or any of `signals` aborts (the turn is stopped, or
+ * a message arrived) - whichever is first.
+ */
 async function waitForExit(
   registry: NonNullable<ToolContext['background']>,
   id: string,
   ms: number,
-  signal: AbortSignal
+  signals: readonly AbortSignal[]
 ): Promise<void> {
-  if (signal.aborted) return;
+  if (signals.some(signal => signal.aborted)) return;
   let onAbort = (): void => undefined;
   const aborted = new Promise<void>(resolve => {
     onAbort = resolve;
-    signal.addEventListener('abort', onAbort, { once: true });
+    for (const signal of signals) signal.addEventListener('abort', onAbort, { once: true });
   });
   try {
     await Promise.race([registry.settle(id, ms), aborted]);
   } finally {
-    signal.removeEventListener('abort', onAbort);
+    for (const signal of signals) signal.removeEventListener('abort', onAbort);
   }
+}
+
+export function earlyStopNote(id: string): string {
+  return (
+    `[Stopped waiting early so a new message could reach you; ${id} is still running. ` +
+    'After you have dealt with it, wait again with bash_output if you still need the result.]'
+  );
 }
 
 function header(info: BackgroundProcessInfo): string {
@@ -219,6 +231,8 @@ export const bashOutput: ToolDefinition = {
       `needs - pass wait_seconds (up to ${MAX_WAIT_SECONDS}). The call returns as soon as the process`,
       'exits, or when the time is up with it still running, and then reads output as usual. This is',
       'how a session that must not end its turn yet waits; one call, not a loop.',
+      'If the user sends a message meanwhile, the wait can end early so it reaches you; then one more',
+      'wait, once you have dealt with the message, is expected.',
     ].join('\n'),
     parameters: {
       type: 'object',
@@ -259,14 +273,26 @@ export const bashOutput: ToolDefinition = {
       );
     }
     const waited = waitSeconds > 0 && before.status === 'running';
+    // Only for a process whose exit is still reported on its own, so ending early loses nothing.
+    const arrival = waited && registry.wakesOnExit(id, sessionId) ? context.messageArrived : undefined;
     if (waited) {
       // Waiting on a process is not the agent working, so it does not spend the turn's time budget.
       const resume = context.pauseTurnClock?.();
       try {
-        await waitForExit(registry, id, waitSeconds * 1000, context.signal);
+        await waitForExit(registry, id, waitSeconds * 1000, arrival ? [context.signal, arrival] : [context.signal]);
       } finally {
         resume?.();
       }
+    }
+
+    // Decided by the process's state, not by which wait won: one that exited in the same moment
+    // is read as usual. The cursor is not moved, so the read after exit is the same as without this.
+    const current = registry.get(id, sessionId);
+    if (arrival?.aborted && !context.signal.aborted && current?.status === 'running') {
+      const tail = registry.tail(id, sessionId, EARLY_STOP_TAIL_CHARS)?.trimEnd();
+      return capOutput(
+        [header(current), '', ...(tail ? ['[latest output]', tail, ''] : []), earlyStopNote(id)].join('\n')
+      );
     }
 
     const read = registry.readForModel(id, sessionId, maxChars, input.from_start === true);

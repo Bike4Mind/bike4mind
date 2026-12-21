@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { AttachmentStore } from './AttachmentStore';
 import { MessageQueue } from './MessageQueue';
+import { ArrivalBell } from './ArrivalBell';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
@@ -38,6 +39,7 @@ describe('ChatService queued messages', () => {
   let store: SessionStore;
   let service: ChatService;
   let queue: MessageQueue;
+  let arrivalBell: ArrivalBell;
   let events: ChatStreamEvent[];
   let emit: (event: ChatStreamEvent) => void;
   let queueEvents: ChatQueueEvent[];
@@ -86,6 +88,7 @@ describe('ChatService queued messages', () => {
     } as unknown as AuthenticatedApiClient;
 
     queue = new MessageQueue(event => queueEvents.push(event));
+    arrivalBell = new ArrivalBell();
     attachmentStore = new AttachmentStore(await mkdtemp(join(tmpdir(), 'b4m-queue-attachments-')), {
       debug: vi.fn(),
       warn: vi.fn(),
@@ -96,6 +99,7 @@ describe('ChatService queued messages', () => {
       access: { list: async () => [] } as unknown as AccessStore,
       logger: { debug: vi.fn(), warn: vi.fn() },
       queue,
+      arrivalBell,
       getApiClient: () => apiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit,
@@ -726,6 +730,44 @@ describe('ChatService queued messages', () => {
       expect(new Set(starts).size).toBe(2);
       expect(session?.messages[1].id).toBe(starts[0]);
       expect(session?.messages[3].id).toBe(starts[1]);
+    });
+
+    it('rings the arrival bell for a typed message, and re-arms it once the turn takes it', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+
+      await service.send(id, 'what are you building?');
+      expect(arrivalBell.signal(id).aborted).toBe(true);
+
+      askForTool(0);
+      await waitForPost(2);
+      expect(service.queuedMessages(id)).toEqual([]);
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+    });
+
+    it('does not ring for a message "send now" has already taken', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      const first = await service.send(id, 'stop and do this');
+      if (!first.ok || !first.queued) throw new Error('expected a queued send');
+      arrivalBell.rearm(id);
+
+      service.sendQueuedNow(id, first.message.id);
+      expect(await service.send(id, 'and this')).toMatchObject({ ok: true, queued: true });
+
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      // Let the promoted turn and the one queued behind it finish, so neither outlives the test.
+      await waitForPost(2);
+      await finishReply(1, 'done');
+      await waitForPost(3);
+      await finishReply(2, 'done');
+      await vi.waitUntil(() => events.filter(event => event.type === 'done').length >= 2, {
+        interval: 5,
+        timeout: 2000,
+      });
     });
 
     it('replays the delivered message in the same place on the next turn', async () => {
