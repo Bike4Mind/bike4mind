@@ -71,13 +71,28 @@ describe('EmailImageUploadButton', () => {
 
   it.each([
     [422, /blocked by content moderation/],
-    [429, /daily image scanning allowance/],
     [503, /scanning is unavailable right now/],
   ])('shows specific copy for a %s response', async (status, copy) => {
     m.post.mockRejectedValue(Object.assign(new Error('Request failed'), { response: { status, data: {} } }));
     const { onUploaded, choose } = setup();
     choose(new File([new Uint8Array([1])], 'logo.png', { type: 'image/png' }));
     await waitFor(() => expect(screen.getByTestId('email-image-upload-error').textContent).toMatch(copy));
+    expect(onUploaded).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['You have reached your daily image scanning allowance. Try again tomorrow.'],
+    ['Rate limit exceeded. Try again in 30 seconds.'],
+  ])('shows the server message for a 429, which more than one limit can send: %s', async message => {
+    m.post.mockRejectedValue(
+      Object.assign(new Error('Request failed'), {
+        isAxiosError: true,
+        response: { status: 429, data: { error: message } },
+      })
+    );
+    const { onUploaded, choose } = setup();
+    choose(new File([new Uint8Array([1])], 'logo.png', { type: 'image/png' }));
+    await waitFor(() => expect(screen.getByTestId('email-image-upload-error').textContent).toBe(message));
     expect(onUploaded).not.toHaveBeenCalled();
   });
 

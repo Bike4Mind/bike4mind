@@ -13,7 +13,6 @@ export const EMAIL_IMAGE_WARN_BYTES = 200 * 1024;
 const uploadErrorMessage = (err: unknown): string => {
   const status = (err as { response?: { status?: number } } | null)?.response?.status;
   if (status === 422) return 'This image was blocked by content moderation. Choose a different image.';
-  if (status === 429) return 'You have reached your daily image scanning allowance. Try again tomorrow.';
   if (status === 503) return 'Image scanning is unavailable right now, so the image was not uploaded. Try again later.';
   return getErrorMessage(err);
 };
