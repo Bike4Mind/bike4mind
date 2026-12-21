@@ -5,9 +5,18 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { EmailAssetListItem } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { api } from '@client/app/contexts/ApiContext';
+import { UndoToastProvider } from '@client/app/components/admin/shared/UndoToast';
 import EmailAssetLibraryDialog from './EmailAssetLibraryDialog';
 
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+
+const currentUser = vi.hoisted(() => ({
+  value: { isAdmin: false, adminPermissions: ['email-campaigns:manage'] } as {
+    isAdmin: boolean;
+    adminPermissions: string[];
+  },
+}));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: currentUser.value }) }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
@@ -36,7 +45,9 @@ const renderDialog = () => {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <CssVarsProvider theme={appTheme}>
-        <EmailAssetLibraryDialog open onClose={onClose} onInsert={onInsert} />
+        <UndoToastProvider>
+          <EmailAssetLibraryDialog open onClose={onClose} onInsert={onInsert} />
+        </UndoToastProvider>
       </CssVarsProvider>
     </QueryClientProvider>
   );
@@ -48,6 +59,7 @@ const getMock = () => vi.mocked(api.get);
 describe('EmailAssetLibraryDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    currentUser.value = { isAdmin: false, adminPermissions: ['email-campaigns:manage'] };
   });
 
   it('shows a loading state while the first page loads', () => {
@@ -158,5 +170,111 @@ describe('EmailAssetLibraryDialog', () => {
     expect(getMock()).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByTestId('email-image-library-insert-btn'));
     expect(onInsert).toHaveBeenCalledWith({ id: 'new', url: 'https://cdn.example.com/new.png', width: 320 }, '');
+  });
+
+  const openCardMenu = async (index = 0) => {
+    const buttons = await screen.findAllByTestId('email-image-library-card-actions-btn');
+    fireEvent.click(buttons[index]);
+  };
+
+  it('offers Delete permanently only to a full admin', async () => {
+    getMock().mockResolvedValue(page([item('a')]));
+    renderDialog();
+    await openCardMenu();
+    expect(await screen.findByTestId('email-image-library-hide-item')).toBeInTheDocument();
+    expect(screen.queryByTestId('email-image-library-delete-item')).not.toBeInTheDocument();
+  });
+
+  it('shows Delete permanently to a full admin', async () => {
+    currentUser.value = { isAdmin: true, adminPermissions: [] };
+    getMock().mockResolvedValue(page([item('a')]));
+    renderDialog();
+    await openCardMenu();
+    expect(await screen.findByTestId('email-image-library-delete-item')).toBeInTheDocument();
+  });
+
+  it('opening the card menu does not select the card', async () => {
+    getMock().mockResolvedValue(page([item('a')]));
+    renderDialog();
+    await openCardMenu();
+    expect(screen.getByTestId('email-image-library-card')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('hides an image, clears its selection, and Undo restores and refetches it', async () => {
+    getMock().mockResolvedValue(page([item('a'), item('b')]));
+    vi.mocked(api.delete).mockResolvedValue({ data: { ok: true } });
+    vi.mocked(api.post).mockResolvedValue({ data: { ok: true } });
+    renderDialog();
+    const cards = await screen.findAllByTestId('email-image-library-card');
+    fireEvent.click(cards[0]);
+    await openCardMenu(0);
+    fireEvent.click(await screen.findByTestId('email-image-library-hide-item'));
+
+    await waitFor(() => expect(screen.getAllByTestId('email-image-library-card')).toHaveLength(1));
+    expect(api.delete).toHaveBeenCalledWith('/api/admin/email/assets/a');
+    expect(screen.getByTestId('email-image-library-insert-btn')).toBeDisabled();
+    expect(screen.getByTestId('undo-toast-message')).toHaveTextContent('Image hidden from the library.');
+
+    const callsBeforeUndo = getMock().mock.calls.length;
+    fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/admin/email/assets/a/restore'));
+    await waitFor(() => expect(getMock().mock.calls.length).toBeGreaterThan(callsBeforeUndo));
+    expect(await screen.findAllByTestId('email-image-library-card')).toHaveLength(2);
+  });
+
+  it('keeps the card and shows an error when hiding fails', async () => {
+    getMock().mockResolvedValue(page([item('a')]));
+    vi.mocked(api.delete).mockRejectedValue(new Error('nope'));
+    renderDialog();
+    await openCardMenu();
+    fireEvent.click(await screen.findByTestId('email-image-library-hide-item'));
+    expect(await screen.findByTestId('email-image-library-action-error')).toHaveTextContent(
+      'The image could not be hidden.'
+    );
+    expect(screen.getByTestId('email-image-library-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('undo-toast-message')).not.toBeInTheDocument();
+  });
+
+  const startDelete = async () => {
+    currentUser.value = { isAdmin: true, adminPermissions: [] };
+    renderDialog();
+    await openCardMenu();
+    fireEvent.click(await screen.findByTestId('email-image-library-delete-item'));
+    await screen.findByText('Delete image permanently');
+    fireEvent.click(screen.getByRole('button', { name: 'Uploaded by mistake' }));
+  };
+
+  it('deletes permanently only after the file name is typed, sending the reason', async () => {
+    getMock().mockResolvedValue(page([item('a'), item('b')]));
+    vi.mocked(api.post).mockResolvedValue({ data: { ok: true } });
+    await startDelete();
+    const confirm = screen.getByTestId('email-image-library-delete-dialog-confirm-btn');
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByTestId('email-image-library-delete-dialog-typed-input'), {
+      target: { value: 'a.png' },
+    });
+    expect(confirm).not.toBeDisabled();
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(screen.queryByText('Delete image permanently')).not.toBeInTheDocument());
+    expect(api.post).toHaveBeenCalledWith('/api/admin/email/assets/a/purge', {
+      reason: expect.stringContaining('Uploaded by mistake'),
+    });
+    expect(screen.getAllByTestId('email-image-library-card')).toHaveLength(1);
+  });
+
+  it('keeps the delete dialog open with the error when the delete fails', async () => {
+    getMock().mockResolvedValue(page([item('a')]));
+    vi.mocked(api.post).mockRejectedValue(new Error('storage down'));
+    await startDelete();
+    fireEvent.change(screen.getByTestId('email-image-library-delete-dialog-typed-input'), {
+      target: { value: 'a.png' },
+    });
+    fireEvent.click(screen.getByTestId('email-image-library-delete-dialog-confirm-btn'));
+    expect(await screen.findByTestId('email-image-library-delete-error')).toHaveTextContent(
+      'The image could not be deleted.'
+    );
+    expect(screen.getByText('Delete image permanently')).toBeInTheDocument();
+    expect(screen.getByTestId('email-image-library-card')).toBeInTheDocument();
   });
 });
