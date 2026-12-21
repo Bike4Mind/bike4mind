@@ -21,6 +21,7 @@ describe('refusedHostsOf', () => {
   });
 
   it(`keeps at most ${MAX_REFUSED_HOSTS} hosts`, () => {
+    expect(MAX_REFUSED_HOSTS).toBe(50);
     const hosts = Array.from({ length: MAX_REFUSED_HOSTS + 1 }, (_, index) => `h${index}.example.com`);
     expect(refusedHostsOf(hosts.slice(0, MAX_REFUSED_HOSTS))).toHaveLength(MAX_REFUSED_HOSTS);
     expect(refusedHostsOf(hosts)).toEqual(hosts.slice(0, MAX_REFUSED_HOSTS));

@@ -154,7 +154,7 @@ Defaults, shipped in code and shown read-only in Settings:
 
 Additions:
 
-- **User list:** Settings > Approvals > "Sandbox network". Hosts added here apply to every project.
+- **User list:** Settings > Permissions > "Sandbox network". Hosts added here apply to every project.
 - **Project list:** kept in the app's data folder, keyed by project path. It is never read from a
   file in the repo, because the sandboxed command could write that file.
 - **Storage is a protected location:** both lists live in the app's data folder (the Electron
@@ -471,7 +471,7 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
 
 **Hosts.** No change to the default list (4.3). npm-family installs use `registry.npmjs.org`
 and `registry.yarnpkg.com`; git and tarball dependencies use the GitHub hosts already listed.
-Private registries come from the user or project list (Settings > Approvals > "Sandbox network").
+Private registries come from the user or project list (Settings > Permissions > "Sandbox network").
 Hosts that postinstall scripts download from (`nodejs.org` for node-gyp headers, browser and
 binary CDNs) are not added: they are refused and the call falls back, and the log names them, so
 Canary data decides whether any is worth a default.
@@ -737,7 +737,7 @@ Each step is its own PR. Steps 1 to 3 change nothing a user sees.
    - defaults, the user list and the per-project list in the data folder;
    - a write denial for that folder in the protected-locations profile;
    - git-remote host discovery;
-   - Settings > Approvals > "Sandbox network", with read-only defaults and editable additions;
+   - Settings > Permissions > "Sandbox network", with read-only defaults and editable additions;
    - all behind a preference that is off on stable and on in prerelease builds.
 3. **Routing split:** `networkReason` returns proxyable or not proxyable, applied in the order of
    4.6, with tests over the existing routing cases. With the preference off, both still route

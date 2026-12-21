@@ -237,8 +237,8 @@ export type InstallRunReport = { proxyWrites: string[]; sessionCode: boolean };
 
 /**
  * The hosts the proxy refused for not being on the list, each once; see `SandboxNetworkReport.unlistedHosts`. Only
- * an HTTPS tunnel on 443 counts: a list entry admits no other port, nor plain HTTP, so adding the host for a refusal
- * on 80 or 8443 would not let the next try through.
+ * an HTTPS tunnel on 443 counts: the entry the allow action adds has no plain-HTTP opt-in, so it admits only 443, and
+ * adding the host for a refusal on 80 or 8443 would not let the next try through.
  */
 export function unlistedHosts(
   entries: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision' | 'port' | 'kind'>[]

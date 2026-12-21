@@ -4,8 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { MAX_SHOWN_REFUSED_HOSTS } from './RefusedHostAction';
 import { ToolCallList } from './ToolCallList';
+
+const sessionHost = vi.hoisted(() => ({ id: 'local' }));
+vi.mock('../host/sessionHost', () => ({ useSessionHost: () => sessionHost.id }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 window.matchMedia = (query => ({
@@ -35,6 +39,7 @@ describe('ToolCallList refused host action', () => {
   let allowRefusedHost: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    sessionHost.id = LOCAL_HOST_ID;
     allowRefusedHost = vi.fn().mockResolvedValue({});
     vi.stubGlobal('b4m', { chat: { allowRefusedHost } });
     container = document.createElement('div');
@@ -92,7 +97,11 @@ describe('ToolCallList refused host action', () => {
     expect(find('chat-refused-host-allowed')?.textContent).toBe('cdn.example.com is allowed for this project.');
   });
 
-  it(`draws at most ${MAX_SHOWN_REFUSED_HOSTS} actions and counts the rest`, () => {
+  it('keeps the cap at 10 buttons', () => {
+    expect(MAX_SHOWN_REFUSED_HOSTS).toBe(10);
+  });
+
+  it(`draws at most ${MAX_SHOWN_REFUSED_HOSTS} actions and points to Settings for the rest`, () => {
     const hosts = Array.from({ length: MAX_SHOWN_REFUSED_HOSTS + 1 }, (_, index) => `h${index}.example.com`);
     render([refused({ refusedHosts: hosts.slice(0, MAX_SHOWN_REFUSED_HOSTS) })]);
     expect(all('chat-refused-host')).toHaveLength(MAX_SHOWN_REFUSED_HOSTS);
@@ -100,7 +109,7 @@ describe('ToolCallList refused host action', () => {
     render([refused({ id: 'call-2', refusedHosts: hosts })]);
     expect(all('chat-refused-host')).toHaveLength(MAX_SHOWN_REFUSED_HOSTS);
     expect(find('chat-refused-hosts-more')?.textContent).toBe(
-      '1 more host was refused. Add them in Settings, Approvals, Sandbox network.'
+      'Not every refused host is shown here. Add the rest in Settings, Permissions, Sandbox network.'
     );
   });
 
@@ -142,5 +151,15 @@ describe('ToolCallList refused host action', () => {
   it('offers nothing where there is no chat to allow it for', () => {
     render([refused()], null);
     expect(find('chat-refused-hosts')).toBeNull();
+  });
+  it('offers nothing for a chat on a connected host, whose list lives on that host', () => {
+    sessionHost.id = 'remote-host';
+    render([refused()]);
+    expect(find('chat-refused-hosts')).toBeNull();
+  });
+
+  it('offers a host once per row when several of its calls were refused it', () => {
+    render([refused(), refused({ id: 'call-2', refusedHosts: ['cdn.example.com', 'other.example.com'] })]);
+    expect(all('chat-refused-host').map(row => row.dataset.host)).toEqual(['cdn.example.com', 'other.example.com']);
   });
 });

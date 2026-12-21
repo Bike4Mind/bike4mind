@@ -2,9 +2,11 @@ import { useState } from 'react';
 import Button from '@mui/joy/Button';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
+import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import { useSessionHost } from '../host/sessionHost';
 import { ipcErrorDetail } from './ipcErrorDetail';
 
-/** Buttons drawn under one row; the rest are counted, so a command that tried hundreds of hosts stays one row. */
+/** Buttons drawn under one row, so a command that tried hundreds of hosts stays one row. */
 export const MAX_SHOWN_REFUSED_HOSTS = 10;
 
 type State = { kind: 'idle' } | { kind: 'saving' } | { kind: 'allowed' } | { kind: 'failed'; reason: string };
@@ -75,9 +77,11 @@ export function RefusedHostActions({
   callId: string;
   hosts: string[];
 }) {
-  if (hosts.length === 0) return null;
+  // The handler reads this machine's chats and list; a chat on a connected host keeps both on that host.
+  const local = useSessionHost(sessionId) === LOCAL_HOST_ID;
+  if (!local || hosts.length === 0) return null;
   const shown = hosts.slice(0, MAX_SHOWN_REFUSED_HOSTS);
-  const more = hosts.length - shown.length;
+  const more = hosts.length > shown.length;
   return (
     <Stack spacing={0.5} sx={{ mt: 0.5 }} data-testid="chat-refused-hosts">
       <Typography level="body-xs" textColor="text.secondary" data-testid="chat-refused-hosts-intro">
@@ -88,10 +92,10 @@ export function RefusedHostActions({
       {shown.map(host => (
         <RefusedHostButton key={host} sessionId={sessionId} callId={callId} host={host} />
       ))}
-      {more > 0 && (
+      {/* No count: main keeps at most MAX_REFUSED_HOSTS, so the number past the cut is not known here. */}
+      {more && (
         <Typography level="body-xs" textColor="text.tertiary" data-testid="chat-refused-hosts-more">
-          {more === 1 ? '1 more host was refused.' : `${more} more hosts were refused.`} Add them in Settings,
-          Approvals, Sandbox network.
+          Not every refused host is shown here. Add the rest in Settings, Permissions, Sandbox network.
         </Typography>
       )}
     </Stack>

@@ -173,6 +173,7 @@ describe('unlistedHosts', () => {
       unlistedHosts([
         row('plain.example', 'refused-host', 80, 'http'),
         row('alt.example', 'refused-host', 8443),
+        row('https-proxied.example', 'refused-host', 443, 'http'),
         row('tls.example', 'refused-host', 443),
       ])
     ).toEqual(['tls.example']);
@@ -376,6 +377,42 @@ describe('SandboxNetworkGateway', () => {
     ]);
     // The other call's credential is its own, and saw none of this.
     expect(other?.finish()).toEqual([]);
+  });
+
+  /** The status a CONNECT for `authority` gets through `proxyUrl`; the tunnel, if any, is closed at once. */
+  function connectVia(proxyUrl: string, authority: string): Promise<number> {
+    const proxy = new globalThis.URL(proxyUrl);
+    const auth = Buffer.from(`${decodeURIComponent(proxy.username)}:${proxy.password}`).toString('base64');
+    return new Promise((resolve, reject) => {
+      const request = http.request({
+        host: proxy.hostname,
+        port: Number(proxy.port),
+        method: 'CONNECT',
+        path: authority,
+        headers: { 'Proxy-Authorization': `Basic ${auth}` },
+      });
+      request.on('connect', (response, socket) => {
+        socket.destroy();
+        resolve(response.statusCode ?? 0);
+      });
+      request.on('response', response => {
+        response.resume();
+        resolve(response.statusCode ?? 0);
+      });
+      request.on('error', reject);
+      request.end();
+    });
+  }
+
+  it('reports a host refused on an HTTPS tunnel as unlisted, and not one refused over plain HTTP', async () => {
+    gateway = new SandboxNetworkGateway(source, dataDirectory, warn, start);
+    const call = await gateway.open({ sessionId: 's1', callId: 'c1', project: '/work/repo' });
+    const proxyUrl = call?.launch.env.HTTPS_PROXY ?? '';
+
+    expect(await connectVia(proxyUrl, 'tunnel-refused.test:443')).toBe(403);
+    expect((await viaProxy(proxyUrl, 'http://plain-refused.test/')).status).toBe(403);
+
+    expect(unlistedHosts(call?.finish() ?? [])).toEqual(['tunnel-refused.test']);
   });
 
   it('answers 407 to a request without the per-call credential, and to one after the call ended', async () => {

@@ -90,6 +90,13 @@ describe('MessageThread refused host action', () => {
     expect(allowRefusedHost).toHaveBeenCalledWith('s1', 'c1', 'cdn.example.com');
   });
 
+  it('offers it on the last reply once it has finished', async () => {
+    render([{ id: 'u1', role: 'user', content: 'Fetch it.', createdAt: AT }, reply('a1', 'c1')], false);
+    expect(buttons()).toHaveLength(1);
+    await act(async () => buttons()[0].click());
+    expect(allowRefusedHost).toHaveBeenCalledWith('s1', 'c1', 'cdn.example.com');
+  });
+
   it('keeps it on an earlier reply while a later one streams, but not on the reply still streaming', () => {
     render(
       [

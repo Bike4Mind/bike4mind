@@ -1079,6 +1079,18 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
  * the only part of a row that runs to hundreds of lines, and so the only part that can actually
  * build the wall the paragraph above is about.
  */
+/** Each refused host once per row, on the first call that hit it: two buttons for one host would both stay after one is used. */
+function refusedHostsOffered(calls: readonly ChatToolCall[]): Map<string, string[]> {
+  const seen = new Set<string>();
+  const offered = new Map<string, string[]>();
+  for (const call of calls) {
+    const hosts = (call.refusedHosts ?? []).filter(host => !seen.has(host));
+    hosts.forEach(host => seen.add(host));
+    if (hosts.length > 0) offered.set(call.id, hosts);
+  }
+  return offered;
+}
+
 function ToolGroupRow({
   group,
   onMove,
@@ -1094,6 +1106,7 @@ function ToolGroupRow({
     () => setOpen(true)
   );
   const running = group.status === 'running';
+  const offeredHosts = refusedHostsOffered(group.calls);
   const single = group.calls.length === 1;
   const wraps = single && rowLabelWraps(group.calls[0]);
   // On the summary only when there is no ambiguity about which command it would move; a group
@@ -1196,8 +1209,8 @@ function ToolGroupRow({
       {group.calls.map(call => (
         <Box key={call.id}>
           {call.notice && <NoticeBanner notice={call.notice} />}
-          {allowHostsIn && call.refusedHosts && (
-            <RefusedHostActions sessionId={allowHostsIn} callId={call.id} hosts={call.refusedHosts} />
+          {allowHostsIn && offeredHosts.get(call.id) && (
+            <RefusedHostActions sessionId={allowHostsIn} callId={call.id} hosts={offeredHosts.get(call.id) ?? []} />
           )}
           {!INLINE_MEDIA_TOOL_NAMES.has(call.name) && (
             <MediaAttachments
