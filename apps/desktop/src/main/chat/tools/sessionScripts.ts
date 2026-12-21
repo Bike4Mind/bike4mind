@@ -554,8 +554,6 @@ export interface SessionScriptRun {
   configWrites: string[];
   /** True when some of the session's writes were forgotten, so the files may not be its own. */
   untracked: boolean;
-  /** Every matched file was named as a program or interpreter operand. */
-  directScriptsOnly?: true;
   /** Changes whenever one of those files is written again, so a remembered answer can lapse with it. */
   generation: string;
 }
@@ -585,12 +583,11 @@ export async function sessionScriptRun(
     hookWrites: [...hookWrites],
     configWrites: [...configWrites.keys()],
     untracked: runs.some(run => run.generation === '*'),
-    ...(runs.length > 0 && runs.every(run => run.program) ? { directScriptsOnly: true } : {}),
     generation: [...runs.map(run => run.generation), ...hooks.values(), ...configWrites.values()].join(','),
   };
 }
 
-type FoundRuns = Map<string, { name: string; generation: number | '*'; program?: boolean }>;
+type FoundRuns = Map<string, { name: string; generation: number | '*' }>;
 
 const inSameDistro = (a: string, b: string): boolean =>
   wslLocation(a)?.distro.toLowerCase() === wslLocation(b)?.distro.toLowerCase();
@@ -753,7 +750,7 @@ async function scanScripts(
         const own = written.get(physical);
         const inTree = await treeGeneration(physical);
         const generation = own === undefined ? inTree : Math.max(own, inTree ?? own);
-        if (generation !== undefined) found.set(physical, { name: text, generation, program });
+        if (generation !== undefined) found.set(physical, { name: text, generation });
         else if (overflowed && (await stat(physical).catch(() => null))?.isFile()) {
           found.set(physical, { name: text, generation: '*' });
         }

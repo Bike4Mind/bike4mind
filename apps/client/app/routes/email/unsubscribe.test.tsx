@@ -13,6 +13,22 @@ vi.mock('@client/app/hooks/data/settings', () => ({
   usePublicConfig: () => ({ data: { supportEmail: 'help@example.com' } }),
 }));
 
+/** Stand-in for Tanstack's createLink: renders the wrapped component with an href built from to+search. */
+vi.mock('@tanstack/react-router', () => ({
+  createLink:
+    (Component: React.ComponentType<Record<string, unknown>>) =>
+    ({
+      to,
+      search,
+      ...props
+    }: {
+      to: string;
+      search?: Record<string, string>;
+      children: ReactNode;
+      [key: string]: unknown;
+    }) => <Component href={`${to}${search ? `?${new URLSearchParams(search).toString()}` : ''}`} {...props} />,
+}));
+
 const appTheme = extendTheme({ ...getThemeConfig() });
 const TestWrapper = ({ children }: { children: ReactNode }) => (
   <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
@@ -31,6 +47,7 @@ const PREFERENCES = {
   email: 'reader@example.com',
   preferences: { unsubscribedCategories: [], globalUnsubscribe: false },
   categories: [],
+  canResubscribe: true,
 };
 
 const PREFERENCES_WITH_CATEGORY = { ...PREFERENCES, categories: [EmailCategory.MARKETING] };
@@ -325,6 +342,116 @@ describe('UnsubscribePage', () => {
       expect(screen.getByText('To get emails again, contact support. Support: help@example.com')).toBeTruthy();
       expect(screen.queryByTestId('global-resubscribe')).toBeNull();
       expect(screen.queryByRole('button')).toBeNull();
+    });
+  });
+
+  describe('stale link (canResubscribe: false)', () => {
+    beforeEach(() => {
+      api.post.mockReset();
+    });
+
+    it('shows the stale-link block instead of Re-subscribe on the all-unsubscribed card', async () => {
+      api.get.mockReset().mockResolvedValue({
+        data: {
+          ...PREFERENCES_WITH_CATEGORY,
+          preferences: { ...PREFERENCES.preferences, globalUnsubscribe: true },
+          canResubscribe: false,
+        },
+      });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      expect(await screen.findByTestId('unsubscribe-stale-link-block')).toBeTruthy();
+      expect(screen.getByText("This link is from an older email, so it can't turn emails back on.")).toBeTruthy();
+      expect(screen.getByText('Or use the unsubscribe link in a newer email from us.')).toBeTruthy();
+      expect(screen.queryByTestId('global-resubscribe')).toBeNull();
+    });
+
+    it('shows the notice above the category list when some categories are unsubscribed, dropping only their resubscribe button', async () => {
+      api.get.mockReset().mockResolvedValue({
+        data: {
+          email: 'reader@example.com',
+          preferences: { unsubscribedCategories: [EmailCategory.MARKETING], globalUnsubscribe: false },
+          categories: [EmailCategory.MARKETING, EmailCategory.PRODUCT_UPDATE],
+          canResubscribe: false,
+        },
+      });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      const notice = await screen.findByTestId('unsubscribe-stale-link-notice');
+      expect(notice.getAttribute('role')).toBe('status');
+      expect(
+        screen.getByText(
+          'This link is from an older email, so it can only unsubscribe. To get emails back, open Settings or use a newer email.'
+        )
+      ).toBeTruthy();
+      expect(screen.getByTestId('unsubscribed-chip-marketing')).toBeTruthy();
+      expect(screen.queryByTestId('resubscribe-marketing')).toBeNull();
+      expect(screen.queryByTestId('unsubscribe-marketing')).toBeNull();
+      expect(screen.getByTestId('unsubscribe-product_update')).toBeTruthy();
+    });
+
+    it('shows no notice when nothing is unsubscribed, even on a stale link', async () => {
+      api.get.mockReset().mockResolvedValue({ data: { ...PREFERENCES_WITH_CATEGORY, canResubscribe: false } });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      await screen.findByText('Marketing');
+      expect(screen.queryByTestId('unsubscribe-stale-link-notice')).toBeNull();
+    });
+
+    it('brings the Re-subscribe buttons back and removes the notice after unsubscribing through a stale link', async () => {
+      api.get.mockReset().mockResolvedValue({
+        data: {
+          email: 'reader@example.com',
+          preferences: { unsubscribedCategories: [EmailCategory.MARKETING], globalUnsubscribe: false },
+          categories: [EmailCategory.MARKETING, EmailCategory.PRODUCT_UPDATE],
+          canResubscribe: false,
+        },
+      });
+      api.post.mockResolvedValue({
+        data: { success: true, message: 'You have been unsubscribed from Product updates.' },
+      });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      await screen.findByTestId('unsubscribe-stale-link-notice');
+      fireEvent.click(screen.getByTestId('unsubscribe-product_update'));
+
+      await waitFor(() => expect(screen.queryByTestId('unsubscribe-stale-link-notice')).toBeNull());
+      expect(screen.getByTestId('resubscribe-marketing')).toBeTruthy();
+      expect(screen.getByTestId('resubscribe-product_update')).toBeTruthy();
+    });
+
+    it('renders Open Settings as a real link to Settings', async () => {
+      api.get.mockReset().mockResolvedValue({
+        data: {
+          ...PREFERENCES_WITH_CATEGORY,
+          preferences: { ...PREFERENCES.preferences, globalUnsubscribe: true },
+          canResubscribe: false,
+        },
+      });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      const link = await screen.findByTestId('stale-link-settings');
+      expect(link.tagName).toBe('A');
+      expect(link.getAttribute('href')).toBe('/profile?tab=settings');
+    });
+
+    it('lets the suppressed card still win over the stale-link notice', async () => {
+      api.get.mockReset().mockResolvedValue({
+        data: {
+          ...PREFERENCES_WITH_CATEGORY,
+          preferences: {
+            ...PREFERENCES.preferences,
+            globalUnsubscribe: true,
+            suppression: { reason: 'bounce', at: '2026-01-02T00:00:00.000Z' },
+          },
+          canResubscribe: false,
+        },
+      });
+      await openLink('/email/unsubscribe#token=good-token');
+
+      expect(await screen.findByText('Emails to this address are stopped')).toBeTruthy();
+      expect(screen.queryByTestId('unsubscribe-stale-link-block')).toBeNull();
+      expect(screen.queryByTestId('unsubscribe-stale-link-notice')).toBeNull();
     });
   });
 });

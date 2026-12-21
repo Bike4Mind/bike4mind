@@ -74,6 +74,20 @@ export interface MediaContext {
   listVideoModels(): Promise<VideoModel[]>;
   /** Records and follows a created video job. Absent where nothing can follow one. */
   videoJobs?: Pick<VideoJobScheduler, 'track'>;
+  /**
+   * An image the user attached in THIS conversation, by the stored path its attached-image-file
+   * note gives, its id or its name; null when the conversation holds none. Absent where there is
+   * no attachment store.
+   */
+  attachedImage?(reference: string): Promise<AttachedImage | null>;
+}
+
+/** An attached image as the attachment store holds it: the stored file has no extension, so the type comes from its record. */
+export interface AttachedImage {
+  name: string;
+  path: string;
+  mediaType: string;
+  size: number;
 }
 
 /**
@@ -833,8 +847,6 @@ export interface SpawnSuggestionHost {
 
 /** What the user is asked to allow before a tool runs, for tools that declare `approval`. */
 export interface ApprovalPrompt {
-  /** An outside-sandbox run of a directly named script confirmed written in this chat. */
-  sessionScriptOutside?: true;
   /** Shown to the user verbatim. */
   detail: string;
   /** Effects that hold for the call as a whole, not for one sub-command. */

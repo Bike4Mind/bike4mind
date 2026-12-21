@@ -231,7 +231,7 @@ fun AppRoot(
                 SignInScreen(app = app, graph = graph, signInError = signInError)
             }
             deletion != null -> ScreenScope(key = Screen.Restore(graph)) {
-                AccountRestoreScreen(graph = graph, scheduledFor = deletion?.scheduledFor)
+                AccountRestoreRoute(graph = graph, scheduledFor = deletion?.scheduledFor)
             }
             openSettings == DELETE_ACCOUNT -> ScreenScope(key = Screen.DeleteAccount(graph)) {
                 BackHandler { openSettings = SETTINGS }
@@ -269,7 +269,7 @@ fun AppRoot(
             }
             openStudio -> ScreenScope(key = Screen.Studio(graph)) {
                 BackHandler { openStudio = false }
-                MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
+                MediaGalleryRoute(graph = graph, onBack = { openStudio = false })
             }
             else -> panes.Panes {
                 ListDetailLayout(twoPane = twoPane, list = { Sessions() }, detail = shownChat?.let { chat -> { Chat(chat) } })

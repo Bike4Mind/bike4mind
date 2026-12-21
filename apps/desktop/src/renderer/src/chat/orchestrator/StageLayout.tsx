@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { MIN_PANE_FRACTION, resizePanes, type OrchestratorLayout, type OrchestratorPane } from './orchestratorLayout';
-import { ORCHESTRATOR_VIEW_INFO } from './ViewSwitcher';
+import { ORCHESTRATOR_VIEW_INFO } from './viewInfo';
 
 /** One arrow-key press on a resize handle, as a fraction of the stage. */
 export const RESIZE_KEY_STEP = 0.05;

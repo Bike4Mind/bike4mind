@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, type ComponentProps } from 'react';
+import type { ComponentProps } from 'react';
+import { act } from './lazyPanel.testHelper';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatSession, ChatSessionMode, ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
@@ -436,5 +437,45 @@ describe('places on the rail', () => {
     await act(async () => el('place-rail-agents-btn').click());
     await act(async () => el('place-rail-chat-btn').click());
     expect(find('chat-session-item')).not.toBeNull();
+  });
+});
+
+describe('the Files place', () => {
+  function dropFile(target: HTMLElement, types = ['dragenter', 'drop']) {
+    const dataTransfer = { types: ['Files'], files: [new File(['hi'], 'notes.txt', { type: 'text/plain' })] };
+    for (const type of types) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+      target.dispatchEvent(event);
+    }
+  }
+
+  it('labels the slot Files, opens All files, and uploads a drop instead of attaching it', async () => {
+    const upload = vi.fn(async () => ({ ok: true, uploads: [] }));
+    Object.assign(window.b4m, {
+      accountFiles: quietBridge({ list: async () => ({ ok: true, files: [], nextCursor: null }), upload }),
+      files: quietBridge({ pathFor: () => '/tmp/notes.txt' }),
+    });
+    await mount({ place: 'library' });
+    expect(el('place-rail-library-btn').getAttribute('aria-label')).toBe('Files');
+    expect(el('library-filter-files-btn').parentElement?.getAttribute('aria-current')).toBe('true');
+    await act(async () => dropFile(el('files-place')));
+    expect(upload).toHaveBeenCalledExactlyOnceWith([{ source: 'path', path: '/tmp/notes.txt' }]);
+  });
+
+  it('does nothing with a drop in Generated media', async () => {
+    const upload = vi.fn(async () => ({ ok: true, uploads: [] }));
+    Object.assign(window.b4m, {
+      accountFiles: quietBridge({ upload }),
+      files: quietBridge({ pathFor: () => '/tmp/a' }),
+      library: quietBridge({ page: async () => ({ items: [], nextCursor: null }) }),
+    });
+    await mount({ place: 'library' });
+    act(() => el('library-filter-image-btn').click());
+    // A drop always clears the overlay, so only a drag that has not dropped yet shows whether drops are on.
+    await act(async () => dropFile(el('chat-shell-navigation'), ['dragenter']));
+    expect(find('chat-drop-overlay')).toBeNull();
+    await act(async () => dropFile(el('chat-shell-navigation'), ['drop']));
+    expect(upload).not.toHaveBeenCalled();
   });
 });

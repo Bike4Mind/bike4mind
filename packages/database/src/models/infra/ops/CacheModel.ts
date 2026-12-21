@@ -518,6 +518,57 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
   async releaseLease(key: string, holderId: string): Promise<void> {
     await this.model.updateOne({ key }, { $pull: { 'result.holders': { id: holderId } } });
   }
+
+  /**
+   * Reserves the next evenly spaced slot on a shared pacing key (GCRA): slots are at least
+   * `intervalMs` apart across every caller, so any rolling window holds at most its share. A slot
+   * further than `maxWaitMs` out is refused without being taken. Times come from the server's
+   * $$NOW, so callers on different hosts agree; `waitMs` is how long the caller should sleep.
+   */
+  async reserveRateSlot(
+    key: string,
+    intervalMs: number,
+    maxWaitMs: number
+  ): Promise<{ granted: boolean; slotAt: Date; waitMs: number }> {
+    const pipeline = [
+      {
+        $set: {
+          result: {
+            $let: {
+              vars: { next: { $max: ['$$NOW', { $ifNull: ['$result.next', '$$NOW'] }] } },
+              in: {
+                $cond: [
+                  { $lte: [{ $subtract: ['$$next', '$$NOW'] }, maxWaitMs] },
+                  { next: { $add: ['$$next', intervalMs] }, slotAt: '$$next', granted: true, at: '$$NOW' },
+                  { next: '$$next', slotAt: '$$next', granted: false, at: '$$NOW' },
+                ],
+              },
+            },
+          },
+        },
+      },
+      { $set: { expiresAt: { $add: ['$result.next', 60_000] } } },
+    ];
+    const attempt = () => {
+      // update-validators-off: native-driver aggregation pipeline update, which Mongoose cannot validate
+      return this.model.collection.findOneAndUpdate({ key }, pipeline, { upsert: true, returnDocument: 'after' });
+    };
+    let doc;
+    try {
+      doc = await attempt();
+    } catch (err) {
+      // Two first-ever reservations raced on the upsert; the loser's retry now finds the row.
+      if ((err as { code?: number }).code !== 11000) throw err;
+      doc = await attempt();
+    }
+    const result = doc?.result as { granted?: boolean; slotAt?: Date; at?: Date } | undefined;
+    if (!result?.slotAt || !result.at) throw new Error(`Invalid rate slot result from MongoDB for key: ${key}`);
+    return {
+      granted: result.granted === true,
+      slotAt: result.slotAt,
+      waitMs: Math.max(0, result.slotAt.getTime() - result.at.getTime()),
+    };
+  }
 }
 
 // minimize: false so a cache hit (findOne -> toJSON) returns `result` as stored; the default drops

@@ -145,7 +145,7 @@ export interface DecisionInput {
    */
   namedSite?: boolean;
   sandboxEscapeRule?: string;
-  sessionScriptOutsideRule?: string;
+  outsideSandboxRule?: string;
   outboundWriteRule?: string;
 }
 
@@ -193,8 +193,8 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
     return settled ? { verdict: 'allow', step: 'chat-allowance', effect } : { verdict: 'ask', step: 'floor', effect };
   }
   if (asksByRule) return { verdict: 'ask', step: 'ask-rule', effect, rule: part.rule?.text };
-  if (input.sessionScriptOutsideRule && (effect === 'session-code-outside' || effect === 'escape')) {
-    return { verdict: 'allow', step: 'allow-rule', effect, rule: input.sessionScriptOutsideRule };
+  if (input.outsideSandboxRule && (effect === 'session-code-outside' || effect === 'escape')) {
+    return { verdict: 'allow', step: 'allow-rule', effect, rule: input.outsideSandboxRule };
   }
   if (input.sandboxEscapeRule && effect === 'escape') {
     return { verdict: 'allow', step: 'allow-rule', effect, rule: input.sandboxEscapeRule };

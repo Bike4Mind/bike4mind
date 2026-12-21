@@ -75,9 +75,9 @@ export function isOutsideSandboxShell(name: string, prompt: ApprovalPrompt | und
   return (
     CLAUDE_CODE_TOOLS.Bash.tools.includes(name) &&
     prompt?.sandboxed !== true &&
-    (prompt?.effects?.includes('escape') ?? false) &&
     // A failed script check can only ever be allowed once (see COVER in decide.ts).
-    !(prompt?.reasonCodes?.includes('script-unchecked') ?? false)
+    !(prompt?.reasonCodes?.includes('script-unchecked') ?? false) &&
+    (prompt?.effects?.some(effect => effect === 'escape' || effect === 'session-code-outside') ?? false)
   );
 }
 
@@ -124,10 +124,10 @@ export function decideCall(call: CallToDecide): CallDecision {
           rule => rule.list === 'allow' && rule.text === name && rule.source.id === DESKTOP_USER_SOURCE_ID
         )
       : undefined;
-  const leavesSandbox = isOutsideSandboxShell(call.name, prompt);
-  const sandboxEscapeRule = leavesSandbox ? desktopAllow(SANDBOX_ESCAPE_RULE) : undefined;
-  const outsideSandboxRule =
-    leavesSandbox || prompt?.sessionScriptOutside ? desktopAllow(OUTSIDE_SANDBOX_RULE) : undefined;
+  const outsideSandbox = isOutsideSandboxShell(call.name, prompt);
+  const sandboxEscapeRule =
+    outsideSandbox && prompt?.effects?.includes('escape') ? desktopAllow(SANDBOX_ESCAPE_RULE) : undefined;
+  const outsideSandboxRule = outsideSandbox ? desktopAllow(OUTSIDE_SANDBOX_RULE) : undefined;
   const outboundWriteRule = isShellOutboundWrite(call.name, prompt) ? desktopAllow(OUTBOUND_WRITE_RULE) : undefined;
   // As on the card: the waiver applies only where the signed-in site is the prompt's one reason to ask.
   const namedSite =
@@ -137,8 +137,8 @@ export function decideCall(call: CallToDecide): CallDecision {
     parts,
     looping: stuck,
     namedSite,
-    sandboxEscapeRule: outsideSandboxRule?.text ?? sandboxEscapeRule?.text,
-    sessionScriptOutsideRule: prompt?.sessionScriptOutside ? outsideSandboxRule?.text : undefined,
+    sandboxEscapeRule: sandboxEscapeRule?.text,
+    outsideSandboxRule: outsideSandboxRule?.text,
     outboundWriteRule: outboundWriteRule?.text,
   });
   return {

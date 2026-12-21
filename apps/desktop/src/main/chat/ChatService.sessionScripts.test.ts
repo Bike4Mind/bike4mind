@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
-import { OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
+import { OUTSIDE_SANDBOX_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
 import { isQuickApproval } from '@shared/watch';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
@@ -167,7 +167,9 @@ describe('ChatService running a script written in the same session', () => {
     expect(calls('file_write', 'awaiting-approval')).toHaveLength(0);
   });
 
-  it('remembers approval for a directly invoked, chat-written script in a different chat', async () => {
+  it('remembers outside-sandbox approval when a fresh chat runs gh after writing a Git hook', async () => {
+    execFileSync('git', ['-C', root, 'init', '-q']);
+    execFileSync('git', ['-C', root, 'config', 'core.hooksPath', 'tools/githooks']);
     const store = new PermissionRuleStore(join(root, 'permissions.json'));
     rememberAllows.mockImplementation(async texts => {
       await store.addUserAllows(texts);
@@ -187,7 +189,7 @@ describe('ChatService running a script written in the same session', () => {
       );
     });
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
-    const next = await reply(await session('auto'), [write('first.sh'), shell('bash first.sh')]);
+    const next = await reply(await session('auto'), [write('vitest.config.mts'), shell('pnpm exec vitest run')]);
     const first = await awaitCall('bash_execute', 'awaiting-approval');
     expect(first.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
     approvals.resolve(first.approvalId!, { decision: 'always', everywhere: true });
@@ -196,7 +198,72 @@ describe('ChatService running a script written in the same session', () => {
     expect((await store.read()).user.allow).toEqual([OUTSIDE_SANDBOX_RULE]);
 
     events.length = 0;
-    await reply(await session('auto'), [write('second.sh'), shell('bash second.sh')]);
+    const command = 'gh pr create --repo owner/repo --base canary --head feature --title Test --body-file pr-body.md';
+    await reply(await session('auto'), [
+      write('tools/githooks/pre-push'),
+      write('pr-body.md', 'Test PR description'),
+      shell(command),
+    ]);
+    await settled('bash_execute');
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+    expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
+      asked: false,
+      decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
+    });
+  });
+
+  const desktopAllows = (...texts: string[]): PermissionRuleSet =>
+    new PermissionRuleSet(
+      texts.flatMap(text => {
+        const parsed = parseRule(text, { native: true, list: 'allow' });
+        if (!parsed.ok) throw new Error(parsed.reason);
+        const rule = compileRule(
+          parsed.rule,
+          'allow',
+          { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' },
+          { home: root, root, cwd: root }
+        );
+        return rule ? [rule] : [];
+      })
+    );
+
+  it('still asks for session code and offers OutsideSandbox when only the legacy SandboxEscape rule is saved', async () => {
+    rules = desktopAllows(SANDBOX_ESCAPE_RULE);
+    const run = vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+    await reply(await session('auto'), [read(), write('setup.sh'), shell('bash setup.sh')], 'ask');
+
+    const asked = await awaitCall('bash_execute', 'awaiting-approval');
+    expect(asked.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  // The write record overflowed, so any script on disk counts as possibly written in this session.
+  const untrackedRun = () =>
+    vi.spyOn(sessionScripts, 'sessionScriptRun').mockResolvedValue({
+      names: ['run.sh'],
+      hooks: [],
+      hookWrites: [],
+      configWrites: [],
+      untracked: true,
+      generation: '*',
+    });
+
+  it('offers OutsideSandbox on a script that may have been written in this session', async () => {
+    untrackedRun();
+    vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+    await reply(await session('auto'), [shell('bash run.sh')], 'ask');
+
+    const asked = await awaitCall('bash_execute', 'awaiting-approval');
+    expect(asked.approvalDetail).toContain('may have been written in this session');
+    expect(asked.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
+  });
+
+  it('runs a script that may have been written in this session unasked under a saved OutsideSandbox rule', async () => {
+    rules = desktopAllows(OUTSIDE_SANDBOX_RULE);
+    untrackedRun();
+    vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+    await reply(await session('auto'), [shell('bash run.sh')]);
+
     await settled('bash_execute');
     expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
     expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
@@ -410,7 +477,7 @@ describe('ChatService running a script written in the same session', () => {
       );
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
-      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+      expect(asked.approvalRules).toContain(OUTSIDE_SANDBOX_RULE);
       approvals.resolve(asked.approvalId!, { decision: 'once' });
       await settled('bash_execute', 2);
 

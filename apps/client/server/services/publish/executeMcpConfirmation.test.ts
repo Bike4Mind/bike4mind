@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACCOUNT_TRUST_REQUIRED_ERROR_CODE, ApiKeyScope, HTTPError } from '@bike4mind/common';
+import { ACCOUNT_TRUST_REQUIRED_ERROR_CODE, ApiKeyScope, ConflictError, HTTPError } from '@bike4mind/common';
 import { MCP_CONFIRMATION_OPERATIONS } from '@bike4mind/database/models/content/McpConfirmationModel';
 
 const m = vi.hoisted(() => ({
@@ -38,6 +38,9 @@ const m = vi.hoisted(() => ({
   replayAgentRun: vi.fn(),
   assertAiAccess: vi.fn(),
   untrustedLimits: vi.fn(),
+  assertFunctionsEnabled: vi.fn(),
+  deleteCallableFunction: vi.fn(),
+  replayLakeFile: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -65,6 +68,11 @@ vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: (user: unknown
 vi.mock('@server/sessions/deleteOwnSession', () => ({ deleteOwnSession: m.deleteOwnSession }));
 vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: m.assertAiAccess }));
 vi.mock('./agentRunConfirmation', () => ({ replayAgentRunConfirmation: m.replayAgentRun }));
+vi.mock('@server/callableFunctions/publicFunctions', () => ({ assertFunctionsEnabled: m.assertFunctionsEnabled }));
+vi.mock('@bike4mind/server-utils/callableFunctions/registry', () => ({
+  deleteCallableFunction: m.deleteCallableFunction,
+}));
+vi.mock('./lakeFileConfirmation', () => ({ replayLakeFileConfirmation: m.replayLakeFile }));
 vi.mock('./annotations', () => ({ createAnnotation: m.createAnnotation, updateAnnotation: m.updateAnnotation }));
 vi.mock('./managePublishedPages', () => ({
   updatePublishedPage: m.updatePublishedPage,
@@ -348,7 +356,7 @@ describe('approveMcpConfirmation', () => {
         expect(m.buildResolver).toHaveBeenCalledWith({
           user: ownerUser,
           logger,
-          apiKeyInfo: { keyId: 'key-1', scopes: freshKey.scopes, ownerUntrusted: false },
+          apiKeyInfo: { keyId: 'key-1', scopes: freshKey.scopes, exposureCeiling: 'private', ownerUntrusted: false },
         }),
     ],
     [
@@ -456,10 +464,9 @@ describe('approveMcpConfirmation', () => {
   );
 
   it('has a replay case for every operation', () => {
-    // deleteSession and startAgentExecution are not publish actions; their replays are covered in their own describes.
-    expect([...OPS.map(([op]) => op), 'deleteSession', 'startAgentExecution'].sort()).toEqual(
-      [...MCP_CONFIRMATION_OPERATIONS].sort()
-    );
+    // These are not publish actions; their replays are covered in their own describes.
+    const own = ['deleteSession', 'startAgentExecution', 'deleteFunction', 'addDataLakeFile'];
+    expect([...OPS.map(([op]) => op), ...own].sort()).toEqual([...MCP_CONFIRMATION_OPERATIONS].sort());
   });
 
   it.each([
@@ -584,7 +591,7 @@ describe('approveMcpConfirmation for an agent run', () => {
     explicitScopeOnly: true,
   };
 
-  it('checks current outbound trust and starts the frozen run as the key', async () => {
+  it('checks current outbound trust and starts the frozen run as the key, ceiling included', async () => {
     m.validateById.mockResolvedValue(chatKey);
     m.replayAgentRun.mockResolvedValue({ execution_id: 'run-1', session_id: 'sess-1' });
     rows(runRow());
@@ -603,6 +610,7 @@ describe('approveMcpConfirmation for an agent run', () => {
         billingOwnerType: 'user',
         organizationId: undefined,
         explicitScopeOnly: true,
+        exposureCeiling: 'private',
         ownerUntrusted: false,
       },
       logger
@@ -695,7 +703,110 @@ describe('approveMcpConfirmation for an agent run', () => {
   });
 });
 
+describe('approveMcpConfirmation for a function delete', () => {
+  const FN = '64b7f0c2a1b2c3d4e5f60718';
+  const fnRow = (over: Row = {}) =>
+    row({
+      operation: 'deleteFunction',
+      publicId: null,
+      frozen: { params: { functionId: FN } },
+      allowanceActionId: null,
+      ...over,
+    });
+
+  it('deletes the function as its owner, past no outbound gate, and records it', async () => {
+    m.validateById.mockResolvedValue({ ...freshKey, scopes: ['functions:author'] });
+    rows(fnRow());
+    m.repo.claim.mockResolvedValue(fnRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.assertFunctionsEnabled).toHaveBeenCalledWith(expect.objectContaining({ id: OWNER }));
+    expect(m.deleteCallableFunction).toHaveBeenCalledWith(expect.objectContaining({ id: OWNER }), FN);
+    expect(m.assertOutbound).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'approved', result: { function_id: FN } });
+  });
+
+  it('fails with credential_revoked when the key lost functions:author, deleting nothing', async () => {
+    m.validateById.mockResolvedValue({ ...freshKey, scopes: ['functions:invoke'] });
+    rows(fnRow());
+    m.repo.claim.mockResolvedValue(fnRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.deleteCallableFunction).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ status: 'failed', errorCode: 'credential_revoked' })
+    );
+  });
+});
+
+describe('approveMcpConfirmation for a lake file add', () => {
+  const params = { lakeId: 'lake-1', fileId: 'file-1', audience: 'frozen reader configuration' };
+  const lakeRow = (over: Row = {}) =>
+    row({ operation: 'addDataLakeFile', publicId: null, frozen: { params }, allowanceActionId: null, ...over });
+
+  it('replays the add as the key and records the membership', async () => {
+    m.validateById.mockResolvedValue({ ...freshKey, scopes: ['datalake:write'] });
+    const added = { lake_id: 'lake-1', file_id: 'file-1', file_count: 2, total_size_bytes: 9 };
+    m.replayLakeFile.mockResolvedValue(added);
+    rows(lakeRow());
+    m.repo.claim.mockResolvedValue(lakeRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.replayLakeFile).toHaveBeenCalledWith(
+      expect.objectContaining({ id: OWNER }),
+      params,
+      expect.objectContaining({ keyId: 'key-1' }),
+      logger
+    );
+    expect(m.assertOutbound).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(ID, { status: 'approved', result: added });
+  });
+
+  it('records a stale approval without marking it approved', async () => {
+    m.validateById.mockResolvedValue({ ...freshKey, scopes: ['datalake:write'] });
+    m.replayLakeFile.mockRejectedValue(
+      new ConflictError('The lake audience changed', { errorCode: 'confirmation_stale' })
+    );
+    rows(lakeRow());
+    m.repo.claim.mockResolvedValue(lakeRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.repo.settle).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ status: 'failed', errorCode: 'confirmation_stale' })
+    );
+  });
+
+  it('fails with credential_revoked when the key lost datalake:write, adding nothing', async () => {
+    m.validateById.mockResolvedValue({ ...freshKey, scopes: ['datalake:read'] });
+    rows(lakeRow());
+    m.repo.claim.mockResolvedValue(lakeRow({ status: 'executing' }));
+
+    await approveMcpConfirmation(ID, OWNER, logger);
+
+    expect(m.replayLakeFile).not.toHaveBeenCalled();
+    expect(m.repo.settle).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ status: 'failed', errorCode: 'credential_revoked' })
+    );
+  });
+});
+
 describe('loadMcpConfirmation', () => {
+  it.each([
+    ['deleteFunction', ApiKeyScope.FUNCTIONS_AUTHOR, ApiKeyScope.ARTIFACTS_PUBLISH],
+    ['addDataLakeFile', ApiKeyScope.DATALAKE_WRITE, ApiKeyScope.FUNCTIONS_AUTHOR],
+  ])('lets the requesting key poll %s only with its own scope', async (operation, scope, other) => {
+    rows(row({ operation, status: 'approved', result: {} }));
+    await expect(loadMcpConfirmation(ID, keyAccess('key-1', [scope]))).resolves.toMatchObject({ status: 'approved' });
+    await expect(loadMcpConfirmation(ID, keyAccess('key-1', [other]))).rejects.toMatchObject({ statusCode: 403 });
+  });
+
   it.each([ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE])(
     'lets the requesting key with %s poll an agent run',
     async scope => {

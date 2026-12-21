@@ -1,5 +1,5 @@
 import { isWebToolCallId } from '@shared/claudeImport';
-import { useState, type MouseEvent } from 'react';
+import { Suspense, useState, type MouseEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import ButtonGroup from '@mui/joy/ButtonGroup';
@@ -53,7 +53,8 @@ import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
 import { signedInSiteOf } from '@shared/signedInSite';
 import { VideoJobsForCall } from './VideoJobCard';
-import { PRODUCTION_ASSEMBLE_TOOL_NAME, ProductionCutCard } from './studio/productions/ProductionCutCard';
+import { PRODUCTION_ASSEMBLE_TOOL_NAME } from './studio/productions/productionNavigation';
+import { lazyPanel } from './lazyPanel';
 import { WebResultCount, WebToolDetail, useWebSearchHits } from './WebResults';
 import {
   diffTotals,
@@ -67,6 +68,10 @@ import {
   type DiffTotals,
   type ToolCallGroup,
 } from './toolRows';
+
+const ProductionCutCard = lazyPanel(() =>
+  import('./studio/productions/ProductionCutCard').then(m => m.ProductionCutCard)
+);
 
 /** Tools that spend credits on the server rather than doing something to this machine. */
 function isGeneration(name: string): boolean {
@@ -225,7 +230,7 @@ const DESKTOP_SHELL_RULE_COPY = {
   [OUTBOUND_WRITE_RULE]: { label: 'Always allow sending data', scope: 'outbound shell writes to any host or service' },
   [OUTSIDE_SANDBOX_RULE]: {
     label: 'Always allow outside the sandbox',
-    scope: 'runs outside the sandbox, including directly invoked scripts written in a chat',
+    scope: 'runs outside the sandbox, including scripts, configs and Git hooks a chat set up',
   },
 };
 
@@ -1189,7 +1194,11 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
             />
           )}
           {call.name === GENERATE_VIDEO_TOOL_NAME && <VideoJobsForCall callId={call.id} />}
-          {call.name === PRODUCTION_ASSEMBLE_TOOL_NAME && call.status === 'done' && <ProductionCutCard call={call} />}
+          {call.name === PRODUCTION_ASSEMBLE_TOOL_NAME && call.status === 'done' && (
+            <Suspense fallback={null}>
+              <ProductionCutCard call={call} />
+            </Suspense>
+          )}
         </Box>
       ))}
     </Box>

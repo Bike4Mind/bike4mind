@@ -23,8 +23,13 @@ import {
   campaignUnsubscribePageUrl,
 } from '@bike4mind/server-utils/email/campaignUnsubscribe';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
+import {
+  acquireSendSlot,
+  CAMPAIGN_RATE_SHARE,
+  EMAIL_PUBLISH_RATE_KEY,
+} from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
 import { gearLinkVariables, resolveUnknownGearLinks } from '@bike4mind/server-utils/gearPromotions/campaignPools';
-import { SQSBatchResponse } from 'aws-lambda';
+import type { Context, SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
 const BatchPayload = z.object({
@@ -42,8 +47,19 @@ const RETRY_DELAY_MS = 1000; // 1 second delay between retries
 // An attempt's send lease (ms). Longer than the emailBatchQueue Lambda timeout, and the queue's visibility
 // timeout must cover timeout + lease (both in infra/emailMarketing.ts).
 export const SEND_LEASE_MS = 150_000;
+// The furthest out a publish slot is taken; also capped by the invocation's remaining time.
+const PUBLISH_SLOT_MAX_WAIT_MS = 20_000;
+// Time kept back from slot waits for the publishes, status writes and the reconciliation (ms).
+const INVOCATION_TAIL_MS = 30_000;
 
 type AttemptOutcome = 'sent' | 'failed' | 'busy' | 'skipped';
+
+/** Longest slot wait this invocation can still afford; 0 or less means stop taking slots. */
+function publishWaitBudgetMs(context: Partial<Context> | undefined): number {
+  const remaining =
+    typeof context?.getRemainingTimeInMillis === 'function' ? context.getRemainingTimeInMillis() : Infinity;
+  return Math.min(PUBLISH_SLOT_MAX_WAIT_MS, remaining - INVOCATION_TAIL_MS);
+}
 
 export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, context, logger) => {
   // Process all SQS records in this invocation (supports batch processing). The queue is
@@ -110,10 +126,15 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       let unresolvedCount = 0;
 
       for (let i = 0; i < openAttempts.length; i += PARALLEL_SEND_SIZE) {
+        const publishMaxWaitMs = publishWaitBudgetMs(context);
+        if (publishMaxWaitMs <= 0) {
+          unresolvedCount += openAttempts.length - i;
+          break;
+        }
         const chunk = openAttempts.slice(i, i + PARALLEL_SEND_SIZE);
 
         const results = await Promise.allSettled(
-          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, gearLinks))
+          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs, gearLinks))
         );
 
         for (const result of results) {
@@ -137,7 +158,8 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       await reconcileEmailJob(jobId);
 
       if (unresolvedCount > 0) {
-        // Redelivery picks the unresolved attempts up again (see claimForSend).
+        // Redeliver the original record. Attempts that already published are skipped on the next
+        // invocation, and SQS bounds retries for batches that repeatedly run out of time or fail.
         throw new Error(`${unresolvedCount} attempt(s) unresolved in this batch`);
       }
     } catch (error) {
@@ -161,6 +183,7 @@ async function processAttempt(
   template: IEmailTemplateDocument,
   sender: { from?: string; replyTo?: string },
   logger: { error: (msg: string) => void; info: (msg: string) => void },
+  publishMaxWaitMs: number,
   gearLinks: Record<string, string> = {}
 ): Promise<AttemptOutcome> {
   const startRetryCount = attempt.retryCount || 0;
@@ -194,6 +217,14 @@ async function processAttempt(
   );
 
   const finalSubject = attempt.testSubjectIndicator ? `[TEST] ${rendered.subject}` : rendered.subject;
+
+  // Pace before the claim so a deferred attempt holds no lease. The bounded number of consumers
+  // normally lets every attempt take a slot; any refusal leaves the original record for redelivery.
+  await acquireSendSlot({
+    key: EMAIL_PUBLISH_RATE_KEY,
+    maxWaitMs: publishMaxWaitMs,
+    rateShare: CAMPAIGN_RATE_SHARE,
+  });
 
   // Written before the publish because the worker's outcome write can land before markQueued.
   const now = new Date();

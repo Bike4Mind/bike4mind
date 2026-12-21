@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { findOnPath, resolveUserPath } from '../../tools/userPath';
+import { findOnPath, resolveLoginShellVariables, resolveUserPath } from '../../tools/userPath';
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const NPX_CHECK_TIMEOUT_MS = 30_000;
@@ -82,7 +82,8 @@ export async function runHyperframes(
   opts.signal.throwIfAborted();
   const cli = await findHyperframes();
   if (!cli) throw new Error(HYPERFRAMES_NOT_INSTALLED);
-  const path = await resolveUserPath();
+  // Login-shell variables carry settings like HYPERFRAMES_PYTHON (the venv Kokoro TTS runs in), which a Finder launch never sees.
+  const [login, path] = await Promise.all([resolveLoginShellVariables(), resolveUserPath()]);
   return new Promise((resolve, reject) => {
     execFile(
       cli.command,
@@ -94,7 +95,7 @@ export async function runHyperframes(
         // SIGTERM, not SIGKILL: the CLI stops the browser and encoder it started when it is asked to.
         killSignal: 'SIGTERM',
         maxBuffer: MAX_BUFFER,
-        env: { ...process.env, PATH: path },
+        env: { ...login, ...process.env, PATH: path },
         windowsHide: true,
       },
       (error, stdout, stderr) => {

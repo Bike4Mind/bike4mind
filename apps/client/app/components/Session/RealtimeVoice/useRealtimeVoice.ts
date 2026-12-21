@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { Conversation } from '@elevenlabs/client';
 import type { DisconnectionDetails, Mode } from '@elevenlabs/client';
-import axios from 'axios';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { MAX_SESSION_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
@@ -24,6 +23,7 @@ import {
 } from './realtimeVoices';
 import { lookUpUserData } from './userDataLookup';
 import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
+import { formatVoiceStartError } from './voiceStartError';
 
 interface SessionsResponse {
   sessionId: string;
@@ -215,14 +215,6 @@ function settleOnPageHide(): void {
   settleHoldAsPageCloses(liveSessionId);
 }
 
-function formatStartError(err: unknown): string {
-  if (axios.isAxiosError(err)) {
-    const data = err.response?.data as { error?: string } | undefined;
-    if (data?.error) return data.error;
-  }
-  return 'Could not start the call. Try again.';
-}
-
 function formatConnectError(err: unknown): string {
   const name = (err as { name?: string })?.name;
   if (name === 'NotAllowedError') {
@@ -279,7 +271,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     } catch (err) {
       if (stale()) return;
       endConnectProbe();
-      set({ phase: 'error', errorMessage: formatStartError(err), requesting: false });
+      set({ phase: 'error', errorMessage: formatVoiceStartError(err), requesting: false });
       return;
     }
     // Hung up while the request was out: the hold it opened still has to be settled.

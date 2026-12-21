@@ -11,6 +11,7 @@ import {
   assertDataLakeShareScope,
   assertDataLakeWriteScope,
   assertDataLakeTagWriteScope,
+  apiKeyToolsDeniedFor,
   dataLakeToolsDeniedFor,
   credentialExecutionFields,
 } from './dataLakeScopes';
@@ -167,6 +168,17 @@ describe('dataLakeToolsDeniedFor', () => {
   it('denies nothing to a JWT/browser caller', () => {
     expect(dataLakeToolsDeniedFor({})).toEqual([]);
   });
+
+  it('denies the write tools to an MCP key even when it holds datalake:write', () => {
+    const scopes = [ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE];
+    expect(dataLakeToolsDeniedFor({ apiKeyInfo: { scopes, exposureCeiling: 'private' } })).toEqual([
+      'create_data_lake',
+      'save_content_to_data_lake',
+    ]);
+    expect(apiKeyToolsDeniedFor({ apiKeyInfo: { scopes, exposureCeiling: 'org' } })).toEqual(
+      expect.arrayContaining(['create_data_lake', 'save_content_to_data_lake'])
+    );
+  });
 });
 
 describe('credentialExecutionFields', () => {
@@ -225,6 +237,16 @@ describe('credentialExecutionFields', () => {
 
   it('refuses a credential with no key id rather than recording a session run', () => {
     expect(() => credentialExecutionFields({ keyId: '', scopes: [ApiKeyScope.DATALAKE_WRITE] })).toThrow(/key id/);
+  });
+
+  it('persists the lake-write denial for an MCP key holding datalake:write', () => {
+    expect(
+      credentialExecutionFields({
+        keyId: 'key-1',
+        scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE, ApiKeyScope.READ_FILES],
+        exposureCeiling: 'private',
+      })
+    ).toMatchObject({ scopeDeniedTools: ['create_data_lake', 'save_content_to_data_lake'] });
   });
 
   it('marks a JWT/browser caller as a session', () => {

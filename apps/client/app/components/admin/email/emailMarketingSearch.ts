@@ -15,7 +15,7 @@ export const EMAIL_MARKETING_SEARCH_KEYS = {
 
 export const EMAIL_MARKETING_TAB_PARAMS = Object.values(EMAIL_MARKETING_SEARCH_KEYS);
 
-export const EMAIL_MARKETING_VIEWS = ['templates', 'campaigns'] as const;
+export const EMAIL_MARKETING_VIEWS = ['templates', 'campaigns', 'audience'] as const;
 export type EmailMarketingView = (typeof EMAIL_MARKETING_VIEWS)[number];
 
 export const EMAIL_CAMPAIGN_SECTIONS = ['reward'] as const;

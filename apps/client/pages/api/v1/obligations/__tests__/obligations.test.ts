@@ -57,6 +57,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 import { encodeCursor } from '@server/utils/cursorPagination';
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 import indexHandler from '../index';
 import idHandler from '../[id]';
 
@@ -306,6 +307,18 @@ describe('/api/v1/obligations', () => {
     });
     expect(mocks.addFileToWritableLake).toHaveBeenCalled();
     expect(res._getJSONData().destination).toMatchObject({ lake_id: 'lake-2' });
+  });
+
+  it('refuses an MCP key filing the scan into a lake, and still lets it correct fields', async () => {
+    const mcp = { apiKeyInfo: { scopes: ['ai:chat', 'datalake:write'], exposureCeiling: 'private' } };
+    await expect(
+      call(idHandler, 'PATCH', { ...mcp, validated: { status: 'confirmed' }, validatedParams: { id: ID } })
+    ).rejects.toMatchObject({ statusCode: 403, message: MCP_KEY_LAKE_JOIN_REFUSED });
+    expect(mocks.addFileToWritableLake).not.toHaveBeenCalled();
+    expect(mocks.applyUpdate).not.toHaveBeenCalled();
+
+    await call(idHandler, 'PATCH', { ...mcp, validated: { payee: 'Example Power' }, validatedParams: { id: ID } });
+    expect(mocks.applyUpdate).toHaveBeenLastCalledWith(ID, 'u1', { payee: 'Example Power' });
   });
 
   it('suggests a destination at hand-off only to a caller that can file into it', async () => {

@@ -26,7 +26,8 @@ export function billingRefusal(code: string | null, baseUrl: string, what: strin
 export function startRefusal(res: TransportResponse, ctx: ToolContext, what: string): CallToolResult {
   const body = (res.json ?? {}) as { error?: unknown; errorCode?: unknown };
   const code = typeof body.errorCode === 'string' ? body.errorCode : null;
-  const message = typeof body.error === 'string' && body.error ? body.error : null;
+  // The wrappers below add the closing period, so drop the server's own.
+  const message = typeof body.error === 'string' && body.error ? body.error.replace(/\.+$/, '') : null;
   const billing = billingRefusal(code, ctx.baseUrl, what);
   if (billing) return fail(billing);
   if (res.status === 429) return fail(`Rate limited. Wait a minute, then try again.`);

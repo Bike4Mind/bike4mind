@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { FileEvents } from '@bike4mind/common';
 import { SCOPE_STAGING_ENV_VAR } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { logEventSafe } from '@bike4mind/server-utils/utils/analyticsLog';
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 
 const h = vi.hoisted(() => ({
   signUrl: vi.fn(),
@@ -151,7 +152,12 @@ const makeRes = () => {
 // a real 24-hex ObjectId string rather than a readable slug.
 const FILE_ID = '507f1f77bcf86cd799439011';
 
-const req = (body: unknown, id: string = FILE_ID, userId = 'u1', apiKeyInfo?: { keyId: string; scopes?: string[] }) =>
+const req = (
+  body: unknown,
+  id: string = FILE_ID,
+  userId = 'u1',
+  apiKeyInfo?: { keyId: string; scopes?: string[]; exposureCeiling?: string }
+) =>
   ({
     method: 'PUT',
     user: { id: userId, isAdmin: false },
@@ -429,6 +435,24 @@ describe('PUT /api/files/[id] - scope gate', () => {
     );
 
     expect(h.findByDatalakeTag).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalled();
+  });
+
+  it('refuses an MCP key a tag write, and still lets it rename', async () => {
+    h.findUpdateAccessById.mockResolvedValue(fabFile({ tags: [{ name: 'notes', strength: 1 }] }));
+    const mcpKey = { keyId: 'k', scopes: ['files:write'], exposureCeiling: 'private' };
+    const put = (body: unknown, res: unknown) =>
+      (handler as (req: unknown, res: unknown) => Promise<void>)(req(body, FILE_ID, 'u1', mcpKey), res);
+
+    await expect(put({ tags: [{ name: 'acme-2026', strength: 1 }] }, makeRes().res)).rejects.toMatchObject({
+      statusCode: 403,
+      message: MCP_KEY_LAKE_JOIN_REFUSED,
+    });
+    await expect(put({ primaryTag: 'acme-2026' }, makeRes().res)).rejects.toMatchObject({ statusCode: 403 });
+    expect(h.update).not.toHaveBeenCalled();
+
+    const { res, json } = makeRes();
+    await put({ fileName: 'renamed.txt' }, res);
     expect(json).toHaveBeenCalled();
   });
 

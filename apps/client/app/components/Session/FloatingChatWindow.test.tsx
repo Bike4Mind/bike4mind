@@ -1,6 +1,6 @@
 import React from 'react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
@@ -134,5 +134,94 @@ describe('FloatingChatWindow', () => {
     const state = useSessionLayout.getState();
     expect(state.layout).toBe('floatingChat');
     expect(state.floatingChatMinimized).toBe(false);
+  });
+});
+
+describe('FloatingChatWindow stays inside the browser window', () => {
+  const restoreViewport = { width: window.innerWidth, height: window.innerHeight };
+
+  const setViewport = (width: number, height: number) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height });
+  };
+
+  const renderAt = (position: { x: number; y: number }) => {
+    setSessionLayout({
+      layout: 'floatingChat',
+      floatingChatMinimized: false,
+      floatingChatPosition: position,
+      floatingChatSize: { width: 450, height: 600 },
+    });
+    return render(
+      <Wrapper>
+        <FloatingChatWindow>chat</FloatingChatWindow>
+      </Wrapper>
+    );
+  };
+
+  const stored = () => useSessionLayout.getState().floatingChatPosition;
+
+  beforeEach(() => {
+    setViewport(1440, 900);
+  });
+
+  afterEach(() => {
+    setViewport(restoreViewport.width, restoreViewport.height);
+  });
+
+  // The drag position and every clamp are viewport coordinates, so the window must start at the
+  // viewport's corner and not at its static position right of the sidebar.
+  it('pins the window to the top-left corner of the browser window', () => {
+    renderAt({ x: 990, y: 100 });
+
+    expect(screen.getByTestId('floating-chat-window')).toHaveStyle({ position: 'fixed', top: '0px', left: '0px' });
+  });
+
+  it('keeps a stored x of 990 with its right edge inside 1440px', () => {
+    renderAt({ x: 990, y: 100 });
+
+    expect(stored()).toEqual({ x: 990, y: 100 });
+    expect(stored().x + 450).toBeLessThanOrEqual(1440);
+    expect(screen.getByTestId('floating-chat-window').style.transform).toBe('translate(990px,100px)');
+  });
+
+  it('pulls a stored position past the right and bottom edges back inside 1440 x 900', () => {
+    renderAt({ x: 1200, y: 500 });
+
+    expect(stored()).toEqual({ x: 1440 - 450, y: 900 - 600 });
+  });
+
+  it('stops a header drag at the right edge of the browser window', () => {
+    renderAt({ x: 300, y: 100 });
+    const handle = screen.getByTestId('floating-chat-window').querySelector('.floating-chat-drag-handle');
+    if (!handle) throw new Error('drag handle missing');
+
+    fireEvent.mouseDown(handle, { clientX: 500, clientY: 120 });
+    fireEvent.mouseMove(document, { clientX: 2500, clientY: 120 });
+
+    // Mid-drag, before the drop is persisted and re-clamped.
+    expect(screen.getByTestId('floating-chat-window').style.transform).toBe('translate(990px,100px)');
+
+    fireEvent.mouseUp(document, { clientX: 2500, clientY: 120 });
+
+    expect(stored()).toEqual({ x: 990, y: 100 });
+  });
+
+  it('leaves a position that is already inside alone', () => {
+    renderAt({ x: 300, y: 100 });
+
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+
+    expect(stored()).toEqual({ x: 300, y: 100 });
+  });
+
+  it('still auto-minimizes to the pill below 900px', () => {
+    setViewport(800, 900);
+    renderAt({ x: 100, y: 100 });
+
+    expect(useSessionLayout.getState().floatingChatMinimized).toBe(true);
+    expect(screen.queryByTestId('floating-chat-window')).toBeNull();
   });
 });

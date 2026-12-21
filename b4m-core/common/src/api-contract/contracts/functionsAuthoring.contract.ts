@@ -24,6 +24,7 @@ import {
   UpdateFunctionRequestSchema,
 } from '../../schemas/functionsAuthoring';
 import { FunctionIdParamSchema } from '../../schemas/functionsPublic';
+import { NEEDS_CONFIRMATION_202 } from '../../schemas/mcpConfirmations';
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
 
@@ -203,6 +204,12 @@ export const deleteFunctionContract = defineEndpoint({
   pathParams: FunctionIdParamSchema,
   responses: {
     204: { description: 'Deleted.' },
+    202: {
+      description:
+        'An MCP key or connector asked: nothing was deleted yet. The delete waits for the owner to approve it at ' +
+        '`confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. A connector gets a 403 instead.',
+      schema: NEEDS_CONFIRMATION_202.schema,
+    },
     ...owned,
   },
   codeSample: { ...codeSample, body: {} },

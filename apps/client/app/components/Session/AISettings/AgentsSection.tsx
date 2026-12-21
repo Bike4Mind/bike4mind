@@ -312,6 +312,7 @@ const AgentsSection: React.FC<AgentsSectionProps> = ({ onClose, showMobileHeader
                     height={24}
                     onChange={() => handleAgentToggle(agent)}
                     checked={isAttached}
+                    aria-label={`Attach ${agent.name} to this chat`}
                   />
                 </Box>
               </ToolContainer>

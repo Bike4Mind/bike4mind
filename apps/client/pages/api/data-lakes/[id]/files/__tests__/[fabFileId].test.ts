@@ -5,11 +5,15 @@ const h = vi.hoisted(() => ({
   tx: [] as string[],
   touchIfStable: vi.fn(),
   assertLakeAccessById: vi.fn(),
+  assertLakeAccessWithGrantsById: vi.fn(),
   assertLakeWritable: vi.fn(),
   removeFileFromDataLake: vi.fn(),
   addFileToDataLake: vi.fn(),
   toAccessContext: vi.fn(async () => ({ userId: 'u1', isAdmin: false })),
+  gate: vi.fn(),
 }));
+
+vi.mock('@server/services/publish/lakeFileConfirmation', () => ({ gateMcpKeyLakeAdd: h.gate }));
 
 // baseApi mock: callable chain routed by req.method (same shape as the lifecycle test).
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -30,6 +34,7 @@ vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ requireFeatu
 vi.mock('@bike4mind/services', () => ({
   dataLakeService: {
     assertLakeAccessById: h.assertLakeAccessById,
+    assertLakeAccessWithGrantsById: h.assertLakeAccessWithGrantsById,
     assertLakeWritable: h.assertLakeWritable,
     removeFileFromDataLake: h.removeFileFromDataLake,
     addFileToDataLake: h.addFileToDataLake,
@@ -103,8 +108,12 @@ const makeRes = () => {
   const json = vi.fn();
   return { res: { json, status: vi.fn(() => ({ json })) } as never, json };
 };
-const req = (method: string, query: Record<string, string>, body: unknown = undefined) =>
-  ({ method, query, body }) as never;
+const req = (
+  method: string,
+  query: Record<string, string>,
+  body: unknown = undefined,
+  apiKeyInfo?: { keyId: string; exposureCeiling?: string }
+) => ({ method, query, body, user: { id: 'u1' }, apiKeyInfo, logger: {} }) as never;
 const call = (r: unknown, res: unknown) => (handler as (req: unknown, res: unknown) => Promise<void>)(r, res);
 
 describe('DELETE /api/data-lakes/[id]/files/[fabFileId]', () => {
@@ -252,7 +261,7 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]', () => {
   });
 
   it('adds the file against the RESOLVED lake and returns the service result verbatim', async () => {
-    h.assertLakeAccessById.mockResolvedValue({ id: 'lake-oid-1', slug: 'my-lake' });
+    h.assertLakeAccessWithGrantsById.mockResolvedValue({ lake: { id: 'lake-oid-1', slug: 'my-lake' }, grants: [] });
     const { res, json } = makeRes();
 
     await call(req('POST', { id: 'my-lake', fabFileId: 'f1' }), res);
@@ -267,7 +276,7 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]', () => {
   });
 
   it('wires the removal-record repository and the admission-contract settings repositories', async () => {
-    h.assertLakeAccessById.mockResolvedValue({ id: 'lake-oid-1', slug: 'my-lake' });
+    h.assertLakeAccessWithGrantsById.mockResolvedValue({ lake: { id: 'lake-oid-1', slug: 'my-lake' }, grants: [] });
     const { res } = makeRes();
 
     await call(req('POST', { id: 'my-lake', fabFileId: 'f1' }), res);
@@ -278,8 +287,58 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]', () => {
     expect(adapters.db.scopedSettings).toBeDefined();
   });
 
+  it('runs the MCP-key lake gate for an MCP credential before adding', async () => {
+    h.assertLakeAccessWithGrantsById.mockResolvedValue({ lake: { id: 'lake-oid-1', slug: 'my-lake' }, grants: [] });
+    const mcpKey = { keyId: 'key-1', exposureCeiling: 'private' };
+    await call(req('POST', { id: 'my-lake', fabFileId: 'f1' }, undefined, mcpKey), makeRes().res);
+    expect(h.gate).toHaveBeenCalledWith(
+      expect.objectContaining({ lakeIdOrSlug: 'my-lake', rawFileId: 'f1', userId: 'u1', credentialKeyId: 'key-1' })
+    );
+    expect(h.addFileToDataLake).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks the MCP-key gate inside the membership transaction before the write', async () => {
+    const currentLake = { id: 'lake-1', isPublic: true };
+    h.assertLakeAccessWithGrantsById.mockResolvedValue({ lake: currentLake, grants: [] });
+    const refusal = new Error('The lake changed before the file was added.');
+    const checkLake = vi.fn(() => {
+      expect(h.tx).toEqual(['enter']);
+      throw refusal;
+    });
+    h.gate.mockResolvedValueOnce(checkLake);
+
+    const mcpKey = { keyId: 'key-1', exposureCeiling: 'private' };
+    await expect(call(req('POST', { id: 'lake-1', fabFileId: 'f1' }, undefined, mcpKey), makeRes().res)).rejects.toBe(
+      refusal
+    );
+    expect(checkLake).toHaveBeenCalledWith(currentLake, []);
+    expect(h.addFileToDataLake).not.toHaveBeenCalled();
+    expect(h.touchIfStable).not.toHaveBeenCalled();
+    expect(h.tx).toEqual(['enter', 'exit']);
+  });
+
+  it.each([
+    ['refuses a lake the key owner does not own (403)', Object.assign(new Error('not yours'), { statusCode: 403 })],
+    ['holds a shared lake for approval (202)', Object.assign(new Error('needs confirmation'), { statusCode: 202 })],
+  ])('adds nothing when the MCP-key gate %s', async (_label, err) => {
+    h.gate.mockRejectedValueOnce(err);
+    const mcpKey = { keyId: 'key-1', exposureCeiling: 'private' };
+    await expect(call(req('POST', { id: 'my-lake', fabFileId: 'f1' }, undefined, mcpKey), makeRes().res)).rejects.toBe(
+      err
+    );
+    expect(h.addFileToDataLake).not.toHaveBeenCalled();
+  });
+
+  it('skips the MCP-key lake gate for a session or a plain API key', async () => {
+    h.assertLakeAccessWithGrantsById.mockResolvedValue({ lake: { id: 'lake-oid-1', slug: 'my-lake' }, grants: [] });
+    await call(req('POST', { id: 'my-lake', fabFileId: 'f1' }), makeRes().res);
+    await call(req('POST', { id: 'my-lake', fabFileId: 'f1' }, undefined, { keyId: 'key-1' }), makeRes().res);
+    expect(h.gate).not.toHaveBeenCalled();
+    expect(h.addFileToDataLake).toHaveBeenCalledTimes(2);
+  });
+
   it('does not add anything when the access gate denies the lake', async () => {
-    h.assertLakeAccessById.mockRejectedValue(new Error('Data lake not found'));
+    h.assertLakeAccessWithGrantsById.mockRejectedValue(new Error('Data lake not found'));
     const { res } = makeRes();
 
     await expect(call(req('POST', { id: 'lake1', fabFileId: 'f1' }), res)).rejects.toThrow(/not found/i);
@@ -287,7 +346,7 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]', () => {
   });
 
   it('does not add anything to a built-in read-only lake', async () => {
-    h.assertLakeAccessById.mockResolvedValue({ id: 'opti-knowledge', slug: 'opti' });
+    h.assertLakeAccessWithGrantsById.mockResolvedValue({ lake: { id: 'opti-knowledge', slug: 'opti' }, grants: [] });
     h.assertLakeWritable.mockImplementation(() => {
       throw new Error('This data lake is built into the platform and is read-only');
     });
@@ -298,7 +357,7 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]', () => {
   });
 
   it('takes the actor from the access context, never from the request body', async () => {
-    h.assertLakeAccessById.mockResolvedValue({ id: 'lake1' });
+    h.assertLakeAccessWithGrantsById.mockResolvedValue({ lake: { id: 'lake1' }, grants: [] });
     const { res } = makeRes();
 
     await call(req('POST', { id: 'lake1', fabFileId: 'f1' }, { userId: 'attacker', isAdmin: true }), res);
@@ -314,7 +373,7 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]', () => {
   // The whole point of #2248's Key Decision 2: the restore tags come from the server's own
   // removal record, never from anything the client sends. A `restoreTags` field must be inert.
   it('ignores a restoreTags field in the body entirely', async () => {
-    h.assertLakeAccessById.mockResolvedValue({ id: 'lake1' });
+    h.assertLakeAccessWithGrantsById.mockResolvedValue({ lake: { id: 'lake1' }, grants: [] });
     const { res } = makeRes();
 
     await call(req('POST', { id: 'lake1', fabFileId: 'f1' }, { restoreTags: ['forged:tag'] }), res);
@@ -328,9 +387,9 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]', () => {
   });
 
   it('POST: runs the gate and the write inside one transaction, then touches the resolved lake last', async () => {
-    h.assertLakeAccessById.mockImplementation(async () => {
+    h.assertLakeAccessWithGrantsById.mockImplementation(async () => {
       h.tx.push('gate');
-      return { id: 'lake-oid-1', slug: 'my-lake' };
+      return { lake: { id: 'lake-oid-1', slug: 'my-lake' }, grants: [] };
     });
     h.addFileToDataLake.mockImplementation(async () => {
       h.tx.push('write');
@@ -349,7 +408,7 @@ describe('POST /api/data-lakes/[id]/files/[fabFileId]', () => {
   });
 
   it('POST: neither writes nor touches when the gate throws', async () => {
-    h.assertLakeAccessById.mockRejectedValue(new Error('Data lake not found'));
+    h.assertLakeAccessWithGrantsById.mockRejectedValue(new Error('Data lake not found'));
     const { res } = makeRes();
 
     await expect(call(req('POST', { id: 'lake1', fabFileId: 'f1' }), res)).rejects.toThrow(/not found/i);

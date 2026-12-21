@@ -12,6 +12,7 @@ const OPT_IN = [
   'files',
   'projects',
   'functions',
+  'functions_author',
   'research',
   'agents',
   'bob',

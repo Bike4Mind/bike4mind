@@ -35,14 +35,8 @@ import { PinnedPane, type PaneSessionSource } from './PinnedPane';
 import { assignPersonas, type AgentPersona } from '@shared/agentPersona';
 import { formatRosterCost, summarizeRoster, type AgentView, type ParentView } from './roster';
 import { TableView } from './TableView';
-import {
-  COMPOSER_SHORTCUT,
-  ORCHESTRATOR_VIEW_INFO,
-  ViewSwitcher,
-  isComposerToggle,
-  useSceneStageCopy,
-  useSceneStageInfo,
-} from './ViewSwitcher';
+import { COMPOSER_SHORTCUT, ViewSwitcher, isComposerToggle } from './ViewSwitcher';
+import { ORCHESTRATOR_VIEW_INFO, useSceneStageCopy, useSceneStageInfo } from './viewInfo';
 import { useApplySkin, useSkinTheme } from './skins';
 import { SKIN_STAGE_VARIABLE } from './statePalette';
 import { useQuickApprovals } from './quickApprovals';
