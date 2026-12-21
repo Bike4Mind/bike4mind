@@ -5,6 +5,7 @@ import { AttributedUsageEvent, CreditHolderType, type IAttributedUsageEventInput
 import { User } from '../../auth/UserModel';
 import { Organization } from '../admin/OrganizationModel';
 import { UsageEvent } from '../../billing/UsageEventModel';
+import { OperationDeadlineError, withinDeadline } from '../../../utils/operationDeadline';
 import { IngestedEmailModel } from './IngestedEmailModel';
 import { EmailTriageItemModel, type EmailTriageItemInput } from './EmailTriageItemModel';
 
@@ -81,7 +82,8 @@ const fenceSchema = new Schema<SubjectFence>(
 export const EmailAnalysisSubjectFence: Model<SubjectFence> =
   (mongoose.models.EmailAnalysisSubjectFence as Model<SubjectFence> | undefined) ??
   mongoose.model<SubjectFence>('EmailAnalysisSubjectFence', fenceSchema);
-const timeoutMS = 5_000;
+const maxTimeMS = 5_000;
+const bounded = <T>(operation: () => Promise<T>) => withinDeadline(maxTimeMS, operation);
 const idFor = (kind: string, value: string) =>
   createHash('sha256').update(`email-analysis:${kind}:${value}`).digest('hex');
 const attemptId = (emailId: string, stage: EmailAnalysisStage) => idFor('attempt', `${emailId}:${stage}`);
@@ -107,18 +109,24 @@ export class EmailAnalysisAttemptStore {
   private fences() {
     return database().collection<SubjectFence>(EmailAnalysisSubjectFence.collection.name);
   }
-  private async transaction<T>(work: (session: mongoose.mongo.ClientSession) => Promise<T>): Promise<T> {
-    const session = await mongoose.connection.startSession();
-    try {
-      return await session.withTransaction(() => work(session), {
-        readConcern: { level: 'snapshot' },
-        writeConcern: { w: 'majority' },
-        timeoutMS,
-        maxCommitTimeMS: timeoutMS,
-      });
-    } finally {
-      await session.endSession();
-    }
+  private transaction<T>(work: (session: mongoose.mongo.ClientSession) => Promise<T>): Promise<T> {
+    // A commit already sent before the caller deadline may still land. Recovery re-reads the receipt.
+    return withinDeadline(maxTimeMS, async expired => {
+      const session = await mongoose.connection.startSession();
+      try {
+        return await session.withTransaction(
+          async () => {
+            if (expired()) throw new OperationDeadlineError(maxTimeMS);
+            const result = await work(session);
+            if (expired()) throw new OperationDeadlineError(maxTimeMS);
+            return result;
+          },
+          { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, maxCommitTimeMS: maxTimeMS }
+        );
+      } finally {
+        await session.endSession();
+      }
+    });
   }
   private async guardOwner(owner: { userId?: string; organizationId?: string }, session: mongoose.mongo.ClientSession) {
     if (
@@ -130,7 +138,7 @@ export class EmailAnalysisAttemptStore {
       // update-validators-off: Native driver operations do not support Mongoose validators.
       { _id: subjectId(owner.userId!), erased: false },
       { $inc: { revision: 1 } },
-      { session }
+      { session, maxTimeMS }
     );
     if (fence.matchedCount !== 1) throw new EmailAnalysisRecoveryError('Email owner is erased');
     const user = await database()
@@ -144,7 +152,7 @@ export class EmailAnalysisAttemptStore {
           'accountFilePurge.startedAt': null,
         },
         { $inc: { __v: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
     if (user.matchedCount !== 1) throw new EmailAnalysisRecoveryError('Email owner is unavailable');
     if (owner.organizationId) {
@@ -154,7 +162,7 @@ export class EmailAnalysisAttemptStore {
           // update-validators-off: Native driver operations do not support Mongoose validators.
           { _id: new mongoose.Types.ObjectId(owner.organizationId), deletedAt: null },
           { $inc: { __v: 1 } },
-          { session }
+          { session, maxTimeMS }
         );
       if (organization.matchedCount !== 1) throw new EmailAnalysisRecoveryError('Email organization is unavailable');
     }
@@ -165,7 +173,7 @@ export class EmailAnalysisAttemptStore {
       // update-validators-off: Native driver operations do not support Mongoose validators.
       { _id: idFor('email', attempt.emailId!), erased: false },
       { $inc: { revision: 1 } },
-      { session }
+      { session, maxTimeMS }
     );
     if (sourceFence.matchedCount !== 1) throw new EmailAnalysisRecoveryError('Email is erased');
     const email = await database()
@@ -174,17 +182,17 @@ export class EmailAnalysisAttemptStore {
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: new mongoose.Types.ObjectId(attempt.emailId), userId: attempt.userId, deletedAt: null },
         { $inc: { __v: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
     if (email.matchedCount !== 1) throw new EmailAnalysisRecoveryError('Email is unavailable');
   }
   async get(emailId: string, stage: EmailAnalysisStage): Promise<EmailAnalysisAttemptRecord | null> {
-    return this.attempts().findOne({ _id: attemptId(emailId, stage) }, { timeoutMS });
+    return bounded(() => this.attempts().findOne({ _id: attemptId(emailId, stage) }, { maxTimeMS }));
   }
   async getResult(attempt: EmailAnalysisAttemptRecord): Promise<EmailAnalysisStageResult | null> {
     return (
-      (await this.results().findOne({ _id: attempt._id, expiresAt: { $gt: new Date() } }, { timeoutMS }))?.result ??
-      null
+      (await bounded(() => this.results().findOne({ _id: attempt._id, expiresAt: { $gt: new Date() } }, { maxTimeMS })))
+        ?.result ?? null
     );
   }
   async register(input: { emailId: string; userId: string; organizationId?: string; stage: EmailAnalysisStage }) {
@@ -207,17 +215,17 @@ export class EmailAnalysisAttemptStore {
           // update-validators-off: Native driver operations do not support Mongoose validators.
           { _id: subjectId(input.userId) },
           { $setOnInsert: { erased: false, revision: 0 } },
-          { upsert: true, session }
+          { upsert: true, session, maxTimeMS }
         );
         await this.fences().updateOne(
           // update-validators-off: Native driver operations do not support Mongoose validators.
           { _id: idFor('email', input.emailId) },
           { $setOnInsert: { erased: false, revision: 0 } },
-          { upsert: true, session }
+          { upsert: true, session, maxTimeMS }
         );
         await this.guardOwner(attempt, session);
         await this.guardEmail(attempt, session);
-        await this.attempts().insertOne(attempt, { session });
+        await this.attempts().insertOne(attempt, { session, maxTimeMS });
       });
       return attempt;
     } catch (error) {
@@ -228,7 +236,7 @@ export class EmailAnalysisAttemptStore {
   }
   private async requireResultRetention(): Promise<void> {
     // Deploy migrations own DDL. Keep inference and result writes gated on the actual TTL index.
-    const indexes = await this.results().listIndexes({ timeoutMS }).toArray();
+    const indexes = await bounded(() => this.results().listIndexes({ maxTimeMS }).toArray());
     if (
       !indexes.some(
         index =>
@@ -264,7 +272,7 @@ export class EmailAnalysisAttemptStore {
             },
             $inc: { revision: 1 },
           },
-          { session }
+          { session, maxTimeMS }
         );
         return result.modifiedCount === 1 ? token : null;
       });
@@ -286,7 +294,7 @@ export class EmailAnalysisAttemptStore {
           $unset: { dispatchToken: '', dispatchedAt: '', provider: '', model: '' },
           $inc: { revision: 1 },
         },
-        { session }
+        { session, maxTimeMS }
       );
     });
   }
@@ -311,18 +319,18 @@ export class EmailAnalysisAttemptStore {
           },
           $inc: { revision: 1 },
         },
-        { session }
+        { session, maxTimeMS }
       );
       if (result.modifiedCount !== 1) throw new EmailAnalysisRecoveryError();
       await this.results().insertOne(
         { _id: attempt._id, result: outcome.result, expiresAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000) },
-        { session }
+        { session, maxTimeMS }
       );
     });
   }
   async flushUsage(emailId: string, stage: EmailAnalysisStage): Promise<EmailAnalysisAttemptRecord> {
     await this.transaction(async session => {
-      const attempt = await this.attempts().findOne({ _id: attemptId(emailId, stage) }, { session });
+      const attempt = await this.attempts().findOne({ _id: attemptId(emailId, stage) }, { session, maxTimeMS });
       if (!attempt || attempt.state === 'erased') throw new EmailAnalysisRecoveryError();
       if (attempt.state === 'completed') return;
       if (attempt.state !== 'outcome_known')
@@ -348,15 +356,15 @@ export class EmailAnalysisAttemptStore {
       const validationError = document.validateSync();
       if (validationError) throw validationError;
       const events = database().collection(UsageEvent.collection.name);
-      const existing = await events.findOne({ _id: document._id }, { session });
-      if (!existing) await events.insertOne(document.toObject({ virtuals: false }), { session });
+      const existing = await events.findOne({ _id: document._id }, { session, maxTimeMS });
+      if (!existing) await events.insertOne(document.toObject({ virtuals: false }), { session, maxTimeMS });
       else if (existing.requestId !== attempt.requestId || existing.costUsd !== fact.costUsd)
         throw new EmailAnalysisRecoveryError('Email usage identity conflict');
       const saved = await this.attempts().updateOne(
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: attempt._id, state: 'outcome_known', revision: attempt.revision },
         { $set: { accounting: 'recorded' }, $inc: { revision: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
       if (saved.modifiedCount !== 1) throw new EmailAnalysisRecoveryError();
     });
@@ -365,7 +373,7 @@ export class EmailAnalysisAttemptStore {
     return saved;
   }
   private async projectionAttempt(emailId: string, stage: EmailAnalysisStage, session: mongoose.mongo.ClientSession) {
-    const attempt = await this.attempts().findOne({ _id: attemptId(emailId, stage) }, { session });
+    const attempt = await this.attempts().findOne({ _id: attemptId(emailId, stage) }, { session, maxTimeMS });
     if (!attempt || attempt.state !== 'outcome_known' || attempt.failed || attempt.accounting === 'pending')
       throw new EmailAnalysisRecoveryError('Email result is not ready for projection');
     await this.guardOwner(attempt, session);
@@ -381,13 +389,13 @@ export class EmailAnalysisAttemptStore {
           // update-validators-off: Native driver operations do not support Mongoose validators.
           { _id: new mongoose.Types.ObjectId(emailId), userId: attempt.userId, deletedAt: null },
           { $set: { aiAnalysis: analysis, updatedAt: new Date() } },
-          { session }
+          { session, maxTimeMS }
         );
       await this.attempts().updateOne(
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: attempt._id, revision: attempt.revision },
         { $set: { projected: true }, $inc: { revision: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
     });
   }
@@ -400,20 +408,20 @@ export class EmailAnalysisAttemptStore {
       const error = document.validateSync();
       if (error) throw error;
       const items = database().collection(EmailTriageItemModel.collection.name);
-      const existing = await items.findOne({ emailId }, { session });
-      if (!existing) await items.insertOne(document.toObject({ virtuals: false }), { session });
+      const existing = await items.findOne({ emailId }, { session, maxTimeMS });
+      if (!existing) await items.insertOne(document.toObject({ virtuals: false }), { session, maxTimeMS });
       await this.attempts().updateOne(
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: attempt._id, revision: attempt.revision },
         { $set: { projected: true }, $inc: { revision: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
       return { status: existing ? 'duplicate' : 'created' };
     });
   }
   async failResult(emailId: string, stage: EmailAnalysisStage): Promise<void> {
     await this.transaction(async session => {
-      const attempt = await this.attempts().findOne({ _id: attemptId(emailId, stage) }, { session });
+      const attempt = await this.attempts().findOne({ _id: attemptId(emailId, stage) }, { session, maxTimeMS });
       if (!attempt || attempt.state !== 'outcome_known' || attempt.accounting === 'pending')
         throw new EmailAnalysisRecoveryError();
       await this.guardOwner(attempt, session);
@@ -422,95 +430,52 @@ export class EmailAnalysisAttemptStore {
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: attempt._id, revision: attempt.revision },
         { $set: { failed: true }, $inc: { revision: 1 } },
-        { session }
+        { session, maxTimeMS }
       );
     });
   }
   async eraseEmails(emailIds: string[], userId: string): Promise<void> {
     if (!emailIds.length) return;
-    const sources = await database()
-      .collection(IngestedEmailModel.collection.name)
-      .find(
-        { _id: { $in: emailIds.map(id => new mongoose.Types.ObjectId(id)) }, userId },
-        { projection: { _id: 1 }, timeoutMS }
-      )
-      .toArray();
+    const sources = await bounded(() =>
+      database()
+        .collection(IngestedEmailModel.collection.name)
+        .find(
+          { _id: { $in: emailIds.map(id => new mongoose.Types.ObjectId(id)) }, userId },
+          { projection: { _id: 1 }, maxTimeMS }
+        )
+        .toArray()
+    );
     const owned = sources.map(source => String(source._id));
     if (!owned.length) return;
-    await this.fences().bulkWrite(
-      owned.map(emailId => ({
-        updateOne: {
-          filter: { _id: idFor('email', emailId) },
-          update: { $set: { erased: true }, $inc: { revision: 1 } },
-          upsert: true,
-        },
-      })),
-      { timeoutMS }
+    await bounded(() =>
+      this.fences().bulkWrite(
+        owned.map(emailId => ({
+          updateOne: {
+            filter: { _id: idFor('email', emailId) },
+            update: { $set: { erased: true }, $inc: { revision: 1 } },
+            upsert: true,
+          },
+        })),
+        { maxTimeMS }
+      )
     );
-    const attempts = await this.attempts()
-      .find({ emailId: { $in: owned }, userId }, { projection: { _id: 1 }, timeoutMS })
-      .toArray();
-    if (attempts.length)
-      await this.results().deleteMany({ _id: { $in: attempts.map(attempt => String(attempt._id)) } }, { timeoutMS });
-    await this.attempts().updateMany(
-      // update-validators-off: Native driver operations do not support Mongoose validators.
-      { emailId: { $in: owned }, userId },
-      {
-        $set: { state: 'erased', accounting: 'unresolved' },
-        $unset: {
-          emailId: '',
-          userId: '',
-          organizationId: '',
-          requestId: '',
-          usageEventId: '',
-          usage: '',
-          dispatchToken: '',
-        },
-        $inc: { revision: 1 },
-      },
-      { timeoutMS }
-    );
+    await this.eraseAttempts({ emailId: { $in: owned }, userId });
   }
   async eraseEmail(emailId: string, userId?: string): Promise<void> {
     if (userId) {
-      const source = await database()
-        .collection(IngestedEmailModel.collection.name)
-        .findOne({ _id: new mongoose.Types.ObjectId(emailId), userId }, { timeoutMS });
+      const source = await bounded(() =>
+        database()
+          .collection(IngestedEmailModel.collection.name)
+          .findOne({ _id: new mongoose.Types.ObjectId(emailId), userId }, { maxTimeMS })
+      );
       if (!source) return;
     }
-    await this.fences().updateOne(
-      // update-validators-off: Native driver operations do not support Mongoose validators.
-      { _id: idFor('email', emailId) },
-      { $set: { erased: true }, $inc: { revision: 1 } },
-      { upsert: true, timeoutMS }
-    );
-    const attempts = await this.attempts()
-      .find({ emailId }, { projection: { _id: 1 }, timeoutMS })
-      .toArray();
-    if (attempts.length)
-      await this.results().deleteMany({ _id: { $in: attempts.map(attempt => String(attempt._id)) } }, { timeoutMS });
-    await this.attempts().updateMany(
-      // update-validators-off: Native driver operations do not support Mongoose validators.
-      { emailId },
-      {
-        $set: { state: 'erased', accounting: 'unresolved' },
-        $unset: {
-          emailId: '',
-          userId: '',
-          organizationId: '',
-          requestId: '',
-          usageEventId: '',
-          usage: '',
-          dispatchToken: '',
-        },
-        $inc: { revision: 1 },
-      },
-      { timeoutMS }
-    );
+    await this.eraseFence(idFor('email', emailId));
+    await this.eraseAttempts({ emailId });
   }
   async retire(emailId: string, stage: EmailAnalysisStage): Promise<void> {
     await this.transaction(async session => {
-      const attempt = await this.attempts().findOne({ _id: attemptId(emailId, stage) }, { session });
+      const attempt = await this.attempts().findOne({ _id: attemptId(emailId, stage) }, { session, maxTimeMS });
       if (!attempt || attempt.state === 'completed' || attempt.state === 'erased') return;
       if (
         attempt.state !== 'outcome_known' ||
@@ -519,7 +484,7 @@ export class EmailAnalysisAttemptStore {
       )
         throw new EmailAnalysisRecoveryError();
       await this.guardOwner(attempt, session);
-      await this.results().deleteOne({ _id: attempt._id }, { session });
+      await this.results().deleteOne({ _id: attempt._id }, { session, maxTimeMS });
       await this.attempts().updateOne(
         // update-validators-off: Native driver operations do not support Mongoose validators.
         { _id: attempt._id, revision: attempt.revision },
@@ -536,39 +501,53 @@ export class EmailAnalysisAttemptStore {
           },
           $inc: { revision: 1 },
         },
-        { session }
+        { session, maxTimeMS }
       );
     });
   }
   async eraseSubject(userId: string): Promise<void> {
-    await this.fences().updateOne(
-      // update-validators-off: Native driver operations do not support Mongoose validators.
-      { _id: subjectId(userId) },
-      { $set: { erased: true }, $inc: { revision: 1 } },
-      { upsert: true, timeoutMS }
+    await this.eraseFence(subjectId(userId));
+    await this.eraseAttempts({ userId });
+  }
+  private async eraseFence(id: string): Promise<void> {
+    await bounded(() =>
+      this.fences().updateOne(
+        // update-validators-off: Native driver operations do not support Mongoose validators.
+        { _id: id },
+        { $set: { erased: true }, $inc: { revision: 1 } },
+        { upsert: true, maxTimeMS }
+      )
     );
-    const attempts = await this.attempts()
-      .find({ userId }, { projection: { _id: 1 }, timeoutMS })
-      .toArray();
+  }
+  private async eraseAttempts(filter: mongoose.mongo.Filter<EmailAnalysisAttemptRecord>): Promise<void> {
+    const attempts = await bounded(() =>
+      this.attempts()
+        .find(filter, { projection: { _id: 1 }, maxTimeMS })
+        .toArray()
+    );
     if (attempts.length)
-      await this.results().deleteMany({ _id: { $in: attempts.map(attempt => String(attempt._id)) } }, { timeoutMS });
-    await this.attempts().updateMany(
-      // update-validators-off: Native driver operations do not support Mongoose validators.
-      { userId },
-      {
-        $set: { state: 'erased', accounting: 'unresolved' },
-        $unset: {
-          emailId: '',
-          userId: '',
-          organizationId: '',
-          requestId: '',
-          usageEventId: '',
-          usage: '',
-          dispatchToken: '',
+      await bounded(() =>
+        this.results().deleteMany({ _id: { $in: attempts.map(attempt => String(attempt._id)) } }, { maxTimeMS })
+      );
+    await bounded(() =>
+      this.attempts().updateMany(
+        // update-validators-off: Native driver operations do not support Mongoose validators.
+        filter,
+        {
+          $set: { state: 'erased', accounting: 'unresolved' },
+          $unset: {
+            emailId: '',
+            userId: '',
+            organizationId: '',
+            requestId: '',
+            usageEventId: '',
+            usage: '',
+            dispatchToken: '',
+          },
+          $inc: { revision: 1 },
         },
-        $inc: { revision: 1 },
-      },
-      { timeoutMS }
+        { maxTimeMS }
+      )
     );
   }
 }
