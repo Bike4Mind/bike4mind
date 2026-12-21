@@ -2218,15 +2218,17 @@ export class ConfigStore {
   private async untrustToolGlobally(toolName: string): Promise<boolean> {
     const g = this.globalConfig!;
     if (!g.trustedTools) return false;
-    const wasTrusted = g.trustedTools.includes(toolName);
+    // Asked of the file, not the snapshot: the snapshot is the defaults while the file fails validation, and is stale
+    // once another process has saved.
+    const text = await this.readConfigText();
+    const onDisk = text === null ? undefined : this.parseConfigText(text)?.trustedTools;
+    const wasTrusted = Array.isArray(onDisk) && onDisk.includes(toolName);
     const untrust = (config: CliConfig) => {
       config.trustedTools = (config.trustedTools || []).filter(t => t !== toolName);
     };
     untrust(g);
     const revoke = (raw: Record<string, unknown>) => removeRawListItems(raw, 'trustedTools', t => t === toolName);
-    // While the global file fails validation the snapshot is the defaults, so only the raw patch knows whether the
-    // file held the tool; patchInFallback returns true only when it removed something.
-    if (await this.patchInFallback(untrust, revoke)) return true;
+    if (await this.patchInFallback(untrust, revoke)) return wasTrusted;
     await this.save();
     return wasTrusted;
   }

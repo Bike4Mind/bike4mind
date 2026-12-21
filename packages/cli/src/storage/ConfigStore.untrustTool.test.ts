@@ -161,4 +161,59 @@ describe('ConfigStore.untrustTool', () => {
     expect(result).toEqual({ global: true, projectLocal: false });
     expect((await readJson(globalConfigPath)).trustedTools).toEqual([]);
   });
+
+  it('does not report the global list when an invalid global config does not hold the tool', async () => {
+    const raw = { preferences: { theme: 'sepia' }, trustedTools: [OTHER] };
+    await fs.writeFile(globalConfigPath, JSON.stringify(raw), { mode: 0o600 });
+    await writeLocal([TOOL]);
+
+    const result = await new ConfigStore(globalConfigPath).untrustTool(TOOL);
+
+    expect(result).toEqual({ global: false, projectLocal: true });
+    expect(await readJson(globalConfigPath)).toEqual(raw);
+  });
+
+  it('reports the global removal of a trust another process saved after this store loaded', async () => {
+    await writeGlobal([], await trustedFolder());
+    const store = new ConfigStore(globalConfigPath);
+    await store.load();
+    await writeGlobal([TOOL], await trustedFolder());
+
+    expect(await store.untrustTool(TOOL)).toEqual({ global: true, projectLocal: false });
+    expect((await readJson(globalConfigPath)).trustedTools).toEqual([]);
+  });
+
+  it('keeps local.json at mode 0600 and fields the schema does not know', async () => {
+    await writeGlobal([], await trustedFolder());
+    await fs.mkdir(path.dirname(localConfigPath), { recursive: true });
+    await fs.writeFile(localConfigPath, JSON.stringify({ trustedTools: [TOOL, OTHER, TOOL], future: { a: 1 } }), {
+      mode: 0o644,
+    });
+
+    await new ConfigStore(globalConfigPath).untrustTool(TOOL);
+
+    expect(await readJson(localConfigPath)).toEqual({ trustedTools: [OTHER], future: { a: 1 } });
+    expect((await fs.stat(localConfigPath)).mode & 0o777).toBe(0o600);
+  });
+
+  it.each(['["web_search"]', 'null', '"web_search"'])(
+    'names local.json when it holds %s, not an object',
+    async text => {
+      await writeGlobal([], await trustedFolder());
+      await fs.mkdir(path.dirname(localConfigPath), { recursive: true });
+      await fs.writeFile(localConfigPath, text);
+
+      await expect(new ConfigStore(globalConfigPath).untrustTool(TOOL)).rejects.toThrow(
+        /^Could not update .*local\.json: it is not a JSON object/
+      );
+      expect(await fs.readFile(localConfigPath, 'utf-8')).toBe(text);
+    }
+  );
+
+  it('fails rather than reporting success when local.json exists but cannot be read', async () => {
+    await writeGlobal([], await trustedFolder());
+    await fs.mkdir(localConfigPath, { recursive: true });
+
+    await expect(new ConfigStore(globalConfigPath).untrustTool(TOOL)).rejects.toThrow('EISDIR');
+  });
 });

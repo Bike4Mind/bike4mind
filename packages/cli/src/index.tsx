@@ -2991,9 +2991,11 @@ function CliApp() {
           console.log('Usage: /untrust <tool-name>');
           return;
         }
-        state.permissionManager.untrustTool(toolToUntrust);
+        const { permissionManager } = state;
+        const wasTrusted = permissionManager.isTrusted(toolToUntrust);
+        permissionManager.untrustTool(toolToUntrust);
         const untrustResult = await state.configStore.untrustTool(toolToUntrust);
-        console.log(untrustToolMessage(toolToUntrust, untrustResult));
+        console.log(untrustToolMessage(toolToUntrust, untrustResult, { wasTrusted, permissionManager }));
         break;
       }
 

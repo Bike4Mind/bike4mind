@@ -258,7 +258,7 @@ The CLI creates checkpoints automatically before file changes.
 /untrust folder
 ```
 
-`/untrust <tool-name>` removes a tool from the session's trusted list, from `~/.bike4mind/config.json` and from the project's `.bike4mind/local.json`, then names the lists it changed, or says the tool was trusted in neither. `/untrust folder` revokes trust for the project. After `/untrust folder`, repo config stays inert; restart `b4m` to fully unload repo agents and MCP servers.
+`/untrust <tool-name>` removes a tool from the session's trusted list, from `~/.bike4mind/config.json` and from the project's `.bike4mind/local.json`, then names the lists it changed, or says the tool was trusted in neither. An **Allow for this session** answer for the tool still lasts until the session ends, and the reply says so. `/untrust folder` revokes trust for the project. After `/untrust folder`, repo config stays inert; restart `b4m` to fully unload repo agents and MCP servers.
 
 ### /trusted
 
