@@ -86,6 +86,7 @@ describe('SharePublisher', () => {
       status: 'published',
       url: `${BASE_URL}/p/u/user-1/hello-page-abc123`,
       visibility: 'private',
+      publicId: 'pub-1',
     });
   });
 

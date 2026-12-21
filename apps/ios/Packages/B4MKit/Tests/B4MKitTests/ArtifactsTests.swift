@@ -191,12 +191,21 @@ final class ArtifactWebDocumentTests: XCTestCase {
   }
 }
 
-private final class FakeArtifactsAPI: ArtifactsAPI, @unchecked Sendable {
+@MainActor
+private final class FakeArtifactsAPI: ArtifactsAPI {
   var enabled: Result<Bool, APIError> = .success(true)
   var pages: [String?: Result<Page<ArtifactSummary>, APIError>] = [:]
   var detail: Result<Artifact, APIError> = .failure(.notFound)
   private(set) var listCalls: [String?] = []
   private(set) var flagCalls = 0
+  private var heldCursor: String?
+  private var release: CheckedContinuation<Void, Never>?
+
+  func hold(cursor: String) { heldCursor = cursor }
+  func releaseHeld() {
+    release?.resume()
+    release = nil
+  }
 
   func artifactsEnabled() async throws -> Bool {
     flagCalls += 1
@@ -205,6 +214,12 @@ private final class FakeArtifactsAPI: ArtifactsAPI, @unchecked Sendable {
 
   func listArtifacts(cursor: String?, limit: Int) async throws -> Page<ArtifactSummary> {
     listCalls.append(cursor)
+    if let cursor, cursor == heldCursor {
+      heldCursor = nil
+      await withCheckedContinuation { release = $0 }
+    }
+    // Mirrors AuthorizedRequester, which maps a cancelled URLSession request to `.offline`.
+    if Task.isCancelled { throw APIError.offline }
     return try (pages[cursor] ?? .success(Page(items: [], nextCursor: nil))).get()
   }
 
@@ -217,6 +232,88 @@ private func row(_ id: String) -> ArtifactSummary {
 
 @MainActor
 final class ArtifactsViewModelTests: XCTestCase {
+  func testALoadMoreDroppedByARefreshIsNotAppendedAndTheNextPageLoadsOnItsOwn() async {
+    let api = FakeArtifactsAPI()
+    api.pages[nil] = .success(Page(items: [row("1")], nextCursor: "c1"))
+    api.pages["c1"] = .success(Page(items: [row("2")], nextCursor: nil))
+    let model = ArtifactsViewModel(api: api)
+    await model.load()
+    api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while api.listCalls.count < 2 { await Task.yield() }
+
+    api.pages[nil] = .success(Page(items: [row("9")], nextCursor: "r1"))
+    api.pages["r1"] = .success(Page(items: [row("10")], nextCursor: nil))
+    await model.refresh()
+    XCTAssertEqual(model.artifacts.map(\.id), ["9"])
+    api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertEqual(model.artifacts.map(\.id), ["9", "10"])
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(api.listCalls, [nil, "c1", nil, "r1"])
+  }
+
+  func testACancelledLoadMoreDroppedByARefreshRetriesOutsideItsTaskWithoutAnOfflineError() async {
+    let api = FakeArtifactsAPI()
+    api.pages[nil] = .success(Page(items: [row("1")], nextCursor: "c1"))
+    api.pages["c1"] = .success(Page(items: [row("2")], nextCursor: nil))
+    let model = ArtifactsViewModel(api: api)
+    await model.load()
+    api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while api.listCalls.count < 2 { await Task.yield() }
+
+    api.pages[nil] = .success(Page(items: [row("9")], nextCursor: "r1"))
+    api.pages["r1"] = .success(Page(items: [row("10")], nextCursor: nil))
+    await model.refresh()
+    loadMore.cancel()
+    api.releaseHeld()
+    await loadMore.value
+
+    await waitUntil("retried page") { await model.artifacts.map(\.id) == ["9", "10"] }
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(api.listCalls, [nil, "c1", nil, "r1"])
+  }
+
+  func testACancelledLoadMoreReportsNoOfflineError() async {
+    let api = FakeArtifactsAPI()
+    api.pages[nil] = .success(Page(items: [row("1")], nextCursor: "c1"))
+    api.pages["c1"] = .success(Page(items: [row("2")], nextCursor: nil))
+    let model = ArtifactsViewModel(api: api)
+    await model.load()
+    api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while api.listCalls.count < 2 { await Task.yield() }
+    loadMore.cancel()
+    api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(model.artifacts.map(\.id), ["1"])
+  }
+
+  func testAFailedLoadMoreDroppedByARefreshReportsNoErrorAndRetries() async {
+    let api = FakeArtifactsAPI()
+    api.pages[nil] = .success(Page(items: [row("1")], nextCursor: "c1"))
+    api.pages["c1"] = .failure(.server(status: 500))
+    let model = ArtifactsViewModel(api: api)
+    await model.load()
+    api.hold(cursor: "c1")
+    let loadMore = Task { await model.loadMore() }
+    while api.listCalls.count < 2 { await Task.yield() }
+
+    api.pages[nil] = .success(Page(items: [row("9")], nextCursor: "r1"))
+    api.pages["r1"] = .success(Page(items: [row("10")], nextCursor: nil))
+    await model.refresh()
+    api.releaseHeld()
+    await loadMore.value
+
+    XCTAssertEqual(model.artifacts.map(\.id), ["9", "10"])
+    XCTAssertNil(model.loadMoreError)
+    XCTAssertEqual(api.listCalls, [nil, "c1", nil, "r1"])
+  }
+
   func testDisabledFeatureNeverFetchesTheList() async {
     let api = FakeArtifactsAPI()
     api.enabled = .success(false)

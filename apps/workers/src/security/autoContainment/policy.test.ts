@@ -330,6 +330,8 @@ describe('decideIntervention link rules', () => {
     ownedDomainCluster: { domain: 'example.com', accounts: 3, spenders: 2 },
     adminHeldDomain: null,
     bannedSameDevice: 0,
+    spendKnown: true,
+    campaign: null,
     ...over,
   });
   const decide = (
@@ -363,7 +365,9 @@ describe('decideIntervention link rules', () => {
       expiresAt: new Date(NOW.getTime() + 72 * HOUR_MS),
     });
     expect(decision.kind === 'act' && decision.reason).toMatch(
-      /^Automated limit by link rule sharedOwnedDomain \(policy v2\) on youngAccountSpend detection d1: 3 accounts on example\.com, 2 spent credits$/
+      new RegExp(
+        String.raw`^Automated limit by link rule sharedOwnedDomain \(policy v${INTERVENTION_POLICY_VERSION}\) on youngAccountSpend detection d1: 3 accounts on example\.com, 2 spent credits$`
+      )
     );
   });
 
@@ -374,6 +378,24 @@ describe('decideIntervention link rules', () => {
       scope: 'signup_grant',
       decidedBy: 'link_rule',
     });
+  });
+
+  it('holds the grant end to end when a zero-spend account shares a device with banned accounts', () => {
+    const decision = decide({ linkFacts: [facts({ creditsSpent: 0, bannedSameDevice: 2 })] });
+    expect(decision).toMatchObject({
+      kind: 'act',
+      tier: 'holdGrant',
+      scope: 'signup_grant',
+      decidedBy: 'link_rule',
+      linkRules: ['bannedSameDevice', 'sharedOwnedDomain'],
+      policyVersion: INTERVENTION_POLICY_VERSION,
+      expiresAt: new Date(NOW.getTime() + 72 * HOUR_MS),
+    });
+    expect(decision.kind === 'act' && decision.reason).toMatch(
+      new RegExp(
+        String.raw`^Automated holdGrant by link rule bannedSameDevice, sharedOwnedDomain \(policy v${INTERVENTION_POLICY_VERSION}\) on youngAccountSpend detection d1: same device as 2 banned account\(s\), no spend yet`
+      )
+    );
   });
 
   it.each([
@@ -410,6 +432,33 @@ describe('decideIntervention link rules', () => {
       tier: 'limit',
       decidedBy: 'link_rule',
       linkRules: ['sharedOwnedDomain'],
+    });
+  });
+
+  describe('on an accountCampaign detection', () => {
+    const campaignDetection = { detector: 'accountCampaign' as const, wouldAction: 'contain' as const };
+    const member = facts({ creditsSpent: 0, ownedDomainCluster: null, campaign: { directMembers: 3, axes: 3 } });
+
+    it.each([
+      ['not_abuse', { result: 'insufficient_evidence' as const, confidence: 0.9 }],
+      ['below_confidence', { result: 'abuse' as const, confidence: 0.5 }],
+    ])('holds the grant of a direct member on every axis when the model skips with %s', (_label, over) => {
+      expect(decide({ detection: campaignDetection, assessment: over, linkFacts: [member] })).toMatchObject({
+        kind: 'act',
+        tier: 'holdGrant',
+        userIds: ['u1'],
+        decidedBy: 'link_rule',
+        linkRules: ['campaignMember'],
+      });
+    });
+
+    it('never overrides a legitimate_automation judgment', () => {
+      const decision = decide({
+        detection: campaignDetection,
+        assessment: { result: 'legitimate_automation', confidence: 0.9 },
+        linkFacts: [member],
+      });
+      expect(decision).toMatchObject({ kind: 'skip' });
     });
   });
 

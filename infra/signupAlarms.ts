@@ -1,8 +1,8 @@
 /**
  * Signup abuse alarms on the Next.js server log group: sign-in code sends (hourly ceiling from
  * SIGNUP_CODE_SEND_ALARM_PER_HOUR, unset: no hourly alarm; 5-minute burst ceiling from
- * SIGNUP_CODE_SEND_ALARM_PER_5MIN) and user API key creation (API_KEY_CREATE_ALARM_PER_5MIN).
- * See infra/signup-code-send-alarm.md.
+ * SIGNUP_CODE_SEND_ALARM_PER_5MIN), signup network cap checks that failed open (any occurrence), and
+ * user API key creation (API_KEY_CREATE_ALARM_PER_5MIN).
  */
 
 import { web } from './web';
@@ -16,7 +16,7 @@ import {
 } from './signupAlarmThreshold';
 import { isMonitoredStage as _isMonitoredStage } from '@bike4mind/infra';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 const hourlyThreshold = parseSignupCodeSendAlarmThreshold(process.env.SIGNUP_CODE_SEND_ALARM_PER_HOUR);
@@ -134,7 +134,7 @@ if (isMonitoredStage) {
   });
 
   // Signup network caps skipped because the settings read or the signup count failed
-  // (packages/server-utils/src/auth/signupNetworkLimits.ts). Counted only, no alarm.
+  // (packages/server-utils/src/auth/signupNetworkLimits.ts). Alarmed by signupLimitFailOpen below.
   new aws.cloudwatch.LogMetricFilter('signupLimitFailOpenFilter', {
     name: `${$app.name}-${$app.stage}-signup-limit-fail-open`,
     logGroupName: serverLogGroupName,
@@ -144,6 +144,26 @@ if (isMonitoredStage) {
       namespace: metricNamespace,
       value: '1',
       unit: 'Count',
+    },
+  });
+
+  // Fixed threshold of 1: the check is expected never to fail, so any occurrence is worth a look.
+  new aws.cloudwatch.MetricAlarm('signupLimitFailOpen', {
+    name: `${$app.name}-${$app.stage}-signup-limit-fail-open`,
+    alarmDescription: 'Signup network cap checks that failed open in the last 5 minutes',
+    comparisonOperator: 'GreaterThanOrEqualToThreshold',
+    evaluationPeriods: 1,
+    metricName: 'SignupLimitFailOpen',
+    namespace: metricNamespace,
+    period: 300,
+    statistic: 'Sum',
+    threshold: 1,
+    treatMissingData: 'notBreaching',
+    alarmActions: actions,
+    okActions: actions,
+    tags: {
+      Application: 'Signup',
+      Severity: 'High',
     },
   });
 

@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   publish: vi.fn(),
   audit: vi.fn(),
   requirePackage: vi.fn(),
+  seedGuard: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
@@ -35,6 +36,7 @@ vi.mock('@bike4mind/database', () => ({
   grantPackageRepository: {},
 }));
 vi.mock('@bike4mind/services', () => ({ referService: { requireActiveGrantPackage: h.requirePackage } }));
+vi.mock('@server/admin/assertCanSeedAccount', () => ({ assertCanSeedAccount: h.seedGuard }));
 vi.mock('@server/managers/regInviteManager', () => ({ generateCode: () => 'CODE-123' }));
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({ EmailEvents: { Send: { publish: h.publish } } }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: h.audit }));
@@ -156,6 +158,25 @@ describe('POST /api/subscribers/generate-invite - grant package', () => {
     expect(res._getStatusCode()).toBe(201);
     expect(h.createInvite).toHaveBeenCalledWith(expect.objectContaining({ grantPackageId: 'pkg-1' }));
     expect(h.markInviteGenerated).toHaveBeenCalledWith('sub-1', 'CODE-123', 'admin-1', 250, 300);
+  });
+
+  it('runs the seed guard on the package credits, tags and entitlement keys', async () => {
+    h.requirePackage.mockResolvedValue({
+      id: 'pkg-1',
+      credits: 250,
+      active: true,
+      tags: ['cohort'],
+      entitlements: ['partner:pro'],
+    });
+    const { req } = await run({ grantPackageId: 'pkg-1' });
+    expect(h.seedGuard).toHaveBeenCalledWith(req, { credits: 250, tags: ['cohort', 'partner:pro'] });
+  });
+
+  it('creates nothing when the seed guard refuses the package', async () => {
+    h.requirePackage.mockResolvedValue({ id: 'pkg-1', credits: 250, active: true, entitlements: ['partner:pro'] });
+    h.seedGuard.mockRejectedValueOnce(new Error('Only full administrators can assign managed tags'));
+    await expect(run({ grantPackageId: 'pkg-1' })).rejects.toThrow(/full administrators/);
+    expect(h.createInvite).not.toHaveBeenCalled();
   });
 
   it('creates nothing when the package is unknown or inactive', async () => {

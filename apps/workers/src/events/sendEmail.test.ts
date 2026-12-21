@@ -64,6 +64,41 @@ it('passes the category through so the transport can pick the configuration set'
   );
 });
 
+it('passes List-Unsubscribe headers to the transport', async () => {
+  const headers = {
+    'List-Unsubscribe': '<https://app.example.test/api/email/lake-digest/one-click?token=t>',
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' as const,
+  };
+  await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', headers });
+  expect(mocks.send).toHaveBeenCalledWith(
+    'test@example.org',
+    { subject: 'Test', html: 'Body', headers },
+    { category: undefined }
+  );
+});
+
+it('passes a campaign From, Reply-To and text part to the transport', async () => {
+  await deliver({
+    to: 'test@example.org',
+    subject: 'Test',
+    body: 'Body',
+    text: 'Body text',
+    from: '"News" <news@example.org>',
+    replyTo: 'hello@example.org',
+  });
+  expect(mocks.send).toHaveBeenCalledWith(
+    'test@example.org',
+    {
+      subject: 'Test',
+      html: 'Body',
+      text: 'Body text',
+      from: '"News" <news@example.org>',
+      replyTo: 'hello@example.org',
+    },
+    { category: undefined }
+  );
+});
+
 it('decodes base64 attachments back into buffers', async () => {
   await send(undefined, [
     { filename: 'a.txt', content: Buffer.from('hello').toString('base64'), contentType: 'text/plain' },
@@ -306,7 +341,11 @@ describe('delivery outcome write-back', () => {
 
   it('records a delivered send against its ref', async () => {
     await sendWithRef();
-    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(ref, { ok: true, at: expect.any(Date) });
+    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(ref, {
+      ok: true,
+      at: expect.any(Date),
+      messageId: 'synthetic-id',
+    });
   });
 
   it('records a failed send and still throws so the event is retried', async () => {
@@ -349,7 +388,11 @@ describe('delivery outcome write-back', () => {
   it('routes an incident alert ref to the write-back unchanged', async () => {
     const incidentRef = { kind: 'incidentAlert', incidentId: 'incident-1', alert: 'escalation' };
     await deliver({ to: 'test@example.org', subject: 'Test', body: 'Body', ref: incidentRef });
-    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(incidentRef, { ok: true, at: expect.any(Date) });
+    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(incidentRef, {
+      ok: true,
+      at: expect.any(Date),
+      messageId: 'synthetic-id',
+    });
   });
 
   it('writes nothing back for mail published without a ref', async () => {

@@ -28,7 +28,7 @@ import {
   type AdminIdentity,
   assertCanActOnAdminTarget,
 } from '@bike4mind/common';
-import { OAuthClientModel, type IOAuthClientDocument } from './OAuthClientModel';
+import { NOT_DYNAMICALLY_REGISTERED, OAuthClientModel, type IOAuthClientDocument } from './OAuthClientModel';
 import { oauthClientRoleAssignmentRepository } from './OAuthClientRoleAssignmentModel';
 import { User } from './UserModel';
 
@@ -121,7 +121,7 @@ export async function createOAuthClient(input: CreateOAuthClientInput): Promise<
   const data = createOAuthClientSchema.parse(input);
 
   // Pre-check, not a guarantee: name carries no unique index, matching the seed script's behavior.
-  const existing = await OAuthClientModel.exists({ name: data.name });
+  const existing = await OAuthClientModel.exists({ name: data.name, ...NOT_DYNAMICALLY_REGISTERED });
   if (existing) throw new ConflictError(`An OAuth client named "${data.name}" already exists`);
 
   const clientId = generateOAuthClientId(data.name);
@@ -168,6 +168,10 @@ async function findClientOrThrow(id: string): Promise<IOAuthClientDocument> {
   return doc;
 }
 
+export async function getOAuthClient(id: string): Promise<OAuthClientView> {
+  return toOAuthClientView(await findClientOrThrow(id));
+}
+
 /** Replaces the secret hash in place, so the previous secret stops verifying on the next request. */
 export async function rotateOAuthClientSecret(id: string): Promise<OAuthClientWithSecret> {
   const current = await findClientOrThrow(id);
@@ -179,7 +183,7 @@ export async function rotateOAuthClientSecret(id: string): Promise<OAuthClientWi
   const doc = await OAuthClientModel.findByIdAndUpdate(
     id,
     { $set: { clientSecretHash: await bcrypt.hash(clientSecret, OAUTH_CLIENT_SECRET_BCRYPT_ROUNDS) } },
-    { new: true }
+    { returnDocument: 'after' }
   ).exec();
   if (!doc) throw new NotFoundError('OAuth client not found');
 
@@ -285,7 +289,10 @@ export async function updateOAuthClient(
     if (data.federatedIdp === undefined) filter.federatedIdp = { $exists: finalFederated };
   }
 
-  const doc = await OAuthClientModel.findOneAndUpdate(filter, update, { new: true, runValidators: true }).exec();
+  const doc = await OAuthClientModel.findOneAndUpdate(filter, update, {
+    returnDocument: 'after',
+    runValidators: true,
+  }).exec();
   if (!doc) {
     if (Object.keys(filter).length > 1 && (await OAuthClientModel.exists({ _id: id }))) {
       throw new ConflictError(
@@ -320,7 +327,7 @@ export async function addOAuthClientOptInScopes(clientId: string, scopes: readon
   const doc = await OAuthClientModel.findOneAndUpdate(
     { clientId, federatedIdp: { $exists: true }, clientType: 'relying-party' },
     { $addToSet: { allowedScopes: { $each: [...scopes] } } },
-    { new: true }
+    { returnDocument: 'after' }
   ).exec();
   if (!doc) {
     if (await OAuthClientModel.exists({ clientId })) {
@@ -353,7 +360,7 @@ const withLockedRoleClient = <T>(
     const client = await OAuthClientModel.findOneAndUpdate(
       filter,
       { $inc: { roleMutationVersion: 1 } },
-      { new: true, session, timestamps: false, runValidators: true }
+      { returnDocument: 'after', session, timestamps: false, runValidators: true }
     ).exec();
     if (!client) throw new NotFoundError('OAuth client not found');
     return change(client, session);
@@ -376,7 +383,7 @@ export async function addOAuthClientRole(
     const doc = await OAuthClientModel.findOneAndUpdate(
       { _id: id },
       { $push: { roles: role } },
-      { new: true, runValidators: true, session }
+      { returnDocument: 'after', runValidators: true, session }
     ).exec();
     if (!doc) throw new NotFoundError('OAuth client not found');
     await oauthClientRoleAssignmentRepository.deleteAllForClient(doc.clientId, role.key, session);
@@ -414,7 +421,7 @@ export async function removeOAuthClientRole(
     const doc = await OAuthClientModel.findOneAndUpdate(
       { _id: id },
       { $pull: { roles: { key } } },
-      { new: true, runValidators: true, session }
+      { returnDocument: 'after', runValidators: true, session }
     ).exec();
     if (!doc) throw new NotFoundError('OAuth client not found');
     const removedAssignments = await oauthClientRoleAssignmentRepository.deleteAllForClient(doc.clientId, key, session);

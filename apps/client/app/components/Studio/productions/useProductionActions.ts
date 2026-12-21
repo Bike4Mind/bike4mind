@@ -18,7 +18,8 @@ import { useVideoModels } from '@client/app/hooks/data/videoGenerations';
 import { actionImageCredits, estimateActionCredits } from './productionActionEstimate';
 import type { ProductionActions } from './productionActionsContext';
 
-// Each call waits up to ~40 s server-side, so this covers a clip that renders for several minutes.
+// Each call waits up to ~40 s server-side, so this covers a clip that renders for several minutes. Audio is the
+// exception: its calls return in ~2 s while the worker renders, so an unfinished audio action is resumed by a re-click.
 export const MAX_ACTION_CALLS = 20;
 const RESUME_DELAY_MS = 2_000;
 

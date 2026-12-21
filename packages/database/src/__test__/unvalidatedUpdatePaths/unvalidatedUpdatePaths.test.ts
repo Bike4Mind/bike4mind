@@ -37,8 +37,8 @@ const limit = (option: unknown): unknown => (Array.isArray(option) ? option[0] :
 /** Why `value` violates `schemaType`'s constraints, or undefined when it passes. */
 function violation(schemaType: mongoose.SchemaType, value: Literal): string | undefined {
   if (value == null) return undefined;
-  const caster = (schemaType as unknown as { caster?: mongoose.SchemaType }).caster;
-  const options = { ...(caster?.options ?? {}), ...(schemaType.options as Record<string, unknown>) };
+  const element = schemaType instanceof mongoose.Schema.Types.Array ? schemaType.embeddedSchemaType : undefined;
+  const options = { ...(element?.options ?? {}), ...(schemaType.options as Record<string, unknown>) };
   const enumOption = options.enum as unknown;
   if (enumOption != null) {
     const values = Array.isArray(enumOption)

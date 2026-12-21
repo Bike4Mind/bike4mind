@@ -195,7 +195,7 @@ beforeEach(() => {
         return () => {};
       },
       cookies: {
-        getState: () => Promise.resolve({ supported: false, unsupported: '', sites: [] }),
+        getState: () => Promise.resolve({ supported: false, unsupported: '', sites: [], retention: 'shared' }),
         onChanged: () => () => {},
       },
     },

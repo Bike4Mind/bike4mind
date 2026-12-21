@@ -568,11 +568,11 @@ describe('MemoryLedgerRepository', () => {
       const declared = new Map(MemoryLedgerEventModel.schema.indexes().map(index => [index[1]?.name, index]));
       expect(declared.get(VECTORLESS_INDEX)).toEqual([
         { embeddingIv: 1, principalKind: 1, principalId: 1, ownerUserId: 1 },
-        { name: VECTORLESS_INDEX, partialFilterExpression: { kind: { $in: ['assert', 'affirm'] } }, background: true },
+        { name: VECTORLESS_INDEX, partialFilterExpression: { kind: { $in: ['assert', 'affirm'] } } },
       ]);
       expect(declared.get(STALE_INDEX)).toEqual([
         { embeddingModel: 1, principalKind: 1, principalId: 1, ownerUserId: 1 },
-        { name: STALE_INDEX, partialFilterExpression: { kind: { $in: ['assert', 'affirm'] } }, background: true },
+        { name: STALE_INDEX, partialFilterExpression: { kind: { $in: ['assert', 'affirm'] } } },
       ]);
 
       for (const after of [undefined, { principalKind: 'lake', principalId: 'needs-vector', ownerUserId: 'owner' }]) {

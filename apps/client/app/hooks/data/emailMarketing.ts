@@ -7,6 +7,8 @@ import {
   EmailJobStatus,
   EmailJobOverallStatus,
   EmailSendStatus,
+  type EmailAudienceSegment,
+  type EmailRecipientFilter,
 } from '@bike4mind/common';
 import { PaginatedResponse } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
@@ -30,8 +32,16 @@ export const useEmailTemplates = (params: ListTemplatesParams = {}) => {
   });
 };
 
+/** The From and Reply-To a campaign using the template sends with; mirrors server-utils mailer/sender.ts. */
+export interface ResolvedCampaignSender {
+  from: string;
+  replyTo?: string;
+  source: 'template' | 'global';
+  ignoredReason?: string;
+}
+
 export const useEmailTemplate = (id: string) => {
-  return useQuery<IEmailTemplateDocument>({
+  return useQuery<IEmailTemplateDocument & { resolvedSender?: ResolvedCampaignSender }>({
     queryKey: ['email-template', id],
     queryFn: async () => {
       const response = await api.get(`/api/admin/email/templates/${id}`);
@@ -49,6 +59,10 @@ interface CreateTemplateData {
   htmlContent: string;
   textContent?: string;
   category: EmailCategory;
+  /** Sender overrides; blank falls back to the global sender. */
+  fromName?: string;
+  fromAddress?: string;
+  replyTo?: string;
   variables?: string[];
   isActive?: boolean;
 }
@@ -132,6 +146,9 @@ export const useEmailJobs = (params: ListJobsParams = {}) => {
       return response.data;
     },
     placeholderData: keepPreviousData,
+    // A row shown as sending keeps polling, so its chip and Cancel button follow the job once it finishes.
+    refetchInterval: query =>
+      query.state.data?.data.some(job => job.overallStatus === EmailJobOverallStatus.SENDING) ? 5000 : false,
   });
 };
 
@@ -151,17 +168,11 @@ interface CreateJobData {
   templateId: string;
   subject?: string;
   variables?: Record<string, string>;
-  recipientFilter?: {
-    all?: boolean;
-    allUsers?: boolean;
-    allSubscribers?: boolean;
-    userIds?: string[];
-    subscriberIds?: string[];
-    specificEmails?: string[];
-    tags?: string[];
-  };
+  recipientFilter?: EmailRecipientFilter;
   isTestMode?: boolean;
   testEmailAddresses?: string[];
+  /** Generated once per unsaved form; a repeated create with it returns the job the first one made. */
+  draftKey?: string;
 }
 
 export const useCreateEmailJob = () => {
@@ -216,7 +227,8 @@ export const useCancelEmailJob = () => {
       const response = await api.post(`/api/admin/email/jobs/${id}/cancel`);
       return response.data;
     },
-    onSuccess: (_, id) => {
+    // A refused cancel usually means the row was stale (the send already finished), so refresh it either way.
+    onSettled: (_, __, id) => {
       queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
       queryClient.invalidateQueries({ queryKey: ['email-job', id] });
     },
@@ -227,9 +239,18 @@ export const useScheduleEmailJob = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ id, scheduledAt }: { id: string; scheduledAt: Date }) => {
+    mutationFn: async ({
+      id,
+      scheduledAt,
+      confirmRecipientCount,
+    }: {
+      id: string;
+      scheduledAt: Date;
+      confirmRecipientCount?: number;
+    }) => {
       const response = await api.post(`/api/admin/email/jobs/${id}/schedule`, {
         scheduledAt: scheduledAt.toISOString(),
+        confirmRecipientCount,
       });
       return response.data;
     },
@@ -257,22 +278,15 @@ export const useCloneEmailJob = () => {
 
 // ================== SEND (REUSABLE CAMPAIGNS) ==================
 
-interface RecipientFilter {
-  allUsers?: boolean;
-  allSubscribers?: boolean;
-  userIds?: string[];
-  subscriberIds?: string[];
-  specificEmails?: string[];
-  all?: boolean;
-}
-
 interface SendJobParams {
   id: string;
   userIds?: string[];
   testMode?: boolean;
   testRecipients?: string[];
   testSubjectIndicator?: boolean;
-  recipientFilter?: RecipientFilter;
+  recipientFilter?: EmailRecipientFilter;
+  /** The recipient count the admin typed; required for a send outside the staff domains. */
+  confirmRecipientCount?: number;
 }
 
 export const useSendEmailJob = () => {
@@ -281,6 +295,27 @@ export const useSendEmailJob = () => {
   return useMutation({
     mutationFn: async ({ id, ...params }: SendJobParams) => {
       const response = await api.post(`/api/admin/email/jobs/${id}/send`, params);
+      return response.data;
+    },
+    onSuccess: (_, { id }) => {
+      queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
+      queryClient.invalidateQueries({ queryKey: ['email-job', id] });
+      queryClient.invalidateQueries({ queryKey: ['email-job-summary', id] });
+      queryClient.invalidateQueries({ queryKey: ['email-job-history', id] });
+    },
+  });
+};
+
+/** Audience-free test: one [TEST] copy per address, or to the signed-in admin when none is given. */
+export const useTestSendEmailJob = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({ id, testRecipients }: { id: string; testRecipients?: string[] }) => {
+      const response = await api.post<{ success: boolean; testRecipients: string[] }>(
+        `/api/admin/email/jobs/${id}/test-send`,
+        testRecipients?.length ? { testRecipients } : {}
+      );
       return response.data;
     },
     onSuccess: (_, { id }) => {
@@ -301,6 +336,8 @@ interface JobSummary {
   sent: number;
   failed: number;
   cancelled: number;
+  bounced: number;
+  complained: number;
   testEmails: {
     total: number;
     pending: number;
@@ -308,6 +345,8 @@ interface JobSummary {
     sent: number;
     failed: number;
     cancelled: number;
+    bounced: number;
+    complained: number;
   };
   jobMetrics: {
     recipientCount: number;
@@ -538,11 +577,13 @@ interface RecipientPreviewResponse {
   excludedCount: number;
   recipients: PreviewRecipient[];
   hasMore: boolean;
+  /** Every address is on a staff domain, so a send skips the typed recipient-count confirmation. */
+  internalOnly: boolean;
 }
 
 interface PreviewRecipientsParams {
   recipientFilter?: CreateJobData['recipientFilter'];
-  category?: string;
+  category: string;
 }
 
 export const usePreviewRecipients = () => {
@@ -554,6 +595,25 @@ export const usePreviewRecipients = () => {
       });
       return response.data;
     },
+  });
+};
+
+/** A segment's live eligible count, from the same resolver and unsubscribe filter the send uses. */
+export const useAudienceSegmentCount = (segment: EmailAudienceSegment, category?: string) => {
+  return useQuery<RecipientPreviewResponse, Error>({
+    queryKey: ['email-audience-count', segment, category ?? null],
+    // The preview drops the category's unsubscribes, so it needs one (a template) to count.
+    enabled: Boolean(category),
+    queryFn: async () => {
+      const response = await api.post('/api/admin/email/jobs/preview-recipients', {
+        recipientFilter: { segment },
+        category,
+      });
+      return response.data;
+    },
+    retry: false,
+    // Each fetch scans the whole segment server-side, so remounts and refocuses reuse the count.
+    staleTime: 5 * 60 * 1000,
   });
 };
 

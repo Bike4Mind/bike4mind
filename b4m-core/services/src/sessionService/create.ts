@@ -9,8 +9,11 @@ import {
   ISessionOrigin,
   ISessionRepository,
   IUserDocument,
+  KB_TOOL_LIMIT_MAX,
+  KB_TOOL_LIMIT_MIN,
   MAX_TOOL_CALLS_CEILING,
   resolveSessionRetentionMode,
+  SESSION_RETENTION_MODES,
   userSetSessionFields,
   type WorkspaceSessionSettingsTable,
 } from '@bike4mind/common';
@@ -64,6 +67,8 @@ const createSessionParametersSchema = z.object({
   citationStyle: z.enum(['named', 'indexed']).optional(),
   temperature: z.number().optional(),
   maxToolCalls: z.number().int().positive().max(MAX_TOOL_CALLS_CEILING).optional(),
+  kbMaxSearches: z.number().int().min(KB_TOOL_LIMIT_MIN).max(KB_TOOL_LIMIT_MAX).optional(),
+  kbMaxRetrieves: z.number().int().min(KB_TOOL_LIMIT_MIN).max(KB_TOOL_LIMIT_MAX).optional(),
   autoNamePlaceholder: z.string().optional(),
   tags: z.array(z.object({ name: z.string(), strength: z.number() })).optional(),
   summary: z.string().optional(),
@@ -87,6 +92,9 @@ const createSessionParametersSchema = z.object({
   forkedSourceId: z.string().optional().nullable(),
   projectId: z.string().optional(),
   lastUsedModel: z.string().optional().nullable(),
+  // A request may ask for 'temporary'; 'standard' never opts a forced surface out (see
+  // resolveSessionRetentionMode), and it is destructured out below so it never spreads in.
+  retentionMode: z.enum(SESSION_RETENTION_MODES).optional(),
 });
 
 type CreateSessionParameters = z.infer<typeof createSessionParametersSchema>;
@@ -159,6 +167,7 @@ export const createSession = async (
     artifactIds = [],
     agentIds: rawAgentIds = [],
     projectId,
+    retentionMode: requestedRetentionMode,
     ...rest
   } = secureParameters(parameters, createSessionParametersSchema);
 
@@ -201,8 +210,8 @@ export const createSession = async (
 
   const userSetFields = userSetSessionFields(rest, adapters.workspaceSessionSettings, options.userSetFields);
 
-  // Decided here, never from a request body: see resolveSessionRetentionMode.
-  const retentionMode = resolveSessionRetentionMode(rest.surface);
+  // A caller may ask for temporary but never opt out of it: see resolveSessionRetentionMode.
+  const retentionMode = resolveSessionRetentionMode(rest.surface, requestedRetentionMode);
   // A project shares its notebooks with every member, so a temporary session never joins one.
   const attachProjectId = retentionMode === 'temporary' ? undefined : projectId;
 

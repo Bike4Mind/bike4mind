@@ -29,7 +29,7 @@ import {
   type TextWarning,
 } from '@client/app/hooks/data/statusPage';
 import { ADMIN_REASON_PRESETS, ActionDialog } from '../shared';
-import { PRODUCT_HOSTING_LABELS, PRODUCT_MONITORING_LABELS, needsEgress } from './statusPageLabels';
+import { PRODUCT_HOSTING_LABELS, PRODUCT_MONITORING_LABELS, lacksDependency, needsEgress } from './statusPageLabels';
 import { TextWarningsAlert, WriteErrorAlert, classifyWriteFailure } from './statusWriteErrors';
 
 type SiteDraft = { key: string; publicSlug: string; name: string; url: string; probeKeys: string[]; existing: boolean };
@@ -43,11 +43,14 @@ type Draft = {
   hosting: ProductHosting;
   monitoring: ProductMonitoring;
   dependsOn: string;
+  statusDomains: string;
   linkedClientId: string;
   contactEmail: string;
   internalNotes: string;
   sites: SiteDraft[];
 };
+
+const HOST_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 const splitList = (value: string): string[] =>
   value
@@ -65,6 +68,10 @@ function draftOf(product: StatusProduct | undefined, dependsOnSlugs: readonly st
     hosting: product?.hosting ?? 'external',
     monitoring: product?.monitoring ?? 'manual',
     dependsOn: dependsOnSlugs.join(', '),
+    statusDomains: (product?.statusDomains ?? [])
+      .filter(domain => !domain.removedAt)
+      .map(domain => domain.host)
+      .join(', '),
     linkedClientId: product?.linkedClientId ?? '',
     contactEmail: product?.contactEmail ?? '',
     internalNotes: product?.internalNotes ?? '',
@@ -112,6 +119,9 @@ function problemOf(draft: Draft, creating: boolean): string | null {
   }
   const slugs = draft.sites.map(site => site.publicSlug);
   if (new Set(slugs).size !== slugs.length) return 'Each site needs its own slug.';
+  const hosts = splitList(draft.statusDomains);
+  if (hosts.some(host => !HOST_NAME_PATTERN.test(host))) return 'Each status domain is a lowercase host name.';
+  if (new Set(hosts).size !== hosts.length) return 'List each status domain once.';
   return null;
 }
 
@@ -161,6 +171,7 @@ export function ProductFormDialog({ product, dependsOnSlugs = [], onClose, onDon
     monitoring: draft.monitoring,
     dependsOn: splitList(draft.dependsOn),
     sites: sitesInput(draft, product),
+    statusDomains: splitList(draft.statusDomains),
     linkedClientId: draft.linkedClientId.trim(),
     contactEmail: draft.contactEmail.trim(),
     internalNotes: draft.internalNotes.trim(),
@@ -189,6 +200,9 @@ export function ProductFormDialog({ product, dependsOnSlugs = [], onClose, onDon
     }
     if (next.dependsOn?.join(',') !== splitList(before.dependsOn).join(',')) changed.dependsOn = next.dependsOn;
     if (JSON.stringify(next.sites) !== JSON.stringify(sitesInput(before, product))) changed.sites = next.sites;
+    if (next.statusDomains?.join(',') !== splitList(before.statusDomains).join(',')) {
+      changed.statusDomains = next.statusDomains;
+    }
     return changed;
   };
 
@@ -197,6 +211,7 @@ export function ProductFormDialog({ product, dependsOnSlugs = [], onClose, onDon
     for (const field of ['description', 'homepageUrl', 'linkedClientId', 'contactEmail', 'internalNotes']) {
       if (copy[field] === '') delete copy[field];
     }
+    if (input.statusDomains?.length === 0) delete copy.statusDomains;
     return copy as ProductFields;
   };
 
@@ -320,6 +335,15 @@ export function ProductFormDialog({ product, dependsOnSlugs = [], onClose, onDon
           </Typography>
         )}
         {input('dependsOn', 'Runs on components', 'Component slugs, comma separated.')}
+        {lacksDependency({
+          hosting: draft.hosting,
+          monitoring: draft.monitoring,
+          dependsOn: splitList(draft.dependsOn),
+        }) && (
+          <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid={`${testId}-dependency-note`}>
+            A derived product takes its state from these components, so it needs at least one.
+          </Typography>
+        )}
         <Stack gap={1}>
           <FormLabel>Sites</FormLabel>
           {draft.sites.map((site, index) => (
@@ -383,6 +407,11 @@ export function ProductFormDialog({ product, dependsOnSlugs = [], onClose, onDon
             Add site
           </Button>
         </Stack>
+        {input(
+          'statusDomains',
+          'Status domains',
+          'Hosts that redirect to this product on the status page, comma separated. A removed host is still checked until it stops redirecting.'
+        )}
         {input(
           'linkedClientId',
           'Connected app',

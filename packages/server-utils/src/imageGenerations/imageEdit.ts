@@ -1,4 +1,5 @@
 import { assertMediaModelAdmission } from '../billing/assertMediaModelAdmission';
+import { keySpendMeterDb } from '../billing/keySpendMeter';
 import {
   adminSettingsRepository,
   apiKeyRepository,
@@ -52,6 +53,7 @@ export const getImageEdit = (): ImageEditService => {
         organizations: organizationRepository,
         imageModerationIncidents,
         spendFreezes: spendFreezeRepository,
+        keySpend: keySpendMeterDb,
       },
       imageProcessorLambdaName: Resource.ImageProcessor.name,
       imageModerationService: new RekognitionImageModerationService(),

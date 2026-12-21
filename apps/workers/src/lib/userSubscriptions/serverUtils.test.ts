@@ -815,6 +815,21 @@ describe('handleOrganizationSubscriptionInvoice - purchaser no longer exists', (
       reason: 'purchaser_not_found',
     });
   });
+
+  it('errors and counts a paid org invoice with no customer', async () => {
+    await handleOrganizationSubscriptionInvoice(
+      { ...buildInvoice(), customer: null } as unknown as Stripe.Invoice,
+      buildSubscription(),
+      metadata,
+      logger
+    );
+
+    expect(logger.error).toHaveBeenCalledWith('Invoice without customer: in_test');
+    expect(emitMetric).toHaveBeenCalledWith('Lumina5/Entitlements', 'EntitlementSkipped', 1, {
+      reason: 'invoice_without_customer',
+    });
+    expect(creditService.addCredits).not.toHaveBeenCalled();
+  });
 });
 
 describe('handleOrganizationSubscriptionInvoice - seat increase credits', () => {
@@ -990,6 +1005,22 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
       );
     }
   );
+
+  it('errors and counts a paid user invoice with no customer', async () => {
+    await handleUserSubscriptionInvoice(
+      { ...buildInvoice(), customer: null } as unknown as Stripe.Invoice,
+      buildUserSubscription('price_test_professional'),
+      metadata,
+      logger
+    );
+
+    expect(logger.error).toHaveBeenCalledWith('Invoice without customer: in_test');
+    expect(emitMetric).toHaveBeenCalledWith('Lumina5/Entitlements', 'EntitlementSkipped', 1, {
+      reason: 'invoice_without_customer',
+    });
+    expect(userRepository.findByStripeCustomerId).not.toHaveBeenCalled();
+    expect(creditService.addCredits).not.toHaveBeenCalled();
+  });
 
   it('uses default credits when the persisted row has no override', async () => {
     await handleUserSubscriptionInvoice(

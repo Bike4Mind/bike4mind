@@ -19,6 +19,7 @@ final class AppServices {
     let transcriptCache: SettledTranscriptCache
     let media: MediaClient
     let artifacts: ArtifactsClient
+    let lakes: LakesClient
     let studio: StudioClient
     let capture: CaptureStack
     let account: AccountClient
@@ -357,6 +358,13 @@ final class AppServices {
     return current.artifacts
   }
 
+  var lakes: any LakesAPI {
+    #if DEBUG
+      if FixtureServices.isEnabled { return FixtureServices.lakes }
+    #endif
+    return current.lakes
+  }
+
   /// `features.artifacts` for the signed-in server; the drawer shows its Artifacts row only while this is on.
   private(set) var artifactsFeatureEnabled = false
   @ObservationIgnored private var artifactsFeatureEnvironment: ServerEnvironment?
@@ -533,6 +541,7 @@ final class AppServices {
       transcriptCache: transcriptCache,
       media: MediaClient(baseURL: environment.baseURL, tokens: auth),
       artifacts: ArtifactsClient(baseURL: environment.baseURL, tokens: auth),
+      lakes: LakesClient(baseURL: environment.baseURL, tokens: auth),
       studio: StudioClient(baseURL: environment.baseURL, tokens: auth),
       capture: .live(
         baseURL: environment.baseURL, tokens: auth, ownIdentifier: BackgroundSessionIdentifier.app,

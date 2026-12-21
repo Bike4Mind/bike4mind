@@ -140,7 +140,7 @@ class MemoryPrincipalKeyRepository extends BaseRepository<IMemoryPrincipalKey> {
         { $set: { principalKind, principalId, ownerUserId, dek: candidateDek } },
         // runValidators so the principalKind enum actually gates this upsert - the only production
         // write path for a key. Without it an unknown kind would mint a key the ledger enum rejects.
-        { new: true, upsert: true, setDefaultsOnInsert: true, runValidators: true }
+        { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true, runValidators: true }
       );
       return doc.dek ?? null;
     } catch (err) {
@@ -151,6 +151,24 @@ class MemoryPrincipalKeyRepository extends BaseRepository<IMemoryPrincipalKey> {
       // to one re-read.
       return fencedRead();
     }
+  }
+
+  /**
+   * Re-point a principal's key row (live or tombstone) to a new DEK owner. The DEK and the principal
+   * id are untouched. Idempotent; returns how many rows changed.
+   */
+  async reassignPrincipalOwner(
+    principalKind: IMemoryPrincipalKey['principalKind'],
+    principalId: string,
+    ownerUserId: string
+  ): Promise<number> {
+    if (!principalId) throw new Error('reassignPrincipalOwner requires a principalId');
+    const res = await this.model.updateMany(
+      { principalKind, principalId, ownerUserId: { $ne: ownerUserId } },
+      { $set: { ownerUserId } },
+      { runValidators: true }
+    );
+    return res.modifiedCount ?? 0;
   }
 
   /**

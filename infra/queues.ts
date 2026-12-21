@@ -602,7 +602,10 @@ const agentProactiveMessageQueue = new sst.aws.Queue('agentProactiveMessageQueue
     retry: 3,
   },
 });
-const agentProactiveMessageQueueSubscription = agentProactiveMessageQueue.subscribe(
+const agentProactiveMessageQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'agentProactiveMessageQueue',
+  agentProactiveMessageQueue,
   {
     handler: 'apps/workers/src/queueHandlers/agentProactiveMessage.dispatch',
     runtime: 'nodejs24.x',
@@ -717,7 +720,10 @@ const webhookDeliveryQueue = new sst.aws.Queue('webhookDeliveryQueue', {
     },
   },
 });
-const webhookDeliveryQueueSubscription = webhookDeliveryQueue.subscribe(
+const webhookDeliveryQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'webhookDeliveryQueue',
+  webhookDeliveryQueue,
   {
     handler: 'apps/workers/src/queueHandlers/webhookDelivery.dispatch',
     runtime: 'nodejs24.x',
@@ -797,7 +803,10 @@ const callableFunctionCallQueue = new sst.aws.Queue('callableFunctionCallQueue',
     retry: 2,
   },
 });
-const callableFunctionCallQueueSubscription = callableFunctionCallQueue.subscribe(
+const callableFunctionCallQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'callableFunctionCallQueue',
+  callableFunctionCallQueue,
   {
     handler: 'apps/workers/src/queueHandlers/callableFunctionCall.dispatch',
     runtime: 'nodejs24.x',
@@ -832,7 +841,10 @@ const questExportQueue = new sst.aws.Queue('questExportQueue', {
     retry: 2,
   },
 });
-const questExportQueueSubscription = questExportQueue.subscribe(
+const questExportQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'questExportQueue',
+  questExportQueue,
   {
     handler: 'apps/workers/src/queueHandlers/questExport.dispatch',
     runtime: 'nodejs24.x',
@@ -932,7 +944,10 @@ const accountDataExportQueue = new sst.aws.Queue('accountDataExportQueue', {
     retry: 2,
   },
 });
-const accountDataExportQueueSubscription = accountDataExportQueue.subscribe(
+const accountDataExportQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'accountDataExportQueue',
+  accountDataExportQueue,
   {
     handler: 'apps/workers/src/queueHandlers/accountDataExport.dispatch',
     runtime: 'nodejs24.x',
@@ -1073,7 +1088,10 @@ const dataLakeCleanupQueueSubscription = dataLakeCleanupQueue.subscribe(
 // background AI tag suggestion. A single bounded OpenAI call over already-uploaded
 // FabFiles - no buckets needed (metadata-only sampling in v1), but links websocketApi
 // so the handler can push `data_lake_batch_progress` taxonomyStatus updates live.
-const dataLakeTaxonomyQueueSubscription = dataLakeTaxonomyQueue.subscribe(
+const dataLakeTaxonomyQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'dataLakeTaxonomyQueue',
+  dataLakeTaxonomyQueue,
   {
     handler: 'apps/workers/src/queueHandlers/dataLakeTaxonomyAnalysis.dispatch',
     runtime: 'nodejs24.x',
@@ -1092,7 +1110,10 @@ const dataLakeTaxonomyQueueSubscription = dataLakeTaxonomyQueue.subscribe(
 // taxonomy because it does per-document LLM work across the whole lake, not a single inference (the
 // queue's visibilityTimeout is set to 12 min above to stay ahead of it). SINGLE_RECORD_BATCH so one
 // lake fails in isolation and DLQs on its own.
-const lakeMemoryQueueSubscription = lakeMemoryQueue.subscribe(
+const lakeMemoryQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'lakeMemoryQueue',
+  lakeMemoryQueue,
   {
     handler: 'apps/workers/src/queueHandlers/lakeMemoryExtraction.dispatch',
     runtime: 'nodejs24.x',
@@ -1138,7 +1159,10 @@ const riskEvidenceQueueSubscription = riskEvidenceQueue.subscribe(
 // remaining clock between batches and stops cleanly rather than being killed mid-call. No self-link:
 // this handler does not re-enqueue - the pass is bounded to one sample per run by design.
 // SINGLE_RECORD_BATCH so one lake fails in isolation and DLQs on its own.
-const lakeInconsistencyModelQueueSubscription = lakeInconsistencyModelQueue.subscribe(
+const lakeInconsistencyModelQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'lakeInconsistencyModelQueue',
+  lakeInconsistencyModelQueue,
   {
     handler: 'apps/workers/src/queueHandlers/lakeInconsistencyModelDetection.dispatch',
     runtime: 'nodejs24.x',
@@ -1177,7 +1201,10 @@ const dataLakeResearchQueueSubscription = dataLakeResearchQueue.subscribe(
   SINGLE_RECORD_BATCH
 );
 
-const driveLakeIngestQueueSubscription = driveLakeIngestQueue.subscribe(
+const driveLakeIngestQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'driveLakeIngestQueue',
+  driveLakeIngestQueue,
   {
     handler: 'apps/workers/src/queueHandlers/driveLakeIngest.dispatch',
     runtime: 'nodejs24.x',
@@ -1207,7 +1234,10 @@ const driveDisconnectPurgeQueue = new sst.aws.Queue('driveDisconnectPurgeQueue',
     retry: 3,
   },
 });
-const driveDisconnectPurgeQueueSubscription = driveDisconnectPurgeQueue.subscribe(
+const driveDisconnectPurgeQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'driveDisconnectPurgeQueue',
+  driveDisconnectPurgeQueue,
   {
     handler: 'apps/workers/src/queueHandlers/driveDisconnectPurge.dispatch',
     runtime: 'nodejs24.x',
@@ -1270,7 +1300,10 @@ const generatedMediaPurgeQueue = new sst.aws.Queue('generatedMediaPurgeQueue', {
     retry: 3,
   },
 });
-const generatedMediaPurgeQueueSubscription = generatedMediaPurgeQueue.subscribe(
+const generatedMediaPurgeQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'generatedMediaPurgeQueue',
+  generatedMediaPurgeQueue,
   {
     handler: 'apps/workers/src/queueHandlers/generatedMediaPurge.dispatch',
     runtime: 'nodejs24.x',
@@ -1394,7 +1427,10 @@ const deepAgentWakeQueue = new sst.aws.Queue('deepAgentWakeQueue', {
     retry: 2,
   },
 });
-const deepAgentWakeQueueSubscription = deepAgentWakeQueue.subscribe(
+const deepAgentWakeQueueSubscription = subscribeUnlessPreview(
+  isPreviewStage,
+  'deepAgentWakeQueue',
+  deepAgentWakeQueue,
   {
     handler: 'apps/workers/src/deepAgent/wakeHandler.dispatch',
     runtime: 'nodejs24.x',
@@ -1654,52 +1690,13 @@ const agentContinuationQueue = new sst.aws.Queue('agentContinuationQueue', {
 // NOTE: The agentContinuationQueue subscription is set up in infra/agentExecutor.ts
 // where the Agent Executor Lambda is defined, since it needs a reference to that Lambda.
 
-// OptiHashi Run Completion Queue
-// Handles async follow-up work, including credit settlement, when OptiHashi reports run completion/failure
-const optihashiRunCompletionQueueDLQ = new sst.aws.Queue('optihashiRunCompletionQueueDLQ', {
-  transform: {
-    queue: {
-      kmsMasterKeyId: 'alias/aws/sqs',
-      messageRetentionSeconds: 1209600, // 14 days for forensics investigation
-    },
-  },
-});
-const optihashiRunCompletionQueue = new sst.aws.Queue('optihashiRunCompletionQueue', {
-  visibilityTimeout: '24 minutes', // ≥ 6× handler timeout (4 min) per AWS recommendation
-  dlq: {
-    queue: optihashiRunCompletionQueueDLQ.arn,
-    retry: 3,
-  },
-  transform: {
-    queue: {
-      kmsMasterKeyId: 'alias/aws/sqs',
-    },
-  },
-});
-const optihashiRunCompletionQueueSubscription = optihashiRunCompletionQueue.subscribe({
-  handler: 'apps/client/server/premium-generated/optihashiRunCompletion.dispatch',
-  runtime: 'nodejs24.x',
-  timeout: '4 minutes',
-  vpc: lambdaVpc,
-  link: [...allSecrets, websocketApi],
-  environment: {
-    ...DEFAULT_LAMBDA_ENVIRONMENT,
-  },
-  permissions: [
-    { actions: ['cloudwatch:PutMetricData'], resources: ['*'] },
-    { actions: ['execute-api:ManageConnections'], resources: ['*'] },
-    // Model calls follow the user's model choice, which can be a Bedrock provider outside the anthropic/amazon ARNs used elsewhere.
-    { actions: ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'], resources: ['*'] },
-  ],
-});
-
 // Bob Panel Run Queue (@bike4mind/premium-bob, issue #33 step B)
 // POST /api/premium-bob/bob-run creates the bob_runs doc + enqueues here, then returns
 // 202 {runId}; this worker runs the ~60s five-persona panel and finalizes the doc. The
 // handler lives in the overlay and is re-exported into the stable premium-generated path
-// via b4mContributions.serverHandlerStubs (same pattern as optihashiRunCompletion above).
+// via b4mContributions.serverHandlerStubs.
 // Bob is a paid premium AI feature whose messages carry user prompts and panel outputs, so it
-// matches the optihashi/agent-continuation sensitivity tier: KMS-at-rest on both queues, and an
+// matches the agent-continuation sensitivity tier: KMS-at-rest on both queues, and an
 // extended DLQ retention so a stuck panel run is still debuggable beyond SQS's 4-day default
 // (e.g. a weekend + on-call handoff).
 const bobRunQueueDLQ = new sst.aws.Queue('bobRunQueueDLQ', {
@@ -1858,7 +1855,6 @@ export {
   sreFixQueue,
   sreJobQueue,
   agentContinuationQueue,
-  optihashiRunCompletionQueue,
   bobRunQueue,
   libreoncologyAudioRenderQueue,
   // DLQs
@@ -1901,7 +1897,6 @@ export {
   overwatchAnalyticsQueueDLQ,
   overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
-  optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,
   libreoncologyAudioRenderQueueDLQ,
   // Subscriptions
@@ -1940,7 +1935,6 @@ export {
   sreFixQueueSubscription,
   sreJobQueueSubscription,
   overwatchAnalyticsQueueSubscription,
-  optihashiRunCompletionQueueSubscription,
   bobRunQueueSubscription,
   libreoncologyAudioRenderQueueSubscription,
 };

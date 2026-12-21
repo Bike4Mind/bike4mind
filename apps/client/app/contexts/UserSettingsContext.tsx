@@ -1,10 +1,12 @@
 import {
   DEFAULT_PROMPT_CACHE_TTL,
+  DEFAULT_TEXT_SIZE,
   IAdminSettings,
   IUserPreferences,
   redactSettingSecretsForBroadcast,
   type AdminSettingDoc,
   type PromptCacheTtl,
+  type TextSize,
 } from '@bike4mind/common';
 import { useShallow } from 'zustand/react/shallow';
 import { useQueryClient } from '@tanstack/react-query';
@@ -66,6 +68,8 @@ export interface UserSettings {
   desktopPromoDismissed: boolean;
   /** Prompt-cache lifetime for chats that have not picked their own. */
   promptCacheTtl: PromptCacheTtl;
+  /** Whole-UI text size percentage; applied by TextSizeSync. */
+  textSize: TextSize;
 }
 
 /** What a preference save reports back beyond the stored preferences. */
@@ -133,6 +137,7 @@ const defaultSettings: UserSettings = {
   showSplashCards: false,
   desktopPromoDismissed: false,
   promptCacheTtl: DEFAULT_PROMPT_CACHE_TTL,
+  textSize: DEFAULT_TEXT_SIZE,
 };
 
 // One id for every settings-write failure - preferences AND language - so a burst of failures
@@ -237,6 +242,7 @@ const SCALAR_PREF_KEYS = [
   'showSplashCards',
   'desktopPromoDismissed',
   'promptCacheTtl',
+  'textSize',
 ] as const;
 
 /** Apply server preferences on top of defaults. Non-null server values win. */
@@ -261,6 +267,20 @@ function mergeServerPreferences(prefs: IUserPreferences | null | undefined): Use
   }
 
   return merged;
+}
+
+type ScalarPrefKey = (typeof SCALAR_PREF_KEYS)[number];
+
+/** Per scalar key: the latest value written while its save is in flight, and that write's sequence number. */
+type PendingWrites = Map<ScalarPrefKey, { value: IUserPreferences[ScalarPrefKey]; seq: number }>;
+
+function pendingValues(pending: PendingWrites): Partial<IUserPreferences> {
+  return Object.fromEntries([...pending].map(([key, entry]) => [key, entry.value]));
+}
+
+/** Settings with every in-flight scalar write laid over them, so a server value cannot replace a newer pick. */
+function withPendingWrites(settings: UserSettings, pending: PendingWrites): UserSettings {
+  return Object.assign({ ...settings }, pendingValues(pending));
 }
 
 export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children }) => {
@@ -309,6 +329,11 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
     ? JSON.stringify(serverSettingsData.map(s => ({ n: s.settingName, v: s.settingValue })))
     : '';
 
+  // In-flight scalar writes, laid over every server value applied below: an echo of an OLDER
+  // write can land while a newer one for the same key is pending (see updatePreferences).
+  const pendingWritesRef = useRef<PendingWrites>(new Map());
+  const writeSeqRef = useRef(0);
+
   // Apply server preferences when content changes (not on every reference change).
   // An absent preferences object is a real state, not just "not loaded yet" - the model
   // defaults it to null - so it must reset the derived values rather than be skipped.
@@ -316,8 +341,10 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   // has never saved a preference. serverSettings comes from the admin effect below and is
   // carried over, since mergeServerPreferences only knows about preference-derived fields.
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSettings(prev => ({ ...mergeServerPreferences(serverPreferences), serverSettings: prev.serverSettings }));
+    setSettings(prev => ({
+      ...withPendingWrites(mergeServerPreferences(serverPreferences), pendingWritesRef.current),
+      serverSettings: prev.serverSettings,
+    }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverPreferencesKey]); // gate on content change, not object reference
 
@@ -359,9 +386,10 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
 
       // Persist to server
       if (!currentUser?.id) return undefined;
-      // Known race: concurrent toggles may clobber each other if both writes are in-flight
-      // simultaneously (second write reads stale currentUser.preferences). Pre-existing behavior,
-      // less severe with per-key writes. Fix tracked separately.
+      // Scalar keys are last-write-wins: this write is the pending one for each key it sets
+      // until it settles, so an older echo cannot revert them and later writes carry them.
+      // experimentalFeatures still races: same-tick toggles build from the same stale
+      // currentUser.preferences, so the second write drops the first's key.
       //
       // The rollback below interacts with that race a second way: same-tick writes share a stale
       // snapshot, so if the FIRST succeeds and a LATER one fails, the later rollback passes its
@@ -369,8 +397,19 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       // snapshot - dropping the first write's value from the store even though the server kept
       // it. Self-heals on the next server echo or reload. Fixing it properly means resolving the
       // clobber race above, not adding another guard here.
+      const seq = ++writeSeqRef.current;
+      const scalarKeys = SCALAR_PREF_KEYS.filter(key => diff[key] != null);
+      for (const key of scalarKeys) pendingWritesRef.current.set(key, { value: diff[key], seq });
+      // The keys whose latest write is this one; a key re-written since stays pending for that write.
+      const releaseOwnKeys = () =>
+        scalarKeys.filter(key => {
+          if (pendingWritesRef.current.get(key)?.seq !== seq) return false;
+          pendingWritesRef.current.delete(key);
+          return true;
+        });
       const fullPreferences = {
         ...currentUser.preferences,
+        ...pendingValues(pendingWritesRef.current),
         ...diff,
         ...(diff.experimentalFeatures
           ? {
@@ -386,25 +425,48 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       // the `users` socket is silent. See useGetIdentify initialData guard.
       const previousPreferences = currentUser.preferences;
       useUser.getState().setCurrentUser({ ...currentUser, preferences: fullPreferences });
-      return persistPreferences(currentUser.id, fullPreferences, {
+      const result = await persistPreferences(currentUser.id, fullPreferences, {
         logLabel: 'preferences',
         fallbackMessage: 'Could not save your preference change. Please try again.',
         rerunTelemetryDeletion: options?.rerunTelemetryDeletion,
         rollback: () => {
+          const released = releaseOwnKeys();
           const store = useUser.getState();
           // The store holds the very object this write set, so a different reference means a
           // newer write (or a server echo) landed after us and must not be undone.
-          if (!store.currentUser || store.currentUser.preferences !== fullPreferences) return;
-          // Restore only preferences: other fields may have moved since (a credits push, say),
-          // and reinstating the whole snapshot would revert those too.
-          store.setCurrentUser({ ...store.currentUser, preferences: previousPreferences });
-          // The restored snapshot predates any concurrent write that DID land (see the race
-          // note above). identify is seeded from the store behind a 5-minute staleTime, so
-          // without this the wrong value can be served - and re-persisted - until a socket
-          // push happens to arrive. Ask for a reconcile instead of waiting for one.
-          void queryClient.invalidateQueries({ queryKey: ['identify'] });
+          if (store.currentUser && store.currentUser.preferences === fullPreferences) {
+            // Restore only preferences: other fields may have moved since (a credits push, say),
+            // and reinstating the whole snapshot would revert those too.
+            store.setCurrentUser({ ...store.currentUser, preferences: previousPreferences });
+            // The restored snapshot predates any concurrent write that DID land (see the race
+            // note above). identify is seeded from the store behind a 5-minute staleTime, so
+            // without this the wrong value can be served - and re-persisted - until a socket
+            // push happens to arrive. Ask for a reconcile instead of waiting for one.
+            void queryClient.invalidateQueries({ queryKey: ['identify'] });
+          }
+          // When an echo moved the store, nothing above re-runs the server-apply effect, so the
+          // failed pick would stay on screen: show what the store holds now.
+          if (released.length === 0) return;
+          setSettings(prev => ({
+            ...withPendingWrites(
+              mergeServerPreferences(useUser.getState().currentUser?.preferences),
+              pendingWritesRef.current
+            ),
+            serverSettings: prev.serverSettings,
+          }));
         },
       });
+      if (!result) return undefined;
+      const confirmed = releaseOwnKeys();
+      const store = useUser.getState();
+      const storedPreferences = store.currentUser?.preferences;
+      // An older echo may have replaced the store's copy while this write was in flight. The
+      // store seeds identify and the next write's payload, so put the saved value back.
+      if (store.currentUser?.id === currentUser.id && confirmed.some(key => storedPreferences?.[key] !== diff[key])) {
+        const saved: Partial<IUserPreferences> = Object.fromEntries(confirmed.map(key => [key, diff[key]]));
+        store.setCurrentUser({ ...store.currentUser, preferences: { ...storedPreferences, ...saved } });
+      }
+      return result;
     },
     [currentUser, queryClient]
   );

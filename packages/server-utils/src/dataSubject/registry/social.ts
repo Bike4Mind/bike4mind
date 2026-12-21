@@ -33,6 +33,8 @@ export const socialHolders = {
       { path: 'userEmail', matchBy: 'email', action: 'deleteDocument' },
       // The admin who last changed the report's status; the report belongs to its reporter.
       { path: 'handledBy', matchBy: 'userId', action: 'anonymize' },
+      // The staff owner routing picked; the report still belongs to its reporter.
+      { path: 'assigneeId', matchBy: 'userId', action: 'anonymize' },
     ],
     // A display name on the person's own submission; erased with the document.
     unrelatedPaths: ['username'],
@@ -53,6 +55,17 @@ export const socialHolders = {
         retention: expiresAfterTtl('expiresAt', 0),
       },
     ],
+  },
+  // Staff on a routing team; erasure pulls only their member entry.
+  FeedbackRoutingTeam: {
+    kind: 'holder',
+    references: [{ path: 'members.userId', matchBy: 'userId', action: 'pullFromArray' }],
+    // The member's Slack id; pulled with their member entry.
+    unrelatedPaths: ['members.slackMemberId'],
+  },
+  FeedbackRoutingRule: {
+    kind: 'noUserData',
+    note: 'Admin-defined match conditions that point at a routing team; no per-person data.',
   },
   Friendship: {
     kind: 'holder',
@@ -91,6 +104,30 @@ export const socialHolders = {
   Modal: {
     kind: 'noUserData',
     note: 'Platform announcement content and view/agree counters; no per-person data.',
+  },
+  OrgFeedbackSummaryAttempt: {
+    kind: 'holder',
+    beforeErasure: ['purgeOrgFeedbackSummaryAttempts'],
+    references: [
+      {
+        path: 'requestedBy',
+        matchBy: 'userId',
+        action: 'anonymize',
+        alsoRedact: ['organizationId', 'summaryJobId', 'requestId', 'outcome', 'dispatchToken'],
+      },
+    ],
+    secretPaths: ['outcome', 'dispatchToken'],
+  },
+  OrgFeedbackSummaryResult: {
+    kind: 'viaParent',
+    parent: 'OrgFeedbackSummaryAttempt',
+    foreignKey: '_id',
+    deleteWhenParentAnonymized: true,
+    secretPaths: ['outcome'],
+  },
+  OrgFeedbackSummarySubjectFence: {
+    kind: 'pseudonymous',
+    note: 'Irreversible hashed subject fence prevents recording recovery from restoring erased identities.',
   },
   OrgFeedbackSummaryJob: {
     kind: 'holder',

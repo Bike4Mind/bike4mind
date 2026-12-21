@@ -19,7 +19,11 @@ export default nextRouteForContract(raiseCompletionRunBudgetContract, {
 }).post(async (req, res) => {
   const run = await findCallerCompletionRun(
     req.validatedParams.runId,
-    await resolveCompletionRunCaller({ userId: req.user.id, apiKeyInfo: req.apiKeyInfo }, req.validated.organization_id)
+    await resolveCompletionRunCaller(
+      { userId: req.user.id, apiKeyInfo: req.apiKeyInfo },
+      req.validated.organization_id,
+      req
+    )
   );
   const outcome = await completionRunRepository.raiseBudget(run.runId, req.validated.budgetCredits);
   if (outcome.kind === 'unbudgeted') {

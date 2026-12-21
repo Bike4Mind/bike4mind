@@ -25,6 +25,7 @@ describe('checkToolDesign', () => {
   it.each([
     ['name', { name: 'getThing' }, /verb_noun/],
     ['single-word name', { name: 'thing' }, /verb_noun/],
+    ['stdio alias', { stdioAliases: ['oldThing'] }, /alias oldThing/],
     ['title', { title: ' ' }, /title/],
     [
       'missing hint',

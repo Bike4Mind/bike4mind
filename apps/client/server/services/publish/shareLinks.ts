@@ -422,7 +422,7 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
         },
       },
     ],
-    { new: true }
+    { returnDocument: 'after', updatePipeline: true }
   )
     .lean<ShareTokenArtifactLean>()
     .catch(async (err: unknown) => {
@@ -523,7 +523,8 @@ export async function revokeShareLink(input: {
       : {};
     const result = await PublishedArtifact.updateOne(
       { publicId: artifact.publicId, deletedAt: null, ...survivorPin },
-      revokeStages(target ? { $eq: ['$$entry._id', new Types.ObjectId(target.id)] } : { $literal: true }, new Date())
+      revokeStages(target ? { $eq: ['$$entry._id', new Types.ObjectId(target.id)] } : { $literal: true }, new Date()),
+      { updatePipeline: true }
     );
     // Lost that race: the siblings this revoke was counting on are gone, so it would now be
     // dropping the last link. Same refusal as the snapshot check, for the same reason.

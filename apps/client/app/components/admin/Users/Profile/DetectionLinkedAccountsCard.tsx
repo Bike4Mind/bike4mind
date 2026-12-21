@@ -20,6 +20,7 @@ import {
 } from '../../shared';
 import { DETECTOR_LABELS } from '../../shadowDetectorLabels';
 import { VERDICT_DISPLAY } from '../../ShadowDetectionsTab';
+import { SameMailboxChip } from '../../SameMailboxChip';
 import { formatCredits } from './actions/creditAdjustment';
 import { useOpenUserProfile } from './useOpenUserProfile';
 import type { AdminUserUpdate } from './actions/useAdminUserUpdate';
@@ -243,7 +244,7 @@ export const DetectionLinkedAccountsCard: React.FC<{ userId: string }> = ({ user
   const queryClient = useQueryClient();
   const [suspending, setSuspending] = useState(false);
 
-  if (!links.isError && !links.data?.detections.length) return null;
+  if (!links.isError && !links.data?.detections.length && !links.data?.accounts.length) return null;
 
   const accounts = links.data?.accounts ?? [];
   const suspendable = accounts.filter(account => !account.isBanned);
@@ -277,6 +278,9 @@ export const DetectionLinkedAccountsCard: React.FC<{ userId: string }> = ({ user
           >
             {accountLabel(account)}
           </Link>
+          {account.sameMailbox && (
+            <SameMailboxChip label="Same mailbox" testId={`detection-links-same-mailbox-${account.id}`} />
+          )}
           {account.blocked && (
             <Box sx={{ flexShrink: 0 }}>
               <StatusChip tone="bad" label={account.isBanned ? 'Suspended' : 'Blocked'} />
@@ -339,7 +343,7 @@ export const DetectionLinkedAccountsCard: React.FC<{ userId: string }> = ({ user
       }
       data-testid="user-profile-detection-links"
     >
-      {links.data && <DetectionList detections={links.data.detections} />}
+      {!!links.data?.detections.length && <DetectionList detections={links.data.detections} />}
       <DataTable
         rows={accounts}
         columns={columns}

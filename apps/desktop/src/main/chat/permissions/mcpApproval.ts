@@ -5,7 +5,7 @@ import type { ApprovalReasonCode } from './approvalReasons';
 /** What an MCP tool's prompt adds so the approval pipeline can decide it like a built-in tool. */
 export type McpApprovalFacts = Pick<
   ApprovalPrompt,
-  'reasons' | 'reasonCodes' | 'stopCodes' | 'askInAuto' | 'askInFull'
+  'reasons' | 'reasonCodes' | 'stopCodes' | 'askInAuto' | 'askInFull' | 'effects'
 >;
 
 /** Leading verbs of a tool name that only read (`get_issue`, `listPullRequests`, `search`). */
@@ -34,8 +34,8 @@ const DELETE_VERBS: ReadonlySet<string> = new Set(['delete', 'destroy', 'drop', 
  *
  * The server's annotations (`readOnlyHint`, `destructiveHint`) are its own claims, so they only ever
  * make a call ask more, never less than its name: a tool marked read-only, or unmarked with a name
- * that only reads, runs as today. Any other tool stops "Approve for me", where the judge weighs the
- * code; a tool whose name deletes is held by the floor (hardFloor.ts) as a remote delete in every mode.
+ * that only reads, runs as today. Any other tool stops "Approve for me" only for a fact the card
+ * can name; a tool whose name deletes is held by the floor (hardFloor.ts) as a remote delete in every mode.
  */
 export function mcpApprovalFacts(remoteName: string, hints?: McpToolHints): McpApprovalFacts {
   const verb = leadingVerb(remoteName);
@@ -57,6 +57,8 @@ function asks(code: ApprovalReasonCode, sentence: string, everyMode: boolean): M
     reasons: [sentence],
     reasonCodes: [code],
     stopCodes: { auto: [code], full: everyMode ? [code] : [] },
+    // A remote delete is on the hard floor; the rest change things on the server.
+    effects: [everyMode ? 'protected' : 'remote-write'],
     askInAuto: true,
     ...(everyMode ? { askInFull: true as const } : {}),
   };

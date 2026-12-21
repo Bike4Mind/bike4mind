@@ -11,6 +11,7 @@ import {
   type ApiKeyHolder,
 } from '@bike4mind/server-utils/billing/assertApiKeyOrgMembership';
 import { resolveBillingOrgId } from '@bike4mind/server-utils/utils/orgAccess';
+import { isAuditRequest, recordAdminNonMemberBilling } from '@bike4mind/server-utils/utils/orgBillingAudit';
 import { resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
 import type { Request } from 'express';
 
@@ -83,14 +84,24 @@ export async function resolveApiKeyBillingOrg({
  * member (assertApiKeyOrgMembership), so a departed holder fails closed instead of billing anyone.
  *
  * A user-billed key and a session caller keep resolveBillingOrgId's rules: the body's
- * `organization_id`, else the caller's home org.
+ * `organization_id`, else the caller's home org. A platform admin who names an organization they do
+ * not belong to is audited before the request proceeds (recordAdminNonMemberBilling), so that caller
+ * must pass the full request (headers, url); `audit: false` is for lookups that spend nothing.
  */
 export async function resolveRequestBillingOrgId(
   req: BillingRequest,
-  requestedOrgId: string | null | undefined
+  requestedOrgId: string | null | undefined,
+  { audit = true }: { audit?: boolean } = {}
 ): Promise<string | null> {
   if (!apiKeyBillingOrgId(req.apiKeyInfo)) {
-    return resolveBillingOrgId(req, requestedOrgId);
+    const organizationId = await resolveBillingOrgId(req, requestedOrgId);
+    if (audit && organizationId && typeof requestedOrgId === 'string' && req.user?.isAdmin) {
+      if (!isAuditRequest(req)) {
+        throw new Error('resolveRequestBillingOrgId: an admin naming an organization needs the full request to audit');
+      }
+      await recordAdminNonMemberBilling(req, organizationId);
+    }
+    return organizationId;
   }
 
   if (!req.user) throw new BadRequestError('User not found');

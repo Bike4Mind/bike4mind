@@ -43,8 +43,8 @@ export class HostEventRelay implements HostEventSource {
         this.forEach(sink => sink.taskDecisions(decisions));
       },
       loopChanged: (sessionId, state) => {
-        primary.loopChanged(sessionId, state);
-        this.forEach(sink => sink.loopChanged(sessionId, state));
+        primary.loopChanged?.(sessionId, state);
+        this.forEach(sink => sink.loopChanged?.(sessionId, state));
       },
       backgroundChanged: sessionId => {
         primary.backgroundChanged?.(sessionId);
@@ -53,6 +53,14 @@ export class HostEventRelay implements HostEventSource {
       historyChanged: () => {
         primary.historyChanged?.();
         this.forEach(sink => sink.historyChanged?.());
+      },
+      historyIndexing: progress => {
+        primary.historyIndexing?.(progress);
+        this.forEach(sink => sink.historyIndexing?.(progress));
+      },
+      messageSearchChanged: state => {
+        primary.messageSearchChanged?.(state);
+        this.forEach(sink => sink.messageSearchChanged?.(state));
       },
     };
   }

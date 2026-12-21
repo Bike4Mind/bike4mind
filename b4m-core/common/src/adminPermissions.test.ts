@@ -231,6 +231,23 @@ describe('orgs:manage', () => {
   });
 });
 
+describe('identity:manage', () => {
+  it('is a delegated permission, never holder-granted', () => {
+    expect(ADMIN_PERMISSIONS).toContain('identity:manage');
+    expect(HOLDER_GRANTED_ADMIN_PERMISSIONS as readonly string[]).not.toContain('identity:manage');
+    expect(AdminPermissionsSchema.parse(['identity:manage'])).toEqual(['identity:manage']);
+  });
+
+  it('is held by full admins and opens admin access on its own', () => {
+    expect(hasAdminPermission({ isAdmin: true }, 'identity:manage')).toBe(true);
+    const delegate = { adminPermissions: ['identity:manage'] };
+    expect(canAccessAdmin(delegate)).toBe(true);
+    expect(isFullAdmin(delegate)).toBe(false);
+    expect(hasAdminPermission(delegate, 'settings:manage')).toBe(false);
+    expect(hasAdminPermission({ adminPermissions: ['settings:manage'] }, 'identity:manage')).toBe(false);
+  });
+});
+
 describe('status:manage', () => {
   it('is a delegated permission, never holder-granted', () => {
     expect(ADMIN_PERMISSIONS).toContain('status:manage');

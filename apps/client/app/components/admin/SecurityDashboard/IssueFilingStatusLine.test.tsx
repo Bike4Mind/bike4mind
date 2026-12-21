@@ -103,7 +103,7 @@ describe('IssueFilingStatusLine', () => {
       expect(screen.queryByTestId('security-issue-filing-status-dry-run-chip')).not.toBeInTheDocument();
       expect(line()).toHaveTextContent('High and above, up to 20 issues per scan');
       expect(screen.getByTestId('security-issue-filing-status-last-run')).toHaveTextContent(
-        /^Last filed: Cloud scans, .+, no changes$/
+        /^Last filed: Prowler, .+, no changes$/
       );
 
       const github = screen.getByTestId('security-issue-filing-status-github-link');
@@ -158,7 +158,7 @@ describe('IssueFilingStatusLine', () => {
 
       it('says a failed run was an attempt, not a filing', () => {
         renderLine(status({ recentRuns: [filed({ scanSource: 'cloud', status: 'failed' })] }));
-        expect(lastRun()).toHaveTextContent(/^Last attempt: Cloud scans, 15 hours ago, failed$/);
+        expect(lastRun()).toHaveTextContent(/^Last attempt: Prowler, 15 hours ago, failed$/);
       });
 
       it('marks a dry run', () => {

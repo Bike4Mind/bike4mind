@@ -140,6 +140,13 @@ describe('chatCompletionDefaults factory lazy contract', () => {
     expect(typeof mod.getDefaultChatCompletionOptions().decide).toBe('function');
   }, 20000);
 
+  // Optional prop: dropping this line typechecks, and the per-key monthly cap is then silently skipped on every chat turn.
+  it('wires the per-key spend meter into the default options', async () => {
+    const mod = await import('./chatCompletionDefaults');
+    const { keySpendMeterDb } = await import('../billing/keySpendMeter');
+    expect(mod.getDefaultChatCompletionOptions().db.keySpend).toBe(keySpendMeterDb);
+  }, 20000);
+
   // Voice v2 and the admin rapid-reply test share these defaults and render no confirm card, so a
   // custom write offered there would persist an action nobody can confirm. questProcessor owns it.
   it('does not offer custom connector tools on the shared defaults', async () => {

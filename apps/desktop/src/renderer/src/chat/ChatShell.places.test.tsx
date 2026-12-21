@@ -6,6 +6,7 @@ import type { ChatSession, ChatSessionMode, ChatSessionStatusEvent, ChatSessionS
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { setLaunchPlace } from './rail/launchPlace';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
@@ -58,6 +59,7 @@ let listed: ChatSessionSummary[] = SESSIONS;
 let openNotice: ((event: { sessionId: string; rootId: string }) => void) | null = null;
 let statusSnapshot: ChatSessionStatusEvent[] = [];
 let pushStatus: ((event: ChatSessionStatusEvent) => void) | null = null;
+let viewedSessions: string[] = [];
 let createSession: Mock<(request?: { mode?: string }) => Promise<{ session: ChatSessionSummary }>>;
 
 /**
@@ -86,6 +88,7 @@ beforeEach(() => {
   openNotice = null;
   statusSnapshot = [];
   pushStatus = null;
+  viewedSessions = [];
   createSession = vi.fn(async (request?: { mode?: string }) => ({
     session: summary('s-new', 'New chat', request?.mode === 'studio' ? 'studio' : 'chat', 59),
   }));
@@ -107,7 +110,15 @@ beforeEach(() => {
       chat: quietBridge({
         listSessions: async () => listed,
         createSession: (request?: { mode?: string }) => createSession(request),
-        getSession: async (id: string) => ({ ...SESSIONS.find(entry => entry.id === id), messages: [] }) as ChatSession,
+        getSession: async (id: string, viewed?: boolean) => {
+          if (viewed) {
+            viewedSessions.push(id);
+            if (statusSnapshot.some(event => event.sessionId === id && event.unreadReply)) {
+              pushStatus?.({ sessionId: id, status: 'done' });
+            }
+          }
+          return { ...listed.find(entry => entry.id === id), messages: [] } as ChatSession;
+        },
         getQueuedMessages: async () => [],
         getSessionStatuses: async () => statusSnapshot,
         onSessionStatus: (listener: typeof pushStatus) => {
@@ -380,6 +391,35 @@ describe('places on the rail', () => {
     expect(find('agents-place-empty')).not.toBeNull();
   });
 
+  it('marks only Finished sessions as read and stays on the Agents board', async () => {
+    listed = SESSIONS.map(session => (session.id === 'k1' ? { ...session, lastOutcome: 'failed' } : session));
+    statusSnapshot = [
+      { sessionId: 's1', status: 'needs-action', unreadReply: true },
+      { sessionId: 'c2', status: 'needs-action', unreadReply: true },
+      { sessionId: 'k1', status: 'needs-action', unreadReply: true },
+      { sessionId: 'k2', status: 'needs-action' },
+    ];
+    await mount();
+    await act(async () => el('place-rail-agents-btn').click());
+    viewedSessions = [];
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    try {
+      const button = el('agents-place-mark-finished-read-btn');
+      expect(el('agents-place-group-finished').contains(button)).toBe(true);
+      await act(async () => button.click());
+    } finally {
+      focused.mockRestore();
+      visible.mockRestore();
+    }
+
+    expect(viewedSessions).toEqual(['s1', 'c2']);
+    expect(find('agents-place-group-finished')).toBeNull();
+    expect(el('agents-place-group-failed').textContent).toContain('Kappa code');
+    expect(el('agents-place-group-waiting').textContent).toContain('Lambda code');
+    expect(el('place-rail-agents-badge').textContent).toBe('2');
+  });
+
   it('stays on Agents after a restart rather than jumping to the restored session', async () => {
     await mount();
     await act(async () => el('place-rail-agents-btn').click());
@@ -396,5 +436,45 @@ describe('places on the rail', () => {
     await act(async () => el('place-rail-agents-btn').click());
     await act(async () => el('place-rail-chat-btn').click());
     expect(find('chat-session-item')).not.toBeNull();
+  });
+});
+
+describe('the Files place', () => {
+  function dropFile(target: HTMLElement, types = ['dragenter', 'drop']) {
+    const dataTransfer = { types: ['Files'], files: [new File(['hi'], 'notes.txt', { type: 'text/plain' })] };
+    for (const type of types) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+      target.dispatchEvent(event);
+    }
+  }
+
+  it('labels the slot Files, opens All files, and uploads a drop instead of attaching it', async () => {
+    const upload = vi.fn(async () => ({ ok: true, uploads: [] }));
+    Object.assign(window.b4m, {
+      accountFiles: quietBridge({ list: async () => ({ ok: true, files: [], nextCursor: null }), upload }),
+      files: quietBridge({ pathFor: () => '/tmp/notes.txt' }),
+    });
+    await mount({ place: 'library' });
+    expect(el('place-rail-library-btn').getAttribute('aria-label')).toBe('Files');
+    expect(el('library-filter-files-btn').parentElement?.getAttribute('aria-current')).toBe('true');
+    await act(async () => dropFile(el('files-place')));
+    expect(upload).toHaveBeenCalledExactlyOnceWith([{ source: 'path', path: '/tmp/notes.txt' }]);
+  });
+
+  it('does nothing with a drop in Generated media', async () => {
+    const upload = vi.fn(async () => ({ ok: true, uploads: [] }));
+    Object.assign(window.b4m, {
+      accountFiles: quietBridge({ upload }),
+      files: quietBridge({ pathFor: () => '/tmp/a' }),
+      library: quietBridge({ page: async () => ({ items: [], nextCursor: null }) }),
+    });
+    await mount({ place: 'library' });
+    act(() => el('library-filter-image-btn').click());
+    // A drop always clears the overlay, so only a drag that has not dropped yet shows whether drops are on.
+    await act(async () => dropFile(el('chat-shell-navigation'), ['dragenter']));
+    expect(find('chat-drop-overlay')).toBeNull();
+    await act(async () => dropFile(el('chat-shell-navigation'), ['drop']));
+    expect(upload).not.toHaveBeenCalled();
   });
 });

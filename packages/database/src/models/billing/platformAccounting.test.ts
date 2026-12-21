@@ -247,7 +247,10 @@ describe('platform accounting prerequisites', () => {
       PlatformAttempt.updateMany(filter, { $rename: { provider: 'usage.userId' } }, { runValidators: true })
     ).rejects.toThrow('context must be replaced');
     await expect(
-      PlatformAttempt.findOneAndUpdate(filter, [{ $set: { usage: { userId: 'subject' } } }], { runValidators: true })
+      PlatformAttempt.findOneAndUpdate(filter, [{ $set: { usage: { userId: 'subject' } } }], {
+        runValidators: true,
+        updatePipeline: true,
+      })
     ).rejects.toThrow('update pipelines are not supported');
     expect((await platformAttemptRepository.get('call-1'))?.attribution).toEqual(attribution);
     expect((await platformAttemptRepository.get('call-1'))?.usage).toBeUndefined();

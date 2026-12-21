@@ -20,7 +20,6 @@ import {
   generationCallbackQueue,
   generationJobQueue,
   riskEvidenceQueue,
-  contributedQueues,
   overwatchAnalyticsEmitDLQ,
 } from './queues';
 import { lambdaVpc } from './vpc';
@@ -41,12 +40,14 @@ import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLe
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
+import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
 import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import './businessMetricAlerts';
 import './sideAppHealthAlerts';
 import './statusPage';
 import './statusBreakGlassOperators';
 import './imageModerationReviewSweep';
+import './feedbackEscalationSweep';
 import './adminMorningBrief';
 import './organizationRetention';
 import './dataRetentionEnforcement';
@@ -54,7 +55,6 @@ import { secrets } from './secrets';
 import { integrationHealthCheckDeadLetter } from './integrationHealthCheckDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { dlqTriageEvidencePermissions, dlqTriagePermissions, dlqTriageRoleNames } from './dlqTriagePermissions';
-import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 
 if (runsScheduledJobs && dlqTriageSweepDeadLetter) {
@@ -847,86 +847,6 @@ if (integrationHealthCheckCron && integrationHealthCheckDeadLetter) {
   integrationHealthCheckDeadLetter.allowRules([$util.output(integrationHealthCheckCron)]);
 }
 
-// Present only when a package contributes the pair; the worker skips the publish without it.
-const scanFindingsQueue = contributedQueues['secopsTriageQueue']?.queue;
-
-// Manual invokes also need this worker in stages without scheduled jobs.
-const cloudSecurityScanFunction = new sst.aws.Function('cloudSecurityScanFunction', {
-  vpc: lambdaVpc,
-  handler: 'apps/workers/src/security/cloudScan.handler',
-  runtime: 'nodejs24.x',
-  timeout: '5 minutes',
-  link: [...allSecrets, ...(scanFindingsQueue ? [scanFindingsQueue] : [])],
-  environment: {
-    ...DEFAULT_LAMBDA_ENVIRONMENT,
-  },
-  transform: cloudSecurityScanDeadLetter.functionTarget,
-  permissions: [
-    cloudSecurityScanDeadLetter.sendPermission,
-    {
-      actions: ['iam:GetAccountSummary'],
-      resources: ['*'],
-    },
-    {
-      actions: ['s3:ListAllMyBuckets', 's3:GetBucketPublicAccessBlock', 's3:GetEncryptionConfiguration'],
-      resources: ['*'],
-    },
-    {
-      actions: ['cloudtrail:DescribeTrails', 'cloudtrail:GetTrailStatus'],
-      resources: ['*'],
-    },
-    {
-      actions: ['ec2:DescribeSecurityGroups'],
-      resources: ['*'],
-    },
-    {
-      actions: ['iam:GenerateCredentialReport', 'iam:GetCredentialReport', 'iam:ListPolicies', 'iam:GetPolicyVersion'],
-      resources: ['*'],
-    },
-    {
-      actions: ['secretsmanager:ListSecrets'],
-      resources: ['*'],
-    },
-  ],
-});
-
-const cloudSecurityScanCron = runsScheduledJobs
-  ? new sst.aws.Cron('CloudSecurityScan', {
-      schedule: 'rate(1 day)',
-      job: cloudSecurityScanFunction.arn,
-      transform: { target: cloudSecurityScanDeadLetter.ruleTarget.target },
-    })
-  : undefined;
-
-if (cloudSecurityScanCron) cloudSecurityScanDeadLetter.allowRules([$util.output(cloudSecurityScanCron)]);
-
-/**
- * Security Scan Scheduler
- * Checks for scheduled security scans and triggers them via GitHub Actions.
- *
- * Schedule: Every hour
- * Scans are configured to run every Sunday at 2AM UTC by default.
- * Supports web, code, packages, secrets, and cloud security scans.
- *
- * Enabled for production and dev environments only.
- */
-const securityScanSchedulerCron = runsScheduledJobs
-  ? new sst.aws.Cron('securityScanScheduler', {
-      schedule: 'rate(1 hour)', // Check every hour
-      function: {
-        vpc: lambdaVpc,
-        handler: 'apps/workers/src/cron/securityScanScheduler.handler',
-        runtime: 'nodejs24.x',
-        link: [...allSecrets],
-        timeout: '5 minutes',
-        memory: '512 MB',
-        environment: {
-          ...DEFAULT_LAMBDA_ENVIRONMENT,
-        },
-      },
-    })
-  : undefined;
-
 // Deep Agent Wake Scheduler — scans for agents whose next wake is due
 // (handoff.nextWakeAt <= now) and enqueues a wake per agent.
 const deepAgentWakeCron = runsScheduledJobs
@@ -983,6 +903,28 @@ const sreStaleDispatchCron = runsScheduledJobs
         timeout: '2 minutes',
         environment: {
           ...DEFAULT_LAMBDA_ENVIRONMENT,
+        },
+      },
+    })
+  : undefined;
+
+// Explore Scores - recomputes ranking stats on published pages their owners listed in Explore.
+// Self-host twin: apps/workers/src/selfhost/exploreScores.ts; keep the schedules in step.
+// Overlapping runs are safe: each run rewrites stats from the stored daily views.
+const exploreScoresCron = runsScheduledJobs
+  ? new sst.aws.Cron('ExploreScoresCron', {
+      schedule: 'rate(15 minutes)',
+      function: {
+        vpc: lambdaVpc,
+        handler: 'apps/workers/src/cron/exploreScores.handler',
+        runtime: 'nodejs24.x',
+        link: [...allSecrets],
+        timeout: '2 minutes',
+        environment: {
+          ...DEFAULT_LAMBDA_ENVIRONMENT,
+        },
+        logging: {
+          retention: '1 week',
         },
       },
     })
@@ -1187,6 +1129,67 @@ const dataLakeBatchReconcileCron = runsScheduledJobs
       },
     })
   : undefined;
+
+// MCP key expiry reminder - daily at 14:00 UTC; emails owners of MCP keys expiring within 7 days, once per key.
+const apiKeyExpiryReminder = runsScheduledJobs
+  ? new sst.aws.Cron('apiKeyExpiryReminder', {
+      schedule: 'cron(0 14 * * ? *)',
+      function: {
+        vpc: lambdaVpc,
+        handler: 'apps/workers/src/cron/apiKeyExpiryReminder.handler',
+        runtime: 'nodejs24.x',
+        timeout: '5 minutes',
+        // eventBus: the reminder is queued as an email.send event.
+        link: [...allSecrets, eventBus],
+        environment: {
+          ...mailBodyEnvironment(appFilesBucket),
+          ...DEFAULT_LAMBDA_ENVIRONMENT,
+          APP_URL: $dev ? 'http://localhost:3000' : appUrlForLambdaEnv(),
+        },
+        permissions: [mailBodyPutPermission(appFilesBucket)],
+      },
+    })
+  : undefined;
+
+// Daily lake digest - 13:00 UTC; one email per subscribed user. A user's failure is counted in the
+// LakeDigest Failed metric, not thrown, so the DLQ only catches a run that dies outright (no retry).
+// Self-host twin: apps/workers/src/selfhost/lakeDigest.ts.
+const lakeDigest =
+  runsScheduledJobs && lakeDigestDeadLetter
+    ? new sst.aws.Cron('lakeDigest', {
+        schedule: 'cron(0 13 * * ? *)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/lakeDigest.handler',
+          runtime: 'nodejs24.x',
+          timeout: '15 minutes',
+          retries: 0,
+          // eventBus: each digest is queued as an email.send event.
+          link: [...allSecrets, eventBus],
+          environment: {
+            ...mailBodyEnvironment(appFilesBucket),
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+            APP_URL: $dev ? 'http://localhost:3000' : appUrlForLambdaEnv(),
+          },
+          permissions: [
+            mailBodyPutPermission(appFilesBucket),
+            lakeDigestDeadLetter.sendPermission,
+            { actions: ['cloudwatch:PutMetricData'], resources: ['*'] },
+          ],
+          transform: lakeDigestDeadLetter.functionTarget,
+        },
+        transform: {
+          target: {
+            ...lakeDigestDeadLetter.ruleTarget.target,
+            input: undefined,
+          },
+        },
+      })
+    : undefined;
+
+if (lakeDigest && lakeDigestDeadLetter) {
+  lakeDigestDeadLetter.allowRules([$util.output(lakeDigest)]);
+}
 
 /**
  * Quest Timeout Sweep
@@ -1811,14 +1814,13 @@ export {
   secretRotationNotifierCron,
   scheduleTaskCron,
   apiKeyBaselineCalculation,
+  apiKeyExpiryReminder,
+  lakeDigest,
   usagePatternSignals,
   abuseAssessmentSweep,
   agentProactiveMessageCron,
   emailCampaignSchedulerCron,
-  cloudSecurityScanCron,
-  cloudSecurityScanFunction,
   integrationHealthCheckCron,
-  securityScanSchedulerCron,
   deepAgentWakeCron,
   dataLakeResearchScheduleCron,
   telemetryCleanupCron,
@@ -1833,6 +1835,7 @@ export {
   creditHoldSweepCron,
   referralRewardReleaseCron,
   sreStaleDispatchCron,
+  exploreScoresCron,
   attackSimulationFunction,
   attackSimulationCron,
   modelDiscoveryFunction,

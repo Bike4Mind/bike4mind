@@ -1565,6 +1565,19 @@ describe('sending while navigating', () => {
       expect(conversation.notice).toBeNull();
     });
 
+    it('sends the typed part only when the caller says the person typed it', async () => {
+      await show('first');
+      await act(async () => {
+        await conversation.send('Create a pull request for these changes');
+      });
+      await act(async () => {
+        await conversation.send('Regarding:\n> quoted\n\nmine', [], [], undefined, 'mine');
+      });
+      const calls = sendMessage.mock.calls as unknown as [Record<string, unknown>][];
+      expect(calls[0]?.[0]).not.toHaveProperty('typedText');
+      expect(calls[1]?.[0]).toMatchObject({ text: 'Regarding:\n> quoted\n\nmine', typedText: 'mine' });
+    });
+
     it('keeps the selected history when an earlier send finishes its session read after a stopped approval', async () => {
       await show('first');
       const pending = deferred<ChatSession | null>();

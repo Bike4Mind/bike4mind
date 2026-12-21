@@ -67,6 +67,10 @@ vi.mock('./FeedbackDetailDrawer', () => ({
 }));
 // Covered by FeedbackTrendStrip.test.tsx; it reads its own query, which these tests do not provide.
 vi.mock('./FeedbackTrendStrip', () => ({ default: () => null }));
+vi.mock('./FeedbackRouting', () => ({
+  default: () => <div data-testid="feedback-routing-dialog-stub" />,
+  useOwnerLabels: () => new Map([['owner-1', 'Owner One']]),
+}));
 
 import FeedbackTab from './index';
 
@@ -116,6 +120,7 @@ const defaultFiltersReturn: UseFeedbackFiltersReturn = {
     },
     selectedOrganizations: [],
     types: [],
+    mine: false,
     sortAscending: false,
   },
   setSearchTerm: vi.fn(),
@@ -127,6 +132,7 @@ const defaultFiltersReturn: UseFeedbackFiltersReturn = {
   setReceived: vi.fn(),
   setCreatedRange: vi.fn(),
   setComment: vi.fn(),
+  setMine: vi.fn(),
   showOnly: vi.fn(),
   toggleSortDirection: vi.fn(),
   filterParams: { sort: 'desc' },
@@ -172,6 +178,19 @@ describe('FeedbackTab', () => {
     mocks.papaUnparse.mockReturnValue('id\n');
     globalThis.URL.createObjectURL = vi.fn().mockReturnValue('blob:test');
     globalThis.URL.revokeObjectURL = vi.fn();
+  });
+
+  it('shows each report owner by name and toggles the Mine filter', () => {
+    mocks.useFeedbackOperations.mockReturnValue(
+      makeOperationsReturn([makeFeedbackItem({ assigneeId: 'owner-1' }), makeFeedbackItem({ _id: 'fb-2', id: 'fb-2' })])
+    );
+
+    renderFeedbackTab();
+
+    expect(screen.getByTestId('feedback-row-owner-fb-1')).toHaveTextContent('Owner One');
+    expect(screen.getByTestId('feedback-row-owner-fb-2')).toHaveTextContent('Nobody');
+    fireEvent.click(screen.getByTestId('feedback-filter-mine'));
+    expect(defaultFiltersReturn.setMine).toHaveBeenCalledWith(true);
   });
 
   it('mounts the help context chip in the row', () => {

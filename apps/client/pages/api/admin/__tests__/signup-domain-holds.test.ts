@@ -308,7 +308,7 @@ describe('signup domain hold decisions', () => {
         $set: { status: 'released', reviewedBy: 'admin-1', reviewedAt: expect.any(Date) },
         $unset: { autoDecision: 1 },
       },
-      { new: false }
+      { returnDocument: 'before' }
     );
     const filter = find.mock.calls[0][0];
     expect(filter).toMatchObject({ emailVerified: true, tags: PENDING_FREE_CREDITS_TAG });

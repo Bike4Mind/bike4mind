@@ -8,6 +8,7 @@ import type {
   DataLakePrincipalType,
 } from '@bike4mind/common';
 import { DATA_LAKE_ACCESS_ROLES, DATA_LAKE_PRINCIPAL_TYPES } from '@bike4mind/common';
+import { DataLakeModel } from './DataLakeModel';
 
 // See IDataLakeAccessGrant (in @bike4mind/common) for the relation's contract and the naming
 // rationale (AccessGrant = user/org-to-lake access, NOT the file-in-lake `DataLakeMembership*`).
@@ -117,7 +118,7 @@ class DataLakeAccessGrantRepository
     const doc = await this.grantModel.findOneAndUpdate(
       { dataLakeId, principalType, principalId },
       { $set: set },
-      { new: true, upsert: true }
+      { returnDocument: 'after', upsert: true }
     );
     return doc.toJSON() as IDataLakeAccessGrantDocument;
   }
@@ -143,6 +144,41 @@ class DataLakeAccessGrantRepository
 
   async removeAllForLake(dataLakeId: string): Promise<number> {
     const res = await this.grantModel.deleteMany({ dataLakeId });
+    return res.deletedCount ?? 0;
+  }
+
+  async listSpaceReaderLakes(
+    spaceIds: string[],
+    opts?: { activeAsOf?: Date }
+  ): Promise<{ dataLakeId: string; lakeOrganizationId: string | null; spaceIds: string[] }[]> {
+    if (spaceIds.length === 0) return [];
+    const rows = await this.grantModel
+      .find(
+        {
+          principalType: 'space',
+          principalId: { $in: spaceIds },
+          role: 'reader',
+          ...buildActiveGrantFilter(opts?.activeAsOf),
+        },
+        { dataLakeId: 1, principalId: 1 }
+      )
+      .lean();
+    const spacesByLake = new Map<string, string[]>();
+    for (const r of rows) {
+      if (!mongoose.isValidObjectId(r.dataLakeId)) continue;
+      spacesByLake.set(r.dataLakeId, [...(spacesByLake.get(r.dataLakeId) ?? []), r.principalId]);
+    }
+    if (spacesByLake.size === 0) return [];
+    const lakes = await DataLakeModel.find({ _id: { $in: [...spacesByLake.keys()] } }, { organizationId: 1 }).lean();
+    return lakes.map(l => ({
+      dataLakeId: String(l._id),
+      lakeOrganizationId: l.organizationId ? String(l.organizationId) : null,
+      spaceIds: spacesByLake.get(String(l._id)) ?? [],
+    }));
+  }
+
+  async removeAllForPrincipal(principalType: DataLakePrincipalType, principalId: string): Promise<number> {
+    const res = await this.grantModel.deleteMany({ principalType, principalId });
     return res.deletedCount ?? 0;
   }
 }

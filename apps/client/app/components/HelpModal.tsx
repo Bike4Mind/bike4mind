@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { toast } from 'sonner';
 
 import {
   DialogContent,
+  DialogTitle,
   Button,
   Modal,
   ModalDialog,
@@ -48,6 +49,9 @@ export const HelpModal: React.FC = () => {
   const { currentSessionId } = useSessions();
   const queryClient = useQueryClient();
   const [feedbackContent, setFeedbackContent] = useState<string>('');
+  const [feedbackError, setFeedbackError] = useState(false);
+  const feedbackLabelId = useId();
+  const feedbackErrorId = useId();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const theme = useTheme();
   const [productType] = useState<ProductType>(ProductType.Bike4Mind);
@@ -102,7 +106,7 @@ export const HelpModal: React.FC = () => {
   const handleSubmitFeedback = async () => {
     if (isSubmitting) return;
     if (!feedbackContent.trim()) {
-      console.error('Feedback content is empty');
+      setFeedbackError(true);
       return;
     }
     setIsSubmitting(true);
@@ -114,7 +118,7 @@ export const HelpModal: React.FC = () => {
         tags: ['feedback', 'cs'],
         content: feedbackContent,
         status: FeedbackStatus.New,
-        clientContext: buildFeedbackClientContext(queryClient),
+        clientContext: buildFeedbackClientContext(),
         ...sessionContext(),
       });
 
@@ -161,6 +165,8 @@ export const HelpModal: React.FC = () => {
       setIsSubmitting(false);
     }
   };
+  // The modal stays mounted while hidden, so drop a stale error before the next open.
+  if (!settings.showHelp && feedbackError) setFeedbackError(false);
   if (!settings.showHelp) return null;
 
   const renderContent = () => {
@@ -214,13 +220,19 @@ export const HelpModal: React.FC = () => {
       >
         <DialogContent>
           {/* The title shrinks and wraps (minWidth 0) so the fixed-size logo and buttons never push
-              the row wider than the dialog on a phone-width screen. */}
+              the row wider than the dialog on a phone-width screen. One title fits both openers (Send
+              Feedback and the Settings help toggle): showHelp is a persisted preference, so a dialog
+              restored after a reload has no record of which one opened it. */}
           <Stack direction="row" alignItems="flex-start" spacing={2} sx={{ mb: 2 }}>
             <img src={logoUrl} alt={`${theme.branding.name} logo`} height={40} style={{ flexShrink: 0 }} />
 
-            <Typography level="h4" sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center' }}>
-              Welcome{productTitle ? ` to ${productTitle}` : ''}!
-            </Typography>
+            <DialogTitle
+              level="h4"
+              data-testid="help-modal-title"
+              sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center', color: 'text.primary' }}
+            >
+              Help &amp; Feedback
+            </DialogTitle>
             <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
               <Tooltip title="Settings">
                 <IconButton
@@ -247,7 +259,7 @@ export const HelpModal: React.FC = () => {
           {renderContent()}
         </DialogContent>
 
-        <Typography level="body-sm" mt="20px">
+        <Typography id={feedbackLabelId} level="body-sm" mt="20px">
           Bug Reports, Questions and Feedback:
         </Typography>
 
@@ -256,9 +268,31 @@ export const HelpModal: React.FC = () => {
             data-testid="help-modal-feedback-textarea"
             minRows={8}
             value={feedbackContent}
-            onChange={e => setFeedbackContent(e.target.value)}
+            onChange={e => {
+              setFeedbackContent(e.target.value);
+              setFeedbackError(false);
+            }}
+            error={feedbackError}
+            slotProps={{
+              textarea: {
+                'aria-labelledby': feedbackLabelId,
+                ...(feedbackError ? { 'aria-invalid': true, 'aria-describedby': feedbackErrorId } : {}),
+              },
+            }}
             sx={theme => ({ width: '100%', mt: 1, color: theme.palette.feedback.border })}
           />
+          {feedbackError && (
+            <Typography
+              id={feedbackErrorId}
+              data-testid="help-modal-feedback-error"
+              role="alert"
+              level="body-sm"
+              color="danger"
+              sx={{ alignSelf: 'flex-start', mt: 0.5 }}
+            >
+              Please describe your feedback before sending.
+            </Typography>
+          )}
           <Button
             data-testid="help-modal-feedback-submit-btn"
             sx={{

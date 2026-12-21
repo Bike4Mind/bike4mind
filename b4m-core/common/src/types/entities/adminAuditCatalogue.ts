@@ -165,6 +165,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'org.settings.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   // A platform admin reading an org they do not belong to. strict, like the other staff read audits.
   'org.viewed': { category: 'org', severity: 'info', write: 'strict' },
+  // A platform admin naming an org they do not belong to as the payer of a request. strict: the entry is written before the spend.
+  'org.billing.admin_non_member': { category: 'credits', severity: 'notice', write: 'strict' },
   'org.logo.updated': { category: 'org', severity: 'info', write: 'bestEffort' },
   // strict: written inside the delete transaction, so the delete never lands without its entry.
   'org.deleted': { category: 'org', severity: 'notice', write: 'strict' },
@@ -182,6 +184,19 @@ export const ADMIN_AUDIT_CATALOGUE = {
 
   'settings.admin_settings.updated': { category: 'settings', severity: 'notice', write: 'strict' },
   'settings.admin_settings.denied': { category: 'settings', severity: 'critical', write: 'bestEffort' },
+  // Campaign bonuses (gear promotions). Activation commits spend, so it fails closed.
+  'settings.gear_promotion.created': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion.removed': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion.activated': { category: 'settings', severity: 'critical', write: 'strict' },
+  // Raising a running bonus's max spend commits credits past what activation confirmed.
+  'settings.gear_promotion.max_spend_raised': { category: 'settings', severity: 'critical', write: 'strict' },
+  // Re-counting a running bonus can set its max spend above what was confirmed before.
+  'settings.gear_promotion.max_spend_recounted': { category: 'settings', severity: 'critical', write: 'strict' },
+  'settings.gear_promotion.paused': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion.resumed': { category: 'settings', severity: 'notice', write: 'strict' },
+  'settings.gear_promotion.ended': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion_campaign.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.whats_new.updated': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.whats_new.synced': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.whats_new.generation_triggered': { category: 'settings', severity: 'info', write: 'bestEffort' },
@@ -217,6 +232,9 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'user.email.verification_resent': { category: 'identity', severity: 'info', write: 'bestEffort' },
   'user.email.change_resent': { category: 'identity', severity: 'info', write: 'bestEffort' },
   'user.email.change_cancelled': { category: 'identity', severity: 'info', write: 'bestEffort' },
+  // Campaign email preferences (apps/client/pages/api/admin/users/[userId]/email-preferences.ts).
+  'user.email_preferences.reset': { category: 'account', severity: 'info', write: 'bestEffort' },
+  'user.email_preferences.restored': { category: 'account', severity: 'info', write: 'bestEffort' },
   'user.sessions.revoked': { category: 'identity', severity: 'notice', write: 'bestEffort' },
   'user.session.revoked': { category: 'identity', severity: 'notice', write: 'bestEffort' },
   // Bulk abuse response (apps/client/pages/api/admin/abuse/bulk-*.ts): one strict entry per user and
@@ -293,6 +311,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'email.job.cloned': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.job.scheduled': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.job.cancelled': { category: 'support', severity: 'notice', write: 'bestEffort' },
+  'email.asset.uploaded': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.template.created': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.template.updated': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.template.deleted': { category: 'support', severity: 'notice', write: 'bestEffort' },
@@ -354,6 +373,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'settings.model_price.repriced': { category: 'settings', severity: 'notice', write: 'strict' },
   'settings.provider_invoice.recorded': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.model_lifecycle.suggestion_resolved': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.model_lifecycle.edited': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.model_discovery.triggered': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.gear_override.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.gear_override.deleted': { category: 'settings', severity: 'notice', write: 'bestEffort' },
@@ -411,6 +431,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   // No credits move when a package is defined, so these are not credit-grant actions.
   'credits.grant_package.created': { category: 'credits', severity: 'notice', write: 'strict' },
   'credits.grant_package.updated': { category: 'credits', severity: 'notice', write: 'strict' },
+  'credits.grant_package.deleted': { category: 'credits', severity: 'notice', write: 'strict' },
   'user.accounts.migrated': { category: 'account', severity: 'notice', write: 'bestEffort' },
   'user.reg_invite.updated': { category: 'access', severity: 'notice', write: 'strict' },
   'user.reg_invite.created': { category: 'access', severity: 'notice', write: 'strict' },
@@ -467,6 +488,11 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'feedback.ai_labels_changed': { category: 'support', severity: 'info', write: 'strict' },
   'feedback.note_added': { category: 'support', severity: 'info', write: 'strict' },
   'feedback.deleted': { category: 'support', severity: 'notice', write: 'strict' },
+  // bestEffort: routing writes the owner on the report itself; a lost entry must not fail a report create.
+  'feedback.assigned': { category: 'support', severity: 'info', write: 'bestEffort' },
+  'feedback.reassigned': { category: 'support', severity: 'info', write: 'strict' },
+  'feedback.escalated': { category: 'support', severity: 'info', write: 'bestEffort' },
+  'feedback.routing_changed': { category: 'settings', severity: 'notice', write: 'strict' },
   'moderation.incident.verdict_recorded': { category: 'support', severity: 'notice', write: 'strict' },
   'moderation.incident.escalated': { category: 'support', severity: 'notice', write: 'strict' },
   'moderation.published_artifact.taken_down': { category: 'support', severity: 'notice', write: 'strict' },

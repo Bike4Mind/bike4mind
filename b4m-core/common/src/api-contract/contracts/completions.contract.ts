@@ -139,7 +139,7 @@ export const createCompletionContract = defineEndpoint({
     413: { description: 'Request body over 25 MB.', schema: ApiErrorSchema },
     409: {
       description:
-        'Evaluation receipt already exists or another evaluation request remains unresolved. Recover the owner-scoped run evaluation receipts before continuing.',
+        'Evaluation receipt already exists or another evaluation request remains unresolved. Recover the owner-scoped run evaluation receipts before continuing. A failure before SSE readiness with errorCode usage_recording_unconfirmed means usage persistence is unconfirmed; do not retry the completion.',
       schema: ApiErrorSchema,
     },
     422: {

@@ -22,6 +22,7 @@ vi.mock('@client/app/utils/feedbackAPICalls', () => ({
   getFeedbackTrendsFromServer: vi.fn(() => new Promise(() => undefined)),
   FEEDBACK_EXPORT_MAX_ROWS: 5000,
 }));
+vi.mock('./FeedbackRouting', () => ({ default: () => null, useOwnerLabels: () => new Map() }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 vi.mock('@tanstack/react-router', async () => (await import('../__tests__/fakeAdminRouter')).fakeRouterModule);
 

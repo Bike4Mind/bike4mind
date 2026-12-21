@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import SearchIcon from '@mui/icons-material/Search';
 import { useNavigate } from '@tanstack/react-router';
 import { Box, Input, Modal, ModalDialog, Typography } from '@mui/joy';
-import SearchIcon from '@mui/icons-material/Search';
 import StorefrontIcon from '@mui/icons-material/Storefront';
 import AddCommentIcon from '@mui/icons-material/AddComment';
 import HomeIcon from '@mui/icons-material/Home';
@@ -15,7 +15,6 @@ import KeyboardIcon from '@mui/icons-material/Keyboard';
 import WidgetsOutlinedIcon from '@mui/icons-material/WidgetsOutlined';
 import { useCommandPalette } from '@client/app/hooks/useCommandPalette';
 import { openHelpPanel } from '@client/app/hooks/useHelpPanel';
-import { useNotebookSearch } from '@client/app/contexts/NotebookSearchContext';
 import { useTranslation } from 'react-i18next';
 
 interface PaletteAction {
@@ -31,7 +30,6 @@ const CommandPalette = () => {
   const { open, setOpen } = useCommandPalette();
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const setNotebookSearch = useNotebookSearch(s => s.setSearch);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -128,28 +126,13 @@ const CommandPalette = () => {
         keywords: ['keyboard', 'shortcuts', 'hotkeys', 'keys'],
         onSelect: () => openHelpPanel('features/keyboard-shortcuts'),
       },
-      {
-        id: 'search-notebooks',
-        label: query.startsWith('> ') && query.length > 2 ? `Search: "${query.slice(2)}"` : 'Search Notebooks',
-        description: query.startsWith('> ') ? undefined : 'Type "> " then your query to search notebooks',
-        icon: <SearchIcon />,
-        keywords: ['search', 'find', 'notebook', 'chat'],
-        onSelect: () => {
-          const term = query.startsWith('> ') ? query.slice(2).trim() : '';
-          if (term) setNotebookSearch(term);
-          navigate({ to: '/' });
-        },
-      },
     ],
-    [navigate, setNotebookSearch, query, t]
+    [navigate, t]
   );
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase().trim();
-    if (!q || q === '>') return actions;
-    if (q.startsWith('> ')) {
-      return actions.filter(a => a.id === 'search-notebooks');
-    }
+    if (!q) return actions;
     return actions.filter(
       a =>
         a.label.toLowerCase().includes(q) ||
@@ -236,7 +219,7 @@ const CommandPalette = () => {
               },
             }}
             startDecorator={<SearchIcon sx={{ color: 'neutral.400', fontSize: 20 }} />}
-            placeholder='Search or type "> " to search notebooks…'
+            placeholder={'Search commands\u2026'}
             value={query}
             onChange={e => {
               setQuery(e.target.value);

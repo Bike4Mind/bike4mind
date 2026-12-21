@@ -69,8 +69,8 @@
    Because of that placement this file needs no specificity bumps and no
    !important anywhere. */
 .b4m-md {
-  --b4m-md-r: 10px;
-  --b4m-md-r-sm: 6px;
+  --b4m-md-r: 0.625rem;
+  --b4m-md-r-sm: 0.375rem;
 
   /* Three faces, three jobs: the app's own sans reads everything, the serif is
      reserved for the two places a few words carry weight (top headings and a
@@ -315,7 +315,7 @@
   position: absolute;
   left: -1.05em;
   top: 0.66em;
-  width: 5px;
+  width: 0.3125rem;
   height: 1px;
   background: var(--b4m-md-ink-3);
 }
@@ -363,11 +363,11 @@
      centred on the first line. Resizing the box means rescaling all of them. */
   left: -1.35em;
   top: 0.45em;
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
   margin: 0;
   border: 1px solid var(--b4m-md-line-2);
-  border-radius: 4px;
+  border-radius: 0.25rem;
   background: transparent;
 }
 
@@ -379,10 +379,10 @@
 .b4m-md li > input[type='checkbox']:checked::after {
   content: '';
   position: absolute;
-  left: 4px;
+  left: 0.25rem;
   top: 0.6px;
-  width: 3.4px;
-  height: 7.8px;
+  width: 0.2125rem;
+  height: 0.4875rem;
   border: solid var(--b4m-md-accent);
   border-width: 0 1.7px 1.7px 0;
   transform: rotate(42deg);
@@ -471,14 +471,14 @@
   text-transform: uppercase;
   letter-spacing: 0.11em;
   color: var(--b4m-md-ink-3);
-  padding: 0 14px 9px;
+  padding: 0 0.875rem 0.5625rem;
   border: 0;
   border-bottom: 1px solid var(--b4m-md-line-2);
   white-space: nowrap;
 }
 
 .b4m-md tbody td {
-  padding: 10px 14px 12px;
+  padding: 0.625rem 0.875rem 0.75rem;
   border: 0;
   border-bottom: 1px solid var(--b4m-md-line);
   color: var(--b4m-md-ink-2);
@@ -528,11 +528,11 @@
 .b4m-md tbody td.b4m-md-num[style*='--b4m-md-bar']::after {
   content: '';
   position: absolute;
-  left: 14px;
-  bottom: 5px;
-  width: calc(var(--b4m-md-bar) * 62px);
-  height: 2px;
-  border-radius: 2px;
+  left: 0.875rem;
+  bottom: 0.3125rem;
+  width: calc(var(--b4m-md-bar) * 3.875rem);
+  height: 0.125rem;
+  border-radius: 0.125rem;
   background: var(--b4m-md-accent);
   opacity: 0.42;
 }

@@ -20,6 +20,8 @@ import {
 } from '@bike4mind/common';
 import { apiKeyService, sessionService } from '@bike4mind/services';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
+import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import {
   billedOrganizationIdForFreeze,
   spendFreezeSubjectForRequest,
@@ -80,6 +82,7 @@ const handler = baseApi().post(async (req, res) => {
   await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, organizationId), {
     db: { spendFreezes: spendFreezeRepository },
   });
+  await assertKeyMonthlySpendWithinCap(req.apiKeyInfo?.keyId, keySpendMeterDb);
   const { sessionId, isReconnect } = CreateSessionBodySchema.parse(req.body);
 
   const settings = await getSettingsMap(

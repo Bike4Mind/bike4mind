@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 public enum MarkdownText {
   /// Inline Markdown (emphasis, code spans, links) with line breaks kept. SwiftUI's `Text` does not lay out
@@ -14,15 +15,43 @@ public enum MarkdownText {
 }
 
 /// Where a tapped link in a transcript may go. Model output is steerable by whatever content the model read,
-/// and link text hides the target, so only web pages open (in the in-app browser); `tel:`, `sms:`,
+/// and link text hides the target, so only web pages open; `tel:`, `sms:`,
 /// `facetime:`, `shortcuts:` and every other app scheme are dropped rather than handed to the system.
 public enum TranscriptLinkPolicy {
-  /// The page to show in the in-app browser, or nil when the link must not open at all.
+  /// The web page a tapped link may open, or nil when the link must not open at all.
   public static func webPage(for url: URL) -> URL? {
     guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host() != nil else {
       return nil
     }
     return url
+  }
+
+  /// The `openURL` handler for any view showing model output or other untrusted Markdown. Web pages go to
+  /// `open` (the screen's in-app browser), or to the system when it is nil; every other link is dropped.
+  @MainActor
+  public static func openURLAction(open: (@MainActor (URL) -> Void)? = nil) -> OpenURLAction {
+    OpenURLAction { url in
+      switch route(for: url, inApp: open != nil) {
+      case .inApp(let page):
+        open?(page)
+        return .handled
+      case .system(let page):
+        return .systemAction(page)
+      case .discarded:
+        return .discarded
+      }
+    }
+  }
+
+  enum Route: Equatable {
+    case inApp(URL)
+    case system(URL)
+    case discarded
+  }
+
+  static func route(for url: URL, inApp: Bool) -> Route {
+    guard let page = webPage(for: url) else { return .discarded }
+    return inApp ? .inApp(page) : .system(page)
   }
 }
 

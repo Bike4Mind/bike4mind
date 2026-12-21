@@ -1,43 +1,24 @@
 ---
 title: MCP Integration
-description: Extend B4M CLI with Model Context Protocol servers
+description: Connect external Model Context Protocol servers to the B4M CLI, where they are configured, and how their tools are approved.
 sidebar_position: 5
+last_reviewed: 2026-12-16
 ---
 
 # MCP Integration
 
-Extend B4M CLI's capabilities by integrating Model Context Protocol (MCP) servers.
+You connect external Model Context Protocol (MCP) servers to the B4M CLI so the agent can use their tools.
 
 ## What is MCP?
 
-**Model Context Protocol (MCP)** is an open standard that lets AI applications access external data sources and tools. Think of it as a plugin system for AI agents.
+MCP (Model Context Protocol) is an open-source standard for connecting AI applications to external systems such as data sources and tools. See the [MCP site](https://modelcontextprotocol.io/).
 
-**Use cases:**
-- Access GitHub repositories, issues, and PRs
-- Query databases and APIs
-- Integrate with third-party services
-- Add custom tools and capabilities
+To go the other way and expose Bike4Mind to an MCP client, see [Serve Bike4Mind as an MCP server](./mcp-server.md).
 
-**Official MCP Specification:** https://modelcontextprotocol.io/
+## Quick start: GitHub
 
----
+The [GitHub MCP setup guide](./github-mcp-setup.md) covers GitHub in detail. A minimal entry that runs GitHub's own server image in Docker:
 
-## 🚀 Quick Setup Guides
-
-### GitHub Integration
-
-**Most developers want this!** Complete guide to integrating GitHub with B4M CLI:
-
-**[→ GitHub MCP Setup Guide](/cli/github-mcp-setup)**
-
-Learn how to:
-- Generate GitHub tokens
-- Configure GitHub MCP
-- Manage issues, PRs, and repositories
-- Use GitHub Projects v2
-- Troubleshoot common issues
-
-**Quick setup:**
 ```json
 {
   "mcpServers": {
@@ -46,171 +27,27 @@ Learn how to:
       "args": [
         "run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN",
         "ghcr.io/github/github-mcp-server"
-      ]
+      ],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "<your-token>"
+      }
     }
   }
 }
 ```
 
----
+A variable passed with `-e NAME` must also be listed in the server's `env` block; see [Environment variables](#environment-variables).
 
-## Built-in MCP Servers
+## Server types
 
-B4M CLI includes these MCP servers in the monorepo:
+Every server entry is exactly one of:
 
-### 🔧 GitHub
-Manage repositories, issues, pull requests, and more.
+- **stdio**: it has a `command` (and optional `args`). The CLI starts the process and talks to it over stdin and stdout.
+- **HTTP**: it has a `url` (and optional `headers`). The CLI connects to that streamable-HTTP endpoint.
 
-**Configuration:**
-```json
-{
-  "mcpServers": [
-    {
-      "name": "github",
-      "enabled": true,
-      "env": {
-        "GITHUB_ACCESS_TOKEN": "ghp_your_token_here"
-      }
-    }
-  ]
-}
-```
+An entry with neither `command` nor `url`, or with both, fails validation. What happens then depends on the file: an invalid `~/.bike4mind/config.json` prints "Global config validation error" and the CLI runs with the default configuration; an invalid project file is ignored and the error is printed.
 
-**Get a GitHub token:**
-1. Visit https://github.com/settings/tokens
-2. Generate new token (fine-grained recommended)
-3. Grant permissions: `repo`, `read:org`, `read:user`
-
-**Available tools:**
-- List/create/update repositories
-- Manage issues and PRs
-- Search code
-- And more...
-
----
-
-### 🔧 LinkedIn
-Manage LinkedIn posts and analytics.
-
-**Configuration:**
-```json
-{
-  "mcpServers": [
-    {
-      "name": "linkedin",
-      "enabled": true,
-      "env": {
-        "LINKEDIN_ACCESS_TOKEN": "your_token",
-        "COMPANY_NAME": "Your Company"
-      }
-    }
-  ]
-}
-```
-
-**Available tools:**
-- Create/delete posts
-- Get post analytics
-- Manage company pages
-
----
-
-### 🔧 Atlassian
-Integrate with Jira and Confluence.
-
-**Configuration:**
-```json
-{
-  "mcpServers": [
-    {
-      "name": "atlassian",
-      "enabled": true,
-      "env": {
-        "ATLASSIAN_ACCESS_TOKEN": "your_token",
-        "ATLASSIAN_CLOUD_ID": "your_cloud_id",
-        "ATLASSIAN_SITE_URL": "https://yoursite.atlassian.net"
-      }
-    }
-  ]
-}
-```
-
-**Available tools:**
-- Create/update Jira issues
-- Search Jira
-- Create/update Confluence pages
-
----
-
-## Configuration Hierarchy
-
-B4M CLI loads MCP server configurations from multiple sources with the following priority (lowest to highest):
-
-1. **`.mcp.json`** (project root) - Shared across all development tools
-2. **`~/.bike4mind/config.json`** (user's home) - User-specific global settings
-3. **`.bike4mind/config.json`** (project root) - Team-shared B4M-specific settings
-4. **`.bike4mind/local.json`** (project root) - Developer-specific overrides
-
-**Example hierarchy:**
-
-```plaintext
-.mcp.json                    # ← Lowest priority (portable format)
-  github, context7
-
-~/.bike4mind/config.json     # ← User global config
-  github (disabled),         # Overrides .mcp.json
-  postgres
-
-.bike4mind/config.json       # ← Project team config
-  github (enabled),          # Overrides user config
-  custom-api
-
-.bike4mind/local.json        # ← Highest priority (developer-specific)
-  context7 (disabled)        # Overrides all previous configs
-```
-
-**Result:** `github` (enabled), `postgres`, `custom-api`, `context7` (disabled)
-
-:::tip
-Use `.mcp.json` for configurations that should work across different tools (Claude Code, B4M CLI, etc.). Use B4M-specific configs for tool-specific settings or overrides.
-:::
-
----
-
-## Configuration Methods
-
-### Method 1: Internal Servers (Auto-Discovery)
-
-For MCP servers bundled with the monorepo, omit `command` and `args`—the CLI auto-discovers them:
-
-```json
-{
-  "mcpServers": [
-    {
-      "name": "github",
-      "enabled": true,
-      "env": {
-        "GITHUB_ACCESS_TOKEN": "ghp_..."
-      }
-    }
-  ]
-}
-```
-
-**How it works:**
-- CLI looks in `b4m-core/mcp/dist/src/[name]/server.js`
-- Runs the server using Node.js
-- Communicates via stdio
-
-**Requirements:**
-- MCP packages must be built: `pnpm core:build`
-- Only works when running from monorepo or with locally installed MCP packages
-
----
-
-### Method 2: Docker Containers
-
-Run MCP servers in Docker for isolation and portability:
+### Docker
 
 ```json
 {
@@ -222,11 +59,11 @@ Run MCP servers in Docker for isolation and portability:
         "run",
         "-i",
         "--rm",
-        "-e", "GITHUB_TOKEN",
+        "-e", "GITHUB_PERSONAL_ACCESS_TOKEN",
         "ghcr.io/github/github-mcp-server"
       ],
       "env": {
-        "GITHUB_TOKEN": "ghp_..."
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "<your-token>"
       },
       "enabled": true
     }
@@ -234,20 +71,13 @@ Run MCP servers in Docker for isolation and portability:
 }
 ```
 
-**Docker flags:**
-- `-i`: Interactive (required for stdio communication)
-- `--rm`: Auto-remove container after exit
-- `-e VAR`: Pass environment variable from host
+- `-i` keeps stdin open, which the stdio connection needs.
+- `--rm` removes the container when it exits.
+- `-e VAR` passes the variable into the container. It must also be in this server's `env` block, because the server process does not inherit your shell environment.
 
-**Requirements:**
-- Docker installed and running
-- Image must be pulled or built: `docker pull ghcr.io/github/github-mcp-server`
+Docker must be installed and running.
 
----
-
-### Method 3: NPX or Custom Commands
-
-Run any MCP server via npx or custom executables:
+### npx or any executable
 
 ```json
 {
@@ -267,126 +97,59 @@ Run any MCP server via npx or custom executables:
 }
 ```
 
-**Use cases:**
-- Public MCP packages from npm
-- Custom MCP servers you've built
-- Third-party integrations
+A bare command name such as `npx` or `node` is found through the `PATH` the server process receives.
 
----
+### HTTP
 
-## Managing MCP Servers
-
-B4M CLI provides commands to manage MCP servers both inside and outside the interactive session.
-
-### Inside CLI: View Status
-
-Use `/mcp` command inside the interactive session to view configured and connected MCP servers:
-
-```bash
-> /mcp
-
-📡 Configured MCP Servers:
-
-• context7 - ✅ Enabled
-  Command: npx -y @upstash/context7-mcp
-
-• github - ⏸️  Disabled
-  Command: docker run -i ghcr.io/modelcontextprotocol/servers/github
-  Env vars: GITHUB_TOKEN
-
-🔌 Connected & Active:
-
-• context7: 2 tools
-
-Total: 2 MCP tools available
+```json
+{
+  "mcpServers": {
+    "my-remote": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
 ```
 
-This shows:
-- **Configured servers**: All servers defined in your config
-- **Status**: Whether each server is enabled or disabled
-- **Connected & Active**: Servers that successfully connected at startup
-- **Tool count**: Number of tools available from each connected server
+## Environment variables
 
-### Outside CLI: Manage Servers
+A stdio server process is not started with your whole shell environment. It gets the `env` block of its entry, on top of the MCP SDK's default set: `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` on macOS and Linux, and a fixed Windows set (including `APPDATA`, `PATH`, `TEMP`, `USERNAME` and `USERPROFILE`) on Windows.
 
-Use `b4m mcp` commands to add, remove, enable, or disable MCP servers:
+Everything in `env` is passed through, so `HTTPS_PROXY`, `NO_PROXY` and a `PATH` your wrapper needs all work. Keys that make the runtime load code before the server starts are withheld: names starting with `NODE_`, `LD_` or `DYLD_`, and `ELECTRON_RUN_AS_NODE` (matched case-insensitively). Withheld key names are logged; their values are not.
 
-#### List Servers
+## Where servers are configured
 
-```bash
-b4m mcp list
-```
+| File | Scope |
+|---|---|
+| `~/.bike4mind/config.json` | Your user config. `b4m mcp add`, `remove`, `enable` and `disable` write here. |
+| `.mcp.json` | Project root. |
+| `.bike4mind/config.json` | Project root. |
+| `.bike4mind/local.json` | Project root. |
 
-Shows all configured MCP servers and their status.
+The project root is the nearest parent folder that contains `.git`, or the current folder when there is none.
 
-#### Add Server
+### How the files combine
 
-```bash
-b4m mcp add <name> -- <command> [args...]
-```
+- **Your user config always wins.** A project file cannot replace a server that `~/.bike4mind/config.json` defines with the same name; that project entry is dropped.
+- Among the project files, a later one replaces an earlier one by name, in this order: `.mcp.json`, then `.bike4mind/config.json`, then `.bike4mind/local.json`.
+- **Project files load only in a trusted folder.** Until you trust the folder (at the startup prompt, or with `/trust folder`; see [`/trust`](./commands.md#trust)), its MCP servers are not loaded at all. After `/trust folder`, restart `b4m` to start them.
+- **`B4M_NO_PROJECT_CONFIG=1` turns project files off.** With it set, the CLI reads none of the three project files, even in a trusted folder.
+- **Each enabled project server needs your approval.** When you start `b4m` in a terminal, it lists the project servers not yet approved (name, command or URL, env key names with values shown only for keys such as `PATH` that change what runs, and header key names) and offers **Skip - don't start these this session** or **Approve all - start these servers (asks again if they change)**. **Skip** saves nothing, so the prompt comes back at the next start. Approval is stored per folder in `~/.bike4mind/config.json` and covers the exact definition, including env and header values, so any change asks again. `/untrust folder` clears the folder's approvals. A project server with `"enabled": false` needs no approval, since it does not start.
+- **Without a terminal prompt, unapproved servers stay off.** When the CLI cannot ask (no terminal, a host app launched it with a prompt, a headless `-p` run, or `b4m acp`), it prints a warning that starts "Skipping", names the servers and tells you to run `b4m` interactively in the folder to approve them.
 
-**Important:** The `--` separator is required to separate the server name from the command.
+### Launch flags
 
-**Examples:**
+| Flag | Effect |
+|---|---|
+| `--mcp-config <file>` | Adds the servers in that JSON file (`{ "mcpServers": ... }`, object or array form) for this run, without the approval prompt. A server it names replaces one with the same name from any config file. A missing or invalid file prints an error and adds nothing. |
+| `--strict-mcp-config` | With `--mcp-config`, connects only the servers in that file and ignores the MCP servers in every config file. If that file is missing or invalid, no server connects. Without `--mcp-config` it has no effect. |
 
-```bash
-# Add Context7 MCP server
-b4m mcp add context7 -- npx -y @upstash/context7-mcp
+## Configuration format
 
-# Add GitHub MCP server via Docker
-b4m mcp add github -- docker run -i ghcr.io/modelcontextprotocol/servers/github
+`mcpServers` can be an object keyed by server name, or an array of entries with a `name` field. Both forms work in all four files and in a `--mcp-config` file.
 
-# Add filesystem MCP server with allowed directory
-b4m mcp add filesystem -- npx -y @modelcontextprotocol/server-filesystem /allowed/path
-```
-
-The server is added to `~/.bike4mind/config.json` and will be available the next time you start the CLI.
-
-#### Remove Server
-
-```bash
-b4m mcp remove <name>
-```
-
-**Example:**
-
-```bash
-b4m mcp remove context7
-```
-
-#### Enable/Disable Server
-
-```bash
-# Enable a server
-b4m mcp enable <name>
-
-# Disable a server
-b4m mcp disable <name>
-```
-
-**Example:**
-
-```bash
-# Temporarily disable GitHub server
-b4m mcp disable github
-
-# Re-enable it later
-b4m mcp enable github
-```
-
-**Note:** Changes to MCP servers require restarting the CLI to take effect.
-
----
-
-## Configuration Reference
-
-### Configuration Formats
-
-B4M CLI supports **two interchangeable formats** for MCP server configuration:
-
-#### Format 1: Object Format (Portable)
-
-This format is used by `.mcp.json` files and is compatible with Claude Code and other development tools. Server names are keys in an object:
+**Object form:**
 
 ```json
 {
@@ -394,38 +157,22 @@ This format is used by `.mcp.json` files and is compatible with Claude Code and 
     "github": {
       "command": "docker",
       "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"],
-      "env": {},
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "<your-token>" },
       "enabled": true
     },
     "context7": {
       "command": "npx",
-      "args": ["-y", "@upstash/context7-mcp"],
-      "env": {},
-      "enabled": true
+      "args": ["-y", "@upstash/context7-mcp"]
     }
   }
 }
 ```
 
-**Benefits:**
-- ✅ Portable across development tools (Claude Code, B4M CLI, etc.)
-- ✅ Easy to read and edit
-- ✅ Natural de-duplication by server name
-
-#### Format 2: Array Format (B4M Native)
-
-This format uses an array with explicit `name` fields:
+**Array form:**
 
 ```json
 {
   "mcpServers": [
-    {
-      "name": "github",
-      "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"],
-      "env": {},
-      "enabled": true
-    },
     {
       "name": "context7",
       "command": "npx",
@@ -437,361 +184,68 @@ This format uses an array with explicit `name` fields:
 }
 ```
 
-**Both formats are fully supported** in all B4M configuration files:
-- `.mcp.json` (project-level)
-- `.bike4mind/config.json` (project team-shared)
-- `.bike4mind/local.json` (developer-specific)
-- `~/.bike4mind/config.json` (global user config)
+### Fields
 
-:::tip
-Use **object format** for better compatibility with other tools. Use **array format** if you prefer explicit ordering.
-:::
+| Field | Type | Notes |
+|---|---|---|
+| `name` | string | Array form only. In the object form, the key is the name. |
+| `type` | `"stdio"` or `"http"` | Optional. The CLI picks the transport from `command` or `url`, not from this field. |
+| `command` | string | stdio servers. |
+| `args` | string array | stdio servers. Optional. |
+| `url` | string | HTTP servers. |
+| `headers` | string map | HTTP servers. Optional. |
+| `env` | string map | stdio servers. Optional. Defaults to empty. |
+| `enabled` | boolean | Optional. Defaults to `true`. |
 
-### Field Definitions
+## Managing servers
 
-**Object format:**
-```typescript
-{
-  "serverName": {
-    "command": string?,     // Executable (omit for internal servers)
-    "args": string[]?,      // Command arguments
-    "env": {                // Environment variables
-      [key: string]: string
-    },
-    "enabled": boolean?     // Default: true
-  }
-}
-```
+### Inside the CLI
 
-**Array format:**
-```typescript
-{
-  "name": string,         // Unique identifier for the server
-  "command": string?,     // Executable (omit for internal servers)
-  "args": string[]?,      // Command arguments
-  "env": {                // Environment variables
-    [key: string]: string
-  },
-  "enabled": boolean?     // Default: true
-}
-```
+Run `/mcp` (alias `/mcp:list`) to see MCP server status and connected tools. See [Commands](./commands.md#mcp).
 
-### Example: `.mcp.json` (Project-Level Config)
-
-Create a `.mcp.json` file in your project root for team-shared MCP configuration:
-
-```json
-{
-  "mcpServers": {
-    "github": {
-      "command": "docker",
-      "args": [
-        "run",
-        "-i",
-        "--rm",
-        "-e",
-        "GITHUB_PERSONAL_ACCESS_TOKEN",
-        "ghcr.io/github/github-mcp-server"
-      ]
-    },
-    "context7": {
-      "command": "npx",
-      "args": ["-y", "@upstash/context7-mcp"]
-    }
-  }
-}
-```
-
-:::info
-`.mcp.json` files use the **object format** for portability across tools. The `enabled` field defaults to `true` if omitted.
-:::
-
-### Example: Full Configuration (Array Format)
-
-```json
-{
-  "mcpServers": [
-    {
-      "name": "github",
-      "enabled": true,
-      "env": {
-        "GITHUB_ACCESS_TOKEN": "ghp_abc123"
-      }
-    },
-    {
-      "name": "custom-api",
-      "command": "node",
-      "args": ["/path/to/mcp-server.js"],
-      "env": {
-        "API_KEY": "xyz789"
-      },
-      "enabled": true
-    },
-    {
-      "name": "disabled-server",
-      "enabled": false,
-      "env": {}
-    }
-  ]
-}
-```
-
----
-
-## Using MCP Tools
-
-Once configured, MCP tools are available automatically in conversations.
-
-### Discovery
-
-The agent can see all available MCP tools:
+### From the shell
 
 ```bash
-> What MCP tools are available?
-
-I have access to these MCP tools:
-
-**GitHub:**
-- github__list_repos
-- github__create_issue
-- github__list_issues
-- github__get_pull_request
-... (and more)
+b4m mcp list
+b4m mcp add <name> -- <command> [args...]
+b4m mcp remove <name>
+b4m mcp enable <name>
+b4m mcp disable <name>
 ```
 
-### Execution
-
-Tools are called automatically when relevant:
+- `b4m mcp list` prints each server with **Enabled** or **Disabled**, its command, and its env variable names. It lists your user config's servers; in a trusted folder, the project servers you approved and the project servers set to `"enabled": false`; and the servers from `--mcp-config` when you pass it. An HTTP server shows `(internal)` as its command.
+- `b4m mcp add` needs the `--` separator between the name and the command. The name may contain only letters, digits, dashes and underscores, and must not already be in the list `b4m mcp list` shows. The server is saved to `~/.bike4mind/config.json` with an empty `env` and is available the next time you start the CLI. To add env variables, edit the file.
+- `b4m mcp remove` edits only the servers saved in `~/.bike4mind/config.json`. It does not remove a server that comes from a project file or from `--mcp-config`; to remove one of those, edit the file it comes from.
+- `b4m mcp enable` and `b4m mcp disable` change only servers saved in `~/.bike4mind/config.json`. For a server from a project file or from `--mcp-config`, they refuse and tell you to change it in that file.
 
 ```bash
-> List my GitHub repositories
-
-[mcp:github__list_repos]
-
-Here are your repositories:
-1. myuser/project-a (TypeScript)
-2. myuser/project-b (Python)
-3. myuser/docs (Markdown)
+b4m mcp add context7 -- npx -y @upstash/context7-mcp
+b4m mcp add filesystem -- npx -y @modelcontextprotocol/server-filesystem /allowed/path
+b4m mcp disable context7
 ```
 
-### Permission Control
+## Using MCP tools
 
-MCP tools follow the same permission system as built-in tools.
+Each tool is offered to the agent as `<server>__<tool>`, with the server name lowercased (for example `context7__<tool>`). Two entries for the same server under different names therefore give separate tool sets.
 
-**First use prompts for permission:**
+### Permissions
 
-```
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ ⚠️ Permission Required                      ┃
-┃                                            ┃
-┃ Tool: github__create_issue                 ┃
-┃                                            ┃
-┃ Arguments:                                 ┃
-┃   {                                        ┃
-┃     "repository": "myuser/project-a",      ┃
-┃     "title": "Fix login bug"               ┃
-┃   }                                        ┃
-┃                                            ┃
-┃ ❯ ✓ Allow once                             ┃
-┃   ✓ Always allow (trust this tool)         ┃
-┃   ✗ Deny                                   ┃
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-```
+An MCP tool asks before it runs. The prompt shows the tool name and its arguments and offers **Allow once**, **Allow for this session** and **Deny**. An MCP tool cannot be trusted permanently: `/trust <tool>` on one answers that it "cannot be trusted (it's in the 'prompt_always' category)".
 
-**Manage permissions:**
+After you choose **Allow for this session**, it runs without a prompt for the rest of the session.
 
-```bash
-# Trust an MCP tool
-/trust github__create_issue
+Plan mode refuses MCP tools, because they are not read-only. In a headless `-p` run, the rules in [Permissions in headless mode](./flags.md#permissions-in-headless-mode) decide.
 
-# Untrust an MCP tool
-/untrust github__create_issue
+## Troubleshooting
 
-# List trusted tools (includes MCP)
-/trusted
-```
+- **A server does not connect.** Connection failures are written to the session debug log in `~/.bike4mind/debug/` and, with `b4m --verbose`, to the console. The server's own stderr output is not shown.
+- **A project server does not start.** Check that the folder is trusted and that you approved the server. A server whose name is also in `~/.bike4mind/config.json` never starts from the project file.
+- **A tool is missing.** Check that `enabled` is not `false`, and run `/mcp` to see the server's state. The CLI caches each server's tool list in `~/.bike4mind/mcp-schema-cache.json` and, while the server's definition is unchanged, offers the cached tools at startup and connects in the background. A tool the server added since then appears the next time you start the CLI.
+- **Docker servers.** Run `docker ps` to check that Docker is running.
 
----
+## Multiple instances
 
-## Building Custom MCP Servers
-
-### Server Structure
-
-```javascript
-// my-mcp-server.js
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-
-const server = new Server({
-  name: 'my-custom-server',
-  version: '1.0.0',
-});
-
-// Register tools
-server.setRequestHandler('tools/list', async () => ({
-  tools: [
-    {
-      name: 'my_tool',
-      description: 'Does something useful',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          input: { type: 'string' }
-        },
-        required: ['input']
-      }
-    }
-  ]
-}));
-
-// Handle tool calls
-server.setRequestHandler('tools/call', async (request) => {
-  if (request.params.name === 'my_tool') {
-    return {
-      content: [
-        {
-          type: 'text',
-          text: `Processed: ${request.params.arguments.input}`
-        }
-      ]
-    };
-  }
-});
-
-// Start server
-const transport = new StdioServerTransport();
-await server.connect(transport);
-```
-
-### Add to B4M CLI
-
-```json
-{
-  "mcpServers": [
-    {
-      "name": "my-server",
-      "command": "node",
-      "args": ["/path/to/my-mcp-server.js"],
-      "env": {
-        "API_KEY": "..."
-      },
-      "enabled": true
-    }
-  ]
-}
-```
-
-**Learn more:** [MCP Specification](https://modelcontextprotocol.io/)
-
----
-
-## Community MCP Servers
-
-Explore public MCP servers:
-
-### Official Servers
-
-- **@modelcontextprotocol/server-filesystem** - File operations
-- **@modelcontextprotocol/server-github** - GitHub integration
-- **@modelcontextprotocol/server-postgres** - PostgreSQL queries
-
-### Third-Party Servers
-
-Search npm for MCP servers:
-```bash
-npm search mcp-server
-```
-
-**Install and use:**
-```json
-{
-  "mcpServers": [
-    {
-      "name": "community-server",
-      "command": "npx",
-      "args": ["-y", "@someone/mcp-server-name"],
-      "enabled": true
-    }
-  ]
-}
-```
-
----
-
-## Troubleshooting MCP
-
-### Server Won't Start
-
-**Check if Docker is running (for Docker servers):**
-```bash
-docker ps
-```
-
-**Check if internal server is built:**
-```bash
-ls b4m-core/mcp/dist/src/github/server.js
-```
-
-If missing, build it:
-```bash
-pnpm core:build
-```
-
-### Tool Not Found
-
-**Verify server is enabled:**
-```json
-{
-  "enabled": true  // Make sure this is true
-}
-```
-
-**Check debug logs:**
-```bash
-b4m --verbose
-# Or view logs
-tail -f ~/.bike4mind/debug/*.txt
-```
-
-### Permission Denied
-
-**Check environment variables are set:**
-```json
-{
-  "env": {
-    "GITHUB_ACCESS_TOKEN": "ghp_..."  // Must not be empty
-  }
-}
-```
-
-**Verify token permissions:**
-- GitHub: Needs `repo`, `read:org` scopes
-- LinkedIn: Needs `w_member_social` scope
-- Atlassian: Needs `read:jira-work`, `write:jira-work`
-
-### Server Crashes
-
-**Check command is correct:**
-```json
-{
-  "command": "node",  // Must be in PATH
-  "args": ["/full/path/to/server.js"]  // Use absolute path
-}
-```
-
-**View stderr output:**
-```bash
-b4m --verbose
-# Server errors appear in console
-```
-
----
-
-## Advanced MCP Configuration
-
-### Multiple Instances
-
-Run the same server multiple times with different configs:
+Give each instance its own name:
 
 ```json
 {
@@ -799,60 +253,25 @@ Run the same server multiple times with different configs:
     {
       "name": "github-personal",
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "GITHUB_TOKEN", "mcp-github"],
-      "env": {
-        "GITHUB_TOKEN": "ghp_personal_token"
-      },
+      "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "<personal-token>" },
       "enabled": true
     },
     {
       "name": "github-work",
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "GITHUB_TOKEN", "mcp-github"],
-      "env": {
-        "GITHUB_TOKEN": "ghp_work_token"
-      },
+      "args": ["run", "-i", "--rm", "-e", "GITHUB_PERSONAL_ACCESS_TOKEN", "ghcr.io/github/github-mcp-server"],
+      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "<work-token>" },
       "enabled": true
     }
   ]
 }
 ```
 
-### Conditional Servers
+## Next steps
 
-Enable servers per-project using context files:
-
-**~/.bike4mind/config.json** (default: disabled)
-```json
-{
-  "mcpServers": [
-    {
-      "name": "github",
-      "enabled": false,
-      "env": { "GITHUB_ACCESS_TOKEN": "..." }
-    }
-  ]
-}
-```
-
-**project/CLAUDE.md**
-```markdown
-Enable GitHub MCP server for this project.
-```
-
-Then manually enable when needed:
-```bash
-# Edit config to set enabled: true for this session
-```
-
-_(Full conditional config coming in future version)_
-
----
-
-## See Also
-
-- **[GitHub MCP Setup →](/cli/github-mcp-setup)** - Dedicated GitHub integration guide
-- [Configuration →](/cli/configuration) - General CLI configuration
-- [Commands Reference →](/cli/commands) - Tool permission commands
-- [MCP Specification](https://modelcontextprotocol.io/) - Official MCP docs
-- [Troubleshooting →](/cli/troubleshooting) - Common MCP issues
+- [GitHub MCP setup](./github-mcp-setup.md) - GitHub integration guide.
+- [Serve Bike4Mind as an MCP server](./mcp-server.md) - the opposite direction.
+- [Configuration](./configuration.md) - general CLI configuration.
+- [Commands](./commands.md) - `/mcp` and the trust commands.
+- [Troubleshooting](./troubleshooting.md) - common problems.

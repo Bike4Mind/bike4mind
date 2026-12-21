@@ -1,8 +1,10 @@
 import { IFabFileDocument, KnowledgeType } from '@bike4mind/common';
+import { realPx } from '@client/app/utils/pxToRem';
 import { api } from '@client/app/contexts/ApiContext';
 import { useConfig } from '@client/app/hooks/data/settings';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useConnectGoogleDrive } from '@client/app/hooks/data/googleDrive';
+import { useHasRoomBeside } from '@client/app/hooks/useHasRoomBeside';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { createFabFileOnServerWithUpload } from '@client/app/utils/filesAPICalls';
 import SiGoogledrive, { defaultColor as SiGoogledriveHex } from '@icons-pack/react-simple-icons/icons/SiGoogledrive';
@@ -62,9 +64,9 @@ import ImageOptionsPanel from '@client/app/components/Session/AISettings/ImageOp
 import { useComposerMenuOpen } from '@client/app/stores/useComposerMenuOpen';
 
 import { ATTACH_SCOPE_MODES, type AttachScopeMode } from '@bike4mind/common';
-import { brandAlpha, grayAlpha } from '@client/app/utils/themes/colors';
 import { toolbarIconSx } from '@client/app/components/Session/toolbarIconSx';
 import SquareSlideToggle from '@client/app/components/SquareSlideToggle';
+import { MENU_TOGGLE_H as TOGGLE_H, MENU_TOGGLE_W as TOGGLE_W, plusMenuListSx } from './menuListSx';
 
 ensureGoogleDrivePickerStyles();
 
@@ -86,36 +88,6 @@ const ATTACH_SCOPE_COPY: Record<AttachScopeMode, { label: string; description: s
   },
 };
 
-// The green square toggle the Tools panel uses (SquareSlideToggle), scaled down to sit inside a
-// 32px row; its thumb is sized in percent, so it keeps its proportions.
-const TOGGLE_W = 34;
-const TOGGLE_H = 20;
-
-// Rows styled like the sidebar's Quick Filters (Notebook/Search/QuickFilters.tsx): 32px rows,
-// 6px corners, 8px side padding, 12px from icon to label and the same hover fill - keep the two in
-// sync. 14px labels and 4px between rows are this menu's own. Joy paints the hover through its
-// variant vars, not a plain &:hover.
-const plusMenuListSx = (mode: 'light' | 'dark', isMobile: boolean) => {
-  const hoverBg = mode === 'dark' ? grayAlpha[775][30] : brandAlpha[100][12];
-  return {
-    '--List-padding': '0px',
-    '--List-gap': '4px',
-    // Taller rows in the phone sheet, so each is easy to tap.
-    '--ListItem-minHeight': isMobile ? '44px' : '32px',
-    '--ListItem-radius': '6px',
-    '--ListItem-paddingX': '8px',
-    '--ListItem-paddingY': '0px',
-    '--ListItemDecorator-size': '30px',
-    '& .MuiListItemButton-root': {
-      fontSize: '14px',
-      '--variant-plainHoverBg': hoverBg,
-      '--variant-plainActiveBg': hoverBg,
-      transition: 'background-color 0.15s ease',
-    },
-    '& .MuiListItemButton-root.Mui-selected': { backgroundColor: hoverBg, color: 'text.primary' },
-  };
-};
-
 // Groups the rows of one view without adding a box. A Fragment here would receive the
 // `data-first-child` prop Joy's List gives its first child, which React rejects on a Fragment.
 const LIST_GROUP_SX = { display: 'contents' } as const;
@@ -123,6 +95,12 @@ const LIST_GROUP_SX = { display: 'contents' } as const;
 type Submenu = 'briefcase' | 'image' | 'uploadScope';
 
 // Header of each submenu on phones, where it replaces the list. Desktop side panels need none.
+const MENU_WIDTH = 320;
+const SIDE_PANEL_GAP = 4;
+const SIDE_PANEL_WIDTH = 340;
+/** Keeps each upload-scope description to two lines (308px is the minimum); wider panels can shrink to it. */
+const SIDE_PANEL_MIN_WIDTH = 320;
+
 const SUBMENU_TITLES: Record<Submenu, string> = {
   briefcase: 'Prompt catalog',
   image: 'Image options',
@@ -251,7 +229,7 @@ const AttachFileButton = ({
 
   const [isOpen, setIsOpen] = useState(false);
   const [isProcessingFile, setIsProcessingFile] = useState(false);
-  // Desktop side panel next to the menu (prompt catalog, image options); phones use currentView.
+  // Side panel next to the dropdown (prompt catalog, image options); the sheet uses currentView.
   // Every close path (outside click, a picked item, a new file landing) drops it too.
   const [flyout, setFlyout] = useState<Submenu | null>(null);
   const [flyoutTop, setFlyoutTop] = useState<number | null>(null);
@@ -273,6 +251,9 @@ const AttachFileButton = ({
 
   const connectGoogleDrive = useConnectGoogleDrive();
   const isMobile = useIsMobile();
+  // The menu starts at the button's left edge.
+  const hasRoomForSidePanel = useHasRoomBeside(buttonRef, MENU_WIDTH + SIDE_PANEL_GAP + SIDE_PANEL_MIN_WIDTH, 'left');
+  const isSheet = isMobile || !hasRoomForSidePanel;
   const logEvent = useLogEvent();
   const createNewSession = useCreateNewSession();
   const updateSession = useUpdateSession();
@@ -328,7 +309,7 @@ const AttachFileButton = ({
   };
   // `anchor` is the row that opened the panel: the panel starts level with it.
   const openSubmenu = (panel: Submenu, anchor: Element | null) => {
-    if (isMobile) {
+    if (isSheet) {
       setCurrentView(panel);
       return;
     }
@@ -337,12 +318,14 @@ const AttachFileButton = ({
     setFlyoutTop(row && menu ? row.top - menu.top : 0);
     setFlyout(current => (current === panel ? null : panel));
   };
-  // A panel taller than the room below its row moves up just enough to stay on screen. Set on the
+  // A panel taller than the room below its row moves up just enough to stay on screen, and one wider
+  // than the room beside the menu narrows (never below SIDE_PANEL_MIN_WIDTH, see isSheet). Set on the
   // element directly: it is a measurement of what just rendered, not state.
   const flyoutRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = flyoutRef.current;
     if (!el || flyoutTop === null) return;
+    el.style.maxWidth = `${window.innerWidth - el.getBoundingClientRect().left}px`;
     el.style.top = `${flyoutTop}px`;
     const overflow = el.getBoundingClientRect().bottom - (window.innerHeight - 8);
     if (overflow > 0) el.style.top = `${flyoutTop - overflow}px`;
@@ -538,9 +521,10 @@ const AttachFileButton = ({
     };
   }, [isOpen]);
 
-  // Phones show it in a sheet from the bottom edge, desktops in a dropdown above the button.
+  // A dropdown above the button, or a sheet from the bottom edge on phones and wherever the dropdown's
+  // side panel would not fit.
   const menuList = (
-    <List sx={plusMenuListSx(theme.palette.mode, isMobile)}>
+    <List sx={plusMenuListSx(theme.palette.mode, isSheet)}>
       {currentView === 'main' ? (
         <Box sx={LIST_GROUP_SX}>
           {/* Always shown, dimmed like the sidebar's row menu icon (SidenavItem) and full strength
@@ -846,7 +830,7 @@ const AttachFileButton = ({
         </Box>
       ) : currentView === 'briefcase' || currentView === 'image' || currentView === 'uploadScope' ? (
         <Box sx={LIST_GROUP_SX}>
-          {/* Phones have no room for a side panel, so a submenu replaces the list, under a header
+          {/* The sheet has no room for a side panel, so a submenu replaces the list, under a header
               naming it, with an arrow back to the list. */}
           <BottomSheetHeader
             title={SUBMENU_TITLES[currentView]}
@@ -886,7 +870,7 @@ const AttachFileButton = ({
         </IconButton>
       </Tooltip>
 
-      {isMobile ? (
+      {isSheet ? (
         <BottomSheet
           open={isOpen}
           onClose={closeMenu}
@@ -907,7 +891,7 @@ const AttachFileButton = ({
               left: 0,
               mb: '8px',
               // The longest row is the upload one: label, icon slot and the gear's reserved 48px fit 252px.
-              width: '320px',
+              width: `${MENU_WIDTH}px`,
               backgroundColor: 'background.surface',
               border: '1px solid',
               borderColor: 'divider',
@@ -925,10 +909,9 @@ const AttachFileButton = ({
                 data-testid="attach-menu-flyout"
                 sx={{
                   position: 'absolute',
-                  left: 'calc(100% + 4px)',
-                  top: flyoutTop ?? 0,
-                  // 320px keeps each upload-scope description to two lines (308px is the minimum).
-                  width: flyout === 'uploadScope' ? '320px' : '340px',
+                  left: `calc(100% + ${SIDE_PANEL_GAP}px)`,
+                  top: realPx(flyoutTop ?? 0),
+                  width: `${flyout === 'uploadScope' ? SIDE_PANEL_MIN_WIDTH : SIDE_PANEL_WIDTH}px`,
                   maxHeight: '480px',
                   overflow: 'auto',
                   backgroundColor: 'background.surface',

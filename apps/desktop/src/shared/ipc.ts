@@ -1,3 +1,4 @@
+import type { ArtifactCompileRequest, ArtifactCompileResult } from './artifactCompile';
 import type { HostBridgeApi } from './hostBridge';
 import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
@@ -5,10 +6,12 @@ import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
-import type { ProductionsApi } from './productions';
+import type { AccountFilesApi } from './accountFiles';
+import type { DictationApi } from './dictation';
+import type { BobApi } from './bob';
+import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
-import type { LoopResult, LoopState } from './loop';
 import type { RunSpend } from './runSpend';
 import type { NewWebChatRequest } from './webLinkedChat';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from './attention';
@@ -18,10 +21,13 @@ import type { FeedbackSubmitResult } from './feedback';
 import type { AccountPage, AuthState, EnvironmentSelection, SetEnvironmentResult } from './auth';
 import type {
   ChromeHostsResult,
+  BrowserCookieProfile,
+  BrowserCookieState,
   ChromeProfilesResult,
   CookieImportRequest,
   CookieImportResult,
   CookieImportState,
+  CookieRetention,
 } from './browserCookies';
 import type {
   ClaudeImportKind,
@@ -45,7 +51,12 @@ import type {
   AttachmentUploadProgress,
   AttachmentUploadResult,
   ChatArtifactContent,
+  ChatArtifactAccessChange,
+  ChatArtifactActionResult,
   ChatArtifactCounts,
+  ChatArtifactCountsQuery,
+  ChatArtifactDownloadResult,
+  ChatArtifactUnpublishResult,
   ChatArtifactLibrary,
   ChatArtifactListQuery,
   ChatArtifactVersionContent,
@@ -65,7 +76,9 @@ import type {
   CreationTool,
   ChatHeldRelay,
   ChatSessionMode,
+  ChatSessionExportFormat,
   ChatSessionExportResult,
+  ChatReplyExportResult,
   ChatSessionSummary,
   OrchestratorLabel,
   RaiseRunBudgetResult,
@@ -75,6 +88,8 @@ import type {
   SpawnSuggestionResult,
   StartSpawnSuggestionRequest,
   StartSideChatRequest,
+  SandboxNetworkListScope,
+  SandboxNetworkSettings,
   ShellSandboxSetting,
   StartSideChatResult,
   ToolAccessState,
@@ -89,12 +104,24 @@ import type { PrActionResult, PrBarState, PrOption, PrSummaryEvent } from './pul
 import type { PrAutomationDefaults, PrDefaultKey } from './prAutomationDefaults';
 import type { ReviewRecordEvent } from './reviewStatus';
 import type { LocalContextFit, LocalContextSetting } from './localContextSetting';
+import type { LocalImageEndpointResult } from './localImageEndpoint';
 import type { SpawnLocation } from './spawnLocation';
 import type { SidebarSectionsState } from './sidebarSections';
 import type { ComposerDrafts } from './composerDrafts';
 import type { WorkspaceChanges } from './workspaceChanges';
 import type { SkillsScope, SkillsState } from './skills';
-import type { PermissionMutationResult, PermissionRuleLists, PermissionScope, PermissionsState } from './permissions';
+import type {
+  PermissionMutationResult,
+  PermissionRuleLists,
+  PermissionScope,
+  PermissionsState,
+  RememberedLaunch,
+} from './permissions';
+import type {
+  ApprovalLogExportOptions,
+  ApprovalLogExportPreview,
+  ApprovalLogExportSaveResult,
+} from './approvalLogExport';
 import type {
   SkillMarketDetailResult,
   SkillMarketFilters,
@@ -123,7 +150,8 @@ import type {
   TerminalInfo,
   TerminalsChangedEvent,
 } from './terminal';
-import type { UpdateInstallResult, UpdateState } from './update';
+import type { UpdateCheckResult, UpdateInstallResult, UpdateState } from './update';
+import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
   CuratedList,
@@ -211,6 +239,53 @@ export const IPC_CHANNELS = {
   libraryPage: 'library:page',
   libraryMedia: 'library:media',
   libraryLocate: 'library:locate',
+  accountFilesList: 'files:list',
+  accountFilesGet: 'files:get',
+  accountFilesPreview: 'files:preview',
+  accountFilesRename: 'files:rename',
+  accountFilesDelete: 'files:delete',
+  accountFilesBulkDelete: 'files:bulk-delete',
+  accountFilesDownload: 'files:download',
+  accountFilesDownloadMany: 'files:download-many',
+  accountFilesReveal: 'files:reveal',
+  accountFilesOpen: 'files:open',
+  accountFilesUpload: 'files:upload',
+  accountFilesCancelUpload: 'files:cancel-upload',
+  accountFilesUploadProgress: 'files:upload-progress',
+  dictationRequestAccess: 'dictation:request-access',
+  dictationOpenSettings: 'dictation:open-settings',
+  dictationTranscribe: 'dictation:transcribe',
+  bobAvailability: 'bob:availability',
+  bobStart: 'bob:start',
+  bobRead: 'bob:read',
+  bobQuota: 'bob:quota',
+  bobScreenshot: 'bob:screenshot',
+  bobReport: 'bob:report',
+  bobRechecks: 'bob:rechecks',
+  bobRecheck: 'bob:recheck',
+  bobPublishReport: 'bob:publish-report',
+  bobPublishComparison: 'bob:publish-comparison',
+  bobDownloadReport: 'bob:download-report',
+  bobWatch: 'bob:watch',
+  bobUnwatch: 'bob:unwatch',
+  bobPanels: 'bob:panels',
+  bobSavePanel: 'bob:save-panel',
+  bobDeletePanel: 'bob:delete-panel',
+  bobReaders: 'bob:readers',
+  bobSaveReader: 'bob:save-reader',
+  bobDeleteReader: 'bob:delete-reader',
+  bobClassify: 'bob:classify',
+  bobCompareStart: 'bob:compare-start',
+  bobCompareRead: 'bob:compare-read',
+  bobCompareCandidates: 'bob:compare-candidates',
+  bobCompareWatch: 'bob:compare-watch',
+  bobCompareUnwatch: 'bob:compare-unwatch',
+  bobHistory: 'bob:history',
+  bobUpdateRun: 'bob:update-run',
+  bobDeleteRun: 'bob:delete-run',
+  /** main -> renderer push of a watched run's progress. */
+  bobRunChanged: 'bob:run-changed',
+  bobComparisonChanged: 'bob:comparison-changed',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
   productionsCreate: 'productions:create',
@@ -221,6 +296,28 @@ export const IPC_CHANNELS = {
   productionsRenders: 'productions:renders',
   productionsRender: 'productions:render',
   productionsMedia: 'productions:media',
+  productionsReveal: 'productions:reveal',
+  productionsDirectState: 'productions:direct-state',
+  productionsDirectStart: 'productions:direct-start',
+  productionsUpdateBrief: 'productions:update-brief',
+  productionsUpdateBrandKit: 'productions:update-brand-kit',
+  productionsLibraryImages: 'productions:library-images',
+  productionsUploadImage: 'productions:upload-image',
+  productionsAddContext: 'productions:add-context',
+  productionsClearLinkedFolder: 'productions:clear-linked-folder',
+  productionsLinkedFolder: 'productions:linked-folder',
+  productionsProjectScan: 'productions:project-scan',
+  productionsImportProject: 'productions:import-project',
+  productionsProjectScreens: 'productions:project-screens',
+  productionsImage: 'productions:image',
+  productionsEditor: 'productions:editor',
+  productionsSaveTimeline: 'productions:save-timeline',
+  productionsSaveShots: 'productions:save-shots',
+  productionsAction: 'productions:action',
+  productionsVariation: 'productions:variation',
+  productionsAsset: 'productions:asset',
+  productionsSpeechScript: 'productions:speech-script',
+  productionsChanged: 'productions:changed',
   getAppInfo: 'app:get-info',
   setTheme: 'app:set-theme',
   authGetState: 'auth:get-state',
@@ -256,6 +353,9 @@ export const IPC_CHANNELS = {
   chatGetLocalContext: 'chat:get-local-context',
   chatSetLocalContext: 'chat:set-local-context',
   chatGetLocalContextFit: 'chat:get-local-context-fit',
+  /** The local image server Direct uses for key frames in local mode; see @shared/localImageEndpoint. */
+  chatGetLocalImageEndpoint: 'chat:get-local-image-endpoint',
+  chatSetLocalImageEndpoint: 'chat:set-local-image-endpoint',
   /** Where a suggested session starts (SpawnLocation); main pushes `chatSpawnLocation` when it changes. */
   chatGetSpawnLocation: 'chat:get-spawn-location',
   chatSetSpawnLocation: 'chat:set-spawn-location',
@@ -265,9 +365,14 @@ export const IPC_CHANNELS = {
   /** The Settings cap on automatic turn extensions; main validates it, see @shared/turnExtensionSetting. */
   chatGetTurnExtensions: 'chat:get-turn-extensions',
   chatSetTurnExtensions: 'chat:set-turn-extensions',
-  /** Runs agent shell commands in the macOS sandbox; see main/chat/ShellSandboxPreference. */
+  /** Runs agent shell commands in the sandbox; see main/chat/ShellSandboxPreference. */
   chatGetShellSandbox: 'chat:get-shell-sandbox',
   chatSetShellSandbox: 'chat:set-shell-sandbox',
+  /** Host allowlist for network inside the sandbox; see main/chat/SandboxNetworkStore. */
+  chatGetSandboxNetwork: 'chat:get-sandbox-network',
+  chatSetSandboxNetwork: 'chat:set-sandbox-network',
+  chatAddSandboxHost: 'chat:add-sandbox-host',
+  chatRemoveSandboxHost: 'chat:remove-sandbox-host',
   chatGetModelSettings: 'chat:get-model-settings',
   chatGetUnsupportedModelSettings: 'chat:get-unsupported-model-settings',
   chatSetModelSettings: 'chat:set-model-settings',
@@ -279,9 +384,15 @@ export const IPC_CHANNELS = {
   chatSetRolePolicy: 'chat:set-role-policy',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
+  chatExportReply: 'chat:export-reply',
+  chatRevealExport: 'chat:reveal-export',
+  chatSessionMarkdown: 'chat:session-markdown',
   chatExportLocalData: 'chat:export-local-data',
   chatListSessions: 'chat:list-sessions',
   chatCreateSession: 'chat:create-session',
+  chatTemporaryLeave: 'chat:temporary-leave',
+  chatTemporaryUndo: 'chat:temporary-undo',
+  chatTemporaryCommit: 'chat:temporary-commit',
   chatContinueAsLocalCopy: 'chat:continue-as-local-copy',
   chatUpdateProject: 'chat:update-project',
   chatPickProjectDirectory: 'chat:pick-project-directory',
@@ -293,9 +404,7 @@ export const IPC_CHANNELS = {
   chatListWorktrees: 'chat:list-worktrees',
   chatRemoveWorktrees: 'chat:remove-worktrees',
   chatRevealWorktree: 'chat:reveal-worktree',
-  chatLoopCommand: 'chat:loop-command',
-  chatGetLoop: 'chat:get-loop',
-  chatLoopChanged: 'chat:loop-changed',
+  chatRevealSessionFolder: 'chat:reveal-session-folder',
   chatSuggestNextPrompt: 'chat:suggest-next-prompt',
   chatGetRunSpend: 'chat:get-run-spend',
   chatGetHeldRelays: 'chat:get-held-relays',
@@ -319,10 +428,17 @@ export const IPC_CHANNELS = {
   chatArtifactCounts: 'chat:artifact-counts',
   chatListArtifactVersions: 'chat:list-artifact-versions',
   chatReadArtifactVersion: 'chat:read-artifact-version',
+  chatReadArtifactThumbnail: 'chat:read-artifact-thumbnail',
   chatPublishArtifact: 'chat:publish-artifact',
   chatReadArtifactPublishState: 'chat:read-artifact-publish-state',
+  chatRenameArtifact: 'chat:rename-artifact',
+  chatSetArtifactAccess: 'chat:set-artifact-access',
+  chatDeleteArtifact: 'chat:delete-artifact',
+  chatUnpublishArtifact: 'chat:unpublish-artifact',
+  chatDownloadArtifact: 'chat:download-artifact',
   /** main -> renderer push, one per publish step. */
   chatArtifactPublishProgress: 'chat:artifact-publish-progress',
+  artifactsCompile: 'artifacts:compile',
   chatListVideoJobs: 'chat:list-video-jobs',
   chatCancelVideoJob: 'chat:cancel-video-job',
   chatRecheckVideoJob: 'chat:recheck-video-job',
@@ -382,7 +498,10 @@ export const IPC_CHANNELS = {
   permissionsGetState: 'permissions:get-state',
   permissionsSetRules: 'permissions:set-rules',
   permissionsSetSharing: 'permissions:set-sharing',
+  permissionsForgetLaunch: 'permissions:forget-launch',
   permissionsExportApprovalSummary: 'permissions:export-approval-summary',
+  permissionsApprovalLogExportPreview: 'permissions:approval-log-export-preview',
+  permissionsApprovalLogExportSave: 'permissions:approval-log-export-save',
   capabilitiesGetState: 'capabilities:get-state',
   capabilitiesRevoke: 'capabilities:revoke',
   /**
@@ -400,6 +519,8 @@ export const IPC_CHANNELS = {
   claudeImportSyncWeb: 'claude:sync-web',
   claudeImportDismissHint: 'claude:dismiss-hint',
   claudeImportWatchWebChat: 'claude:watch-web-chat',
+  claudeImportResolveWebParts: 'claude:resolve-web-parts',
+  claudeImportOpenWebPart: 'claude:open-web-part',
   /** main -> renderer push of the import state. */
   claudeImportStateChanged: 'claude:import-state-changed',
   /** main -> renderer push, batched: imported sessions were added or changed, so re-list. */
@@ -415,6 +536,10 @@ export const IPC_CHANNELS = {
   updateInstall: 'update:install',
   /** main -> renderer push; a check, a download or an install offer changed state. */
   updateStateChanged: 'update:state-changed',
+  /** This launch's current, previous and seen versions, for the What's new card and section. */
+  whatsNewGetLaunchInfo: 'whatsnew:get-launch-info',
+  /** Record that the after-update card for this version was dismissed or opened. */
+  whatsNewMarkSeen: 'whatsnew:mark-seen',
   modelsGetStatus: 'models:get-status',
   modelsListInstalled: 'models:list-installed',
   modelsSearch: 'models:search',
@@ -532,6 +657,7 @@ export const IPC_CHANNELS = {
    * because the user clicked it in the pane's menu and named the sites. See @shared/browserCookies.
    */
   browserCookiesGetState: 'browser:cookies-get-state',
+  browserCookiesSetRetention: 'browser:cookies-set-retention',
   browserCookiesListProfiles: 'browser:cookies-list-profiles',
   /** The chooser's site list. Reads host names only - no Keychain prompt, nothing decrypted. */
   browserCookiesListHosts: 'browser:cookies-list-hosts',
@@ -805,6 +931,8 @@ export interface CreateSessionRequest {
    * web sync is on and the send can be a web turn, and starts a local chat otherwise.
    */
   web?: NewWebChatRequest;
+  /** A Chat session that is deleted once the user leaves it; main never starts a web chat for one. */
+  temporary?: boolean;
 }
 
 /**
@@ -865,7 +993,11 @@ export interface DesktopApi {
   studio: StudioApi;
   host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
-  productions: ProductionsApi;
+  accountFiles: AccountFilesApi;
+  dictation: DictationApi;
+  bob: BobApi;
+  productions: ProductionsApi & ProductionsEditingApi;
+  productionDirect: ProductionDirectApi;
   getAppInfo(): Promise<AppInfo>;
   /** App-menu items (Cmd+N, Cmd+,) that act on the renderer's views. */
   appMenu: {
@@ -886,8 +1018,11 @@ export interface DesktopApi {
   setTheme(mode: 'light' | 'dark' | 'system', backgroundColor: string): Promise<void>;
   update: {
     getState(): Promise<UpdateState>;
-    /** Resolves when the check finishes; the OUTCOME arrives on onStateChanged. */
-    check(): Promise<void>;
+    /**
+     * Resolves when the check finishes, with whether it reached the feed. What the feed said
+     * arrives on onStateChanged.
+     */
+    check(): Promise<UpdateCheckResult>;
     download(): Promise<void>;
     /** Hide the "update available" notice for this version only. Arrives back on onStateChanged. */
     dismiss(version: string): Promise<void>;
@@ -897,6 +1032,10 @@ export interface DesktopApi {
      */
     install(force: boolean): Promise<UpdateInstallResult>;
     onStateChanged(listener: (state: UpdateState) => void): () => void;
+  };
+  whatsNew: {
+    getLaunchInfo(): Promise<WhatsNewLaunchInfo>;
+    markSeen(version: string): Promise<void>;
   };
   /** The Models screen. `serverId` picks a saved model server; omitted means this computer. */
   models: {
@@ -1026,6 +1165,10 @@ export interface DesktopApi {
     setLocalContext(setting: LocalContextSetting): Promise<LocalContextSetting>;
     /** Which local models each fixed size may not fit, by the memory estimate. */
     getLocalContextFit(): Promise<LocalContextFit>;
+    /** The local image server for Direct key frames, or null when unset. */
+    getLocalImageEndpoint(): Promise<string | null>;
+    /** Empty clears it; a refused URL keeps the old one and says why in `error`. */
+    setLocalImageEndpoint(endpoint: string): Promise<LocalImageEndpointResult>;
     /** Where a suggested session starts; see @shared/spawnLocation. */
     getSpawnLocation(): Promise<SpawnLocation>;
     setSpawnLocation(location: SpawnLocation): Promise<SpawnLocation>;
@@ -1038,10 +1181,18 @@ export interface DesktopApi {
     getTurnExtensions(): Promise<number>;
     /** Answers with what was saved: anything out of range lands as the default. */
     setTurnExtensions(extensions: number): Promise<number>;
-    /** Whether shell commands run in the macOS sandbox, and whether this machine has it. */
+    /** Whether shell commands run in the sandbox, and whether this machine has it. */
     getShellSandbox(): Promise<ShellSandboxSetting>;
     /** Answers with what was saved. */
-    setShellSandbox(enabled: boolean): Promise<ShellSandboxSetting>;
+    /** `null` clears the choice, so the sandbox follows the approval mode again. */
+    setShellSandbox(enabled: boolean | null): Promise<ShellSandboxSetting>;
+    /** The sandbox network allowlist additions and the `sandboxNetwork` preference. */
+    getSandboxNetwork(): Promise<SandboxNetworkSettings>;
+    /** `null` returns the preference to the build's default. */
+    setSandboxNetwork(enabled: boolean | null): Promise<SandboxNetworkSettings>;
+    /** Rejects with the reason when the host is not a valid name. `project` is required for the project list. */
+    addSandboxHost(scope: SandboxNetworkListScope, host: string, project?: string): Promise<SandboxNetworkSettings>;
+    removeSandboxHost(scope: SandboxNetworkListScope, host: string, project?: string): Promise<SandboxNetworkSettings>;
     /** A device-side model's defaults from the Models screen; `{}` when none are set, null for an id that is not one. */
     getModelSettings(modelId: string): Promise<ModelSettings | null>;
     /** Values the settings file holds for this model that this version keeps but does not use. Null for an id that is not one. */
@@ -1070,13 +1221,25 @@ export interface DesktopApi {
      * with; null when they cancel. Local only, whichever host the session lives on.
      */
     confirmArchive(question: ArchiveQuestion): Promise<ArchiveAnswer | null>;
-    /** Save a conversation as Markdown or JSON, by the extension picked in the save dialog. Rejects on a write failure. */
-    exportSession(sessionId: string): Promise<ChatSessionExportResult>;
+    /** Save a conversation in `format` to a path picked in a save dialog. Rejects on a write failure. */
+    exportSession(sessionId: string, format: ChatSessionExportFormat): Promise<ChatSessionExportResult>;
+    /** Save one assistant reply, with its Sources block, as Markdown or Word picked in a save dialog. */
+    exportReply(sessionId: string, messageId: string): Promise<ChatReplyExportResult>;
+    /** Show a file `exportSession` or `exportReply` just saved in the OS file manager. Rejects for any other path. */
+    revealExport(path: string): Promise<void>;
+    /** The conversation as Markdown, the same text the Markdown export saves. */
+    sessionMarkdown(sessionId: string): Promise<string>;
     /** Export this account's local conversations, their files, and project memories into a selected folder. */
     exportLocalData(): Promise<ChatSessionExportResult>;
     listSessions(): Promise<ChatSessionSummary[]>;
     /** Start a Chat session: no project, the mode everything before this was. */
     createSession(request?: CreateSessionRequest): Promise<CreatedSession>;
+    /** The user left a temporary chat: it is hidden and waits to be deleted. False when it is not a temporary chat. */
+    leaveTemporarySession(sessionId: string): Promise<boolean>;
+    /** Undo a leave; true when the chat was still there to keep. */
+    undoTemporaryLeave(sessionId: string): Promise<boolean>;
+    /** The Undo window closed: delete the chat. A no-op once it was undone. */
+    commitTemporaryDeletion(sessionId: string): Promise<void>;
     /**
      * Copy a synced web chat into a new local conversation, leaving the synced one as it is.
      * `attachmentIds`: the refused send's files, copied into the new conversation.
@@ -1110,9 +1273,8 @@ export interface DesktopApi {
     removeWorktrees(directory: string, paths?: string[]): Promise<WorktreeSweepItem[]>;
     /** Reveals a currently listed worktree in the file manager; false when it is not listed. */
     revealWorktree(directory: string, path: string): Promise<boolean>;
-    loopCommand(sessionId: string, args: string): Promise<LoopResult>;
-    getLoop(sessionId: string): Promise<LoopState | null>;
-    onLoopChanged(listener: (event: { sessionId: string; state: LoopState | null }) => void): () => void;
+    /** Reveals a local session's working folder in the file manager; false when it has none on disk. */
+    revealSessionFolder(sessionId: string): Promise<boolean>;
     /**
      * Guess the message the user is most likely to send next, for the composer to draw greyed
      * out in its empty input. Null when there is nothing worth offering, which includes every
@@ -1187,14 +1349,16 @@ export interface DesktopApi {
      * `error` on the result, which the place renders (see ChatArtifactLibrary).
      */
     listArtifacts(query?: ChatArtifactListQuery): Promise<ChatArtifactLibrary>;
-    /** How many artifacts the account has per origin. Never rejects. */
-    artifactCounts(): Promise<ChatArtifactCounts>;
+    /** How many artifacts the account has per origin and per type. Never rejects. */
+    artifactCounts(query?: ChatArtifactCountsQuery): Promise<ChatArtifactCounts>;
     /** One artifact's body, fetched when the user opens its row. Never rejects. */
     readArtifact(artifactId: string): Promise<ChatArtifactContent>;
     /** Every stored version of one artifact, newest first. Never rejects. */
     listArtifactVersions(artifactId: string): Promise<ChatArtifactVersions>;
     /** One stored version's body. Never rejects. */
     readArtifactVersion(artifactId: string, version: number): Promise<ChatArtifactVersionContent>;
+    /** The live page's thumbnail as a data: URL, or null when there is none to draw. Never rejects. */
+    readArtifactThumbnail(artifactId: string): Promise<string | null>;
     /**
      * Publish an artifact so other people can open it, at the visibility named in the request.
      *
@@ -1212,6 +1376,25 @@ export interface DesktopApi {
      * artifact has never been published.
      */
     readArtifactPublishState(artifactId: string): Promise<ChatArtifactPublish | null>;
+    /** Retitle a library artifact (`PUT /api/artifacts/:id`). Never rejects. */
+    renameArtifact(artifactId: string, title: string): Promise<ChatArtifactActionResult>;
+    /**
+     * Change who can open a live page in place (`PATCH /api/publish/artifacts/:publicId`), so its
+     * link and any older page stay consistent. Never rejects.
+     */
+    setArtifactAccess(change: ChatArtifactAccessChange): Promise<ChatArtifactActionResult>;
+    /**
+     * Soft-delete a library artifact. With `unpublish`, the server also takes down its live pages.
+     * Never rejects.
+     */
+    deleteArtifact(artifactId: string, unpublish: boolean): Promise<ChatArtifactActionResult>;
+    /**
+     * Take down EVERY live page published from the artifact, in one request
+     * (`DELETE /api/publish/artifacts?sourceArtifactId=`), however many there are. Never rejects.
+     */
+    unpublishArtifact(artifactId: string): Promise<ChatArtifactUnpublishResult>;
+    /** Save the artifact's current body to a file the user picks in a save dialog. Never rejects. */
+    downloadArtifact(artifactId: string): Promise<ChatArtifactDownloadResult>;
     /** Which publish step is in flight, so a large bundle is not a frozen card. */
     onArtifactPublishProgress(listener: (progress: ChatArtifactPublishProgress) => void): () => void;
     /**
@@ -1336,6 +1519,13 @@ export interface DesktopApi {
     onState(listener: (state: SimulatorViewState) => void): () => void;
     onFrame(listener: (frame: SimulatorFrame) => void): () => void;
   };
+  artifacts: {
+    /**
+     * Compile a React or recharts artifact into the document its sandboxed frame shows. The same
+     * content is compiled once. Never rejects: what stopped it comes back as the failure's kind.
+     */
+    compile(request: ArtifactCompileRequest): Promise<ArtifactCompileResult>;
+  };
   browser: {
     /** Draw this conversation's page at these bounds, or nothing. Returns what the bar draws. */
     setPane(request: BrowserPaneRequest): Promise<BrowserPaneState>;
@@ -1359,16 +1549,17 @@ export interface DesktopApi {
      * that crosses it carries a cookie value or a cookie name - see @shared/browserCookies.
      */
     cookies: {
-      getState(): Promise<CookieImportState>;
-      listProfiles(): Promise<ChromeProfilesResult>;
+      getState(sessionId: string): Promise<BrowserCookieState>;
+      setRetention(retention: CookieRetention): Promise<void>;
+      listProfiles(sessionId: string): Promise<ChromeProfilesResult>;
       /** The sites one profile has cookies for. Decrypts nothing; the Keychain is untouched. */
-      listHosts(profileDir: string): Promise<ChromeHostsResult>;
+      listHosts(sessionId: string, profileDir: string): Promise<ChromeHostsResult>;
       /** Prompts the Keychain. Only `hosts` are read, and only they go into the jar. */
-      import(request: CookieImportRequest): Promise<CookieImportResult>;
-      forget(host: string): Promise<CookieImportState>;
+      import(profile: BrowserCookieProfile, request: CookieImportRequest): Promise<CookieImportResult>;
+      forget(profile: BrowserCookieProfile, host: string): Promise<CookieImportState>;
       /** Signs the browser out of everything, imported or not. */
-      clear(): Promise<CookieImportState>;
-      onChanged(listener: (state: CookieImportState) => void): () => void;
+      clear(profile: BrowserCookieProfile): Promise<CookieImportState>;
+      onChanged(listener: () => void): () => void;
     };
   };
   files: {
@@ -1441,11 +1632,17 @@ export interface DesktopApi {
     /** Replaces one scope's lists. Refused, with the reason, when any rule does not parse. */
     setRules(scope: PermissionScope, lists: PermissionRuleLists): Promise<PermissionMutationResult>;
     setSharing(share: boolean): Promise<PermissionsState>;
+    /** Stops remembering one launch, so its next run asks again. */
+    forgetLaunch(launch: RememberedLaunch): Promise<PermissionsState>;
     /**
      * Saves a Markdown digest of the local approval log where the user picks (see approvalSummary.ts).
      * False when the save dialog was cancelled.
      */
     exportApprovalSummary(): Promise<boolean>;
+    /** The approval log export the dialog previews: allow-listed fields only, built in main (see buildApprovalLogExport.ts). */
+    previewApprovalLogExport(options: ApprovalLogExportOptions): Promise<ApprovalLogExportPreview>;
+    /** Saves the same export where the user picks; `saved` is false when the save dialog was cancelled. */
+    saveApprovalLogExport(options: ApprovalLogExportOptions): Promise<ApprovalLogExportSaveResult>;
   };
   capabilities: {
     getState(): Promise<CapabilityLedgerState>;
@@ -1474,6 +1671,17 @@ export interface DesktopApi {
     onSessionsChanged(listener: () => void): () => void;
     /** Which chat this window shows (null for none), so a synced web chat is followed live. */
     watchWebChat(sessionId: string | null): Promise<void>;
+    /**
+     * Fetches the files and media of one mirrored web message that are not local yet; see
+     * main/claudeImport/webParts. An item that failed lately waits out a backoff unless `retry`.
+     */
+    resolveWebParts(
+      sessionId: string,
+      messageId: string,
+      retry?: boolean
+    ): Promise<import('./chat').ChatWebPartsResult>;
+    /** Opens an attached or generated web file in the default browser; false when it could not be signed. */
+    openWebPart(sessionId: string, messageId: string, ref: string): Promise<boolean>;
     onSessionUpdated(listener: (sessionId: string) => void): () => void;
   };
   pullRequests: {

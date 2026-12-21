@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
+  ARTIFACT_HOST_GLOBAL,
   buildReactArtifactBundle,
   transpileReactSource,
   rewriteImportsToRequire,
@@ -1327,5 +1328,24 @@ describe('findSurvivingEsmImport resumes past the clause terminator, not past th
   // first `;`/quote, so the clause scans stay disjoint.
   it('stays near-linear on an input of unterminated import quotes', () => {
     assertLinearGrowth(n => 'import "a\n'.repeat(n), 16384, rewriteImportsToRequire);
+  });
+});
+
+describe('hostHead', () => {
+  const HOST = '<script>/* host */</script>';
+
+  it('goes ahead of the runtime scripts, and the component is mounted through the host object', async () => {
+    const { indexHtml } = await buildReactArtifactBundle({ source: COUNTER, title: 'Counter', hostHead: HOST });
+
+    expect(indexHtml.indexOf(HOST)).toBeGreaterThan(-1);
+    expect(indexHtml.indexOf(HOST)).toBeLessThan(indexHtml.indexOf('<script src='));
+    expect(indexHtml).toContain(`.render(window.${ARTIFACT_HOST_GLOBAL}.wrap(React.createElement(__c)))`);
+    expect(indexHtml).toContain(`window.${ARTIFACT_HOST_GLOBAL}.onError(e);`);
+  });
+
+  it('leaves a published bundle without any trace of it', async () => {
+    const { indexHtml } = await buildReactArtifactBundle({ source: COUNTER, title: 'Counter' });
+    expect(indexHtml).not.toContain(ARTIFACT_HOST_GLOBAL);
+    expect(indexHtml).toContain('.render(React.createElement(__c));');
   });
 });

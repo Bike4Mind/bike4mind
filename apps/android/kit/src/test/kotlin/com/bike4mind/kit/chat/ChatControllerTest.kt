@@ -94,6 +94,55 @@ class ChatControllerTest {
     }
 
     @Test
+    fun reloadingAdoptsTheSessionAVoiceTurnStartedOnlyForANewChat() = runTest {
+        val backend = FakeBackend()
+        backend.transcript = listOf(quest(QuestStatus.DONE, "Spoken reply", session = "s-voice"))
+        val chat = controller(backend)
+        runCurrent()
+        assertEquals(0, backend.transcriptLoads)
+
+        chat.reload(startedSessionId = "s-voice")
+        runCurrent()
+        assertEquals("s-voice", chat.state.value.sessionId)
+        assertEquals("Spoken reply", chat.state.value.turns.single().reply)
+
+        chat.reload(startedSessionId = "s-other")
+        runCurrent()
+        assertEquals("s-voice", chat.state.value.sessionId)
+        assertEquals(2, backend.transcriptLoads)
+    }
+
+    @Test
+    fun reloadingKeepsATurnThatSettledAfterTheSnapshotWasTaken() = runTest {
+        val backend = FakeBackend()
+        val chat = controller(backend, sessionId = "s-new")
+        runCurrent()
+        backend.frames.send(StreamedCompletion(quest(QuestStatus.DONE, "Final reply"), null))
+        runCurrent()
+
+        backend.transcript = listOf(quest(QuestStatus.RUNNING, "Fin"))
+        chat.reload()
+        runCurrent()
+
+        val turn = chat.state.value.turns.single()
+        assertEquals(QuestStatus.DONE, turn.status)
+        assertEquals("Final reply", turn.reply)
+    }
+
+    @Test
+    fun reloadingANewChatWithNoStartedSessionLoadsNothing() = runTest {
+        val backend = FakeBackend()
+        val chat = controller(backend)
+        runCurrent()
+
+        chat.reload()
+        runCurrent()
+
+        assertNull(chat.state.value.sessionId)
+        assertEquals(0, backend.transcriptLoads)
+    }
+
+    @Test
     fun framesForOtherSessionsAreIgnored() = runTest {
         val backend = FakeBackend()
         val chat = controller(backend, sessionId = "s1")
@@ -469,6 +518,7 @@ class ChatControllerTest {
         val turn = chat.state.value.turns.single()
         assertEquals(QuestStatus.DONE, turn.status)
         assertEquals(ChatController.UNTRACKED_RUN_REPLY, turn.reply)
+        assertNull(turn.shareableReply)
     }
 
     @Test

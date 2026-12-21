@@ -302,7 +302,11 @@ export default function ManagerNav({
 
   const renderLakeRow = (lake: ManagerLake) => {
     const count = lakeCount(lake);
-    const reasonTooltip = followEnabled ? lakeAccessReasonTooltip(lake.accessReason) : undefined;
+    // A Space share is labeled with the follow flag off too; the field only arrives with Spaces on.
+    const reasonTooltip =
+      followEnabled || lake.sharedViaSpace
+        ? lakeAccessReasonTooltip(lake.accessReason, lake.sharedViaSpace)
+        : undefined;
     const taxonomyBatch = taxonomyBatchByLakeId.get(lake.id);
     return (
       <ListItem key={lake.id}>

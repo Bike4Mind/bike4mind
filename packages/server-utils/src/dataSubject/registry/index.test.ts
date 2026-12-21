@@ -22,6 +22,16 @@ describe('organization retention personal-data policy', () => {
   });
 });
 
+describe('lake research run personal-data policy', () => {
+  it('anonymizes the starter and redacts the key or grant that started the run', () => {
+    const holder = DATA_HOLDER_REGISTRY.DataLakeResearchRun;
+    if (holder.kind !== 'holder') throw new Error('Research run must be a holder');
+    expect(holder.references).toEqual([
+      { path: 'startedByUserId', matchBy: 'userId', action: 'anonymize', alsoRedact: ['apiKeyId'] },
+    ]);
+  });
+});
+
 describe('organization library personal-data policy', () => {
   it('keeps organization-owned snapshots independent of an individual author erasure', () => {
     expect(DATA_HOLDER_REGISTRY.OrganizationLibrary).toEqual({

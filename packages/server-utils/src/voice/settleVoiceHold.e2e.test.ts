@@ -21,7 +21,7 @@ import {
   voiceHoldSettleTransactionId,
   type VoiceHold,
 } from './settleVoiceHold';
-import { MAX_SESSION_SECONDS } from './voiceSessionLimits';
+import { MAX_SESSION_SECONDS, VOICE_CONNECT_GRACE_SECONDS } from './voiceSessionLimits';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -184,6 +184,185 @@ describe('reserveVoiceHold on a real replica set', () => {
       organizationId: null,
       spendFreezes: { findActiveForSubject: async () => null },
     });
+
+  // An agent call as its route opens it: a reserve, a one-minute minimum, and no connect yet.
+  const AGENT_MINIMUM = HOLD_CREDITS / 5;
+  const openAgentCall = async (startedAt: Date) => {
+    const ids = await seedSession();
+    expect(
+      await reserveVoiceHold({
+        ...ids,
+        priorStartedAt: null,
+        reservedCredits: HOLD_CREDITS,
+        startedAt,
+        realtime: false,
+        minimumCredits: AGENT_MINIMUM,
+        connectGraceSeconds: VOICE_CONNECT_GRACE_SECONDS,
+        unaffordable: () => new Error('insufficient credits'),
+        organizationId: null,
+        spendFreezes: { findActiveForSubject: async () => null },
+      })
+    ).toBe(true);
+    return ids;
+  };
+  const readHold = async (ids: { userId: string; sessionId: string }, startedAt: Date): Promise<VoiceHold> => {
+    const opened = await Session.findById(ids.sessionId).lean();
+    return {
+      id: ids.sessionId,
+      userId: ids.userId,
+      voiceReservedCredits: HOLD_CREDITS,
+      voiceSessionStartedAt: startedAt,
+      voiceConnectedAt: opened?.voiceConnectedAt ?? null,
+      voiceLastActivityAt: opened?.voiceLastActivityAt ?? null,
+    };
+  };
+  const secondsAfter = (from: Date, seconds: number) => new Date(from.getTime() + seconds * 1000);
+  // Credits for `seconds` of connected time at the hold's rate (the hold covers MAX_SESSION_SECONDS).
+  const creditsFor = (seconds: number) => (HOLD_CREDITS * seconds) / MAX_SESSION_SECONDS;
+
+  it('bills a call that waited minutes for the microphone from the end of the grace, not the hold', async () => {
+    const startedAt = new Date(Date.now() - 10 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    const connectedAt = secondsAfter(startedAt, 4 * 60);
+    // The browser's connect beat, once the microphone is allowed and the provider answered.
+    await sessionRepository.recordVoiceActivity(ids.sessionId, connectedAt, null);
+    const hold = await readHold(ids, startedAt);
+    expect(hold.voiceConnectedAt).toEqual(connectedAt);
+
+    // Hung up 45 s after connecting: billed from the grace's end, 2 min in, to 4 min 45 s.
+    const billed = 4 * 60 + 45 - VOICE_CONNECT_GRACE_SECONDS;
+    expect(await settleVoiceHold(hold, secondsAfter(connectedAt, 45), 'end')).toMatchObject({
+      settled: true,
+      connected: true,
+      chargedCredits: creditsFor(billed),
+      refundedCredits: HOLD_CREDITS - creditsFor(billed),
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(billed));
+    expect(await ledgerRows(hold)).toBe(1);
+  });
+
+  it('bills from a connect report that landed after the settler read the hold, before its claim', async () => {
+    const startedAt = new Date(Date.now() - 10 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    // The end route read the hold while the connect report was still in flight.
+    const staleRead = await readHold(ids, startedAt);
+    expect(staleRead.voiceConnectedAt).toBeNull();
+    const connectedAt = secondsAfter(startedAt, 20);
+    await sessionRepository.recordVoiceActivity(ids.sessionId, connectedAt, null);
+
+    expect(await settleVoiceHold(staleRead, secondsAfter(connectedAt, 90), 'end')).toMatchObject({
+      connected: true,
+      chargedCredits: creditsFor(90),
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(90));
+  });
+
+  it('bills a call whose connect is never reported from the end of the grace to its end', async () => {
+    const startedAt = new Date(Date.now() - 10 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    const hold = await readHold(ids, startedAt);
+    expect(hold.voiceConnectedAt).toBeNull();
+
+    const graceEnds = secondsAfter(startedAt, VOICE_CONNECT_GRACE_SECONDS);
+    expect(await settleVoiceHold(hold, secondsAfter(graceEnds, 3 * 60), 'end')).toMatchObject({
+      settled: true,
+      connected: true,
+      chargedCredits: creditsFor(3 * 60),
+      refundedCredits: HOLD_CREDITS - creditsFor(3 * 60),
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(3 * 60));
+  });
+
+  it('bills a short call after a short wait at its one-minute minimum', async () => {
+    const startedAt = new Date(Date.now() - 10 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    const connectedAt = secondsAfter(startedAt, 20);
+    await sessionRepository.recordVoiceActivity(ids.sessionId, connectedAt, null);
+
+    const hold = await readHold(ids, startedAt);
+    expect(await settleVoiceHold(hold, secondsAfter(connectedAt, 45), 'end')).toMatchObject({
+      chargedCredits: AGENT_MINIMUM,
+      refundedCredits: HOLD_CREDITS - AGENT_MINIMUM,
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - AGENT_MINIMUM);
+  });
+
+  it('charges nothing and refunds the whole hold for a call that ends unconnected within the grace', async () => {
+    const startedAt = new Date(Date.now() - 10 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    const hold = await readHold(ids, startedAt);
+
+    // The caller refused the microphone a minute in.
+    expect(await settleVoiceHold(hold, secondsAfter(startedAt, 60), 'end')).toMatchObject({
+      settled: true,
+      connected: false,
+      chargedCredits: 0,
+      refundedCredits: HOLD_CREDITS,
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE);
+    expect(await ledgerRows(hold)).toBe(0);
+  });
+
+  it('the sweep bills a call that reported no connect in the grace from the deadline to its last beat', async () => {
+    const startedAt = new Date(Date.now() - 30 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    // Silent through the grace; beats only from 3 min in, the last 3 min past the deadline.
+    const deadline = secondsAfter(startedAt, VOICE_CONNECT_GRACE_SECONDS);
+    for (const seconds of [60, 120, 180]) {
+      await sessionRepository.recordVoiceActivity(ids.sessionId, secondsAfter(deadline, seconds), null);
+    }
+
+    const hold = await readHold(ids, startedAt);
+    expect(lastSeenAt(hold)).toEqual(secondsAfter(deadline, 180));
+    expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep')).toMatchObject({
+      connected: true,
+      chargedCredits: creditsFor(180),
+      refundedCredits: HOLD_CREDITS - creditsFor(180),
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(180));
+  });
+
+  it('the sweep bills a call whose only beat came before the deadline at its minimum', async () => {
+    const startedAt = new Date(Date.now() - 30 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    await sessionRepository.recordVoiceActivity(ids.sessionId, secondsAfter(startedAt, 90), null);
+
+    const hold = await readHold(ids, startedAt);
+    expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep')).toMatchObject({
+      connected: true,
+      chargedCredits: creditsFor(60),
+      refundedCredits: HOLD_CREDITS - creditsFor(60),
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(60));
+  });
+
+  it('the sweep bills a call that sent nothing at all at its minimum, as its end was never seen', async () => {
+    const startedAt = new Date(Date.now() - 30 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+
+    const hold = await readHold(ids, startedAt);
+    expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep')).toMatchObject({
+      connected: true,
+      chargedCredits: creditsFor(60),
+      refundedCredits: HOLD_CREDITS - creditsFor(60),
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(60));
+  });
+
+  it('the sweep bills a call nobody ended from its connect to its last beat', async () => {
+    const startedAt = new Date(Date.now() - 30 * 60 * 1000);
+    const ids = await openAgentCall(startedAt);
+    const connectedAt = secondsAfter(startedAt, 60);
+    await sessionRepository.recordVoiceActivity(ids.sessionId, connectedAt, null);
+    await sessionRepository.recordVoiceActivity(ids.sessionId, secondsAfter(connectedAt, 120), null);
+
+    const hold = await readHold(ids, startedAt);
+    expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep')).toMatchObject({
+      chargedCredits: creditsFor(120),
+      refundedCredits: HOLD_CREDITS - creditsFor(120),
+    });
+    expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(120));
+  });
 
   it('opens the hold and takes the reserve together', async () => {
     const ids = await seedSession();

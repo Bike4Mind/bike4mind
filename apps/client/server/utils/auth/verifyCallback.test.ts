@@ -1443,7 +1443,7 @@ describe('verifyCallback - partner domain grant on OAuth signup', () => {
     mockCreate.mockImplementationOnce(async (doc: Record<string, unknown>) => ({ _id: 'new-id', ...doc }));
     mockPartnerGrant.mockResolvedValue({
       matched: true,
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 1000,
       organizationId: 'org-1',
     });
@@ -1535,7 +1535,7 @@ describe('verifyCallback - pending free credits on account link', () => {
   it('applies the verified domain grant when the link promotes emailVerified on a partner domain', async () => {
     mockPartnerGrant.mockResolvedValue({
       matched: true,
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 1000,
       organizationId: 'org-1',
     });
@@ -2111,6 +2111,22 @@ describe('OAuth signup with an email-bound invite carried through state', () => 
     );
     expect(user.signupCreditsGranted).toBe(250);
     redeemed();
+  });
+
+  it('adds the package entitlement keys to the account, and drops them with the package when its cap refuses', async () => {
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg({ entitlements: ['partner:pro'] }));
+
+    await runSelfServe();
+    expect(created().tags).toEqual(expect.arrayContaining(['partner', 'partner:pro']));
+
+    vi.clearAllMocks();
+    mockFindInviteByCode.mockResolvedValue(bound({ grantPackageId: 'pkg-1' }));
+    mockFindPackage.mockResolvedValue(pkg({ entitlements: ['partner:pro'] }));
+    mockReserveRedemption.mockResolvedValue({ outcome: 'refused', reason: 'daily_cap' });
+
+    await runSelfServe();
+    expect(mockUpdateOne.mock.calls[0][1].$set.tags).toEqual([PENDING_FREE_CREDITS_TAG]);
   });
 
   it('counts the redemption before the credit release', async () => {

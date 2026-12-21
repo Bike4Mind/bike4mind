@@ -192,13 +192,14 @@ const databaseView = {
 
 let current = incident();
 let tickMode = 'scheduled';
+let components: unknown[] = [component()];
 
 const mockGets = (rows: () => unknown[] = () => [current]) =>
   getMock.mockImplementation(async (url: string) => {
     if (url === `${BASE}/overview`) return { data: { ...overview, tickMode } };
     if (url === `${BASE}/incidents`) return { data: { incidents: rows() } };
     if (url === `${BASE}/incidents/${ID}`) return { data: { incident: current, components: [] } };
-    if (url === `${BASE}/components`) return { data: { components: [component()] } };
+    if (url === `${BASE}/components`) return { data: { components } };
     if (url === `${BASE}/ops-signals`) return { data: opsSignals };
     if (url === `${BASE}/database`) return { data: databaseView };
     throw new Error(`unexpected GET ${url}`);
@@ -224,6 +225,7 @@ beforeEach(() => {
   user.currentUser = { isAdmin: false, adminPermissions: ['status:manage'] };
   current = incident();
   tickMode = 'scheduled';
+  components = [component()];
   getMock.mockReset();
   postMock.mockReset();
   deleteMock.mockReset();
@@ -373,6 +375,37 @@ describe('StatusPageTab', () => {
     fireEvent.click(screen.getByTestId('status-incident-update-dialog-confirm-btn'));
 
     expect(await screen.findByTestId('status-notice')).toHaveTextContent('did not update');
+  });
+
+  it('names the failing probe and its error on the Probes chip', async () => {
+    components = [
+      component({
+        probes: [
+          { probeKey: 'chat.http', state: 'operational', fails: 0, degradeds: 0, passes: 5, lastErrorClass: null },
+          {
+            probeKey: 'provider.openai',
+            state: 'major_outage',
+            fails: 2,
+            degradeds: 0,
+            passes: 0,
+            lastErrorClass: 'key_rejected',
+          },
+        ],
+      }),
+    ];
+    renderTab();
+
+    const chip = await screen.findByTestId('status-component-probes-chat');
+    expect(chip).toHaveTextContent('Major outage');
+    fireEvent.mouseOver(chip);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('provider.openai: Key rejected');
+  });
+
+  it('leaves the Probes chip without a tooltip while every probe is operational', async () => {
+    renderTab();
+
+    expect(await screen.findByTestId('status-component-row-chat')).toHaveTextContent('Operational');
+    expect(screen.queryByTestId('status-component-probes-chat')).toBeNull();
   });
 
   it('pins a component state with a reason', async () => {

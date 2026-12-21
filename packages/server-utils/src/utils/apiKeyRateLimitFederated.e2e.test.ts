@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
+import type { IUserApiKeyMetadata } from '@bike4mind/common';
 import { Cache } from '@bike4mind/database';
 import { UserApiKey } from '@bike4mind/database/auth';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
@@ -21,7 +22,11 @@ afterEach(async () => {
   await Promise.all([Cache.deleteMany({}), UserApiKey.deleteMany({})]);
 });
 
-const mint = (userId: string, oauthClientId: string, createdFrom = 'oauth-exchange') =>
+const mint = (
+  userId: string,
+  oauthClientId: string,
+  createdFrom: IUserApiKeyMetadata['createdFrom'] = 'oauth-exchange'
+) =>
   UserApiKey.create({
     userId,
     name: 'Quota test',

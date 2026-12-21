@@ -35,6 +35,7 @@ const account = (
   spent: 1600,
   activeApiKeys: 1,
   detectionIds: ['d1'],
+  sameMailbox: false,
   ...overrides,
 });
 
@@ -79,6 +80,25 @@ describe('DetectionLinkedAccountsCard', () => {
   it('renders nothing when no cohort detection names the user', () => {
     const { container } = setup({ detections: [], accounts: [], truncated: false });
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it('shows an account linked only by its mailbox with a Same mailbox badge and no email', () => {
+    setup({
+      detections: [],
+      accounts: [account('alias', { name: null, email: null, detectionIds: [], sameMailbox: true })],
+      truncated: false,
+    });
+    expect(screen.queryByTestId('detection-links-detections')).not.toBeInTheDocument();
+    const row = screen.getByTestId('detection-links-row-alias');
+    expect(within(row).getByTestId('detection-links-same-mailbox-alias')).toHaveTextContent('Same mailbox');
+    expect(within(row).getByTestId('detection-links-account-link')).toHaveTextContent('alias');
+    expect(row).not.toHaveTextContent('@');
+  });
+
+  it('badges only the accounts that share the mailbox', () => {
+    setup({ ...LINKS, accounts: [account('one', { sameMailbox: true }), account('two')] });
+    expect(screen.getByTestId('detection-links-same-mailbox-one')).toBeInTheDocument();
+    expect(screen.queryByTestId('detection-links-same-mailbox-two')).not.toBeInTheDocument();
   });
 
   it('lists linked accounts with spend, balance and live keys, and the detection that links them', () => {

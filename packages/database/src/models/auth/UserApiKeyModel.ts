@@ -17,9 +17,12 @@ import {
   LegacyApiKeyCandidatePage,
   LegacyApiKeyCandidateQuery,
   MODERATION_EXCEPTION_CATEGORIES,
+  type MonthlySpendMeter,
+  monthlySpendPeriod,
   NotFoundError,
   OrgApiKeyGrant,
   PAYER_STANDINGS,
+  type UserApiKeySpendState,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { decryptAtRest, encryptAtRest } from '@bike4mind/utils/security';
@@ -78,6 +81,21 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     return Object.fromEntries(rows.map(row => [String(row._id), row.count]));
   }
 
+  /**
+   * The latest use of any key each user ever made, revoked and deleted keys included; users whose keys
+   * were never used are absent.
+   */
+  async lastUsedAtByUserIds(userIds: string[]): Promise<Record<string, Date>> {
+    if (userIds.length === 0) return {};
+    const rows = await this.model.aggregate<{ _id: string; lastUsedAt: Date | null }>([
+      { $match: { userId: { $in: userIds }, lastUsedAt: { $ne: null } } },
+      { $group: { _id: '$userId', lastUsedAt: { $max: '$lastUsedAt' } } },
+    ]);
+    return Object.fromEntries(
+      rows.flatMap(row => (row.lastUsedAt ? [[String(row._id), row.lastUsedAt] as const] : []))
+    );
+  }
+
   async findLegacyCandidatesPage({
     createdBefore,
     usedSince,
@@ -86,7 +104,7 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     limit,
   }: LegacyApiKeyCandidateQuery): Promise<LegacyApiKeyCandidatePage> {
     const now = new Date();
-    const filter = {
+    const filter: mongoose.QueryFilter<IUserApiKeyDocument> = {
       status: ApiKeyStatus.ACTIVE,
       // Explicit because countDocuments and aggregate skip the soft-delete filter.
       deletedAt: null,
@@ -130,12 +148,64 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     );
   }
 
-  async incrementSpend(id: string, credits: number) {
+  async incrementSpend(id: string, credits: number, period: string = monthlySpendPeriod(new Date())) {
     // Reject NaN/Infinity/<=0: $inc coerces NaN to 0 silently, and a negative
     // amount would corrupt the accumulator. Atomic $inc is safe under
     // concurrent streams (no read-modify-write).
     if (!Number.isFinite(credits) || credits <= 0) return;
-    await this.model.updateOne({ _id: id }, { $inc: { 'usage.totalSpendCredits': credits } });
+    const lifetime = { 'usage.totalSpendCredits': credits };
+    // Two guarded writes instead of a read: add to this month's meter, else replace an older month's.
+    // A second pass covers a concurrent writer rolling the meter over between the two.
+    // The rollover only replaces an older month (or no meter), so a writer that read the clock just before
+    // UTC midnight can never wipe a meter another writer already rolled forward.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const sameMonth = await this.model.updateOne(
+        { _id: id, 'usage.monthSpend.period': period },
+        { $inc: { ...lifetime, 'usage.monthSpend.credits': credits } },
+        { runValidators: true }
+      );
+      if (sameMonth.matchedCount > 0) return;
+      const rolledOver = await this.model.updateOne(
+        { _id: id, 'usage.monthSpend.period': { $not: { $gte: period } } },
+        { $inc: lifetime, $set: { 'usage.monthSpend': { period, credits } satisfies MonthlySpendMeter } },
+        { runValidators: true }
+      );
+      if (rolledOver.matchedCount > 0) return;
+    }
+    // A charge stamped with a month the meter has already left still counts toward the lifetime total.
+    await this.model.updateOne({ _id: id }, { $inc: lifetime }, { runValidators: true });
+  }
+
+  async findSpendState(id: string): Promise<UserApiKeySpendState | null> {
+    const key = await this.model
+      .findById(id)
+      .select('userId name monthlySpendCap usage.monthSpend metadata.createdFrom metadata.oauthClientId')
+      .lean<
+        Pick<IUserApiKeyDocument, 'userId' | 'name' | 'monthlySpendCap'> & {
+          usage?: { monthSpend?: MonthlySpendMeter };
+          metadata?: { createdFrom?: string; oauthClientId?: string };
+        }
+      >()
+      .exec();
+    if (!key) return null;
+    const oauthClientId = key.metadata?.createdFrom === 'oauth-exchange' ? key.metadata.oauthClientId : undefined;
+    return {
+      userId: key.userId,
+      name: key.name,
+      ...(key.monthlySpendCap !== undefined && key.monthlySpendCap !== null
+        ? { monthlySpendCap: key.monthlySpendCap }
+        : {}),
+      ...(key.usage?.monthSpend ? { monthSpend: key.usage.monthSpend } : {}),
+      ...(oauthClientId ? { oauthClientId } : {}),
+    };
+  }
+
+  async setMonthlySpendCap(id: string, monthlySpendCap: number | null) {
+    await this.model.updateOne(
+      { _id: id },
+      monthlySpendCap === null ? { $unset: { monthlySpendCap: 1 } } : { $set: { monthlySpendCap } },
+      { runValidators: true }
+    );
   }
 
   async setSpendCap(id: string, spendCap: number | null) {
@@ -225,6 +295,60 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
         status: ApiKeyStatus.ACTIVE,
         $or: [{ expiresAt: { $gt: new Date() } }, { expiresAt: null }],
       })
+      .exec();
+  }
+
+  findExpiringExplicitScopeOnly(now: Date, until: Date) {
+    return this.model
+      .find({
+        explicitScopeOnly: true,
+        status: ApiKeyStatus.ACTIVE,
+        expiresAt: { $gt: now, $lte: until },
+        expiryReminderSentAt: null,
+      })
+      .exec();
+  }
+
+  async claimExpiryReminder(
+    id: string,
+    claimedAt: Date,
+    expectedExpiresAt: Date,
+    expectedUserId: string
+  ): Promise<boolean> {
+    const result = await this.model.updateOne(
+      {
+        _id: id,
+        userId: expectedUserId,
+        explicitScopeOnly: true,
+        status: ApiKeyStatus.ACTIVE,
+        // Keep the selected window and recipient valid across renewal, revocation or holder rotation.
+        expiresAt: { $eq: expectedExpiresAt, $gt: claimedAt },
+        expiryReminderSentAt: null,
+      },
+      { $set: { expiryReminderSentAt: claimedAt } },
+      { runValidators: true }
+    );
+    return result.modifiedCount === 1;
+  }
+
+  async releaseExpiryReminder(id: string, claimedAt: Date): Promise<void> {
+    await this.model.updateOne(
+      { _id: id, expiryReminderSentAt: claimedAt },
+      { $unset: { expiryReminderSentAt: 1 } },
+      { runValidators: true }
+    );
+  }
+
+  // Capped like findDisabledByKeyPrefix: this runs only after auth has already failed.
+  findExpiredExplicitScopeOnlyByKeyPrefix(keyPrefix: string) {
+    return this.model
+      .find({
+        keyPrefix,
+        explicitScopeOnly: true,
+        status: ApiKeyStatus.ACTIVE,
+        expiresAt: { $lte: new Date() },
+      })
+      .limit(5)
       .exec();
   }
 
@@ -327,7 +451,7 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     organizationId: string,
     { revokedBy, revokedReason }: { revokedBy: string; revokedReason: string }
   ): Promise<string[]> {
-    const filter = {
+    const filter: mongoose.QueryFilter<IUserApiKeyDocument> = {
       userId,
       organizationId,
       billingOwnerType: CreditHolderType.Organization,
@@ -350,7 +474,7 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
     oauthClientId: string,
     { revokedBy, revokedReason }: { revokedBy: string; revokedReason: string }
   ): Promise<{ revokedCount: number; keyIds: string[] }> {
-    const scope = { 'metadata.createdFrom': 'oauth-exchange', 'metadata.oauthClientId': oauthClientId };
+    const scope = { 'metadata.createdFrom': 'oauth-exchange' as const, 'metadata.oauthClientId': oauthClientId };
     const revokedAt = new Date();
     const result = await this.model.updateMany(
       { ...scope, status: { $ne: ApiKeyStatus.DISABLED } },
@@ -405,7 +529,7 @@ class UserApiKeyRepository extends BaseRepository<IUserApiKeyDocument> implement
   // Mirror findActiveByKeyPrefix: an expired key cannot authenticate, so it must
   // not consume a per-user slot. `expiresAt: null` also matches rows with no expiry.
   // `$ne` (not `$nin` on a list) so a legacy row with no metadata stays in the standard pool.
-  private activeKeyFilter(userId: string, pool: ApiKeyCapPool) {
+  private activeKeyFilter(userId: string, pool: ApiKeyCapPool): mongoose.QueryFilter<IUserApiKeyDocument> {
     return {
       userId,
       status: ApiKeyStatus.ACTIVE,
@@ -562,6 +686,11 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
       requestsThisMinute: { type: Number, default: 0 },
       // Cumulative settled spend in credits; written only by incrementSpend ($inc).
       totalSpendCredits: { type: Number, default: 0 },
+      // This UTC month's settled spend; written only by incrementSpend.
+      monthSpend: {
+        period: { type: String },
+        credits: { type: Number },
+      },
     },
     // Overwatch ingest: product this key is bound to (required when scopes includes OVERWATCH_INGEST_WRITE)
     productId: { type: String },
@@ -584,6 +713,7 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
     // MCP key (see IUserApiKey.explicitScopeOnly): a security property read on every request, so top-level.
     explicitScopeOnly: { type: Boolean },
     exposureCeiling: { type: String, enum: API_KEY_EXPOSURE_CEILINGS },
+    expiryReminderSentAt: { type: Date },
     // Embed key (epic #41): agent this key is bound to (required when scopes includes EMBED_CHAT),
     // its https origin allow-list, and optional white-label branding. See IUserApiKey / IEmbedBranding.
     // `default: undefined` on both so a non-embed key does not materialize an empty
@@ -591,6 +721,7 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
     agentId: { type: String },
     allowedOrigins: { type: [String], default: undefined },
     identifiedClientIds: { type: [String], default: undefined },
+    identifiedOnly: { type: Boolean },
     // Lake ids this key is bound to for the manage-but-not-member session admission (see
     // pages/api/v1/sessions/index.ts's preauthorizedLakeIds containment check). Admin-minted only.
     // No index: the only read is by the key's own id (already indexed), never a bulk lookup by
@@ -637,6 +768,8 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
     // blocks all spend - enforcement must guard with `spendCap !== undefined`,
     // never a truthy check.
     spendCap: { type: Number, default: undefined },
+    // Owner-set monthly ceiling for an MCP key; absent = uncapped (see IUserApiKey.monthlySpendCap).
+    monthlySpendCap: { type: Number, default: undefined },
     // Admin-set prompt moderation exception; see IUserApiKey. select: false keeps the reason and
     // the acting admin out of every key payload, the owner's own listing included.
     moderationException: {
@@ -693,6 +826,7 @@ const UserApiKeySchema = new mongoose.Schema<IUserApiKeyDocument, IUserApiKeyMod
         delete ret.keyDigest;
         delete ret.callbackSigningSecret;
         delete ret.moderationException;
+        delete ret.expiryReminderSentAt;
         return ret;
       },
     },
@@ -709,6 +843,11 @@ UserApiKeySchema.index({ createdAt: 1 });
 UserApiKeySchema.index({ productId: 1, status: 1 }, { sparse: true });
 UserApiKeySchema.index({ organizationId: 1, status: 1 }, { sparse: true });
 UserApiKeySchema.index({ agentId: 1, status: 1 }, { sparse: true });
+// Partial, not sparse: a sparse compound index would also cover every non-MCP key with an expiresAt.
+UserApiKeySchema.index(
+  { explicitScopeOnly: 1, expiresAt: 1 },
+  { partialFilterExpression: { explicitScopeOnly: true } }
+);
 
 UserApiKeySchema.plugin(softDeletePlugin);
 

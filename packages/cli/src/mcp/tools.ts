@@ -1,34 +1,21 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { basename, resolve, sep } from 'node:path';
 import { z } from 'zod';
-import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { CallToolResult, ServerNotification } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, McpServer, RegisteredTool, ServerContext } from '@modelcontextprotocol/server';
 import {
   ApiKeyScope,
-  ArtifactTypeSchema,
   CreateArtifactRequestSchema,
   DEFAULT_TTS_PROVIDER,
-  ImageModels,
-  joinReplySlots,
-  PROMPT_TEXT_MAX,
   ProjectNameSchema,
-  PublishVisibilitySchema,
-  questReplyText,
-  SLUG_OWNED_BY_OTHER,
   SOUND_EFFECTS_MAX_INPUT_CHARS,
   ttsRequestSchema,
   type GeneratedAudioResponse,
   type TTSRequest,
-  type UploadUrlRequest,
-  type UploadUrlResponse,
-  type PublicImageJob,
 } from '@bike4mind/common';
 import { resolveSupportedMimeType } from '@bike4mind/utils';
-import { B4mApiError } from '@bike4mind/sdk';
 import {
-  apiErrorCode,
   apiErrorRetryAfterSeconds,
   apiErrorStatus,
   B4mApiClient,
@@ -40,7 +27,6 @@ import {
   type BobRecentRow,
   type CreateArtifactArgs,
   type QuestResponse,
-  type RawDataLake,
   type RawNotebook,
   type RawProject,
   NOTEBOOK_ID_PATTERN,
@@ -60,12 +46,6 @@ export interface ToolMeta {
 }
 
 export const TOOL_META: ToolMeta[] = [
-  {
-    name: 'list_notebooks',
-    title: 'List notebooks',
-    description: "List the caller's Bike4Mind notebooks (sessions).",
-    scope: 'notebooks:read',
-  },
   {
     name: 'get_notebook',
     title: 'Get notebook',
@@ -117,29 +97,6 @@ export const TOOL_META: ToolMeta[] = [
       'Create a new project. Pass the returned id as projectId to create_notebook to create notebooks inside it.',
     scope: 'projects:write',
   },
-  {
-    name: 'send_message',
-    title: 'Send message',
-    description:
-      'Send a chat message and wait for the assistant reply, reporting progress while it is generated; returns the cited sources (citables) the answer was grounded in. Fails on an errored or stopped turn, and stops the turn when the call is cancelled.',
-    scope: 'ai:chat',
-  },
-  {
-    name: 'search_knowledge_base',
-    title: 'Search knowledge base',
-    description: "Semantic search across the caller's notebooks.",
-    scope: 'notebooks:read',
-  },
-  {
-    name: 'list_lakes',
-    title: 'List data lakes',
-    description:
-      "List the data lakes the caller can reach. Pass a lake's id as dataLakeId to create_notebook to ground a notebook in it. " +
-      'The research config and proposal tools need canManage: true on the lake. accessReason says why the caller can ' +
-      'see each lake (owner, manager, organization, shared, tag, followed or public). Every public lake is listed by default; ' +
-      'pass public_lakes: "followed" to drop public lakes the caller does not follow.',
-    scope: 'datalake:read',
-  },
   ...LAKE_FOLLOW_TOOL_META,
   { name: 'list_files', title: 'List files', description: "Search the caller's files.", scope: 'files:read' },
   {
@@ -170,25 +127,11 @@ export const TOOL_META: ToolMeta[] = [
     scope: 'ai:generate',
   },
   {
-    name: 'generate_image',
-    title: 'Generate image',
-    description:
-      'Generate an image from a text prompt and wait for the render. The prompt is sent as written. The image is saved to your Files; returns the job id, the file id and a signed download URL (valid about 15 minutes).',
-    scope: 'ai:generate',
-  },
-  {
     name: 'create_artifact',
     title: 'Create artifact',
     description:
-      "Create a private artifact (diagram, chart, code, page) and return its id. There is no markdown type: put a written document in type 'html'. Pass the returned id to publish_artifact to share it.",
+      "Create a private artifact (diagram, chart, code, page) and return its id. There is no markdown type: put a written document in type 'html'. Pass the returned id as artifact_id to publish_live_artifact to share it.",
     scope: 'notebooks:write',
-  },
-  {
-    name: 'publish_artifact',
-    title: 'Publish artifact',
-    description:
-      "Publish an artifact you own to a shareable /p/... link and return its absolute URL. Republishing an artifact updates its existing page and keeps that page's visibility unless you pass one; a first publish defaults to public.",
-    scope: 'artifacts:publish',
   },
   {
     name: 'bob_read_site',
@@ -245,8 +188,6 @@ export const TOOL_META: ToolMeta[] = [
 
 export const TOOL_NAMES = TOOL_META.map(t => t.name);
 
-const KEY_SCOPES_TIMEOUT_MS = 5 * 1000;
-
 /** Other scopes that also admit a tool's scope; must match what each route method the tool calls accepts. */
 const SCOPE_ALTERNATES: Record<string, readonly string[]> = {
   'notebooks:read': ['notebooks:write'],
@@ -256,57 +197,28 @@ const SCOPE_ALTERNATES: Record<string, readonly string[]> = {
   'bob:run': [ApiKeyScope.ADMIN],
 };
 
-/**
- * Per-tool alternates that override the scope's: get_file's route also admits ai:generate keys, list_files' does not;
- * send_message's chat and quest-poll routes both admit ai:generate; the notebook list alone also admits admin:*.
- */
+/** Per-tool alternates that override the scope's: get_file's route also admits ai:generate keys, list_files' does not. */
 const TOOL_ALTERNATES: Record<string, readonly string[]> = {
   get_file: ['ai:generate'],
-  send_message: ['ai:generate'],
-  list_notebooks: [...SCOPE_ALTERNATES['notebooks:read'], ApiKeyScope.ADMIN],
-};
-
-/** Tools whose calls reach a second route: the key must also hold one of these, beside the tool's own scope. */
-const TOOL_ALSO_NEEDS_ONE_OF: Record<string, readonly string[]> = {
-  publish_artifact: ['notebooks:read', 'notebooks:write'],
 };
 
 /** The tools registerTools put on each server, by name, so they can be taken back off the list. */
 const toolHandles = new WeakMap<McpServer, Map<string, RegisteredTool>>();
 
 /**
- * Stops listing the tools the API key's scopes do not cover, so a functions-only key sees the function tools alone.
- * When the scopes cannot be read, or the key cannot be told apart from another, every tool stays listed and each
- * route still enforces its own scope.
+ * Stops listing the CLI tools the API key's scopes do not cover, so a functions-only key sees the function tools
+ * alone. `'all'` (unknown or keyless) and an empty list leave every tool listed; each route still enforces its scope.
  */
-export async function restrictToolsToKeyScopes(server: McpServer, client: B4mApiClient): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // Axios timeouts do not cover credential loading or OAuth refresh in its interceptors.
-  const stalled = new Promise<undefined>(resolve => {
-    timer = setTimeout(() => resolve(undefined), KEY_SCOPES_TIMEOUT_MS);
-  });
-  const scopes = await Promise.race([client.getOwnKeyScopes().catch(() => undefined), stalled]).finally(() =>
-    clearTimeout(timer)
-  );
-  if (!scopes || scopes.length === 0) return;
+export function restrictToolsToKeyScopes(server: McpServer, scopes: readonly string[] | 'all'): void {
+  if (scopes === 'all' || scopes.length === 0) return;
   const wanted = new Map(TOOL_META.map(t => [t.name, t.scope]));
   for (const [name, handle] of toolHandles.get(server) ?? []) {
     const scope = wanted.get(name);
-    const alternates = TOOL_ALTERNATES[name] ?? SCOPE_ALTERNATES[scope ?? ''] ?? [];
     if (!scope) continue;
-    const alsoNeeds = TOOL_ALSO_NEEDS_ONE_OF[name];
-    const holdsScope = [scope, ...alternates].some(accepted => scopes.includes(accepted));
-    if (!holdsScope || (alsoNeeds && !alsoNeeds.some(needed => scopes.includes(needed)))) {
-      handle.disable();
-    }
+    const alternates = TOOL_ALTERNATES[name] ?? SCOPE_ALTERNATES[scope] ?? [];
+    if (![scope, ...alternates].some(accepted => scopes.includes(accepted))) handle.disable();
   }
 }
-
-const listNotebooksShape = {
-  search: z.string().optional().describe('Filter notebooks by name/content'),
-  limit: z.number().int().min(1).max(100).default(25).describe('Maximum notebooks to return'),
-  page: z.number().int().min(1).default(1).describe('1-based page number; request the next page when hasMore is true'),
-};
 
 const notebookId = (description: string) =>
   z.string().regex(NOTEBOOK_ID_PATTERN, 'notebookId must be a 24-character hex ObjectId').describe(description);
@@ -355,37 +267,6 @@ const createProjectShape = {
   fileIds: z.array(z.string()).optional().describe('File ids to add to the project'),
 };
 
-const sendMessageShape = {
-  message: z.string().describe('The message to send'),
-  notebookId: z
-    .string()
-    .optional()
-    .describe(
-      'Notebook to send to; omit to start a new notebook (its id is returned as notebookId, pass it back to continue the thread)'
-    ),
-  model: z.string().optional().describe('Model id to use; defaults to the instance default'),
-  systemPrompt: z
-    .string()
-    .max(PROMPT_TEXT_MAX)
-    .optional()
-    .describe('Caller-supplied system-prompt text for this message only; refines but never overrides other guidance'),
-};
-
-const searchKnowledgeBaseShape = {
-  query: z.string().describe('The search query'),
-  limit: z.number().int().min(1).max(100).default(10).describe('Maximum results to return'),
-  minSimilarity: z.number().min(0).max(1).optional().describe('Minimum cosine similarity threshold'),
-};
-
-const listLakesShape = {
-  limit: z.number().int().min(1).max(100).default(25).describe('Maximum lakes to return'),
-  cursor: z.string().optional().describe('Pass back nextCursor from the previous page'),
-  public_lakes: z
-    .enum(['all', 'followed'])
-    .optional()
-    .describe('"followed" drops public lakes the caller does not follow; the server default "all" keeps them'),
-};
-
 const listFilesShape = {
   search: z.string().optional().describe('Filter files by name/content'),
   limit: z.number().int().min(1).max(100).default(25).describe('Maximum files to return'),
@@ -426,27 +307,6 @@ const generateSoundEffectShape = {
     .optional()
     .describe('How strictly to follow the prompt (0 = loose, 1 = strict)'),
   format: z.string().optional().describe('Provider output encoding token, e.g. mp3_44100_128'),
-};
-
-const generateImageShape = {
-  prompt: z.string().min(1).describe('Text description of the image to generate'),
-  model: z.string().default(ImageModels.GPT_IMAGE_2).describe('Image model id, e.g. gpt-image-2'),
-  size: z.string().optional().describe("Image size as 'widthxheight', e.g. 1024x1024; omit for the model default"),
-};
-
-// A new page publishes at the user tier, where 'project' is not allowed (SCOPE_POLICY.user)
-// and 'organization' would 403 every member but the owner (checkVisibility matches the org
-// against the user-tier scopeId), so only the two that work there are offered.
-const publishVisibilitySchema = PublishVisibilitySchema.extract(['public', 'private']);
-
-const publishArtifactShape = {
-  artifactId: z.string().min(1).describe('The artifact id'),
-  visibility: publishVisibilitySchema
-    .optional()
-    .describe(
-      "Who can open the link: 'public' (anyone) or 'private' (only you); omit to keep an existing page's visibility (a first publish is public)"
-    ),
-  title: z.string().min(1).max(200).optional().describe("Page title; defaults to the artifact's title"),
 };
 
 // Derived from the v1 route's strict body schema so the limits cannot drift from the server's.
@@ -546,26 +406,6 @@ function projectSummary(p: RawProject) {
   return { id: p.id, name: p.name, createdAt: p.createdAt };
 }
 
-function lakeSummary(l: RawDataLake) {
-  return {
-    id: l.id,
-    name: l.name,
-    slug: l.slug,
-    description: l.description ?? undefined,
-    builtIn: l.built_in,
-    status: l.status,
-    fileCount: l.file_count,
-    canManage: l.can_manage,
-    accessReason: l.access_reason,
-    ...(l.is_followed === undefined ? {} : { isFollowed: l.is_followed }),
-  };
-}
-
-export async function listNotebooks(client: B4mApiClient, args: { search?: string; limit: number; page?: number }) {
-  const { data, hasMore } = await client.listNotebooks(args);
-  return { notebooks: data.map(notebookSummary), hasMore };
-}
-
 export async function getNotebook(client: B4mApiClient, args: { notebookId: string }) {
   return client.getNotebook(args.notebookId);
 }
@@ -610,78 +450,6 @@ export async function createProject(
   args: { name: string; description: string; sessionIds?: string[]; fileIds?: string[] }
 ) {
   return projectSummary(await client.createProject(args));
-}
-
-/**
- * Queue a chat turn and poll its quest to completion. A failed (`type: 'error'`) or stopped turn
- * throws, so the tool reports `isError`; a cancelled call makes a best-effort stop of its quest.
- */
-export async function sendMessage(
-  client: B4mApiClient,
-  args: { message: string; notebookId?: string; model?: string; systemPrompt?: string },
-  { intervalMs = CHAT_POLL_INTERVAL_MS, timeoutMs = CHAT_POLL_TIMEOUT_MS, ...poll }: PollOptions = {}
-) {
-  const ack = await client.sendChat(args);
-  const questId = ack.id;
-  const sessionId = args.notebookId ?? ack.sessionId;
-  const ref = questRef(questId, sessionId);
-  let quest: QuestResponse;
-  try {
-    quest = await pollQuest(
-      client,
-      { questId, ref, task: 'chat completion', scope: 'ai:chat', isFinished: isSettled },
-      { ...poll, timeoutMs, interval: elapsedMs => chatPollInterval(elapsedMs, intervalMs) }
-    );
-  } catch (err) {
-    // Only a cancel stops the turn: after a timeout or poll failure it may still finish and be read later.
-    if (poll.signal?.aborted && sessionId) {
-      await client
-        .stopReply(sessionId, questId)
-        .catch(stopErr =>
-          logger.warn(
-            `mcp: stopping the cancelled turn failed (${ref}): ${stopErr instanceof Error ? stopErr.message : String(stopErr)}`
-          )
-        );
-    }
-    throw err;
-  }
-
-  const reply = replyText(quest);
-  if (quest.status === 'stopped') {
-    throw new Error(`chat completion was stopped (${ref})${reply ? `: ${reply}` : ''}`);
-  }
-  if (quest.type === 'error') {
-    const code = quest.errorCode ? `${quest.errorCode}: ` : '';
-    throw new Error(`${code}${reply || 'chat completion failed'} (${ref})`);
-  }
-
-  const notebookId = sessionId ?? quest.sessionId;
-  // Drop `metadata`: it can carry `fullContext` passage text that would bloat the MCP client's context.
-  const citables = (quest.promptMeta?.citables ?? []).map(c => ({
-    id: c.id,
-    type: c.type,
-    title: c.title,
-    url: c.url,
-    description: c.description,
-  }));
-
-  return { notebookId, questId, reply, model: ack.model, citables };
-}
-
-export async function searchKnowledgeBase(
-  client: B4mApiClient,
-  args: { query: string; limit: number; minSimilarity?: number }
-) {
-  const results = await client.searchKnowledgeBase(args);
-  return { results };
-}
-
-export async function listLakes(
-  client: B4mApiClient,
-  args: { limit: number; cursor?: string; public_lakes?: 'all' | 'followed' }
-) {
-  const { data, nextCursor } = await client.listDataLakes(args);
-  return { lakes: data.map(lakeSummary), nextCursor };
 }
 
 export async function listFiles(client: B4mApiClient, args: { search?: string; limit: number; page?: number }) {
@@ -794,19 +562,12 @@ export interface PollOptions<T = QuestResponse> {
   baseURL?: string;
 }
 
-const IMAGE_POLL_INTERVAL_MS = 2000;
-// Renders typically finish well under a minute; the cap only stops a wedged job from
-// holding the tool call open indefinitely.
-const IMAGE_POLL_TIMEOUT_MS = 5 * 60 * 1000;
 const CHAT_POLL_INTERVAL_MS = 2000;
 // Most replies land inside the fast window. Past it the poll slows down, because the quest GET
 // counts against the key's per-minute limit (only the daily one exempts it) and a few long turns
 // polled in parallel at 2s would 429 the key's next /api/chat POST.
 const CHAT_POLL_FAST_WINDOW_MS = 30 * 1000;
 const CHAT_POLL_SLOW_INTERVAL_MS = 5000;
-// A turn with tool rounds or a slow reasoning model can run for minutes, so this cap sits well
-// above the image one; it too only stops a wedged quest from holding the call open.
-const CHAT_POLL_TIMEOUT_MS = 15 * 60 * 1000;
 // The quest is already queued and billed, so a transient poll failure (5xx, 429, network)
 // must not abandon it; only a run of them does.
 const MAX_CONSECUTIVE_POLL_FAILURES = 3;
@@ -816,49 +577,12 @@ const defaultSleep = (ms: number) => new Promise<void>(resolve => setTimeout(res
 const chatPollInterval = (elapsedMs: number, intervalMs: number) =>
   elapsedMs < CHAT_POLL_FAST_WINDOW_MS ? intervalMs : Math.max(intervalMs, CHAT_POLL_SLOW_INTERVAL_MS);
 
-/**
- * Only a cancel stops the job. A running one refuses with a 409 and finishes, which is expected; any other failure
- * leaves a job running that the caller aborted, so it is logged.
- */
-async function cancelImageJobAfterAbort(client: B4mApiClient, jobId: string, ref: string): Promise<void> {
-  try {
-    await client.cancelImageJob(jobId);
-  } catch (err) {
-    if (err instanceof B4mApiError && err.status === 409) return;
-    logger.warn(
-      `mcp: cancelling the aborted image job failed (${ref}): ${err instanceof Error ? err.message : String(err)}`
-    );
-  }
-}
-
-// A failed dispatch (ChatCompletionInvoke) writes `type: 'error'` without touching `status`, which
-// stays 'running', so the type check is what ends the poll on it.
-const isSettled = (q: QuestResponse) => q.status === 'done' || q.status === 'stopped' || q.type === 'error';
-
-// Derived here rather than read from the poll's `reply` because older servers return the stored
-// scalar, which can be a stale rapid-reply prefix of the streamed slots.
-const replyText = (q: QuestResponse) => questReplyText(q, joinReplySlots) ?? '';
-
-const questRef = (questId: string, notebookId?: string) =>
-  `quest ${questId}${notebookId ? `, notebook ${notebookId}` : ''}`;
-
 const isRateLimited = (err: unknown) => apiErrorStatus(err) === 429;
 
 const isPermanentApiError = (err: unknown) => {
   const status = apiErrorStatus(err);
   return status === 401 || status === 403 || status === 404;
 };
-
-interface QuestPoll {
-  questId: string;
-  /** Identifies the quest in error messages, so the caller can find the turn afterwards. */
-  ref: string;
-  /** What the quest is doing, e.g. "image generation"; names it in a timeout message. */
-  task: string;
-  /** API-key scope named in a poll failure's permission hint. */
-  scope: string;
-  isFinished: (q: QuestResponse) => boolean;
-}
 
 type PollTiming<T> = Omit<PollOptions<T>, 'intervalMs'> & {
   interval: (elapsedMs: number) => number;
@@ -923,190 +647,8 @@ async function pollUntil<T>(
   }
 }
 
-/** Poll a queued quest until `isFinished`, the timeout, a permanent poll failure, or an abort. */
-async function pollQuest(
-  client: B4mApiClient,
-  { questId, ref, task, scope, isFinished }: QuestPoll,
-  { baseURL = '', ...timing }: PollTiming<QuestResponse>
-): Promise<QuestResponse> {
-  const outcome = await pollUntil(
-    {
-      read: () => client.getQuest(questId),
-      ref,
-      task,
-      isFinished,
-      describeError: err => mapApiError(err, baseURL, scope),
-    },
-    timing
-  );
-  if (!outcome.finished) {
-    throw new Error(`${task} did not finish within ${Math.round(timing.timeoutMs / 1000)}s (${ref})`);
-  }
-  return outcome.value;
-}
-
-const TERMINAL_IMAGE_FAILURES = new Set(['failed', 'blocked', 'cancelled']);
-
-// A succeeded job whose saved file is still being scanned has no url yet, so keep polling past it.
-const isImageJobSettled = (job: PublicImageJob) =>
-  TERMINAL_IMAGE_FAILURES.has(job.state) || (job.state === 'succeeded' && job.output?.availability !== 'pending_scan');
-
-/**
- * Create an image job and poll it to completion. The image lands in the user's Files, so the
- * handle is the job id plus the file id and a short-lived signed URL.
- */
-export async function generateImage(
-  client: B4mApiClient,
-  args: Parameters<B4mApiClient['createImageJob']>[0],
-  {
-    intervalMs = IMAGE_POLL_INTERVAL_MS,
-    timeoutMs = IMAGE_POLL_TIMEOUT_MS,
-    baseURL = '',
-    ...poll
-  }: PollOptions<PublicImageJob> = {}
-) {
-  const created = await client.createImageJob(args, randomUUID());
-  const ref = `image job ${created.id}`;
-  let outcome: Awaited<ReturnType<typeof pollUntil<PublicImageJob>>>;
-  try {
-    outcome = await pollUntil(
-      {
-        read: () => client.getImageJob(created.id),
-        ref,
-        task: 'image generation',
-        isFinished: isImageJobSettled,
-        describeError: err => mapApiError(err, baseURL, 'ai:generate'),
-      },
-      { ...poll, timeoutMs, interval: () => intervalMs }
-    );
-  } catch (err) {
-    if (poll.signal?.aborted) await cancelImageJobAfterAbort(client, created.id, ref);
-    throw err;
-  }
-  if (!outcome.finished) {
-    throw new Error(`image generation did not finish within ${Math.round(timeoutMs / 1000)}s (${ref})`);
-  }
-
-  const job = outcome.value;
-  if (TERMINAL_IMAGE_FAILURES.has(job.state)) {
-    const code = job.error?.code ? `${job.error.code}: ` : '';
-    throw new Error(`${code}${job.error?.message || `image generation ${job.state}`} (${ref})`);
-  }
-  const output = job.output;
-  if (!output || output.availability !== 'ready' || !output.url) {
-    throw new Error(`image generation finished but the image is not available to download (${ref})`);
-  }
-
-  return {
-    jobId: job.id,
-    model: job.model,
-    fileId: output.file_id,
-    url: output.url,
-    contentType: output.content_type,
-  };
-}
-
-const PUBLISH_INDEX_PATH = 'index.html';
-const PUBLISH_INDEX_MIME = 'text/html';
-const PUBLISH_TITLE_MAX = 200;
-const PUBLISH_FALLBACK_TITLE = 'Shared artifact';
-const PUBLISH_DEFAULT_VISIBILITY = 'public';
-const SLUG_TITLE_MAX = 48;
-const SLUG_ARTIFACT_HASH_LENGTH = 8;
-const SLUG_DISCRIMINATOR_LENGTH = 6;
-
-function slugify(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, SLUG_TITLE_MAX)
-    .replace(/-+$/, '');
-}
-
-/**
- * Stable per artifact, so republishing updates the same page in place. Artifact
- * ids all share an `artifact_` prefix, so the suffix hashes the whole id rather
- * than taking a prefix of it.
- */
-function artifactSlug(title: string, artifactId: string): string {
-  const hash = createHash('sha256').update(artifactId).digest('hex').slice(0, SLUG_ARTIFACT_HASH_LENGTH);
-  return `${slugify(title) || 'artifact'}-${hash}`;
-}
-
-/** The artifact-content doc carries the body as `content`; anything else has none to publish. */
-function artifactContentText(content: unknown): string | undefined {
-  if (!content || typeof content !== 'object') return undefined;
-  const text = (content as Record<string, unknown>).content;
-  return typeof text === 'string' && text.trim() ? text : undefined;
-}
-
-/**
- * Open the draft, retrying once under a discriminated slug when the derived slug
- * already belongs to another publisher (the same fallback the web Share flow uses).
- */
-async function openPublishDraft(client: B4mApiClient, request: UploadUrlRequest): Promise<UploadUrlResponse> {
-  try {
-    return await client.requestPublishUpload(request);
-  } catch (err) {
-    if (apiErrorCode(err) !== SLUG_OWNED_BY_OTHER) throw err;
-    const discriminator = randomUUID().replace(/-/g, '').slice(0, SLUG_DISCRIMINATOR_LENGTH);
-    return client.requestPublishUpload({ ...request, slug: `${request.slug}-${discriminator}` });
-  }
-}
-
 export async function createArtifact(client: B4mApiClient, args: CreateArtifactArgs) {
   return client.createArtifact(args);
-}
-
-/**
- * Publish an artifact: upload its RAW content and let finalize render it
- * (source.artifactType), so the page matches an in-app publish byte for byte with
- * no CLI-side renderer. An artifact the caller already published (from the app or
- * here) is republished in place at its existing tier/scope/slug, as the in-app
- * update flow does; otherwise it becomes a new user-tier page.
- */
-export async function publishArtifact(
-  client: B4mApiClient,
-  args: { artifactId: string; visibility?: z.infer<typeof publishVisibilitySchema>; title?: string }
-) {
-  const { artifact, content } = await client.getArtifact(args.artifactId);
-  const body = artifactContentText(content);
-  if (!body) throw new Error(`artifact ${artifact.id} has no content to publish`);
-  const artifactType = ArtifactTypeSchema.safeParse(artifact.type);
-  if (!artifactType.success)
-    throw new Error(`artifact ${artifact.id} has an unsupported type (${String(artifact.type)})`);
-
-  const storedTitle = typeof artifact.title === 'string' ? artifact.title : '';
-  const title = (args.title ?? storedTitle).trim().slice(0, PUBLISH_TITLE_MAX) || PUBLISH_FALLBACK_TITLE;
-  const existing = await client.findPublishedArtifact(artifact.id);
-  // A reader without a grant gets no userId; they can only republish a page they already own.
-  const ownerScope = existing?.scopeId ?? artifact.userId;
-  if (typeof ownerScope !== 'string') throw new Error(`artifact ${artifact.id} can only be published by its owner`);
-  const request: UploadUrlRequest = {
-    tier: existing?.tier ?? 'user',
-    scopeId: ownerScope,
-    slug: existing?.slug ?? artifactSlug(title, artifact.id),
-    title,
-    visibility: args.visibility ?? existing?.visibility ?? PUBLISH_DEFAULT_VISIBILITY,
-    ...(existing?.description !== undefined && { description: existing.description }),
-    ...(existing?.commentPolicy !== undefined && { commentPolicy: existing.commentPolicy }),
-    source: { kind: 'bundle', artifactId: artifact.id, artifactType: artifactType.data },
-    files: [{ path: PUBLISH_INDEX_PATH, size: Buffer.byteLength(body), mimeType: PUBLISH_INDEX_MIME }],
-  };
-  // The existing slug is the caller's own, so a collision there is a real error, not a retry.
-  const draft = existing ? await client.requestPublishUpload(request) : await openPublishDraft(client, request);
-
-  const upload = draft.uploadUrls.find(u => u.path === PUBLISH_INDEX_PATH);
-  if (!upload) throw new Error(`publish draft ${draft.draftId} returned no upload URL for ${PUBLISH_INDEX_PATH}`);
-  await client.uploadPublishDraftFile(upload, body, PUBLISH_INDEX_MIME);
-
-  const published = await client.finalizePublish(draft.draftId);
-  return {
-    publicId: published.publicId,
-    url: new URL(published.url, client.baseURL).toString(),
-    visibility: published.visibility,
-  };
 }
 
 export function toResult(value: unknown): CallToolResult {
@@ -1208,10 +750,7 @@ export async function textToSpeech(client: B4mApiClient, args: Omit<TTSRequest, 
 }
 
 /** The slice of a tool call's request context a progress reporter needs. */
-interface ProgressContext {
-  _meta?: { progressToken?: string | number };
-  sendNotification: (notification: ServerNotification) => Promise<void>;
-}
+type ProgressContext = Pick<ServerContext['mcpReq'], '_meta' | 'notify'>;
 
 /**
  * Turn a poll's progress callback into MCP `notifications/progress`, or nothing when the client
@@ -1219,24 +758,16 @@ interface ProgressContext {
  * client that resets its request timeout on progress wait out slow work.
  */
 function progressReporter<T>(
-  { _meta, sendNotification }: ProgressContext,
+  { _meta, notify }: ProgressContext,
   describe: (latest?: T) => string
 ): PollOptions<T>['onProgress'] {
   const progressToken = _meta?.progressToken;
   if (progressToken === undefined) return undefined;
   return (elapsedMs, latest) =>
-    sendNotification({
+    notify({
       method: 'notifications/progress',
       params: { progressToken, progress: Math.floor(elapsedMs / 1000), message: describe(latest) },
     });
-}
-
-// Partial text is persisted only every few seconds while a turn streams, so this is a coarse
-// "still producing" signal rather than a live count.
-function chatProgress(quest?: QuestResponse): string {
-  if (quest?.status !== 'running') return 'waiting for the reply to start';
-  const characters = replyText(quest).length;
-  return characters > 0 ? `generating reply (${characters} characters so far)` : 'generating reply';
 }
 
 interface BobCount {
@@ -1469,16 +1000,6 @@ export function registerTools(mcpServer: McpServer, client: B4mApiClient): void 
   };
 
   server.registerTool(
-    'list_notebooks',
-    {
-      title: meta('list_notebooks').title,
-      description: meta('list_notebooks').description,
-      inputSchema: listNotebooksShape,
-    },
-    args => run('notebooks:read', () => listNotebooks(client, args))
-  );
-
-  server.registerTool(
     'get_notebook',
     { title: meta('get_notebook').title, description: meta('get_notebook').description, inputSchema: getNotebookShape },
     args => run('notebooks:read', () => getNotebook(client, args))
@@ -1550,30 +1071,6 @@ export function registerTools(mcpServer: McpServer, client: B4mApiClient): void 
     args => run('projects:write', () => createProject(client, args))
   );
 
-  server.registerTool(
-    'send_message',
-    { title: meta('send_message').title, description: meta('send_message').description, inputSchema: sendMessageShape },
-    (args, extra) =>
-      run('ai:chat', () =>
-        sendMessage(client, args, { signal: extra.signal, baseURL, onProgress: progressReporter(extra, chatProgress) })
-      )
-  );
-
-  server.registerTool(
-    'search_knowledge_base',
-    {
-      title: meta('search_knowledge_base').title,
-      description: meta('search_knowledge_base').description,
-      inputSchema: searchKnowledgeBaseShape,
-    },
-    args => run('notebooks:read', () => searchKnowledgeBase(client, args))
-  );
-
-  server.registerTool(
-    'list_lakes',
-    { title: meta('list_lakes').title, description: meta('list_lakes').description, inputSchema: listLakesShape },
-    args => run('datalake:read', () => listLakes(client, args))
-  );
   registerLakeFollowTools(server, client, run);
 
   server.registerTool(
@@ -1627,23 +1124,6 @@ export function registerTools(mcpServer: McpServer, client: B4mApiClient): void 
   );
 
   server.registerTool(
-    'generate_image',
-    {
-      title: meta('generate_image').title,
-      description: meta('generate_image').description,
-      inputSchema: generateImageShape,
-    },
-    (args, extra) =>
-      run('ai:generate', () =>
-        generateImage(client, args, {
-          signal: extra.signal,
-          baseURL,
-          onProgress: progressReporter(extra, () => 'rendering image'),
-        })
-      )
-  );
-
-  server.registerTool(
     'create_artifact',
     {
       title: meta('create_artifact').title,
@@ -1651,16 +1131,6 @@ export function registerTools(mcpServer: McpServer, client: B4mApiClient): void 
       inputSchema: createArtifactShape,
     },
     args => run('notebooks:write', () => createArtifact(client, args))
-  );
-
-  server.registerTool(
-    'publish_artifact',
-    {
-      title: meta('publish_artifact').title,
-      description: meta('publish_artifact').description,
-      inputSchema: publishArtifactShape,
-    },
-    args => run('artifacts:publish', () => publishArtifact(client, args))
   );
 
   // Bob's routes enforce their scopes, so these map errors with mapBobApiError.
@@ -1682,8 +1152,8 @@ export function registerTools(mcpServer: McpServer, client: B4mApiClient): void 
     (args, extra) =>
       runBob('bob:run', () =>
         bobReadSite(client, args, {
-          signal: extra.signal,
-          onProgress: progressReporter(extra, (run?: BobAgentRun) =>
+          signal: extra.mcpReq.signal,
+          onProgress: progressReporter(extra.mcpReq, (run?: BobAgentRun) =>
             bobProgressMessage(`reading ${args.url}`, run?.progress)
           ),
         })
@@ -1700,8 +1170,8 @@ export function registerTools(mcpServer: McpServer, client: B4mApiClient): void 
     (args, extra) =>
       runBob('bob:run', () =>
         bobCompareSites(client, args, {
-          signal: extra.signal,
-          onProgress: progressReporter(extra, (comparison?: BobAgentComparison) =>
+          signal: extra.mcpReq.signal,
+          onProgress: progressReporter(extra.mcpReq, (comparison?: BobAgentComparison) =>
             bobProgressMessage('reading both sites', comparison && bobComparisonCount(comparison))
           ),
         })

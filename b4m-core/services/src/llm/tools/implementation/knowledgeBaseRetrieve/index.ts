@@ -1,7 +1,14 @@
 import { ToolDefinition } from '../../base/types';
 import { isObjectIdShaped } from '../../base/objectId';
 import { hasLakeArms } from '../../../../dataLakeService/narrowLakeAccessToSession';
-import { citationTagDescription, CitableSource, IFabFileDocument, SupportedFabFileMimeTypes } from '@bike4mind/common';
+import {
+  citationTagDescription,
+  CitableSource,
+  DEFAULT_KB_MAX_RETRIEVES,
+  IFabFileDocument,
+  resolveKbToolLimit,
+  SupportedFabFileMimeTypes,
+} from '@bike4mind/common';
 import { filterRetrievalExcluded, isRetrievalExcluded } from '@bike4mind/utils/retrievalExclusion';
 import { normalizeId } from '@bike4mind/utils/normalizeId';
 import {
@@ -126,7 +133,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
     // search_knowledge_base now returns passage content inline, retrieval is rarely needed;
     // eager models still over-retrieve, so cap it and steer them back to composing.
     let retrieveCallCount = 0;
-    const MAX_RETRIEVES = 2;
+    const MAX_RETRIEVES = resolveKbToolLimit(context.sessionKbMaxRetrieves, DEFAULT_KB_MAX_RETRIEVES);
     // Ranged file_id reads follow this tool's own "More follows" hint through one document, so they
     // draw on a separate cap; the hint is withheld once that cap is spent.
     let rangedReadCount = 0;
@@ -158,7 +165,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
         } else if (++retrieveCallCount > MAX_RETRIEVES) {
           context.logger.log(`📖 Knowledge Retrieve: call #${retrieveCallCount} — capped, instructing model to answer`);
           return (
-            `You have already retrieved ${retrieveCallCount - 1} documents and the content is in the conversation above. ` +
+            `You have already retrieved ${MAX_RETRIEVES} documents and the content is in the conversation above. ` +
             `STOP retrieving and compose your complete answer NOW from what you have.`
           );
         }

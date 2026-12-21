@@ -9,6 +9,7 @@ import {
   messagesSinceBoundary,
   parseLocalModelId,
   pickLocalModel,
+  sessionEngineOf,
   type ChatMessage,
 } from './chat';
 
@@ -89,6 +90,20 @@ describe('local model ids', () => {
   });
 });
 
+describe('sessionEngineOf', () => {
+  it('names the local runtime for a non-catalog engine', () => {
+    expect(sessionEngineOf(localModelId('ollama', 'qwen3:8b'))).toBe(localBackend('ollama'));
+  });
+
+  it('leaves a hosted model unset so the catalog provider is used', () => {
+    expect(sessionEngineOf('claude-5-opus')).toBeUndefined();
+  });
+
+  it('leaves a malformed local id unset', () => {
+    expect(sessionEngineOf('local:')).toBeUndefined();
+  });
+});
+
 describe('isTurnBudgetStop', () => {
   it('covers every budget the agent loop enforces', () => {
     // Guards the pairing this predicate exists for: main sets these three, and the thread draws
@@ -136,5 +151,29 @@ describe('messagesSinceBoundary', () => {
   it('keeps nothing but the marker straight after a clear', () => {
     const marker = boundary('m');
     expect(messagesSinceBoundary([message('a'), message('b'), marker])).toEqual([marker]);
+  });
+
+  it('sends the turns a compaction kept right after its marker, then what came later', () => {
+    const marker: ChatMessage = { ...boundary('m', 'compact'), boundary: { kind: 'compact', keptFrom: 'b' } };
+    expect(messagesSinceBoundary([message('a'), message('b'), message('c'), marker, message('d')])).toEqual([
+      marker,
+      message('b'),
+      message('c'),
+      message('d'),
+    ]);
+  });
+
+  it('ignores a kept id that is missing or not before the marker', () => {
+    const missing: ChatMessage = { ...boundary('m', 'compact'), boundary: { kind: 'compact', keptFrom: 'gone' } };
+    expect(messagesSinceBoundary([message('a'), missing, message('d')])).toEqual([missing, message('d')]);
+    const after: ChatMessage = { ...boundary('m', 'compact'), boundary: { kind: 'compact', keptFrom: 'd' } };
+    expect(messagesSinceBoundary([message('a'), after, message('d')])).toEqual([after, message('d')]);
+  });
+
+  it('drops the turns an earlier compaction kept once a later one supersedes it', () => {
+    const first: ChatMessage = { ...boundary('m1', 'compact'), boundary: { kind: 'compact', keptFrom: 'a' } };
+    const second: ChatMessage = { ...boundary('m2', 'compact'), boundary: { kind: 'compact', keptFrom: 'c' } };
+    const kept = messagesSinceBoundary([message('a'), first, message('b'), message('c'), second, message('d')]);
+    expect(kept).toEqual([second, message('c'), message('d')]);
   });
 });

@@ -429,10 +429,8 @@ mods/
   `hashes` before serving it. A file that changed on disk after install is not served, and the mod
   shows as modified, with Reinstall offered.
 - Agent shell commands already cannot write the userData folder (`alwaysDenied` in
-  `src/main/chat/tools/sandbox.ts`, macOS `sandbox-exec`). On other platforms that wrapper does not
-  run, so an agent shell has the local user's file access and can rewrite the version files and
-  `state.json` together; the hash check does not defend against that, and it is out of scope
-  (section 3). The hash check catches corruption and partial edits.
+  `src/main/chat/tools/sandbox.ts`, macOS `sandbox-exec` and Linux `bwrap`).
+  The hash check catches corruption and partial edits.
 - Only the active version, the last good one and at most one failed version pending retry are kept;
   older directories are deleted after a successful switch.
 
@@ -508,11 +506,10 @@ Enforcement:
 | Message flood | Mod to host: 16 KB per message, 20 messages per second (token bucket, burst 40). Malformed messages count double. | Drop excess; a sustained 5 s over the limit unloads, strike |
 | Action spam | 5 actions per second; consequential actions limited to one per input event (6.3). | Reject with `rate-limited` |
 | Hidden work | Host sends `paused`; under H2 the view gets `backgroundThrottling: true` and is detached when the stage is hidden, as the agent browser parks inactive tabs. | n/a |
-| Audio | Starts muted under H2 (`setAudioMuted`, as `BrowserManager` does); a per-mod "allow sound" toggle in the view menu. | n/a |
+| Audio | Starts muted under H2 (`setAudioMuted`; the agent browser does not mute its tabs); a per-mod "allow sound" toggle in the view menu. | n/a |
 
 A strike is recorded in `state.json`. Three strikes disable the mod until the user re-enables it,
-with the reason shown. Under H1, a mod that hangs the renderer cannot be stopped by any of this,
-which is the main reason H2 is recommended; safe start (9.3) is the only backstop.
+with the reason shown.
 
 ## 12. Open scope A: fuller trust for locally authored mods
 

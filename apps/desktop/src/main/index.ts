@@ -5,13 +5,16 @@ import './installIpcGate';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, net, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, screen, session as electronSession, shell } from 'electron';
 import { IPC_CHANNELS, type AppInfo } from '@shared/ipc';
 import { describeBusy, isBusy, type UpdateBusyReport } from '@shared/update';
 import appIcon from '../../build/icon.png?asset';
 import macAppIcon from '../../build/icon-mac.png?asset';
 import { registerAccount } from './account';
+import { installCaptureGrant } from './dictation/captureGrant';
 import { registerAppMenu } from './appMenu';
+import { registerBob } from './bob';
+import { BobApiClient } from './bob/BobApiClient';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { BUILD_CHANNEL } from './buildChannel';
 import { onAuthStateChanged, registerAuth } from './auth';
@@ -56,7 +59,7 @@ import { registerWatch } from './watch';
 import { registerWindowTheme } from './windowTheme';
 import { registerSessionHandoff } from './handoff';
 import { runLiveEvaluation } from './chat/liveEvaluation';
-import { runJudgeEvaluation } from './chat/permissions/judgeEval/liveRun';
+import { liveEvaluationExit } from './chat/evaluationAdmission';
 
 // electron-vite sets this in dev only; a packaged build loads the renderer off disk.
 const rendererDevUrl = process.env.ELECTRON_RENDERER_URL;
@@ -207,6 +210,8 @@ void app.whenReady().then(async () => {
   // Started now so the first command or PR poll does not wait on a slow login shell.
   void resolveUserPath();
 
+  installCaptureGrant(electronSession.defaultSession, id => appWindows().some(window => window.webContents.id === id));
+
   // macOS reads the dock icon from the app bundle, which only a packaged build has, so a
   // dev run would otherwise sit in the dock as Electron's own atom.
   if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(macAppIcon);
@@ -224,6 +229,15 @@ void app.whenReady().then(async () => {
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),
   });
   registerAccount(auth);
+  const bob = registerBob(auth);
+  const bobForAgents = {
+    peekAvailability: () => bob.peekAvailability(),
+    client: () => {
+      const api = auth.getSessionBoundApiClient();
+      return api ? new BobApiClient(api) : null;
+    },
+    baseUrl: () => auth.getState().environment.url,
+  };
   registerUsage(auth);
   registerAmbientGlowAnalytics(auth);
   const {
@@ -254,6 +268,7 @@ void app.whenReady().then(async () => {
       pinnedProjectors: () => models.pinnedProjectors(),
       catalogSampling: ({ name, modelBlob, parameters, hasAdapter }) =>
         models.catalogSampling(name, modelBlob, parameters, hasAdapter),
+      bob: bobForAgents,
     }
   );
   // Off by default (localDaemonFlag.ts): this computer's host runs in its own daemon when on.
@@ -376,9 +391,10 @@ void app.whenReady().then(async () => {
       background.shutdown(),
       mcp.shutdown(),
       terminals.shutdown(),
-      browser.cookies.clearOnQuit(),
+      browser.clearCookiesOnQuit(),
       spareWorktrees.dispose(),
       stopLocalServers(),
+      chat.purgeTemporarySessions(),
     ]);
     for (const result of results) {
       if (result.status === 'rejected') console.warn('QUIT: cleanup failed', result.reason);
@@ -509,39 +525,33 @@ void app.whenReady().then(async () => {
   // the `initializing` state and is pushed the outcome, so a slow or unreachable backend
   // delays the auth card, not the whole app.
   const authReady = auth.initialize();
-  void authReady.then(
-    () =>
-      runLiveEvaluation(
-        auth,
-        join(app.getPath('userData'), 'controlled-evaluation'),
-        process.argv.includes('--controlled-cost-evaluation-live'),
-        process.argv
-          .find(argument => argument.startsWith('--controlled-cost-evaluation-config='))
-          ?.split('=')
-          .slice(1)
-          .join('='),
-        {
-          finalPhase: process.argv.includes('--controlled-cost-evaluation-final'),
-          recoverRunId: process.argv
-            .find(argument => argument.startsWith('--controlled-cost-evaluation-recover-run='))
-            ?.split('=')[1],
-        }
-      ).catch((error: unknown) => console.warn('EVALUATION: stopped; inspect the local evaluation report.', error)),
-    (error: unknown) => console.error('Auth restore failed at startup', error)
+  const liveEvaluation = process.argv.includes('--controlled-cost-evaluation-live');
+  const evaluated = authReady.then(() =>
+    runLiveEvaluation(
+      auth,
+      join(app.getPath('userData'), 'controlled-evaluation'),
+      liveEvaluation,
+      process.argv
+        .find(argument => argument.startsWith('--controlled-cost-evaluation-config='))
+        ?.split('=')
+        .slice(1)
+        .join('='),
+      {
+        finalPhase: process.argv.includes('--controlled-cost-evaluation-final'),
+        recoverRunId: process.argv
+          .find(argument => argument.startsWith('--controlled-cost-evaluation-recover-run='))
+          ?.split('=')[1],
+      }
+    )
   );
-  // Opt-in, spends credits: the approval judge eval (permissions/judgeEval/README.md). Quits when done.
-  const judgeEvalConfig = process.argv
-    .find(argument => argument.startsWith('--approval-judge-eval='))
-    ?.split('=')
-    .slice(1)
-    .join('=');
-  if (judgeEvalConfig) {
-    void authReady
-      .then(() => runJudgeEvaluation(auth, judgeEvalConfig))
-      .catch((error: unknown) => console.warn('JUDGE EVAL: stopped.', error))
-      .finally(() => app.quit());
-  }
-
+  void authReady.catch((error: unknown) => console.error('Auth restore failed at startup', error));
+  // The evaluator script waits on this process, so an opted-in run must end it whatever the outcome.
+  void Promise.allSettled([evaluated]).then(([settled]) => {
+    if (!liveEvaluation) return;
+    const { code, message } = liveEvaluationExit(settled);
+    (code === 0 ? console.log : console.error)(message);
+    app.exit(code);
+  });
   app.on('activate', () => {
     if (appWindows().length === 0) createWindow();
   });

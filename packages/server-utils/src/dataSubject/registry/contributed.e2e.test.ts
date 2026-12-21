@@ -37,6 +37,9 @@ vi.mock('../../premium-generated/premiumDataSubjectRegistry.generated', async ()
 vi.mock('../../services/publish/purgeUserPublishedArtifacts', () => ({
   purgeUserPublishedArtifacts: vi.fn(async () => undefined),
 }));
+vi.mock('../../installedApps/installedAppAdapters', () => ({
+  purgeUserInstalledAppFiles: vi.fn(async () => undefined),
+}));
 vi.mock('../../auth/signupNetworkLimits', () => ({
   retainDeletedSignupTraces: vi.fn(async () => undefined),
 }));
@@ -110,7 +113,7 @@ describe('a contributed registry over a real database', () => {
 
     expect(await Note.find({ ownerId: userId })).toHaveLength(0);
     expect(await Note.find({ ownerId: other })).toHaveLength(1);
-    const logs = await Log.find({ text: 'did a thing' }).lean();
+    const logs = await Log.find({ text: 'did a thing' }).lean<{ actorId?: unknown; actorName?: string }[]>();
     expect(logs).toHaveLength(1);
     expect(logs[0].actorId?.toString()).toBe(DELETED_USER_OBJECT_ID.toString());
     expect(logs[0].actorName).not.toBe('Person');

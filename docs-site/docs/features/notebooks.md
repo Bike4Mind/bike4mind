@@ -1,30 +1,38 @@
 ---
 title: Notebooks - AI Chat Sessions
-description: Complete guide to Bike4Mind's notebook chat interface - your workspace for AI conversations
+description: How to start a notebook, attach files, use message actions, set AI options and use temporary chat
 sidebar_position: 2
+last_reviewed: 2026-12-16
 tags: [notebooks, chat, sessions, core-feature]
 ---
 
 # Notebooks - AI Chat Sessions
 
-Notebooks are the core of your Bike4Mind experience. Each notebook is a persistent conversation with AI that you can return to, search, and build upon over time.
+Notebooks are the core of your Bike4Mind experience. Each notebook is a conversation with AI that you can return to.
 
 ## Getting Started
 
 ### Creating a New Notebook
 
-1. Click **New** in the sidebar or press the new notebook button
+1. Click **New Chat** in the sidebar
 2. Start typing your message in the input area
-3. Press **Enter** to send (or **Shift+Enter** for a new line)
-
-Your notebook is automatically saved and will appear in your sidebar for easy access.
+3. Press **Enter** to send (or **Shift+Enter** for a new line). Inside a list or a code block, or while the mentions menu is open, **Enter** does not send
 
 ### Navigating Your Notebooks
 
-- **Sidebar** - All your notebooks appear in the left sidebar
-- **Favorites** - Star important notebooks for quick access
-- **Search** - Find notebooks by name or content
-- **Projects** - Organize related notebooks into projects
+- **Favorites** - Favorite notebooks are listed in a Favorites section of the sidebar
+- **Projects** - Select notebooks in the sidebar and use the **Add to project** bulk action
+
+### Temporary Chat
+
+Turn on **Temporary chat** with the button in the header of a new notebook (the button's tooltip reads "Turn on temporary chat"), before you send the first message. The button shows only on a new chat, and not inside a project or in Data Lake mode. A temporary chat:
+
+- Works as usual while it is open
+- Is left out of notebook lists and searches
+- Cannot be shared, copied, added to a project or moved to another workspace
+- Cannot have its artifacts published or be turned into an agent
+- Is not used for memory extraction
+- Is erased after you close it, once a one-hour grace period has passed (the cleanup runs every hour). A chat that was never closed is erased after 24 hours without activity. A temporary chat under a legal hold, or with a message or file under one, is not erased while the hold is in place
 
 ---
 
@@ -32,46 +40,20 @@ Your notebook is automatically saved and will appear in your sidebar for easy ac
 
 ### Text Input
 
-The rich text editor supports:
-
-- **Markdown formatting** - Bold, italic, lists, code blocks
-- **Code highlighting** - Automatic syntax detection
-- **Math equations** - LaTeX/KaTeX support
-- **@mentions** - Reference agents with `@agent-name`
+- **@mentions** - Type `@` to pick an agent from the mentions menu
 
 ### File Attachments
 
 Attach files to provide context for your conversation:
 
-**Upload Methods:**
-- Click the attachment button
+- Select the **+** button (**Add files and more**), then **Upload from Computer**
 - Drag and drop files into the chat
-- Paste from clipboard
-- Connect Google Drive for cloud files
-
-**Supported File Types:**
-- Documents: PDF, DOCX, TXT, MD, HTML
-- Data: CSV, JSON, XLSX
-- Images: PNG, JPG, GIF, WebP
-- Code files: Most programming languages
-
-File type is determined by the filename's extension - an unrecognized or date-style extension (for example `2026.09.07`) is refused even if the upload claims a supported type.
-
-### Image Input
-
-Upload images for AI analysis:
-- Single or multiple images per message
-- Image preview with lightbox gallery
-- AI can describe, analyze, and answer questions about images
-- Image editing tools available for supported models
+- Paste an image into the message box
+- Use **Upload from Google Drive** in the same menu. Until Google Drive is linked, the item reads **Connect Google Drive** and links it first
 
 ### Voice Input
 
-Start a voice session for hands-free interaction:
-- Real-time speech-to-text transcription
-- Multiple voice options for AI responses
-- Visual audio feedback while speaking
-- Mute/unmute controls
+When your administrator has turned on realtime voice calls, a **Voice call** button shows in the composer while the message box is empty, you are not dictating a prompt, and Temporary chat is off. The call view has **Mute microphone** and **Mute voice replies** controls.
 
 ---
 
@@ -79,180 +61,73 @@ Start a voice session for hands-free interaction:
 
 ### Message Actions
 
-Every message has a menu with useful actions:
+Each message has a **More options** menu. Depending on the message and your access, it includes:
 
 | Action | Description |
 |--------|-------------|
-| **Copy** | Copy the full response to clipboard |
-| **Edit** | Modify and resend your prompt |
-| **Pin** | Mark important messages for quick reference |
-| **Delete** | Remove message from conversation |
-| **Fork** | Create a new notebook branching from this point |
-| **Download** | Save as Markdown, text, or PDF |
+| **Edit** | Edit the prompt or the reply |
+| **Pin** / **Unpin** | Mark important messages |
+| **Delete** | Remove the message (asks "Delete Message?" first) |
+| **Fork Notebook** | Fork a new notebook from this message. When more than one workspace is available, the item is **Fork into** and you pick the destination |
+| **Quickstart** | Start a new notebook from this message |
+
+Each reply also has a copy button and a **Download** button. **Download** saves the reply as Markdown, DOCX or HTML, and also offers code files or tables it finds in the reply.
 
 ### Code Blocks
 
-AI responses often include code with:
-- Syntax highlighting for 100+ languages
-- One-click copy button
-- Expand for full-screen viewing
+Code blocks have a copy button (tooltip **Copy code to clipboard**).
 
 ### Rich Content
 
-Responses can include:
-- **Diagrams** - Mermaid charts rendered visually
-- **React components** - Interactive UI elements
-- **Charts** - Data visualizations with Recharts
-- **HTML/CSS** - Styled content previews
+Responses can include rendered Mermaid diagrams, React components, Recharts charts and HTML pages as artifacts. Math between `$$` delimiters renders as math.
 
 ---
 
 ## AI Settings
 
-Customize how AI responds in each notebook.
-
 ### Model Selection
 
-Choose from multiple AI models across providers:
-
-- **OpenAI** - GPT-6 family, GPT-5.6, GPT-5.5, o3
-- **Anthropic** - Claude Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5, and more
-- **Google** - Gemini 3.1 Pro, Gemini 3.8 Flash
-- **xAI** - Grok 4.7, Grok 4.20
-- **Open models** - Kimi, DeepSeek, Llama 4, and more
-
-See [AI Models](./ai-models.md) for the full model guide. Filter models by type (Text, Image, Video), speed, or price tier.
+Select the **AI Settings** button next to the composer to choose a model. See [AI Models](./ai-models.md) for the model guide.
 
 ### Temperature
 
-Control response creativity:
-- **0.0** - Focused, deterministic responses
-- **0.7** - Balanced (recommended for most uses)
-- **1.0+** - More creative, varied responses
-
-### Context & Memory
-
-- **History lines** - How much conversation context to include
-- **Mementos** - AI remembers important details across sessions
-- **Knowledge files** - Attach documents for reference
+Open the advanced AI settings and set **Temperature** between 0 and 2. Some models only support 1.0 and show the field locked, and some models do not show it.
 
 ### Special Modes
 
-- **Quest Master** - Break complex tasks into subtasks
-- **Research Mode** - Compare multiple models simultaneously
-- **Artifacts** - Enable rich interactive outputs
+- **Research Mode** - Run the same prompt against up to four model or parameter configurations (turn it on under **Beta Features**, see [Profile & Settings](./profile-settings.md))
 
 ---
 
 ## Advanced Features
 
-### Search Within Notebook
-
-Use the search bar in the header to:
-- Find specific messages by text
-- Filter to show only pinned messages
-- Navigate long conversation histories
-
 ### Layout Options
 
-Customize your workspace:
+When a file or artifact is open beside the chat, the viewer's layout buttons offer these options:
 
-| Layout | Best For |
-|--------|----------|
-| **Chat only** | Focused conversations |
-| **Horizontal split** | Chat + knowledge viewer |
-| **Vertical split** | Side-by-side comparison |
-| **Picture-in-picture** | Multitasking |
-
-### Agents
-
-Attach specialized AI agents to your notebook:
-- Each agent has a unique personality and expertise
-- Mention agents with `@agent-name` in your messages
-- Agents can proactively contribute to conversations
+- **Vertical**
+- **Horizontal**
+- **Picture in Picture**
+- **Floating Chat**
+- **Hide AI**
 
 ### Smart Tools
 
-Your notebooks have access to a full suite of AI-powered tools that extend what the AI can do beyond text generation. Toggle between **Smart** mode (AI auto-selects the right tools) and **Fast** mode (no tools, fastest response).
-
-Available tool categories include:
-- **Web Search & Deep Research** - Find current information and conduct multi-step research
-- **Knowledge Base Search** - Reference your uploaded documents
-- **Image Generation & Editing** - Create and modify images
-- **Charts & Diagrams** - Generate data visualizations and Mermaid diagrams
-- **Math & Calculations** - Evaluate complex expressions
-- **Astronomy** - Moon phases, sunrise/sunset, ISS tracking, planet visibility
-- **Blog Publishing** - Draft, edit, and publish blog posts
-- **External Integrations** - Atlassian (Jira/Confluence), GitHub, and other MCP tools
-
-See [Smart Tools](./smart-tools.md) for the full guide on every available tool.
+In Fast mode the AI uses no tools. Smart mode allows them. See [Smart Tools](./smart-tools.md) for more about tools.
 
 ---
 
 ## Keyboard Shortcuts
 
-| Shortcut | Action |
-|----------|--------|
-| `Enter` | Send message |
-| `Shift+Enter` | New line in message |
-| `?` | Open Help Center |
-| `@` | Mention an agent |
-
----
-
-## Tips & Best Practices
-
-### Writing Effective Prompts
-
-1. **Be specific** - Clear instructions get better results
-2. **Provide context** - Attach relevant files or explain background
-3. **Iterate** - Use edit and retry to refine responses
-4. **Use agents** - Specialized agents for specific tasks
-
-### Organizing Your Work
-
-1. **Use Projects** - Group related notebooks together
-2. **Pin important messages** - Quick reference later
-3. **Star favorites** - Access frequent notebooks quickly
-4. **Download key responses** - Save important outputs
-
-### Managing Long Conversations
-
-1. **Fork** when starting a new direction
-2. **Search** to find specific exchanges
-3. **Pin** milestones and key decisions
-4. **Create snippets** to preserve important context
-
----
-
-## Troubleshooting
-
-### Message Not Sending
-
-- Check your internet connection
-- Verify you have available credits
-- Try refreshing the page
-
-### Slow Responses
-
-- Consider using a faster model
-- Reduce the amount of context/history
-- Check if complex tools are enabled
-
-### File Upload Issues
-
-- Verify file size is under limits
-- Check file type is supported
-- Try a different upload method
+See [Keyboard Shortcuts](./keyboard-shortcuts.md).
 
 ---
 
 ## Related Features
 
-- [Smart Tools](./smart-tools.md) - All available AI tools
+- [Smart Tools](./smart-tools.md) - More about AI tools
 - [AI Models](./ai-models.md) - Model selection guide
 - [Projects](./projects.md) - Organize notebooks
 - [Agents](./agents.md) - Create custom AI assistants
 - [Knowledge Management](./knowledge-management.md) - Manage documents
-- [Quest Master](./quest-master.md) - Complex task planning
 - [Mementos](./mementos.md) - AI memory system

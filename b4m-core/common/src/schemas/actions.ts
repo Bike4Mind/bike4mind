@@ -6,12 +6,13 @@ import {
   hearthEventRefsSchema,
   hearthEventOriginSchema,
 } from '@bike4mind/hearth';
-import { FallbackInfoSchema } from './llm';
+import { FallbackInfoSchema, ResearchModeParametersSchema } from './llm';
 import { TurnTimingSchema } from './turnTiming';
 import { StudioJobCompletionSchema } from './studioJobCompleted';
 import { SessionHandoffAction } from './sessionHandoff';
 import { LOW_CONFIDENCE_COMPLETION_MODES } from './settings';
 import { supportedChatModels } from '../models';
+import { SESSION_RETENTION_MODES } from '../sessionRetention';
 import { shareableDocumentSchema, QUEST_OUTCOME_ERROR_CODES, CHAT_HISTORY_ITEM_TYPES } from '../types';
 import { AGENT_EXECUTION_STATUSES, type AgentExecutionStatus } from '../constants/agentExecutionStatus';
 import { PERSISTED_SESSION_SUMMARY_TRIGGERS } from '../constants/sessionSummary';
@@ -358,6 +359,20 @@ export const StudioJobCompletedAction = z.object({
 });
 export type IStudioJobCompletedAction = z.infer<typeof StudioJobCompletedAction>;
 
+/**
+ * One tool step of a turn still streaming, built by LiveToolSteps in @bike4mind/services. It never
+ * carries the step's result or error text; the settled frame has the full `functionCalls`.
+ */
+export const LiveToolStepSchema = z.object({
+  id: z.string().optional(),
+  name: z.string(),
+  /** Long strings are cut, and the whole object is left empty when it is still too large. */
+  parameters: z.record(z.string(), z.unknown()),
+  success: z.boolean().optional(),
+  status: z.enum(['running', 'done', 'error']),
+});
+export type LiveToolStep = z.infer<typeof LiveToolStepSchema>;
+
 export const StreamedChatCompletionAction = z.object({
   action: z.literal('streamed_chat_completion'),
   clientId: z.string().optional(),
@@ -389,6 +404,9 @@ export const StreamedChatCompletionAction = z.object({
         .array(
           z.object({
             configurationId: z.string(),
+            model: z.string().optional(),
+            label: z.string().optional(),
+            parameters: ResearchModeParametersSchema.optional(),
             success: z.boolean(),
             response: z.string().optional(),
             error: z.string().optional(),
@@ -442,6 +460,9 @@ export const StreamedChatCompletionAction = z.object({
       // carries the null that clears a stale value (see IChatHistoryItem.fallbackInfo).
       fallbackInfo: FallbackInfoSchema.nullish(),
       turnTiming: TurnTimingSchema.optional(),
+      // Streaming frames send only the promptMeta fields below; the settled frame sends all of it,
+      // where functionCalls are the stored ones and carry no `status`.
+      promptMeta: z.looseObject({ functionCalls: z.array(LiveToolStepSchema.partial().loose()).optional() }).nullish(),
       // MCP confirmation action awaiting user approval (confirm/cancel buttons)
       pendingAction: z
         .object({
@@ -1177,6 +1198,7 @@ export const SessionCreatedAction = shareableDocumentSchema.extend({
   isAutoNamed: z.boolean().optional(),
   lastUsedModel: z.string().nullable().optional(),
   summaryModelId: supportedChatModels.optional(),
+  retentionMode: z.enum(SESSION_RETENTION_MODES).optional(),
   curatedNotebookFileId: z.string().optional(),
   curatedAt: z.date().optional(),
   curationContentHash: z.string().optional(),
@@ -1577,14 +1599,6 @@ export const MessageDataToServer = z.discriminatedUnion('action', [
 ]);
 export type IMessageDataToServer = z.infer<typeof MessageDataToServer>;
 
-/** Server -> Client: OptiHashi run status update (completion/failure/cancellation) */
-export const OptiHashiRunUpdatedAction = z.object({
-  action: z.literal('optihashi_run_updated'),
-  runId: z.string(),
-  status: z.string(),
-});
-export type IOptiHashiRunUpdatedAction = z.infer<typeof OptiHashiRunUpdatedAction>;
-
 /**
  * Server -> Client: a short-lived message from another person in a shared session, such as where
  * they are pointing. Relayed, never stored; `payload` is the sending feature's own shape.
@@ -1643,7 +1657,6 @@ export const MessageDataToClient = z.discriminatedUnion('action', [
   DataLakeBatchProgressAction,
   ImageModerationStatusAction,
   CcAgentCommandAction,
-  OptiHashiRunUpdatedAction,
   // Agent execution (Phase 3)
   ExecutionStartedAction,
   IterationStepAction,
@@ -1665,4 +1678,33 @@ export const MessageDataToClient = z.discriminatedUnion('action', [
   LowConfidenceCompletionAction,
   ReconnectResultAction,
 ]);
-export type IMessageDataToClient = z.infer<typeof MessageDataToClient>;
+
+/**
+ * Type-level extension point for server-to-client websocket actions. A package that sends its own
+ * action adds it through declaration merging, e.g. `declare module '@bike4mind/common' { interface
+ * ServerToClientActionExtensions { my_action: IMyAction } }`, where `IMyAction` has `action: 'my_action'`.
+ * The runtime `MessageDataToClient` schema stays core-only.
+ */
+export interface ServerToClientActionExtensions {}
+
+type CoreMessageDataToClient = z.infer<typeof MessageDataToClient>;
+
+// Drops an extension that reuses a core action name (the core shape wins), whose key is an index
+// signature rather than one action name (it would admit every name, core ones included), or whose
+// value does not carry its own key as `action`.
+type AdmittedActionKey<K> = K extends string
+  ? {} extends Record<K, true>
+    ? never
+    : K extends CoreMessageDataToClient['action']
+      ? never
+      : K
+  : never;
+
+type AdmittedActionExtensions<E> = {
+  [K in keyof E as AdmittedActionKey<K>]: E[K] extends { action: K } ? E[K] : never;
+};
+
+export type MessageDataToClientWith<E> =
+  CoreMessageDataToClient | AdmittedActionExtensions<E>[keyof AdmittedActionExtensions<E>];
+
+export type IMessageDataToClient = MessageDataToClientWith<ServerToClientActionExtensions>;

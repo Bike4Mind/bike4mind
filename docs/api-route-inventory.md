@@ -6,7 +6,8 @@ Every route under `apps/client/pages/api`, read statically from source. Use it t
 and deprecation candidates; the runtime code stays the source of truth. Endpoints served outside
 `pages/api` (Lambda routes such as `/api/ai/v1/completions`) and overlay routes are not listed.
 
-Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
+Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`, which also prints route counts per area. The counts
+are left out of this file so that branches adding different routes do not conflict on it.
 
 ## Columns
 
@@ -33,133 +34,6 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
   the generator cannot resolve are missed, so `0` means "no static caller found", not "unused".
   Other packages, the CLI and external API clients are not counted. A path that only the `/api` or
   `/api/v1` 404 catch-all would answer is listed under "Client paths with no route" instead.
-
-## Summary
-
-1419 routes: 185 contracted, 11 aliases of another route, 430 with no static caller in `apps/client/app`.
-
-| Area | Routes | Contracted | jwt+key | jwt | optional | handler | No static caller |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| [...unmatchedApiPath] | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| [type] | 5 | 0 | 4 | 1 | 0 | 0 | 0 |
-| account | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| activities | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| admin | 424 | 0 | 195 | 222 | 0 | 7 | 88 |
-| agent-executions | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
-| agent-quest | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| agents | 10 | 0 | 10 | 0 | 0 | 0 | 0 |
-| ai | 21 | 4 | 12 | 8 | 0 | 1 | 8 |
-| analytics | 4 | 0 | 2 | 0 | 0 | 2 | 1 |
-| api-keys | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| app-files | 7 | 0 | 6 | 0 | 0 | 1 | 3 |
-| artifact-sandbox | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| artifacts | 7 | 0 | 6 | 1 | 0 | 0 | 1 |
-| auth | 37 | 0 | 7 | 19 | 0 | 11 | 7 |
-| blog | 6 | 0 | 6 | 0 | 0 | 0 | 0 |
-| blog-integration | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| briefcase | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
-| business-links | 5 | 0 | 5 | 0 | 0 | 0 | 0 |
-| callable-functions | 16 | 0 | 0 | 16 | 0 | 0 | 0 |
-| cc-bridge | 6 | 0 | 5 | 0 | 0 | 1 | 4 |
-| chat | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
-| chat-completion-status | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| credits | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| data-lakes | 71 | 0 | 59 | 12 | 0 | 0 | 8 |
-| deep-agent | 5 | 0 | 3 | 2 | 0 | 0 | 0 |
-| documentation | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| elabs | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| email | 10 | 0 | 4 | 1 | 0 | 5 | 2 |
-| embed | 5 | 0 | 0 | 0 | 0 | 5 | 4 |
-| entitlements | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| external-image | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| fabfiles | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| favorites | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| feedback | 7 | 0 | 4 | 3 | 0 | 0 | 1 |
-| file-links | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| files | 27 | 0 | 23 | 3 | 0 | 1 | 3 |
-| friends | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| gears | 3 | 0 | 2 | 1 | 0 | 0 | 0 |
-| generated-content | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| google-drive | 6 | 0 | 3 | 3 | 0 | 0 | 1 |
-| groups | 1 | 0 | 1 | 0 | 0 | 0 | 1 |
-| health | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| hearth | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| help | 8 | 0 | 7 | 0 | 1 | 0 | 0 |
-| identify | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| image-jobs | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| image-templates | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
-| import-history | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| import-history-jobs | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
-| inbox | 5 | 0 | 5 | 0 | 0 | 0 | 0 |
-| integrations | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| internal | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
-| invites | 6 | 0 | 4 | 2 | 0 | 0 | 1 |
-| jupyter | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| keep | 1 | 0 | 0 | 1 | 0 | 0 | 1 |
-| lattice | 7 | 0 | 7 | 0 | 0 | 0 | 0 |
-| logout | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| mcp | 8 | 0 | 7 | 1 | 0 | 1 | 3 |
-| mcp-connections | 8 | 0 | 0 | 7 | 0 | 1 | 5 |
-| mcp-servers | 18 | 0 | 13 | 3 | 0 | 2 | 6 |
-| mementos | 7 | 0 | 7 | 0 | 0 | 0 | 0 |
-| memory | 4 | 0 | 2 | 2 | 0 | 0 | 3 |
-| modal-images | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| modals | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| model-hub | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| models | 2 | 0 | 2 | 0 | 0 | 0 | 0 |
-| notebooks | 7 | 0 | 6 | 1 | 0 | 0 | 3 |
-| oauth | 14 | 0 | 1 | 4 | 0 | 9 | 9 |
-| ollama | 1 | 0 | 0 | 1 | 0 | 0 | 1 |
-| organization-library | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| organizations | 74 | 0 | 25 | 50 | 0 | 0 | 5 |
-| otc | 3 | 0 | 0 | 0 | 0 | 3 | 0 |
-| overwatch | 2 | 0 | 2 | 0 | 0 | 0 | 2 |
-| partners | 3 | 0 | 1 | 2 | 0 | 0 | 1 |
-| personas | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| ping | 1 | 0 | 0 | 0 | 0 | 1 | 1 |
-| preference-arena | 2 | 0 | 0 | 2 | 0 | 0 | 0 |
-| preview-sleep | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| projects | 9 | 0 | 9 | 0 | 0 | 0 | 0 |
-| prompts | 4 | 0 | 4 | 0 | 0 | 0 | 0 |
-| publish | 23 | 0 | 11 | 1 | 7 | 4 | 12 |
-| pyodide-sandbox | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| qa | 2 | 0 | 2 | 0 | 0 | 0 | 2 |
-| quests | 5 | 0 | 4 | 1 | 0 | 0 | 0 |
-| react-artifact-sandbox | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| referrals | 3 | 0 | 0 | 2 | 0 | 1 | 1 |
-| reg-invites | 11 | 0 | 6 | 5 | 0 | 0 | 0 |
-| research | 8 | 0 | 8 | 0 | 0 | 0 | 1 |
-| roll | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| search-image | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| security | 5 | 0 | 4 | 1 | 0 | 0 | 1 |
-| sessions | 30 | 1 | 26 | 3 | 0 | 1 | 3 |
-| settings | 7 | 0 | 4 | 0 | 0 | 3 | 2 |
-| skills | 26 | 0 | 3 | 23 | 0 | 0 | 0 |
-| sky-greeting | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| slack | 16 | 0 | 7 | 1 | 0 | 8 | 8 |
-| spaces | 13 | 0 | 0 | 13 | 0 | 0 | 9 |
-| sre | 12 | 0 | 11 | 0 | 0 | 1 | 1 |
-| status | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
-| stripe | 5 | 0 | 2 | 2 | 0 | 1 | 1 |
-| studio | 8 | 0 | 0 | 8 | 0 | 0 | 0 |
-| subscribers | 5 | 0 | 4 | 0 | 0 | 1 | 0 |
-| subscriptions | 10 | 0 | 6 | 4 | 0 | 0 | 2 |
-| system-prompts | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| test | 8 | 0 | 0 | 0 | 0 | 8 | 8 |
-| tools | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
-| transforms | 2 | 0 | 2 | 0 | 0 | 0 | 2 |
-| turnstile | 1 | 0 | 0 | 0 | 0 | 1 | 0 |
-| tutorials | 6 | 0 | 0 | 6 | 0 | 0 | 6 |
-| usage | 2 | 0 | 1 | 0 | 0 | 1 | 1 |
-| user | 2 | 0 | 1 | 1 | 0 | 0 | 0 |
-| user-api-keys | 8 | 0 | 7 | 1 | 0 | 0 | 1 |
-| users | 36 | 0 | 27 | 9 | 0 | 0 | 5 |
-| v1 | 183 | 179 | 151 | 25 | 0 | 7 | 166 |
-| voice | 6 | 0 | 5 | 0 | 0 | 1 | 2 |
-| webhooks | 12 | 0 | 6 | 1 | 0 | 5 | 5 |
-| websocket | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| well-known | 2 | 0 | 0 | 0 | 0 | 2 | 2 |
-| work-items | 4 | 0 | 4 | 0 | 0 | 0 | 4 |
 
 ## Routes
 
@@ -269,33 +143,47 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/dlq/replay` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 2: `components/admin/DlqTriageRecommendation.tsx`, `hooks/data/dlqManagement.ts` |
 | `/api/admin/dlq/triage` | GET, POST | jwt | - | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/DlqTriageRecommendation.tsx` |
 | `/api/admin/elevenlabs-usage` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useElevenLabsUsage.ts` |
-| `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
-| `/api/admin/email/jobs` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]` | GET, PUT | jwt+key | `admin:*` | GET: `support:read`; PUT: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/analytics` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/cancel` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/check-status` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 0 |
-| `/api/admin/email/jobs/[id]/clone` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/preview-for-user` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/recipients` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/schedule` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/send` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/start` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*` | GET: `support:read`; PUT: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates/[id]/clone` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates/[id]/test` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailTemplateEditor.tsx` |
-| `/api/admin/email/whats-new-content` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 2: `components/admin/email/EmailTemplateEditor.tsx`, `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/assets` | POST | jwt | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImageUploadButton.tsx` |
+| `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
+| `/api/admin/email/image-preflight` | POST | jwt | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailImagePreflightPanel.tsx` |
+| `/api/admin/email/jobs` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]` | GET, PUT | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/analytics` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/cancel` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/check-status` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 0 |
+| `/api/admin/email/jobs/[id]/clone` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/preview-for-user` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/recipients` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/schedule` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/send` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/start` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/test-send` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates/[id]/clone` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates/[id]/test` | POST | jwt+key | `admin:*` | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailTemplateEditor.tsx` |
+| `/api/admin/email/whats-new-content` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 2: `components/admin/email/EmailTemplateEditor.tsx`, `hooks/data/emailMarketing.ts` |
 | `/api/admin/embedding-limits` | GET | jwt+key | `admin:*` | GET: `settings:manage` | no | - | 1: `components/admin/EmbeddingProviderLimits.tsx` |
 | `/api/admin/emergency-login` | POST | handler | - | - | no | - | 1: `routes/admin-emergency.tsx` |
 | `/api/admin/event-metrics` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/EventMetrics/hooks/useEventMetrics.ts` |
 | `/api/admin/feedback-trends` | GET | jwt | - | GET: `support:read` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/[id]/ai` | GET, PATCH | jwt | - | GET: `support:read` or `users:moderate`; PATCH: `users:moderate` | no | - | 1: `components/admin/Feedback/FeedbackAiPanel.tsx` |
+| `/api/admin/feedback/[id]/assignee` | PATCH | jwt | - | PATCH: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/[id]/history` | GET, POST | jwt | - | GET: `users:moderate`; POST: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/[id]/reporter` | GET | jwt | - | GET: `support:read` or `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/[id]/status` | PATCH | jwt | - | PATCH: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
+| `/api/admin/feedback/routing` | GET, POST, DELETE | jwt | - | GET: `users:moderate`; POST: `users:moderate`; DELETE: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
+| `/api/admin/gear-promotions` | GET, POST | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]` | PATCH, DELETE | jwt | `admin:*` | PATCH: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/activate` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/end` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/pause` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/recount` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 0 |
+| `/api/admin/gear-promotions/[id]/resume` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/campaigns/[channel]` | GET | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/campaigns/[channel]/[id]` | GET, PUT | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gears` | GET, PUT | jwt+key | `admin:*` | GET: `support:read` or `settings:manage`; PUT: `settings:manage` | no | - | 1: `components/admin/ManageGearsTab.tsx` |
 | `/api/admin/gears/[key]` | DELETE | jwt+key | `admin:*` | DELETE: `settings:manage` | no | - | 1: `components/admin/ManageGearsTab.tsx` |
 | `/api/admin/generate-highlights` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/whatsNewModals.ts` |
@@ -307,15 +195,15 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/github/repositories` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/useGitHubRepositories.ts` |
 | `/api/admin/github/rotate-key` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/GitHubConnectionTab.tsx` |
 | `/api/admin/github/test` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/GitHubConnectionTab.tsx` |
-| `/api/admin/grant-packages` | GET, POST | jwt | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `utils/grantPackageAPICalls.ts` |
-| `/api/admin/grant-packages/[id]` | PATCH | jwt | `admin:*` | PATCH: `settings:manage` | no | - | 1: `utils/grantPackageAPICalls.ts` |
+| `/api/admin/grant-packages` | GET, POST | jwt | `admin:*` | GET: `support:read` or `identity:manage`; POST: `settings:manage` | no | - | 1: `utils/grantPackageAPICalls.ts` |
+| `/api/admin/grant-packages/[id]` | PATCH, DELETE | jwt | `admin:*` | PATCH: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `utils/grantPackageAPICalls.ts` |
 | `/api/admin/grant-packages/[id]/links` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `utils/grantPackageAPICalls.ts` |
 | `/api/admin/held-signup-grants` | GET | jwt | - | GET: `credits:adjust` | no | - | 1: `components/admin/InviteCenter/Pending/HeldGrantActions.tsx` |
 | `/api/admin/held-signup-grants/release` | POST | jwt | - | POST: `credits:adjust` | no | - | 2: `components/admin/InviteCenter/Pending/HeldGrantActions.tsx`, `components/admin/InviteCenter/Pending/usePendingBulkActions.ts` |
 | `/api/admin/held-signup-grants/revoke` | POST | jwt | - | POST: `credits:adjust` | no | - | 2: `components/admin/InviteCenter/Pending/HeldGrantActions.tsx`, `components/admin/InviteCenter/Pending/usePendingBulkActions.ts` |
 | `/api/admin/help-analytics` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/helpAnalytics.ts` |
-| `/api/admin/identity-providers` | GET, POST | jwt+key | `admin:*` | GET: `settings:manage`; POST: `settings:manage` | no | - | 1: `components/admin/IdentityProvidersTab.tsx` |
-| `/api/admin/identity-providers/[id]` | GET, PUT, DELETE | jwt+key | `admin:*` | GET: `settings:manage`; PUT: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `components/admin/IdentityProvidersTab.tsx` |
+| `/api/admin/identity-providers` | GET, POST | jwt+key | `admin:*` | GET: `settings:manage` or `identity:manage`; POST: `settings:manage` | no | - | 1: `components/admin/IdentityProvidersTab.tsx` |
+| `/api/admin/identity-providers/[id]` | GET, PUT, DELETE | jwt+key | `admin:*` | GET: `settings:manage` or `identity:manage`; PUT: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `components/admin/IdentityProvidersTab.tsx` |
 | `/api/admin/integration-audit-logs` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 0 |
 | `/api/admin/integration-health-dashboard` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/IntegrationHealth/hooks/useIntegrationHealthDashboard.ts` |
 | `/api/admin/integrations/demand` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/integrationDemand.ts` |
@@ -345,13 +233,14 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/moderation-incidents/[id]/view` | GET | jwt | `admin:*` | GET: `logs:read_restricted` | no | - | 1: `hooks/data/moderationIncidents.ts` |
 | `/api/admin/moderation-incidents/summary` | GET | jwt | `admin:*` | GET: `support:read` or `users:moderate` or `logs:read_restricted` | no | - | 1: `hooks/data/moderationIncidents.ts` |
 | `/api/admin/moderation-review` | GET | jwt | `admin:*` | GET: `support:read` or `users:moderate` | no | - | 1: `hooks/data/textModerationReview.ts` |
+| `/api/admin/moderation-review/[userId]/flagged-message` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/textModerationReview.ts` |
 | `/api/admin/morning-brief` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/MorningBriefCard.tsx` |
-| `/api/admin/oauth-clients` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
-| `/api/admin/oauth-clients/[id]` | PATCH | jwt+key | `admin:*` | PATCH: `settings:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
-| `/api/admin/oauth-clients/[id]/roles` | GET, POST | jwt | - | GET: `support:read` or `settings:manage`; POST: `settings:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
+| `/api/admin/oauth-clients` | GET, POST | jwt+key | `admin:*` | GET: `support:read` or `identity:manage`; POST: `settings:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
+| `/api/admin/oauth-clients/[id]` | PATCH | jwt+key | `admin:*` | PATCH: `identity:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
+| `/api/admin/oauth-clients/[id]/roles` | GET, POST | jwt | - | GET: `support:read` or `settings:manage` or `identity:manage`; POST: `settings:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
 | `/api/admin/oauth-clients/[id]/roles/[key]` | DELETE | jwt | - | DELETE: `settings:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
-| `/api/admin/oauth-clients/[id]/rotate-secret` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
-| `/api/admin/oauth-clients/stats` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `utils/oauthClientAPICalls.ts` |
+| `/api/admin/oauth-clients/[id]/rotate-secret` | POST | jwt+key | `admin:*` | POST: `identity:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
+| `/api/admin/oauth-clients/stats` | GET | jwt | `admin:*` | GET: `support:read` or `identity:manage` | no | - | 1: `utils/oauthClientAPICalls.ts` |
 | `/api/admin/operations-model` | GET, PUT | jwt+key | `admin:*` | GET: `support:read` or `settings:manage`; PUT: `settings:manage` | no | - | 1: `components/admin/AdminOperationsModelSetting.tsx` |
 | `/api/admin/organizations/[id]/convert-to-paid` | POST | jwt+key | `admin:*` | POST: `credits:adjust` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/organizations/[id]/group-types` | PUT | jwt+key | `admin:*` | PUT: `settings:manage` | no | - | 1: `utils/groupsAPICalls.ts` |
@@ -366,8 +255,8 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/organizations/grants` | GET | jwt+key | `admin:*` | GET: `support:read` or `credits:adjust` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/organizations/picker` | GET | jwt | - | GET: `support:read` or `credits:adjust` or `analytics:read` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/overwatch/backfill-first-seen` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 0 |
-| `/api/admin/partner-signup-rules` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
-| `/api/admin/partner-signup-rules/[id]` | PUT, DELETE | jwt+key | `admin:*` | PUT: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
+| `/api/admin/partner-signup-rules` | GET, POST | jwt+key | `admin:*` | GET: `support:read` or `identity:manage`; POST: `identity:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
+| `/api/admin/partner-signup-rules/[id]` | PUT, DELETE | jwt+key | `admin:*` | PUT: `identity:manage`; DELETE: `settings:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
 | `/api/admin/partner-signup-rules/backfill` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
 | `/api/admin/payment-fulfillment` | GET | jwt | - | GET: `support:read` or `credits:adjust` or `analytics:read` | no | - | 1: `components/admin/Revenue/PaymentFulfillmentReview.tsx` |
 | `/api/admin/payments` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |
@@ -415,7 +304,6 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/search` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/shared/useAdminEntitySearch.ts` |
 | `/api/admin/security-dashboard/attack-simulation` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/attack-simulation-ingest` | POST | handler | - | - | no | - | 0 |
-| `/api/admin/security-dashboard/cloud` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/cloud-prowler` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/cloud-prowler-ingest` | POST | handler | - | - | no | - | 0 |
 | `/api/admin/security-dashboard/incident-signals` | GET | jwt | - | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
@@ -427,8 +315,6 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/security-dashboard/waf-traffic` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/web` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/security-dashboard/web-owasp-ingest` | POST | handler | - | - | no | - | 0 |
-| `/api/admin/security-scan-schedule/[scanType]` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/admin.ts` |
-| `/api/admin/security-scan-schedules` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/admin.ts` |
 | `/api/admin/session-usage` | GET | jwt+key | `admin:*` | - | no | - | 1: `components/admin/CreditAnalysis/hooks/useSessionUsage.ts` |
 | `/api/admin/sessions/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 0 |
 | `/api/admin/sessions/[id]/quests` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 0 |
@@ -560,6 +446,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/users/[userId]/data-export` | GET, POST | jwt | `admin:*` | GET: `users:export`; POST: `users:export` | no | - | 1: `components/admin/Users/Profile/actions/useAdminDataExports.ts` |
 | `/api/admin/users/[userId]/data-export/[jobId]` | GET | jwt | `admin:*` | GET: `users:export` | no | - | 0 |
 | `/api/admin/users/[userId]/detection-links` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/adminUserTimeline.ts` |
+| `/api/admin/users/[userId]/email-preferences` | GET, POST | jwt | - | GET: `support:read`; POST: `users:moderate` | no | - | 2: `components/admin/Users/Profile/actions/EmailPreferencesDialog.tsx`, `hooks/data/adminUserEmailPreferences.ts` |
 | `/api/admin/users/[userId]/entitlements` | GET | jwt+key | `admin:*` | GET: `support:read` or `credits:adjust` | no | - | 1: `hooks/data/entitlements.ts` |
 | `/api/admin/users/[userId]/erasure` | GET, POST | jwt | `admin:*` | GET: `users:delete`; POST: `users:delete` | no | - | 1: `components/admin/Users/Profile/actions/useAdminErasure.ts` |
 | `/api/admin/users/[userId]/erasure/preview` | POST | jwt | `admin:*` | POST: `users:delete` | no | - | 0 |
@@ -614,6 +501,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/admin/users/tags` | GET | jwt | - | GET: `support:read` or `settings:manage` | no | - | 1: `hooks/data/adminModels.ts` |
 | `/api/admin/voice-agents` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
 | `/api/admin/voice-agents/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*` | GET: `settings:manage`; PATCH: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
+| `/api/admin/voice-realtime/agent-voices` | GET | jwt | - | GET: `settings:manage` | no | - | 1: `components/admin/RealtimeVoicesSetting.tsx` |
 | `/api/admin/webhook-logs` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
 | `/api/admin/webhook-logs/[deliveryId]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
 | `/api/admin/webhook-logs/stats` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
@@ -681,6 +569,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/analytics/aggregate` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 0 |
 | `/api/analytics/log-event` | POST | jwt+key | - | - | no | - | 1: `hooks/data/analytics.ts` |
 | `/api/analytics/page` | POST | handler | - | - | no | - | 1: `utils/pageBeacon.ts` |
+| `/api/analytics/quest-page` | POST | jwt | - | - | no | - | 1: `hooks/useQuestPageVisits.ts` |
 | `/api/analytics/visit` | POST | handler | - | - | no | - | 1: `utils/visitBeacon.ts` |
 
 ### api-keys
@@ -715,7 +604,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/artifacts` | GET, POST | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactCreator.tsx`, `components/artifacts/ArtifactGallery.tsx` +3 more |
-| `/api/artifacts/[id]` | GET, PUT, DELETE | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactEditor.tsx`, `components/artifacts/ArtifactGallery.tsx` +3 more |
+| `/api/artifacts/[id]` | GET, PUT, DELETE | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 7: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactEditor.tsx`, `components/artifacts/ArtifactGallery.tsx` +4 more |
 | `/api/artifacts/[id]/versions` | GET, POST | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 1: `hooks/data/artifacts.ts` |
 | `/api/artifacts/[id]/versions/[version]` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/Knowledge/PythonArtifactViewer.tsx`, `components/Knowledge/ReactArtifactViewer.tsx`, `hooks/data/artifacts.ts` |
 | `/api/artifacts/by-identifier` | GET | jwt | - | - | no | - | 1: `utils/artifactPersistence.ts` |
@@ -885,10 +774,14 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/data-lakes/[id]/membership-diff` | GET | jwt | - | - | no | - | 0 |
 | `/api/data-lakes/[id]/membership-duplicates` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/my-grant` | POST, DELETE | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/[id]/platform` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/[id]/platform-access` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/[id]/platform-budget` | PUT | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/proposals` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/proposals/[proposalId]` | POST | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/proposals/host-counts` | GET | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/rechunk` | GET, POST | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/data-lakes/[id]/release` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/research/configs` | GET, POST | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 2: `hooks/data/dataLakes.ts`, `hooks/data/useCreateLakeFromTopic.ts` |
 | `/api/data-lakes/[id]/research/configs/[configId]` | PUT, DELETE | jwt+key | `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/[id]/research/configs/[configId]/sites` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
@@ -934,6 +827,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/deep-agent/agents/[agentId]` | GET | jwt+key | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
 | `/api/deep-agent/mission-counts` | GET | jwt+key | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
 | `/api/deep-agent/review` | POST | jwt | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
+| `/api/deep-agent/roles` | GET | jwt | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
 | `/api/deep-agent/spin` | POST | jwt | - | - | no | - | 1: `hooks/data/deepAgents.ts` |
 
 ### documentation
@@ -957,6 +851,11 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/email/cancel-change` | POST | jwt+key | - | - | no | - | 1: `components/profile/ChangeEmailCard.tsx` |
 | `/api/email/change` | POST | jwt | - | - | no | - | 1: `components/profile/ChangeEmailCard.tsx` |
+| `/api/email/lake-digest/one-click` | GET, POST | handler | - | - | no | - | 0 |
+| `/api/email/lake-digest/preferences` | POST | handler | - | - | no | - | 1: `routes/email/lakeDigestUnsubscribe.tsx` |
+| `/api/email/lake-digest/unsubscribe` | POST | handler | - | - | no | - | 1: `routes/email/lakeDigestUnsubscribe.tsx` |
+| `/api/email/one-click-unsubscribe` | GET, POST | handler | - | - | no | - | 0 |
+| `/api/email/preferences` | GET, PATCH | jwt | - | - | no | - | 1: `hooks/data/emailPreferences.ts` |
 | `/api/email/resend-verification` | POST | jwt+key | - | - | no | - | 4: `components/EmailVerificationBanner.tsx`, `components/Session/ZeroCreditWarning.tsx`, `components/profile/ChangeEmailCard.tsx` +1 more |
 | `/api/email/send` | POST | jwt+key | - | - | no | - | 2: `components/common/ShareModal.tsx`, `hooks/data/notebooks.ts` |
 | `/api/email/send-verification` | POST | jwt+key | - | - | no | - | 1: `hooks/data/auth.ts` |
@@ -981,6 +880,12 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/entitlements` | GET | jwt+key | - | - | no | - | 1: `hooks/data/entitlements.ts` |
+
+### explore
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 
 ### external-image
 
@@ -1204,6 +1109,13 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/keep/command` | GET, POST | jwt | - | - | no | - | 0 |
 
+### lake-digest
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/lake-digest/subscriptions` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+| `/api/lake-digest/subscriptions/[lakeId]` | DELETE | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
+
 ### lattice
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
@@ -1226,7 +1138,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/mcp` | POST | handler, jwt+key | `ai:chat`, `ai:generate`, `artifacts:publish`, `files:read`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read` | - | no | - | 0 |
+| `/api/mcp` | POST | handler, jwt+key | `agents:read`, `ai:chat`, `ai:generate`, `artifacts:publish`, `bob:read`, `bob:run`, `datalake:query`, `datalake:read`, `datalake:write`, `files:read`, `files:write`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read`, `notebooks:write`, `projects:read`, `projects:write`, `skills:write` | - | no | - | 0 |
 | `/api/mcp/confirm` | POST | jwt | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/delete-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/download-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
@@ -1337,6 +1249,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/oauth/ai-token` | POST | handler | - | - | no | - | 0 |
+| `/api/oauth/authorization-server` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/code` | POST | jwt | - | - | no | - | 1: `routes/oauth/authorize.tsx` |
 | `/api/oauth/device/initiate` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/device/token` | POST | handler | - | - | no | - | 0 |
@@ -1344,10 +1257,12 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/oauth/end-session` | POST | handler | - | - | no | - | 1: `routes/oauth/logout.tsx` |
 | `/api/oauth/federated-admin` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/grants` | GET | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
-| `/api/oauth/grants/[clientId]` | DELETE | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
+| `/api/oauth/grants/[clientId]` | PATCH, DELETE | jwt | - | - | no | - | 1: `hooks/data/oauthGrants.ts` |
 | `/api/oauth/jwks` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/openid-configuration` | GET | handler | - | - | no | - | 0 |
+| `/api/oauth/protected-resource` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/refresh` | POST | handler | - | - | no | - | 0 |
+| `/api/oauth/register` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/token` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/userinfo` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 0 |
 
@@ -1527,8 +1442,9 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/publish/artifact/draft-upload` | PUT | handler | - | - | no | - | 0 |
 | `/api/publish/artifact/finalize` | POST | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/artifact/upload-url` | POST | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
-| `/api/publish/artifacts` | GET | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
+| `/api/publish/artifacts` | GET, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 2: `components/artifacts/library/ArtifactManageAccessModal.tsx`, `utils/publishApi.ts` |
 | `/api/publish/artifacts/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
+| `/api/publish/artifacts/[id]/reactions/[type]` | PUT, DELETE | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/publish/artifacts/[id]/report` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/event` | POST | optional | - | - | no | - | 0 |
 | `/api/publish/fabfile` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
@@ -1559,7 +1475,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/quests/[id]` | GET | jwt+key | `ai:chat`, `ai:generate`, `notebooks:read` | - | yes | `/api/v1/quests/[id]` | 1: `components/Session/VoiceSessionModal/voiceToolExecutor.ts` |
+| `/api/quests/[id]` | GET | jwt+key | `ai:chat`, `ai:generate`, `notebooks:read` | - | yes | `/api/v1/quests/[id]` | 2: `components/Session/VoiceSessionModal/voiceToolExecutor.ts`, `utils/composerTurns.ts` |
 | `/api/quests/[id]/check-timeout` | POST | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/quests/[id]/client-timing` | POST | jwt+key | - | - | no | - | 1: `hooks/useStreamingMetrics.ts` |
 | `/api/quests/[id]/context` | GET | jwt | - | - | no | - | 1: `hooks/data/quests.ts` |
@@ -1602,7 +1518,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/research/agents` | GET, POST | jwt+key | `admin:*`, `agents:read`, `agents:write` | - | no | - | 1: `hooks/data/researchAgent.ts` |
 | `/api/research/agents/[id]` | GET, POST, PUT, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/researchAgent.ts` |
 | `/api/research/agents/[id]/files` | GET | jwt+key | - | - | no | - | 0 |
-| `/api/research/agents/[id]/tasks` | GET, POST, DELETE | jwt+key | `admin:*`, `agents:read`, `agents:write` | - | no | - | 2: `hooks/data/researchAgent.ts`, `hooks/data/researchTasks.ts` |
+| `/api/research/agents/[id]/tasks` | GET, POST | jwt+key | `admin:*`, `agents:read`, `agents:write` | - | no | - | 2: `hooks/data/researchAgent.ts`, `hooks/data/researchTasks.ts` |
 | `/api/research/agents/[id]/tasks/[taskId]` | GET, PUT, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/researchTasks.ts` |
 | `/api/research/agents/[id]/tasks/[taskId]/data/[dataId]` | DELETE | jwt+key | - | - | no | - | 1: `hooks/data/researchData.ts` |
 | `/api/research/agents/[id]/tasks/[taskId]/retry` | POST | jwt+key | - | - | no | - | 1: `hooks/data/researchTasks.ts` |
@@ -1634,8 +1550,8 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/sessions` | GET, DELETE | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/ProfileModal/SettingsTabContent/SlackIntegrationSection.tsx`, `hooks/data/sessions.ts`, `utils/sessionsAPICalls.ts` |
-| `/api/sessions/[id]` | GET, PUT, DELETE | jwt+key | GET: `notebooks:read`, `notebooks:write`; PUT, DELETE: `notebooks:write` | - | yes | - | 3: `components/Knowledge/KnowledgeViewer.tsx`, `hooks/data/artifacts.ts`, `utils/sessionsAPICalls.ts` |
+| `/api/sessions` | GET, DELETE | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 4: `components/ProfileModal/SettingsTabContent/SlackIntegrationSection.tsx`, `hooks/data/sessions.ts`, `hooks/useGearCta.ts` +1 more |
+| `/api/sessions/[id]` | GET, PUT, DELETE | jwt+key | GET: `notebooks:read`, `notebooks:write`; PUT, DELETE: `notebooks:write` | - | yes | - | 5: `components/Knowledge/KnowledgeViewer.tsx`, `hooks/data/artifacts.ts`, `hooks/useCloseTemporaryChat.ts` +2 more |
 | `/api/sessions/[id]/agents` | GET, POST, DELETE | jwt+key | - | - | no | - | 5: `components/Session/AISettings/AgentsSection.tsx`, `components/Session/AgentBench.tsx`, `contexts/SessionsContext.tsx` +2 more |
 | `/api/sessions/[id]/agents/[agentId]/config` | GET, PUT, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/agentProactiveMessaging.ts` |
 | `/api/sessions/[id]/agents/configs` | GET | jwt+key | - | - | no | - | 1: `hooks/data/agentProactiveMessaging.ts` |
@@ -1658,7 +1574,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/sessions/[id]/tool-approvals` | GET, DELETE | jwt+key | - | - | no | - | 0 |
 | `/api/sessions/bulk` | POST, DELETE | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/layouts/Notebook/Sidenav/TagModal.tsx`, `components/layouts/Notebook/Sidenav/useBulkActions.ts`, `utils/sessionsAPICalls.ts` |
 | `/api/sessions/count` | GET | jwt+key | - | - | no | - | 1: `hooks/data/sessions.ts` |
-| `/api/sessions/create` | POST | jwt+key | `ai:generate`, `notebooks:write` | - | yes | `/api/v1/sessions` | 4: `components/admin/useAdminAssistantSession.ts`, `hooks/useCreateDataLakeSession.ts`, `hooks/useStartChatWithLake.ts` +1 more |
+| `/api/sessions/create` | POST | jwt+key | `ai:generate`, `notebooks:write` | - | yes | `/api/v1/sessions` | 5: `components/admin/useAdminAssistantSession.ts`, `hooks/useCreateDataLakeSession.ts`, `hooks/useStartChatWithLake.ts` +2 more |
 | `/api/sessions/download` | GET | jwt+key | - | - | no | - | 0 |
 | `/api/sessions/favorites` | GET | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/recent-proactive-messages` | GET | jwt+key | - | - | no | - | 1: `hooks/useUnreadProactiveMessages.ts` |
@@ -1839,6 +1755,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/test/cleanup` | DELETE | handler | - | - | no | - | 0 |
 | `/api/test/create-user` | POST | handler | - | - | no | - | 0 |
 | `/api/test/expire-account-deletion` | POST | handler | - | - | no | - | 0 |
+| `/api/test/grant-packages` | DELETE | handler | - | - | no | - | 0 |
 | `/api/test/mfa-code` | GET | handler | - | - | no | - | 0 |
 | `/api/test/otc-code` | GET | handler | - | - | no | - | 0 |
 | `/api/test/preview-sleep` | GET, POST | handler | - | - | no | - | 0 |
@@ -1858,6 +1775,12 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/transforms/batch` | POST | jwt+key | `admin:*`, `ai:generate` | - | no | - | 0 |
 | `/api/transforms/batch/[id]` | GET | jwt+key | `admin:*`, `ai:generate` | - | no | - | 0 |
+
+### turns-proxy
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/turns-proxy` | POST | handler | - | - | no | - | 0 |
 
 ### turnstile
 
@@ -1900,6 +1823,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/user-api-keys/[id]/rate-limit` | PATCH | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 0 |
 | `/api/user-api-keys/[id]/revoke` | POST | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/user-api-keys/[id]/rotate` | POST | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 1: `hooks/data/userApiKeys.ts` |
+| `/api/user-api-keys/[id]/spend-cap` | PUT | jwt | - | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/user-api-keys/billing-organizations` | GET | jwt+key | `admin:*`, `api-keys:manage` | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/user-api-keys/eligibility` | GET | jwt | - | - | no | - | 1: `hooks/data/userApiKeys.ts` |
 
@@ -1928,7 +1852,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/users/[id]/revoke-sessions` | POST | jwt+key | `admin:*` | - | no | - | 1: `hooks/data/adminUserSessions.ts` |
 | `/api/users/[id]/slack-settings` | GET, PATCH | jwt+key | - | - | no | - | 2: `components/ProfileModal/SettingsTabContent/GitHubNotificationsSection.tsx`, `components/ProfileModal/SettingsTabContent/SlackIntegrationSection.tsx` |
 | `/api/users/[id]/telemetry-export` | GET | jwt+key | - | - | no | - | 1: `components/ProfileModal/ExperimentalFeatureToggle.tsx` |
-| `/api/users/[id]/update` | PUT | jwt+key | `admin:*` | - | no | - | 4: `components/AgentList/VoiceCustomizeModal.tsx`, `components/ProfileModal/SettingsTabContent/VoicePreferenceSection.tsx`, `components/Session/AISettings/AdvancedAIModal.tsx` +1 more |
+| `/api/users/[id]/update` | PUT | jwt+key | `admin:*` | - | no | - | 5: `components/AgentList/VoiceCustomizeModal.tsx`, `components/ProfileModal/SettingsTabContent/VoicePreferenceSection.tsx`, `components/Session/AISettings/AdvancedAIModal.tsx` +2 more |
 | `/api/users/[id]/upload-photo` | POST | jwt | - | - | no | - | 1: `utils/userAPICalls.tsx` |
 | `/api/users/[id]/userInvites` | GET | jwt+key | - | - | no | - | 1: `utils/invitesAPICalls.ts` |
 | `/api/users/active-session` | POST | jwt | - | - | no | - | 1: `hooks/useSignupGrantHeartbeat.ts` |
@@ -1951,6 +1875,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/[...unmatchedV1Path]` | any | handler | - | - | no | `/api/[...unmatchedApiPath]` | 0 |
 | `/api/v1/agent-executions` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
 | `/api/v1/agent-executions/[id]` | GET | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
+| `/api/v1/agent-executions/[id]/cancel` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
 | `/api/v1/agents` | GET, POST | jwt+key | GET: `agents:read`, `agents:write`; POST: `agents:write` | - | yes | - | 0 |
 | `/api/v1/agents/[id]` | GET, PATCH, DELETE | jwt+key | GET: `agents:read`, `agents:write`; PATCH, DELETE: `agents:write` | - | yes | - | 0 |
 | `/api/v1/agents/[id]/enhance-field` | POST | jwt+key | `agents:write` | - | yes | - | 0 |
@@ -1978,7 +1903,7 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/briefs/busy-blocks` | GET, PUT | jwt | - | - | yes | - | 0 |
 | `/api/v1/briefs/follow-ups` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/briefs/schedule` | GET, PUT | jwt | - | - | yes | - | 0 |
-| `/api/v1/client-config` | GET | jwt+key | `ai:chat`, `ai:generate`, `me:read` | - | yes | - | 1: `hooks/data/clientConfig.ts` |
+| `/api/v1/client-config` | GET | jwt+key | `ai:chat`, `ai:generate`, `me:read` | - | yes | - | 2: `hooks/data/clientConfig.ts`, `utils/composerTurns.ts` |
 | `/api/v1/client-config/public` | GET | handler | - | - | yes | - | 1: `hooks/data/clientConfig.ts` |
 | `/api/v1/completion-runs` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
 | `/api/v1/completion-runs/[runId]/budget` | POST | jwt+key | `ai:chat`, `ai:generate` | - | yes | - | 0 |
@@ -1990,7 +1915,10 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/data-lakes/[id]` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/config-history` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/config-history/[event_id]/undo` | POST | jwt+key | `datalake:write` | - | yes | - | 0 |
+| `/api/v1/data-lakes/[id]/feed` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
+| `/api/v1/data-lakes/[id]/files` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/files/[file_id]` | GET, POST, DELETE | jwt+key | GET: `datalake:query`, `datalake:read`, `datalake:write`; POST, DELETE: `datalake:write` | - | yes | - | 0 |
+| `/api/v1/data-lakes/[id]/files/[file_id]/download` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/follow` | POST, DELETE | jwt+key | `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/proposals` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | yes | - | 0 |
 | `/api/v1/data-lakes/[id]/proposals/[proposal_id]` | POST | jwt+key | `datalake:write` | - | yes | - | 0 |
@@ -2039,7 +1967,10 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/image-jobs/[id]` | GET | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/v1/image-jobs/[id]/cancel` | POST | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/v1/image-models` | GET | jwt+key | `ai:generate` | - | yes | - | 1: `hooks/data/studioImageJobs.ts` |
-| `/api/v1/mcp-confirmations/[id]` | GET, DELETE | jwt+key | `artifacts:publish` | - | yes | - | 1: `hooks/data/mcpConfirmations.ts` |
+| `/api/v1/installed-apps` | GET, POST | jwt | - | - | yes | - | 0 |
+| `/api/v1/installed-apps/[appId]` | DELETE | jwt | - | - | yes | - | 0 |
+| `/api/v1/installed-apps/[appId]/bundle` | GET | jwt | - | - | yes | - | 0 |
+| `/api/v1/mcp-confirmations/[id]` | GET, DELETE | jwt+key | `ai:chat`, `ai:generate`, `artifacts:publish` | - | yes | - | 1: `hooks/data/mcpConfirmations.ts` |
 | `/api/v1/mcp-confirmations/[id]/approve` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/mcp-confirmations/[id]/deny` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/me` | GET | jwt+key | `me:read` | - | yes | - | 0 |
@@ -2098,6 +2029,8 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 | `/api/v1/sessions/[id]` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/[id]/clone` | POST | jwt+key | `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/[id]/files` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | - | 0 |
+| `/api/v1/sessions/[id]/invites` | GET, POST | jwt+key | GET: `notebooks:read`, `notebooks:write`; POST: `notebooks:write` | - | yes | - | 0 |
+| `/api/v1/sessions/[id]/invites/[invite_id]` | DELETE | jwt+key | `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/[id]/messages/[messageId]` | GET, PUT, DELETE | jwt+key | GET: `notebooks:read`, `notebooks:write`; PUT, DELETE: `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/[id]/quests` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | - | 0 |
 | `/api/v1/sessions/semantic-search` | POST | jwt+key | `notebooks:read`, `notebooks:write` | - | yes | - | 0 |
@@ -2136,11 +2069,14 @@ Regenerate with `pnpm --filter @bike4mind/scripts api-routes:inventory`.
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/voice/realtime/sessions` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoice.ts` |
+| `/api/voice/realtime/sessions/[id]/turns` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/callTranscript.ts` |
+| `/api/voice/realtime/voices` | GET | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoices.ts` |
 | `/api/voice/v2/agents` | GET | jwt+key | `ai:generate` | - | no | - | 0 |
 | `/api/voice/v2/llm-proxy/chat/completions` | POST | handler | - | - | no | - | 0 |
 | `/api/voice/v2/sessions` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/sessions` | 1: `components/Session/ConversationalVoice/useConversationalVoice.ts` |
-| `/api/voice/v2/sessions/[id]/activity` | POST | jwt+key | `ai:generate` | - | no | - | 1: `components/Session/ConversationalVoice/useConversationalVoice.ts` |
-| `/api/voice/v2/sessions/[id]/end` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/sessions/[id]/end` | 2: `components/Session/ConversationalVoice/useConversationalVoice.ts`, `components/Session/VoiceSessionModal/useVoiceSessionEngine.ts` |
+| `/api/voice/v2/sessions/[id]/activity` | POST | jwt+key | `ai:generate` | - | no | - | 2: `components/Session/ConversationalVoice/useConversationalVoice.ts`, `components/Session/RealtimeVoice/callHold.ts` |
+| `/api/voice/v2/sessions/[id]/end` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/sessions/[id]/end` | 3: `components/Session/ConversationalVoice/useConversationalVoice.ts`, `components/Session/RealtimeVoice/callHold.ts`, `components/Session/VoiceSessionModal/useVoiceSessionEngine.ts` |
 | `/api/voice/v2/voices` | GET | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/voices` | 1: `hooks/data/elevenLabsVoices.ts` |
 
 ### webhooks
@@ -2198,6 +2134,7 @@ a path built in a way the generator misreads, or a string that is not an API cal
 | `/api/status` | `components/status/statusData.ts` |
 | `/api/tutorials` | `components/tutorial/hostBase.ts` |
 | `/api/v1/mcp-confirmations/:param/:param` | `hooks/data/mcpConfirmations.ts` |
+| `/api/v1/turns` | `utils/composerTurns.ts` |
 | `/api/webhooks/deliveries/:param` | `hooks/data/useWebhookDeliveries.ts` |
 | `/api/webhooks/deliveries/stats` | `hooks/data/useWebhookDeliveries.ts` |
 | `/api/webhooks/github/subscriptions/:param/re-enable` | `hooks/data/useWebhookSubscriptions.ts` |

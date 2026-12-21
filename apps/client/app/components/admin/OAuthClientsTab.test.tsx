@@ -513,6 +513,25 @@ describe('OAuthClientsTab', () => {
     expect(screen.queryByTestId('oauth-client-rotate-b4m_my_app_0011aabb')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['disables', 'first-party', 'true'],
+    ['keeps', 'relying-party', 'false'],
+  ])(
+    '%s edit, rotate and the active toggle for an identity:manage delegate on a %s client',
+    async (_verb, clientType, disabled) => {
+      signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+      api.fetchOAuthClients.mockResolvedValue([{ ...client, clientType }]);
+      renderTab();
+      const toggle = await screen.findByTestId(`oauth-client-toggle-${client.clientId}`);
+      expect(toggle.hasAttribute('disabled')).toBe(disabled === 'true');
+      fireEvent.click(screen.getByTestId(`oauth-client-actions-${client.clientId}`));
+      for (const action of ['edit', 'rotate']) {
+        const item = await screen.findByTestId(`oauth-client-${action}-${client.clientId}`);
+        expect(item.getAttribute('aria-disabled') ?? 'false').toBe(disabled);
+      }
+    }
+  );
+
   it('copies the client ID from a button in its cell that shows on row hover', async () => {
     renderTab();
     const button = await screen.findByTestId('oauth-client-copy-id-b4m_my_app_0011aabb');
@@ -532,6 +551,14 @@ describe('OAuthClientsTab usage columns', () => {
     renderTab();
     expect(await screen.findByTestId(`oauth-client-signups-link-${client.clientId}`)).toHaveTextContent('2 / 5');
     expect(screen.getByTestId(`oauth-client-active-users-${client.clientId}`)).toHaveTextContent('3 / 9');
+  });
+
+  it('disables the sign-ups link for a delegate who cannot open the Users tab', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+    const link = await screen.findByTestId(`oauth-client-signups-link-${client.clientId}`);
+    expect(link).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByTestId(`oauth-client-signups-blocked-${client.clientId}`)).toContainElement(link);
   });
 
   it('shows dashes while the stats load', async () => {
@@ -703,6 +730,58 @@ describe('OAuthClientsTab page frame', () => {
     fireEvent.click(screen.getByTestId('admin-error-retry-btn'));
     expect(await screen.findByTestId('oauth-client-row-b4m_my_app_0011aabb')).toBeInTheDocument();
     expect(api.fetchOAuthClients).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('OAuthClientsTab for an identity:manage delegate', () => {
+  const expectOpen = (control: HTMLElement) => {
+    expect(control.closest('[data-testid="admin-missing-permission-action"]')).toBeNull();
+  };
+
+  it('disables register with the full-admin reason but keeps edit, rotate and the active switch open', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+    const add = await screen.findByTestId('oauth-client-add-btn');
+    expect(add).toHaveProperty('disabled', true);
+    expect(add.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
+      'Only full administrators can perform this action'
+    );
+    expectOpen(await screen.findByTestId(`oauth-client-toggle-${client.clientId}`));
+
+    fireEvent.click(await screen.findByTestId(`oauth-client-actions-${client.clientId}`));
+    expectOpen(await screen.findByTestId(`oauth-client-edit-${client.clientId}`));
+    expectOpen(screen.getByTestId(`oauth-client-rotate-${client.clientId}`));
+  });
+
+  it('disables the federated trust controls in the edit dialog and shows why', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage'] });
+    renderTab();
+    fireEvent.click(await screen.findByTestId(`oauth-client-actions-${client.clientId}`));
+    fireEvent.click(await screen.findByTestId(`oauth-client-edit-${client.clientId}`));
+    const toggle = await screen.findByTestId('oauth-client-edit-federated-switch');
+    expect(toggle).toHaveProperty('disabled', true);
+    expect(screen.getByTestId('oauth-client-edit-federated-blocked')).toHaveTextContent(
+      'Only full administrators can change federated trust'
+    );
+  });
+
+  it('leaves the federated switch open for a full admin', async () => {
+    signInAs({ isAdmin: true });
+    renderTab();
+    fireEvent.click(await screen.findByTestId(`oauth-client-actions-${client.clientId}`));
+    fireEvent.click(await screen.findByTestId(`oauth-client-edit-${client.clientId}`));
+    expect(await screen.findByTestId('oauth-client-edit-federated-switch')).toHaveProperty('disabled', false);
+    expect(screen.queryByTestId('oauth-client-edit-federated-blocked')).toBeNull();
+  });
+});
+
+describe('buildEditPayload for a client with federated trust', () => {
+  it('never carries federatedIdp when federation cannot be edited', () => {
+    const base = { ...client, federatedIdp: undefined } as never;
+    const form = editFormFromClient(base);
+    const changed = { ...form, federated: { ...form.federated, enabled: true, issuer: 'https://i.example.test' } };
+    expect(buildEditPayload(base, changed)).toHaveProperty('federatedIdp');
+    expect(buildEditPayload(base, changed, { canEditFederation: false })).not.toHaveProperty('federatedIdp');
   });
 });
 
@@ -1371,16 +1450,17 @@ describe('OAuthClientsTab remaining interactions', () => {
 describe('OAuthClientsTab for a delegated admin', () => {
   beforeEach(() => signInAs({ isAdmin: false, adminPermissions: ['settings:manage', 'support:read'] }));
 
-  const expectBlocked = (control: HTMLElement) => {
+  const expectBlocked = (control: HTMLElement, reason = 'Missing permission: identity:manage') => {
     expect(control).toHaveProperty('disabled', true);
-    expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(
-      'Only full administrators can perform this action'
-    );
+    expect(control.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(reason);
   };
 
-  it('disables register, edit, rotate and the active switch, which need a full admin', async () => {
+  it('disables register, edit, rotate and the active switch, which need identity:manage', async () => {
     renderTab();
-    expectBlocked(await screen.findByTestId('oauth-client-add-btn'));
+    expectBlocked(
+      await screen.findByTestId('oauth-client-add-btn'),
+      'Only full administrators can perform this action'
+    );
     expectBlocked(await screen.findByTestId(`oauth-client-toggle-${client.clientId}`));
 
     fireEvent.click(screen.getByTestId(`oauth-client-actions-${client.clientId}`));
@@ -1389,12 +1469,24 @@ describe('OAuthClientsTab for a delegated admin', () => {
       expect(item.getAttribute('aria-disabled')).toBe('true');
       expect(item.closest('[data-testid="admin-missing-permission-action"]')).not.toBeNull();
     }
-    expect(screen.getByTestId(`oauth-client-usage-${client.clientId}`).getAttribute('aria-disabled')).not.toBe('true');
+    expect(screen.getByTestId(`oauth-client-usage-${client.clientId}`).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('opens View usage only to a delegate who can open the Credits tab', async () => {
+    signInAs({ isAdmin: false, adminPermissions: ['identity:manage', 'analytics:read'] });
+    renderTab();
+    fireEvent.click(await screen.findByTestId(`oauth-client-actions-${client.clientId}`));
+    expect((await screen.findByTestId(`oauth-client-usage-${client.clientId}`)).getAttribute('aria-disabled')).not.toBe(
+      'true'
+    );
   });
 
   it('disables the empty-state register action', async () => {
     api.fetchOAuthClients.mockResolvedValue([]);
     renderTab();
-    expectBlocked(await screen.findByTestId('oauth-clients-empty-add-btn'));
+    expectBlocked(
+      await screen.findByTestId('oauth-clients-empty-add-btn'),
+      'Only full administrators can perform this action'
+    );
   });
 });

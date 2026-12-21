@@ -4,6 +4,7 @@ import {
   QA_FLAKY_THRESHOLD,
   QA_FLAKY_WINDOW,
   QA_MEDIA_RETENTION_DAYS,
+  QaMetricSchema,
   type IQaRun,
   type IQaTestResult,
   type QaArtifactKind,
@@ -72,6 +73,9 @@ export interface QaFacets {
   tenants: string[];
   envs: string[];
   branches: string[];
+  triggers: string[];
+  /** Metric kinds the product has ever reported, so the page can leave out charts that never apply. */
+  metricKinds: QaMetric['kind'][];
 }
 
 export interface QaRunSummary {
@@ -91,9 +95,26 @@ export interface QaRunSummary {
   sha: string;
 }
 
+export interface QaGroupTotal {
+  runs: number;
+  /** Runs isFailingRun (app/components/QaStatus/runGroups.ts) counts as failing. */
+  failed: number;
+}
+
+/** Every run in the filters for one calendar day of the viewer's timezone, not just the loaded pages. */
+export interface QaDayTotal extends QaGroupTotal {
+  /** `YYYY-MM-DD`, matching localDayKey in app/components/QaStatus/runGroups.ts. */
+  day: string;
+  suites: (QaGroupTotal & { suite: string })[];
+}
+
 export interface QaRunPage {
   runs: QaRunSummary[];
   nextBefore?: string;
+  /** ObjectId tie-breaker when more runs share nextBefore's timestamp. */
+  nextBeforeId?: string;
+  /** First page only (no `before`), so the day headers can show whole-day counts. Newest day first. */
+  dayTotals?: QaDayTotal[];
 }
 
 export interface QaTile {
@@ -202,12 +223,15 @@ const normalizedStrings = (values: unknown[]): string[] =>
 
 const strings = (values: unknown[]): string[] => normalizedStrings(values).slice(0, 200);
 
+const METRIC_KINDS = QaMetricSchema.shape.kind.options;
+
 function runMatch(f: QaFilters): Record<string, unknown> {
   return {
     product: f.product,
     branch: f.branch,
     ...(f.tenant ? { tenant: f.tenant } : {}),
     ...(f.env ? { env: f.env } : {}),
+    ...(f.trigger ? { trigger: f.trigger } : {}),
   };
 }
 
@@ -232,13 +256,22 @@ function toSummary(run: LeanRun): QaRunSummary {
 
 export async function getQaFacets(product?: string): Promise<QaFacets> {
   const scope = product ? { product } : {};
-  const [products, tenants, envs, branches] = await Promise.all([
+  const [products, tenants, envs, branches, triggers, metricKinds] = await Promise.all([
     QaRun.distinct('product'),
     QaRun.distinct('tenant', scope),
     QaRun.distinct('env', scope),
     QaRun.distinct('branch', scope),
+    QaRun.distinct('trigger', scope),
+    QaRun.distinct('metrics.kind', scope),
   ]);
-  return { products: strings(products), tenants: strings(tenants), envs: strings(envs), branches: strings(branches) };
+  return {
+    products: strings(products),
+    tenants: strings(tenants),
+    envs: strings(envs),
+    branches: strings(branches),
+    triggers: strings(triggers),
+    metricKinds: METRIC_KINDS.filter(k => metricKinds.includes(k)),
+  };
 }
 
 export async function getQaOverview(f: QaFilters): Promise<QaOverview> {
@@ -251,10 +284,11 @@ export async function getQaOverview(f: QaFilters): Promise<QaOverview> {
   ]);
   const tiles = await Promise.all(
     latest.map(async ({ run }): Promise<QaTile> => {
+      // The streak follows the trigger filter, so it never counts runs the filtered list hides.
       const history =
         run.status === 'passed'
           ? []
-          : await QaRun.find(stateKeyFilter(run))
+          : await QaRun.find({ ...stateKeyFilter(run), ...(f.trigger ? { trigger: f.trigger } : {}) })
               .sort({ startedAt: -1 })
               .limit(STREAK_LOOKBACK)
               .select('status startedAt')
@@ -354,23 +388,93 @@ export async function getQaSummary(f: QaSummaryFilters): Promise<QaSummary> {
   };
 }
 
-/**
- * Runs in the filter's date range, newest first. Cursor is `startedAt`; runs sharing the boundary
- * timestamp can be skipped, which is acceptable here.
- */
-export async function listQaRuns(f: QaFilters, opts: { before?: Date; limit?: number } = {}): Promise<QaRunPage> {
+type QaRunPageOptions = { before?: Date; beforeId?: string; limit?: number; timeZone?: string };
+
+async function getQaRunPage(f: QaFilters, opts: QaRunPageOptions): Promise<QaRunPage> {
   const limit = Math.min(opts.limit ?? QA_RUNS_PAGE_SIZE, QA_RUNS_PAGE_SIZE);
-  const end = opts.before && opts.before < f.to ? opts.before : f.to;
-  const runs = await QaRun.find({ ...runMatch(f), startedAt: { $gte: f.from, $lt: end } })
-    .sort({ startedAt: -1 })
-    .limit(limit + 1)
-    .lean<LeanRun[]>();
-  const page = runs.slice(0, limit);
-  const last = page[page.length - 1];
+  const { before, beforeId } = opts;
+  const match = runMatch(f);
+  const end = before && before < f.to ? before : f.to;
+  const runsAt = (startedAt: Date, count: number, belowId?: string) =>
+    QaRun.find({ ...match, startedAt, ...(belowId ? { _id: { $lt: belowId } } : {}) })
+      .sort({ _id: -1 })
+      .limit(count)
+      .lean<LeanRun[]>();
+
+  // A paired cursor still has rows at its exact timestamp. The ordinary range scan uses the
+  // product/startedAt index and only reads older timestamps.
+  const cursorRows =
+    before && beforeId && before >= f.from && before < f.to ? await runsAt(before, limit + 1, beforeId) : [];
+  const earlierRows =
+    cursorRows.length > limit
+      ? []
+      : await QaRun.find({ ...match, startedAt: { $gte: f.from, $lt: end } })
+          .sort({ startedAt: -1 })
+          .limit(limit + 1 - cursorRows.length)
+          .lean<LeanRun[]>();
+  const rows = [...cursorRows, ...earlierRows];
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  if (rows.length <= limit || !last) return { runs: page.map(toSummary) };
+
+  const nextBefore = last.startedAt.toISOString();
+  const boundary = last.startedAt.getTime();
+  if (rows[limit].startedAt.getTime() !== boundary) return { runs: page.map(toSummary), nextBefore };
+  if (cursorRows.length > limit) return { runs: page.map(toSummary), nextBefore, nextBeforeId: String(last._id) };
+
+  // Only sort the exact boundary timestamp by id when the lookahead row shares it.
+  const boundaryStart = page.findIndex(run => run.startedAt.getTime() === boundary);
+  const boundarySlots = limit - boundaryStart;
+  const tied = await runsAt(last.startedAt, boundarySlots + 1);
+  const ordered = [...page.slice(0, boundaryStart), ...tied.slice(0, boundarySlots)];
   return {
-    runs: page.map(toSummary),
-    ...(runs.length > limit && last ? { nextBefore: last.startedAt.toISOString() } : {}),
+    runs: ordered.map(toSummary),
+    // Keep the timestamp cursor usable even if some tied rows disappeared during the two reads.
+    nextBefore,
+    ...(tied.length > boundarySlots ? { nextBeforeId: String(tied[boundarySlots - 1]._id) } : {}),
   };
+}
+
+/** Runs in the filter's date range, newest first, plus whole-range totals on the first page. */
+export async function listQaRuns(f: QaFilters, opts: QaRunPageOptions = {}): Promise<QaRunPage> {
+  const [page, dayTotals] = await Promise.all([
+    getQaRunPage(f, opts),
+    opts.before ? undefined : getQaDayTotals(f, opts.timeZone ?? 'UTC'),
+  ]);
+  return { ...page, ...(dayTotals ? { dayTotals } : {}) };
+}
+
+/** Run and failing-run counts per day and suite over the whole filter range, grouped in `timeZone` (IANA). */
+export async function getQaDayTotals(f: QaFilters, timeZone: string): Promise<QaDayTotal[]> {
+  const grouped = await QaRun.aggregate<{ _id: { day: string; suite: string }; runs: number; failed: number }>([
+    { $match: { ...runMatch(f), startedAt: { $gte: f.from, $lt: f.to } } },
+    {
+      $group: {
+        _id: {
+          day: { $dateToString: { format: '%Y-%m-%d', date: '$startedAt', timezone: timeZone } },
+          suite: '$suite',
+        },
+        runs: { $sum: 1 },
+        // Same rule as isFailingRun in app/components/QaStatus/runGroups.ts; keep the two in sync.
+        failed: {
+          $sum: { $cond: [{ $or: [{ $gt: ['$counts.failed', 0] }, { $eq: ['$status', 'failed'] }] }, 1, 0] },
+        },
+      },
+    },
+  ]);
+  const days = new Map<string, QaDayTotal>();
+  for (const g of grouped) {
+    let day = days.get(g._id.day);
+    if (!day) {
+      day = { day: g._id.day, runs: 0, failed: 0, suites: [] };
+      days.set(g._id.day, day);
+    }
+    day.runs += g.runs;
+    day.failed += g.failed;
+    day.suites.push({ suite: g._id.suite, runs: g.runs, failed: g.failed });
+  }
+  for (const day of days.values()) day.suites.sort((a, b) => a.suite.localeCompare(b.suite));
+  return [...days.values()].sort((a, b) => b.day.localeCompare(a.day));
 }
 
 async function mediaView(

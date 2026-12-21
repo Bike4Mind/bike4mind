@@ -13,7 +13,8 @@ export default nextRouteForContract(getCompletionRunEvaluationContract, {
     req.validatedParams.runId,
     await resolveCompletionRunCaller(
       { userId: req.user.id, apiKeyInfo: req.apiKeyInfo },
-      req.validatedQuery.organization_id
+      req.validatedQuery.organization_id,
+      null
     )
   );
   if (!run.evaluation) throw new NotFoundError('Evaluation run not found.', { errorCode: 'run_not_found' });

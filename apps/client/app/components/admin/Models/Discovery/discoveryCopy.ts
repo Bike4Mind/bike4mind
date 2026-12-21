@@ -208,6 +208,13 @@ export const signalCopy = (signal: string): string => SIGNAL_COPY[signal] ?? sig
 
 export const lifecycleWord = (status: string | undefined): string => (status ? capitalize(status) : 'None');
 
+/**
+ * The status an Accept records, resolved as the accept route and AcceptSuggestionDialog resolve it: a
+ * successor-only suggestion carries no status, so the status in force stays (deprecated when none is held).
+ */
+export const suggestedStatusLabel = (suggested: string | undefined, current: string | undefined): string =>
+  suggested ? lifecycleWord(suggested) : `${lifecycleWord(current ?? 'deprecated')} (unchanged)`;
+
 const STATUS_COPY: Record<AdminModelStatus, { label: string; tone: AdminStatusTone }> = {
   listed: { label: 'Listed', tone: 'good' },
   limited: { label: 'Limited', tone: 'neutral' },

@@ -1,6 +1,6 @@
-import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, ResourceTemplate } from '@modelcontextprotocol/server';
 import { AGENT_QUEST_ID, AGENT_QUEST_MANIFEST, AGENT_QUEST_MCP_URI } from '@bike4mind/common';
-import type { B4mApiClient, RawArtifact, RawFile, RawNotebook, RawProject } from './b4mApiClient.js';
+import type { B4mApiClient, RawArtifact, RawFile, RawProject } from './b4mApiClient.js';
 import { mapApiError } from './b4mApiClient.js';
 import { logger } from '../utils/Logger.js';
 
@@ -121,23 +121,12 @@ function registerAgentQuest(server: McpServer): void {
 }
 
 /**
- * Register the Bike4Mind MCP resources: the four templates below, each served as
+ * Register the Bike4Mind MCP resources: the three templates below, each served as
  * application/json and backed by its REST list/read pair, plus the credential-free
- * `b4m://agent-quest` manifest.
+ * `b4m://agent-quest` manifest. `b4m://notebook/{id}` is registered by @bike4mind/mcp-server.
  */
 export function registerResources(server: McpServer, client: B4mApiClient): void {
   registerAgentQuest(server);
-
-  registerJsonResource<RawNotebook>(server, client, {
-    name: 'notebook',
-    title: 'Notebook',
-    description: 'A Bike4Mind notebook (session)',
-    scope: 'notebooks:read',
-    list: async () => (await client.listNotebooks({ limit: LIST_LIMIT })).data,
-    id: n => n.id,
-    label: n => n.name,
-    read: id => client.getNotebook(id),
-  });
 
   registerJsonResource<RawFile>(server, client, {
     name: 'file',

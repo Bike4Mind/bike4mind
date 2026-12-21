@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import { WORKSPACE_SURFACES } from '@bike4mind/common';
+
 import { getThemeConfig } from '@client/app/utils/themes';
 
 /**
@@ -63,12 +63,19 @@ vi.mock('..', () => ({
 }));
 
 import NotebookSideNav from './index';
+import { SCROLLBAR_HIDE_DELAY_MS } from './autoHideScrollbar';
+import { premiumWorkspaceSurfaces } from '@client/__tests__/fixtures/workspaceSurfaces';
+
+vi.mock(
+  '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated',
+  () => import('@client/__tests__/fixtures/workspaceSurfaces')
+);
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
 // Found by shape rather than by name, so the hosting cases follow whichever workspace the registry
 // carries rather than pinning one overlay's surface into core's tests.
-const workspace = WORKSPACE_SURFACES.find(surface => surface.id !== null);
+const workspace = premiumWorkspaceSurfaces.find(surface => surface.id !== null);
 if (!workspace?.id) throw new Error('expected a registered workspace');
 
 function renderAt(
@@ -215,5 +222,25 @@ describe('NotebookSideNav coach cover', () => {
   it('leaves the closed drawer on a phone unmarked', () => {
     at(true, true, false);
     expect(cover()).toBeNull();
+  });
+});
+
+describe('sidebar scrollbar visibility', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['default body', '/other', () => screen.getByTestId('sidenav-default-body')],
+    ['overlay body', '/alpha', () => screen.getByTestId('overlay-alpha')],
+  ])('marks the shell while the %s scrolls, then clears it', (_name, path, body) => {
+    vi.useFakeTimers();
+    renderAt(path, TWO);
+    const shell = screen.getByTestId('sidenav-scroll-shell');
+    expect(shell.hasAttribute('data-scrolling')).toBe(false);
+
+    fireEvent.scroll(body());
+    expect(shell.hasAttribute('data-scrolling')).toBe(true);
+
+    act(() => vi.advanceTimersByTime(SCROLLBAR_HIDE_DELAY_MS));
+    expect(shell.hasAttribute('data-scrolling')).toBe(false);
   });
 });

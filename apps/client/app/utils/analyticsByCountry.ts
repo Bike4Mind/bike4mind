@@ -12,9 +12,10 @@ import {
  * Admin Analytics "By country": query and response shared by the route
  * (pages/api/admin/analytics/by-country.ts), its server module (server/analytics/analyticsByCountry.ts)
  * and the page. Counts come from the `byCountry` field of the nightly analytics_daily rows, over the
- * same external accounts as the Active users and New signups tiles, so they sum to those tiles.
+ * same external accounts as the Active users and New signups tiles, so they sum to those tiles. Paying
+ * customers count paying subscriptions by their payer's country (the subscriber, or an org's owner).
  */
-export const ANALYTICS_COUNTRY_MEASURES = ['active', 'signups'] as const;
+export const ANALYTICS_COUNTRY_MEASURES = ['active', 'signups', 'paying'] as const;
 export type AnalyticsCountryMeasure = (typeof ANALYTICS_COUNTRY_MEASURES)[number];
 
 /** Must match ANALYTICS_UNKNOWN_COUNTRY in packages/database AnalyticsDailyModel.ts. */
@@ -51,7 +52,10 @@ export type AnalyticsByCountry = {
   window: AnalyticsOverview['window'];
   measure: AnalyticsCountryMeasure;
   signupsMode: AnalyticsSignupsMode;
-  /** Active users: the day whose 28-day MAU is split, the same day the Active users (MAU) tile reads. */
+  /**
+   * Active users: the day whose 28-day MAU is split, the same day the Active users (MAU) tile reads.
+   * Paying customers: the last day in the range with a paying snapshot. Null for new signups.
+   */
   asOfDay: string | null;
   /** Sum over every country including Unknown; null when the range has no country counts yet. */
   total: number | null;

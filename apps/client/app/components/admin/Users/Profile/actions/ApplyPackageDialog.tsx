@@ -9,7 +9,7 @@ import GrantPackageSelect from '../../../InviteCenter/shared/GrantPackageSelect'
 import type { ProfileDialogProps } from './profileActions';
 import { displayName } from '../userProfileModel';
 
-/** Gives an existing account a package's tags, storage, landing and credits, once per package. */
+/** Gives an existing account a package's entitlements, tags, storage, landing and credits, once per package. */
 export const ApplyPackageDialog: React.FC<ProfileDialogProps> = ({ user, onClose }) => {
   const queryClient = useQueryClient();
   const apply = useApplyPackageToExistingUser();
@@ -38,7 +38,7 @@ export const ApplyPackageDialog: React.FC<ProfileDialogProps> = ({ user, onClose
       open
       onClose={onClose}
       title="Apply package"
-      description={`Gives ${displayName(user)} the package's tags, storage, landing page and credits. A user can redeem a package once.`}
+      description={`Gives ${displayName(user)} the package's entitlements, tags, storage, landing page and credits. A user can redeem a package once.`}
       reasonPresets={ADMIN_REASON_PRESETS.grantPackage}
       confirmLabel="Apply package"
       blockedReason={packageId ? null : 'Pick a package to apply.'}
@@ -46,7 +46,7 @@ export const ApplyPackageDialog: React.FC<ProfileDialogProps> = ({ user, onClose
       onConfirm={handleConfirm}
       data-testid="apply-package-dialog"
     >
-      <GrantPackageSelect value={packageId} onChange={setPackageId} testId="apply-package-select" />
+      <GrantPackageSelect value={packageId} onChange={setPackageId} testId="apply-package-select" required />
       {error && (
         <Alert color="danger" data-testid="apply-package-error">
           {error}

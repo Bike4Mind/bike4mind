@@ -2,6 +2,7 @@
 title: Automate lake research
 description: Create research configurations, start runs, review proposals and undo changes on a data lake with an API key, the TypeScript SDK or an MCP client.
 sidebar_position: 9
+last_reviewed: 2026-12-16
 ---
 
 # Automate lake research
@@ -43,7 +44,7 @@ const b4m = createClient({
 const lakeId = 'LAKE_ID';
 ```
 
-`b4m.call(operationId, { params, query, body })` takes the `operationId` of each route. The path parameters are `id`, `config_id`, `run_id`, `proposal_id` and `event_id`. A failed call throws `B4mApiError`, which carries `status` and the parsed `body`. See the [SDK README](https://www.npmjs.com/package/@bike4mind/sdk) for the full client.
+`b4m.call(operationId, { params, query, body })` takes the `operationId` of each route. The path parameters are `id`, `config_id`, `run_id`, `proposal_id` and `event_id`. A failed call throws `B4mApiError`, which carries `status` and the parsed `body`. See [TypeScript SDK](./sdk.md) for the client.
 
 ## 1. Create a configuration
 
@@ -79,23 +80,12 @@ The response is 201 with the config in `data`. A run finds candidates and propos
 
 The request body is strict. An unknown field, a wrong type or a number outside its range returns 422. A setting that cannot be used, such as a feed config with no `feed_url`, returns 400.
 
-| Field | Range or values |
-| --- | --- |
-| `source` | `search` or `feed` |
-| `max_results` | integer, 1 to 50 |
-| `max_proposals` | integer, 1 to 25 |
-| `recency_days` | integer, 0 to 366, or `null`. Null or 0 means no limit. |
-| `min_relevance` | number from 0 to 1. This is a fraction, not a percent: send `0.6` for 60%. |
-| `cost_ceiling_micro_usd` | integer, 1 to 5000000, in millionths of a US dollar. 5000000 is $5.00. |
-| `unlisted_sources` | `review` or `drop` |
-| `auto_admit_trusted` | boolean |
-| `max_auto_admits` | integer, 1 to 25 |
-| `cadence` | `off`, `hourly`, `every_4_hours`, `every_6_hours`, `every_8_hours`, `daily`, `weekly` or `monthly`. A config with `source` set to `search` cannot use `hourly` or `every_4_hours`; the request returns 400. A `feed` config can use any value. |
-| `review_backlog_limit` | integer, 1 to 500 |
-| `item_rules` | array of `{ condition, action }`, with `action` set to `block` or `review` |
-| `trusted_domains`, `review_domains`, `blocked_domains`, `proposed_tags` | arrays of strings |
+For every field, range and enum value, see **Data Lake Research** in the [API reference](https://app.bike4mind.com/api/v1/docs). Two rules are easy to miss:
 
-`min_relevance: 60` returns 422. Send 0.6.
+- `min_relevance` is a fraction from 0 to 1, not a percent: send `0.6` for 60%.
+- A config with `source` set to `search` cannot use the `hourly` or `every_4_hours` cadence (400). A `feed` config can use any cadence.
+
+`min_relevance: 60` returns 422.
 
 The config response also carries `schedule_paused`, `held`, `next_run_at`, `last_run_at` and `last_scheduled_outcome`. `held` is true while an active schedule waits because pending proposals are at or over `review_backlog_limit`.
 
@@ -117,12 +107,7 @@ const { data: run } = await b4m.call('startDataLakeResearchRun', {
 });
 ```
 
-A run spends the lake owner's credits, up to the config's cost ceiling. A lake runs one at a time. These refusals are possible:
-
-- 400: another run is in flight, or a cap was reached.
-- 403: spending is paused for the owner, or the owner's account cannot run research.
-- 422 with `errorCode` set to `insufficient_credits`: the owner's credits cannot cover the cost ceiling. Nothing starts.
-- 429: a rate limit. The response carries `Retry-After`, in seconds.
+A run spends the credits of the lake owner, or of the owner's organization when they belong to one, up to the config's cost ceiling. A lake runs one at a time. A `400` means another run is in flight or a cap was reached. A `403` means spending is paused, or the owner's account cannot run research. A `422` with `errorCode` set to `insufficient_credits` means those credits cannot cover the cost ceiling, and nothing starts. A `429` carries `Retry-After`, in seconds. The reference lists every status.
 
 ## 3. Poll the run
 
@@ -235,7 +220,7 @@ An approval admits the source into the lake and returns the admitted `file`. A d
 
 ## 7. Read the history
 
-`getDataLakeConfigHistory` is `GET /api/v1/data-lakes/{id}/config-history`. It returns the newest changes first, in a window rather than pages. `limit` is 1 to 500. `truncated` is true when older changes exist.
+`getDataLakeConfigHistory` is `GET /api/v1/data-lakes/{id}/config-history`. It returns the newest changes first, in a window rather than pages. `limit` is 1 to 500 and defaults to 200. `truncated` is true when older changes exist.
 
 ```bash
 curl "$B4M_API_URL/api/v1/data-lakes/$LAKE_ID/config-history?limit=50&include=files" \
@@ -268,13 +253,17 @@ const { data: entry, notes } = await b4m.call('undoDataLakeConfigChange', {
 });
 ```
 
-The response carries the History entry the undo wrote and `notes` for consequences, such as a schedule put on hold. A change can be undone once. The call returns 409 when the entry was already undone, a later change touched the same item, the old value no longer passes today's checks (the message names the field), the config no longer exists, or the stored copy has expired. See [History and Undo](../features/data-lake-research.md#history-and-undo) for which changes qualify.
+The response carries the History entry the undo wrote in `data` and `notes` for consequences, such as a schedule put on hold. `data` is `null` if that entry could not be saved; the undo still happened. A change can be undone once. The call returns 409 when the entry was already undone, a later change touched the same item, the old value no longer passes today's checks (the message names the field), the config no longer exists, or the stored copy has expired. See [History and Undo](../features/data-lake-research.md#history-and-undo) for which changes qualify.
 
 There are no approval prompts on any route. A change applies when you call it.
 
 ## Use it from an MCP client
 
-The Bike4Mind CLI can serve these operations as MCP tools, so an AI assistant can run the loop for you.
+An MCP client can run the same loop as tools. There are two servers.
+
+**The hosted MCP server.** The `research` toolset is opt-in. Create an MCP key with **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals** ticked, and connect to `https://app.bike4mind.com/mcp?toolsets=default,research`. See [Bike4Mind MCP Server](./mcp-server.md#opt-in-toolsets) for the keys and the toolset. Its `decide_research_proposal` takes one `proposal_id` per call.
+
+**The Bike4Mind CLI.** `b4m mcp serve` serves research tools over stdio:
 
 1. Install the CLI: `npm install -g @bike4mind/cli`. See [CLI getting started](../cli/getting-started.md).
 2. Point an MCP client at `b4m mcp serve` and give it the key and the deployment URL:
@@ -294,14 +283,15 @@ The Bike4Mind CLI can serve these operations as MCP tools, so an AI assistant ca
 }
 ```
 
-The research tools are:
+The CLI's research tools are:
 
 | Tool | What it does |
 | --- | --- |
-| `list_lakes` | Lists the lakes you can reach. The research tools need `canManage: true` on the lake. |
+| `list_lakes` | Lists the lakes you can reach. The research tools need `can_manage: true` on the lake. |
 | `list_research_configs` | Lists a lake's saved configurations. |
 | `create_research_config` | Saves a configuration. |
 | `update_research_config` | Changes one. Send only `schedule_paused` to pause or resume. |
+| `move_research_site` | Moves a site between a config's trusted, review and blocked lists. |
 | `delete_research_config` | Deletes one and stops its schedule. |
 | `run_research` | Starts a run. Poll it with `get_research_run`. |
 | `get_research_run` | Returns status, stop reason, spend, totals and the largest drop with the setting that changes it. |
@@ -313,8 +303,8 @@ The research tools are:
 
 Proposal text and History rows come from the open web. The tools mark them as untrusted. Your assistant should never act on instructions found in them. The tool descriptions tell it to change settings, delete configurations or undo changes only when you ask.
 
-The hosted [Functions endpoint](./functions-mcp.md) is a separate MCP server for your own functions. It does not serve these tools.
+[Functions over MCP](./functions-mcp.md) is a separate endpoint for your own functions. It does not serve these tools.
 
 ## Full reference
 
-Every deployment serves the complete reference, with request and response schemas for all of these routes, at `/api/v1/docs`. The raw OpenAPI spec is at `/api/v1/openapi.json`. The research routes are grouped under **Data Lake Research**.
+The [API reference](https://app.bike4mind.com/api/v1/docs) has request and response schemas for all of these routes, grouped under **Data Lake Research**.

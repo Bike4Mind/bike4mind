@@ -1,5 +1,11 @@
 # @bike4mind/resource
 
+## 3.8.1
+
+### Patch Changes
+
+- [#10060](https://github.com/Bike4Mind/bike4mind/pull/10060) [`9ef7ae3`](https://github.com/Bike4Mind/bike4mind/commit/9ef7ae3951e67f3f6dfdca484e8c3caa32fc5779) Thanks [@poysama](https://github.com/poysama)! - remove the cloud baseline scan
+
 ## 3.8.0
 
 ### Minor Changes

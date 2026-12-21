@@ -15,13 +15,17 @@ const harness = vi.hoisted(() => {
     sessionStatuses: vi.fn<() => ChatSessionStatusEvent[]>(() => []),
     registerUpdates: vi.fn<(deps: UpdateDeps) => void>(),
     showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })),
-    cookies: { clearOnQuit: shutdown() },
+    clearCookiesOnQuit: shutdown(),
+    purgeTemporarySessions: shutdown(),
     spareWorktrees: { dispose: shutdown() },
     stopLocalServers: shutdown(),
     initialize: shutdown(),
     runLiveEvaluation: vi.fn(async () => undefined),
     quit: vi.fn(),
+    exit: vi.fn(),
     windows: [] as EventEmitter[],
+    defaultSession: {},
+    installCaptureGrant: vi.fn<(session: unknown, isAppRenderer: (id: number) => boolean) => void>(),
   };
 });
 
@@ -37,6 +41,7 @@ vi.mock('electron', async () => {
       isPackaged: true,
       getVersion: () => '0.0.0',
       quit: harness.quit,
+      exit: harness.exit,
     }),
     BrowserWindow: class extends EventEmitter {
       constructor() {
@@ -58,11 +63,13 @@ vi.mock('electron', async () => {
       off: vi.fn(),
     },
     screen: { getAllDisplays: () => [] },
+    session: { defaultSession: harness.defaultSession },
     shell: {},
     dialog: { showMessageBox: harness.showMessageBox },
   };
 });
 vi.mock('./account', () => ({ registerAccount: vi.fn() }));
+vi.mock('./dictation/captureGrant', () => ({ installCaptureGrant: harness.installCaptureGrant }));
 vi.mock('./auth', () => ({
   registerAuth: () => ({ getState: () => ({}), initialize: harness.initialize }),
   onAuthStateChanged: vi.fn(),
@@ -124,11 +131,11 @@ vi.mock('./localHost', () => ({ registerLocalHost: () => ({ sessions: { dispose:
 vi.mock('./host/remote/registerSshHosts', () => ({ registerSshHosts: () => ({ dispose: vi.fn() }) }));
 vi.mock('./chat', () => ({
   registerChat: () => ({
-    service: { sessionStatuses: harness.sessionStatuses },
+    service: { sessionStatuses: harness.sessionStatuses, purgeTemporarySessions: harness.purgeTemporarySessions },
     background: harness.background,
     mcp: harness.mcp,
     modelServers: harness.modelServers,
-    browser: { cookies: harness.cookies },
+    browser: { clearCookiesOnQuit: harness.clearCookiesOnQuit },
     spareWorktrees: harness.spareWorktrees,
     stopLocalServers: harness.stopLocalServers,
     claudeImport: { start: vi.fn() },
@@ -143,9 +150,10 @@ const cleanupTasks = [
   harness.background.shutdown,
   harness.mcp.shutdown,
   harness.terminals.shutdown,
-  harness.cookies.clearOnQuit,
+  harness.clearCookiesOnQuit,
   harness.spareWorktrees.dispose,
   harness.stopLocalServers,
+  harness.purgeTemporarySessions,
 ];
 const originalPlatform = process.platform;
 
@@ -153,9 +161,11 @@ describe('application quit', () => {
   beforeEach(async () => {
     vi.resetModules();
     harness.quit.mockReset();
+    harness.exit.mockReset();
     harness.initialize.mockReset().mockResolvedValue(undefined);
     harness.runLiveEvaluation.mockReset().mockResolvedValue(undefined);
     harness.windows.length = 0;
+    harness.installCaptureGrant.mockReset();
     harness.sessionStatuses.mockReset().mockReturnValue([]);
     harness.registerUpdates.mockReset();
     harness.showMessageBox.mockReset().mockResolvedValue({ response: 0, checkboxChecked: false });
@@ -186,6 +196,15 @@ describe('application quit', () => {
     return event;
   }
 
+  it('narrows microphone capture on the default session to the app windows', async () => {
+    expect(harness.installCaptureGrant).toHaveBeenCalledOnce();
+    const [session, isAppRenderer] = harness.installCaptureGrant.mock.calls[0];
+    const { id } = (harness.windows[0] as unknown as { webContents: { id: number } }).webContents;
+    expect(session).toBe(harness.defaultSession);
+    expect(isAppRenderer(id)).toBe(true);
+    expect(isAppRenderer(id + 100)).toBe(false);
+  });
+
   it('restores authentication before bootstrapping with evaluation disabled', async () => {
     await vi.waitFor(() => expect(harness.runLiveEvaluation).toHaveBeenCalledOnce());
     expect(harness.initialize).toHaveBeenCalledOnce();
@@ -200,6 +219,25 @@ describe('application quit', () => {
       harness.runLiveEvaluation.mock.invocationCallOrder[0]
     );
     expect(harness.quit).not.toHaveBeenCalled();
+  });
+
+  it('exits non-zero once an opted-in live evaluation is refused, and never when not opted in', async () => {
+    expect(harness.exit).not.toHaveBeenCalled();
+    vi.resetModules();
+    harness.runLiveEvaluation.mockResolvedValue({
+      status: 'server-administrative-authorization-required',
+      reason: 'Add the account to the allowlist.',
+    } as never);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const argv = process.argv;
+    process.argv = [...argv, '--controlled-cost-evaluation-live'];
+    try {
+      await import('./index');
+      await vi.waitFor(() => expect(harness.exit).toHaveBeenCalledWith(1));
+    } finally {
+      process.argv = argv;
+    }
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Add the account to the allowlist.'));
   });
 
   it('resumes a single quit on a new event-loop turn after cleanup', async () => {

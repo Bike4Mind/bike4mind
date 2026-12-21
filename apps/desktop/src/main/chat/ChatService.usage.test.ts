@@ -750,6 +750,18 @@ describe('runBudget', () => {
       streams[index].write(frame('[DONE]'));
     };
     const lastReply = async (id: string) => (await store.get(id))?.messages.at(-1);
+    const lastAssistantReply = async (id: string) =>
+      (await store.get(id))?.messages.findLast(message => message.role === 'assistant');
+    // A user-typed turn in an agent child reports to its parent after the child is idle, so the
+    // parent's transcript is not settled until that report lands.
+    const parentHeardOfChildTurn = (parentId: string) =>
+      vi.waitUntil(
+        async () =>
+          (await store.get(parentId))?.messages.some(
+            message => message.role === 'user' && String(message.content).includes('took this turn')
+          ),
+        { timeout: 5000, interval: 5 }
+      );
     const policyOf = async (id: string) => (await store.get(id))?.orchestrationPolicy;
     const budgeted = async (credits = 500) => {
       const root = await created();
@@ -796,6 +808,23 @@ describe('runBudget', () => {
       expect((await policyOf(root.id))?.budgetPaused).toBe(true);
       // The user's prompt is kept, so the task's progress is intact for the resume.
       expect((await store.get(root.id))?.messages.some(message => message.content === 'Plan the work')).toBe(true);
+    });
+
+    it('points an already-started unbudgeted run to the budget prompt setting', async () => {
+      const root = await created();
+      await service.setSessionOrchestrate(root.id, true);
+      await service.send(root.id, 'Plan the work');
+      await waitStream(0);
+      finish(0);
+      await idle(root.id);
+
+      expect((await policyOf(root.id))?.serverRunId).toBe(RUN_A);
+      await expect(service.raiseRunBudget(root.id, 1500)).resolves.toEqual({
+        ok: false,
+        error:
+          'This run started without a budget. Enable "Ask for a credit budget" in Settings > Agents and code, then turn Orchestrate off and on.',
+      });
+      expect(raise).not.toHaveBeenCalled();
     });
 
     it('refuses later turns of a paused run locally, with no request', async () => {
@@ -859,8 +888,9 @@ describe('runBudget', () => {
       await idle(root.id);
       await service.send(worker.id, 'Worker turn after relaunch');
       await idle(worker.id);
+      await parentHeardOfChildTurn(root.id);
       expect(completions).toHaveBeenCalledTimes(1);
-      expect((await lastReply(root.id))?.stopReason).toBe(RUN_BUDGET_STOP);
+      expect((await lastAssistantReply(root.id))?.stopReason).toBe(RUN_BUDGET_STOP);
       expect((await lastReply(worker.id))?.stopReason).toBe(RUN_BUDGET_STOP);
 
       await expect(service.raiseRunBudget(root.id, 1500)).resolves.toMatchObject({ ok: true });

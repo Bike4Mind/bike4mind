@@ -40,8 +40,9 @@ const QaStatusPage: FC = () => {
 
   const onChange = (patch: Partial<QaStatusSearch>) =>
     navigate({ from: '/admin/qa', to: '/admin/qa', search: prev => ({ ...prev, ...patch }) });
-  const openRun = (id: string) => navigate({ to: '/admin/qa/runs/$id', params: { id } });
-  const openTest = (testKey: string) => navigate({ to: '/admin/qa/tests/$testKey', params: { testKey } });
+  // Detail pages keep the filters so their Back to status link can restore them.
+  const openRun = (id: string) => navigate({ to: '/admin/qa/runs/$id', params: { id }, search });
+  const openTest = (testKey: string) => navigate({ to: '/admin/qa/tests/$testKey', params: { testKey }, search });
 
   return (
     <Box>
@@ -67,7 +68,11 @@ const QaStatusPage: FC = () => {
         {overview.data && (
           <>
             <StatusTiles tiles={overview.data.tiles} onOpenRun={openRun} />
-            <StatusCharts series={overview.data.series} range={chartRangeFor(resolveRange(effective))} />
+            <StatusCharts
+              series={overview.data.series}
+              range={chartRangeFor(resolveRange(effective))}
+              metricKinds={facets.data?.metricKinds}
+            />
             <FlakyTable rows={overview.data.flaky} onOpenTest={openTest} />
           </>
         )}
@@ -78,6 +83,7 @@ const QaStatusPage: FC = () => {
             renderExpanded={run => <RunExpanded runId={run.id} onOpenTest={openTest} />}
             hasMore={Boolean(runs.hasNextPage)}
             onLoadMore={() => runs.fetchNextPage()}
+            dayTotals={runs.data?.pages[0]?.dayTotals}
           />
         )}
       </Stack>

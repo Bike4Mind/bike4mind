@@ -1,3 +1,4 @@
+import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { adminApi } from '@server/middlewares/adminApi';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -14,6 +15,7 @@ import {
   getExpiredCatalogModels,
   getExpiringModels,
   resolveCatalogRecords,
+  seededModelIds,
 } from '@bike4mind/llm-adapters';
 import { modelDiscoveryService } from '@bike4mind/services';
 import { modelReferenceReport } from '@bike4mind/server-utils/modelDiscovery/modelReferenceReport';
@@ -21,6 +23,7 @@ import { bumpModelListRevision } from '@bike4mind/server-utils/modelDiscovery/mo
 import { ApiKeyScope, LIFECYCLE_STATUSES, toPerMTokRate, type IModelPrice, type PerMTokRate } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { requireFullAdmin } from '@server/admin/models/requireFullAdmin';
+import { loadAdminModelRows } from '@server/admin/models/adminModelList';
 
 /**
  * Deprecation queue and lifecycle report (spec sec 5.10 / 7).
@@ -31,9 +34,12 @@ import { requireFullAdmin } from '@server/admin/models/requireFullAdmin';
  *         only the queue and the rates that price it, read from the database
  *         alone: no provider is asked.
  * POST -> settle one queue item: 'dismiss' records the verdict, 'accept'
- *         appends an operator lifecycle row and then records it. An accept
- *         whose successor fails the auto-remap constraints answers 409 with the
- *         blocker list until the operator re-sends acknowledgeBlockers.
+ *         appends an operator lifecycle row and then records it. 'edit' appends
+ *         an operator lifecycle row at any time, suggestion or not. An accept or
+ *         edit whose successor fails the auto-remap constraints answers 409 with
+ *         the blocker list until the operator re-sends acknowledgeBlockers. An
+ *         edit whose loaded lifecycle is no longer in force answers 409
+ *         'lifecycle-changed'.
  *
  * The expired view reads catalog lifecycle rather than getAvailableModels,
  * whose deprecation filter is precisely what hides these models - which is why
@@ -43,6 +49,13 @@ import { requireFullAdmin } from '@server/admin/models/requireFullAdmin';
 /** Lifecycle statuses a row may carry; a suggestion outside them cannot be appended. */
 /** The catalog's date format. A docs parser can produce anything, and the append throws on it. */
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The shape check passes 2026-13-45 and 2026-02-31; only a real calendar day survives a round trip. */
+function isCalendarDate(value: string): boolean {
+  if (!CALENDAR_DATE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
 
 /**
  * The rates the queue prices successors against, per MTok for display. Read
@@ -106,6 +119,242 @@ const ResolveBody = z.object({
    */
   acknowledgeBlockers: z.boolean().optional(),
 });
+
+type LifecycleStatus = (typeof LIFECYCLE_STATUSES)[number];
+type CatalogRows = Awaited<ReturnType<typeof modelCatalogRepository.rowsInForce>>;
+
+/** What an operator lifecycle write is checked against: the merged list, the catalog and prices in force. */
+async function lifecycleInputs() {
+  const [live, rows, priceRows] = await Promise.all([
+    getAvailableModels(null, { includePrivate: true }),
+    modelCatalogRepository.rowsInForce(),
+    modelPriceRepository.rowsInForce(),
+  ]);
+  return { live, rows, priceRows };
+}
+
+/**
+ * The write shared by accept and edit: validates the dates and the successor, answers the 409 when the successor
+ * fails the auto-remap clauses (and returns null), else appends the operator row and refreshes model lists.
+ */
+async function writeOperatorLifecycle(
+  req: Request,
+  res: Response,
+  {
+    modelId,
+    status,
+    deprecationDate,
+    retirementDate,
+    replacedBy,
+    note,
+    acknowledgeBlockers,
+    checkBlockers,
+    current,
+    live,
+    rows,
+    priceRows,
+  }: {
+    modelId: string;
+    status: LifecycleStatus;
+    deprecationDate: string | undefined;
+    retirementDate: string | undefined;
+    replacedBy: string | undefined;
+    note: string;
+    acknowledgeBlockers: boolean | undefined;
+    /** False skips verifyReplacement; the reference check still runs on any successor. */
+    checkBlockers: boolean;
+    current: ReturnType<ReturnType<typeof catalogLifecycles>['get']>;
+    live: Awaited<ReturnType<typeof getAvailableModels>>;
+    rows: CatalogRows;
+    priceRows: Awaited<ReturnType<typeof modelPriceRepository.rowsInForce>>;
+  }
+) {
+  const lifecycles = catalogLifecycles(rows);
+  for (const [field, value] of [
+    ['deprecationDate', deprecationDate],
+    ['retirementDate', retirementDate],
+  ] as const) {
+    if (value !== undefined && !isCalendarDate(value)) {
+      throw new BadRequestError(`${field} '${value}' is not a YYYY-MM-DD calendar date`);
+    }
+  }
+
+  if (replacedBy) {
+    // Checked through the report's own predicate so the queue cannot accept
+    // what it would flag.
+    const problem = classifyModelReference(replacedBy, { models: live, lifecycles });
+    if (problem === 'unknown') {
+      throw new BadRequestError(`replacedBy ${replacedBy} is unknown to the merged model list`);
+    }
+    // 'not-invocable' (the catalog knows the id but no configured key lists
+    // it) passes the gate: an operator may accept a successor before its key
+    // exists. The GET report still surfaces it as a stale reference.
+    if (problem && problem !== 'not-invocable') {
+      throw new BadRequestError(`replacedBy ${replacedBy} is ${problem} and cannot replace ${modelId}`);
+    }
+  }
+
+  // The same clauses the automated remap must pass with zero blockers. The
+  // default replacedBy here is whatever a docs parser scraped, so without this
+  // the human path would write - as a sovereign operator row that outranks
+  // every later discovery correction - a successor the automation refused.
+  // Sovereign, but not blind: an override needs the blockers acknowledged.
+  const blockers =
+    replacedBy && checkBlockers
+      ? modelDiscoveryService.verifyReplacement(replacedBy, modelId, {
+          resolvedInForce: resolveCatalogRecords(rows),
+          ratesInForce: modelDiscoveryService.perTokenRatesInForce(priceRows),
+          // One write sunsets one model, and the identity clause
+          // inside verifyReplacement already covers it.
+          sunsetting: new Set([modelId]),
+        })
+      : [];
+  if (blockers.length > 0 && !acknowledgeBlockers) {
+    res.status(409).json({
+      code: 'replacement-blocked',
+      modelId,
+      replacedBy,
+      blockers,
+      details: modelDiscoveryService.describeBlockers(blockers),
+      message: `${replacedBy} fails the auto-remap constraints for ${modelId}; re-submit with acknowledgeBlockers to override.`,
+    });
+    return null;
+  }
+
+  // The override is only auditable if the row itself says what was overruled.
+  const auditNote = blockers.length > 0 ? `${note} [override; acknowledged blockers: ${blockers.join(', ')}]` : note;
+
+  const lifecycle = {
+    status,
+    ...(current?.isSuperseded !== undefined ? { isSuperseded: current.isSuperseded } : {}),
+    ...(deprecationDate ? { deprecationDate } : {}),
+    ...(retirementDate ? { retirementDate } : {}),
+    ...(replacedBy ? { replacedBy } : {}),
+  };
+  const row = await modelCatalogRepository.append({
+    modelId,
+    source: 'operator',
+    patch: { lifecycle },
+    ownedGroups: ['lifecycle'],
+    effectiveFrom: new Date(),
+    // The admin id is the contributor: this row is their decision. An accepted
+    // suggestion's own source is recorded on the discovery state.
+    contributors: [{ group: 'lifecycle', source: req.user.id }],
+    note: auditNote,
+  });
+  // The row is already in force; a failed bump leaves model lists on their TTLs and must not fail the write.
+  await bumpModelListRevision().catch((error: unknown) =>
+    req.logger.warn('[model-deprecation-status] model-list refresh failed', {
+      error: error instanceof Error ? error.message : String(error),
+    })
+  );
+  return { row, blockers, lifecycle };
+}
+
+const EditBody = z.object({
+  modelId: z.string().min(1),
+  action: z.literal('edit'),
+  note: z.string().optional(),
+  status: z.enum(LIFECYCLE_STATUSES),
+  /** null or empty clears the field: the row restates the whole lifecycle. */
+  deprecationDate: z.string().nullable().optional(),
+  retirementDate: z.string().nullable().optional(),
+  replacedBy: z.string().nullable().optional(),
+  acknowledgeBlockers: z.boolean().optional(),
+  /**
+   * The lifecycle the client loaded, as the admin model list showed it. The row restates the whole lifecycle, so a
+   * stale client would silently undo a newer change; any difference from what is in force answers 409.
+   */
+  expected: z.object({
+    status: z.string().nullable().optional(),
+    deprecationDate: z.string().nullable().optional(),
+    retirementDate: z.string().nullable().optional(),
+    replacedBy: z.string().nullable().optional(),
+  }),
+});
+
+const LIFECYCLE_FIELDS = ['status', 'deprecationDate', 'retirementDate', 'replacedBy'] as const;
+
+/**
+ * An operator edit of the lifecycle in force, with or without a discovery suggestion. The client sends the whole
+ * lifecycle prefilled from what is in force, so an untouched field is restated; it is refused when what the client
+ * loaded is no longer in force. A pending suggestion is left alone.
+ */
+async function editLifecycle(req: Request, res: Response) {
+  const parsed = EditBody.safeParse(req.body);
+  if (!parsed.success) throw new BadRequestError(parsed.error.issues[0]?.message ?? 'invalid request');
+  const { modelId, status } = parsed.data;
+  const note = parsed.data.note?.trim() ?? '';
+  if (!note) throw new BadRequestError('note is required: it is the audit trail for this lifecycle change');
+
+  const [{ live, rows, priceRows }, adminRows] = await Promise.all([lifecycleInputs(), loadAdminModelRows()]);
+  // An operator row for an id nothing knows would invent a model.
+  // Adapter literals too: the admin list shows a hidden hardcoded model (past its date, no key here) with Edit enabled.
+  if (
+    !live.some(model => model.id === modelId) &&
+    !resolveCatalogRecords(rows).has(modelId) &&
+    !(await seededModelIds()).has(modelId)
+  ) {
+    throw new BadRequestError(`${modelId} is unknown to the merged model list`);
+  }
+  const current = catalogLifecycles(rows).get(modelId);
+  const cleared = (value: string | null | undefined) => value?.trim() || undefined;
+  const deprecationDate = cleared(parsed.data.deprecationDate);
+  const retirementDate = cleared(parsed.data.retirementDate);
+  const replacedBy = cleared(parsed.data.replacedBy);
+  // What the dialog showed: the admin list's own row, read from the same loader. The live list cannot stand in for
+  // it: it hides models past their date or with no key here, whose admin row still carries adapter dates. The stale
+  // check, blockers and the audit diff all read this view.
+  const shown = adminRows.find(row => row.id === modelId)?.lifecycle;
+
+  const { expected } = parsed.data;
+  if (LIFECYCLE_FIELDS.some(field => cleared(expected[field]) !== (shown?.[field] || undefined))) {
+    return res.status(409).json({
+      code: 'lifecycle-changed',
+      modelId,
+      lifecycle: shown ?? null,
+      message: `${modelId}'s lifecycle changed since it was loaded; reload it and try again.`,
+    });
+  }
+
+  const written = await writeOperatorLifecycle(req, res, {
+    modelId,
+    status,
+    deprecationDate,
+    retirementDate,
+    replacedBy,
+    note,
+    acknowledgeBlockers: parsed.data.acknowledgeBlockers,
+    // A successor already in force was settled when it was set; re-checking it would 409 every date fix.
+    checkBlockers: replacedBy !== shown?.replacedBy,
+    current,
+    live,
+    rows,
+    priceRows,
+  });
+  if (!written) return;
+
+  await recordAdminActionFromRequest(req, {
+    action: 'settings.model_lifecycle.edited',
+    target: { kind: 'settings', id: modelId, displayName: `${modelId} lifecycle` },
+    summary: `edited lifecycle for ${modelId}`,
+    changes: (['status', 'deprecationDate', 'retirementDate', 'replacedBy'] as const)
+      .filter(field => shown?.[field] !== written.lifecycle[field])
+      .map(field => ({
+        field: `lifecycle.${field}`,
+        before: shown?.[field] ?? null,
+        after: written.lifecycle[field] ?? null,
+      })),
+    details: {
+      modelId,
+      before: shown ?? null,
+      after: written.lifecycle,
+      note,
+      acknowledgedBlockers: written.blockers,
+    },
+  });
+  return res.json({ modelId, lifecycle: written.lifecycle });
+}
 
 const handler = adminApi({
   // GET fans out to every provider on platform credentials (modelReferenceReport), so it is not a support read.
@@ -173,6 +422,7 @@ const handler = adminApi({
   })
   .post(async (req, res) => {
     requireFullAdmin(req);
+    if (req.body?.action === 'edit') return editLifecycle(req, res);
     const parsed = ResolveBody.safeParse(req.body);
     if (!parsed.success) throw new BadRequestError(parsed.error.issues[0]?.message ?? 'invalid request');
     const { modelId, action } = parsed.data;
@@ -203,11 +453,7 @@ const handler = adminApi({
     const note = parsed.data.note?.trim() ?? '';
     if (!note) throw new BadRequestError('note is required: it is the audit trail for this lifecycle change');
 
-    const [live, rows, priceRows] = await Promise.all([
-      getAvailableModels(null, { includePrivate: true }),
-      modelCatalogRepository.rowsInForce(),
-      modelPriceRepository.rowsInForce(),
-    ]);
+    const { live, rows, priceRows } = await lifecycleInputs();
     const lifecycles = catalogLifecycles(rows);
     // This row owns the whole lifecycle group and the merge swaps the object
     // wholesale, so every field the suggestion is silent about has to be
@@ -222,84 +468,23 @@ const handler = adminApi({
 
     const deprecationDate = suggestion.deprecationDate ?? current?.deprecationDate;
     const retirementDate = suggestion.retirementDate ?? current?.retirementDate;
-    for (const [field, value] of [
-      ['deprecationDate', deprecationDate],
-      ['retirementDate', retirementDate],
-    ] as const) {
-      if (value !== undefined && !CALENDAR_DATE.test(value)) {
-        throw new BadRequestError(`${field} '${value}' is not a YYYY-MM-DD calendar date`);
-      }
-    }
-
     const replacedBy = parsed.data.replacedBy ?? suggestion.replacedBy ?? current?.replacedBy;
-    if (replacedBy) {
-      // Checked through the report's own predicate so the queue cannot accept
-      // what it would flag.
-      const problem = classifyModelReference(replacedBy, { models: live, lifecycles });
-      if (problem === 'unknown') {
-        throw new BadRequestError(`replacedBy ${replacedBy} is unknown to the merged model list`);
-      }
-      // 'not-invocable' (the catalog knows the id but no configured key lists
-      // it) passes the gate: an operator may accept a successor before its key
-      // exists. The GET report still surfaces it as a stale reference.
-      if (problem && problem !== 'not-invocable') {
-        throw new BadRequestError(`replacedBy ${replacedBy} is ${problem} and cannot replace ${modelId}`);
-      }
-    }
-
-    // The same clauses the automated remap must pass with zero blockers. The
-    // default replacedBy here is whatever a docs parser scraped, so without this
-    // the human path would write - as a sovereign operator row that outranks
-    // every later discovery correction - a successor the automation refused.
-    // Sovereign, but not blind: an override needs the blockers acknowledged.
-    const blockers = replacedBy
-      ? modelDiscoveryService.verifyReplacement(replacedBy, modelId, {
-          resolvedInForce: resolveCatalogRecords(rows),
-          ratesInForce: modelDiscoveryService.perTokenRatesInForce(priceRows),
-          // Settling one queue item sunsets one model, and the identity clause
-          // inside verifyReplacement already covers it.
-          sunsetting: new Set([modelId]),
-        })
-      : [];
-    if (blockers.length > 0 && !parsed.data.acknowledgeBlockers) {
-      return res.status(409).json({
-        code: 'replacement-blocked',
-        modelId,
-        replacedBy,
-        blockers,
-        details: modelDiscoveryService.describeBlockers(blockers),
-        message: `${replacedBy} fails the auto-remap constraints for ${modelId}; re-submit with acknowledgeBlockers to override.`,
-      });
-    }
-
-    // The override is only auditable if the row itself says what was overruled.
-    const auditNote = blockers.length > 0 ? `${note} [override; acknowledged blockers: ${blockers.join(', ')}]` : note;
-
-    const row = await modelCatalogRepository.append({
+    const written = await writeOperatorLifecycle(req, res, {
       modelId,
-      source: 'operator',
-      patch: {
-        lifecycle: {
-          status: status as (typeof LIFECYCLE_STATUSES)[number],
-          ...(current?.isSuperseded !== undefined ? { isSuperseded: current.isSuperseded } : {}),
-          ...(deprecationDate ? { deprecationDate } : {}),
-          ...(retirementDate ? { retirementDate } : {}),
-          ...(replacedBy ? { replacedBy } : {}),
-        },
-      },
-      ownedGroups: ['lifecycle'],
-      effectiveFrom: new Date(),
-      // The admin id is the contributor: this row is their decision, taken on a
-      // suggestion whose own source is recorded on the discovery state.
-      contributors: [{ group: 'lifecycle', source: req.user.id }],
-      note: auditNote,
+      status: status as LifecycleStatus,
+      deprecationDate,
+      retirementDate,
+      replacedBy,
+      note,
+      acknowledgeBlockers: parsed.data.acknowledgeBlockers,
+      checkBlockers: true,
+      current,
+      live,
+      rows,
+      priceRows,
     });
-    // The row is already in force; a failed bump leaves model lists on their TTLs and must not fail the accept.
-    await bumpModelListRevision().catch((error: unknown) =>
-      req.logger.warn('[model-deprecation-status] model-list refresh failed', {
-        error: error instanceof Error ? error.message : String(error),
-      })
-    );
+    if (!written) return;
+    const { row, blockers } = written;
 
     const resolved = await modelDiscoveryStateRepository.resolveSuggestion(modelId, 'accepted');
     await recordResolution({

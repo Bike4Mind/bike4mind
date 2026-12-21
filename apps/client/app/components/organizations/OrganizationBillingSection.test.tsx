@@ -23,6 +23,7 @@ import OrganizationBillingSection from './OrganizationBillingSection';
 
 const subscriptionsData = vi.hoisted(() => ({ current: [] as unknown[] }));
 const updateSeatsMutate = vi.hoisted(() => vi.fn());
+const updateSeatsError = vi.hoisted(() => ({ current: null as unknown }));
 const subscribeMutate = vi.hoisted(() => vi.fn());
 const teamPlanFlag = vi.hoisted(() => ({ current: true }));
 const plansData = vi.hoisted(() => ({ current: [] as unknown[] }));
@@ -30,7 +31,11 @@ const plansData = vi.hoisted(() => ({ current: [] as unknown[] }));
 vi.mock('@client/app/hooks/data/subscriptions', () => ({
   useGetSubscriptionsByOwner: () => ({ data: subscriptionsData.current, isPending: false }),
   useSubscribeTeamPlan: () => ({ mutateAsync: subscribeMutate, isPending: false }),
-  useUpdateSubscriptionSeats: () => ({ mutateAsync: updateSeatsMutate, isPending: false, error: null }),
+  useUpdateSubscriptionSeats: () => ({
+    mutateAsync: updateSeatsMutate,
+    isPending: false,
+    error: updateSeatsError.current,
+  }),
 }));
 
 vi.mock('@client/app/hooks/data/teamPlanSettings', () => ({
@@ -90,6 +95,7 @@ const renderSection = () => {
 // price is present. Reset them per test so a block run on its own (or reordered) still sees them.
 beforeEach(() => {
   subscriptionsData.current = [];
+  updateSeatsError.current = null;
   teamPlanFlag.current = true;
   currentUser.current = { id: 'owner_1' };
   payInvoice.mockReset();
@@ -165,6 +171,14 @@ describe('OrganizationBillingSection - seat editor', () => {
     return { user, input };
   };
 
+  // update-seats invoices increases immediately and gives no refund on decreases.
+  it('says when a seat change is billed', async () => {
+    await openSeatEditor();
+
+    expect(screen.getByText(/added seats are charged right away/i)).toBeTruthy();
+    expect(screen.getByText(/no refund for the current period/i)).toBeTruthy();
+  });
+
   it('accepts a typed seat count and prices it', async () => {
     const { user, input } = await openSeatEditor();
     await user.clear(input);
@@ -237,6 +251,19 @@ describe('OrganizationBillingSection - seat editor', () => {
 
     await user.tab();
     expect(submit.hasAttribute('disabled')).toBe(true);
+  });
+
+  it("shows the server's reason when a seat change is refused, not axios's status line", async () => {
+    const reason = 'This organization has more than one active subscription. Contact support to change seats.';
+    updateSeatsError.current = Object.assign(new Error('Request failed with status code 400'), {
+      isAxiosError: true,
+      response: { status: 400, data: { error: reason }, headers: {} },
+    });
+
+    await openSeatEditor();
+
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect(screen.queryByText('Request failed with status code 400')).toBeNull();
   });
 
   it('links custom billing to the sales contact in a new tab', async () => {

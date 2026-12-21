@@ -406,4 +406,31 @@ describe('runDueResearchSchedules', () => {
     );
     expect(summary).toEqual({ claimed: 1, started: 0, skipped: 1, failed: 0 });
   });
+
+  // A platform lake over budget is a skip like any other spend rail: it clears when the UTC month
+  // rolls over or an admin raises the budget, so a failed tick would alarm on a normal condition.
+  it('skips and retries within the hour when a platform lake is over its monthly budget', async () => {
+    const lake = { id: 'lake-1', status: 'active', ownerKind: 'platform', researchBudgetMonthlyUsd: 1 };
+    const { adapters, configs, runs, enqueue } = makeAdapters({ lakes: { 'lake-1': lake } });
+    Object.assign(runs, {
+      listBudgetLedgerRows: vi.fn(async () => [
+        { status: 'completed', createdAt: NOW, spentMicroUsd: 990_000, costCeilingMicroUsd: 50_000 },
+      ]),
+    });
+    Object.assign(adapters.db, {
+      adminSettings: { findAll: vi.fn(async () => []), findBySettingNames: vi.fn(async () => []) },
+    });
+
+    const summary = await runDueResearchSchedules(adapters);
+
+    expect(runs.createRun).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(configs.recordScheduleOutcome).toHaveBeenCalledWith(
+      'config-1',
+      'daily',
+      { outcome: 'skipped', at: NOW, reason: 'platform_budget_exhausted' },
+      new Date(NOW.getTime() + RESEARCH_SCHEDULE_RETRY_MS)
+    );
+    expect(summary).toEqual({ claimed: 1, started: 0, skipped: 1, failed: 0 });
+  });
 });

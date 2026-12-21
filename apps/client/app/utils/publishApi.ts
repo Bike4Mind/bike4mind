@@ -56,6 +56,10 @@ export interface ManagedArtifact {
   thumbnailUrl?: string;
   /** Owner's standing permission for agent updates; honored only while its visibility matches the page's. */
   agentUpdatePermission?: { visibility: string } | null;
+  /** Owner-scoped listings only: views on each of the last 7 UTC days, oldest first. */
+  viewsLast7Days?: number[];
+  /** Owner-scoped listings only: ISO time of the last counted view. */
+  lastViewedAt?: string | null;
 }
 
 /** How a re-publish of an already-published artifact should land. */
@@ -234,6 +238,14 @@ export async function fetchPublishedExport(viewerPath: string, format: PublishEx
 /** Soft-delete (archive) a published artifact (owner/admin). */
 export async function deletePublishedArtifact(publicId: string): Promise<void> {
   await api.delete(`/api/publish/artifacts/${publicId}`);
+}
+
+/** Take down every live page the caller published from one library artifact; the server enumerates them all. */
+export async function unpublishArtifactSource(sourceArtifactId: string): Promise<number> {
+  const { data } = await api.delete<{ unpublished: number }>(
+    `/api/publish/artifacts?sourceArtifactId=${encodeURIComponent(sourceArtifactId)}`
+  );
+  return data.unpublished;
 }
 
 /**

@@ -268,12 +268,68 @@ describe('completions', () => {
     expect(events).toEqual([{ type: 'error', message: 'boom' }]);
   });
 
+  it('yields an unconfirmed accounting frame once without resend or stream-ended retry', async () => {
+    const frame = {
+      type: 'error',
+      message: 'Usage recording is unconfirmed; do not retry',
+      code: 'usage_recording_unconfirmed',
+      requestId: 'request-1',
+    };
+    const { client, fetch } = setup(new Response(`data: ${JSON.stringify(frame)}\n\n`));
+    const events: unknown[] = [];
+    for await (const event of client.completions({} as never)) events.push(event);
+    expect(events).toEqual([frame]);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it('throws B4mApiError for a pre-stream failure', async () => {
     const { client } = setup(json({ error: 'no key', errorCode: 'provider_not_configured' }, { status: 401 }));
     const iterate = async () => {
       for await (const event of client.completions({} as never)) void event;
     };
     await expect(iterate()).rejects.toMatchObject({ status: 401, errorCode: 'provider_not_configured' });
+  });
+});
+
+describe('turns', () => {
+  const turnBody = { session_id: 's1', message: 'hi', model: 'm' } as never;
+
+  it('posts to /api/v1/turns with the accept header and yields the events', async () => {
+    const { client, request } = setup(
+      new Response('data: {"type":"turn","quest_id":"q1","session_id":"s1"}\n\ndata: [DONE]\n\n')
+    );
+    const events = [];
+    for await (const event of client.turns(turnBody, { redirect: 'manual' })) events.push(event);
+    expect(events).toEqual([{ type: 'turn', quest_id: 'q1', session_id: 's1' }]);
+    expect(request().url).toBe('https://b4m.example.com/api/v1/turns');
+    expect(request().headers.get('accept')).toBe('text/event-stream');
+    expect(request().init.redirect).toBe('manual');
+  });
+
+  it('cancels the body when the consumer stops early', async () => {
+    const cancelled = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"turn","quest_id":"q1","session_id":"s1"}\n\n'));
+      },
+      cancel: cancelled,
+    });
+    const { client } = setup(new Response(body));
+    for await (const event of client.turns(turnBody)) {
+      expect(event.type).toBe('turn');
+      break;
+    }
+    expect(cancelled).toHaveBeenCalledOnce();
+  });
+
+  it('throws B4mStreamEndedError for a truncated stream and B4mApiError before the stream', async () => {
+    const truncated = setup(new Response('data: {"type":"meta","requestId":"r"}\n\n'));
+    const iterate = async (client: typeof truncated.client) => {
+      for await (const event of client.turns(turnBody)) void event;
+    };
+    await expect(iterate(truncated.client)).rejects.toBeInstanceOf(B4mStreamEndedError);
+    const refused = setup(json({ error: 'no', errorCode: 'spend_frozen' }, { status: 403 }));
+    await expect(iterate(refused.client)).rejects.toMatchObject({ status: 403, errorCode: 'spend_frozen' });
   });
 });
 

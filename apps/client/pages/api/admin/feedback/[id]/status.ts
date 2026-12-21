@@ -112,10 +112,13 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PATCH: 'users:mo
             handledAt,
             handledAuditEntryId: entry.id,
             ...(resolution ? { resolution, ...(duplicateId ? { resolutionDuplicateId: duplicateId } : {}) } : {}),
+            // A report reopened to New restarts its escalation ladder (same in server/feedback/bulk.ts).
+            ...(status === FeedbackStatus.New ? { escalationLevel: 0, assignedAt: handledAt } : {}),
           },
           $unset: {
             ...(!resolution ? { resolution: '' } : {}),
             ...(!duplicateId ? { resolutionDuplicateId: '' } : {}),
+            ...(status === FeedbackStatus.New ? { lastEscalatedAt: '' } : {}),
           },
         }
       );

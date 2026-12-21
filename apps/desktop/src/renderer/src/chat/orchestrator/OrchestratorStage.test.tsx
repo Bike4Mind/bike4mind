@@ -77,9 +77,7 @@ afterEach(() => {
 describe('OrchestratorStage', () => {
   it('shows an empty state instead of a view while there are no agents', async () => {
     await renderStage([]);
-    expect(el('orchestrator-empty-state').textContent).toContain(
-      'No agents yet. Describe the work and it will be split across agents.'
-    );
+    expect(el('orchestrator-empty-state').textContent).toBe('');
     expect(query('orchestrator-table')).toBeNull();
     expect(el('orchestrator-summary-strip').textContent, 'no "0 agents" beside the empty state').toBe('');
 
@@ -113,9 +111,6 @@ describe('OrchestratorStage', () => {
       const empty = el('orchestrator-empty-state');
       expect(empty.querySelector('[data-testid="orchestrator-tavern"]')).not.toBeNull();
       expect(el('orchestrator-tavern-host').getAttribute('data-pose')).toBe('idle');
-      expect(empty.textContent).toContain(
-        'No quests yet. Describe the work and the Innkeeper will split it across agents.'
-      );
     });
 
     it('keeps the Tavern once every agent is archived, with a way back to each one', async () => {
@@ -127,10 +122,11 @@ describe('OrchestratorStage', () => {
       });
       const empty = el('orchestrator-empty-state');
       expect(empty.querySelector('[data-testid="orchestrator-tavern"]')).not.toBeNull();
-      expect(empty.textContent).toContain('Every quest is done and its agent archived.');
-      const toggle = el('orchestrator-archived-agents');
-      expect(toggle.textContent).toBe('2 archived agents');
-      // One line under the stage, whatever the count: the titles stay in a menu until it is opened.
+      // No row under the scene: the count rides in the header, and the titles stay in its menu.
+      expect(empty.textContent).not.toContain('archived');
+      const toggle = el('orchestrator-header-archived-agents');
+      expect(empty.contains(toggle)).toBe(false);
+      expect(toggle.textContent).toBe('2 archived');
       expect(document.querySelectorAll('[data-testid="orchestrator-archived-agent-open-btn"]')).toHaveLength(0);
       act(() => toggle.click());
       // The menu portals to document.body.
@@ -149,24 +145,20 @@ describe('OrchestratorStage', () => {
 
     it('lists no archived agent titles while presenting', async () => {
       await renderEmpty('tavern', { archivedAgents: [{ id: 'a1', title: 'Secret task' }], presenting: true });
-      expect(el('orchestrator-archived-agents').textContent).toBe('1 archived agent');
-      expect(el('orchestrator-empty-state').textContent).not.toContain('Secret task');
+      expect(el('orchestrator-header-archived-agents').textContent).toBe('1 archived');
+      expect(document.body.textContent).not.toContain('Secret task');
     });
 
-    it("says the Office's own archived line once every agent is archived", async () => {
+    it('leaves the Office scene unprompted once every agent is archived, the count in the header', async () => {
       await renderEmpty('office', { archivedAgents: [{ id: 'a1', title: 'Write the docs' }] });
-      expect(el('orchestrator-empty-state').textContent).toContain(
-        'Every task is done and its agent archived. Describe more work and the Manager will hand it out.'
-      );
-      expect(el('orchestrator-archived-agents').textContent).toContain('1 archived agent');
+      expect(el('orchestrator-empty-state').textContent).toBe('');
+      expect(el('orchestrator-header-archived-agents').textContent).toBe('1 archived');
     });
 
-    it("renders the Office scene with zero agents and the Office's empty line", async () => {
+    it('renders the Office scene with zero agents and no prompt below it', async () => {
       await renderEmpty('office');
       expect(el('orchestrator-empty-state').contains(el('fake-office'))).toBe(true);
-      expect(el('orchestrator-empty-state').textContent).toContain(
-        'No tasks yet. Describe the work and the Manager will split it across the team.'
-      );
+      expect(el('orchestrator-empty-state').textContent).toBe('');
     });
   });
 
@@ -175,7 +167,6 @@ describe('OrchestratorStage', () => {
       await renderStage(FIXTURE, { archivedAgents: [{ id: 'a1', title: 'Write the docs' }] });
       const toggle = el('orchestrator-header-archived-agents');
       expect(toggle.textContent).toBe('1 archived');
-      expect(query('orchestrator-archived-agents')).toBeNull();
       act(() => toggle.click());
       const item = document.querySelector<HTMLElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
       expect(item?.textContent).toBe('Write the docs');
@@ -190,6 +181,20 @@ describe('OrchestratorStage', () => {
       });
       expect(el('orchestrator-header-archived-agents').textContent).toBe('1 archived');
       expect(document.body.textContent).not.toContain('Secret task');
+    });
+
+    it('keeps the archived menu in the settled status line', async () => {
+      await renderStage(FIXTURE, {
+        archivedAgents: [{ id: 'a1', title: 'Write the docs' }],
+        ambient: { settled: true, wake: vi.fn(), on: true, onToggle: vi.fn() },
+      });
+      expect(query('orchestrator-ambient-status')).not.toBeNull();
+      const toggle = el('orchestrator-header-archived-agents');
+      expect(toggle.textContent).toBe('1 archived');
+      act(() => toggle.click());
+      const item = document.querySelector<HTMLElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
+      act(() => item?.click());
+      expect(actions.open).toHaveBeenCalledWith('a1');
     });
 
     it('leaves the archived menu out when nothing was archived', async () => {
@@ -668,8 +673,8 @@ describe('OrchestratorStage', () => {
       expect(card.hasAttribute('data-ambient-quiet')).toBe(true);
       expect(card.textContent).toContain('rm -rf build');
 
-      await act(async () => el('chat-tool-approve-once').click());
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'once' });
+      await act(async () => el('chat-tool-approve-always').click());
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'always' });
       expect(wake).not.toHaveBeenCalled();
     });
 
@@ -1071,5 +1076,87 @@ describe('OrchestratorStage', () => {
     await renderFocus('n');
     expect(query('orchestrator-peek-drawer')).not.toBeNull();
     expect(onFocusAgentConsumed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OrchestratorStage details More menu', () => {
+  const devTools = () => ({ copyText: vi.fn(async () => undefined), engineOf: vi.fn(), notifyFailure: vi.fn() });
+  const nested = [
+    agentFixture('parent', 'working'),
+    agentFixture('child', 'working', { parentId: 'parent', depth: 2 }),
+  ];
+  const pressCopy = (init: KeyboardEventInit = {}, target: EventTarget = document.body) =>
+    act(() => {
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'c',
+          bubbles: true,
+          cancelable: true,
+          ...(isMac ? { metaKey: true } : { ctrlKey: true }),
+          ...init,
+        })
+      );
+    });
+
+  it('shows the More button only when the shell lends the dev tools', async () => {
+    await renderStage(nested, { selection: { id: 'child', onChange: vi.fn() } });
+    expect(query('orchestrator-peek-title')).not.toBeNull();
+    expect(query('orchestrator-peek-more-btn')).toBeNull();
+
+    await renderStage(nested, { selection: { id: 'child', onChange: vi.fn() }, devTools: devTools() });
+    expect(query('orchestrator-peek-more-btn')).not.toBeNull();
+  });
+
+  it('copies the selected agent id with Mod+C and its debug info with Mod+Shift+C', async () => {
+    const tools = devTools();
+    await renderStage(nested, { selection: { id: 'child', onChange: vi.fn() }, devTools: tools });
+    await pressCopy();
+    expect(tools.copyText).toHaveBeenCalledWith('child', 'Session ID copied');
+    await pressCopy({ shiftKey: true });
+    expect(tools.copyText).toHaveBeenLastCalledWith(expect.any(Function), 'Debug info copied');
+  });
+
+  it('leaves Mod+C alone while typing or with text selected', async () => {
+    const tools = devTools();
+    await renderStage(nested, { selection: { id: 'child', onChange: vi.fn() }, devTools: tools });
+    const field = document.createElement('textarea');
+    el('orchestrator-stage').appendChild(field);
+    await pressCopy({}, field);
+    field.remove();
+
+    const text = document.createElement('p');
+    text.textContent = 'some words';
+    el('orchestrator-stage').appendChild(text);
+    window.getSelection()?.selectAllChildren(text);
+    await pressCopy();
+    window.getSelection()?.removeAllRanges();
+    text.remove();
+
+    expect(tools.copyText).not.toHaveBeenCalled();
+  });
+
+  it('goes to a parent in the roster, or to the orchestrating conversation for a direct child', async () => {
+    const onChange = vi.fn();
+    const onParentFocus = vi.fn();
+    await renderStage(nested, {
+      rootId: 'root',
+      selection: { id: 'child', onChange },
+      devTools: devTools(),
+      onParentFocus,
+    });
+    await act(async () => el('orchestrator-peek-more-btn').click());
+    await act(async () => el('orchestrator-peek-parent-btn').click());
+    expect(onChange).toHaveBeenLastCalledWith('parent');
+
+    await renderStage(nested, {
+      rootId: 'root',
+      selection: { id: 'parent', onChange },
+      devTools: devTools(),
+      onParentFocus,
+    });
+    await act(async () => el('orchestrator-peek-more-btn').click());
+    await act(async () => el('orchestrator-peek-parent-btn').click());
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(onParentFocus).toHaveBeenCalledTimes(1);
   });
 });

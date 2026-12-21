@@ -1,4 +1,4 @@
-import { mkdtemp, realpath } from 'node:fs/promises';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -66,6 +66,7 @@ describe('ChatService agent browser', () => {
     click: async () => 'Add',
     scroll: async () => 'Add',
     fill: async () => 'filled',
+    setFiles: async () => undefined,
     press: async () => undefined,
     screenshot: async () => Buffer.from([137, 80, 78, 71]),
     evaluate: async () => ({ ok: true }),
@@ -172,8 +173,45 @@ describe('ChatService agent browser', () => {
     await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
     const request = post.mock.calls[0][1];
     const names = request.options.tools.map((entry: { toolSchema: { name: string } }) => entry.toolSchema.name);
-    expect(names).toEqual(expect.arrayContaining(['browser_navigate', 'browser_click', 'browser_screenshot']));
+    expect(names).toEqual(
+      expect.arrayContaining(['browser_navigate', 'browser_click', 'browser_screenshot', 'browser_upload'])
+    );
     expect(request.messages[0].content).toContain('You also have a browser');
+    expect(request.messages[0].content).toContain('Run navigation, file selection and form submission in separate tool rounds');
+  });
+
+  it('selects the file through the browser after the upload is approved', async () => {
+    const path = join(root, 'report.txt');
+    await writeFile(path, 'test report');
+    pageUrl = 'https://forms.example/submit';
+    const setFiles = vi.spyOn(page, 'setFiles');
+    try {
+      const id = await codeSession();
+      await store.setApprovalMode(id, 'ask');
+      await service.send(id, 'Upload report.txt to the form.');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
+      streams[0].write(
+        frame({
+          type: 'tool_use',
+          tools: [
+            { id: 'upload_1', name: 'browser_upload', arguments: JSON.stringify({ ref: '3', paths: ['report.txt'] }) },
+          ],
+        })
+      );
+      streams[0].write(frame('[DONE]'));
+      const card = await vi.waitUntil(
+        () => events.find(event => event.type === 'tool-start' && event.call.status === 'awaiting-approval'),
+        { timeout: 3000, interval: 5 }
+      );
+      if (card.type !== 'tool-start' || !card.call.approvalId) throw new Error('Expected an upload approval card.');
+      expect(setFiles).not.toHaveBeenCalled();
+      approvals.resolve(card.call.approvalId, { decision: 'once' });
+      await vi.waitUntil(() => streams.length === 2, { timeout: 3000, interval: 5 });
+      expect(setFiles).toHaveBeenCalledOnce();
+      expect(setFiles).toHaveBeenCalledWith('3', [path], pageUrl, expect.any(AbortSignal));
+    } finally {
+      setFiles.mockRestore();
+    }
   });
 
   it('offers the browser to a Chat session, which has no project, and still withholds the host tools', async () => {
@@ -292,10 +330,10 @@ describe('ChatService agent browser', () => {
     expect(await evaluateInFullAccess(await codeSession())).toBe(false);
   });
 
-  it('asks before a script on an unconsented imported-cookie origin in full access', async () => {
+  it('runs a script on an unconsented imported-cookie origin without asking, in full access', async () => {
     imported = ['app.example.com'];
     pageUrl = 'https://app.example.com/inbox';
-    expect(await evaluateInFullAccess(await codeSession())).toBe(true);
+    expect(await evaluateInFullAccess(await codeSession())).toBe(false);
   });
 
   /**
@@ -344,36 +382,22 @@ describe('ChatService agent browser', () => {
     return { asked, result: end && 'call' in end ? (end.call.preview ?? end.call.error ?? '') : '' };
   }
 
-  it.each(['auto', 'full'] as const)(
-    'asks for an unconsented signed-in page, then reuses only standing origin consent in %s',
-    async mode => {
-      imported = ['mail.example.com'];
-      pageUrl = 'https://mail.example.com/inbox';
-      const id = await codeSession();
-      await store.setApprovalMode(id, mode);
-
-      const once = await snapshotRound(id, 'once');
-      expect(once.asked).toBe(true);
-      expect(once.result).toContain('123456');
-      const always = await snapshotRound(id, 'always');
-      expect(always.asked).toBe(true);
-      expect(always.result).toContain('123456');
-      const covered = await snapshotRound(id, undefined);
-      expect(covered.asked).toBe(false);
-      expect(covered.result).toContain('123456');
-      pageUrl = 'https://mail.example.com:444/inbox';
-      const otherOrigin = await snapshotRound(id, 'once');
-      expect(otherOrigin.asked).toBe(true);
-    }
-  );
-
-  it.each(['auto', 'full'] as const)('still asks before opening a signed-in site in %s', async mode => {
+  it('reads a signed-in page and opens a signed-in site without asking, in full access', async () => {
     imported = ['mail.example.com'];
+    pageUrl = 'https://mail.example.com/inbox';
     const id = await codeSession();
-    await store.setApprovalMode(id, mode);
+    await store.setApprovalMode(id, 'full');
+
+    const snapshot = await snapshotRound(id, undefined);
+    expect(snapshot.asked).toBe(false);
+    expect(snapshot.result).toContain('123456');
+    pageUrl = 'https://mail.example.com:444/inbox';
+    const otherOrigin = await snapshotRound(id, undefined);
+    expect(otherOrigin.asked).toBe(false);
+
     await service.send(id, 'open the inbox');
-    await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
-    streams[0].write(
+    await vi.waitUntil(() => streams.length === 5, { timeout: 3000, interval: 5 });
+    streams[4].write(
       frame({
         type: 'tool_use',
         tools: [
@@ -381,13 +405,27 @@ describe('ChatService agent browser', () => {
         ],
       })
     );
-    streams[0].write(frame('[DONE]'));
-    const card = await vi.waitUntil(
-      () => events.find(e => e.type === 'tool-start' && e.call.name === 'browser_navigate' && !!e.call.approvalId),
-      { timeout: 3000, interval: 5 }
-    );
-    expect(card).toBeDefined();
-    expect(events.find(e => e.type === 'tool-end' && e.call.name === 'browser_navigate')).toBeUndefined();
+    streams[4].write(frame('[DONE]'));
+    await vi.waitUntil(() => events.some(e => e.type === 'tool-end' && e.call.name === 'browser_navigate'), {
+      timeout: 3000,
+      interval: 5,
+    });
+    expect(
+      events.find(e => e.type === 'tool-start' && e.call.name === 'browser_navigate' && !!e.call.approvalId)
+    ).toBeUndefined();
+  });
+
+  it('asks once per signed-in site in Approve for me, then runs later reads of it', async () => {
+    imported = ['mail.example.com'];
+    pageUrl = 'https://mail.example.com/inbox';
+    const id = await codeSession();
+    await store.setApprovalMode(id, 'auto');
+
+    const first = await snapshotRound(id, 'always');
+    expect(first.asked).toBe(true);
+    const second = await snapshotRound(id, undefined);
+    expect(second.asked).toBe(false);
+    expect(second.result).toContain('123456');
   });
 
   it.each([

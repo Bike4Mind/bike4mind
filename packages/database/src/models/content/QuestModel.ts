@@ -17,6 +17,7 @@ import {
   QUEST_GENERATION_JOB_KINDS,
   PENDING_ACTION_OUTCOMES,
   type IPendingActionResolution,
+  type SessionQuestCursor,
 } from '@bike4mind/common';
 import { softDeletePlugin } from '../../utils/mongo';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
@@ -523,6 +524,7 @@ export const PromptMetaSchema: Schema<PromptMeta> = new Schema<PromptMeta>(
       projectId: { type: String, required: false },
       agentId: { type: String, required: false },
       agentName: { type: String, required: false },
+      inputMode: { type: String, enum: ['voice'], required: false },
     },
     prompt: { type: String, required: false },
     questId: { type: String, required: false },
@@ -692,6 +694,15 @@ export const ChatHistoryItemSchema: Schema<IChatHistoryItemDocument> = new Schem
     researchModeResults: [
       {
         configurationId: { type: String, required: true },
+        model: { type: String, required: false },
+        label: { type: String, required: false },
+        parameters: {
+          temperature: { type: Number, required: false },
+          maxTokens: { type: Number, required: false },
+          topP: { type: Number, required: false },
+          presencePenalty: { type: Number, required: false },
+          frequencyPenalty: { type: Number, required: false },
+        },
         success: { type: Boolean, required: true },
         response: { type: String, required: false },
         error: { type: String, required: false },
@@ -849,6 +860,7 @@ export const ChatHistoryItemSchema: Schema<IChatHistoryItemDocument> = new Schem
           navigationType: { type: String, enum: ['route', 'tab', 'action'], required: true },
           target: { type: String, required: true },
           reason: { type: String, required: true },
+          surface: { type: String, required: false },
         },
       ],
       required: false,
@@ -956,7 +968,7 @@ function staleCallbackDispatchFilter({
   dispatchedBefore,
   dispatchedAfter,
   maxRedispatches,
-}: StaleCallbackDispatchCriteria) {
+}: StaleCallbackDispatchCriteria): mongoose.QueryFilter<IChatHistoryItemDocument> {
   return {
     'callback.state': 'dispatched',
     'callback.dispatchedAt': { $lt: dispatchedBefore, $gte: dispatchedAfter },
@@ -966,23 +978,25 @@ function staleCallbackDispatchFilter({
 }
 
 /**
- * The filter findPageAfterBySessionId runs. Exported so its index test explains this filter
- * rather than a hand-written copy that could drift from it.
+ * The shared keyset filter for paging and history at a specific turn. Exported so the index
+ * test uses the same filter as the repository.
  * @internal
  */
 export function sessionKeysetFilter(
   sessionId: string,
-  after?: { timestamp: Date; id: string },
-  order: 'asc' | 'desc' = 'asc'
+  cursor?: SessionQuestCursor,
+  order: 'asc' | 'desc' = 'asc',
+  includeCursor = false
 ) {
   const filter: Record<string, unknown> = { sessionId, deletedAt: null };
-  if (after) {
+  if (cursor) {
     // The $gte/$lte bound is implied by the $or but lets the planner range-scan sessionId_timestamp_id.
     const [bound, strict] = order === 'asc' ? ['$gte', '$gt'] : ['$lte', '$lt'];
-    filter.timestamp = { [bound]: after.timestamp };
+    const idComparison = includeCursor ? bound : strict;
+    filter.timestamp = { [bound]: cursor.timestamp };
     filter.$or = [
-      { timestamp: { [strict]: after.timestamp } },
-      { timestamp: after.timestamp, _id: { [strict]: convertId(after.id) } },
+      { timestamp: { [strict]: cursor.timestamp } },
+      { timestamp: cursor.timestamp, _id: { [idComparison]: convertId(cursor.id) } },
     ];
   }
   return filter;
@@ -1128,7 +1142,7 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
    */
   async findPageAfterBySessionId(
     sessionId: string,
-    options: { limit: number; after?: { timestamp: Date; id: string }; order?: 'asc' | 'desc' }
+    options: { limit: number; after?: SessionQuestCursor; order?: 'asc' | 'desc' }
   ): Promise<IChatHistoryItemDocument[]> {
     const { limit, after, order = 'asc' } = options;
     const direction = order === 'asc' ? 1 : -1;
@@ -1166,11 +1180,9 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     });
   }
 
-  async getMostRecentChatHistory(sessionId: string, limit: number) {
-    // DEFENSE-IN-DEPTH: Explicit deletedAt filter ensures soft-deleted messages are excluded
-    // even though Mongoose middleware should handle this.
+  async getMostRecentChatHistory(sessionId: string, limit: number, through?: SessionQuestCursor) {
     const result = await this.model
-      .find({ sessionId, deletedAt: null })
+      .find(sessionKeysetFilter(sessionId, through, 'desc', true))
       // Include structuredReplies, toolResults, promptMeta for tool pairing reconstruction
       // Include jupyterNotebook for notebook execution state display
       // Include fabFileIds so image generation can use an image the user attached to an
@@ -1182,10 +1194,12 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
       // in @bike4mind/utils).
       // Include generationJobs so the recent-images note can see job-made images (recentImageJobs in
       // @bike4mind/utils).
+      // Include updatedAt so history can tell a turn still in flight from a dead one (isTurnInFlight in
+      // @bike4mind/utils).
       .select(
-        'sessionId timestamp type prompt reply replies structuredReplies toolResults promptMeta images fabFileIds researchModeResults jupyterNotebook oob suggestedChoices pinned status generationJobs _id'
+        'sessionId timestamp type prompt reply replies structuredReplies toolResults promptMeta images fabFileIds researchModeResults jupyterNotebook oob suggestedChoices pinned status generationJobs updatedAt _id'
       )
-      .sort({ timestamp: -1 })
+      .sort(through ? { timestamp: -1, _id: -1 } : { timestamp: -1 })
       .limit(limit)
       .lean();
 
@@ -1196,10 +1210,8 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
       .map(doc => ({ ...doc, id: doc._id.toString() }) as IChatHistoryItemDocument);
   }
 
-  async countBySessionId(sessionId: string) {
-    // Explicit deletedAt, like getMostRecentChatHistory, so the window math counts exactly the quests
-    // that query can return. Covered by deletedAt_sessionId_timestamp_desc: an index-only count.
-    return this.model.countDocuments({ sessionId, deletedAt: null });
+  async countBySessionId(sessionId: string, before?: SessionQuestCursor) {
+    return this.model.countDocuments(sessionKeysetFilter(sessionId, before, 'desc'));
   }
 
   async findByIdWithStatus(id: string) {
@@ -1232,8 +1244,42 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     return this.model.findOneAndUpdate(
       { sessionId, conversationItemId, 'promptMeta.session.userId': ownerUserId },
       { $set: data, $setOnInsert: { 'promptMeta.session.id': sessionId } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
+  }
+
+  /**
+   * One row per exchange of a browser-to-provider realtime call, keyed like upsertVoiceTranscriptTurn.
+   * A reply-less turn is written 'stopped', never 'running', which the quest timeout sweep would fail.
+   * The sessionId_realtimeVoiceTurn index keeps the key unique; of two first writes, the one that
+   * loses the insert updates the winner's row.
+   */
+  async upsertRealtimeVoiceTurn(
+    sessionId: string,
+    turnId: string,
+    ownerUserId: string,
+    turn: { prompt: string; reply: string }
+  ) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.model.findOneAndUpdate(
+          { sessionId, conversationItemId: turnId, 'promptMeta.session.userId': ownerUserId },
+          {
+            $set: {
+              type: 'message',
+              prompt: turn.prompt,
+              replies: turn.reply ? [turn.reply] : [],
+              status: turn.reply ? 'done' : 'stopped',
+              'promptMeta.session.inputMode': 'voice',
+            },
+            $setOnInsert: { timestamp: new Date(), 'promptMeta.session.id': sessionId },
+          },
+          { upsert: true, returnDocument: 'after', runValidators: true }
+        );
+      } catch (err) {
+        if (attempt > 1 || (err as { code?: number }).code !== 11000) throw err;
+      }
+    }
   }
 
   // Flag a quest as stopped so an in-flight ChatCompletionProcess cancellation
@@ -1330,14 +1376,18 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     const filter = { _id: id, status: { $nin: TERMINAL_QUEST_STATUSES } };
     const { finishReason, ...fields } = patch;
     const result = finishReason
-      ? await this.model.updateOne(filter, [
-          {
-            $set: {
-              ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { $literal: value }])),
-              promptMeta: { $mergeObjects: ['$promptMeta', { finishReason: { $literal: finishReason } }] },
+      ? await this.model.updateOne(
+          filter,
+          [
+            {
+              $set: {
+                ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { $literal: value }])),
+                promptMeta: { $mergeObjects: ['$promptMeta', { finishReason: { $literal: finishReason } }] },
+              },
             },
-          },
-        ])
+          ],
+          { updatePipeline: true }
+        )
       : await this.model.updateOne(filter, { $set: fields });
     return result.matchedCount > 0;
   }
@@ -2076,6 +2126,12 @@ function initializeQuestModel() {
     // keys off the leading field, which every quest has, so it would index the collection anyway.
     ChatHistoryItemSchema.index({ sessionId: 1, correctsQuestId: 1 }, { name: 'sessionId_correctsQuestId' });
 
+    // Serves the logged_in_users email audience's completed-answer check (userIdsWithCompletedAnswer in
+    // packages/server-utils/src/email/emailRecipients.ts): which of a batch of sessions hold a quest
+    // with status 'done' and a type other than 'error', answered from the index instead of fetching
+    // every quest in those sessions. Pre-built by 20261218094604_ensure-quest-session-status-type-index.
+    ChatHistoryItemSchema.index({ sessionId: 1, status: 1, type: 1 }, { name: 'sessionId_status_type' });
+
     // Serves findStaleRunning (questTimeoutSweep cron). No existing index has a
     // usable `status` prefix - `id_status` is `{_id: 1, status: 1}` - so without
     // this the sweep collection-scans the largest collection every 5 minutes.
@@ -2120,6 +2176,17 @@ function initializeQuestModel() {
     ChatHistoryItemSchema.index(
       { sessionId: 1, 'pendingAction.ts': -1 },
       { name: 'sessionId_pendingActionTs', partialFilterExpression: { 'pendingAction.ts': { $exists: true } } }
+    );
+
+    // One row per realtime voice call exchange (upsertRealtimeVoiceTurn). Partial, so it holds only
+    // those rows. Pre-built by 20261214093223_ensure-quest-realtime-voice-turn-index.
+    ChatHistoryItemSchema.index(
+      { sessionId: 1, conversationItemId: 1, 'promptMeta.session.userId': 1 },
+      {
+        name: 'sessionId_realtimeVoiceTurn',
+        unique: true,
+        partialFilterExpression: { 'promptMeta.session.inputMode': 'voice' },
+      }
     );
   } catch (error) {
     // Plugin already applied, ignore error

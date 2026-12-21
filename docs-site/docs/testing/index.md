@@ -1,6 +1,7 @@
 ---
 sidebar_position: 1
 title: "Testing Documentation"
+description: "Overview of the testing guides and testing practices used in the Bike4Mind codebase."
 content_type: ["conceptual"]
 feature_status: stable
 audience: ["developers"]
@@ -19,8 +20,6 @@ Welcome to our testing documentation! This section covers our testing practices,
 ## Available Guides
 
 - [Unit Testing with Vitest](./unit-testing.md) - Learn about our unit testing practices using Vitest
-- Integration Testing - Coming soon
-- End-to-End Testing - Coming soon
 
 ## Testing Philosophy
 

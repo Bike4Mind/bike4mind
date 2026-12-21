@@ -5,13 +5,6 @@ import {
   sessionGetContract,
   sessionUpdateContract,
 } from '@bike4mind/common';
-import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
-import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
-import { userRepository } from '@bike4mind/database/models/auth/UserModel';
-import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
-import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
-import { sessionAgentConfigRepository } from '@bike4mind/database/models/ai/SessionAgentConfigModel';
-import { withTransaction } from '@bike4mind/db-core';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
@@ -28,64 +21,14 @@ const getHandler = nextRouteForContract(sessionGetContract).get(readSession);
 const deleteHandler = nextRouteForContract(sessionDeleteContract).delete(async (req, res) => {
   const { id } = req.validatedParams;
   const userId = req.user!.id;
-  // Loaded before the delete commits, so the cleanup after it cannot fail to load.
-  const [
-    sessionService,
-    { rescopeUserSubscriptions },
-    { unpublishUserArtifactsBySource },
-    { purgeDeletedNotebookMedia },
-  ] = await Promise.all([
-    import('@bike4mind/services/sessionService'),
-    import('@server/websocket/rescopeUserSubscriptions'),
-    import('@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts'),
-    import('@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia'),
-  ]);
-  // deleteSession rewrites grant rows across every file this session touched before it tombstones
-  // anything, and takes a version-guarded write on each. Without a transaction a
-  // ConcurrencyConflictError partway through leaves some files rewritten and some not, with the
-  // session still live. Matches the revokeSharing route, which wraps the sibling cascade for the
-  // same reason; the service's own ordering comment already assumes a retry sees an all-or-nothing
-  // state. That all-or-nothing is what sessionDeleteContract's 409 promises.
-  const { newLastNotebook, affectedUserIds } = await withTransaction(async () => {
-    const affected = new Set<string>();
-    const newLastNotebook = await sessionService.deleteSession(
-      userId,
-      { id },
-      {
-        db: {
-          sessions: sessionRepository,
-          projects: projectRepository,
-          fabFiles: fabFileRepository,
-          users: userRepository,
-          organizations: organizationRepository,
-          sessionAgentConfigs: sessionAgentConfigRepository,
-        },
-        logger: req.logger,
-        onAccessRemoved: ids => ids.forEach(id => affected.add(id)),
-      }
-    );
-    return { newLastNotebook, affectedUserIds: [...affected] };
-  });
-  await rescopeUserSubscriptions(affectedUserIds, req.logger);
-
-  // Published replies are snapshots that outlive their notebook; take the owner's down with it, as
-  // the bulk DELETE /api/sessions does. After the delete, so a refused or conflicting one keeps them.
-  // The delete is already committed, so a failure is logged rather than failing the request.
-  try {
-    await unpublishUserArtifactsBySource(userId, { kind: 'reply', sessionIds: [id] }, { logger: req.logger });
-  } catch (error) {
-    req.logger.error('Error unpublishing replies after session delete:', {
-      error: error instanceof Error ? error.message : 'Unknown error',
-      sessionId: id,
-      userId,
-    });
+  // A key with an exposure ceiling (an MCP key or connector) never deletes a notebook on its own: the owner
+  // approves it at confirm_url, and executeMcpConfirmation.ts replays it through deleteOwnSession.
+  if (req.apiKeyInfo?.exposureCeiling) {
+    const { requestSessionDeleteConfirmation } = await import('@server/services/publish/sessionDeleteConfirmation');
+    await requestSessionDeleteConfirmation({ userId, sessionId: id, credentialKeyId: req.apiKeyInfo.keyId });
   }
-
-  await purgeDeletedNotebookMedia([id], { logger: req.logger });
-
-  await logEvent({ userId, type: SessionEvents.DELETE_SESSION, metadata: { sessionId: id } }, { ability: req.ability });
-
-  return res.json({ newLastNotebookId: newLastNotebook?.id ?? null });
+  const { deleteOwnSession } = await import('@server/sessions/deleteOwnSession');
+  return res.json(await deleteOwnSession(userId, id, { logger: req.logger, ability: req.ability }));
 });
 
 // PUT used to be unscoped: any valid API key could call it (undocumented), including

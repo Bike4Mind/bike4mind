@@ -1,3 +1,4 @@
+import { InviteType } from '@bike4mind/common';
 import { Invite } from '@bike4mind/database';
 import { type MigrationFile } from './index';
 
@@ -16,7 +17,7 @@ import { type MigrationFile } from './index';
  * Idempotent: a closed row no longer matches the filter.
  */
 const LEGACY_PROJECT_INVITE_FILTER = {
-  type: 'Project',
+  type: InviteType.Project,
   inviterId: { $in: [null, ''] },
   revokedAt: null,
   remaining: { $gt: 0 },
@@ -27,22 +28,26 @@ const migration: MigrationFile = {
   name: 'revoke-project-invites-without-inviter',
 
   up: async () => {
-    const result = await Invite.updateMany(LEGACY_PROJECT_INVITE_FILTER, [
-      {
-        $set: {
-          remaining: 0,
-          revokedAt: '$$NOW',
-          recipients: {
-            $cond: [
-              { $eq: [{ $type: '$recipients' }, 'object'] },
-              { $mergeObjects: ['$recipients', { pending: [] }] },
-              '$recipients',
-            ],
+    const result = await Invite.updateMany(
+      LEGACY_PROJECT_INVITE_FILTER,
+      [
+        {
+          $set: {
+            remaining: 0,
+            revokedAt: '$$NOW',
+            recipients: {
+              $cond: [
+                { $eq: [{ $type: '$recipients' }, 'object'] },
+                { $mergeObjects: ['$recipients', { pending: [] }] },
+                '$recipients',
+              ],
+            },
+            updatedAt: '$$NOW',
           },
-          updatedAt: '$$NOW',
         },
-      },
-    ]);
+      ],
+      { updatePipeline: true }
+    );
     console.log(`[revoke-project-invites-without-inviter] closed ${result.modifiedCount} Project invite(s)`);
   },
 

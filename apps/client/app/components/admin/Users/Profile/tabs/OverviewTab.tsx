@@ -28,6 +28,7 @@ import { InterventionHoldsCard } from '../../../InterventionHolds';
 import { UserNotesCard } from './UserNotesCard';
 import { OrganizationsCard } from './OrganizationsCard';
 import { ClientsCard } from './ClientsCard';
+import { EmailPreferencesCard } from './EmailPreferencesCard';
 import { OAuthAppsCard } from './OAuthAppsCard';
 import { OAuthClientRolesCard } from './OAuthClientRolesCard';
 import { HeaderAction, RowAction } from './cardActions';
@@ -360,6 +361,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({ user, onAction, onView
     >
       <Stack gap={2}>
         <AccountCard user={user} onAction={onAction} />
+        <EmailPreferencesCard userId={user.id} onAction={onAction} />
         <OrganizationsCard user={user} onAudit={onAudit} />
         <AccessCard user={user} onAction={onAction} />
         <ClientsCard user={user} />

@@ -96,7 +96,7 @@ export class TeamMetricsCacheRepository extends BaseRepository<ITeamMetricsCache
     return this.teamMetricsCacheModel.findOneAndUpdate(
       { userId: new mongoose.Types.ObjectId(userId) },
       { $set: data },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
 

@@ -1,6 +1,7 @@
 import { createHashHistory, createRootRoute, createRoute, createRouter, Outlet } from '@tanstack/react-router';
 import { resolveSettingsLink, type SettingsLink } from './chat/settingsNavigation';
 import { AppMenuBridge } from './appMenu/AppMenuBridge';
+import { ExportApprovalLogHost } from './chat/ExportApprovalLogHost';
 import { DevLogsWindow } from './devlog/DevLogsWindow';
 import { AppErrorFallback } from './errors/AppErrorFallback';
 import { reportRenderError } from './errors/renderError';
@@ -18,6 +19,7 @@ const rootRoute = createRootRoute({
     return (
       <>
         <AppMenuBridge />
+        <ExportApprovalLogHost />
         <Outlet />
       </>
     );

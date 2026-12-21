@@ -2,6 +2,7 @@ import type { IDataLakeAccessGrantRepository, IDataLakeDocument, IDataLakeReposi
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { canManageLake, type ManageActor } from './manageRule';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
+import { isPlatformLake } from './assertLakeAccess';
 import { lakeConfigWriteStamp } from './lakeConfigWriteStamp';
 import { diffLakeConfig } from './diffLakeConfig';
 import { recordLakeConfigChange, type LakeConfigAuditAdapters } from './recordLakeConfigChange';
@@ -38,7 +39,7 @@ export const promoteDataLake = async (
   }
 
   const grants = await loadActiveLakeGrants(existing, { db });
-  if (!canManageLake(existing, actor, grants)) {
+  if (!canManageLake(existing, actor, grants) || (isPlatformLake(existing) && !actor.isAdmin)) {
     throw new BadRequestError('You do not have permission to promote this data lake');
   }
 

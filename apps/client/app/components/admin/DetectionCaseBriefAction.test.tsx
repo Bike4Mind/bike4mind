@@ -47,6 +47,7 @@ const brief = (over: Partial<DetectionCaseBrief> = {}): DetectionCaseBrief =>
     ],
     recommendedVerdict: 'confirmed_abuse',
     recommendedAction: { kind: 'suspend', userIds: [A, B] },
+    excludedFromAction: [],
     ...over,
   }) as DetectionCaseBrief;
 

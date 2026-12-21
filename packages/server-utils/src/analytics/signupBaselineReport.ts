@@ -1,3 +1,4 @@
+import { CreditHolderType } from '@bike4mind/common';
 import { CounterLog, CreditTransaction, Session, User } from '@bike4mind/database';
 import { exclusionReason } from './externalActiveUsers';
 import { collectActivity } from './externalActiveUsersReport';
@@ -118,7 +119,7 @@ export async function runSignupBaselineReport(options: SignupBaselineOptions) {
   for (let offset = 0; offset < externalIds.length; offset += BATCH_SIZE) {
     const userIds = externalIds.slice(offset, offset + BATCH_SIZE);
     const grants = CreditTransaction.find(
-      { ownerId: { $in: userIds }, ownerType: 'User', type: 'generic_add', createdAt: dateRange },
+      { ownerId: { $in: userIds }, ownerType: CreditHolderType.User, type: 'generic_add', createdAt: dateRange },
       { ownerId: 1, createdAt: 1, credits: 1, transactionId: 1, _id: 0 }
     )
       .read('secondaryPreferred')

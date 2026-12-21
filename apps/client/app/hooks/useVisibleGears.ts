@@ -10,9 +10,10 @@ import { isBrandNewAccount } from '@client/app/utils/onboarding';
  * The gears this deployment offers. A gear whose feature is switched off is
  * dropped, since it would dead-end on gated endpoints - and the sidenav marker
  * reads from here too, so it never points at a card the page will not show.
+ * `promotionKey` is the Gears page's `?gear=` landing (see useGearsStatus).
  */
-export function useVisibleGears() {
-  const query = useGearsStatus();
+export function useVisibleGears(promotionKey?: string) {
+  const query = useGearsStatus(promotionKey);
   const { isFeatureEnabled } = useFeatureEnabled();
   const { isFeatureEnabled: isAdminFeatureEnabled } = useAdminSettingsCache();
 
@@ -22,6 +23,7 @@ export function useVisibleGears() {
       if (key === 'agents') return isFeatureEnabled('enableAgents');
       if (key === 'datalakes') return isAdminFeatureEnabled('EnableDataLakes');
       if (key === 'hearth') return isFeatureEnabled('enableHearth');
+      if (key === 'research') return isFeatureEnabled('enableResearchMode');
       return true;
     };
     return (query.data?.gears ?? []).filter(g => visible(g.key));

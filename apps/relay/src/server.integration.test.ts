@@ -74,15 +74,11 @@ describe('upgrade authentication', () => {
     expect(await client.nextControl()).toEqual({ t: 'presence', online: [hostId] });
   });
 
-  it('refuses unknown paths, including the not-yet-served pairing endpoint', async () => {
+  it('refuses unknown paths', async () => {
     const h = await start();
     const hostId = randomUUID();
-    const ticket = h.ticket({ sub: USER, role: 'pair' });
-    expect(await h.connect('/v1/pair?r=abc', [RELAY_SUBPROTOCOL, `ticket.${ticket}`])).toEqual({
-      ok: false,
-      status: 404,
-    });
     expect(await h.connect(`/v2/client?hostId=${hostId}`, [RELAY_SUBPROTOCOL])).toEqual({ ok: false, status: 404 });
+    expect(await h.connect('/v2/pair', [RELAY_SUBPROTOCOL])).toEqual({ ok: false, status: 404 });
   });
 
   it('refuses a socket with no ticket, or without the relay subprotocol', async () => {
@@ -551,7 +547,7 @@ describe('shutdown', () => {
     expect((await host.closed).code).toBe(CloseCode.goingAway);
     expect((await client.closed).code).toBe(CloseCode.goingAway);
     await stopping;
-    expect(h.relay.stats()).toEqual({ sockets: 0, hosts: 0, clients: 0 });
+    expect(h.relay.stats()).toEqual({ sockets: 0, hosts: 0, clients: 0, pairing: 0 });
   });
 });
 

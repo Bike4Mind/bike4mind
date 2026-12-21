@@ -358,6 +358,7 @@ describe('applyAutoContainment', () => {
     const off = makeDeps({ mode: 'off' });
     expect(await applyAutoContainment(assessment, off.deps)).toEqual({ status: 'skipped', reason: 'mode_off' });
     expect(off.deps.findDetection).not.toHaveBeenCalled();
+    expect(off.deps.logger.info).not.toHaveBeenCalledWith('[AUTO_CONTAINMENT] decision skipped', expect.anything());
 
     const weak = makeDeps({ mode: 'enforce' });
     expect(await applyAutoContainment({ ...assessment, confidence: 0.6 }, weak.deps)).toEqual({
@@ -379,6 +380,22 @@ describe('applyAutoContainment', () => {
       reason: 'detection_not_found',
     });
     for (const { deps } of [weak, reviewed, missing]) expect(deps.contain).not.toHaveBeenCalled();
+  });
+
+  it('logs every skip with its reason, and no skip line for a decision', async () => {
+    const weak = makeDeps({ mode: 'shadow' });
+    await applyAutoContainment({ ...assessment, confidence: 0.6 }, weak.deps);
+    expect(weak.deps.logger.info).toHaveBeenCalledWith('[AUTO_CONTAINMENT] decision skipped', {
+      detectionId: assessment.detectionId,
+      assessmentId: assessment.id,
+      result: assessment.result,
+      confidence: 0.6,
+      reason: 'below_confidence',
+    });
+
+    const decided = makeDeps({ mode: 'shadow' });
+    await applyAutoContainment(assessment, decided.deps);
+    expect(decided.deps.logger.info).not.toHaveBeenCalledWith('[AUTO_CONTAINMENT] decision skipped', expect.anything());
   });
 });
 
@@ -819,6 +836,8 @@ describe('applyAutoContainment link rules', () => {
     ownedDomainCluster: null,
     adminHeldDomain: null,
     bannedSameDevice: 1,
+    spendKnown: true,
+    campaign: null,
   };
 
   it('records a shadow would_intervene with the rule, the decider and the model judgment it overrode', async () => {
@@ -870,6 +889,58 @@ describe('applyAutoContainment link rules', () => {
     expect(await applyAutoContainment(abstained, deps)).toEqual({ status: 'skipped', reason: 'already_decided' });
     expect(deps.decisions.reclaim).not.toHaveBeenCalled();
     expect(stored[0]).toMatchObject({ outcome: 'capped', decidedBy: 'model', userIds: ['user-1', 'user-2'] });
+  });
+
+  it('fills the campaign fact from the detection group, so a rule decides for the direct members only', async () => {
+    const member = (userId: string, membership: 'direct' | 'transitive') => ({
+      userId,
+      membership,
+      linkCount: 2,
+      signedUpAt: NOW,
+    });
+    const evidence = (axis: 'affiliation' | 'client' | 'behavior') => ({
+      relationship: 'fingerprint' as const,
+      axis,
+      value: null,
+      label: axis,
+      population: 3,
+      userIds: ['user-1', 'user-2', 'user-3'],
+    });
+    const group = {
+      members: [
+        member('user-1', 'direct'),
+        member('user-2', 'direct'),
+        member('user-3', 'direct'),
+        member('user-4', 'transitive'),
+      ],
+      evidence: [evidence('affiliation'), evidence('client'), evidence('behavior')],
+      lastObservedAt: NOW,
+      totals: { direct: 3, transitive: 1, links: 3 },
+    } as unknown as ShadowDetectionItem['group'];
+    const campaignDetection: ShadowDetectionItem = {
+      ...detection,
+      detector: 'accountCampaign',
+      wouldAction: 'contain',
+      userIds: ['user-1', 'user-2', 'user-3', 'user-4'],
+      group,
+    };
+    const { deps, stored } = makeDeps({
+      mode: 'shadow',
+      tiers: { holdGrant: { mode: 'shadow', rolloutPercent: 100 } },
+    } as Partial<AutoContainmentConfig>);
+    vi.mocked(deps.findDetection).mockResolvedValue(campaignDetection);
+    deps.loadLinkRuleFacts.mockResolvedValue(
+      campaignDetection.userIds.map(userId => ({ ...firing, userId, creditsSpent: 0, bannedSameDevice: 0 }))
+    );
+
+    await applyAutoContainment(abstained, deps);
+
+    expect(stored[0]).toMatchObject({
+      tier: 'holdGrant',
+      userIds: ['user-1', 'user-2', 'user-3'],
+      decidedBy: 'link_rule',
+      linkRules: ['campaignMember'],
+    });
   });
 
   it('does not load facts when link rules are disabled or the detection is already reviewed', async () => {

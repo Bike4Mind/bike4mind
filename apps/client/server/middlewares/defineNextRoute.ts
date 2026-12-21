@@ -116,6 +116,7 @@ export function nextRouteForContract<C extends EndpointContract>(
     // empty `requiredScopes.some(...)` in apiKeyAuth is always false and would 403
     // every key. Collapse it to undefined.
     requiredScopes: contract.scopes?.length ? [...contract.scopes] : undefined,
+    spendsCredits: contract.spendsCredits,
     // A contract serves exactly one method (the verb guard below enforces it), so any
     // other method 405s before the scope gate can misreport it as a 403.
     allowedMethods: [contract.method],

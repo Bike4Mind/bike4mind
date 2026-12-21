@@ -1,5 +1,6 @@
 import { AdminSettings } from '@bike4mind/database';
 import { type MigrationFile } from './index';
+import { settingNameFilter } from '../settingNameFilter';
 
 /**
  * PR Status Digest: bot-token+channel -> incoming webhook.
@@ -62,7 +63,7 @@ const migration: MigrationFile = {
 
   up: async () => {
     // 1. Drop the orphaned channel setting.
-    const removed = await AdminSettings.deleteMany({ settingName: 'prReportSlackChannel' });
+    const removed = await AdminSettings.deleteMany(settingNameFilter('prReportSlackChannel'));
     console.log(
       `[pr-report-webhook-settings] removed ${removed.deletedCount ?? 0} orphaned prReportSlackChannel row(s)`
     );

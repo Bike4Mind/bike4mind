@@ -106,6 +106,22 @@ describe('loadAgentExecutionTrace authorization', () => {
     expect(await loadAgentExecutionTrace('exec1', 'u1')).toBeNull();
   });
 
+  it('lets the starter past a missing session only when starterBypassesSession is set', async () => {
+    mockFindExecution.mockResolvedValue({ ...baseExecution, userId: 'u1' });
+    mockFindSession.mockResolvedValue(null);
+
+    expect(await loadAgentExecutionTrace('e1', 'u1')).toBeNull();
+    const trace = await loadAgentExecutionTrace('e1', 'u1', { starterBypassesSession: true });
+    expect(trace?.isOwner).toBe(true);
+  });
+
+  it('keeps the session check for a non-starter even when starterBypassesSession is set', async () => {
+    mockFindExecution.mockResolvedValue({ ...baseExecution, userId: 'u1' });
+    mockFindSession.mockResolvedValue(null);
+
+    expect(await loadAgentExecutionTrace('e1', 'u2', { starterBypassesSession: true })).toBeNull();
+  });
+
   it('falls back to a direct owner check when the run has no session linkage', async () => {
     mockFindExecution.mockResolvedValue({ ...baseExecution, sessionId: null, userId: 'someone-else' });
 

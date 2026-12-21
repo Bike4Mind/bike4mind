@@ -19,7 +19,6 @@ vi.mock('@bike4mind/server-utils/premium-generated/premiumApiKeyScopes.generated
     },
   ],
 }));
-vi.mock('@client/app/hooks/data/opti', () => ({ useOptiAccess: () => true }));
 // The signed-in admin bypasses entitlements, so the gated row is listed even for a target without it.
 vi.mock('@client/app/hooks/data/productScopeAccess', () => ({
   useOverwatchAccess: () => true,

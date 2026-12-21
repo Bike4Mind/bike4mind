@@ -6,6 +6,7 @@ import type { CreationTool } from '@shared/chat';
 import { blankChatSubline, blankChatSuggestions, type SuggestionCategory } from './blankChatSuggestions';
 import { AskIcon, CloudIcon, ImageIcon, MusicIcon, PenIcon, SoundIcon, VideoIcon, VoiceIcon } from './icons';
 import { EMPTY_STATE_ATTRIBUTE } from '../ambientGlow';
+import { TemporaryChatIntro } from './TemporaryChatIntro';
 
 const ICONS: Record<SuggestionCategory, () => ReactNode> = {
   image: ImageIcon,
@@ -60,6 +61,7 @@ export const BlankChat = memo(function BlankChat({
   tools,
   onPick,
   syncsWithWeb = false,
+  temporary = false,
 }: {
   sessionId: string;
   tools: readonly CreationTool[] | null;
@@ -67,9 +69,13 @@ export const BlankChat = memo(function BlankChat({
   onPick: (prompt: string) => void;
   /** The first message starts (or is in) a chat synced with Bike4Mind web; see draftCanStartOnWeb. */
   syncsWithWeb?: boolean;
+  /** Temporary chat is on: the intro replaces the greeting and the cards. */
+  temporary?: boolean;
 }) {
   const suggestions = useMemo(() => (tools ? blankChatSuggestions(tools, sessionId) : []), [tools, sessionId]);
   const line = useMemo(() => blankChatSubline(tools ?? []), [tools]);
+
+  if (temporary) return <TemporaryChatIntro />;
 
   return (
     <BlankChatGreeting line={line}>

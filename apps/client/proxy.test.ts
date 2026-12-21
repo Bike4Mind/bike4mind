@@ -127,6 +127,18 @@ describe('proxy CSP header', () => {
     expect(values).toContain('https://*.gstatic.com');
   });
 
+  // The admin email previews render newsletter HTML in a srcdoc iframe, which inherits this policy;
+  // the newsletter's images are hosted on the marketing site. Images only, so no other directive gets it.
+  it('allows newsletter images from the marketing site in img-src only', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/admin'));
+    const csp = response.headers.get('Content-Security-Policy') ?? '';
+    const values = (directive: string) => (csp.match(new RegExp(`${directive} ([^;]*)`))?.[1] ?? '').split(/\s+/);
+    expect(values('img-src')).toContain('https://bike4mind.com');
+    for (const directive of ['default-src', 'script-src', 'connect-src', 'frame-src', 'media-src']) {
+      expect(values(directive)).not.toContain('https://bike4mind.com');
+    }
+  });
+
   // ElevenLabs hosts voice preview clips on regional hosts (api.us.elevenlabs.io). connect-src as
   // well, for the same service-worker re-fetch as the map tiles above.
   it.each(['media-src', 'connect-src'])('%s allows the ElevenLabs hosts that serve voice previews', directive => {
@@ -134,6 +146,15 @@ describe('proxy CSP header', () => {
     const csp = response.headers.get('Content-Security-Policy') ?? '';
     const values = (csp.match(new RegExp(`${directive} ([^;]*)`))?.[1] ?? '').split(/\s+/);
     expect(values).toContain('https://*.elevenlabs.io');
+  });
+
+  // A voice call opens a socket to api.elevenlabs.io, or to ElevenLabs' LiveKit host
+  // (livekit.rtc.elevenlabs.io) when it connects over WebRTC. An https: source does not cover wss:.
+  it('connect-src allows the ElevenLabs sockets a voice call opens', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/dashboard'));
+    const csp = response.headers.get('Content-Security-Policy') ?? '';
+    const values = (csp.match(/connect-src ([^;]*)/)?.[1] ?? '').split(/\s+/);
+    expect(values).toContain('wss://*.elevenlabs.io');
   });
 
   // Social post thumbnails load straight from each network's image CDN. connect-src as well, for

@@ -9,11 +9,13 @@ import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import CloseIcon from '@mui/icons-material/Close';
 import MinimizeIcon from '@mui/icons-material/Minimize';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
+import { realPx } from '@client/app/utils/pxToRem';
 import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import ChatPanelControls from './ChatPanelControls';
 import type { GetCopyMarkdown } from './useCopySessionMarkdown';
 import FloatingChatPill from './FloatingChatPill';
 import PopupsAboveModalLayer from './PopupsAboveModalLayer';
+import TemporaryChatMarker from './TemporaryChatMarker';
 import { adminSurfaceExcludeProps } from '@client/app/utils/themes/customizations/adminSkin';
 
 // react-draggable v4.7 types DraggableProps to cover nodeRef/handle/position/
@@ -365,8 +367,8 @@ const FloatingChatWindow: React.FC<FloatingChatWindowProps> = ({
           {...adminSurfaceExcludeProps}
           sx={theme => ({
             position: 'fixed',
-            width: localSize.width,
-            height: localSize.height,
+            width: realPx(localSize.width),
+            height: realPx(localSize.height),
             zIndex: theme.zIndex.modal,
             display: 'flex',
             flexDirection: 'column',
@@ -427,6 +429,7 @@ const FloatingChatWindow: React.FC<FloatingChatWindowProps> = ({
                   AI Chat
                 </Typography>
               )}
+              <TemporaryChatMarker />
             </Box>
 
             {/* Stop all event propagation so react-draggable doesn't swallow taps on mobile */}

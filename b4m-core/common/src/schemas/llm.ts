@@ -103,8 +103,8 @@ export const FILE_READ_TOOL_NAMES = [
 
 /**
  * Tools a chat turn made with an MCP key (hosted or stdio) is never offered, even with tools enabled: they reach the
- * open web, publish, or delegate to agents. pages/api/chat.ts denies them; user MCP servers and connectors are
- * withheld there too, through disableUserIntegrations.
+ * open web, publish, or delegate to agents. server/chatCompletion/turns/chatTurnRoute.ts denies them; user MCP
+ * servers and connectors are withheld there too, through disableUserIntegrations.
  */
 export const HOSTED_MCP_DENIED_TOOL_NAMES = [
   'web_search',
@@ -117,8 +117,8 @@ export const HOSTED_MCP_DENIED_TOOL_NAMES = [
 ] as const satisfies readonly B4MLLMTools[];
 
 /**
- * Chat tools that render media and spend generation credits. pages/api/chat.ts denies them on a turn made with an MCP
- * key that lacks ai:generate, so a chat-only key cannot generate through send_message.
+ * Chat tools that render media and spend generation credits. server/chatCompletion/turns/chatTurnRoute.ts denies
+ * them on a turn made with an MCP key that lacks ai:generate, so a chat-only key cannot generate through send_message.
  */
 export const MEDIA_GENERATION_TOOL_NAMES = [
   'image_generation',
@@ -200,6 +200,17 @@ export const RechartsChartTypeSchema = z.enum([
 export type RechartsChartType = z.infer<typeof RechartsChartTypeSchema>;
 
 export const RechartsChartTypeList = RechartsChartTypeSchema.enum;
+
+/** A Research Mode configuration's generation settings, also stored on each result it produced. */
+export const ResearchModeParametersSchema = z.object({
+  temperature: z.number().optional(),
+  maxTokens: z.number().optional(),
+  topP: z.number().optional(),
+  presencePenalty: z.number().optional(),
+  frequencyPenalty: z.number().optional(),
+});
+
+export type ResearchModeParameters = z.infer<typeof ResearchModeParametersSchema>;
 
 /**
  * Schema for LLM model fallback information

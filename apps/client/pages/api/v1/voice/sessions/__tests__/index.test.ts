@@ -17,6 +17,12 @@ const h = vi.hoisted(() => ({
   tokensSince: vi.fn(),
   findFreeze: vi.fn(),
   reserve: vi.fn(),
+  findKeySpendState: vi.fn(),
+  admitCall: vi.fn(),
+  releaseSlot: vi.fn(),
+  assertCallLength: vi.fn(),
+  transportCreate: vi.fn(),
+  findSession: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/defineNextRoute', () => ({
@@ -29,7 +35,11 @@ vi.mock('@bike4mind/database', () => ({
   },
   fabFileRepository: {},
   projectRepository: {},
-  sessionRepository: { countActiveVoiceSessionsByUserId: vi.fn().mockResolvedValue(0) },
+  cacheRepository: { cache: true },
+  sessionRepository: {
+    countActiveVoiceSessionsByUserId: vi.fn().mockResolvedValue(0),
+    findByIdAndUserId: h.findSession,
+  },
   usageEventRepository: { userTokensSince: h.tokensSince },
   spendFreezeRepository: { findActiveForSubject: h.findFreeze },
 }));
@@ -46,6 +56,17 @@ vi.mock('@bike4mind/database/models/billing/UsageEventModel', async () => {
     usageEventRepository: root.usageEventRepository,
   };
 });
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: { findSpendState: h.findKeySpendState, incrementSpend: vi.fn().mockResolvedValue(undefined) },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
+}));
 vi.mock('@bike4mind/services', () => ({
   sessionService: { createSession: h.createSession },
 }));
@@ -58,7 +79,7 @@ vi.mock('@bike4mind/utils', () => ({
 vi.mock('@bike4mind/voice', () => ({
   createElevenLabsConversationalTransport: () => ({
     estimateCost: () => ({ creditsToReserve: 1 }),
-    createSession: vi.fn().mockResolvedValue({ clientBootstrap: {} }),
+    createSession: h.transportCreate,
   }),
 }));
 vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
@@ -66,9 +87,23 @@ vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
   settlePriorVoiceHold: vi.fn(),
 }));
 vi.mock('@server/voice/voiceSessionToken', () => ({ signVoiceSessionToken: h.signToken }));
+vi.mock('@server/voice/realtimeVoiceAgent', () => ({ assertVoiceAgentCallLengthCapped: h.assertCallLength }));
+vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/voice/voiceCallCapacity')>()),
+  admitVoiceCall: h.admitCall,
+}));
 vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => ({ channel: 'api' }) }));
 
 import handler from '../index';
+import { voiceCapacityReachedError } from '@bike4mind/server-utils/voice/voiceCallCapacity';
+// Provider errors carry the HTTP status (ElevenLabsRequestError / VoiceProviderHttpError).
+const providerError = (message: string, status: number) => Object.assign(new Error(message), { status });
+
+beforeEach(() => {
+  h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
+  h.assertCallLength.mockResolvedValue(undefined);
+  h.transportCreate.mockResolvedValue({ clientBootstrap: {} });
+});
 
 const run = (apiKeyInfo?: {
   keyId: string;
@@ -82,7 +117,7 @@ const run = (apiKeyInfo?: {
     validated: {},
     user: { id: 'owner-1', isAdmin: true, organizationId: 'home-org' },
     apiKeyInfo,
-    logger: { error: vi.fn() },
+    logger: { error: vi.fn(), warn: vi.fn() },
   };
   return (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, {
     status: () => ({ json }),
@@ -94,6 +129,7 @@ const mintedClaims = () => h.signToken.mock.calls[0][0] as { adminRoleWithheld?:
 describe('POST /api/v1/voice/sessions - admin role in the session token', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.findKeySpendState.mockResolvedValue(null);
     h.signToken.mockReturnValue('signed');
     h.createSession.mockResolvedValue({ id: 'session-1', name: 'Voice' });
     h.trustSettings.mockResolvedValue({ gateEnabled: false });
@@ -156,6 +192,7 @@ describe('POST /api/v1/voice/sessions - untrusted API key owner quota', () => {
     h.signToken.mockReturnValue('signed');
     h.createSession.mockResolvedValue({ id: 'session-1', name: 'Voice' });
     h.trustSettings.mockResolvedValue({ gateEnabled: true, untrustedTokensPerMinute: 1000, untrustedMaxConcurrent: 2 });
+    h.findKeySpendState.mockResolvedValue(null);
   });
 
   it('refuses an untrusted owner over the token window before opening a session or signing a token', async () => {
@@ -196,6 +233,7 @@ describe('POST /api/v1/voice/sessions - spend freeze', () => {
     h.trustSettings.mockResolvedValue({ gateEnabled: false });
     h.findFreeze.mockResolvedValue(null);
     h.reserve.mockResolvedValue(true);
+    h.findKeySpendState.mockResolvedValue(null);
   });
 
   it('refuses a frozen caller with 403 spend_frozen before the model admission, a session or a token', async () => {
@@ -265,5 +303,146 @@ describe('POST /api/v1/voice/sessions - spend freeze', () => {
     await run({ ...key, billingOwnerType: CreditHolderType.Organization, organizationId: 'key-org' });
     expect(h.signToken.mock.calls[0][0]).not.toHaveProperty('billingOrganizationId');
     expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'key-org' }));
+  });
+});
+
+describe('POST /api/v1/voice/sessions - monthly key spend cap', () => {
+  const key = { keyId: 'key-1', scopes: [ApiKeyScope.AI_GENERATE] };
+  const period = new Date().toISOString().slice(0, 7);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.signToken.mockReturnValue('signed');
+    h.createSession.mockResolvedValue({ id: 'session-1', name: 'Voice' });
+    h.trustSettings.mockResolvedValue({ gateEnabled: false });
+    h.findFreeze.mockResolvedValue(null);
+    h.reserve.mockResolvedValue(true);
+    h.findKeySpendState.mockResolvedValue(null);
+  });
+
+  it('refuses a key at its cap with 422 spend_cap_exceeded before the hold, a session or a token', async () => {
+    h.findKeySpendState.mockResolvedValue({
+      userId: 'owner-1',
+      name: 'k',
+      monthlySpendCap: 100,
+      monthSpend: { period, credits: 100 },
+    });
+
+    await expect(run(key)).rejects.toMatchObject({
+      statusCode: 422,
+      additionalInfo: { errorCode: 'spend_cap_exceeded' },
+    });
+
+    expect(h.findKeySpendState).toHaveBeenCalledWith('key-1');
+    expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.signToken).not.toHaveBeenCalled();
+  });
+
+  it('admits a key under its cap', async () => {
+    h.findKeySpendState.mockResolvedValue({
+      userId: 'owner-1',
+      name: 'k',
+      monthlySpendCap: 100,
+      monthSpend: { period, credits: 99 },
+    });
+
+    await run(key);
+
+    expect(h.signToken).toHaveBeenCalledOnce();
+  });
+
+  it('does not look up a key for a signed-in session', async () => {
+    await run();
+
+    expect(h.findKeySpendState).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/v1/voice/sessions - platform call cap', () => {
+  const SESSION_ID = '0123456789abcdef01234567';
+  let logger = { error: vi.fn(), warn: vi.fn() };
+  const start = (validated: Record<string, unknown> = {}) => {
+    logger = { error: vi.fn(), warn: vi.fn() };
+    return (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(
+      { validated, user: { id: 'owner-1', organizationId: 'home-org' }, logger },
+      { status: () => ({ json: vi.fn() }) }
+    );
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
+    h.assertCallLength.mockResolvedValue(undefined);
+    h.transportCreate.mockResolvedValue({ clientBootstrap: {} });
+    h.findKeySpendState.mockResolvedValue(null);
+    h.signToken.mockReturnValue('signed');
+    h.createSession.mockResolvedValue({ id: 'session-1', name: 'Voice' });
+    h.findFreeze.mockResolvedValue(null);
+    h.reserve.mockResolvedValue(true);
+  });
+
+  it('takes a slot before the notebook, stores it on the hold, and keeps it for the call', async () => {
+    await start();
+    expect(h.admitCall).toHaveBeenCalledWith(expect.objectContaining({ route: 'v2', store: { cache: true } }));
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ callSlotId: 'slot-1' }));
+    expect(h.releaseSlot).not.toHaveBeenCalled();
+  });
+
+  it('refuses a full platform with 503 voice_capacity_reached before a notebook, the provider or a hold', async () => {
+    h.admitCall.mockRejectedValue(voiceCapacityReachedError());
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 503,
+      additionalInfo: { errorCode: 'voice_capacity_reached' },
+    });
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.transportCreate).not.toHaveBeenCalled();
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('admits a reconnect of an open call without taking another slot', async () => {
+    h.findSession.mockResolvedValue({
+      id: SESSION_ID,
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: new Date(),
+    });
+    h.admitCall.mockRejectedValue(voiceCapacityReachedError());
+    await start({ sessionId: SESSION_ID, isReconnect: true });
+    expect(h.admitCall).not.toHaveBeenCalled();
+    expect(h.transportCreate).toHaveBeenCalledOnce();
+  });
+
+  it('answers 503 voice_provider_unavailable and frees the slot when ElevenLabs refuses the call', async () => {
+    h.transportCreate.mockRejectedValue(providerError('ElevenLabs signed-url fetch failed: 429', 429));
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 503,
+      additionalInfo: { errorCode: 'voice_provider_unavailable' },
+    });
+    expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.releaseSlot).toHaveBeenCalledOnce();
+    // ElevenLabs at capacity is routine at peak, not a fault.
+    expect(logger.warn).toHaveBeenCalledWith(
+      '[voice-v2/sessions] transport.createSession failed',
+      expect.objectContaining({ providerBusy: true })
+    );
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('logs an unexpected provider failure at error', async () => {
+    h.transportCreate.mockRejectedValue(providerError('ElevenLabs signed-url fetch failed: 500', 500));
+    await expect(start()).rejects.toMatchObject({ additionalInfo: { errorCode: 'voice_provider_unavailable' } });
+    expect(logger.error).toHaveBeenCalledWith('[voice-v2/sessions] transport.createSession failed', expect.any(Object));
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('refuses with 503 voice_provider_unavailable when the agent lets a call outlast its hold', async () => {
+    h.assertCallLength.mockRejectedValue(new Error('agent allows conversations of unlimited seconds'));
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 503,
+      additionalInfo: { errorCode: 'voice_provider_unavailable' },
+    });
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.transportCreate).not.toHaveBeenCalled();
+    expect(h.releaseSlot).toHaveBeenCalledOnce();
   });
 });

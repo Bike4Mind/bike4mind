@@ -115,6 +115,8 @@ const Register: React.FC = () => {
   const hasRedirectedRef = useRef(false);
   const usernameInputRef = useRef<HTMLInputElement>(null);
   const focusUsernameOnFormRef = useRef(false);
+  const inviteInputRef = useRef<HTMLInputElement>(null);
+  const focusInviteOnFormRef = useRef(false);
   const mfaChallenge = useMfaChallenge({
     // Navigate before setCurrentUser's root swap remounts this page and drops any local state.
     onComplete: ({ user }) => {
@@ -198,9 +200,14 @@ const Register: React.FC = () => {
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
-  // The form unmounts on the code step, so Back lands on a fresh form and focus would fall to BODY.
+  // The form unmounts on the code step, so returning to it (Back, or a refused invite code) lands on
+  // a fresh form and focus would fall to BODY.
   useEffect(() => {
-    if (currentStep === 'form' && focusUsernameOnFormRef.current) {
+    if (currentStep !== 'form') return;
+    if (focusInviteOnFormRef.current) {
+      focusInviteOnFormRef.current = false;
+      inviteInputRef.current?.focus();
+    } else if (focusUsernameOnFormRef.current) {
       focusUsernameOnFormRef.current = false;
       usernameInputRef.current?.focus();
     }
@@ -389,6 +396,7 @@ const Register: React.FC = () => {
       if ((error as { field?: string })?.field === 'inviteCode') {
         dismissOtcCodeSentToast();
         setServerInviteError(errorMessage);
+        focusInviteOnFormRef.current = true;
         setCurrentStep('form');
         setOtcCode('');
         setPendingToken(null);
@@ -713,6 +721,7 @@ const Register: React.FC = () => {
                         slotProps={{
                           input: {
                             id: 'register-invite-code',
+                            ref: inviteInputRef,
                             'aria-invalid': !!serverInviteError,
                           },
                         }}

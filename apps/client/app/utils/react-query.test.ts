@@ -240,6 +240,77 @@ describe('replaceQueryData', () => {
   });
 });
 
+describe('replaceQueryData with a finished quest already cached', () => {
+  type QuestItem = { id: string; status: string; replies: string[]; updatedAt?: Date; _optimistic?: boolean };
+  const questsKey = ['quests', 'session', 's-1'];
+  const read = (queryClient: QueryClient) =>
+    queryClient.getQueryData<{ pages: Array<{ data: QuestItem[] }> }>(questsKey)?.pages[0].data;
+
+  it('keeps a terminal quest when a stale running copy of it arrives late', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(questsKey, {
+      pages: [
+        {
+          data: [
+            { id: 'optimistic-quest-s-1', status: 'running', replies: [], _optimistic: true },
+            { id: 'q-1', status: 'done', replies: ['ok'], updatedAt: new Date('2030-01-01T00:00:02Z') },
+          ],
+        },
+      ],
+      pageParams: [{ page: 1 }],
+    });
+
+    await replaceQueryData(queryClient, questsKey, 'optimistic-quest-s-1', {
+      id: 'q-1',
+      status: 'running',
+      replies: [],
+      updatedAt: new Date('2030-01-01T00:00:01Z'),
+    });
+
+    expect(read(queryClient)).toEqual([expect.objectContaining({ id: 'q-1', status: 'done', replies: ['ok'] })]);
+  });
+
+  it('keeps a terminal quest even when the stale copy carries no timestamp', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(questsKey, {
+      pages: [
+        {
+          data: [
+            { id: 'optimistic-quest-s-1', status: 'running', replies: [], _optimistic: true },
+            { id: 'q-1', status: 'done', replies: ['ok'], updatedAt: new Date('2030-01-01T00:00:02Z') },
+          ],
+        },
+      ],
+      pageParams: [{ page: 1 }],
+    });
+
+    await replaceQueryData(queryClient, questsKey, 'optimistic-quest-s-1', {
+      id: 'q-1',
+      status: 'running',
+      replies: [],
+    });
+
+    expect(read(queryClient)).toEqual([expect.objectContaining({ id: 'q-1', status: 'done', replies: ['ok'] })]);
+  });
+
+  it('still replaces the optimistic placeholder when no real copy is cached yet', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(questsKey, {
+      pages: [{ data: [{ id: 'optimistic-quest-s-1', status: 'running', replies: [], _optimistic: true }] }],
+      pageParams: [{ page: 1 }],
+    });
+
+    await replaceQueryData(queryClient, questsKey, 'optimistic-quest-s-1', {
+      id: 'q-1',
+      status: 'running',
+      replies: [],
+      updatedAt: new Date('2030-01-01T00:00:01Z'),
+    });
+
+    expect(read(queryClient)).toEqual([expect.objectContaining({ id: 'q-1', status: 'running' })]);
+  });
+});
+
 describe('stableSubscriptionKey', () => {
   it('produces identical keys for distinct-but-equal query objects', () => {
     // Two separate object instances with the same contents - the exact churn

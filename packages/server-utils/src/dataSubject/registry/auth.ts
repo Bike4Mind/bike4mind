@@ -165,7 +165,7 @@ export const authHolders = {
   OAuthRefreshToken: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
-    secretPaths: ['tokenHash'],
+    secretPaths: ['tokenHash', 'accessTokenHash'],
   },
   OrgDomainClaim: {
     kind: 'holder',
@@ -261,6 +261,8 @@ export const authHolders = {
       'conversationContext.github.issues.owner',
       // Which code owns a tutorial walk ('core'), not a person.
       'tutorial.owner',
+      // A voice hold's billing deadline (a timestamp), not a person.
+      'voiceConnectBy',
     ],
   },
   SideAppRefusal: {

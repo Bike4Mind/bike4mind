@@ -12,25 +12,31 @@ import {
   clientControlMessage,
   hostControlMessage,
   outbound,
+  pairControlMessage,
   parseControl,
   prefixChannel,
   readSubprotocolOffer,
   splitChannel,
 } from './protocol.ts';
+import { PairingRegistry, RENDEZVOUS_ID_PATTERN } from './pairing.ts';
 import { KeyedRateLimiter, TokenBucket } from './rateLimiter.ts';
 import { type TicketClaims, TicketReplayGuard, TicketVerifier, checkTicketBinding } from './ticket.ts';
 
 /**
- * The relay: one HTTP listener serving `GET /health` and two WebSocket endpoints.
+ * The relay: one HTTP listener serving `GET /health` and three WebSocket endpoints.
  *
  * - `wss /v1/host` (ticket role `host`): one socket per (account, hostId); a newer one replaces the
  *   older with 4409. Binary frames carry a 4-byte big-endian channel id.
  * - `wss /v1/client?hostId=<uuid>` (ticket role `client`): one socket is one channel to that host.
  *   Binary frames are unprefixed. With no host online it gets `hostOffline` and 4404.
  *
- * Routing is keyed by the ticket's account, so a socket only ever reaches the same account's hosts.
- * The relay never parses, buffers or retries payloads: a send that would queue more than the
- * per-socket cap closes that channel with 4413. `/v1/pair` (pairing rendezvous) is not served yet.
+ * - `wss /v1/pair?r=<rendezvousId>` (ticket role `pair`): joins two sockets of one account on one
+ *   unguessable id so two devices can pair. Once the second socket joins, both get `{"t":"paired"}`;
+ *   binary frames are then forwarded unchanged and unread. Either side leaving closes the other.
+ *
+ * Routing is keyed by the ticket's account, so a socket only ever reaches the same account's hosts
+ * and pairing peers. The relay never parses, buffers or retries payloads: a send that would queue
+ * more than the per-socket cap closes that channel with 4413.
  */
 
 type Identity = {
@@ -68,9 +74,19 @@ type ClientConn = ConnBase & {
   channelId: number;
 };
 
-type Conn = HostConn | ClientConn;
+type PairConn = ConnBase & {
+  role: 'pair';
+  /** The rendezvous id; a routing secret, so it is kept off every log line. */
+  rendezvousId: string;
+  peer: PairConn | undefined;
+  /** Binary traffic only, so liveness pings do not eat the pairing budget. */
+  binaryBytes: number;
+  binaryMessages: number;
+};
 
-type Route = { role: SocketRole; claims: TicketClaims };
+type Conn = HostConn | ClientConn | PairConn;
+
+type Route = { role: SocketRole; claims: TicketClaims; rendezvousId?: string };
 
 type UpgradeDecision =
   { ok: true; route: Route } | { ok: false; status: number; reason: RejectReason; userId?: string };
@@ -87,7 +103,7 @@ export type RelayServerOptions = {
   shutdownGraceMs?: number;
 };
 
-export type RelayStats = { sockets: number; hosts: number; clients: number };
+export type RelayStats = { sockets: number; hosts: number; clients: number; pairing: number };
 
 export type RelayServer = {
   readonly httpServer: Server;
@@ -148,6 +164,13 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
   const conns = new Set<Conn>();
   const replayGuard = new TicketReplayGuard(limits.maxTrackedTicketIds);
   const connectLimiter = new KeyedRateLimiter(limits.connectAttemptsPerAccount);
+  const pairLimiter = new KeyedRateLimiter(limits.pairAttemptsPerAccount);
+  const pairs = new PairingRegistry<PairConn>({
+    waitMs: limits.pairWaitMs,
+    sessionMs: limits.pairSessionMs,
+    maxRendezvous: limits.maxPairRendezvous,
+    maxRendezvousPerAccount: limits.maxPairRendezvousPerAccount,
+  });
   let draining = false;
 
   const wsOptions = {
@@ -160,6 +183,7 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
   const hostWss = new WebSocketServer({ ...wsOptions, maxPayload: limits.maxBinaryMessageBytes });
   // Client frames gain the channel prefix on the way to the host; capping them 4 bytes lower keeps
   // every message on the wire within maxBinaryMessageBytes in both directions.
+  // Pairing frames are not prefixed, but are capped like the host's, so one server serves both.
   const clientWss = new WebSocketServer({
     ...wsOptions,
     maxPayload: limits.maxBinaryMessageBytes - CHANNEL_PREFIX_BYTES,
@@ -183,6 +207,7 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     const url = parseRequestUrl(req.url);
     if (!url) return { ok: false, status: 400, reason: 'badRequest' };
     let expectedHostId: string | undefined;
+    let rendezvousId: string | undefined;
     let role: SocketRole;
     if (url.pathname === '/v1/host') {
       role = 'host';
@@ -190,6 +215,11 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
       role = 'client';
       expectedHostId = url.searchParams.get('hostId')?.toLowerCase();
       if (!expectedHostId || !UUID_PATTERN.test(expectedHostId))
+        return { ok: false, status: 400, reason: 'badRequest' };
+    } else if (url.pathname === '/v1/pair') {
+      role = 'pair';
+      rendezvousId = url.searchParams.get('r') ?? undefined;
+      if (!rendezvousId || !RENDEZVOUS_ID_PATTERN.test(rendezvousId))
         return { ok: false, status: 400, reason: 'badRequest' };
     } else {
       return { ok: false, status: 404, reason: 'unknownPath' };
@@ -204,7 +234,11 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
 
     const bound = checkTicketBinding(
       claims,
-      role === 'host' ? { role: 'host' } : { role: 'client', hostId: expectedHostId ?? '' }
+      role === 'host'
+        ? { role: 'host' }
+        : role === 'pair'
+          ? { role: 'pair' }
+          : { role: 'client', hostId: expectedHostId ?? '' }
     );
     if (!bound.ok) return { ok: false, status: 403, reason: bound.reason, userId: claims.sub };
 
@@ -214,12 +248,14 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     const at = now();
     if (!connectLimiter.take(claims.sub, at))
       return { ok: false, status: 429, reason: 'rateLimited', userId: claims.sub };
+    if (role === 'pair' && !pairLimiter.take(claims.sub, at))
+      return { ok: false, status: 429, reason: 'rateLimited', userId: claims.sub };
 
     const consumed = replayGuard.consume(claims.jti, verifier.forgetAfterMs(claims));
     if (consumed === 'replayed') return { ok: false, status: 401, reason: 'replayed', userId: claims.sub };
     if (consumed === 'full') return { ok: false, status: 503, reason: 'replayStoreFull', userId: claims.sub };
 
-    return { ok: true, route: { role, claims } };
+    return { ok: true, route: { role, claims, ...(rendezvousId ? { rendezvousId } : {}) } };
   }
 
   httpServer.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -231,7 +267,7 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
       return;
     }
     const { route } = decision;
-    const wss = route.role === 'host' ? hostWss : clientWss;
+    const wss = route.role === 'client' ? clientWss : hostWss;
     wss.handleUpgrade(req, socket, head, ws => attach(ws, route));
   });
 
@@ -270,6 +306,18 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
   function detach(conn: Conn): void {
     if (conn.detached) return;
     conn.detached = true;
+    if (conn.role === 'pair') {
+      conn.peer = undefined;
+      for (const remaining of pairs.leave(conn.userId, conn.rendezvousId, conn)) {
+        remaining.peer = undefined;
+        // An expired pair ends with one code on both sides, whichever socket the sweep reaches first.
+        closeConn(
+          remaining,
+          conn.closing?.code === CloseCode.pairExpired ? CloseCode.pairExpired : CloseCode.pairPeerLeft
+        );
+      }
+      return;
+    }
     if (conn.role === 'host') {
       const key = hostKey(conn.userId, conn.hostId);
       if (hosts.get(key) === conn) hosts.delete(key);
@@ -308,10 +356,31 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
       closing: undefined,
       detached: false,
     };
-    const conn: Conn =
-      route.role === 'host'
-        ? { ...base, role: 'host', deviceId: claims.deviceId, channels: new Map(), nextChannelId: 1 }
-        : { ...base, role: 'client', deviceId: claims.deviceId ?? '', host: undefined, channelId: 0 };
+    const conn: Conn = {
+      host: (): HostConn => ({
+        ...base,
+        role: 'host',
+        deviceId: claims.deviceId,
+        channels: new Map(),
+        nextChannelId: 1,
+      }),
+      client: (): ClientConn => ({
+        ...base,
+        role: 'client',
+        deviceId: claims.deviceId ?? '',
+        host: undefined,
+        channelId: 0,
+      }),
+      pair: (): PairConn => ({
+        ...base,
+        role: 'pair',
+        deviceId: claims.deviceId,
+        rendezvousId: route.rendezvousId ?? '',
+        peer: undefined,
+        binaryBytes: 0,
+        binaryMessages: 0,
+      }),
+    }[route.role]();
 
     conns.add(conn);
     accountSockets.set(conn.userId, (accountSockets.get(conn.userId) ?? 0) + 1);
@@ -327,14 +396,21 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     });
     ws.on('close', (peerCode: number) => onClose(conn, peerCode));
 
-    log(
-      conn.role === 'host'
-        ? { event: 'connect', role: 'host', userId: conn.userId, hostId: conn.hostId }
-        : { event: 'connect', role: 'client', userId: conn.userId, hostId: conn.hostId, deviceId: conn.deviceId }
-    );
+    log({ event: 'connect', ...identityFields(conn) });
 
     if (conn.role === 'host') attachHost(conn);
-    else attachClient(conn);
+    else if (conn.role === 'client') attachClient(conn);
+    else attachPair(conn);
+  }
+
+  /** The fields a log line names a socket by: never the rendezvous id, and no host on pairing sockets. */
+  function identityFields(conn: Conn) {
+    return {
+      role: conn.role,
+      userId: conn.userId,
+      ...(conn.role === 'pair' ? {} : { hostId: conn.hostId }),
+      ...(conn.role !== 'host' && conn.deviceId ? { deviceId: conn.deviceId } : {}),
+    };
   }
 
   function attachHost(host: HostConn): void {
@@ -380,6 +456,29 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     send(host, outbound.open(client.channelId, client.deviceId));
   }
 
+  function attachPair(pair: PairConn): void {
+    const outcome = pairs.join(
+      pair.userId,
+      pair.rendezvousId,
+      pair,
+      now(),
+      waiting => !waiting.closing && waiting.ws.readyState === waiting.ws.OPEN
+    );
+    switch (outcome.kind) {
+      case 'waiting':
+        return;
+      case 'busy':
+        return closeConn(pair, CloseCode.pairBusy);
+      case 'full':
+        return closeConn(pair, CloseCode.limit);
+      case 'matched':
+        pair.peer = outcome.peer;
+        outcome.peer.peer = pair;
+        send(outcome.peer, outbound.paired());
+        send(pair, outbound.paired());
+    }
+  }
+
   function onClose(conn: Conn, peerCode: number): void {
     conns.delete(conn);
     const accountCount = (accountSockets.get(conn.userId) ?? 1) - 1;
@@ -391,10 +490,7 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     const { counters } = conn;
     log({
       event: 'disconnect',
-      role: conn.role,
-      userId: conn.userId,
-      hostId: conn.hostId,
-      ...(conn.role === 'client' ? { deviceId: conn.deviceId } : {}),
+      ...identityFields(conn),
       code: conn.closing.code,
       initiator,
       durationMs: now() - conn.connectedAt,
@@ -416,6 +512,10 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
       onControl(conn, data);
       return;
     }
+    if (conn.role === 'pair') {
+      onPairBinary(conn, data);
+      return;
+    }
     if (conn.role === 'host') {
       const frame = splitChannel(data);
       if (!frame) {
@@ -431,6 +531,18 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     const host = conn.host;
     if (!host || host.closing) return;
     if (!forward(host, prefixChannel(conn.channelId, data))) closeConn(conn, CloseCode.backpressure);
+  }
+
+  /** Pairing frames pass to the peer unread; before the peer joined there is nowhere to send them. */
+  function onPairBinary(pair: PairConn, data: Buffer): void {
+    const { peer } = pair;
+    if (!peer) return closeConn(pair, CloseCode.protocolError);
+    pair.binaryBytes += data.length;
+    pair.binaryMessages += 1;
+    if (pair.binaryBytes > limits.maxPairBytesPerSocket || pair.binaryMessages > limits.maxPairMessagesPerSocket)
+      return closeConn(pair, CloseCode.limit);
+    if (peer.closing) return;
+    if (!forward(peer, data)) closeConn(pair, CloseCode.backpressure);
   }
 
   function onControl(conn: Conn, data: Buffer): void {
@@ -459,6 +571,11 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
           return closeConn(client, message.code ?? CloseCode.normal);
         }
       }
+    }
+    if (conn.role === 'pair') {
+      const message = parseControl(pairControlMessage, data);
+      if (!message) return closeConn(conn, CloseCode.protocolError);
+      return message.t === 'ping' ? send(conn, outbound.pong()) : reauth(conn, message.ticket);
     }
     const message = parseControl(clientControlMessage, data);
     if (!message) return closeConn(conn, CloseCode.protocolError);
@@ -501,8 +618,10 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     for (const conn of conns) {
       if (!conn.closing && at > conn.reauthDeadline) closeConn(conn, CloseCode.unauthorized);
     }
+    for (const pair of pairs.sweep(at)) closeConn(pair, CloseCode.pairExpired);
     replayGuard.sweep(at);
     connectLimiter.sweep(at);
+    pairLimiter.sweep(at);
   }, limits.sweepIntervalMs);
   sweepTimer.unref();
 
@@ -556,8 +675,12 @@ export function createRelayServer(options: RelayServerOptions): RelayServer {
     },
     stats() {
       let clients = 0;
-      for (const conn of conns) if (conn.role === 'client') clients += 1;
-      return { sockets: conns.size, hosts: hosts.size, clients };
+      let pairing = 0;
+      for (const conn of conns) {
+        if (conn.role === 'client') clients += 1;
+        else if (conn.role === 'pair') pairing += 1;
+      }
+      return { sockets: conns.size, hosts: hosts.size, clients, pairing };
     },
   };
 }

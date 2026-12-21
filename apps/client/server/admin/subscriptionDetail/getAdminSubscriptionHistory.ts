@@ -230,11 +230,13 @@ const creditCyclesOf = async (
 const seatChangesOf = async (doc: HistoryDoc): Promise<AdminSubscriptionSeatChange[] | null> => {
   if (doc.ownerType === 'User') return null;
   if (isCompSubscription({ source: doc.source ?? 'stripe', subscriptionId: doc.subscriptionId })) return [];
-  const events = await BillingEventModel.find({
+  // The server's 'number' $type alias (any numeric BSON type) is missing from the driver's BSONTypeAlias.
+  const seatEvents: Record<string, unknown> = {
     subscriptionId: doc.subscriptionId,
     type: { $in: SEAT_EVENT_TYPES },
     'data.quantity': { $type: 'number' },
-  })
+  };
+  const events = await BillingEventModel.find(seatEvents)
     .sort({ occurredAt: -1, _id: -1 })
     .limit(MAX_SEAT_EVENTS)
     .select('occurredAt data.quantity')

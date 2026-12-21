@@ -16,11 +16,10 @@ to the Next.js or Lambda bundles.
 | `GET /health`                  | none        | `200 {"status":"ok"}`, or `503` while draining                                         |
 | `wss /v1/host`                 | `host`      | The machine's one socket per (account, hostId). A newer one replaces the older (4409). |
 | `wss /v1/client?hostId=<uuid>` | `client`    | One socket is one channel to that host.                                                |
-
-`/v1/pair` (pairing rendezvous) is not served yet.
+| `wss /v1/pair?r=<id>`          | `pair`      | Joins two sockets of one account on one pairing code (see Pairing).                    |
 
 Every WebSocket offers two subprotocols, `b4m-relay.v1` and `ticket.<jws>`; the relay echoes only
-`b4m-relay.v1`. A refused upgrade gets a bare HTTP status: 400 (bad query), 401 (no or invalid
+`b4m-relay.v1`. A refused upgrade gets a bare HTTP status: 400 (bad query, or a rendezvous id that is not 22 to 64 base64url characters), 401 (no or invalid
 ticket, or a reused one), 403 (ticket for another role or host), 404, 429 (connection attempts
 per account, or too many open sockets for the account), 503 (draining or at capacity).
 
@@ -53,6 +52,23 @@ Control messages are text JSON; data are binary.
 - Either side: `{"t":"ping"}` answered with `{"t":"pong"}` (for clients that cannot send WebSocket
   pings); `reauth` as above.
 
+## Pairing
+
+`/v1/pair?r=<id>` is a blind rendezvous for pairing two devices of one account: the relay joins two
+sockets that present a `pair` ticket for the same account and the same `r`, and forwards their
+binary frames unchanged and unread. What the devices run over it (the handshake, the confirmation)
+is up to them; the relay learns nothing from it. `r` is an unguessable id, 16 to 48 random bytes as
+unpadded base64url, and is never logged.
+
+- The first socket waits. When the second joins, both receive `{"t":"paired"}`. A socket that sends
+  binary before that is closed with 1002, since there is nobody to receive it.
+- Either side leaving closes the other with 4412. A third socket on a code, or any socket on a code
+  already used by a pair, is closed with 4411. A code is single use: once two sockets joined, it is
+  refused until the one-time secret it belongs to could no longer be valid.
+- A socket that waits alone is closed with 4410 after 5 minutes; a completed pair has 10 minutes
+  to finish, then both sockets close with 4410.
+- Only `ping` and `reauth` are accepted as control messages here; other text closes the socket with 1002.
+
 Channel ids on a host socket only increase and are never reused. Unknown or malformed control
 messages close the socket with 1002: new message types mean a new subprotocol version.
 
@@ -73,11 +89,17 @@ All in [`src/limits.ts`](src/limits.ts), each covered by a test:
 | Sockets per task                     | 20,000 (`RELAY_MAX_CONNECTIONS`)                                  | HTTP 503                                                |
 | Liveness                             | ping every 25 s, dropped after 2 unanswered                       | socket terminated                                       |
 | Reauth                               | every 25 minutes                                                  | close 4401                                              |
+| Pairing wait for the second socket   | 5 minutes                                                         | close 4410                                              |
+| Pairing session once joined          | 10 minutes                                                        | close 4410                                              |
+| Pairing rendezvous per task          | 2,000, spent ones included                                        | close 4429                                              |
+| Pairing rendezvous per account       | 8, spent ones included                                            | close 4429                                              |
+| Pairing bytes / messages per socket  | 256 KiB / 128 messages                                            | close 4429, which ends the pair                         |
+| Pairing attempts per account         | burst 8, then 1 per 10 s                                          | HTTP 429                                                |
 
 ## Logs
 
-One JSON line per event on stdout: `connect` and `disconnect` with `userId`, `hostId`, `deviceId`,
-role, close code, who closed, duration, byte and message counts; `reject` with the HTTP status and
+One JSON line per event on stdout: `connect` and `disconnect` with `userId`, `hostId` (not on
+pairing sockets), `deviceId`, role, close code, who closed, duration, byte and message counts; `reject` with the HTTP status and
 an enumerated reason; process lifecycle. No payload, ticket, token or peer address is ever logged;
 a test asserts it.
 
@@ -100,6 +122,7 @@ refused, every socket closes with 1001 (clients reconnect), then the process exi
 pnpm --filter @bike4mind/relay dev        # relay on ws://127.0.0.1:8787 with a local dev key
 pnpm --filter @bike4mind/relay ticket --role host --host-id <uuid>
 pnpm --filter @bike4mind/relay ticket --role client --host-id <uuid> --device-id <uuid>
+pnpm --filter @bike4mind/relay ticket --role pair
 pnpm --filter @bike4mind/relay test
 pnpm --filter @bike4mind/relay capacity --hosts 5000   # memory per idle connection
 docker build -f apps/relay/Dockerfile -t b4m-relay .   # from the repository root

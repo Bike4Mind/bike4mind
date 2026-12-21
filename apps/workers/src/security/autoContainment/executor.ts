@@ -27,6 +27,7 @@ import {
   type InterventionDecision,
   type InterventionSkipReason,
 } from './policy';
+import { campaignFactFor } from './linkRules';
 
 /**
  * Automated containment: turns an `abuse` judgment on a shadow detection into the admin bulk Contain
@@ -291,7 +292,8 @@ async function linkFactsFor(
   deps: AutoContainmentDeps
 ): Promise<LinkRuleFacts[] | null> {
   try {
-    return await deps.loadLinkRuleFacts(detection.userIds, config);
+    const facts = await deps.loadLinkRuleFacts(detection.userIds, config);
+    return facts.map(account => ({ ...account, campaign: campaignFactFor(detection.group, account.userId, deps.now()) }));
   } catch (error) {
     deps.logger.error('[AUTO_CONTAINMENT] link-rule facts unavailable', {
       detectionId: detection.id,
@@ -301,8 +303,28 @@ async function linkFactsFor(
   }
 }
 
-/** Decides, and in enforce mode acts on, one assessment. Throws only on a database failure. */
+/**
+ * Decides, and in enforce mode acts on, one assessment. Throws only on a database failure. Every skip but mode_off
+ * is logged with its reason, since a skip writes no AutoContainmentDecision row and would otherwise leave no trace.
+ */
 export async function applyAutoContainment(
+  assessment: AbuseAssessmentItem,
+  deps: AutoContainmentDeps
+): Promise<AutoContainmentRunResult> {
+  const run = await decideAndApply(assessment, deps);
+  if (run.status === 'skipped' && run.reason !== 'mode_off') {
+    deps.logger.info('[AUTO_CONTAINMENT] decision skipped', {
+      detectionId: assessment.detectionId,
+      assessmentId: assessment.id,
+      result: assessment.result,
+      confidence: assessment.confidence,
+      reason: run.reason,
+    });
+  }
+  return run;
+}
+
+async function decideAndApply(
   assessment: AbuseAssessmentItem,
   deps: AutoContainmentDeps
 ): Promise<AutoContainmentRunResult> {

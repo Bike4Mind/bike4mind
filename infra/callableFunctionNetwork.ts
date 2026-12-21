@@ -59,6 +59,9 @@ export function namedSubnetIdsOf(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+/** The dedicated VPC's range; DEDICATED_SUBNET_CIDRS are carved from it. */
+export const DEDICATED_VPC_CIDR = '10.0.0.0/16';
+
 /** One subnet per CIDR, each in its own zone, all on the one empty route table. */
 export const DEDICATED_SUBNET_CIDRS = ['10.0.0.0/20', '10.0.16.0/20'];
 

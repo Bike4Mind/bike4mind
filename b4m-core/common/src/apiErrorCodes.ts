@@ -10,13 +10,18 @@ export const BILLING_ORGANIZATION_MISMATCH_ERROR_CODE = 'billing_organization_mi
 export const REQUEST_TIMEOUT_ERROR_CODE = 'request_timeout';
 export const TOKEN_RATE_LIMIT_EXCEEDED_ERROR_CODE = 'token_rate_limit_exceeded';
 export const CONCURRENCY_LIMIT_EXCEEDED_ERROR_CODE = 'concurrency_limit_exceeded';
+export const VOICE_CAPACITY_REACHED_ERROR_CODE = 'voice_capacity_reached';
+export const VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE = 'voice_provider_unavailable';
+export const VOICE_USER_LIMIT_ERROR_CODE = 'voice_user_limit';
 export const API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_rate_limit_exceeded';
 export const API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_daily_limit_exceeded';
 export const OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE = 'output_budget_exhausted';
+export const USAGE_RECORDING_UNCONFIRMED_ERROR_CODE = 'usage_recording_unconfirmed';
 export const DAILY_FREE_LIMIT_REACHED_ERROR_CODE = 'daily_free_limit_reached';
 export const UPGRADE_REQUIRED_ERROR_CODE = 'upgrade_required';
 export const SPEND_FROZEN_ERROR_CODE = 'spend_frozen';
 export const ACCOUNT_SUSPENDED_ERROR_CODE = 'account_suspended';
+export const API_KEY_EXPIRED_ERROR_CODE = 'api_key_expired';
 export const RUN_NOT_FOUND_ERROR_CODE = 'run_not_found';
 export const ORG_MODEL_NOT_ALLOWED_ERROR_CODE = 'org_model_not_allowed';
 export const ORG_TOOL_NOT_ALLOWED_ERROR_CODE = 'org_tool_not_allowed';
@@ -34,6 +39,7 @@ export const FUNCTION_REVIEW_REQUIRED_ERROR_CODE = 'review_required';
 export const PUBLIC_SHARING_BLOCKED_ERROR_CODE = 'public_sharing_blocked';
 export const EXTERNAL_SHARING_BLOCKED_ERROR_CODE = 'external_sharing_blocked';
 export const BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE = 'billing_organization_unavailable';
+export const EXPOSURE_CEILING_EXCEEDED_ERROR_CODE = 'exposure_ceiling_exceeded';
 
 /**
  * The one enumerated vocabulary for the `errorCode` field on a public error body
@@ -60,6 +66,8 @@ export const API_ERROR_CODES = [
   ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
   /** The credential is valid but its owner's account is suspended; the body carries `suspension` (category, terms, appeal). Not retryable. */
   ACCOUNT_SUSPENDED_ERROR_CODE,
+  /** The secret is a real MCP key past its `expiresAt`; the body may carry `renewal.renew_url`. Remediation is minting a replacement key. */
+  API_KEY_EXPIRED_ERROR_CODE,
   /** An admin paused new metered spend for the user, organization or API key; the body carries `frozenScope` and `frozenAt`, never the reason. Not retryable. */
   SPEND_FROZEN_ERROR_CODE,
   /** The user owns as many agents as their tier allows; remediation is deleting one or upgrading. */
@@ -72,6 +80,8 @@ export const API_ERROR_CODES = [
   'spend_cap_exceeded',
   /** A platform-paid admin assistant turn hit an admin AI budget limit; remediation is waiting for it to reset. */
   'admin_ai_budget_exhausted',
+  /** A platform-owned data lake used up its monthly research budget; nothing is debited from anyone. A scheduled tick skips and retries later. */
+  'platform_budget_exhausted',
   /** A free-tier user spent their daily credit allowance; remediation is waiting for UTC midnight or upgrading. */
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   /** WE have no usable key for the provider. Do not confuse with the next one. */
@@ -98,6 +108,7 @@ export const API_ERROR_CODES = [
   API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE,
   /** A reasoning model spent the caller's whole `max_tokens` thinking; remediation is raising it or omitting it. */
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,
+  USAGE_RECORDING_UNCONFIRMED_ERROR_CODE,
   /** A 426: the declared X-Client-Version is below the minimum set for that X-Client-Name; remediation is upgrading the client. */
   UPGRADE_REQUIRED_ERROR_CODE,
   /** A 404: the completion's `run` (or the run whose usage is read) was not created by this user and billing owner, or does not exist; mint one with POST /api/v1/completion-runs. */
@@ -251,6 +262,17 @@ export const API_ERROR_CODES = [
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
   /** A 400: the organization an org-billed API key bills no longer exists; remediation is re-minting the key. */
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  /**
+   * A 403 on a skill or Skill Market write: it would reach people beyond the API key's exposure ceiling, or it
+   * withdraws a listing, which a key with a ceiling never does. Remediation is the browser or a wider key.
+   */
+  EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
+  /** A 503 on starting a voice call: every voice call slot on the platform (or the free-account share) is in use; retry shortly. */
+  VOICE_CAPACITY_REACHED_ERROR_CODE,
+  /** A 503 on starting a voice call: the voice provider refused or failed to open the conversation; retry shortly. */
+  VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE,
+  /** A 403 on starting a voice call: the caller already has as many voice calls open as one account may; end one first. */
+  VOICE_USER_LIMIT_ERROR_CODE,
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

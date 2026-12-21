@@ -150,13 +150,13 @@ describe('TavernView', () => {
     const lead = personas.get('lead')?.label ?? '';
     const helper = personas.get('helper')?.label ?? '';
     expect(el('orchestrator-tavern-agent-helper').getAttribute('title')).toBe(
-      `${helper}: ${personas.get('helper')?.shortTitle} \u00B7 via ${lead}`
+      `${helper}: ${personas.get('helper')?.shortTitle} \u00B7 via ${lead}\nModel: m`
     );
     expect(el('orchestrator-tavern-agent-helper').getAttribute('aria-label')).toBe(
       `${helper}: Check the helpers \u00B7 via ${lead}: Working`
     );
     expect(el('orchestrator-tavern-name-helper').textContent).toBe(helper);
-    expect(el('orchestrator-tavern-agent-lead').getAttribute('title')).toBe(`${lead}: Lead the audit`);
+    expect(el('orchestrator-tavern-agent-lead').getAttribute('title')).toBe(`${lead}: Lead the audit\nModel: m`);
     expect(el('orchestrator-tavern-agent-lead').getAttribute('aria-label')).toBe(`${lead}: Lead the audit: Working`);
     expect(el('orchestrator-tavern-name-lead').textContent, 'the persona, not the title, on the plate').toBe(lead);
   });
@@ -168,7 +168,7 @@ describe('TavernView', () => {
     ];
     await renderTavern(agents);
     const label = assignPersonas(agents).get('a')?.label ?? '';
-    expect(el('orchestrator-tavern-agent-a').getAttribute('title')).toBe(`${label}: unused files`);
+    expect(el('orchestrator-tavern-agent-a').getAttribute('title')).toBe(`${label}: unused files\nModel: m`);
     expect(el('orchestrator-tavern-agent-a').getAttribute('aria-label')).toBe(
       `${label}: Desktop audit: unused files: Working`
     );
@@ -259,13 +259,24 @@ describe('TavernView', () => {
   it('shows the live activity, truncated, in a working agent bubble', async () => {
     await renderTavern([
       agentFixture('a', 'working', {
-        activity: { kind: 'tool', tool: 'bash', detail: 'pnpm --filter @bike4mind/desktop test' },
+        activity: { kind: 'tool', tool: 'web_search', detail: 'how to configure the desktop test runner' },
       }),
     ]);
     const text = el('orchestrator-tavern-bubble-a').textContent ?? '';
     expect(text).toHaveLength(28);
-    expect(text.startsWith('bash pnpm --filter')).toBe(true);
+    expect(text.startsWith('Searching the web: how')).toBe(true);
     expect(text.endsWith('\u2026')).toBe(true);
+  });
+
+  it('shows session titles and three loading dots while the avatars wait on the model', async () => {
+    const activity = { kind: 'phase', phase: 'waiting' } as const;
+    const title = 'Investigate the desktop sign-in flow';
+    await renderTavern([agentFixture('a', 'working', { title, activity })], false, null, {
+      parent: { title: 'Coordinate testing', status: 'processing', activity },
+    });
+
+    expect(el('orchestrator-tavern-bubble-a').textContent).toBe(`${title.slice(0, 23)}\u2026...`);
+    expect(el('orchestrator-tavern-host-bubble').textContent).toBe('Coordinate testing...');
   });
 
   it('calls onSelect when a sprite is clicked', async () => {
@@ -441,7 +452,7 @@ describe('TavernView', () => {
         parent: { status: 'processing', activity: { kind: 'tool', tool: 'session_spawn', detail: '' } },
       });
       expect(innkeeper().getAttribute('data-pose')).toBe('writing');
-      expect(el('orchestrator-tavern-host-bubble').textContent).toBe('session_spawn');
+      expect(el('orchestrator-tavern-host-bubble').textContent).toBe('Suggesting a session');
     });
 
     it('walks over to the agent it reads, and back once the read is over', async () => {
@@ -586,7 +597,7 @@ describe('TavernView', () => {
       await renderTavern([agentFixture('a')], false, null, { desk: front });
       expect(el('orchestrator-tavern-reply-text').textContent).toBe(reply.snippet);
 
-      act(() => el('orchestrator-tavern-reply-read-btn').click());
+      act(() => el('orchestrator-tavern-reply-text').click());
       expect(front.onReadReply).toHaveBeenCalledWith('m1');
       expect(query('orchestrator-tavern-reply-bubble')).toBeNull();
 

@@ -2,7 +2,12 @@ import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
 
 export type CreditRewardSource =
-  'gear' | 'referral_first_answer' | 'preference_arena' | 'referral_subscription' | 'referral_milestone';
+  | 'gear'
+  | 'gear_promotion'
+  | 'referral_first_answer'
+  | 'preference_arena'
+  | 'referral_subscription'
+  | 'referral_milestone';
 /** `paused` is a blocked account's reward: out of the queue, its heldAt kept so unblock restores its place. */
 export type HeldCreditRewardStatus = 'held' | 'paid' | 'void' | 'paused';
 
@@ -33,7 +38,14 @@ const heldCreditRewardSchema = new Schema<HeldCreditRewardDoc>(
     credits: { type: Number, required: true, min: 1 },
     source: {
       type: String,
-      enum: ['gear', 'referral_first_answer', 'preference_arena', 'referral_subscription', 'referral_milestone'],
+      enum: [
+        'gear',
+        'gear_promotion',
+        'referral_first_answer',
+        'preference_arena',
+        'referral_subscription',
+        'referral_milestone',
+      ],
       required: true,
     },
     reason: { type: String, required: true },
@@ -72,6 +84,12 @@ export const heldCreditRewardRepository = {
       { upsert: true }
     );
   },
+  /** Rewards still held whose ledger transactionId starts with `prefix` (one gear promotion's queue). */
+  async countHeldWithTransactionPrefix(prefix: string): Promise<number> {
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return HeldCreditRewardModel.countDocuments({ transactionId: new RegExp(`^${escaped}`), status: 'held' });
+  },
+
   async findByTransactionIds(transactionIds: string[]): Promise<HeldCreditReward[]> {
     if (transactionIds.length === 0) return [];
     const rows = await HeldCreditRewardModel.find({ transactionId: { $in: transactionIds } }).lean();

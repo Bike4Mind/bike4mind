@@ -30,6 +30,7 @@ export function applyReplyDone(message: ChatMessage, event: ReplyDoneEvent): Cha
   return {
     ...message,
     content: event.content,
+    model: event.model ?? message.model,
     rounds: event.rounds,
     stopReason: event.stopReason,
     toolCalls: event.toolCalls ?? message.toolCalls,

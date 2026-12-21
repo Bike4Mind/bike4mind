@@ -13,6 +13,7 @@ const mockUseAccessToken = vi.fn(() => false);
 vi.mock('@client/app/hooks/data/oauthGrants', () => ({
   useOAuthGrants: () => mockUseOAuthGrants(),
   useRevokeOAuthGrant: () => mockUseRevokeOAuthGrant(),
+  useSetOAuthGrantSpendCap: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('@client/app/hooks/useAccessToken', () => ({
@@ -32,8 +33,7 @@ vi.mock('@client/app/routes/oauth/consentScopes', () => ({
 import ApprovedAppsSection from './ApprovedAppsSection';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const renderWithTheme = (ui: React.ReactElement) =>
-  render(<CssVarsProvider theme={appTheme}>{ui}</CssVarsProvider>);
+const renderWithTheme = (ui: React.ReactElement) => render(<CssVarsProvider theme={appTheme}>{ui}</CssVarsProvider>);
 
 const GRANT_A = {
   clientId: 'client-a',
@@ -175,5 +175,68 @@ describe('ApprovedAppsSection', () => {
     mockUseOAuthGrants.mockReturnValue({ data: [GRANT_A], isLoading: false, isError: false });
     renderWithTheme(<ApprovedAppsSection />);
     expect(screen.queryByTestId('approved-app-revoke-btn-client-a')).toBeNull();
+  });
+
+  const CONNECTOR = {
+    clientId: 'https://claude.example/client.json',
+    clientName: 'Claude',
+    kind: 'connector',
+    clientHost: 'claude.example',
+    exposureCeiling: 'organization',
+    lastUsedAt: '2026-12-14T10:00:00.000Z',
+    scopes: ['me:read'],
+    approvedAt: '2026-12-01T00:00:00.000Z',
+    monthlySpendCap: null,
+    monthSpentCredits: 0,
+  };
+
+  it('lists connectors under Connected apps with host, name, last use, ceiling, spend cap and revoke', () => {
+    mockUseOAuthGrants.mockReturnValue({
+      data: [{ ...GRANT_A, kind: 'app' }, CONNECTOR],
+      isLoading: false,
+      isError: false,
+    });
+    renderWithTheme(<ApprovedAppsSection />);
+
+    const list = screen.getByTestId('connected-apps-list');
+    expect(list).toHaveTextContent('Claude');
+    expect(screen.getByTestId(`connected-app-host-${CONNECTOR.clientId}`)).toHaveTextContent('claude.example');
+    // Formatted as the component formats it, so a raw ISO string or approvedAt in its place fails.
+    const lastUsed = new Date(CONNECTOR.lastUsedAt).toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+    expect(screen.getByTestId(`connected-app-last-used-${CONNECTOR.clientId}`)).toHaveTextContent(
+      `Last used ${lastUsed}`
+    );
+    expect(screen.getByTestId(`connected-app-ceiling-${CONNECTOR.clientId}`)).toHaveTextContent(
+      'Publish ceiling: Organization'
+    );
+    expect(screen.getByTestId(`approved-app-revoke-btn-${CONNECTOR.clientId}`)).toBeTruthy();
+    expect(screen.getByTestId(`approved-app-spend-cap-btn-${CONNECTOR.clientId}`)).toBeTruthy();
+    expect(screen.getByTestId(`approved-app-spend-${CONNECTOR.clientId}`)).toHaveTextContent(
+      '0 credits this month \u00b7 no monthly cap'
+    );
+    // The other app keeps its spend cap, outside the Connected apps list.
+    expect(list).not.toHaveTextContent('TestApp');
+    expect(screen.getByTestId('approved-app-spend-cap-btn-client-a')).toBeTruthy();
+  });
+
+  it("revokes a connector by its client id from the connector's row", () => {
+    mockUseOAuthGrants.mockReturnValue({ data: [CONNECTOR], isLoading: false, isError: false });
+    renderWithTheme(<ApprovedAppsSection />);
+    fireEvent.click(screen.getByTestId(`approved-app-revoke-btn-${CONNECTOR.clientId}`));
+    expect(mockMutate).toHaveBeenCalledWith({ clientId: CONNECTOR.clientId }, expect.any(Object));
+  });
+
+  it('says Never used for a connector with no recorded use', () => {
+    mockUseOAuthGrants.mockReturnValue({
+      data: [{ ...CONNECTOR, lastUsedAt: null }],
+      isLoading: false,
+      isError: false,
+    });
+    renderWithTheme(<ApprovedAppsSection />);
+    expect(screen.getByTestId(`connected-app-last-used-${CONNECTOR.clientId}`)).toHaveTextContent('Never used');
   });
 });

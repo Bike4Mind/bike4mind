@@ -112,19 +112,17 @@ export interface SessionsController {
     sessionId: string,
     removeWorktree?: boolean,
     nestedIds?: readonly string[],
-    nestedWorktreeIds?: readonly string[]
+    nestedWorktreeIds?: readonly string[],
+    allowDiscard?: boolean
   ) => Promise<string[]>;
   togglePin: (session: ChatSessionSummary) => Promise<void>;
   setOrchestratorLabel: (session: ChatSessionSummary, label: OrchestratorLabel) => Promise<void>;
-  toggleArchived: (session: ChatSessionSummary) => Promise<void>;
+  /** False when the host did not apply the change. */
+  toggleArchived: (session: ChatSessionSummary) => Promise<boolean>;
   /** Rename any listed session, shown at once and rolled back (with `renameError`) if main refuses. */
   rename: (session: ChatSessionSummary, title: string) => Promise<void>;
   renameError: string | null;
   clearRenameError: () => void;
-  /** Save a conversation to a file the user picks; a failure sets `exportError`. */
-  exportSession: (session: ChatSessionSummary) => Promise<void>;
-  exportError: string | null;
-  clearExportError: () => void;
   /** Apply a summary main just returned, so the sidebar reorders without a full reload. */
   apply: (summary: ChatSessionSummary) => void;
   /** More sessions exist past the pages loaded so far, on some host. */
@@ -136,7 +134,7 @@ export interface SessionsController {
   /** Sessions in every listed host's whole list, loaded or not. */
   total: number;
   /** Title matches across every connected host's whole list, loaded or not, newest first. */
-  searchSessions: (query: string) => Promise<{ sessions: ChatSessionSummary[]; total: number }>;
+  searchSessions: (query: string) => Promise<{ sessions: ChatSessionSummary[]; total: number; partial?: boolean }>;
 }
 
 /** A user sidebar section to start a session in; see CreateSessionRequest. */
@@ -245,7 +243,6 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
   const [creatingCode, setCreatingCode] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [renameError, setRenameError] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
 
   const keepKey = keepIds.join('\n');
   const sessions = useMemo(
@@ -432,10 +429,12 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
       const failure = answers.find(answer => answer.status === 'rejected');
       throw failure?.status === 'rejected' ? failure.reason : new Error('No host answered the search');
     }
-    if (found.length === 1) return found[0];
+    const partial = found.length < answers.length;
+    if (found.length === 1) return { ...found[0], partial };
     return {
       sessions: found.flatMap(result => result.sessions).sort(byUpdatedDesc),
       total: found.reduce((sum, result) => sum + result.total, 0),
+      partial,
     };
   }, []);
 
@@ -592,7 +591,8 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
       sessionId: string,
       removeWorktree = false,
       nestedIds: readonly string[] = [],
-      nestedWorktreeIds: readonly string[] = []
+      nestedWorktreeIds: readonly string[] = [],
+      allowDiscard = true
     ) => {
       const hostId = hostForSession(sessionId);
       const forget = (ids: readonly string[]) => {
@@ -606,7 +606,7 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
         editHostSessions(hostId, current => current.filter(session => !gone.has(session.id)));
       };
       if (nestedIds.length === 0) {
-        await hostChat.deleteSession(sessionId, { removeWorktree, allowDiscard: true });
+        await hostChat.deleteSession(sessionId, { removeWorktree, allowDiscard });
         forget([sessionId]);
         return [sessionId];
       }
@@ -615,7 +615,7 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
         [...nestedIds],
         removeWorktree,
         [...nestedWorktreeIds],
-        true
+        allowDiscard
       );
       forget(deleted);
       if (error) throw Object.assign(new Error(error), { deleted });
@@ -660,9 +660,10 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
   const toggleArchived = useCallback(
     async (session: ChatSessionSummary) => {
       const updated = await hostChat.setSessionArchived(session.id, !session.archived);
-      if (!updated) return;
+      if (!updated) return false;
       const row = stamped(updated);
       editHostSessions(summaryHostId(row), current => current.map(entry => (entry.id === row.id ? row : entry)));
+      return true;
     },
     [editHostSessions]
   );
@@ -696,16 +697,6 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
 
   const clearCodeError = useCallback(() => setCodeError(null), []);
   const clearRenameError = useCallback(() => setRenameError(null), []);
-  const clearExportError = useCallback(() => setExportError(null), []);
-
-  const exportSession = useCallback(async (session: ChatSessionSummary) => {
-    setExportError(null);
-    try {
-      await window.b4m.chat.exportSession(session.id);
-    } catch {
-      setExportError(`Could not download "${session.title}".`);
-    }
-  }, []);
 
   // Only a serving host can page further; an offline host's rows count once it is back.
   const pagings = servingHosts.flatMap(hostId => pagingByHost.get(hostId) ?? []);
@@ -728,9 +719,6 @@ export function useSessions(keepIds: readonly string[] = []): SessionsController
     rename,
     renameError,
     clearRenameError,
-    exportSession,
-    exportError,
-    clearExportError,
     apply,
     hasMore: pagings.some(paging => paging.nextCursor !== null),
     loadingMore: pagesInFlight > 0,
@@ -1105,7 +1093,9 @@ export interface ConversationController {
     text: string,
     attachments?: readonly ChatAttachment[],
     notes?: readonly string[],
-    onQueued?: () => void
+    onQueued?: () => void,
+    /** What the person typed, for a send from the composer; see SendMessageRequest.typedText. */
+    typedText?: string
   ) => Promise<boolean>;
   /** Device-local: move a conversation whose model is not installed to the one a send would use. */
   settleLocalModel: () => Promise<void>;
@@ -1789,7 +1779,8 @@ export function useConversation(
       text: string,
       attachments: readonly ChatAttachment[] = [],
       notes: readonly string[] = [],
-      onQueued?: () => void
+      onQueued?: () => void,
+      typedText?: string
     ): Promise<boolean> => {
       if (!sessionId) return true;
       const prompt = text.trim();
@@ -1838,6 +1829,7 @@ export function useConversation(
           text: prompt,
           ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
           ...(notes.length > 0 ? { notes: [...notes] } : {}),
+          ...(typedText !== undefined ? { typedText } : {}),
         })
         .finally(() => {
           if (!goingOut) return;
@@ -2052,17 +2044,6 @@ export function useConversation(
   const shareDirectory = useCallback(
     async (path: string | undefined, confirm: boolean, target = sessionId, keep = false) => {
       if (!target) return;
-      if (session?.id === target && isLinkedWebSession(session)) {
-        setLocalCopy({
-          sessionId: target,
-          reason: 'folder',
-          replay: async copyId => {
-            const shared = await window.b4m.chat.addContextDirectory(copyId, path);
-            return shared.status === 'refused' ? shared.error : null;
-          },
-        });
-        return;
-      }
       const result = await window.b4m.chat.addContextDirectory(target, path);
       if (result.status === 'cancelled') return;
       const stillOpen = activeSessionId.current === target && resetFor.current === target;
@@ -2082,7 +2063,7 @@ export function useConversation(
       if (stillOpen) setNotice(said);
       else if (keep) return said;
     },
-    [sessionId, session, applySummary]
+    [sessionId, applySummary]
   );
 
   /**
@@ -2113,7 +2094,7 @@ export function useConversation(
         return;
       }
       if (name === 'loop') {
-        const result = await window.b4m.chat.loopCommand(sessionId, args);
+        const result = await hostChat.loopCommand(sessionId, args);
         if (activeSessionId.current !== sessionId) return;
         if (!result.ok) setSendError(result.error);
         else

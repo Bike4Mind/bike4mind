@@ -233,6 +233,36 @@ describe('ChatService and skills', () => {
     }
   });
 
+  // A running skill reads its own folder and its siblings with the read tools, in an untrusted
+  // project and without a folder card. That writes stay refused is writeTools.test.ts's.
+  it.each<{ tool: string; input: (skillDirectory: string) => Record<string, unknown> }>([
+    { tool: 'file_read', input: dir => ({ path: join(dir, 'SKILL.md') }) },
+    { tool: 'grep_search', input: dir => ({ path: dir, pattern: 'Read the diff' }) },
+  ])('lets $tool read an installed skill folder without asking', async ({ tool, input }) => {
+    await skill(sandboxedHome(), 'review', ['---', 'description: Review the patch.', '---', 'Read the diff first.']);
+    const skillDirectory = join(sandboxedHome(), '.claude', 'skills', 'review');
+    const id = await session();
+    await service.setApprovalMode(id, 'ask');
+    await service.send(id, 'go');
+    await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+    streams[0].write(
+      frame({ type: 'tool_use', tools: [{ id: 'c1', name: tool, arguments: JSON.stringify(input(skillDirectory)) }] })
+    );
+    streams[0].write(frame('[DONE]'));
+
+    const result = await vi.waitUntil(() =>
+      events.find(
+        event =>
+          (event.type === 'tool-start' && event.call.status === 'awaiting-approval') ||
+          (event.type === 'tool-end' && event.call.id === 'c1')
+      )
+    );
+    expect(result).toMatchObject({
+      type: 'tool-end',
+      call: { status: 'done', preview: expect.stringContaining('Read the diff first.') },
+    });
+  });
+
   it('declares the skill tool and lists the trusted project skills for the model', async () => {
     const id = await session();
     await catalog.setTrusted(project, true);

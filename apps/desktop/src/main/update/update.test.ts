@@ -4,6 +4,7 @@ import { mkdtemp, readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DismissedUpdatePreference } from './DismissedUpdatePreference';
+import type { WhatsNewMemory } from './WhatsNewPreference';
 import { releasePageUrl, resolveFeedUrl } from './feed';
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -108,14 +109,52 @@ describe('UpdateService', () => {
         },
       });
 
-      await expect(service.check()).resolves.toBeUndefined();
+      await expect(service.check()).resolves.toBe('unreachable');
       expect(service.snapshot().status).toBe('unreachable');
+    });
+
+    it('reports a failed check as unreachable while keeping the offer it already held', async () => {
+      const { service } = harness({
+        updater: {
+          check: vi.fn(async () => {
+            throw new Error('getaddrinfo ENOTFOUND');
+          }),
+          download: vi.fn(async () => undefined),
+          install: vi.fn(),
+        },
+      });
+      service.apply({ type: 'available', version: '1.1.0', at: 1 });
+
+      await expect(service.check()).resolves.toBe('unreachable');
+      expect(service.snapshot()).toMatchObject({ status: 'available', version: '1.1.0' });
+    });
+
+    it('reports a check that reached the feed as checked', async () => {
+      const { service } = harness();
+      await expect(service.check()).resolves.toBe('checked');
+    });
+
+    it('lets a second caller join the running check and share its result', async () => {
+      let finish: () => void = () => undefined;
+      const port: UpdaterPort = {
+        check: vi.fn(() => new Promise<void>(resolve => (finish = resolve))),
+        download: vi.fn(async () => undefined),
+        install: vi.fn(),
+      };
+      const { service } = harness({ updater: port });
+
+      const first = service.check();
+      const second = service.check();
+      finish();
+
+      await expect(Promise.all([first, second])).resolves.toEqual(['checked', 'checked']);
+      expect(port.check).toHaveBeenCalledTimes(1);
     });
 
     it('does not re-check over a staged update', async () => {
       const { service, port } = harness();
       stage(service);
-      await service.check();
+      await expect(service.check()).resolves.toBe('skipped');
       expect(port.check).not.toHaveBeenCalled();
       expect(service.snapshot().status).toBe('ready');
     });
@@ -888,6 +927,12 @@ describe('registerUpdates install', () => {
     quitAndInstall.mockClear();
   });
 
+  // Keeps these tests from writing a last-run file into the mocked userData (/tmp).
+  const NO_WHATS_NEW_MEMORY: WhatsNewMemory = {
+    read: async () => ({ lastRunVersion: null, seenVersion: null }),
+    recordLastRun: async () => {},
+    recordSeen: async () => {},
+  };
   const FEED = 'https://example.com/releases/latest/download/';
   const KEY = generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
 
@@ -898,6 +943,7 @@ describe('registerUpdates install', () => {
     const { service, dispose } = registerUpdates({
       busy: () => ({ replying: 0, awaitingApproval: 0, background: 0 }),
       prepareQuit: async () => {},
+      whatsNewMemory: NO_WHATS_NEW_MEMORY,
     });
     service.apply({ type: 'downloaded', version: '9.9.9' });
 
@@ -920,6 +966,7 @@ describe('registerUpdates install', () => {
     const { service, dispose } = registerUpdates({
       busy: () => ({ replying: 0, awaitingApproval: 0, background: 0 }),
       prepareQuit: async () => {},
+      whatsNewMemory: NO_WHATS_NEW_MEMORY,
     });
     dispose();
     warn.mockRestore();

@@ -61,6 +61,12 @@ describe('useVisibleGears', () => {
     const { result } = renderHook(() => useVisibleGears());
     expect(result.current.gears.map(g => g.key)).toEqual(['projects']);
   });
+  it('drops the research gear until the user opts into research mode', () => {
+    flagMock.mockImplementation((flag: string) => flag !== 'enableResearchMode');
+    withGears([gear('research', 'skill'), gear('projects', 'destination')]);
+    const { result } = renderHook(() => useVisibleGears());
+    expect(result.current.gears.map(g => g.key)).toEqual(['projects']);
+  });
   it('keeps the same array across renders while nothing changes', () => {
     withGears([gear('projects', 'destination')]);
     const { result, rerender } = renderHook(() => useVisibleGears());

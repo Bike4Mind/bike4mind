@@ -10,6 +10,7 @@ import {
   toPersistedSummaryTrigger,
   MAX_TOOL_CALLS_CEILING,
   type WorkspaceSessionSettingsTable,
+  type WorkspaceSurfaceTable,
   NotFoundError,
   secureParameters,
   assertSessionNotTemporary,
@@ -41,6 +42,8 @@ type SnipSessionAdapters = {
   };
   /** Required to honor `targetSurface`; without it a targeted snip is refused. */
   resolveSurfaceAccess?: ResolveSurfaceAccess;
+  /** The registered workspaces, so a targeted copy or move is checked against this build's table. */
+  workspaceSurfaces: WorkspaceSurfaceTable;
   /** Fields the source's workspace owns, dropped from the copy. */
   workspaceSessionSettings: WorkspaceSessionSettingsTable;
 } & CreateSessionAdapters;
@@ -59,7 +62,12 @@ export const snipSession = async (userId: string, parameters: SnipSessionParamet
   const message = await db.chatHistories.findBySessionIdAndId(sessionId, messageId);
   if (!message) throw new NotFoundError('Message not found');
 
-  const surface = await resolveCopySurface(session.surface, targetSurface, adapters.resolveSurfaceAccess);
+  const surface = await resolveCopySurface(
+    session.surface,
+    targetSurface,
+    adapters.resolveSurfaceAccess,
+    adapters.workspaceSurfaces
+  );
 
   const newSession = await createSession(
     user,
@@ -99,6 +107,8 @@ export const snipSession = async (userId: string, parameters: SnipSessionParamet
         temperature: session.temperature,
         // A stored value can predate MAX_TOOL_CALLS_CEILING, which createSession enforces.
         maxToolCalls: session.maxToolCalls && Math.min(session.maxToolCalls, MAX_TOOL_CALLS_CEILING),
+        kbMaxSearches: session.kbMaxSearches,
+        kbMaxRetrieves: session.kbMaxRetrieves,
         corpusGroundingMode: session.corpusGroundingMode,
         retrievalExcludeFilenameMarkers: session.retrievalExcludeFilenameMarkers,
         retrievalVectorizedOnly: session.retrievalVectorizedOnly,

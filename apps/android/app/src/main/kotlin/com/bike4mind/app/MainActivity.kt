@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
         // The user may have changed the notification setting while the app was away.
         syncNotificationPermission()
         syncBusyBlocks()
+        (application as B4MApplication).graph.value?.refreshWidgets()
     }
 
     override fun onNewIntent(intent: Intent) {

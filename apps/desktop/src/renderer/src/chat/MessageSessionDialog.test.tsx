@@ -71,7 +71,7 @@ describe('MessageSessionDialog', () => {
     const { sendMessage, onClose } = mount(async () => ({ ok: true, messageId: 'm' }));
     type('  ship it  ');
     await act(async () => el('message-session-send-btn')?.click());
-    expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'target', text: 'ship it' });
+    expect(sendMessage).toHaveBeenCalledWith({ sessionId: 'target', text: 'ship it', typedText: 'ship it' });
     expect(onClose).toHaveBeenCalled();
   });
 

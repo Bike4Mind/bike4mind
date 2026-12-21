@@ -154,6 +154,23 @@ describe('GET /api/v1/whats-new', () => {
     expect(res.getHeader('Cache-Control')).toBe('public, s-maxage=300, stale-while-revalidate=600');
   });
 
+  it('allows any origin even when the request carries no Origin, so a CDN copy it fills stays readable cross-origin', async () => {
+    expect((await run()).getHeader('Access-Control-Allow-Origin')).toBe('*');
+  });
+
+  it('allows any origin on a validation error, set before the limiter and validation run', async () => {
+    const { req, res } = mocks({ limit: '0' });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see run()
+    await expect((handler as any)(req, res)).rejects.toMatchObject({ name: 'ZodError' });
+    expect(res.getHeader('Access-Control-Allow-Origin')).toBe('*');
+  });
+
+  it('allows any origin on an upstream page too', async () => {
+    mockFeedUrl.mockReturnValue('https://upstream.example.com/api/v1/whats-new');
+    mockFetchUpstream.mockResolvedValue({ data: [], next_cursor: null });
+    expect((await run()).getHeader('Access-Control-Allow-Origin')).toBe('*');
+  });
+
   it('includes the video when the note has one and omits the key otherwise', async () => {
     const video = {
       landscapeUrl: 'https://d111.cloudfront.net/wide.mp4',

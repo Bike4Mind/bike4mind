@@ -14,7 +14,7 @@ import { registryCandidateLakes } from './registryCandidateLakes';
  * Lakes of every status count: a deleted lake can still be restored with its files.
  */
 export const resolveLakeTeardownScope = async (
-  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId'>,
+  lake: Pick<IDataLakeDocument, 'id' | 'createdByUserId' | 'ownerKind'>,
   grants: readonly LakeGrant[],
   { db }: { db: { dataLakes: Pick<IDataLakeRepository, 'find'> } }
 ): Promise<DataLakeTeardownScope> => {

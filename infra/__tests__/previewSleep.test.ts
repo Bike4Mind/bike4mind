@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { chatCompletionScaling } from '../chatCompletionCapacity';
+import { chatCompletionScaling, subscriberFanoutScaling } from '../chatCompletionCapacity';
 import { PREVIEW_ASLEEP, PREVIEW_SLEEP_CRON, PREVIEW_WAKE_CRON, previewSleepTargets } from '../previewSleepConfig';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -35,6 +35,12 @@ describe('preview sleep config', () => {
       'subscriber-fanout': { min: 1, max: 1 },
     });
     expect(chatCompletionScaling(false)).toEqual({ min: 1, max: 2 });
+  });
+
+  it('wakes subscriber-fanout to the bounds its preview service is deployed with', () => {
+    const awake = previewSleepTargets().find(t => t.label === 'subscriber-fanout')?.awake;
+    const deployed = subscriberFanoutScaling(true);
+    expect(awake).toEqual({ min: deployed?.min, max: deployed?.max });
   });
 });
 

@@ -1,15 +1,20 @@
-import { appendFile, mkdir, rename, stat } from 'node:fs/promises';
-import { dirname } from 'node:path';
 import type { ChatApprovalMode, ChatToolApproval } from '@shared/chat';
-import { redact } from '../../devlog/redact';
+import type { SandboxRoute } from './approvalReasons';
+import type { GitHubGrant } from '../tools/githubGrant';
+import type { GitHubRunReport, NetworkHost, ProxyFallbackReason } from '../tools/sandboxNetwork';
+import type { ProxyDeferral } from '../tools/sandboxRouting';
+import { redact } from '../../../shared/redact';
+import { JsonlLog } from '../JsonlLog';
 import type { McpToolHints } from '@bike4mind/mcp';
 import type { ApprovalReasonCode } from './approvalReasons';
-import type { JudgeRecord } from './approvalJudge';
+import type { LoggedPart } from './approvalWhy';
 
 /** One line of the log: one approval decision. */
 export type ApprovalLogEntry = {
   /** ISO. */
   ts: string;
+  /** The build that wrote the entry, canary suffix included. Absent on entries logged before it existed. */
+  appVersion?: string;
   sessionId: string;
   sessionTitle?: string;
   mode?: ChatApprovalMode;
@@ -23,26 +28,92 @@ export type ApprovalLogEntry = {
   inputTruncated?: true;
   /** What "always allow" would remember for each sub-command (`git commit *`), redacted like `input`. */
   patterns?: string[];
+  /**
+   * What the kernel decided for each part of the call: every sub-command in script order (so they line up with
+   * `patterns`), then each folder and the call as a whole. Absent where no decision was made (a tool that does not
+   * go through the kernel, entries logged before it).
+   */
+  parts?: LoggedPart[];
   /** What made the gate show a card; on every entry whose `approval.asked` is true, `unknown` when no cause was recorded. */
   askedFor?: ApprovalReasonCode[];
   /** Every reason code on the tool's prompt, including ones that did not stop the call (`outbound` in Approve for me). */
   reasonCodes?: ApprovalReasonCode[];
   /** An MCP tool's own annotations, as its server declared them. */
   mcpHints?: McpToolHints;
-  /**
-   * What the approval judge made of the call in shadow (approvalJudge.ts), beside what `approval` says
-   * actually happened. Present only when the judge ran; it decided nothing.
-   */
-  judgeShadow?: JudgeRecord;
   /** Shell commands only, while the sandbox setting is on: whether this one was routed into the sandbox. */
   sandboxed?: boolean;
-  /** The approval judge's verdict when it was on and so decided: an allow ran the call, anything else asked. */
-  judge?: JudgeRecord;
+  /** Why a call ran outside the full sandbox without asking: it needs the network, signs, or starts its own sandbox. */
+  sandboxRoute?: SandboxRoute;
+  /** `network` route only: a proxyable call kept outside for now, and why (tools/sandboxRouting.ts). */
+  proxyDeferred?: ProxyDeferral;
+  /** `proxy` route only: the GitHub grant the call got (tools/sandboxRouting.ts `githubReadGrant`); absent is none. */
+  githubGrant?: GitHubGrant;
+  /**
+   * A call that carried `unsandboxed: true` (bash_execute and bash_background): `honored` when it left the sandbox
+   * (asked or allowed there), `ignored` when it ran in the sandbox because no earlier run of it was refused.
+   */
+  unsandboxedFlag?: 'honored' | 'ignored';
+  /** `proxy` route and sandboxed calls: the tool call's id, which the call's `proxy-run` / `sandbox-run` line carries too. */
+  callId?: string;
   approval: ChatToolApproval;
 };
 
-/** Rotated past this, so a long-lived install never grows the file without bound. */
-const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
+/**
+ * The second line of a `proxy`-route call, written when it ends (tools/sandboxNetwork.ts). It has no `approval`, so
+ * readers of decisions (approvalSummary.ts `readApprovalLog`) skip it.
+ */
+export type ProxyRunLogEntry = {
+  /** ISO. */
+  ts: string;
+  event: 'proxy-run';
+  sessionId: string;
+  callId: string;
+  tool: string;
+  /** Each host the call reached or was refused. */
+  networkHosts: NetworkHost[];
+  /** Why the call ran outside after all, as it would have without the proxy. */
+  proxyFallback?: ProxyFallbackReason;
+  /** A read-grant call: each gh request's method, path shape, whether the login went with it, and why. */
+  github?: GitHubRunReport;
+  /** An npm-family install (sandbox-network-design.md 4.10): the folders it could write besides the roots, `~/` form. */
+  proxyWrites?: string[];
+  /** An npm-family install: whether the call ran code this session wrote (the `session-code` fact). */
+  sessionCode?: boolean;
+};
+
+/**
+ * The second line of a call that ran in the full sandbox, written when it ends (tools/shellTools.ts). It is a line of
+ * its own for the same reason as `proxy-run`: the decision is logged when it is made. It has no `approval`, so readers
+ * of decisions skip it; join it to its decision by `sessionId` and `callId`.
+ */
+export type SandboxRunLogEntry = {
+  /** ISO. */
+  ts: string;
+  event: 'sandbox-run';
+  sessionId: string;
+  callId: string;
+  tool: string;
+  /** Absent when the process ended without one (killed, timed out). */
+  exitCode?: number;
+  /** How many operations the sandbox refused; absent when its reports were unavailable. */
+  denialCount?: number;
+  /** Of `denialCount`, those that are not writes to tool state or cache files. */
+  blockingDenialCount?: number;
+  /** Of `denialCount`, the writes to tool state or cache files, which do not stop a command. */
+  harmlessDenialCount?: number;
+  /** Milliseconds the command ran. */
+  durationMs: number;
+  /**
+   * The call carried `unsandboxed: true` and ran in the sandbox because no earlier run of it was refused. A request
+   * that was honored never ran here: its decision line carries `sandbox-escape` and `sandboxed: false` instead.
+   */
+  unsandboxedRequested: boolean;
+  /** Hash of the try-first key (folder and normalized command): equal hashes in one chat are the same command. */
+  keyHash: string;
+  /** The folders holding the refused paths: home as `~`, shared folders relative (`./sub`), others by two segments. */
+  denialFolders?: string[];
+};
+
 /** Long enough that nearly every logged command can be replayed whole when the log is analysed. */
 const INPUT_SUMMARY_MAX = 4000;
 
@@ -69,54 +140,31 @@ export function describeToolInput(
 
 /**
  * An append-only JSON-lines record of every approval decision, across sessions, so "who let
- * this run?" has an answer even after the conversation is gone.
- *
- * Writes are serialized on one chain, so a rotation never races an append. `append` never
- * rejects: a log that cannot be written must not fail the tool call it describes, so a failure
- * is reported through `warn` and dropped.
+ * this run?" has an answer even after the conversation is gone. Writing and rotation live in
+ * JsonlLog.
  */
-export class ApprovalLog {
-  private chain: Promise<void> = Promise.resolve();
-
+export class ApprovalLog extends JsonlLog<ApprovalLogEntry | ProxyRunLogEntry | SandboxRunLogEntry> {
   constructor(
-    readonly filePath: string,
-    private readonly warn: (message: string) => void,
-    private readonly maxBytes: number = DEFAULT_MAX_BYTES
-  ) {}
-
-  /** The file the previous generation is rotated to: `approval-log.jsonl` -> `approval-log.1.jsonl`. */
-  get rotatedPath(): string {
-    return this.filePath.endsWith('.jsonl')
-      ? `${this.filePath.slice(0, -'.jsonl'.length)}.1.jsonl`
-      : `${this.filePath}.1`;
+    filePath: string,
+    warn: (message: string) => void,
+    maxBytes?: number,
+    private readonly appVersion?: string
+  ) {
+    super(filePath, warn, 'PERMISSIONS: could not write the approval log', maxBytes);
   }
 
-  append(entry: ApprovalLogEntry): Promise<void> {
-    this.chain = this.chain.then(() =>
-      this.write(entry).catch((error: unknown) => {
-        this.warn(`PERMISSIONS: could not write the approval log: ${String(error)}`);
-      })
-    );
-    return this.chain;
+  /** One approval decision. */
+  override append(entry: ApprovalLogEntry): Promise<void> {
+    return super.append(this.appVersion ? { ...entry, appVersion: this.appVersion } : entry);
   }
 
-  private async write(entry: ApprovalLogEntry): Promise<void> {
-    const line = `${JSON.stringify(entry)}\n`;
-    await mkdir(dirname(this.filePath), { recursive: true });
-    const size = await stat(this.filePath).then(
-      info => info.size,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return 0;
-        throw error;
-      }
-    );
-    // Only the one previous file is kept; the rename replaces any older one. On Windows a file
-    // held open by another process cannot be renamed; keep appending rather than drop entries.
-    if (size > 0 && size + Buffer.byteLength(line) > this.maxBytes) {
-      await rename(this.filePath, this.rotatedPath).catch((error: NodeJS.ErrnoException) => {
-        if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code ?? '')) throw error;
-      });
-    }
-    await appendFile(this.filePath, line, { encoding: 'utf8', mode: 0o600 });
+  /** The `proxy-run` line of a call routed through the sandbox proxy, on the same write chain as the decisions. */
+  appendProxyRun(entry: ProxyRunLogEntry): Promise<void> {
+    return super.append(entry);
+  }
+
+  /** The `sandbox-run` line of a call that ran in the full sandbox, on the same write chain as the decisions. */
+  appendSandboxRun(entry: SandboxRunLogEntry): Promise<void> {
+    return super.append(entry);
   }
 }

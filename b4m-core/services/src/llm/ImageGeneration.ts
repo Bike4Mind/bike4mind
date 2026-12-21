@@ -99,6 +99,7 @@ import { GeminiImageCostCalculator } from './imageCostCalculator/GeminiImageCost
 import { CostInput } from './imageCostCalculator/types';
 import type { ImageCreditHolds } from './imageCreditHolds';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
+import { assertKeyMonthlySpendWithinCap, type KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
 import { shouldSummarizeSession } from './ChatCompletionFeatures';
 import { moderateImageOrThrow } from './imageModerationGate';
@@ -183,6 +184,8 @@ interface IImageGenerationServiceOptions {
     imageModerationIncidents?: { record(input: ImageModerationIncidentInput): Promise<unknown> };
     /** Checked before the provider call when credits are off; the credit hold checks it otherwise. */
     spendFreezes: Pick<ISpendFreezeRepository, 'findActiveForSubject'>;
+    /** Per-key monthly spend cap, checked before the hold with credits on or off. */
+    keySpend: KeySpendMeterDb;
   } & GetEffectiveApiKeyAdapters['db'];
   startImageGenerationProcess: (body: ImageGenerationBody) => Promise<void>;
   /** Reserves the estimate before the provider call. Required so the app factory cannot drop the hold. */
@@ -1072,6 +1075,7 @@ export class ImageGenerationService {
       // Validated after selectInputImage so the input images billed are the ones actually sent:
       // the primary (if any) plus every resolved reference. With no primary the first reference
       // is promoted into its slot, which referenceImages already counts.
+      await assertKeyMonthlySpendWithinCap(apiKeyId, this.db.keySpend);
       if (adminSettingsEnforceCredits && model && !!this.db.creditTransactions) {
         const { requiredCredits, usdCost } = this.estimateCredits(
           modelInfo,

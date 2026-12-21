@@ -345,6 +345,11 @@ export interface AccessContext {
    */
   administeredOrgIds?: string[];
   /**
+   * Live Spaces the caller belongs to, resolved app-side (empty while `EnableSpaces` is off). A
+   * reader grant to one of these reaches the caller. Optional - absent -> no Space grants.
+   */
+  spaceIds?: string[];
+  /**
    * Caller's resolved entitlement keys (subscription- + tag-derived), resolved app-side
    * and injected here - core never imports the resolver or the Subscription model (same
    * seam as the retrieval path's `DataLakeAccessContext.entitlementKeys`). The management
@@ -521,6 +526,16 @@ export interface IDataLake {
   /** Organization scope (optional - if set, only org members can manage) */
   organizationId?: string;
   /**
+   * Third owner kind beside user and organization. A platform lake is owned by the platform system
+   * principal, never by a person; `createdByUserId` stays as provenance only. Absent on every
+   * personal and organization lake.
+   */
+  ownerKind?: 'platform';
+  /** When a platform lake was released to its readers. Absent while it is still private. */
+  releasedAt?: Date;
+  /** Monthly research spend cap in USD for a platform lake. Absent falls back to the admin default. */
+  researchBudgetMonthlyUsd?: number;
+  /**
    * Public opt-in (default false): when true the lake is directory-listed and readable by
    * ANY authenticated user, across all orgs - it bypasses the org prerequisite and the
    * Private-by-default rule. The entitlement/tag gate is STILL respected (defense in depth),
@@ -684,9 +699,22 @@ export interface IDataLake {
    * read - the same distinction `lakeMemoryExtractionAt` draws against the memory ledger.
    */
   modelInconsistencyRunAt?: Date | null;
+  /**
+   * Write FENCE for the lake's memory ledger - server-managed, never client input. A lease with the
+   * semantics of `lakeMemoryExtractionAt`: held while the lake's memory rows move to a new owner, and
+   * a lease rather than a boolean so a crashed holder frees itself once the stamp ages out. Every
+   * lake-memory writer refuses (retryably) while a fresh stamp is present. Absent/null = not held.
+   */
+  lakeMemoryRehomeAt?: Date | null;
 }
 
-export interface IDataLakeDocument extends IDataLake, IMongoDocument {}
+export interface IDataLakeDocument extends IDataLake, IMongoDocument {
+  /**
+   * Required-but-undefinable on a stored lake, unlike the optional field on `IDataLake`, so that
+   * owner resolution can demand the key and a projection that dropped it fails to compile.
+   */
+  ownerKind: 'platform' | undefined;
+}
 
 export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> {
   findByIds(ids: string[]): Promise<IDataLakeDocument[]>;
@@ -852,7 +880,7 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
    * joins against the grant collection to decide which of them ownership has moved off; creator
    * provenance alone answers nothing about ownership, which is why this returns bare ids.
    */
-  findIdsCreatedBy(userId: string): Promise<string[]>;
+  findIdsCreatedBy(userId: string): Promise<Array<{ id: string; ownerKind?: 'platform' }>>;
   /**
    * How many lakes the given user created that still count toward the per-user lake cap: every
    * status except {@link LAKE_UNCOUNTED_STATUSES}. 0 for a blank id.
@@ -1002,6 +1030,23 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
    */
   demoteToDraft(id: string, extra?: Pick<LakeSettleFields, 'lastUpdatedByUserId'>): Promise<boolean>;
   /**
+   * Release (`released: true`) or pull back (`false`) a platform lake. The conditions live in the
+   * filter so a concurrent call is idempotent: releasing stamps `releasedAt` only while it is unset
+   * and the lake is active, pulling back unsets it. Returns whether this call changed the lake.
+   */
+  setPlatformRelease(
+    id: string,
+    released: boolean,
+    at: Date,
+    extra?: Pick<LakeSettleFields, 'lastUpdatedByUserId'>
+  ): Promise<boolean>;
+  /** Sets a platform lake's monthly research budget, or unsets it (`null`) so the default setting applies. */
+  setPlatformResearchBudget(
+    id: string,
+    usd: number | null,
+    extra?: Pick<LakeSettleFields, 'lastUpdatedByUserId'>
+  ): Promise<boolean>;
+  /**
    * Claim `filesDeletedAt` for a phase-1 teardown: writes `at` only if the lake carries no stamp,
    * and returns the stamp now in force - the existing one when a concurrent teardown or a crashed
    * prior attempt already claimed it. Callers must sweep with the RETURNED value, not their own,
@@ -1120,6 +1165,18 @@ export interface IDataLakeRepository extends IBaseRepository<IDataLakeDocument> 
    * equals `claimedAt`), so a late finish cannot clear a lease a stale takeover has since claimed.
    */
   releaseModelInconsistencyRun(id: string, claimedAt: Date): Promise<void>;
+  /**
+   * Claim the lake-memory write fence: stamp `lakeMemoryRehomeAt = at` only if it is unset or older
+   * than `staleBefore`. Same guarded-in-query claim as `claimLakeMemoryExtraction`, on its own field.
+   * Returns whether THIS caller won it.
+   */
+  claimLakeMemoryRehome(id: string, at: Date, staleBefore: Date): Promise<boolean>;
+  /** Release the fence only if the stamp still equals `claimedAt` (a stale takeover keeps its own). */
+  releaseLakeMemoryRehome(id: string, claimedAt: Date): Promise<void>;
+  /** The fence stamp read fresh from the store, or null when not held. */
+  getLakeMemoryRehomeAt(id: string): Promise<Date | null>;
+  /** Same read keyed by the lake's memory principal id, for writers that hold only the tag. */
+  getLakeMemoryRehomeAtByTag(datalakeTag: string): Promise<Date | null>;
   /**
    * Persist (with a doc id) or clear (with null) the bounded-continuation cursor - the id of the last
    * document the current scan attempted. Null marks the scan complete, so the next finalize re-scans the

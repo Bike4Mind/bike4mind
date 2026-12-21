@@ -8,7 +8,13 @@ import type { Logger } from '@bike4mind/observability';
 import { OPERATIONS, type ApiTransport, type TransportResponse } from '@bike4mind/mcp-server';
 import { markInProcessDispatch } from './dispatchMarker';
 import { buildDispatchRequest, buildDispatchResponse, type DispatchResult, type OuterRequest } from './dispatchShim';
-import { OPERATION_HANDLERS, routeBodyLimit, type RouteLoader } from './operationHandlers';
+import {
+  OPERATION_HANDLERS,
+  resolveRouteLoader,
+  routeBodyLimit,
+  type HandlerEntry,
+  type RouteLoader,
+} from './operationHandlers';
 
 export interface InProcessTransportOptions {
   /** The authenticated outer MCP request; its credential and CDN headers are carried to each dispatched route. */
@@ -20,7 +26,9 @@ export interface InProcessTransportOptions {
   /** Where a route that fails to load or throws is logged; the tool only sees a generic 500. */
   logger?: Pick<Logger, 'error'>;
   /** Test seam; defaults to OPERATION_HANDLERS. */
-  handlers?: Partial<Record<keyof typeof OPERATIONS, RouteLoader | null>>;
+  handlers?: Partial<Record<keyof typeof OPERATIONS, HandlerEntry>>;
+  /** Test seam for the add-on routes an OPTIONAL_ROUTE entry resolves through; defaults to the generated map. */
+  optionalRoutes?: Readonly<Record<string, RouteLoader>>;
 }
 
 /** `b4m-mcp/<client>` marks each dispatched request as MCP traffic, so usage and spend carry the `mcp` source. */
@@ -59,14 +67,18 @@ export function createInProcessTransport({
   mcpClient,
   logger,
   handlers = OPERATION_HANDLERS,
+  optionalRoutes,
 }: InProcessTransportOptions): ApiTransport {
   const userAgent = dispatchUserAgent(mcpClient);
 
   return {
     async call(operation, request = {}) {
       const def = OPERATIONS[operation];
-      const load = handlers[operation];
-      if (!load) return jsonError(501, `${operation} is not available on this server yet.`);
+      const load = resolveRouteLoader(operation, handlers, optionalRoutes);
+      if (load === 'pending') return jsonError(501, `${operation} is not available on this server yet.`);
+      if (load === 'absent' || load === 'stdio-only') {
+        return jsonError(501, `${operation} is not available on this server.`);
+      }
 
       const abort = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
       if (abort.aborted) throw abortError(abort);

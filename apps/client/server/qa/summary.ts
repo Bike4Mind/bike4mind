@@ -6,11 +6,12 @@ import type { QaCounts, QaMetric, QaRunStatus } from '@bike4mind/common';
  * runs only.
  *
  * Definitions:
- * - E2E pass rate = passed / (passed + failed + skipped + notStarted), summed over runs.
+ * - E2E pass rate = passed / tests run, summed over runs, where tests run = passed + failed + notStarted.
+ *   Planned skips are left out; a test that never started (the run aborted first) counts as failed.
  * - An E2E run passed (cleanRuns) when it has failed 0, notStarted 0 and is not an infra-error.
  * - Latency check rate = checks within their threshold / checks with a threshold. A latency run that
  *   reported no latency result at all (it crashed before measuring) counts each of its tests, at
- *   least one, as a check over the limit, so a crash lowers the rate instead of vanishing from it.
+ *   least one and skips left out, as a check over the limit, so a crash lowers the rate instead of vanishing from it.
  * - A latency run passed when its status is passed and every check is within its threshold.
  */
 
@@ -29,6 +30,7 @@ export interface QaE2eStats {
   runs: number;
   cleanRuns: number;
   passed: number;
+  /** Tests run: passed + failed + notStarted. Skipped tests are left out. */
   tests: number;
   /** null when no test was counted. */
   passRate: number | null;
@@ -65,7 +67,7 @@ function e2eStats(runs: QaSummaryRunInput[]): QaE2eStats {
   let cleanRuns = 0;
   for (const { counts, status } of runs) {
     passed += counts.passed;
-    tests += counts.passed + counts.failed + counts.skipped + counts.notStarted;
+    tests += counts.passed + counts.failed + counts.notStarted;
     if (status !== 'infra-error' && counts.failed === 0 && counts.notStarted === 0) cleanRuns += 1;
   }
   return { runs: runs.length, cleanRuns, passed, tests, passRate: ratio(passed, tests) };
@@ -82,8 +84,8 @@ function latencyStats(runs: QaSummaryRunInput[]): QaLatencyStats {
     const runChecks = results.filter(m => m.threshold !== undefined);
     const within = runChecks.filter(m => m.value <= (m.threshold as number)).length;
     if (results.length === 0) {
-      const { passed, failed, skipped, notStarted } = run.counts;
-      checks += Math.max(1, passed + failed + skipped + notStarted);
+      const { passed, failed, notStarted } = run.counts;
+      checks += Math.max(1, passed + failed + notStarted);
     } else {
       checks += runChecks.length;
       checksWithinLimit += within;
@@ -105,7 +107,7 @@ function groupBy<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
 }
 
 /**
- * One card per product. A suite counts as latency when `knownLatencySuites` (per product, from runs
+ * One entry per product; the page totals them into one E2E and one latency card. A suite counts as latency when `knownLatencySuites` (per product, from runs
  * outside the range too) names it or any of its runs here carries a latency metric. A latency run
  * that produced no result therefore lands in the latency figures as not passed, even when every
  * run of that suite in the range crashed.

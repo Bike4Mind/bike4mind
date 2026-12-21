@@ -65,7 +65,7 @@ const writeCall = () =>
   mocks.findOneAndUpdate.mock.calls[0] as [
     Record<string, unknown>,
     { $set: Record<string, unknown>; $setOnInsert: Record<string, unknown> },
-    { upsert: boolean; new: boolean },
+    { upsert: boolean; returnDocument: 'after' | 'before' },
   ];
 
 beforeEach(() => {
@@ -115,7 +115,7 @@ describe('settlePublication - first publish', () => {
     expect(publicId).toMatch(/^[0-9a-f]{12}$/);
     expect(filter).toEqual({ tier: 'user', scopeId: OWNER, slug: `f-${publicId}`, deletedAt: null });
     expect(update.$setOnInsert).toEqual({ ownerId: OWNER });
-    expect(opts).toEqual({ upsert: true, new: true });
+    expect(opts).toEqual({ upsert: true, returnDocument: 'after' });
     expect(mocks.checkPublishQuota).toHaveBeenCalledWith(expect.objectContaining({ replacing: null }));
   });
 
@@ -163,14 +163,19 @@ describe('settlePublication - re-publish rewrites the existing record in place',
     expect(opts.upsert).toBe(false);
   });
 
-  it('clears discoverable when a re-publish leaves public, and leaves it alone on a public re-publish', async () => {
+  it('clears discoverable and the Explore listing when a re-publish leaves public, and neither on a public one', async () => {
     mocks.findOneLean.mockResolvedValue(existingRow({ visibility: 'public' }));
     await settlePublication(input({ visibility: 'private' }));
-    expect(writeCall()[1].$set).toMatchObject({ visibility: 'private', discoverable: false });
+    expect(writeCall()[1].$set).toMatchObject({
+      visibility: 'private',
+      discoverable: false,
+      listedInExplore: false,
+    });
 
     mocks.findOneAndUpdate.mockClear();
     await settlePublication(input({ visibility: 'public' }));
     expect(writeCall()[1].$set).not.toHaveProperty('discoverable');
+    expect(writeCall()[1].$set).not.toHaveProperty('listedInExplore');
   });
 
   it("quota replaces the row's OLD tier and scope, not the requested ones", async () => {

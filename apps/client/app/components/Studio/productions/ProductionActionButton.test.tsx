@@ -41,13 +41,27 @@ describe('ProductionActionButton', () => {
     renderButton(actions);
     const button = screen.getByTestId(TEST_ID);
     expect(button.textContent).toContain('~12');
+    expect(button).not.toHaveAttribute('aria-describedby');
     fireEvent.click(button);
     expect(actions.run).toHaveBeenCalledWith(ACTION);
   });
 
-  it('renders nothing while the item cannot take the action', () => {
+  it('stays visible but disabled with its reason while the item cannot take the action', async () => {
     renderButton(makeActions(), 'Give this shot a prompt first');
-    expect(screen.queryByTestId(TEST_ID)).toBeNull();
+    const button = screen.getByTestId(TEST_ID) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button).toHaveAccessibleDescription('Give this shot a prompt first');
+    fireEvent.mouseOver(button.parentElement!);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Give this shot a prompt first');
+  });
+
+  it('names a lock before the item reason', async () => {
+    renderButton(makeActions({ blockedReason: 'Saving your latest edits first' }), 'Give this shot a prompt first');
+    const button = screen.getByTestId(TEST_ID);
+    expect(button).toHaveAccessibleDescription('Saving your latest edits first');
+    fireEvent.mouseOver(button.parentElement!);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Saving your latest edits first');
+    expect(screen.queryByText('Give this shot a prompt first')).toBeNull();
   });
 
   it('renders nothing outside the actions context', () => {

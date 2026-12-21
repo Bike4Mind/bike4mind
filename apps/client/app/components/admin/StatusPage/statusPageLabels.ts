@@ -8,7 +8,7 @@ import type {
   ProductMonitoring,
 } from '@bike4mind/common/status';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
-import type { StatusComponentRow, StatusIncident, StatusProduct } from '@client/app/hooks/data/statusPage';
+import type { StatusComponentRow, StatusIncident, StatusProbe, StatusProduct } from '@client/app/hooks/data/statusPage';
 
 export const INCIDENT_STATUS_LABELS: Record<IncidentStatus, string> = {
   investigating: 'Investigating',
@@ -109,6 +109,31 @@ export function probedState(component: Pick<StatusComponentRow, 'probes'>): Disp
   );
 }
 
+/** Wording for a probe's last error class; any class missing here shows as its raw key. */
+export const PROBE_ERROR_CLASS_LABELS: Record<string, string> = {
+  key_rejected: 'Key rejected',
+  rate_limited: 'Rate limited',
+  vendor_error: 'Provider error',
+  not_configured: 'Not configured',
+  not_authorized: 'Not authorized',
+};
+
+/** Names the component's worst non-operational probe and why, or null when every probe is operational. */
+export function probeIssue(component: Pick<StatusComponentRow, 'probes'>): string | null {
+  const worst = component.probes.reduce<StatusProbe | null>(
+    (found, probe) =>
+      probe.state !== 'operational' && (found === null || STATE_RANK[probe.state] > STATE_RANK[found.state])
+        ? probe
+        : found,
+    null
+  );
+  if (!worst) return null;
+  const reason = worst.lastErrorClass
+    ? (PROBE_ERROR_CLASS_LABELS[worst.lastErrorClass] ?? worst.lastErrorClass)
+    : DISPLAY_STATE_LABELS[worst.state];
+  return `${worst.probeKey}: ${reason}`;
+}
+
 export const PIN_DURATIONS = [
   { value: '60', label: '1 hour' },
   { value: '240', label: '4 hours' },
@@ -134,6 +159,10 @@ export const needsEgress = (product: Pick<StatusProduct, 'hosting' | 'monitoring
   product.hosting === 'external' &&
   (product.monitoring === 'contract' || product.monitoring === 'static') &&
   !product.egress;
+
+/** Mirrors `lacksDependency` in server/admin/statusPage/products.ts: such a product cannot be saved or published. */
+export const lacksDependency = (product: Pick<StatusProduct, 'hosting' | 'monitoring' | 'dependsOn'>): boolean =>
+  product.hosting === 'hub' && product.monitoring === 'derived' && (product.dependsOn ?? []).length === 0;
 
 export function productStateChip(product: Pick<StatusProduct, 'lifecycle' | 'retiredAt'>): {
   label: string;

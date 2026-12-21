@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   remove: vi.fn(),
   publish: vi.fn(),
   smtpSendEmail: vi.fn(),
+  hasLiveJobForTemplate: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -41,6 +42,7 @@ vi.mock('@bike4mind/database', () => ({
     delete: h.remove,
     listTemplates: vi.fn(),
   },
+  emailJobRepository: { hasLiveJobForTemplate: h.hasLiveJobForTemplate },
 }));
 // The real queuedMailer runs: the event bus is the seam, and the SMTP mailer must stay untouched.
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({ EmailEvents: { Send: { publish: h.publish } } }));
@@ -66,9 +68,15 @@ const template = {
   isActive: true,
 };
 
-const call = async (handler: unknown, method: 'POST' | 'PUT' | 'DELETE', body: Record<string, unknown> = {}) => {
+const call = async (
+  handler: unknown,
+  method: 'POST' | 'PUT' | 'DELETE',
+  body: Record<string, unknown> = {},
+  extra: Record<string, unknown> = {}
+) => {
   const { req, res } = createMocks({ method, query: { id: 'tpl-1' }, body });
   (req as Record<string, unknown>).user = { id: 'admin-1', isAdmin: true };
+  Object.assign(req, extra);
   await (handler as Handler)(req, res);
   return { req, res };
 };
@@ -83,6 +91,7 @@ beforeEach(() => {
   h.create.mockImplementation(async (input: Record<string, unknown>) => ({ id: 'tpl-2', ...input }));
   h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...template, ...input }));
   h.remove.mockResolvedValue(undefined);
+  h.hasLiveJobForTemplate.mockResolvedValue(false);
   h.publish.mockResolvedValue({ FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] });
 });
 
@@ -186,11 +195,11 @@ describe('POST /api/admin/email/templates/:id/test', () => {
     expect(h.smtpSendEmail).not.toHaveBeenCalled();
   });
 
-  it('leaves the text off the event when the template has none', async () => {
+  it('derives the text from the HTML when the template has none', async () => {
     await call(testHandler, 'POST', { email: 'qa@example.com' });
 
     expect(h.publish).toHaveBeenCalledTimes(1);
-    expect(h.publish.mock.calls[0][0]).not.toHaveProperty('text');
+    expect(h.publish.mock.calls[0][0].text).toBe('Hi');
   });
 
   it('records nothing when the event cannot be queued', async () => {
@@ -200,5 +209,64 @@ describe('POST /api/admin/email/templates/:id/test', () => {
 
     expect(h.smtpSendEmail).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
+  });
+});
+
+const asKey = { apiKeyInfo: { scopes: ['email-campaigns:write'] } };
+
+describe('template content lock while a campaign using it is scheduled or sending', () => {
+  beforeEach(() => {
+    h.hasLiveJobForTemplate.mockResolvedValue(true);
+  });
+
+  it('refuses a key changing the content', async () => {
+    await expect(call(idHandler, 'PUT', { htmlContent: '<p>Changed</p>' }, asKey)).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: expect.objectContaining({ errorCode: 'campaign_content_locked' }),
+    });
+    expect(h.hasLiveJobForTemplate).toHaveBeenCalledWith('tpl-1');
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses a key deleting the template', async () => {
+    await expect(call(idHandler, 'DELETE', {}, asKey)).rejects.toMatchObject({ statusCode: 403 });
+    expect(h.remove).not.toHaveBeenCalled();
+  });
+
+  it('refuses a person with only email:manage changing the content', async () => {
+    await expect(
+      call(idHandler, 'PUT', { subject: 'Changed' }, { user: { id: 'u-1', adminPermissions: ['email:manage'] } })
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('lets a key rename it, and a person who may send to anyone change the content', async () => {
+    expect((await call(idHandler, 'PUT', { name: 'Renamed' }, asKey)).res._getStatusCode()).toBe(200);
+    expect((await call(idHandler, 'PUT', { htmlContent: '<p>Changed</p>' })).res._getStatusCode()).toBe(200);
+  });
+
+  it('lets a key change the content once no campaign using it is live', async () => {
+    h.hasLiveJobForTemplate.mockResolvedValue(false);
+
+    expect((await call(idHandler, 'PUT', { htmlContent: '<p>Changed</p>' }, asKey)).res._getStatusCode()).toBe(200);
+  });
+});
+
+describe('POST /api/admin/email/templates/:id/test from a key', () => {
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example');
+  });
+
+  it('refuses an address outside the staff domains, even for an admin:* key', async () => {
+    await expect(
+      call(testHandler, 'POST', { email: 'someone@outside.example' }, { apiKeyInfo: { scopes: ['admin:*'] } })
+    ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'internal_only_for_agents' } });
+    expect(h.publish).not.toHaveBeenCalled();
+  });
+
+  it('sends to a staff address', async () => {
+    const { res } = await call(testHandler, 'POST', { email: 'me@staff.example' }, asKey);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(h.publish).toHaveBeenCalledTimes(1);
   });
 });

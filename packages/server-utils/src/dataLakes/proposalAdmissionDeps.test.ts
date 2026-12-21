@@ -102,4 +102,15 @@ describe('admitProposedSource', () => {
     expect(opts.tags).toEqual([{ name: 'datalake:acme', strength: 1 }]);
     expect(opts.provenance).toEqual({ sourceType: 'PROPOSAL_APPROVAL', sourceMetadata: {} });
   });
+
+  it('writes as the principal, storage exempt, on a platform lake only', async () => {
+    await admitProposedSource(actor, { ...(params as object), platformLake: true } as never);
+    expect(h.createFabFileByUrl.mock.calls[0][0]).toBe('6a1a7e0000000000000a1a7e');
+    expect(h.createFabFileByUrl.mock.calls[0][2].storageExempt).toBe(true);
+
+    h.createFabFileByUrl.mockClear();
+    await admitProposedSource(actor, params);
+    expect(h.createFabFileByUrl.mock.calls[0][0]).toBe('reviewer-1');
+    expect(h.createFabFileByUrl.mock.calls[0][2].storageExempt).toBeUndefined();
+  });
 });

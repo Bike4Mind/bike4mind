@@ -40,7 +40,7 @@ Write step-by-step instructions that both human QA testers AND AI agents (e.g., 
 Requirements:
 - Number every step — one action per step
 - Use exact navigation paths: "Sidebar → Admin → DLQ Management"
-- Use exact URLs: "app.staging.bike4mind.com"
+- Use exact URLs, including the path
 - Use exact input values: type `Hello, how are you?` in the message input
 - State expected results after each step: "A response appears within 10 seconds with no errors"
 - Include a "Regression Checks" section for refactors

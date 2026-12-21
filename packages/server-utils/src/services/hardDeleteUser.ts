@@ -8,7 +8,7 @@ import {
   withTransaction,
   type mongoose,
 } from '@bike4mind/database';
-import type { IUserDocument, IUserRepository } from '@bike4mind/common';
+import { PLATFORM_LAKES_SYSTEM_USER_ID, type IUserDocument, type IUserRepository } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { pseudonymizeUserId } from '../analytics/pseudonymize';
 import { accountDataSubject } from '../dataSubject/dataSubject';
@@ -93,6 +93,7 @@ export async function hardDeleteUser<T>(
   context: HardDeleteContext,
   commitDelete: (users: IUserRepository) => Promise<T>
 ): Promise<{ result: T; subscriptionCancellation: AccountSubscriptionCancellation | null }> {
+  if (userId === PLATFORM_LAKES_SYSTEM_USER_ID) throw new Error('The platform lakes system user cannot be deleted');
   let deleteCommitted = false;
   let integrationGrants: UserIntegrationGrants | null = null;
   let deletedAccount: IUserDocument | null = null;

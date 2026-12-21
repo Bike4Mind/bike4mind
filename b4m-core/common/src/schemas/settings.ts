@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CREDITS_PER_USD_COST, formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
+import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
@@ -53,14 +53,11 @@ import {
   ORGANIZATION_SUBSCRIPTION_MIN_SEATS,
   TEAM_PLAN_SEATS_HARD_LIMIT,
 } from '../constants/organization';
+import { CHAT_MODELS, ChatModels, supportedChatModels } from '../models';
 import {
-  APPROVAL_JUDGE_MODEL_AUTO,
-  APPROVAL_JUDGE_MODEL_OPTIONS,
-  CHAT_MODELS,
-  ChatModels,
-  supportedChatModels,
-} from '../models';
-import { RESEARCH_RELEVANCE_MODEL_DEFAULT } from '../types/entities/DataLakeResearchTypes';
+  PLATFORM_LAKE_RESEARCH_BUDGET_MONTHLY_USD_DEFAULT,
+  RESEARCH_RELEVANCE_MODEL_DEFAULT,
+} from '../types/entities/DataLakeResearchTypes';
 import { DECISION_MODEL_IDS } from '../decisions/catalog';
 import {
   BedrockEmbeddingModel,
@@ -79,6 +76,7 @@ import {
   type NestedSecretGroup,
 } from './nestedSettingSecrets';
 import { ReleaseNotesConfigSchema } from './releaseNotes';
+import { DEFAULT_REALTIME_VOICES_SETTING, RealtimeVoicesSettingSchema } from './realtimeVoices';
 import {
   DEFAULT_STUDIO_RENDER_PRICING,
   StudioRenderPricingSchema,
@@ -202,6 +200,9 @@ If the full deliverable genuinely will not fit, do NOT stub the difference. REDU
  * name in a sentence about the sidebar must be a real sidenav row: SidenavNav.test.tsx enforces it.
  */
 export const HELP_CENTER_PROMPT = `HELP CENTER: Bike4Mind has a built-in Help Center that documents how to use the app. Users reach it from the Help Center button on the "Gears" page (open "Gears" in the left sidebar), the help (?) icons beside feature titles, or the ? keyboard shortcut. When the user is clearly asking how to DO something in Bike4Mind itself (navigation, settings, files, the data lake, agents, projects, sharing, billing, etc.) - as opposed to asking you to perform a task - give a brief, helpful answer and point them to the Help Center for full, up-to-date steps. If a knowledge-base/help search tool is available, use it to ground your answer in the actual help docs first. Do NOT invent menu paths, button names, or features you are not sure exist; if unsure, say so and direct them to the Help Center rather than guessing.`;
+
+/** Leads the date line every chat turn's system prompt opens with; the client credit estimate sizes it too. */
+export const DATE_CONTEXT_PREFIX = 'Current date: ';
 
 /**
  * Default text for the abstention licence. Single source of truth used BOTH as the
@@ -330,6 +331,7 @@ export const SettingKeySchema = z.enum([
   'DefaultAPIModel',
   'recommendedModelIds',
   'ResearchJudgeDefaultModel',
+  'platformLakeResearchBudgetMonthlyUsdDefault',
   'AutoNameNotebook',
   'FormatPromptTemplate',
   'ArtifactEmissionPrompt',
@@ -352,6 +354,7 @@ export const SettingKeySchema = z.enum([
   'pythonArtifactDataOrigins',
   'EnableCallableFunctions',
   'EnableCallableFunctionsMcp',
+  'EnableInstalledApps',
   'CallableFunctionTimeLimitSeconds',
   'CallableFunctionPendingCallLimit',
   'CallableFunctionDataFileMaxMb',
@@ -381,6 +384,7 @@ export const SettingKeySchema = z.enum([
   'EnableDataLakeGitHub',
   'EnableDataLakeGitHubReconcile',
   'EnableLakeFollow',
+  'EnableLakeDigest',
   'EnforceLakeAdmission',
   'EnforceLakeOriginOnIngest',
   'EnableBriefcase',
@@ -441,6 +445,8 @@ export const SettingKeySchema = z.enum([
   'dataRetentionEnforcementMode',
   'AdminEmail',
   'mailFrom',
+  'campaignSenderDomains',
+  'campaignBlockedSenderDomains',
   'MaxFileSize',
   'AiEditVersionRetention',
   'DefaultContext',
@@ -521,6 +527,9 @@ export const SettingKeySchema = z.enum([
   'apiKeyUntrustedTokensPerMin',
   'apiKeyUntrustedMaxConcurrent',
   'gearRewardMinAccountAgeDays',
+  'gearPromotionMaxCredits',
+  'gearPromotionMaxPool',
+  'gearPromotionDefaultMinSeconds',
   'usagePatternSignalsEnabled',
   'usagePatternSignalsConfig',
   'abuseAssessmentEnabled',
@@ -748,19 +757,23 @@ export const SettingKeySchema = z.enum([
   // VOICE SESSION SETTINGS
   'enableVoiceSession',
   'voiceV2Enabled',
+  'voiceRealtimeEnabled',
+  'voiceRealtimeAgentId',
+  'voiceRealtimeVoices',
   'elevenLabsServerApiKey',
   'elevenLabsMusicConcurrencyLimit',
   'elevenLabsSoundConcurrencyLimit',
   'elevenLabsPlanCycleStartDay',
   'elevenLabsPlanMonthlyCredits',
   'elevenLabsPlanAgentMinutes',
+  'voicePlatformMaxConcurrentCalls',
+  'voicePaidReservedCalls',
   'voiceSessionAiVoice',
   'voiceSessionTranscriptionModel',
   'voiceSessionVadType',
   'voiceSessionVadEagerness',
 
   'OrgFeedbackSummaryModel',
-  'ApprovalJudgeModel',
 
   // EMAIL ANALYSIS SETTINGS
   'EnableEmailAnalysis',
@@ -797,19 +810,6 @@ export const SettingKeySchema = z.enum([
   // B4M PI SETTINGS
   'EnableBmPi',
   'EnableBmPiJira',
-
-  // OPTIHASHI SETTINGS
-  'EnableOptiHashi',
-  'EnableComputeSubmission',
-  'EnableFamilyCompute',
-  'EnableHybridCompute',
-  'EnableHardwareCompute',
-  'HardwareComputeCreditsPerUsd',
-  'HardwareComputeMaxUsdPerRun',
-  'HardwareComputeMaxConcurrentRunsPerUser',
-  'HardwareComputeMaxUsdPerUserPerDay',
-  'SimulatorComputeCreditsPerRound',
-  'optiMaxToolCalls',
 
   // LIBREONCOLOGY SETTINGS
   'EnableLibreOncology',
@@ -922,7 +922,7 @@ export const IntentClassifierConfigSchema = z.object({
   enabled: z.boolean().default(true),
   shadowMode: z.boolean().default(true),
   primaryModel: z.string().default('claude-haiku-4-5-20251001'),
-  fallbackModels: z.array(z.string()).default(['gemini-3.1-flash-lite', 'gpt-5.4-nano']),
+  fallbackModels: z.array(z.string()).default(['gemini-3.1-flash-lite', 'gpt-6-luna']),
 });
 
 export type IntentClassifierConfig = z.infer<typeof IntentClassifierConfigSchema>;
@@ -1867,7 +1867,7 @@ export const AutoContainmentConfigSchema = z.object({
       enabled: z.boolean().prefault(true).meta({
         title: 'Enabled',
         description:
-          'When the model does not act, deterministic link rules (shared owned domain, admin-held signup domain, banned same device) may decide Limit or Hold signup grant, under the settings of those tiers.',
+          'When the model does not act, deterministic link rules (shared owned domain, admin-held signup domain, banned same device, coordinated campaign) may decide Limit or Hold signup grant, under the settings of those tiers.',
       }),
     })
     .prefault({})
@@ -2130,6 +2130,7 @@ export const SIGNUP_RISK_SIGNALS = [
   'emailSubdomainBurst',
   'bannedEmailSubdomainSibling',
   'instantApiKey',
+  'anonymizingRelay',
 ] as const;
 export type SignupRiskSignal = (typeof SIGNUP_RISK_SIGNALS)[number];
 
@@ -2156,6 +2157,8 @@ export const SignupRiskScoringSchema = z
         emailSubdomainBurst: signupRiskWeight(30),
         bannedEmailSubdomainSibling: signupRiskWeight(30),
         instantApiKey: signupRiskWeight(20),
+        // Matched from our own relay egress list, so it applies wherever the signup IP or ASN is known.
+        anonymizingRelay: signupRiskWeight(15),
       })
       .strict()
       .prefault({}),
@@ -2641,6 +2644,11 @@ export const API_SERVICE_GROUPS = {
       { key: 'elevenLabsPlanCycleStartDay', order: 10 },
       { key: 'elevenLabsPlanMonthlyCredits', order: 11 },
       { key: 'elevenLabsPlanAgentMinutes', order: 12 },
+      { key: 'voiceRealtimeEnabled', order: 13 },
+      { key: 'voiceRealtimeAgentId', order: 14 },
+      { key: 'voiceRealtimeVoices', order: 15 },
+      { key: 'voicePlatformMaxConcurrentCalls', order: 16 },
+      { key: 'voicePaidReservedCalls', order: 17 },
     ],
   },
   XAI: {
@@ -2798,6 +2806,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'CallableFunctionPendingCallLimit', order: 24.6 },
       { key: 'CallableFunctionDataFileMaxMb', order: 24.7 },
       { key: 'CallableFunctionDataTotalMaxMb', order: 24.8 },
+      { key: 'EnableInstalledApps', order: 24.9 },
       { key: 'EnableBriefcase', order: 25 },
       { key: 'EnableBriefcaseDefault', order: 26 },
       { key: 'EnableImageTemplates', order: 27 },
@@ -2814,18 +2823,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableOllama', order: 70 },
       { key: 'EnableOllamaDefault', order: 71 },
       { key: 'ollamaBackend', order: 72 },
-      { key: 'EnableOptiHashi', order: 80 },
-      { key: 'EnableComputeSubmission', order: 82 },
-      { key: 'EnableFamilyCompute', order: 83 },
-      { key: 'optiMaxToolCalls', order: 84 },
       { key: 'EnableLibreOncology', order: 85 },
-      { key: 'EnableHybridCompute', order: 86 },
-      { key: 'EnableHardwareCompute', order: 87 },
-      { key: 'HardwareComputeCreditsPerUsd', order: 88 },
-      { key: 'HardwareComputeMaxUsdPerRun', order: 89 },
-      { key: 'HardwareComputeMaxConcurrentRunsPerUser', order: 90 },
-      { key: 'HardwareComputeMaxUsdPerUserPerDay', order: 91 },
-      { key: 'SimulatorComputeCreditsPerRound', order: 91.5 },
       { key: 'QuestMasterLegacyShutdownDate', order: 93.5 },
       { key: 'EnableHearth', order: 94 },
       { key: 'EnableHearthDefault', order: 95 },
@@ -3027,6 +3025,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'statusPageVendorFeedsEnabled', order: 6 },
       { key: 'statusPageSyntheticLlmEnabled', order: 7 },
       { key: 'remoteAccessEnabled', order: 8 },
+      { key: 'campaignSenderDomains', order: 9 },
+      { key: 'campaignBlockedSenderDomains', order: 10 },
     ],
   },
   REGISTRATION: {
@@ -3284,7 +3284,7 @@ export const settingsMap = {
     // so it works out-of-the-box on every environment (previews, fresh deploys) with no
     // Anthropic API key in admin settings - unlike the Anthropic-hosted `claude-sonnet-5`,
     // which 401s where no key is configured. A reliable, tool-calling default also fixes the
-    // tool-driven surfaces (OptiHashi et al.) that silently break on GPT-5 (internal tracking).
+    // tool-driven surfaces that silently break on GPT-5 (internal tracking).
     // Opus/Fable remain an explicit opt-in.
     // Self-host inverts the reasoning: there is no AWS IAM there (Bedrock works only with the
     // opt-in BEDROCK_AWS_* pair), while ANTHROPIC_API_KEY from .env.selfhost powers the
@@ -3314,6 +3314,17 @@ export const settingsMap = {
     dependsOn: 'EnableDataLakes',
     // publicSafe: the research form names the default judge; a model id is not sensitive.
     publicSafe: true,
+  }),
+  platformLakeResearchBudgetMonthlyUsdDefault: makeNumberSetting({
+    key: 'platformLakeResearchBudgetMonthlyUsdDefault',
+    name: 'Data Lakes: Platform lake research budget (USD per month)',
+    defaultValue: PLATFORM_LAKE_RESEARCH_BUDGET_MONTHLY_USD_DEFAULT,
+    min: 0,
+    description:
+      'Monthly research spend, in USD, that bounds each platform-owned data lake with no budget of its own. Research on a platform lake is paid by the platform and debits no account. A run is refused once this UTC month spend plus the run cost ceiling would pass the budget; scheduled runs skip and retry. 0 blocks all research on those lakes.',
+    category: 'AI',
+    order: 6,
+    dependsOn: 'EnableDataLakes',
   }),
   recommendedModelIds: makeObjectSetting<string[]>({
     key: 'recommendedModelIds',
@@ -3617,6 +3628,17 @@ export const settingsMap = {
     order: 96,
     dependsOn: 'EnableDataLakes',
   }),
+  EnableLakeDigest: makeBooleanSetting({
+    key: 'EnableLakeDigest',
+    name: 'Data Lakes: Daily lake digest',
+    defaultValue: false,
+    description:
+      'When on, a user who can read a data lake may subscribe to a daily email listing the files added to it. Off by default: the subscribe toggle and its routes are hidden.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 96,
+    dependsOn: 'EnableDataLakes',
+  }),
   EnforceLakeAdmission: makeBooleanSetting({
     key: 'EnforceLakeAdmission',
     name: 'Data Lakes: Enforce the admission contract',
@@ -3865,6 +3887,19 @@ export const settingsMap = {
     // Read through resolveCallableFunctionsMcpEnabled in packages/server-utils, never as the raw platform value.
     scope: { settableAt: [SettingScopeLevel.Organization] },
   }),
+  EnableInstalledApps: makeBooleanSetting({
+    key: 'EnableInstalledApps',
+    name: 'Enable Installed Apps',
+    // Off until the desktop install UI ships.
+    defaultValue: false,
+    description:
+      "Lets people install an HTML or React artifact as a standalone app from the desktop app. Off: new installs are refused and existing installs are disabled until it is turned back on. Can be overridden per organization; an organization setting applies to installs of that organization's artifacts, and personal installs follow the platform value.",
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.9,
+    // Read through installedAppService's feature gate, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
   CallableFunctionTimeLimitSeconds: makeNumberSetting({
     key: 'CallableFunctionTimeLimitSeconds',
     name: 'Callable Function Time Limit (seconds)',
@@ -3981,7 +4016,7 @@ export const settingsMap = {
   EnableRapidReplyDefault: makeBooleanSetting({
     key: 'EnableRapidReplyDefault',
     name: 'Rapid Reply: On by default for users',
-    defaultValue: false,
+    defaultValue: true,
     description: 'When enabled, Rapid Reply is active for users who have never explicitly toggled it.',
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
@@ -4590,7 +4625,7 @@ export const settingsMap = {
     // defaults to paid-only so the gate is live without an admin write.
     defaultValue: process.env.B4M_SELF_HOST === 'true' ? 'all' : 'paid',
     description:
-      'Who may use personal API keys and CLI/desktop cloud access. "all": anyone. "paid": active paid subscribers (including standalone plans and org seats), users who have bought credits, or org-billed keys whose org has a paid plan. Admins, developer-tagged users and admin-provisioned keys are exempt. "disabled": only those exemptions pass. Covers key minting, rotation, use and CLI/desktop device login, refresh and use. Also applies to federated AI-token exchanges (subscription_required on refusal), except that keys from an exchange are admitted for any usable account unless the app\'s OAuth client turns off "Starter and free accounts may use this app"; personal keys and CLI/desktop login stay paid-only, and "disabled" refuses exchange keys too. Changes apply within 30 seconds. Defaults to "paid" on hosted and "all" on self-host.',
+      'Who may use personal API keys and CLI/desktop cloud access. "all": anyone. "paid": active paid subscribers (including standalone plans and org seats), users who have bought credits, or org-billed keys whose org has a paid plan; anyone else may still hold an MCP key with only non-spending scopes (me:read, notebooks:read, files:read, projects:read, datalake:read, artifacts:publish) at a private exposure ceiling, and a key minted before a downgrade keeps only those scopes. Admins, developer-tagged users and admin-provisioned keys are exempt. "disabled": only those exemptions pass. Covers key minting, rotation, use and CLI/desktop device login, refresh and use. Also applies to federated AI-token exchanges (subscription_required on refusal), except that keys from an exchange are admitted for any usable account unless the app\'s OAuth client turns off "Starter and free accounts may use this app"; personal keys and CLI/desktop login stay paid-only, and "disabled" refuses exchange keys too. Changes apply within 30 seconds. Defaults to "paid" on hosted and "all" on self-host.',
     options: ['all', 'paid', 'disabled'],
     category: 'SecOps',
     group: API_SERVICE_GROUPS.RATE_LIMITING.id,
@@ -5308,6 +5343,31 @@ export const settingsMap = {
         message: `Use one line of at most ${MAIL_FROM_SETTING_MAX_LENGTH} characters, or leave it empty.`,
       }),
   },
+  // Read by the campaign sender checks (packages/server-utils/src/utils/mailer/sender.ts, resolveSendingPolicy).
+  campaignSenderDomains: makeObjectSetting<string[]>({
+    key: 'campaignSenderDomains',
+    name: 'Campaign Sending Domains',
+    defaultValue: [],
+    description:
+      'Extra domains an email campaign template may use as its from address, one per line. Each must be a verified sending identity for the mail transport (on Amazon SES, a verified domain identity, and the SES send permission of the stage must also cover it, or every send from it is refused). The domain of the global sender is always allowed. A listed domain does not cover its subdomains.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 9,
+    // Plain strings so one malformed stored entry cannot fail the whole list; the update route
+    // refuses invalid entries and readers filter with partitionDomainList.
+    schema: z.array(z.string()),
+  }),
+  campaignBlockedSenderDomains: makeObjectSetting<string[]>({
+    key: 'campaignBlockedSenderDomains',
+    name: 'Blocked Campaign Sending Domains',
+    defaultValue: [],
+    description:
+      'Domains an email campaign template may never use as its from address, one per line, even when they are listed as campaign sending domains. A domain also blocks every subdomain. A template with a from name but no from address sends from the global sender address, so when that domain is blocked the template sender is ignored and the campaign sends from the global sender unchanged. System emails such as sign-in codes are not affected.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 10,
+    schema: z.array(z.string()),
+  }),
   MaxFileSize: makeNumberSetting({
     key: 'MaxFileSize',
     userReadable: true,
@@ -5486,6 +5546,38 @@ export const settingsMap = {
     int: true,
     description:
       'Account age, in days, before a verified account can claim Gears credit rewards. 0 lets new accounts claim at once. The Gears page quotes this value.',
+    category: 'Users',
+  }),
+  // Campaign bonuses (gear promotions): limits the admin API checks when a bonus is written or
+  // activated. See apps/client/server/services/gears/promotionAdmin.ts.
+  gearPromotionMaxCredits: makeNumberSetting({
+    key: 'gearPromotionMaxCredits',
+    name: 'Campaign Bonus Maximum per Person (credits)',
+    defaultValue: 10_000,
+    min: 1,
+    max: 1_000_000,
+    int: true,
+    description: 'The most credits one campaign bonus can pay one person.',
+    category: 'Users',
+  }),
+  gearPromotionMaxPool: makeNumberSetting({
+    key: 'gearPromotionMaxPool',
+    name: 'Campaign Bonus Maximum Spend (credits)',
+    defaultValue: 0,
+    min: 0,
+    int: true,
+    description:
+      "Optional safety ceiling on one campaign bonus's computed max spend (recipients x bonus). A bonus over it cannot be activated. 0 turns it off.",
+    category: 'Users',
+  }),
+  gearPromotionDefaultMinSeconds: makeNumberSetting({
+    key: 'gearPromotionDefaultMinSeconds',
+    name: 'Campaign Bonus Default Minimum Call Length (seconds)',
+    defaultValue: 30,
+    min: 1,
+    max: 3600,
+    int: true,
+    description: 'The minimum call length a new voice-call campaign bonus starts with.',
     category: 'Users',
   }),
   allowOpenRegistration: makeBooleanSetting({
@@ -7084,7 +7176,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Households and mobile carriers put a few unrelated people behind one IP. Below this many self-serve signups from one IP within the window, an IP alert also needs a corroborating signal: a hosting or anonymous-IP network, or an earlier signup on the IP sharing the JA4, mailbox or company mail domain, or already spending credits. Set it to one more than the max per IP to alert on the count alone.',
+      'Households and mobile carriers put a few unrelated people behind one IP. Below this many self-serve signups from one IP within the window, an IP alert also needs a corroborating signal: a hosting or anonymous-IP network, or an earlier signup on the IP sharing the JA4, mailbox or company mail domain, already spending credits, or since deleted. On a shared-egress network (a privacy relay or listed mobile carrier) only an uncommon shared JA4, a shared mailbox, a deleted or blocked earlier signup, or one within 2 minutes of this one corroborates, and the hosting/VPN network threshold does not apply. Set it to one more than the max per IP to alert on the count alone.',
   }),
   signupNetworkAlertMaxPerHostingAsn: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerHostingAsn',
@@ -7097,7 +7189,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Alert when more self-serve accounts than this signed up within the window from the network (ASN) of a signup made from a datacenter or WAF anonymous-IP (VPN/proxy/hosting) address. 0 turns the check off.',
+      'Alert when more self-serve accounts than this signed up within the window from the network (ASN) of a signup made from a datacenter or WAF anonymous-IP (VPN/proxy/hosting) address. Not applied on a shared-egress network (a privacy relay or listed mobile carrier), where only Max Signups per Network (any ASN) applies. 0 turns the check off.',
   }),
   signupNetworkAlertMaxPerAsn: makeNumberSetting({
     key: 'signupNetworkAlertMaxPerAsn',
@@ -8348,8 +8440,8 @@ export const settingsMap = {
     defaultValue: false,
     description:
       'When on, creating a data lake and connecting Google Drive or GitHub to one need paid standing: an active ' +
-      'paid subscription (an org seat included) or a credit purchase, or an organization on a paid plan for an ' +
-      'org lake. Admins and developers are exempt. Off by default.',
+      'paid subscription (an org seat included), a credit purchase, or a subscriber entitlement granted without ' +
+      'a subscription, or an organization on a paid plan for an org lake. Admins and developers are exempt. Off by default.',
     category: 'AI',
     group: API_SERVICE_GROUPS.DATA_LAKE_LIMITS.id,
     order: 2,
@@ -8501,6 +8593,41 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 10,
   }),
+  voiceRealtimeEnabled: makeBooleanSetting({
+    key: 'voiceRealtimeEnabled',
+    userReadable: true,
+    name: 'Enable Realtime Voice Calls',
+    defaultValue: false,
+    description:
+      'When enabled, the voice button starts a speech-to-speech call with the ElevenLabs agent set in Realtime Voice Agent ID, in place of Voice v2. The agent answers on its own: the call does not use the notebook, its model or its tools. Needs the ElevenLabs server API key.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 17,
+  }),
+  voiceRealtimeAgentId: makeStringSetting({
+    key: 'voiceRealtimeAgentId',
+    name: 'Realtime Voice Agent ID',
+    defaultValue: '',
+    description:
+      'ID of the ElevenLabs agent realtime voice calls connect to. The agent must be in Realtime voice mode, require authentication, and cap a conversation at 300 seconds or less; a call is refused until all three hold. The ElevenLabs server API key must be able to read the agent. A passed check is reused for 10 minutes, so a later change to the agent can take that long to reach new calls.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 18,
+  }),
+  // Not userReadable: users get the list through /api/voice/realtime/voices, which drops the voices the
+  // agent cannot speak in.
+  voiceRealtimeVoices: makeObjectSetting({
+    key: 'voiceRealtimeVoices',
+    name: 'Realtime Voice Call Voices',
+    hideFromSettingsList: true, // has its own admin UI (Voice tab)
+    defaultValue: DEFAULT_REALTIME_VOICES_SETTING,
+    description:
+      "The voices offered on realtime voice calls: the agent's own voice, then the voices a call may move to. A voice is offered only while it is enabled and its label is among the agent's supported voices.",
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 19,
+    schema: RealtimeVoicesSettingSchema,
+  }),
   elevenLabsServerApiKey: makeStringSetting({
     key: 'elevenLabsServerApiKey',
     name: 'ElevenLabs Server API Key (Voice v2)',
@@ -8578,6 +8705,32 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 16,
+  }),
+  voicePlatformMaxConcurrentCalls: makeNumberSetting({
+    key: 'voicePlatformMaxConcurrentCalls',
+    name: 'Voice Call Concurrency Limit',
+    defaultValue: 10,
+    min: 0,
+    max: 1000,
+    int: true,
+    description:
+      'How many ElevenLabs voice calls (Voice and Voice v2) may be open at once across all users. Match it to the concurrent calls the ElevenLabs Agents plan includes (Creator: 10, Pro: 20, Scale: 30; ElevenLabs does not report it through its API). Burst calls above the plan limit cost twice as much, so a higher value buys availability with burst minutes. A caller over the limit is told Voice is busy and is not charged. 0 removes the limit.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 17,
+  }),
+  voicePaidReservedCalls: makeNumberSetting({
+    key: 'voicePaidReservedCalls',
+    name: 'Voice Calls Reserved for Paid Accounts',
+    defaultValue: 2,
+    min: 0,
+    max: 1000,
+    int: true,
+    description:
+      'Of the Voice Call Concurrency Limit, how many calls only paid accounts (and admins) may take: free accounts can hold at most the limit minus this many calls at once. 0 lets free accounts use every call. Ignored while the concurrency limit is 0.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 18,
   }),
   voiceSessionAiVoice: makeStringSetting({
     key: 'voiceSessionAiVoice',
@@ -8659,18 +8812,6 @@ export const settingsMap = {
     options: CHAT_MODELS,
     category: 'AI',
     order: 199,
-  }),
-  ApprovalJudgeModel: makeStringSetting({
-    key: 'ApprovalJudgeModel',
-    name: 'Desktop Approval Judge Model',
-    defaultValue: APPROVAL_JUDGE_MODEL_AUTO,
-    description:
-      'The model B4M Desktop uses to decide which agent tool calls can run without asking, in "Approve for me". ' +
-      '"auto" uses Claude Haiku 5.5 via Bedrock, then direct. Only models that passed the judge eval are listed. ' +
-      'When the chosen model is not offered, Desktop asks the user about every call the judge would decide.',
-    options: APPROVAL_JUDGE_MODEL_OPTIONS,
-    category: 'AI',
-    order: 206,
   }),
   EnableEmailAnalysis: makeBooleanSetting({
     key: 'EnableEmailAnalysis',
@@ -8873,22 +9014,12 @@ export const settingsMap = {
     order: 32,
     dependsOn: 'EnableBmPi',
   }),
-  // OptiHashi Settings
-  EnableOptiHashi: makeBooleanSetting({
-    key: 'EnableOptiHashi',
-    name: 'Enable OptiHashi',
-    defaultValue: false,
-    description: 'Enable OptiHashi, the optimization module for AI-driven optimization across a range of solvers.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 80,
-  }),
   // [DELETION-FOOTPRINT] LibreOncology launch gate (removed when the product is
   // extracted). When off, the LibreOncology upgrade page shows "coming soon" and
   // the public subscribe endpoint refuses checkout (via the generic
   // plan.availabilityFlag path), so no one can buy into the product before its
   // lake + course maps are provisioned. Flipped ON per-environment at launch.
-  // Admin comp-grants are unaffected (different route). Mirrors EnableOptiHashi.
+  // Admin comp-grants are unaffected (different route).
   EnableLibreOncology: makeBooleanSetting({
     key: 'EnableLibreOncology',
     name: 'Enable LibreOncology',
@@ -8898,163 +9029,6 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 85,
-  }),
-  EnableComputeSubmission: makeBooleanSetting({
-    key: 'EnableComputeSubmission',
-    name: 'Enable Compute Submission',
-    defaultValue: false,
-    description:
-      'Enable submitting scheduler runs to the compute service for cloud-based optimization. Requires "Enable OptiHashi" to be on.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 82,
-    dependsOn: 'EnableOptiHashi',
-  }),
-  EnableFamilyCompute: makeBooleanSetting({
-    key: 'EnableFamilyCompute',
-    name: 'Enable Family Compute Submission',
-    defaultValue: false,
-    description:
-      'Enable submitting non-scheduling family (routing, packing, assignment, etc.) problems to the compute service. Can be disabled independently to dark-kill a worker bug without affecting scheduling runs; requires EnableComputeSubmission ON to function.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 83,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  EnableHybridCompute: makeBooleanSetting({
-    key: 'EnableHybridCompute',
-    name: 'Enable Hybrid Backend Compute',
-    defaultValue: false,
-    description:
-      'Enable submitting eligible family problems to the hybrid compute backend (local optimization plus an external gateway step). Independent dark-ship flag; requires EnableComputeSubmission ON to function.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 84,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  EnableHardwareCompute: makeBooleanSetting({
-    key: 'EnableHardwareCompute',
-    name: 'Enable Hardware Backend Compute',
-    defaultValue: false,
-    description:
-      'Billing kill-switch for running eligible hybrid compute jobs on real external compute hardware (as opposed to the simulator-only path). Independent dark-ship flag; requires EnableComputeSubmission ON to function.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 85,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeCreditsPerUsd: makeNumberSetting({
-    key: 'HardwareComputeCreditsPerUsd',
-    changesCustomerPrice: true,
-    name: 'Hardware Compute: Credits per USD',
-    defaultValue: CREDITS_PER_USD_COST,
-    min: 1,
-    // Must stay >= any realistic CREDITS_PER_USD_COST: the default above is that value,
-    // and a number setting's prefault default is itself validated against max, so a max
-    // below the seeded default would make this setting fail to parse when unset.
-    max: 100_000,
-    description:
-      'Credits charged per $1 of real external compute hardware cost, for reservation and settlement of ' +
-      'eligible hybrid compute jobs run on hardware (see EnableHardwareCompute). Seeded from the ' +
-      'platform-wide USD-to-credits rate so hardware inherits the same markup by default; raise it here ' +
-      'without a deploy if provider hardware pricing changes.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 86,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeMaxUsdPerRun: makeNumberSetting({
-    key: 'HardwareComputeMaxUsdPerRun',
-    name: 'Hardware Compute: Max USD per run',
-    defaultValue: 300,
-    min: 1,
-    // Kept in USD so it survives a HardwareComputeCreditsPerUsd change. The ceiling matches
-    // HardwareComputeMaxUsdPerUserPerDay so one large run can be admitted by raising both.
-    max: 100_000,
-    description:
-      'Runaway brake on a single eligible hybrid compute job run on real external compute hardware ' +
-      '(see EnableHardwareCompute): a run whose reserved worst-case cost exceeds this is rejected before ' +
-      'submission, independent of the live device roster. It exists to stop a looping run or a client ' +
-      'retry bug, not to set a spending budget. The default suits a deployment that pays for hardware ' +
-      'out of its own funds; where hardware spend is funded and metered separately, size it so the ' +
-      'largest planned run fits under it (up to $100k, no deploy needed). A run above the per-user daily ' +
-      'cap is still rejected, so raise HardwareComputeMaxUsdPerUserPerDay alongside this.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 87,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeMaxConcurrentRunsPerUser: makeNumberSetting({
-    key: 'HardwareComputeMaxConcurrentRunsPerUser',
-    name: 'Hardware Compute: Max concurrent runs per user',
-    defaultValue: 2,
-    min: 1,
-    max: 50,
-    description:
-      'Per-user cap on simultaneously in-flight (submitting/running) eligible hybrid compute jobs on real ' +
-      'external compute hardware (see EnableHardwareCompute). A brake against one user (or a client retry ' +
-      'bug) draining shared credits by firing many concurrent hardware runs faster than any single-run ' +
-      'ceiling or reconciliation pass can react. Raise it here without a deploy as real usage patterns emerge.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 88,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  HardwareComputeMaxUsdPerUserPerDay: makeNumberSetting({
-    key: 'HardwareComputeMaxUsdPerUserPerDay',
-    name: 'Hardware Compute: Max USD per user per day',
-    defaultValue: 600,
-    min: 1,
-    max: 100_000,
-    description:
-      "Rolling 24h per-user ceiling (in USD, measured against each run's reserved worst-case cost, " +
-      'not the flat per-run credit reservation) for eligible hybrid compute jobs on real external compute ' +
-      'hardware (see EnableHardwareCompute). A cumulative runaway brake alongside the per-run cost ceiling ' +
-      'and the concurrent-run cap, not a spending budget. The default suits a deployment that pays for ' +
-      'hardware out of its own funds; where hardware spend is funded and metered separately, size it to a ' +
-      'heavy day of planned runs. Raise it here without a deploy.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 89,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  SimulatorComputeCreditsPerRound: makeNumberSetting({
-    key: 'SimulatorComputeCreditsPerRound',
-    changesCustomerPrice: true,
-    name: 'Simulator Compute: Credits per round',
-    defaultValue: 50,
-    min: 0,
-    max: 10_000,
-    // Credits are whole numbers; reject a fractional price at the write boundary rather than
-    // leaving the reservation (price x round count) to be rounded by whichever reader bills it.
-    int: true,
-    description:
-      'Credits charged per round of a multi-round hybrid compute job on the simulator. Each round is a ' +
-      'separate container run: the whole run is reserved up front at this price times its round count, and ' +
-      'rounds that never run are refunded. The price is fixed per run when it is submitted, so a change here ' +
-      'only affects later submissions. Set to 0 to make simulator rounds free.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    // 89.5, not 90: the admin tab sorts by this field, and 90 ties EnableDataLakeSlackAdd, which
-    // would render this row after it instead of beside the Hardware Compute settings.
-    order: 89.5,
-    dependsOn: 'EnableComputeSubmission',
-  }),
-  optiMaxToolCalls: makeNumberSetting({
-    key: 'optiMaxToolCalls',
-    name: 'OptiHashi: Max tool-call rounds',
-    defaultValue: 10,
-    min: 1,
-    max: 25,
-    description:
-      'Per-turn ceiling on tool-call rounds for OptiHashi (/opti) completions — a loop-breaker backstop, ' +
-      'not the primary throttle (the per-tool caps MAX_SEARCHES=3 / MAX_RETRIEVES=2 govern expensive KB calls). ' +
-      "Sized for the sales-briefing protocol's legitimate ~9-call flow; raising it gives headroom so the " +
-      'backstop does not trip during legitimate work (the #9462 hang). Runtime-tunable so it never needs a redeploy.',
-    category: 'Experimental',
-    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
-    order: 83,
-    dependsOn: 'EnableOptiHashi',
   }),
   // Context Telemetry Settings
   // Note: These settings are managed in the Context Inspector tab (Admin UI)

@@ -42,7 +42,7 @@ const project = await b4m.call('getProject', { params: { id: projectId } });
 await b4m.call('deleteProject', { params: { id: projectId } }); // 204: resolves undefined
 ```
 
-`call` returns the parsed JSON body. A non-JSON 2xx body (for example the default binary audio from `synthesizeSpeech`) throws; use `raw`, `completions` or the `tts`/`music`/`soundEffects` helpers. For a binary or streamed body, `raw(operationId, args)` returns the 2xx `Response` itself. `operations` maps each id to its `{ method, path }`.
+`call` returns the parsed JSON body. A non-JSON 2xx body (for example the default binary audio from `synthesizeSpeech`) throws; use `raw`, `completions`, `turns` or the `tts`/`music`/`soundEffects` helpers. For a binary or streamed body, `raw(operationId, args)` returns the 2xx `Response` itself. `operations` maps each id to its `{ method, path }`.
 
 ## Stream a completion
 
@@ -56,17 +56,23 @@ for await (const event of b4m.completions({
 }
 ```
 
-The endpoint opens the stream before it validates, authenticates or rate-limits, so an invalid body, a rejected key or a rate limit arrives as a yielded `{ type: 'error' }` event, not a thrown error. Only a response that never becomes a stream (a malformed JSON body, a wrong method, a proxy error) throws `B4mApiError`. Pass `{ signal }` to cancel, or `{ url }` to stream from a different endpoint; a relative `url` is joined under `baseUrl`. An absolute `url` receives the same `Authorization` header, so pass only an origin you trust. A stream that ends without `[DONE]` and without an error event throws.
+The endpoint opens the stream only when it calls the model, so an invalid body, a rejected key or a rate limit is a JSON error with a real HTTP status, and the SDK throws it as `B4mApiError`. A failure after the stream opens arrives as a yielded `{ type: 'error' }` event, not a thrown error. Pass `{ signal }` to cancel, or `{ url }` to stream from a different endpoint; a relative `url` is joined under `baseUrl`. An absolute `url` receives the same `Authorization` header, so pass only an origin you trust. A stream that ends without `[DONE]` and without an error event throws.
 
 ## Chat turns
 
-Chat turns are queued. `chat` returns a handle whose `poll()` waits for the turn to finish:
+Stream each turn with `turns`. The key needs `ai:chat` or `ai:generate`. Pass `session_id` to continue a notebook, or `new_session: true` to start one:
 
 ```ts
-const turn = await b4m.chat({ message: 'Summarize my last notebook' });
-const quest = await turn.poll({ timeoutMs: 120_000 });
-console.log(quest.reply);
+for await (const event of b4m.turns({ new_session: true, message: 'Hello', model: 'claude-sonnet-5-5' })) {
+  if (event.type === 'turn') console.log(event.session_id, event.quest_id);
+  if (event.type === 'delta') process.stdout.write(event.text);
+  if (event.type === 'error') throw new Error(event.message);
+}
 ```
+
+A non-2xx before the stream is a thrown `B4mApiError`. A failure after it opens arrives as a yielded `{ type: 'error' }` event. A stream that ends without `[DONE]` and without an error event throws `B4mStreamEndedError`; the turn may already be running, so check the notebook before sending the message again. Breaking out of the loop cancels the body, which the server treats as a detach: the turn keeps running and its reply is read from the quest. For the raw `Response`, use `b4m.raw('createSessionTurn', { body })`. [Reading the stream](https://docs.bike4mind.com/api/migrate-chat-to-turns#reading-the-stream) describes its events.
+
+`chat` (the quest-based `POST /api/chat`) is deprecated, with a sunset date of 2027-06-30. It returns a handle whose `poll()` waits for the turn to finish. The [migration guide](https://docs.bike4mind.com/api/migrate-chat-to-turns) maps its fields onto turns and lists the ones with no equivalent.
 
 `poll` backs off from `intervalMs` (default 1000 ms) up to `maxIntervalMs` (default 5000 ms). It throws `B4mQuestError` when the job ends with `type: "error"` (`reason: 'error'`), ends `stopped` (`'stopped'`), or outlives `timeoutMs` (`'timeout'`). `error.quest` holds the last state. To resume polling a known quest id, use `pollQuest(id)`.
 

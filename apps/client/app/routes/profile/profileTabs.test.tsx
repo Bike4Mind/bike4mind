@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -9,15 +9,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const mockNavigate = vi.fn();
 let searchValue: Record<string, unknown> = {};
 let mockUser: Record<string, unknown> | null = { id: 'u1', name: 'Test User', isAdmin: false };
-let mockPublishedArtifacts: unknown[] = [];
-/** listMyPublishedArtifacts returns a page envelope; the profile screen reads `total`. */
-const asPage = (rows: unknown[]) => ({
-  artifacts: rows,
-  total: rows.length,
-  limit: 1,
-  skip: 0,
-  facets: { kind: {}, visibility: {}, gate: {}, comments: 0 },
-});
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
@@ -46,10 +37,6 @@ vi.mock('@client/app/hooks/useDocumentTitle', () => ({
 
 vi.mock('@client/app/components/help', () => ({
   ContextHelpButton: () => null,
-}));
-
-vi.mock('@client/app/utils/publishApi', () => ({
-  listMyPublishedArtifacts: () => Promise.resolve(asPage(mockPublishedArtifacts)),
 }));
 
 // next/dynamic + static tab content are irrelevant to the strip itself; stub them
@@ -88,10 +75,9 @@ describe('ProfilePage tab strip', () => {
     vi.clearAllMocks();
     searchValue = {};
     mockUser = { id: 'u1', name: 'Test User', isAdmin: false };
-    mockPublishedArtifacts = [];
   });
 
-  it('renders the core tabs visible to all users (no Published with no artifacts)', () => {
+  it('renders the core tabs visible to all users, and no Live Artifacts tab', () => {
     renderPage();
 
     expect(screen.getByTestId('profile-tab')).toBeInTheDocument();
@@ -100,7 +86,7 @@ describe('ProfilePage tab strip', () => {
     expect(screen.getByTestId('usage-tab')).toBeInTheDocument();
     expect(screen.getByTestId('integrations-tab')).toBeInTheDocument();
     expect(screen.getByTestId('security-tab')).toBeInTheDocument();
-    // No published artifacts: Published tab hidden
+    // Live Artifacts moved to /artifacts.
     expect(screen.queryByTestId('published-tab')).not.toBeInTheDocument();
   });
 
@@ -206,6 +192,7 @@ describe('ProfilePage tab strip', () => {
       search: { tab: 'admin-settings' },
       replace: true,
     });
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
   });
 
   it('redirects legacy Settings deep links to the matching sub-tab', () => {
@@ -224,6 +211,7 @@ describe('ProfilePage tab strip', () => {
         search: { tab: 'settings', subtab },
         replace: true,
       });
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
       unmount();
     }
   });
@@ -243,6 +231,7 @@ describe('ProfilePage tab strip', () => {
         search: { tab: 'usage' },
         replace: true,
       });
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
       unmount();
     }
   });
@@ -256,6 +245,7 @@ describe('ProfilePage tab strip', () => {
       search: { tab: 'security' },
       replace: true,
     });
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
   });
 
   it('does not redirect for a current, valid tab', () => {
@@ -263,6 +253,38 @@ describe('ProfilePage tab strip', () => {
     renderPage();
 
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the Profile tab and corrects the URL for an unknown ?tab= value', () => {
+    searchValue = { tab: 'foo' };
+    renderPage();
+
+    expect(within(screen.getByTestId('profile-tab')).getByTestId('profile-tab-label')).toHaveAttribute(
+      'data-active',
+      'true'
+    );
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: '' }, replace: true });
+  });
+
+  it('treats Object.prototype names and non-string ?tab= values as unknown', () => {
+    for (const tab of ['constructor', 'toString', 42, 0, false, null]) {
+      vi.clearAllMocks();
+      searchValue = { tab };
+      const { unmount } = renderPage();
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledWith({ to: '/profile', search: { tab: '' }, replace: true });
+      unmount();
+    }
+  });
+
+  it('does not treat the empty Profile value or any current tab as unknown', () => {
+    for (const tab of ['', 'community', 'settings', 'api-keys', 'usage', 'integrations', 'security']) {
+      vi.clearAllMocks();
+      searchValue = { tab };
+      const { unmount } = renderPage();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      unmount();
+    }
   });
 
   it('does not redirect anyone away from ?tab=security', () => {
@@ -276,26 +298,12 @@ describe('ProfilePage tab strip', () => {
     }
   });
 
-  // The side nav links to ?tab=published for everyone, so a user with nothing published must land
-  // on the tab (and its empty state) rather than be bounced back to Profile.
-  it('shows the Live Artifacts tab for ?tab=published even with nothing published', async () => {
+  it('redirects the retired ?tab=published to the Live filter on /artifacts', () => {
     searchValue = { tab: 'published' };
     renderPage();
 
-    expect(screen.getByTestId('published-tab')).toHaveAttribute('aria-selected', 'true');
-    // Let the published-artifacts query settle so a late redirect would be caught.
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(mockNavigate).not.toHaveBeenCalled();
-    expect(screen.getByTestId('published-tab')).toBeInTheDocument();
-  });
-
-  it('shows the Live Artifacts tab on other tabs once the user has published something', async () => {
-    mockPublishedArtifacts = [{ publicId: 'pub-1' }];
-    searchValue = { tab: 'settings' };
-    renderPage();
-
-    expect(await screen.findByTestId('published-tab')).toBeInTheDocument();
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/artifacts', search: { show: 'live' }, replace: true });
+    expect(screen.queryByTestId('published-tab')).not.toBeInTheDocument();
   });
 });

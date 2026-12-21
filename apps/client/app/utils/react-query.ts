@@ -21,6 +21,13 @@ const getCacheTimestamp = (entry: { updatedAt?: CacheTimestamp; lastUpdated?: Ca
   return value ? new Date(value).getTime() : null;
 };
 
+/**
+ * A finished quest (any status but 'running'). Not imported from chatCompletionState: that module
+ * imports utils/llm, which imports this one.
+ */
+export const isSettledQuest = (entry: { status?: string | null }): boolean =>
+  !!entry.status && entry.status !== 'running';
+
 const mergeCacheEntry = <T extends { updatedAt?: CacheTimestamp; lastUpdated?: CacheTimestamp; _optimistic?: boolean }>(
   existing: T,
   incoming: T
@@ -577,6 +584,23 @@ export const replaceQueryData = async <
     if (!currentData) return;
 
     if ('pages' in currentData) {
+      // A stream frame can finish the quest before the send response lands. Applying that older
+      // running copy would regress it (stuck processing state), so keep the finished entry and
+      // just drop the placeholder.
+      const allItems = currentData.pages.flatMap(page => page.data);
+      const settled = allItems.find(item => item.id === data.id && item.id !== replaceId);
+      if (
+        settled &&
+        allItems.some(item => item.id === replaceId) &&
+        isSettledQuest(settled as { status?: string }) &&
+        !isSettledQuest(data as { status?: string })
+      ) {
+        return {
+          ...currentData,
+          pages: currentData.pages.map(page => ({ ...page, data: page.data.filter(item => item.id !== replaceId) })),
+        };
+      }
+
       const updatedPages = currentData.pages.map(page => {
         const itemIndex = page.data.findIndex(item => item.id === replaceId);
 

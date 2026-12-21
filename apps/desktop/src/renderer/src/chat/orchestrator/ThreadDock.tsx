@@ -89,7 +89,7 @@ export function ThreadDock({
   const modePalette = useTheme().palette.mode;
   const palette = scene?.skin?.[modePalette];
   // The header stays mounted while hidden too, so reopening never shifts the thread under the reader.
-  // The scene overlay has none: the stage header's chat toggle and Escape close it.
+  // The scene overlay has none because the scene host and Escape close it.
   const hasHeader = mode !== 'chat' && onClose !== undefined && !scene;
   const sceneOverlay = scene !== undefined && mode !== 'chat';
 

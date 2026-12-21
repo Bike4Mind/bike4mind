@@ -47,9 +47,11 @@ import {
   type PromptRecall,
 } from './composerInput';
 import { useShowDollarCosts } from './costDisplay';
+import { dictationEdit, type DictationPlatform } from './dictation';
+import { DictationAlert, DictationButton } from './DictationButton';
 import { ArrowUpIcon, FolderPlusIcon, PaperclipIcon, StopIcon } from './icons';
-import { contentColumnSx } from './layout';
-import { isMac } from './platform';
+import { COLUMN_PADDING, contentColumnSx } from './layout';
+import { isMac, isWindows } from './platform';
 import { mergeIntoDraft } from './queuedMessages';
 import { highlightedTokens, insertSkill, matchSkills, skillChipColor, skillQuery } from './skillMenu';
 import { SessionMentionPicker } from './SessionMentionPicker';
@@ -74,6 +76,8 @@ import {
   type ComposerUsage,
 } from './statusLine';
 import { toAttachmentInputs, type AttachmentDraft } from './useAttachments';
+import { useDictation } from './useDictation';
+import { useOnline } from './useOnline';
 import { readWebUploadNoticeSeen, showWebUploadNotice, WEB_UPLOAD_NOTICE } from './webUploadState';
 import type { SkillsController } from './useSkills';
 import { CONTROL_HEIGHT } from '../themeComponents';
@@ -93,6 +97,8 @@ function isTextField(target: EventTarget | null): boolean {
 }
 
 const NO_PROMPTS: readonly string[] = [];
+
+const DICTATION_PLATFORM: DictationPlatform = isMac ? 'mac' : isWindows ? 'windows' : 'other';
 
 export function Composer({
   sessionId,
@@ -129,6 +135,7 @@ export function Composer({
   onSuggestionDismissed,
   onBrowseSkillMarket,
   addFolder,
+  dictation,
   promptHistory = NO_PROMPTS,
 }: {
   sessionId: string | null;
@@ -195,6 +202,11 @@ export function Composer({
    * because a Chat with no conversation yet can still start one from here.
    */
   addFolder?: { onClick: () => void; disabled?: boolean } | null;
+  /**
+   * The mic beside "+": dictate into the draft. Omitted in tests and in any host that has none, which
+   * leaves the mic out. `signedIn` false keeps the mic but sends it to sign-in instead of recording.
+   */
+  dictation?: { signedIn: boolean };
   /** Decides which commands are offered: some act only on a Code session. */
   sessionMode?: ChatSessionMode;
   /**
@@ -333,6 +345,52 @@ export function Composer({
   // What Up-arrow last put in the draft; see recallPromptAction.
   const recall = useRef<PromptRecall | null>(null);
 
+  /** A transcript goes in at the caret, through the same edit path as typing so Cmd+Z takes it back. */
+  const insertDictation = (transcript: string) => {
+    const el = textareaRef.current;
+    const value = el?.value ?? latest.current;
+    const edit = dictationEdit(value, el?.selectionStart ?? value.length, el?.selectionEnd ?? value.length, transcript);
+    if (!el) {
+      replaceDraft(value.slice(0, edit.start) + edit.insert + value.slice(edit.end), edit.selectionStart);
+      return;
+    }
+    el.focus();
+    applyEdit(el, edit);
+  };
+  const online = useOnline();
+  const dictate = useDictation({
+    scope: sessionId,
+    disabled,
+    signedIn: dictation?.signedIn ?? false,
+    online,
+    onTranscript: insertDictation,
+  });
+  const dictationRecording = dictate.state.kind === 'recording';
+  const dictationBusy = dictationRecording || dictate.state.kind === 'transcribing';
+  const { cancel: cancelDictation, insert: insertRecording } = dictate;
+  const finishDictating = () => {
+    insertRecording();
+    textareaRef.current?.focus();
+  };
+  const discardDictation = () => {
+    cancelDictation();
+    textareaRef.current?.focus();
+  };
+
+  // Escape cancels wherever focus is: it starts on the insert button, not the draft. The draft's own
+  // handler takes it first when focus is there, and this one skips a key that was already handled.
+  useEffect(() => {
+    if (!dictationRecording) return;
+    const onEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      cancelDictation();
+      textareaRef.current?.focus();
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [dictationRecording, cancelDictation]);
+
   useLayoutEffect(() => {
     const target = pendingCaret.current;
     if (target === null) return;
@@ -373,9 +431,11 @@ export function Composer({
   // A command draft is never queued: it is an action on this conversation, not the next turn,
   // so the button has to offer to run it now rather than to hold it behind the live reply.
   const buttonAction = composerButtonAction({ streaming: streaming && !commandDraft, hasContent });
-  const sendDisabled = buttonAction !== 'stop' && !canSubmit && !commandDraft;
+  // Stop stays reachable while dictating: a running turn must still be stoppable.
+  const waitingOnDictation = dictationBusy && buttonAction !== 'stop';
+  const sendDisabled = waitingOnDictation || (buttonAction !== 'stop' && !canSubmit && !commandDraft);
   // The not-ready reason names why Send is disabled; an enabled command button keeps its own label.
-  const sendDisabledReason = sendDisabled ? (notReady ?? null) : null;
+  const sendDisabledReason = waitingOnDictation ? 'Finish dictating first' : sendDisabled ? (notReady ?? null) : null;
 
   /**
    * Send what is in the box - or run it, when what is in the box names a command.
@@ -386,6 +446,7 @@ export function Composer({
    * which `disabled` is.
    */
   const submit = () => {
+    if (dictationBusy) return;
     const draft = text.trim();
     const action = composerSubmitAction(draft, sessionMode, offeredCommands);
     if (action.kind === 'command' && onRunCommand && !disabled) {
@@ -613,6 +674,12 @@ export function Composer({
     // A modifier keydown (the Shift before Shift+Tab) must not cancel the Escape-then-Tab release.
     if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) escapedLast.current = event.key === 'Escape';
 
+    if (event.key === 'Escape' && dictationRecording) {
+      event.preventDefault();
+      discardDictation();
+      return;
+    }
+
     if (event.key === 'Escape') {
       const escape = composerEscapeAction({ pickerOpen: pickerOpen || mentionOpen, streaming });
       if (escape === 'default') return;
@@ -672,7 +739,7 @@ export function Composer({
   };
 
   // Read inside the window listener so it is bound once, not rebuilt on every draft keystroke.
-  const attachBlocked = disabled || attachments.busy || !canAttach;
+  const attachBlocked = disabled || attachments.busy || !canAttach || dictationRecording;
   const attach = useRef({ blocked: attachBlocked, pick: attachments.pick });
   attach.current = { blocked: attachBlocked, pick: attachments.pick };
 
@@ -803,6 +870,17 @@ export function Composer({
         </Box>
       )}
 
+      {dictate.state.kind === 'error' && (
+        <Box sx={{ ...contentColumnSx, mt: 1 }}>
+          <DictationAlert
+            problem={dictate.state.problem}
+            platform={DICTATION_PLATFORM}
+            onDismiss={dictate.dismissError}
+            onOpenSettings={dictate.openSettings}
+          />
+        </Box>
+      )}
+
       {quote && (
         <Box sx={{ ...contentColumnSx, pt: 1.5 }}>
           <QuoteChip quote={quote} onRemove={() => onRemoveQuote?.()} />
@@ -827,27 +905,26 @@ export function Composer({
         </Stack>
       )}
 
-      {/* Above the input, where an autocomplete belongs: the list has to sit between what was
-          typed and the transcript, not cover the transcript the user is answering. */}
-      {pickerOpen && (
-        <SkillPicker
-          commands={commandMatches}
-          skills={matches}
-          installedCount={skills?.skills.length ?? 0}
-          query={query ?? ''}
-          activeIndex={activeIndex}
-          untrustedProject={skills?.untrustedProject ?? null}
-          skillsUnavailable={skills?.unavailable ?? false}
-          onPickCommand={runCommand}
-          onPick={skill => pick(skill.name)}
-          onTrustProject={() => void skills?.trustProject()}
-          onBrowseMarket={onBrowseSkillMarket}
-        />
-      )}
-
       {mentionOpen && <SessionMentionPicker sessions={mentionMatches} activeIndex={activeIndex} onPick={pickMention} />}
 
       <Box sx={{ ...contentColumnSx, pt: 1.5, position: 'relative' }}>
+        {pickerOpen && (
+          <Box sx={{ position: 'absolute', bottom: '100%', insetInline: `${COLUMN_PADDING}px`, zIndex: 'popup' }}>
+            <SkillPicker
+              commands={commandMatches}
+              skills={matches}
+              installedCount={skills?.skills.length ?? 0}
+              query={query ?? ''}
+              activeIndex={activeIndex}
+              untrustedProject={skills?.untrustedProject ?? null}
+              skillsUnavailable={skills?.unavailable ?? false}
+              onPickCommand={runCommand}
+              onPick={skill => pick(skill.name)}
+              onTrustProject={() => void skills?.trustProject()}
+              onBrowseMarket={onBrowseSkillMarket}
+            />
+          </Box>
+        )}
         {/* Tab indents inside a block, so the way out has to be said. Floated above the box
             rather than given a row, so the composer does not jump as the caret enters a block. */}
         {inBlock && !disabled && (
@@ -992,7 +1069,7 @@ export function Composer({
               slotProps={{
                 root: { size: 'sm', variant: 'plain', color: 'neutral', 'data-testid': 'composer-plus-btn' },
               }}
-              disabled={attachBlocked && !!addFolder.disabled}
+              disabled={dictationRecording || (attachBlocked && !!addFolder.disabled)}
               aria-label="Attach a file or add a folder"
             >
               <Typography level="body-lg">+</Typography>
@@ -1045,6 +1122,18 @@ export function Composer({
               </IconButton>
             </Box>
           </Tooltip>
+        )}
+
+        {dictation && (
+          <DictationButton
+            state={dictate.state}
+            signedIn={dictation.signedIn}
+            online={online}
+            disabled={disabled}
+            onStart={dictate.start}
+            onInsert={finishDictating}
+            onCancel={discardDictation}
+          />
         )}
 
         {leading}

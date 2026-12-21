@@ -88,21 +88,10 @@ with `expectedUpdatedAt` from the admin client-list response. Preserve the trust
 config, scopes, and secret. `rateLimit: null` removes the override for future
 mints. Existing keys keep their stored profile until the next exchange.
 
-For the requested higher profile, set 300/minute and 20,000/day separately on
-staging and production, then read back each registration and verify a newly
-exchanged key's quota headers. This document is a rollout procedure, not evidence
-that either live environment has been changed. Do not identify registrations by
-display name alone. Billing and limits changes remain human-merged.
-
 ## Grant enforcement and rollout
 
 The SST `production` and `dev` stages, and preview stages, enforce grants
-automatically. Other stages (e.g. self-host, local, personal stages) use grace mode unless
-`OAUTH_AI_TOKEN_ENFORCE_GRANT=true`; in grace mode missing grants or scope gaps
-produce warnings rather than rejection. Setting
-`OAUTH_AI_TOKEN_ENFORCE_GRANT=false` (or any value other than `true`) overrides
-the stage default and disables enforcement, including on `production`, `dev`
-and previews.
+automatically. Set `OAUTH_AI_TOKEN_ENFORCE_GRANT=true` to enforce them on any other stage.
 
 In enforcement mode, relying-party clients need a durable OAuth grant for the
 user/client pair, and the grant must cover every scope the exchange mints. An
@@ -112,7 +101,7 @@ client registration and policy acceptance checks still apply.
 
 Before deployment, verify existing client registrations contain their requested
 API-key scopes. Newly seeded federated clients include both supported scopes;
-re-running the seed script does not update an existing registration. Check grace
+re-running the seed script does not update an existing registration. Check the logged
 warnings for relying parties that need re-authorization before enabling enforcement.
 
 For `access_denied` due to missing grants or AI consent, send the user through the
@@ -120,9 +109,8 @@ OAuth authorization flow requesting the needed scope. Refreshing or re-exchangin
 an ID token does not create a grant. A grant lookup failure returns 503 in
 enforcement mode; retry after the underlying service recovers.
 
-The self-asserted `'identities'` subject source (see below) stays accepted on every
-stage, `production` and `dev` included, unless `OAUTH_AI_TOKEN_REQUIRE_SUB=true` is
-set for that stage. Set it only once every live federated client uses `'sub'`.
+`OAUTH_AI_TOKEN_REQUIRE_SUB=true` restricts a stage to the `'sub'` subject source (see below).
+Set it once every live federated client uses `'sub'`.
 
 ## The two issuer shapes
 

@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { ORCHESTRATOR_VIEWS } from '../orchestratorViews';
 import { ORCHESTRATOR_VIEW_INFO } from '../ViewSwitcher';

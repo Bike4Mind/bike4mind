@@ -54,6 +54,7 @@ const ProjectSidenavItem: FC<ProjectSidenavItemProps> = ({
   return (
     <Box
       className="project-sidenav-item"
+      data-testid="sidenav-project-item"
       onClick={handleClick}
       sx={theme => ({
         position: 'relative',

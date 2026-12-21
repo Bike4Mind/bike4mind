@@ -85,7 +85,7 @@ async function findUserBySlackIdWithToken(slackUserId: string, slackTeamId: stri
 }
 
 async function updateUserSlackSettings(userId: string, slackSettings: IUserDocument['slackSettings']) {
-  await User.findByIdAndUpdate(userId, { $set: { slackSettings } }, { new: true, upsert: false });
+  await User.findByIdAndUpdate(userId, { $set: { slackSettings } }, { returnDocument: 'after', upsert: false });
 }
 
 async function getUserNotebooks(userId: string, limit = 10) {

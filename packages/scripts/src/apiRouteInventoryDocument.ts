@@ -9,6 +9,7 @@ import { z } from 'zod';
 import {
   extractApiPaths,
   formatCallerPath,
+  inventorySummary,
   isFallbackRoute,
   isOverlayCallerPath,
   matchCallerPath,
@@ -97,7 +98,7 @@ function attachCallers(records: RouteRecord[]): UnresolvedCall[] {
   return unresolved;
 }
 
-export function buildApiRouteInventory(includeOverlays = false): string {
+export function buildApiRouteInventory(includeOverlays = false): { markdown: string; summary: string } {
   const { records, unresolved } = collectRecords(includeOverlays);
-  return renderInventoryMarkdown(records, unresolved);
+  return { markdown: renderInventoryMarkdown(records, unresolved), summary: inventorySummary(records) };
 }

@@ -80,6 +80,7 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
   ],
   'apps/workers/src/cron/creditLotSweep.ts': [['subtractCredits(', 'expiry of a stale credit lot, not metered spend']],
   'apps/workers/src/dataLakes/runLakeResearch.ts': [
+    ['recordOperationalUsage(', 'record-only under the platform principal (no debit)'],
     ['recordOperationalUsage(', 'gated-by assertSpendNotFrozen earlier in the run'],
   ],
   'apps/workers/src/emailIngestion/emailAnalyzer.ts': [
@@ -95,9 +96,6 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
     ['recordOperationalUsage(', 'record-only (bypassCreditBilling)'],
     ['recordOperationalUsage(', 'record-only (settledCredits from its own reservation)'],
     ['reserveRequestCredits(', VIA_RESERVE],
-  ],
-  'apps/workers/src/queueHandlers/orgFeedbackSummary.ts': [
-    ['recordOperationalUsage(', 'record-only (bypassCreditBilling)'],
   ],
   'apps/workers/src/queueHandlers/questExport.ts': [['recordOperationalUsage(', 'record-only (bypassCreditBilling)']],
   'b4m-core/services/src/billing/recordOperationalUsage.ts': [

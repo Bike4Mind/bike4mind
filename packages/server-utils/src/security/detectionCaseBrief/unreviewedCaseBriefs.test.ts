@@ -39,6 +39,7 @@ const brief = (conclusion: 'likely_abuse' | 'needs_review'): DetectionCaseBrief 
         members: [],
         recommendedVerdict: 'confirmed_abuse',
         recommendedAction: { kind: 'none' },
+        excludedFromAction: [],
       }
     : {
         conclusion,

@@ -7,7 +7,6 @@ import { useAttackSimulationData, useRunAttackSimulation } from '@client/app/hoo
 import { useSecurityScanCooldown, type SecurityScanCooldown } from '@client/app/hooks/useSecurityScanCooldown';
 import { AdminPermissionAction } from '../shared';
 import type { SecurityScan } from '../securityDashboardSearch';
-import { useCloudScanRequest } from './CloudScanRequest';
 import { ScheduledRun } from './ScheduledRun';
 import { nextWeeklyRun, PROWLER_SCHEDULE, type WeeklyUtcSchedule } from './scanSchedule';
 import { scanStartFailure } from './scanStartError';
@@ -18,13 +17,11 @@ export const ACTIVE_DEFENSE_COOLDOWN_MS = 30 * 60 * 1000;
 /** A scan an admin starts from this page with a request. */
 export type RequestScanRunner = {
   kind: 'request';
-  /** The control's accessible name, e.g. "Run cloud baseline scan". */
+  /** The control's accessible name, e.g. "Run active defense probes". */
   label: string;
-  /** The button text in the scan's panel, e.g. "Run scan". */
+  /** The button text in the scan's panel, e.g. "Run probes". */
   action: string;
   pending: boolean;
-  /** Accepted and waiting for its result. */
-  queued: boolean;
   /** "Available in 21 hours" while a cooldown holds the scan back; shown in place of the button. */
   cooldown: string | null;
   /** Any other reason the scan cannot start right now, shown on the disabled button. */
@@ -69,12 +66,11 @@ function cooldownText(cooldown: SecurityScanCooldown): string | null {
 const LAST_RUN_LOADING = 'Available once the last run has loaded';
 
 /**
- * The four scans' run controls. Call it once per Scans view and hand the result to the summary
+ * The scans' run controls. Call it once per Scans view and hand the result to the summary
  * table and the open panel, so a start, its cooldown and its failure read the same in both.
  */
 export function useScanRunners(): Record<SecurityScan, ScanRunner> {
   const attack = useAttackSimulationData();
-  const runCloud = useCloudScanRequest();
   const runProbes = useRunAttackSimulation();
   const [probesError, setProbesError] = useState<string | null>(null);
 
@@ -98,28 +94,12 @@ export function useScanRunners(): Record<SecurityScan, ScanRunner> {
 
   return {
     web: { kind: 'workflow', label: 'Start the website scan on GitHub', href: SCAN_WORKFLOW_URLS.web },
-    cloud: {
-      kind: 'request',
-      label: runCloud.queued ? 'Cloud baseline scan queued' : 'Run cloud baseline scan',
-      action: 'Run scan',
-      pending: runCloud.pending,
-      queued: runCloud.queued,
-      cooldown: runCloud.queued || runCloud.pending ? null : cooldownText(runCloud.cooldown),
-      blockedReason: runCloud.queued
-        ? 'Cloud baseline scan queued; awaiting a new scan result'
-        : runCloud.loading
-          ? LAST_RUN_LOADING
-          : null,
-      error: runCloud.error,
-      start: runCloud.start,
-    },
     prowler: { kind: 'scheduled', schedule: PROWLER_SCHEDULE },
     'active-defense': {
       kind: 'request',
       label: 'Run active defense probes',
       action: 'Run probes',
       pending: runProbes.isPending,
-      queued: false,
       cooldown: cooldownText(probesCooldown),
       blockedReason: !attack.data && !attack.isError ? LAST_RUN_LOADING : null,
       error: probesError,
@@ -210,7 +190,7 @@ export function RunScanControl({
             onClick={runner.start}
             data-testid={`${testId}-btn`}
           >
-            {runner.queued ? 'Queued' : placement === 'row' ? 'Run' : runner.action}
+            {placement === 'row' ? 'Run' : runner.action}
           </Button>
         )}
       </AdminPermissionAction>

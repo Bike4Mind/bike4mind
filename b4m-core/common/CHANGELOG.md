@@ -1,5 +1,299 @@
 # @bike4mind/common
 
+## 35.13.0
+
+### Minor Changes
+
+- [#10449](https://github.com/Bike4Mind/bike4mind/pull/10449) [`c93e57b`](https://github.com/Bike4Mind/bike4mind/commit/c93e57b3189752ced926b46450fdc3e2bf81ec63) Thanks [@jjmarfa](https://github.com/jjmarfa)! - dynamic client registration for MCP connectors
+
+- [#10704](https://github.com/Bike4Mind/bike4mind/pull/10704) [`7132441`](https://github.com/Bike4Mind/bike4mind/commit/7132441e74b56af517b5cb24c42cd95e491edc8a) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - configurable campaign sending domains and blocked domains
+
+- [#10714](https://github.com/Bike4Mind/bike4mind/pull/10714) [`c5a69f2`](https://github.com/Bike4Mind/bike4mind/commit/c5a69f25c837d66853f5baf7b6914d9c0f1e5ca7) Thanks [@julsanchez](https://github.com/julsanchez)! - decide containment from additional detector evidence
+
+- [#10716](https://github.com/Bike4Mind/bike4mind/pull/10716) [`aea6069`](https://github.com/Bike4Mind/bike4mind/commit/aea6069a0fcfa304e48cfe9e271693222c21bb9d) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - upload and check images in the email template editor
+
+- [#10728](https://github.com/Bike4Mind/bike4mind/pull/10728) [`181b3aa`](https://github.com/Bike4Mind/bike4mind/commit/181b3aa9a548c451cfc93100949794845753b99d) Thanks [@onoya](https://github.com/onoya)! - add the Explore page
+
+- [#10743](https://github.com/Bike4Mind/bike4mind/pull/10743) [`dcc1e7e`](https://github.com/Bike4Mind/bike4mind/commit/dcc1e7ed9476e5554ce0327519c359c4ce4b2432) Thanks [@onoya](https://github.com/onoya)! - let readers re-subscribe to email categories
+
+## 35.12.0
+
+### Minor Changes
+
+- [#10651](https://github.com/Bike4Mind/bike4mind/pull/10651) [`ab61841`](https://github.com/Bike4Mind/bike4mind/commit/ab61841a311ff097f09df4a33ca86fcca870efff) Thanks [@jebie](https://github.com/jebie)! - accept MCP keys, new_session and tool_mode on POST /api/v1/turns
+
+- [#10687](https://github.com/Bike4Mind/bike4mind/pull/10687) [`3fc2808`](https://github.com/Bike4Mind/bike4mind/commit/3fc2808931c431527e51b934fc772988ef67a3ae) Thanks [@onoya](https://github.com/onoya)! - store whether a page is listed in Explore
+
+- [#10689](https://github.com/Bike4Mind/bike4mind/pull/10689) [`9dbd306`](https://github.com/Bike4Mind/bike4mind/commit/9dbd306e982e9703c58ac7b63909ca149c16c3f8) Thanks [@onoya](https://github.com/onoya)! - internal staff audience and send safeguards
+
+- [#10690](https://github.com/Bike4Mind/bike4mind/pull/10690) [`3f76124`](https://github.com/Bike4Mind/bike4mind/commit/3f761244c0698379ea8e6dbe615df0987c37f378) Thanks [@onoya](https://github.com/onoya)! - plain-text part, one-click unsubscribe and per-campaign sender
+
+- [#10693](https://github.com/Bike4Mind/bike4mind/pull/10693) [`8cf8724`](https://github.com/Bike4Mind/bike4mind/commit/8cf8724ec4b10816642ebcd85c991b47edd0e040) Thanks [@onoya](https://github.com/onoya)! - add the listing API and ranking job
+
+- [#10698](https://github.com/Bike4Mind/bike4mind/pull/10698) [`ce686e7`](https://github.com/Bike4Mind/bike4mind/commit/ce686e776fa651beea1765aaf731b1af4e54bd70) Thanks [@onoya](https://github.com/onoya)! - active users audience
+
+- [#10705](https://github.com/Bike4Mind/bike4mind/pull/10705) [`2796a8a`](https://github.com/Bike4Mind/bike4mind/commit/2796a8a97c4dbef1de8693c598c90edc07c6aacd) Thanks [@onoya](https://github.com/onoya)! - add reactions to listed pages
+
+- [#10707](https://github.com/Bike4Mind/bike4mind/pull/10707) [`d79ba1d`](https://github.com/Bike4Mind/bike4mind/commit/d79ba1d09951ecbe277b884ec5f61155904c5be6) Thanks [@onoya](https://github.com/onoya)! - name unsubscribe categories by what is sent and mark the email's own
+
+- [#10708](https://github.com/Bike4Mind/bike4mind/pull/10708) [`68d6c7d`](https://github.com/Bike4Mind/bike4mind/commit/68d6c7d09037f1370aca035208fcd3fdd108fc76) Thanks [@onoya](https://github.com/onoya)! - email campaign permissions, scoped API key and internal-only sends for keys
+
+### Patch Changes
+
+- [#10715](https://github.com/Bike4Mind/bike4mind/pull/10715) [`28e916a`](https://github.com/Bike4Mind/bike4mind/commit/28e916a934ea37a811add1561de069f09b574d7c) Thanks [@jebie](https://github.com/jebie)! - admit signed-in native app sessions on the paid-subscription gate
+
+## 35.11.0
+
+### Minor Changes
+
+- [#10555](https://github.com/Bike4Mind/bike4mind/pull/10555) [`7800bfb`](https://github.com/Bike4Mind/bike4mind/commit/7800bfbcf3b66901503a78074278e40e633d1fdc) Thanks [@ken-b4m](https://github.com/ken-b4m)! - share a lake with a Space from the access modal
+
+- [#10621](https://github.com/Bike4Mind/bike4mind/pull/10621) [`1eac81a`](https://github.com/Bike4Mind/bike4mind/commit/1eac81a325b85ca1634eada313bbc286b38d5f85) Thanks [@onoya](https://github.com/onoya)! - add a Text size setting that scales the whole UI
+
+- [#10637](https://github.com/Bike4Mind/bike4mind/pull/10637) [`43b9e71`](https://github.com/Bike4Mind/bike4mind/commit/43b9e71dc936fd508c66459729f35c170a247474) Thanks [@ken-b4m](https://github.com/ken-b4m)! - serve the lake feed on the public API and MCP
+
+- [#10645](https://github.com/Bike4Mind/bike4mind/pull/10645) [`85e2c17`](https://github.com/Bike4Mind/bike4mind/commit/85e2c17a260bd2addd14cfdaeee75a81c7a611ce) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - render LaTeX math in chat replies
+
+## 35.10.0
+
+### Minor Changes
+
+- [#10429](https://github.com/Bike4Mind/bike4mind/pull/10429) [`dcd757b`](https://github.com/Bike4Mind/bike4mind/commit/dcd757b2b19172f618243b8282fd865c746bf992) Thanks [@maconard](https://github.com/maconard)! - let callable functions use a platform connector for read-only tools
+
+- [#10434](https://github.com/Bike4Mind/bike4mind/pull/10434) [`4d52865`](https://github.com/Bike4Mind/bike4mind/commit/4d528657b2d7487e949a32408eb6f0149ae87db1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - serve MCP protocol 2026-07-28 and the Tasks extension
+
+- [#10453](https://github.com/Bike4Mind/bike4mind/pull/10453) [`4024522`](https://github.com/Bike4Mind/bike4mind/commit/4024522842401ae073c771c9956689fe6b66d464) Thanks [@julsanchez](https://github.com/julsanchez)! - page context and signed-in sessions for the chat widget
+
+- [#10458](https://github.com/Bike4Mind/bike4mind/pull/10458) [`1f64c74`](https://github.com/Bike4Mind/bike4mind/commit/1f64c74a219d5b0812f522a0d8242ed0116d4ca2) Thanks [@onoya](https://github.com/onoya)! - cap MCP connector grant spend and make spending scopes opt-in at consent
+
+- [#10497](https://github.com/Bike4Mind/bike4mind/pull/10497) [`2fe0d21`](https://github.com/Bike4Mind/bike4mind/commit/2fe0d2152da067acb8ad5dd6e2b288cb9cae2d97) Thanks [@jjmarfa](https://github.com/jjmarfa)! - agents toolset with list_agents and run_agent
+
+- [#10506](https://github.com/Bike4Mind/bike4mind/pull/10506) [`1348083`](https://github.com/Bike4Mind/bike4mind/commit/1348083958dc52be3a8b0e0382f8830875d014b7) Thanks [@ken-b4m](https://github.com/ken-b4m)! - let admins create platform-owned lakes
+
+- [#10509](https://github.com/Bike4Mind/bike4mind/pull/10509) [`959aaeb`](https://github.com/Bike4Mind/bike4mind/commit/959aaebbd835eed2b78711c1e5e153f952d4ea7e) Thanks [@ken-b4m](https://github.com/ken-b4m)! - admin endpoints for platform lake access, release and budget
+
+- [#10512](https://github.com/Bike4Mind/bike4mind/pull/10512) [`53930d5`](https://github.com/Bike4Mind/bike4mind/commit/53930d5c6c3b84ce659d806aa3db708b15dee83f) Thanks [@ken-b4m](https://github.com/ken-b4m)! - fence lake-memory writes and re-home memory to the platform principal
+
+- [#10516](https://github.com/Bike4Mind/bike4mind/pull/10516) [`0cad697`](https://github.com/Bike4Mind/bike4mind/commit/0cad697ba0706a6a517485ceb46266eb23f88cc4) Thanks [@ken-b4m](https://github.com/ken-b4m)! - transfer a personal lake to platform ownership
+
+- [#10560](https://github.com/Bike4Mind/bike4mind/pull/10560) [`6cba8a8`](https://github.com/Bike4Mind/bike4mind/commit/6cba8a8248320aab126647afc7425f8ea0fb21ad) Thanks [@julsanchez](https://github.com/julsanchez)! - chat asks before a blog post goes live or changes
+
+- [#10561](https://github.com/Bike4Mind/bike4mind/pull/10561) [`24d5ea7`](https://github.com/Bike4Mind/bike4mind/commit/24d5ea796d3e1fb24409a5230bb56b649f489bde) Thanks [@julsanchez](https://github.com/julsanchez)! - meter and cap research runs started with an API key
+
+- [#10611](https://github.com/Bike4Mind/bike4mind/pull/10611) [`37ebe79`](https://github.com/Bike4Mind/bike4mind/commit/37ebe79daed19e908203905299d5409414b30a6d) Thanks [@onoya](https://github.com/onoya)! - send slim tool steps in streaming reply frames
+
+- [#10619](https://github.com/Bike4Mind/bike4mind/pull/10619) [`b8fbb11`](https://github.com/Bike4Mind/bike4mind/commit/b8fbb118a2a565723d712c92e5706334aac9b478) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in bob toolset
+
+### Patch Changes
+
+- [#10505](https://github.com/Bike4Mind/bike4mind/pull/10505) [`49dc379`](https://github.com/Bike4Mind/bike4mind/commit/49dc379cab1739202e636a4ffa6683adc2e81a8c) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - sort Title A-Z case-insensitively in the library list
+
+- [#10515](https://github.com/Bike4Mind/bike4mind/pull/10515) [`5b46f27`](https://github.com/Bike4Mind/bike4mind/commit/5b46f27f5bade7c990022856576cee053842139c) Thanks [@onoya](https://github.com/onoya)! - make the Rapid Reply toggle take effect and state when seat changes are billed
+
+- [#10546](https://github.com/Bike4Mind/bike4mind/pull/10546) [`f88229b`](https://github.com/Bike4Mind/bike4mind/commit/f88229b306a893ec710b9d5c102e6de34f3c9f2b) Thanks [@jebie](https://github.com/jebie)! - run hosted MCP sendChatMessage on the turn core instead of the /api/chat route
+
+- [#10571](https://github.com/Bike4Mind/bike4mind/pull/10571) [`6fd1179`](https://github.com/Bike4Mind/bike4mind/commit/6fd11794a2f93f45d2c6bed7a5fb438848333cbb) Thanks [@maconard](https://github.com/maconard)! - upgrade mongoose to 9.13 and the mongodb driver to 7.9
+
+## 35.9.0
+
+### Minor Changes
+
+- [#10393](https://github.com/Bike4Mind/bike4mind/pull/10393) [`ca221ff`](https://github.com/Bike4Mind/bike4mind/commit/ca221ffb5bab6c39b62588d953318c30b1604ffa) Thanks [@onoya](https://github.com/onoya)! - show account spend and key use in Detections rows and add bulk confirm-and-suspend
+
+- [#10454](https://github.com/Bike4Mind/bike4mind/pull/10454) [`4e070cc`](https://github.com/Bike4Mind/bike4mind/commit/4e070cc2e0d7b07209c50e9b3d9715e9af8d2911) Thanks [@onoya](https://github.com/onoya)! - merge Live Artifacts into Artifacts, default to Live
+
+- [#10459](https://github.com/Bike4Mind/bike4mind/pull/10459) [`a6fece0`](https://github.com/Bike4Mind/bike4mind/commit/a6fece0755399d8e146eed047c1b4e7add6804aa) Thanks [@onoya](https://github.com/onoya)! - modern visual refresh for web and Desktop
+
+- [#10478](https://github.com/Bike4Mind/bike4mind/pull/10478) [`46f05fc`](https://github.com/Bike4Mind/bike4mind/commit/46f05fcc22bbde4b809bc53698e8a6cbf4c3771d) Thanks [@ken-b4m](https://github.com/ken-b4m)! - count a granted subscriber entitlement as standing for the lake plan gate
+
+- [#10480](https://github.com/Bike4Mind/bike4mind/pull/10480) [`decfb32`](https://github.com/Bike4Mind/bike4mind/commit/decfb3209ec2f0ff655a8983f310c4af0961a65a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - per-session limits for the knowledge-base search and retrieve tools
+
+- [#10481](https://github.com/Bike4Mind/bike4mind/pull/10481) [`a7642f5`](https://github.com/Bike4Mind/bike4mind/commit/a7642f55a6f442e2b58f2547037226c4a724e714) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform owner kind, system principal and erasure guards
+
+- [#10486](https://github.com/Bike4Mind/bike4mind/pull/10486) [`fae5306`](https://github.com/Bike4Mind/bike4mind/commit/fae5306b8707604135acf3172bee741ca3891e4a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform lake research bills the platform under a monthly budget
+
+- [#10488](https://github.com/Bike4Mind/bike4mind/pull/10488) [`418bbbe`](https://github.com/Bike4Mind/bike4mind/commit/418bbbe41c894d09b5220784bfdd782eea519233) Thanks [@ken-b4m](https://github.com/ken-b4m)! - platform lakes stay Private until released, across every read path
+
+- [#10490](https://github.com/Bike4Mind/bike4mind/pull/10490) [`ce6ff8e`](https://github.com/Bike4Mind/bike4mind/commit/ce6ff8eb2e4d23ca7f85a8b18e235806794f3893) Thanks [@ken-b4m](https://github.com/ken-b4m)! - one-click List-Unsubscribe header
+
+- [#10491](https://github.com/Bike4Mind/bike4mind/pull/10491) [`8a9d9a7`](https://github.com/Bike4Mind/bike4mind/commit/8a9d9a7b49129dd8f134a59d7aef0ee8b916d766) Thanks [@ken-b4m](https://github.com/ken-b4m)! - let a lake manager share a lake with a Space as reader
+
+### Patch Changes
+
+- [#10465](https://github.com/Bike4Mind/bike4mind/pull/10465) [`c046b35`](https://github.com/Bike4Mind/bike4mind/commit/c046b356e982b25ce7aa097687088bf8eb0f266b) Thanks [@onoya](https://github.com/onoya)! - deprecate chat() and correct the API guides against the code
+
+## 35.8.1
+
+### Patch Changes
+
+- [#10424](https://github.com/Bike4Mind/bike4mind/pull/10424) [`a84a287`](https://github.com/Bike4Mind/bike4mind/commit/a84a28734b15c1f820f1fcc930bcaa5de049d801) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - drop static workspace rows from the view registry
+
+## 35.8.0
+
+### Minor Changes
+
+- [#10371](https://github.com/Bike4Mind/bike4mind/pull/10371) [`b1bb456`](https://github.com/Bike4Mind/bike4mind/commit/b1bb456b4db70c1410f0428f44a72b4c52087c4f) Thanks [@onoya](https://github.com/onoya)! - live status, filters and publish controls on the Artifacts list and detail pages
+
+- [#10418](https://github.com/Bike4Mind/bike4mind/pull/10418) [`589689b`](https://github.com/Bike4Mind/bike4mind/commit/589689bd37925f32cf811a7cac9a9fee15ec842f) Thanks [@julsanchez](https://github.com/julsanchez)! - let a full admin edit a model's lifecycle at any time
+
+## 35.7.0
+
+### Minor Changes
+
+- [#10346](https://github.com/Bike4Mind/bike4mind/pull/10346) [`b2ac69b`](https://github.com/Bike4Mind/bike4mind/commit/b2ac69b5d6c77fa27ae3029c6f4c8a16c4fbdf20) Thanks [@jjmarfa](https://github.com/jjmarfa)! - opt-in toolsets on the hosted endpoint
+
+- [#10379](https://github.com/Bike4Mind/bike4mind/pull/10379) [`ee15ab2`](https://github.com/Bike4Mind/bike4mind/commit/ee15ab2e7d462ed5e413a5e15e85ca2d44b73347) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - gate the curated knowledge lake on a product-neutral entitlement
+
+- [#10408](https://github.com/Bike4Mind/bike4mind/pull/10408) [`1eaab93`](https://github.com/Bike4Mind/bike4mind/commit/1eaab93b430707db3c96f959c2828d27041d5c9c) Thanks [@onoya](https://github.com/onoya)! - link accounts that share a mailbox in Detections
+
+### Patch Changes
+
+- [#10380](https://github.com/Bike4Mind/bike4mind/pull/10380) [`2d4d155`](https://github.com/Bike4Mind/bike4mind/commit/2d4d155ed15c8edf18e68ac6b8e0eba1a659d47a) Thanks [@onoya](https://github.com/onoya)! - log auto-containment skip reasons and hold the grant on zero-spend device links
+
+- [#10388](https://github.com/Bike4Mind/bike4mind/pull/10388) [`e8c0fd9`](https://github.com/Bike4Mind/bike4mind/commit/e8c0fd915dec0d90c1f4a1f0a98391109a068b00) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - carry web composer options on the turns endpoint
+
+## 35.6.1
+
+### Patch Changes
+
+- [#10355](https://github.com/Bike4Mind/bike4mind/pull/10355) [`f1648d3`](https://github.com/Bike4Mind/bike4mind/commit/f1648d337f853b511286573d2b228b413a70b9ce) Thanks [@biletskiy6](https://github.com/biletskiy6)! - keep another in-flight turn out of a turn's history
+
+## 35.6.0
+
+### Minor Changes
+
+- [#10362](https://github.com/Bike4Mind/bike4mind/pull/10362) [`be6ce61`](https://github.com/Bike4Mind/bike4mind/commit/be6ce61e58f8decf4aca6f9df206aa5850482ed4) Thanks [@onoya](https://github.com/onoya)! - return live status, filters and database paging from the artifact list
+
+## 35.5.0
+
+### Minor Changes
+
+- [#10203](https://github.com/Bike4Mind/bike4mind/pull/10203) [`94849d0`](https://github.com/Bike4Mind/bike4mind/commit/94849d0469b217e2357a68fb27d2ef6c09c58927) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - accept contributed views for registered workspaces
+
+- [#10327](https://github.com/Bike4Mind/bike4mind/pull/10327) [`89bfe2c`](https://github.com/Bike4Mind/bike4mind/commit/89bfe2c9a1187452fd9a5b5626dd6d62d97f31ae) Thanks [@jjmarfa](https://github.com/jjmarfa)! - run b4m mcp serve on the shared mcp-server package
+
+## 35.4.0
+
+### Minor Changes
+
+- [#10013](https://github.com/Bike4Mind/bike4mind/pull/10013) [`052bfef`](https://github.com/Bike4Mind/bike4mind/commit/052bfefa6c273300dbd1ee6d9582f66f1e5e46ea) Thanks [@biletskiy6](https://github.com/biletskiy6)! - add realtime voice calls
+
+- [#10307](https://github.com/Bike4Mind/bike4mind/pull/10307) [`6c3f040`](https://github.com/Bike4Mind/bike4mind/commit/6c3f040e89eba9c5ea3115c32458a95b5b2647ff) Thanks [@onoya](https://github.com/onoya)! - require a bug reason, attach client diagnostics and the turn
+
+- [#10311](https://github.com/Bike4Mind/bike4mind/pull/10311) [`9e65d9f`](https://github.com/Bike4Mind/bike4mind/commit/9e65d9fbbfd4eb1b3dee2ed197ab4ab297c4e41c) Thanks [@jjmarfa](https://github.com/jjmarfa)! - connector consent screen and Connected apps
+
+### Patch Changes
+
+- [#10300](https://github.com/Bike4Mind/bike4mind/pull/10300) [`c78f39d`](https://github.com/Bike4Mind/bike4mind/commit/c78f39d546e2bd22bd2f68b24c21be11646ab134) Thanks [@onoya](https://github.com/onoya)! - count suspension grades for no-action detectors and list burst peers on the user page
+
+- [#10312](https://github.com/Bike4Mind/bike4mind/pull/10312) [`dca5c31`](https://github.com/Bike4Mind/bike4mind/commit/dca5c31213f59427414ddc778d567cb24c18ed3b) Thanks [@juicewaa](https://github.com/juicewaa)! - match an HTTPError from either build so turns answers an unreachable session with 404
+
+- [#10323](https://github.com/Bike4Mind/bike4mind/pull/10323) [`07c0afe`](https://github.com/Bike4Mind/bike4mind/commit/07c0afeae14525753a7ebe8232f00b155871df53) Thanks [@vinchi777](https://github.com/vinchi777)! - request folder access in synced chats
+
+## 35.3.0
+
+### Minor Changes
+
+- [#10238](https://github.com/Bike4Mind/bike4mind/pull/10238) [`866beb7`](https://github.com/Bike4Mind/bike4mind/commit/866beb7b215776d16f85aeff8b773c0f45c9ebf9) Thanks [@cgtorniado](https://github.com/cgtorniado)! - add skill tools for updating a skill and submitting a market version
+
+### Patch Changes
+
+- [#10220](https://github.com/Bike4Mind/bike4mind/pull/10220) [`55d3dbe`](https://github.com/Bike4Mind/bike4mind/commit/55d3dbe1f9822590549842e095cbe4db99fff8d0) Thanks [@jebie](https://github.com/jebie)! - make /api/chat an adapter over the turns core and deprecate it
+
+## 35.2.0
+
+### Minor Changes
+
+- [#10021](https://github.com/Bike4Mind/bike4mind/pull/10021) [`42d9b79`](https://github.com/Bike4Mind/bike4mind/commit/42d9b7986a24e2d4a67f4fe3cd6c0d0c7691b602) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - require a second-axis signal for signup bursts on shared-egress networks
+
+- [#10028](https://github.com/Bike4Mind/bike4mind/pull/10028) [`6da0884`](https://github.com/Bike4Mind/bike4mind/commit/6da0884d5a43ce191f9b59706c6078146f7fc986) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - audit admin credit spend on a non-member org
+
+- [#10117](https://github.com/Bike4Mind/bike4mind/pull/10117) [`d4c469b`](https://github.com/Bike4Mind/bike4mind/commit/d4c469b18ca57a0fa3dae4ecb9694cd850c77201) Thanks [@julsanchez](https://github.com/julsanchez)! - route each new report to one staff owner
+
+- [#10155](https://github.com/Bike4Mind/bike4mind/pull/10155) [`ee140a5`](https://github.com/Bike4Mind/bike4mind/commit/ee140a590ab72e907617656eb2119b2adfb37dcf) Thanks [@ken-b4m](https://github.com/ken-b4m)! - delete unused grant packages and tear down e2e packages
+
+- [#10204](https://github.com/Bike4Mind/bike4mind/pull/10204) [`86c0f56`](https://github.com/Bike4Mind/bike4mind/commit/86c0f56f1ef3e8c89fd4eab3ff2f071b49dedee2) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let packages contribute prompt categories, websocket actions and high-risk tools
+
+### Patch Changes
+
+- [#10006](https://github.com/Bike4Mind/bike4mind/pull/10006) [`217e9d8`](https://github.com/Bike4Mind/bike4mind/commit/217e9d89ed8d1a32fedb8ef823b1076fba9d1906) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - open the detection verdict dialog with nothing preselected
+
+- [#10092](https://github.com/Bike4Mind/bike4mind/pull/10092) [`31302d2`](https://github.com/Bike4Mind/bike4mind/commit/31302d25d9274359962efa923db1cca15eb90cd5) Thanks [@gsreyson](https://github.com/gsreyson)! - count skipped tests as skipped on /admin/qa and show each run's trigger
+
+- [#10128](https://github.com/Bike4Mind/bike4mind/pull/10128) [`be7f081`](https://github.com/Bike4Mind/bike4mind/commit/be7f081860b039453cc8dbee28fc6fa8f0d6c535) Thanks [@onoya](https://github.com/onoya)! - decide tool approvals through one kernel
+
+## 35.1.0
+
+### Minor Changes
+
+- [#10011](https://github.com/Bike4Mind/bike4mind/pull/10011) [`67ff09d`](https://github.com/Bike4Mind/bike4mind/commit/67ff09df2cbe79975590321175f54500f1b81198) Thanks [@onoya](https://github.com/onoya)! - add a shadow fast-key farming detector
+
+- [#10023](https://github.com/Bike4Mind/bike4mind/pull/10023) [`7d44569`](https://github.com/Bike4Mind/bike4mind/commit/7d445691d525f68840a7ea7a5a3af70a859ce95e) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add v1 endpoints to create, list and revoke session share links
+
+- [#10027](https://github.com/Bike4Mind/bike4mind/pull/10027) [`4898920`](https://github.com/Bike4Mind/bike4mind/commit/4898920936fa9b0cb167674e8d6e03449c80f9ba) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - list and open a lake's files over the public API
+
+- [#10044](https://github.com/Bike4Mind/bike4mind/pull/10044) [`b6063ce`](https://github.com/Bike4Mind/bike4mind/commit/b6063ce07f06914f1298932bb5126d85ee2b0006) Thanks [@onoya](https://github.com/onoya)! - per-scope paid gate so free accounts hold non-spending MCP scopes
+
+- [#10059](https://github.com/Bike4Mind/bike4mind/pull/10059) [`68be393`](https://github.com/Bike4Mind/bike4mind/commit/68be39372c2dcd2175f3a35f7b0cfea6702b5720) Thanks [@onoya](https://github.com/onoya)! - sign in to the hosted MCP endpoint with OAuth
+
+- [#10107](https://github.com/Bike4Mind/bike4mind/pull/10107) [`fd252e3`](https://github.com/Bike4Mind/bike4mind/commit/fd252e3f6091980a3bb918810a6bd0b513eeb9de) Thanks [@onoya](https://github.com/onoya)! - per-key monthly spend meter and cap at every settlement site
+
+- [#10111](https://github.com/Bike4Mind/bike4mind/pull/10111) [`6354162`](https://github.com/Bike4Mind/bike4mind/commit/635416252dc3d634e914a314cceb9657a88aa6d5) Thanks [@vinchi777](https://github.com/vinchi777)! - run local shell commands in web-synced chats
+
+- [#10130](https://github.com/Bike4Mind/bike4mind/pull/10130) [`e0c0470`](https://github.com/Bike4Mind/bike4mind/commit/e0c0470e0aeaa10f64b21db4df00f63d8eed7041) Thanks [@julsanchez](https://github.com/julsanchez)! - route self-harm flags to a welfare review instead of throttling
+
+- [#10133](https://github.com/Bike4Mind/bike4mind/pull/10133) [`1eaa43a`](https://github.com/Bike4Mind/bike4mind/commit/1eaa43a755f0ab5f4bc51adc5d18f52d844ce003) Thanks [@maconard](https://github.com/maconard)! - model-named result tabs and a full-screen compare
+
+- [#10136](https://github.com/Bike4Mind/bike4mind/pull/10136) [`7565c69`](https://github.com/Bike4Mind/bike4mind/commit/7565c69bbb3376f9afbc65c455c2f7a082835bc6) Thanks [@Illia025](https://github.com/Illia025)! - rework Temporary chat and delete it when closed
+
+- [#10139](https://github.com/Bike4Mind/bike4mind/pull/10139) [`7c82426`](https://github.com/Bike4Mind/bike4mind/commit/7c82426ea25db71b80991260d3bd37cd36ca28f2) Thanks [@ken-b4m](https://github.com/ken-b4m)! - let users subscribe to a daily lake digest
+
+- [#10141](https://github.com/Bike4Mind/bike4mind/pull/10141) [`916ed63`](https://github.com/Bike4Mind/bike4mind/commit/916ed635845e5889db28f974f106c294d0cffe9a) Thanks [@ken-b4m](https://github.com/ken-b4m)! - entitlements, tags, storage and inviter cap in the package form and table
+
+- [#10142](https://github.com/Bike4Mind/bike4mind/pull/10142) [`9f05b53`](https://github.com/Bike4Mind/bike4mind/commit/9f05b53b627fc8228975bf437d35cdcd66f692e3) Thanks [@ken-b4m](https://github.com/ken-b4m)! - send the daily lake digest email
+
+- [#8895](https://github.com/Bike4Mind/bike4mind/pull/8895) [`8149f1f`](https://github.com/Bike4Mind/bike4mind/commit/8149f1f1c3d10f2315e8dfa6f5f4d289b04aceb3) Thanks [@chadyuson2](https://github.com/chadyuson2)! - let a publisher set a per-artifact link-card image
+
+- [#9880](https://github.com/Bike4Mind/bike4mind/pull/9880) [`feec964`](https://github.com/Bike4Mind/bike4mind/commit/feec964d52d0e7b083b037249e2ac3a01159f7cb) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - probe external products in the status tick
+
+### Patch Changes
+
+- [#10034](https://github.com/Bike4Mind/bike4mind/pull/10034) [`6a449f9`](https://github.com/Bike4Mind/bike4mind/commit/6a449f9d75aedd432ea3cd344512e125c4794049) Thanks [@onoya](https://github.com/onoya)! - grade detections when a suspension's reason category is abuse
+
+- [#10065](https://github.com/Bike4Mind/bike4mind/pull/10065) [`4f9b03c`](https://github.com/Bike4Mind/bike4mind/commit/4f9b03c9593ef6d8d640ccc9123d81e64cc5661d) Thanks [@onoya](https://github.com/onoya)! - remove the approval judge
+
+- [#10078](https://github.com/Bike4Mind/bike4mind/pull/10078) [`84bf4ff`](https://github.com/Bike4Mind/bike4mind/commit/84bf4ffd26680662dffd93f6b8de4efa3f340194) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - move product scope and entitlement rows out of core
+
+- [#10089](https://github.com/Bike4Mind/bike4mind/pull/10089) [`47f4d6e`](https://github.com/Bike4Mind/bike4mind/commit/47f4d6e4b5930aeb076deed12d587981b6e6c68a) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - drive workspace surfaces from contributed data
+
+- [#10097](https://github.com/Bike4Mind/bike4mind/pull/10097) [`fd8b384`](https://github.com/Bike4Mind/bike4mind/commit/fd8b3847c2ebc26465df93077b2256ebba7efc96) Thanks [@onoya](https://github.com/onoya)! - stop low-confidence and self-harm flags from rate-limiting accounts
+
+- [#10104](https://github.com/Bike4Mind/bike4mind/pull/10104) [`60a4ee2`](https://github.com/Bike4Mind/bike4mind/commit/60a4ee2ff8e2bcd7d3b32f4be98103839f60d5c1) Thanks [@onoya](https://github.com/onoya)! - treat the moderation throttle 429 as an expected outcome
+
+- [#10105](https://github.com/Bike4Mind/bike4mind/pull/10105) [`f546872`](https://github.com/Bike4Mind/bike4mind/commit/f5468726ffe15e163663ca5244585060c4f97cbf) Thanks [@julsanchez](https://github.com/julsanchez)! - stop routing to models chat cannot call, and move fallbacks off retired models
+
+## 35.0.0
+
+### Major Changes
+
+- [#8905](https://github.com/Bike4Mind/bike4mind/pull/8905) [`f21e848`](https://github.com/Bike4Mind/bike4mind/commit/f21e84859703b69364c7f64a7b9b774147b44b9c) Thanks [@jjmarfa](https://github.com/jjmarfa)! - Add required MCP key expiry methods to `IUserApiKeyRepository`. External repository adapters must implement `findExpiringExplicitScopeOnly`, `claimExpiryReminder`, `releaseExpiryReminder`, and `findExpiredExplicitScopeOnlyByKeyPrefix` before upgrading.
+
+### Minor Changes
+
+- [#9808](https://github.com/Bike4Mind/bike4mind/pull/9808) [`863a253`](https://github.com/Bike4Mind/bike4mind/commit/863a2533c2067ef320b6ed3ba02c4e9a149ad7e1) Thanks [@jjmarfa](https://github.com/jjmarfa)! - generate_image, send_message and job kinds
+
+- [#9809](https://github.com/Bike4Mind/bike4mind/pull/9809) [`374fe19`](https://github.com/Bike4Mind/bike4mind/commit/374fe1980dc1cd2dc07227c496e36a90b9509f99) Thanks [@onoya](https://github.com/onoya)! - add the describe-for-medium route for Turn into prefill
+
+- [#9949](https://github.com/Bike4Mind/bike4mind/pull/9949) [`b6bc915`](https://github.com/Bike4Mind/bike4mind/commit/b6bc91570e56d57686fc114a2922e44afc054b41) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - let a new chat start as a temporary chat
+
+### Patch Changes
+
+- [#9578](https://github.com/Bike4Mind/bike4mind/pull/9578) [`6f1561a`](https://github.com/Bike4Mind/bike4mind/commit/6f1561a653c0443dfe05c19bcee502fc208d98b9) Thanks [@angelolao](https://github.com/angelolao)! - record completed tool turns when a later round fails
+
+- [#9901](https://github.com/Bike4Mind/bike4mind/pull/9901) [`a495999`](https://github.com/Bike4Mind/bike4mind/commit/a4959992eb88ccb54b46e6e761f885e3019a187c) Thanks [@dea0030](https://github.com/dea0030)! - count the view registry and auto-added tool schemas in the client chat hold
+
+- [#9968](https://github.com/Bike4Mind/bike4mind/pull/9968) [`1f2fc94`](https://github.com/Bike4Mind/bike4mind/commit/1f2fc94a56b0c37819860848c659d6e92b47f288) Thanks [@julsanchez](https://github.com/julsanchez)! - regenerate the API route inventory and fit the status redirect in its size budget
+
 ## 34.2.0
 
 ### Minor Changes
@@ -3226,7 +3520,7 @@ grant rows`, which is a UI plus a scoped revoke endpoint rather than a backfill 
 
 - [#2070](https://github.com/Bike4Mind/bike4mind/pull/2070) [`83a6254`](https://github.com/Bike4Mind/bike4mind/commit/83a625434a791a0bbbbcd38ddb93d3a20db23160) Thanks [@onoya](https://github.com/onoya)! - expose structured tool payloads to API callers
 
-- [#2134](https://github.com/Bike4Mind/bike4mind/pull/2134) [`dde7b36`](https://github.com/Bike4Mind/bike4mind/commit/dde7b365998accc4f97ff0475df46d00b477e019) Thanks [@onoya](https://github.com/onoya)! - add OptiHashi API-key scopes and a staged scope rollout
+- [#2134](https://github.com/Bike4Mind/bike4mind/pull/2134) [`dde7b36`](https://github.com/Bike4Mind/bike4mind/commit/dde7b365998accc4f97ff0475df46d00b477e019) Thanks [@onoya](https://github.com/onoya)! - add premium-feature API-key scopes and a staged scope rollout
 
 ### Patch Changes
 
@@ -3410,7 +3704,7 @@ grant rows`, which is a UI plus a scoped revoke endpoint rather than a backfill 
 
 - [#613](https://github.com/Bike4Mind/bike4mind/pull/613) [`ebed878`](https://github.com/Bike4Mind/bike4mind/commit/ebed87812a188eda01788349489e33956f1de44a) Thanks [@ktdejesus](https://github.com/ktdejesus)! - margin tolerance bands, filters, adaptive layout, pricing history change log
 
-- [#614](https://github.com/Bike4Mind/bike4mind/pull/614) [`19abb8c`](https://github.com/Bike4Mind/bike4mind/commit/19abb8c2662979fc4d0648dabfa7364ca6cdb81e) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add EnableHardwareCompute dark-ship flag for OptiHashi
+- [#614](https://github.com/Bike4Mind/bike4mind/pull/614) [`19abb8c`](https://github.com/Bike4Mind/bike4mind/commit/19abb8c2662979fc4d0648dabfa7364ca6cdb81e) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add EnableHardwareCompute dark-ship flag for a premium feature
 
 - [#622](https://github.com/Bike4Mind/bike4mind/pull/622) [`40a35ea`](https://github.com/Bike4Mind/bike4mind/commit/40a35ea7f4c530fdbcbc99cf9bee771762b2da96) Thanks [@onoya](https://github.com/onoya)! - expose per-org usage dashboards to org owner/manager
 
@@ -3470,7 +3764,7 @@ grant rows`, which is a UI plus a scoped revoke endpoint rather than a backfill 
 
 - [#799](https://github.com/Bike4Mind/bike4mind/pull/799) [`ab05d21`](https://github.com/Bike4Mind/bike4mind/commit/ab05d2112dbb61f124ff37227b40c92b667ee1d1) Thanks [@maconard](https://github.com/maconard)! - qwen3.5 default local models, qwen2.5-coder for artifacts, and Ollama thinking detection
 
-- [#801](https://github.com/Bike4Mind/bike4mind/pull/801) [`9023927`](https://github.com/Bike4Mind/bike4mind/commit/90239272090b220c0356b2b84f525316b1dcafb9) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add optihashi_cost_chargeup generic-deduct reason
+- [#801](https://github.com/Bike4Mind/bike4mind/pull/801) [`9023927`](https://github.com/Bike4Mind/bike4mind/commit/90239272090b220c0356b2b84f525316b1dcafb9) Thanks [@ken-b4m](https://github.com/ken-b4m)! - add a premium-feature cost chargeup generic-deduct reason
 
 - [#859](https://github.com/Bike4Mind/bike4mind/pull/859) [`a392018`](https://github.com/Bike4Mind/bike4mind/commit/a3920185ffd1a31c1f1c228b24011ea4d58926bd) Thanks [@onoya](https://github.com/onoya)! - typed Zod response schemas at the boundary (respond helper + User)
 
@@ -3637,7 +3931,7 @@ grant rows`, which is a UI plus a scoped revoke endpoint rather than a backfill 
 
 - org-scoped triage connections with per-org isolation
 
-- add EnableHybridCompute dark-ship flag for OptiHashi
+- add EnableHybridCompute dark-ship flag for a premium feature
 
 - per-API-key usage breakdown on the org dashboard (M4)
 

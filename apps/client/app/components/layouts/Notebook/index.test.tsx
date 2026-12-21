@@ -11,9 +11,11 @@ vi.mock('@client/app/hooks/data/tutorials', () => ({
 }));
 vi.mock('@tanstack/react-router', () => ({ useLocation: () => ({ pathname: h.pathname }) }));
 vi.mock('@client/app/hooks/useSignupGrantHeartbeat', () => ({ useSignupGrantHeartbeat: () => {} }));
+vi.mock('@client/app/hooks/useCloseTemporaryChat', () => ({ useCloseTemporaryChat: () => undefined }));
 vi.mock('./Sidenav', () => ({ default: () => <nav aria-label="Sidebar" data-testid="sidenav-marker" /> }));
 vi.mock('./Header', () => ({ default: () => <header data-testid="header-marker" /> }));
 vi.mock('../../Knowledge/KnowledgeModal', () => ({ default: () => null }));
+vi.mock('@client/app/components/Session/RealtimeVoice/RealtimeVoiceDock', () => ({ RealtimeVoiceDock: () => null }));
 vi.mock('../../help', () => ({ HelpPanel: () => null, HelpSuggestionBanner: () => null }));
 vi.mock('../../DataLakeWizard/DataLakeUploadIndicator', () => ({ default: () => null }));
 vi.mock('@client/app/components/gears/GearsDiscoveryModal', () => ({ default: () => null }));

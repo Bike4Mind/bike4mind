@@ -35,6 +35,25 @@ describe('GearCard', () => {
     vi.clearAllMocks();
   });
 
+  it('tells the voice card on the Gears page that a finished call can take a few minutes to count', () => {
+    const voice = { ...gear, key: 'voice', unlocked: false, claimable: false } as GearStatus;
+    const { rerender } = render(
+      <GearCard gear={voice} ctaLabel="Learn more" onActivate={onActivate} onClaim={onClaim} />,
+      {
+        wrapper: Wrapper,
+      }
+    );
+
+    expect(screen.getByTestId('gear-voice-delay-note').textContent).toBe(
+      'Just finished a call? It can take a few minutes to count here.'
+    );
+
+    rerender(<GearCard gear={voice} ctaLabel="Learn more" onActivate={onActivate} />);
+    expect(screen.queryByTestId('gear-voice-delay-note')).toBeNull();
+    rerender(<GearCard gear={gear} ctaLabel="Learn more" onActivate={onActivate} onClaim={onClaim} />);
+    expect(screen.queryByTestId('gear-voice-delay-note')).toBeNull();
+  });
+
   it('falls through to the card when there is no onClaim', async () => {
     render(<GearCard gear={gear} ctaLabel="Learn more" onActivate={onActivate} />, { wrapper: Wrapper });
 
@@ -92,5 +111,64 @@ describe('GearCard', () => {
     expect(screen.getByTestId('gear-pending-note-projects')).toHaveTextContent(
       "This reward isn't available for your account."
     );
+  });
+
+  describe('campaign bonuses', () => {
+    const bonus = (key: string, state: 'ready' | 'not_done' | 'claimed', credits = 250) => ({
+      key,
+      credits,
+      state,
+      startsAt: '2026-12-01T12:00:00.000Z',
+      endsAt: '2026-12-25T12:00:00.000Z',
+      claimBy: '2027-01-01T12:00:00.000Z',
+      title: null,
+      blurb: 'Finish a voice call of 30 seconds or more by Dec 25.',
+    });
+
+    it('stacks two bonuses as separate blocks, in status order, with one button claiming all that is ready', async () => {
+      const stacked = { ...gear, promotions: [bonus('a', 'ready'), bonus('b', 'ready', 100)] } as GearStatus;
+      render(<GearCard gear={stacked} ctaLabel="Learn more" onActivate={onActivate} onClaim={onClaim} />, {
+        wrapper: Wrapper,
+      });
+
+      const blocks = screen.getAllByTestId(/^gear-promotion-projects-/);
+      expect(blocks.map(b => b.dataset.testid)).toEqual(['gear-promotion-projects-a', 'gear-promotion-projects-b']);
+      expect(screen.getAllByTestId(/^gear-claim-/)).toHaveLength(1);
+      await userEvent.click(screen.getByTestId('gear-claim-projects'));
+      expect(screen.getByTestId('gear-claim-projects')).toHaveTextContent('Claim 600 credits');
+      expect(onClaim).toHaveBeenCalledTimes(1);
+      expect(onActivate).not.toHaveBeenCalled();
+    });
+
+    it('counts only the ready bonus when the stack is mixed, and offers no button when nothing is ready', () => {
+      const mixed = {
+        ...gear,
+        claimable: false,
+        claimed: true,
+        promotions: [bonus('a', 'ready'), bonus('b', 'claimed', 100)],
+      } as GearStatus;
+      const { rerender } = render(
+        <GearCard gear={mixed} ctaLabel="Learn more" onActivate={onActivate} onClaim={onClaim} />,
+        { wrapper: Wrapper }
+      );
+      expect(screen.getByTestId('gear-claim-projects')).toHaveTextContent('Claim 250 credits');
+
+      rerender(
+        <GearCard
+          gear={{ ...mixed, promotions: [bonus('a', 'not_done'), bonus('b', 'claimed', 100)] }}
+          ctaLabel="Learn more"
+          onActivate={onActivate}
+          onClaim={onClaim}
+        />
+      );
+      expect(screen.queryByTestId('gear-claim-projects')).toBeNull();
+      expect(screen.getByTestId('gear-promotion-projects-a')).toBeInTheDocument();
+    });
+
+    it('leaves bonuses out of a card that cannot claim (the discovery modal)', () => {
+      const withBonus = { ...gear, promotions: [bonus('a', 'ready')] } as GearStatus;
+      render(<GearCard gear={withBonus} ctaLabel="Learn more" onActivate={onActivate} />, { wrapper: Wrapper });
+      expect(screen.queryByTestId('gear-promotion-projects-a')).toBeNull();
+    });
   });
 });

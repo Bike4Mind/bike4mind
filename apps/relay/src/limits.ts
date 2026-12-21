@@ -40,6 +40,18 @@ export type RelayLimits = {
   connectAttemptsPerAccount: TokenBucketLimit;
   /** Control messages per socket. */
   controlMessagesPerSocket: TokenBucketLimit;
+  /** How long the first pairing socket waits for its peer; matches the pairing secret's lifetime. */
+  pairWaitMs: number;
+  /** How long a completed pairing pair has to finish before both sockets are closed. */
+  pairSessionMs: number;
+  /** Pairing rendezvous tracked per task, spent ones included; when full, new ones are refused. */
+  maxPairRendezvous: number;
+  maxPairRendezvousPerAccount: number;
+  /** Bytes and messages one pairing socket may send in total; pairing exchanges a handful of small frames. */
+  maxPairBytesPerSocket: number;
+  maxPairMessagesPerSocket: number;
+  /** Pairing socket attempts per account (authenticated `sub`), on top of the connection limit. */
+  pairAttemptsPerAccount: TokenBucketLimit;
 };
 
 /** Size of the big-endian channel id that prefixes every binary message on a host socket. */
@@ -66,4 +78,11 @@ export const DEFAULT_LIMITS: Readonly<RelayLimits> = Object.freeze({
   maxPresenceHostIds: 256,
   connectAttemptsPerAccount: Object.freeze({ burst: 30, refillPerSecond: 0.5 }),
   controlMessagesPerSocket: Object.freeze({ burst: 64, refillPerSecond: 10 }),
+  pairWaitMs: 5 * 60_000,
+  pairSessionMs: 10 * 60_000,
+  maxPairRendezvous: 2_000,
+  maxPairRendezvousPerAccount: 8,
+  maxPairBytesPerSocket: 256 * 1024,
+  maxPairMessagesPerSocket: 128,
+  pairAttemptsPerAccount: Object.freeze({ burst: 8, refillPerSecond: 0.1 }),
 });

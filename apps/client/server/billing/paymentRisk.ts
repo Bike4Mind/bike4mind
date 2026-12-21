@@ -23,6 +23,7 @@ import { SubscriptionOwnerType } from '@bike4mind/server-utils/lib/subscriptions
 import { lockIfPaidWithBlockedCard } from '@bike4mind/server-utils/billing/linkedAccounts';
 import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { consistsOnlyOfInternalActors, findInternalActorIds } from '@bike4mind/server-utils/security/internalActors';
 import { StandardUnit } from '@aws-sdk/client-cloudwatch';
 import type Stripe from 'stripe';
 
@@ -280,6 +281,17 @@ async function recordPaymentRiskDetection(
   }
 }
 
+/**
+ * True when the payer and every other account that used this card are internal accounts, so the
+ * payment is our own staff or test activity. An unknown or truncated card history is not internal.
+ */
+async function isInternalOnlyPayment(userId: string, cardFingerprint: string | null): Promise<boolean> {
+  const sharers = cardFingerprint ? await paymentAttemptRepository.listAccountsForCard(cardFingerprint) : [];
+  if (sharers === null) return false;
+  const accountIds = [...new Set([userId, ...sharers])];
+  return consistsOnlyOfInternalActors(accountIds, await findInternalActorIds(accountIds));
+}
+
 const idOf = (ref: string | { id: string } | null | undefined): string | null =>
   typeof ref === 'string' ? ref : (ref?.id ?? null);
 
@@ -469,9 +481,11 @@ export async function screenPaymentOutcome(
       livemode: input.livemode,
       detectedAt: now,
     });
+    // Best-effort like the record itself: a failed lookup keeps the detection rather than the alert.
+    const internalOnly = await isInternalOnlyPayment(attempt.userId, cardFingerprint).catch(() => false);
     await Promise.all([
       postMessageToSlack(formatPaymentRiskAlert(attempt, signals, thresholds)),
-      recordPaymentRiskDetection(detection, cardFingerprint, settings, logger),
+      internalOnly ? undefined : recordPaymentRiskDetection(detection, cardFingerprint, settings, logger),
     ]);
   } catch (error) {
     logger.error('[PaymentRisk] screening failed', {

@@ -93,8 +93,8 @@ export const PublicFunctionDetailSchema = PublicFunctionSchema.extend({
   mcp_tools: z
     .array(z.object({ server: z.string(), tools: z.array(z.string()) }))
     .describe(
-      "The MCP tools the function may call on the key owner's connections, by server host; empty when it " +
-        'declares none. Covered by review_hash.'
+      "The MCP tools the function may call, by server host: on the key owner's connection to that host or, " +
+        'with none, on a platform connector to it. Empty when it declares none. Covered by review_hash.'
     ),
   review_hash: z
     .string()
@@ -230,6 +230,14 @@ export const GetFunctionCallResponseSchema = z.object({
   stamp: FunctionStampSchema.optional(),
   error: z.string().optional(),
   problems: z.array(FunctionProblemSchema).optional(),
+});
+
+export const PollFunctionCallResponseSchema = GetFunctionCallResponseSchema.extend({
+  status: GetFunctionCallResponseSchema.shape.status.describe(
+    '`queued` and `running` indicate an active call; poll again. `finished` carries how the call ended.'
+  ),
+  created_at: z.iso.datetime().optional().describe('When the call was created.'),
+  updated_at: z.iso.datetime().optional().describe('When the call record last changed.'),
 });
 
 export type PublicFunction = z.infer<typeof PublicFunctionSchema>;

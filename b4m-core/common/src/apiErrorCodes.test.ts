@@ -20,6 +20,7 @@ import {
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   UPGRADE_REQUIRED_ERROR_CODE,
   ACCOUNT_SUSPENDED_ERROR_CODE,
+  API_KEY_EXPIRED_ERROR_CODE,
   RUN_NOT_FOUND_ERROR_CODE,
   RUN_BUDGET_EXHAUSTED_ERROR_CODE,
   RUN_BUDGET_NOT_RAISED_ERROR_CODE,
@@ -27,6 +28,7 @@ import {
   PUBLIC_SHARING_BLOCKED_ERROR_CODE,
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
   BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+  EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
 } from './apiErrorCodes';
 import { QUEST_ERROR_CODES } from './types/entities/SessionTypes';
 import { TTS_ERROR_CODES, ttsErrorResponseSchema } from './voiceGeneration';
@@ -45,6 +47,7 @@ import { SKILL_MARKET_IMPORT_ERROR_CODES, SKILL_MARKET_SUBMIT_ERROR_CODES } from
 import { PENDING_ACTION_ERROR_CODES } from './schemas/pendingActions';
 import { BRIEF_DECISION_ERROR_CODES, BRIEF_REPLY_ERROR_CODES } from './schemas/brief';
 import { SLACK_MESSAGE_ERROR_CODES } from './schemas/slackMessagesApi';
+import { VOICE_START_FORBIDDEN_ERROR_CODES, VOICE_START_UNAVAILABLE_ERROR_CODES } from './schemas/voiceApi';
 
 /**
  * The `satisfies readonly ApiErrorCode[]` on each narrowing tuple is what actually
@@ -89,6 +92,8 @@ describe('API_ERROR_CODES', () => {
       PENDING_ACTION_ERROR_CODES,
       BRIEF_REPLY_ERROR_CODES,
       BRIEF_DECISION_ERROR_CODES,
+      VOICE_START_FORBIDDEN_ERROR_CODES,
+      VOICE_START_UNAVAILABLE_ERROR_CODES,
     ];
     // API_KEY_USER_CAP_ERROR_CODE has no narrowing tuple; its emission is proven by userApiKeyService/__tests__/create.test.ts (the additionalInfo assertion).
     // AGENT_LIMIT_REACHED_ERROR_CODE likewise; proven by apps/client/server/agents/createAgent.test.ts.
@@ -106,6 +111,7 @@ describe('API_ERROR_CODES', () => {
     // DAILY_FREE_LIMIT_REACHED_ERROR_CODE likewise; proven by packages/server-utils/src/billing/freeTierDailyCapGate.test.ts.
     // UPGRADE_REQUIRED_ERROR_CODE likewise; proven by packages/server-utils/src/middlewares/clientVersionGate.test.ts.
     // ACCOUNT_SUSPENDED_ERROR_CODE likewise; proven by packages/server-utils/src/auth/assertAccountStateUsable.test.ts.
+    // API_KEY_EXPIRED_ERROR_CODE likewise; proven by apps/client/server/middlewares/apiKeyAuth.test.ts.
     // RUN_NOT_FOUND_ERROR_CODE likewise; proven by apps/client/server/chatCompletion/external/sseRoute.test.ts.
     // ORG_MODEL_NOT_ALLOWED_ERROR_CODE likewise; proven by services/src/llm/modelAdmission.test.ts.
     // ORG_TOOL_NOT_ALLOWED_ERROR_CODE likewise; proven by the ChatCompletionInvoke org tool policy test.
@@ -118,6 +124,8 @@ describe('API_ERROR_CODES', () => {
     // FUNCTION_REVIEW_REQUIRED_ERROR_CODE likewise; proven by apps/client/pages/api/v1/functions/__tests__/functions.routes.test.ts.
     // The publish policy codes (public/external sharing blocked, billing organization unavailable) likewise; proven by
     // apps/client/server/services/publish/organizationPolicy.test.ts.
+    // EXPOSURE_CEILING_EXCEEDED_ERROR_CODE likewise; proven by apps/client/server/skills/exposureCeiling.test.ts.
+    // 'platform_budget_exhausted' likewise; proven by services/src/dataLakeResearchService/researchBudget.test.ts.
     const emitted = new Set<string>([
       ...NARROWING_TUPLES.flat(),
       UNKNOWN_MODEL_ERROR_CODE,
@@ -137,6 +145,7 @@ describe('API_ERROR_CODES', () => {
       DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
       UPGRADE_REQUIRED_ERROR_CODE,
       ACCOUNT_SUSPENDED_ERROR_CODE,
+      API_KEY_EXPIRED_ERROR_CODE,
       RUN_NOT_FOUND_ERROR_CODE,
       ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
       ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
@@ -153,6 +162,8 @@ describe('API_ERROR_CODES', () => {
       PUBLIC_SHARING_BLOCKED_ERROR_CODE,
       EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
       BILLING_ORGANIZATION_UNAVAILABLE_ERROR_CODE,
+      EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
+      'platform_budget_exhausted',
     ]);
     expect(API_ERROR_CODES.filter(code => !emitted.has(code))).toEqual([]);
   });

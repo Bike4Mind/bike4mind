@@ -1,6 +1,9 @@
 import {
   ApiKeyScope,
   ARTIFACTS_DISABLED_ERROR,
+  ArtifactAccessLevelSchema,
+  ArtifactListSortBySchema,
+  ArtifactLiveStatusFilterSchema,
   ArtifactTypeSchema,
   queryBool,
   readExperimentalFeaturePreference,
@@ -13,8 +16,11 @@ import {
   artifactVersionRepository,
 } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
+import { artifactLiveStateReader, artifactSourceReader } from '@server/services/artifacts/artifactListReaders';
+import { artifactLibraryQuery } from '@server/services/artifacts/artifactLibraryQuery';
 import { baseApi } from '@server/middlewares/baseApi';
 import { respond } from '@server/utils/respond';
+import { artifactShareAudience, enforceExposureCeiling, requestExposureCeiling } from '@server/sharing/exposureCeiling';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveUserArtifactGate } from '@bike4mind/server-utils/utils/artifactGate';
 import { createArtifactSourceRefsGuard } from '@bike4mind/server-utils/utils/artifactSourceRefsGuards';
@@ -27,10 +33,11 @@ import qs from 'qs';
 const ListArtifactsSchema = z.object({
   limit: z.coerce.number().min(1).max(100).prefault(20),
   offset: z.coerce.number().min(0).prefault(0),
-  sortBy: z.enum(['type', 'title', 'createdAt', 'updatedAt']).prefault('createdAt'),
+  sortBy: ArtifactListSortBySchema.prefault('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).prefault('desc'),
   includeDeleted: queryBool,
-  type: z.string().optional(),
+  // Repeat the param to match any of several: `type=code&type=python`.
+  type: z.union([z.string(), z.array(z.string()).min(1)]).optional(),
   status: z.enum(['draft', 'review', 'published', 'archived']).optional(),
   visibility: z.enum(['private', 'project', 'organization', 'public']).optional(),
   projectId: z.string().optional(),
@@ -40,6 +47,11 @@ const ListArtifactsSchema = z.object({
   tags: z.array(z.string()).prefault([]),
   excludeTags: z.array(z.string()).prefault([]),
   search: z.string().optional(),
+  liveStatus: ArtifactLiveStatusFilterSchema.optional(),
+  access: z.union([ArtifactAccessLevelSchema, z.array(ArtifactAccessLevelSchema).min(1)]).optional(),
+  facets: queryBool,
+  // Merge in the live pages with no artifact row and order live first; the web library sends it.
+  includePages: queryBool,
 });
 
 const CreateArtifactSchema = z.object({
@@ -139,6 +151,9 @@ const handler = baseApi({
         db: {
           artifacts: artifactRepository as any,
         },
+        liveState: artifactLiveStateReader,
+        sources: artifactSourceReader,
+        library: artifactLibraryQuery,
       });
 
       return res.json(result);
@@ -164,6 +179,11 @@ const handler = baseApi({
       }
 
       const validatedData = CreateArtifactSchema.parse(req.body);
+      await enforceExposureCeiling(
+        requestExposureCeiling(req),
+        'Sharing this artifact',
+        artifactShareAudience(userId, validatedData)
+      );
 
       validatedData.organizationId = await resolveActiveOrg(req as Request, validatedData.organizationId);
 

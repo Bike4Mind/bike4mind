@@ -21,13 +21,15 @@ const GENERATE_RATE_LIMIT = 1;
 const ONE_MINUTE_MS = 60 * 1000;
 
 const SETTING_NAME = 'whatsNewHighlightsConfig';
+// The row lives outside the SettingKey registry (its value is an object), so IAdminSettings cannot type this filter.
+const SETTING_FILTER: Record<string, unknown> = { settingName: SETTING_NAME };
 
 const handler = adminApi({ adminPermissions: { POST: 'settings:manage' }, requiredScopes: [ApiKeyScope.ADMIN] })
   .use(rateLimit({ limit: GENERATE_RATE_LIMIT, windowMs: ONE_MINUTE_MS }))
   .post(async (req: Request, res: Response) => {
     try {
       // Get configuration
-      const setting = await AdminSettings.findOne({ settingName: SETTING_NAME });
+      const setting = await AdminSettings.findOne(SETTING_FILTER);
       const config = setting?.settingValue as
         | {
             enabled?: boolean;
@@ -130,7 +132,7 @@ const handler = adminApi({ adminPermissions: { POST: 'settings:manage' }, requir
 
       // Update settings with dispatch info
       await AdminSettings.findOneAndUpdate(
-        { settingName: SETTING_NAME },
+        SETTING_FILTER,
         {
           $set: {
             'settingValue.lastRunAt': new Date().toISOString(),

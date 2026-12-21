@@ -17,6 +17,7 @@ import {
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import { AdminPermissionAction } from './shared/MissingPermission';
+import { GearPromotionsList } from './GearPromotionsList';
 
 /**
  * Manage Gears - the ops override surface for the Gears progression system
@@ -451,6 +452,8 @@ const ManageGearsTab = () => {
           </Stack>
         </SettingsDraftProvider>
       </Box>
+
+      <GearPromotionsList />
     </Stack>
   );
 };

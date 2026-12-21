@@ -80,7 +80,9 @@ describe('sessionRepository voice holds', () => {
       sessionRepository.claimVoiceHold(id, startedAt),
     ]);
 
-    expect(results.filter(Boolean)).toEqual([{ billedCredits: null, payerId: null, apiKeyId: null }]);
+    expect(results.filter(Boolean)).toEqual([
+      { billedCredits: null, payerId: null, apiKeyId: null, minimumCredits: null },
+    ]);
     const after = await Session.findById(id).lean();
     expect(after).toMatchObject({ voiceReservedCredits: null, voiceSessionStartedAt: null });
   });
@@ -100,6 +102,7 @@ describe('sessionRepository voice holds', () => {
       billedCredits: 30,
       payerId: null,
       apiKeyId: null,
+      minimumCredits: null,
     });
     expect(await Session.findById(realtime).lean()).toMatchObject({
       voiceReservedCredits: null,
@@ -216,8 +219,32 @@ describe('sessionRepository voice holds', () => {
       billedCredits: null,
       payerId: 'payer-1',
       apiKeyId: null,
+      minimumCredits: null,
     });
     expect(await Session.findById(id).lean()).not.toHaveProperty('voiceHoldUserId');
+  });
+
+  it('opens an agent call not yet connected, and hands its minimum charge to the one claim', async () => {
+    const id = await seed('call', null, null);
+    const startedAt = minutesAgo(0);
+
+    await sessionRepository.openVoiceHold(id, null, {
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: startedAt,
+      realtime: false,
+      payerId: 'payer-1',
+      minimumCredits: 20,
+    });
+    // Only the call's first activity signal marks it connected, so time before it is never billed.
+    expect(await Session.findById(id).lean()).toMatchObject({ voiceConnectedAt: null, voiceMinimumCredits: 20 });
+
+    expect(await sessionRepository.claimVoiceHold(id, startedAt)).toEqual({
+      billedCredits: null,
+      payerId: 'payer-1',
+      apiKeyId: null,
+      minimumCredits: 20,
+    });
+    expect(await Session.findById(id).lean()).not.toHaveProperty('voiceMinimumCredits');
   });
 
   it('records the API key that opened a hold, and hands it to the one claim that settles it', async () => {
@@ -237,8 +264,36 @@ describe('sessionRepository voice holds', () => {
       billedCredits: 0,
       payerId: 'payer-1',
       apiKeyId: 'key-1',
+      minimumCredits: null,
     });
     expect(await Session.findById(id).lean()).not.toHaveProperty('voiceHoldApiKeyId');
+  });
+
+  it("stores the call's slot lease with its hold, drops it when a call without one opens over it, and clears it on claim", async () => {
+    const id = await seed('call', null, null);
+    const first = minutesAgo(1);
+    // No reserve (credits off), so this hold is never claimed before the next call opens over it.
+    await sessionRepository.openVoiceHold(id, null, {
+      voiceReservedCredits: null,
+      voiceSessionStartedAt: first,
+      realtime: false,
+      payerId: 'payer-1',
+      callSlotId: 'slot-1',
+    });
+    expect(await Session.findById(id).lean()).toMatchObject({ voiceCallSlotId: 'slot-1' });
+
+    const second = minutesAgo(0);
+    await sessionRepository.openVoiceHold(id, first, {
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: second,
+      realtime: false,
+      payerId: 'payer-1',
+    });
+    expect(await Session.findById(id).lean()).not.toHaveProperty('voiceCallSlotId');
+
+    await Session.updateOne({ _id: id }, { $set: { voiceCallSlotId: 'slot-2' } });
+    await sessionRepository.claimVoiceHold(id, second);
+    expect(await Session.findById(id).lean()).not.toHaveProperty('voiceCallSlotId');
   });
 
   it('drops the key of an unclaimed hold when a JWT call opens over it', async () => {

@@ -60,7 +60,9 @@ its `deepLink` (see below), else its `sessionId`. Which categories a user receiv
 ## Links
 
 `kit/links/DeepLinkRouter` (twin of the iOS router) maps Bike4Mind URLs to screens: `/notebooks/<id>` and
-`/sessions/<id>` open that chat, `/briefs/<id>` that brief, `/notebooks`, `/sessions` and the root the chats list.
+`/sessions/<id>` open that chat, `/briefs/<id>` that brief, `/briefs` the latest brief, `/media` the Studio gallery,
+`/settings` Settings, and `/notebooks`, `/sessions` and the root the chats list. The home-screen widgets open their
+screens through these links.
 Any other page opens in the browser. It accepts `https://app.bike4mind.com` links and links to the server the build talks
 to, since a push `deepLink` is built from that server's URL.
 

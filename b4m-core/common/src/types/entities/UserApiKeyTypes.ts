@@ -1,5 +1,6 @@
 import { IBaseRepository, IMongoDocument } from '.';
 import { CreditHolderType } from './CreditHolderTypes';
+import type { MonthlySpendMeter } from './MonthlySpendCapTypes';
 
 export enum ApiKeyScope {
   READ_NOTEBOOKS = 'notebooks:read',
@@ -50,6 +51,12 @@ export enum ApiKeyScope {
   OVERWATCH_INGEST_WRITE = 'overwatch-ingest:write',
   /** Server-to-server credit grants for partner games. Admin-provisioned only - never shown in user-facing key creation UI. */
   REWARDS_GRANT = 'rewards:grant',
+  /**
+   * Draft, preview, test and send Email Marketing campaigns to internal staff (pages/api/admin/email). Admin-provisioned
+   * only. The key acts with its owner's `email:manage` admin permission alone, never `email:send`, and any send it makes
+   * must reach an internal-only audience (campaignSendSafeguards.ts).
+   */
+  EMAIL_CAMPAIGNS_WRITE = 'email-campaigns:write',
   /** Authorizes only embedded-widget chat against the single agent the key is
    *  bound to (`agentId`). Like CC_BRIDGE, a leaked embed key has a narrow blast
    *  radius: it can talk to one agent from allow-listed origins, nothing else. */
@@ -60,20 +67,6 @@ export enum ApiKeyScope {
   HEARTH_READ = 'hearth:read',
   /** Append Hearth events, create channels, and advance actor cursors. */
   HEARTH_WRITE = 'hearth:write',
-  /**
-   * Read OptiHashi problems, runs, and run artifacts. Deliberately split from
-   * {@link OPTIHASHI_COMPUTE}: a key that only inspects results is structurally
-   * unable to start a billable solve, so an agent-held key can be handed the
-   * read half alone. Like every scope, it authorizes but never entitles - the
-   * OptiHashi entitlement check still runs and can refuse on its own.
-   */
-  OPTIHASHI_READ = 'optihashi:read',
-  /**
-   * Submit OptiHashi compute (solve/decompose/schedule) and cancel a run. This
-   * is the spend half of the OptiHashi pair: it commissions external compute
-   * that costs real money, so it is never implied by {@link OPTIHASHI_READ}.
-   */
-  OPTIHASHI_COMPUTE = 'optihashi:compute',
   /**
    * Read data lakes and their contents: list/browse lakes (including keyword search over
    * articles), read a lake's health, spend, batches, and access view. Split from
@@ -104,7 +97,7 @@ export enum ApiKeyScope {
    * RLM answer endpoint. Deliberately NOT suffixed `:read` - {@link DATALAKE_READ} feeds the
    * New-Key modal's "Read-only" preset (`s.value.endsWith(':read')`), and a key an operator mints
    * expecting that preset to be free must not auto-join a scope that commissions billable work.
-   * Mirrors {@link OPTIHASHI_COMPUTE}'s split from {@link OPTIHASHI_READ}. Never implied by
+   * Mirrors {@link BOB_RUN}'s split from {@link BOB_READ}. Never implied by
    * {@link DATALAKE_READ} or {@link DATALAKE_WRITE} - spend on a lake is opt-in on its own. The
    * implication runs the other way for gating purposes: a key holding only this scope also passes
    * {@link DATALAKE_READ}'s gate, because the RLM answer endpoint's in-REPL tools call back into
@@ -187,7 +180,7 @@ export enum ApiKeyScope {
    * Start a Bob site read, a two-site comparison or a re-check. This is the spend half of
    * the Bob pair: it spends the key owner's credits and publishes a report as them, so it
    * is never implied by {@link BOB_READ}, and it is deliberately unsuffixed so it stays out
-   * of the Read-only and Read & write presets, as {@link OPTIHASHI_COMPUTE} does. Nor does
+   * of the Read-only and Read & write presets, as {@link DATALAKE_QUERY} does. Nor does
    * it imply {@link BOB_READ} at this repository's scope gate.
    *
    * Authorizes without entitling, like {@link BOB_READ}: the gate that enforces it lives in
@@ -271,7 +264,7 @@ export const isWellFormedApiKeyScope = (value: unknown): value is ApiKeyScopeVal
 
 /**
  * Scopes bound to a single dedicated flow: bridge pairing, the embed widget,
- * Overwatch ingest, QA run ingest, release-note automation, skill reads, Slack posting, function calls. A key carrying ANY of these is *confined* and
+ * Overwatch ingest, QA run ingest, release-note automation, email campaigns, skill reads, Slack posting, function calls. A key carrying ANY of these is *confined* and
  * both ends of the system say the same thing about it in the same words:
  *  - at mint (createUserApiKey): a confined scope must be the key's only scope, so
  *    a confined key is never persisted alongside reach it would then lose;
@@ -288,6 +281,7 @@ export const CONFINED_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.SKILLS_READ,
   ApiKeyScope.RELEASE_NOTES_WRITE,
   ApiKeyScope.REWARDS_GRANT,
+  ApiKeyScope.EMAIL_CAMPAIGNS_WRITE,
   ApiKeyScope.SLACK_POST,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
@@ -319,15 +313,42 @@ export const MCP_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ME_READ,
   ApiKeyScope.READ_NOTEBOOKS,
   ApiKeyScope.READ_FILES,
+  ApiKeyScope.DATALAKE_READ,
+  ApiKeyScope.DATALAKE_QUERY,
   ApiKeyScope.ARTIFACTS_PUBLISH,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
   ApiKeyScope.AI_CHAT,
   ApiKeyScope.AI_GENERATE,
+  ApiKeyScope.SKILLS_WRITE,
+  ApiKeyScope.WRITE_NOTEBOOKS,
+  ApiKeyScope.WRITE_FILES,
+  ApiKeyScope.READ_PROJECTS,
+  ApiKeyScope.WRITE_PROJECTS,
+  ApiKeyScope.DATALAKE_WRITE,
+  ApiKeyScope.READ_AGENTS,
+  ApiKeyScope.BOB_READ,
+  ApiKeyScope.BOB_RUN,
 ];
 
-/** MCP scopes that spend credits, so the mint form leaves them unchecked until the minter opts in. */
-export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
+/**
+ * MCP scopes the mint form leaves unchecked, and a connector grant leaves out, until the minter opts in: `ai:*`
+ * spends credits, `skills:write` submits Skill Market versions that other people see, and the rest serve the MCP
+ * server's opt-in toolsets (b4m-core/mcp-server/src/toolsets.ts), which change or reveal more of the account.
+ */
+export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.AI_CHAT,
+  ApiKeyScope.AI_GENERATE,
+  ApiKeyScope.SKILLS_WRITE,
+  ApiKeyScope.WRITE_NOTEBOOKS,
+  ApiKeyScope.WRITE_FILES,
+  ApiKeyScope.READ_PROJECTS,
+  ApiKeyScope.WRITE_PROJECTS,
+  ApiKeyScope.DATALAKE_WRITE,
+  ApiKeyScope.READ_AGENTS,
+  ApiKeyScope.BOB_READ,
+  ApiKeyScope.BOB_RUN,
+];
 
 /** Scopes an MCP key must never hold. Documents intent and is asserted disjoint from {@link MCP_API_KEY_SCOPES}. */
 export const MCP_FORBIDDEN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
@@ -336,6 +357,23 @@ export const MCP_FORBIDDEN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.PERSONAS_MINT,
   ApiKeyScope.DATALAKE_SHARE,
 ];
+
+/**
+ * Scopes that spend no credits, so an owner without paid standing may hold them on an MCP key under the paid-only
+ * `apiKeyAccess` switch (apiKeyAccessGate.ts `resolveApiKeyAccessTier`). An allowlist: a scope added later needs paid
+ * standing until it is listed here on purpose.
+ */
+export const NON_SPENDING_API_KEY_SCOPES: readonly ApiKeyScope[] = [
+  ApiKeyScope.ME_READ,
+  ApiKeyScope.READ_NOTEBOOKS,
+  ApiKeyScope.READ_FILES,
+  ApiKeyScope.READ_PROJECTS,
+  ApiKeyScope.DATALAKE_READ,
+  ApiKeyScope.ARTIFACTS_PUBLISH,
+];
+
+export const isNonSpendingApiKeyScope = (scope: string): boolean =>
+  (NON_SPENDING_API_KEY_SCOPES as readonly string[]).includes(scope);
 
 /** Default lifetime of an MCP key when the minter sets no expiry. */
 export const MCP_API_KEY_DEFAULT_TTL_DAYS = 180;
@@ -377,14 +415,13 @@ const CUSTOMER_MINTED_CONFINED_SCOPES: readonly ApiKeyScope[] = [
 
 /**
  * Built-in scopes left out of the public API reference. An explicit list, not a rule: `admin:*`, the
- * confined integration scopes except the customer-minted `skills:read`, `slack:post`, `functions:invoke` and `functions:author`, and the `optihashi:*` family. Documentation only -
- * it never affects which scopes a key may hold or what the runtime accepts.
+ * confined integration scopes except the customer-minted `skills:read`, `slack:post`,
+ * `functions:invoke` and `functions:author`. Documentation only - it never affects which scopes a
+ * key may hold or what the runtime accepts.
  */
 export const UNDOCUMENTED_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ADMIN,
   ...CONFINED_API_KEY_SCOPES.filter(scope => !CUSTOMER_MINTED_CONFINED_SCOPES.includes(scope)),
-  ApiKeyScope.OPTIHASHI_READ,
-  ApiKeyScope.OPTIHASHI_COMPUTE,
 ];
 
 /**
@@ -414,6 +451,8 @@ export interface IUserApiKeyUsage {
    * via IUserApiKeyRepository.incrementSpend, never via updateUsage.
    */
   totalSpendCredits?: number;
+  /** This month's settled spend, the counter `monthlySpendCap` is enforced against. Written with totalSpendCredits. */
+  monthSpend?: MonthlySpendMeter;
 }
 
 export interface IUserApiKeyBaseline {
@@ -655,6 +694,11 @@ export interface IUserApiKey {
    */
   identifiedClientIds?: string[];
   /**
+   * Signed-in only: refuse anonymous (owner-paid) embed sessions and chats, so every turn is
+   * an identified one paid by the signed-in user. Absent or false = anonymous allowed.
+   */
+  identifiedOnly?: boolean;
+  /**
    * Lake ids this key is bound to for the manage-but-not-member session admission (see
    * `preauthorizedLakeIds` on the session, and its containment check at
    * pages/api/v1/sessions/index.ts). Admin-minted only; a key's presence in this list is not itself
@@ -677,6 +721,8 @@ export interface IUserApiKey {
    * scopes it holds. Chosen at mint (never inferred from the scope set) and not updatable.
    */
   explicitScopeOnly?: boolean;
+  /** When the expiry reminder for this key was claimed; set once so a re-run never emails twice. */
+  expiryReminderSentAt?: Date;
   /** Widest audience an `explicitScopeOnly` key may publish or share to. Set at mint by a session caller, never updatable. */
   exposureCeiling?: ApiKeyExposureCeiling;
   /** Optional white-label config for an embed key (see {@link IEmbedBranding}). */
@@ -687,6 +733,11 @@ export interface IUserApiKey {
    * `spendCap !== undefined`, never a truthy check.
    */
   spendCap?: number;
+  /**
+   * Monthly spend ceiling for an MCP key, in whole credits, set by the key's owner. Absent = uncapped.
+   * Enforced before work starts at every site that settles credits for the key (billing/keyMonthlySpendCap.ts).
+   */
+  monthlySpendCap?: number;
   /**
    * Lets a turn sent with this key continue when prompt moderation flags it for nothing but the
    * listed categories. Admin-set only, `select: false`, and absent from every read except
@@ -752,6 +803,12 @@ export type LegacyApiKeyCandidatePage = {
   ownerCount: number;
 };
 
+export type UserApiKeySpendState = Pick<IUserApiKey, 'userId' | 'name' | 'monthlySpendCap'> & {
+  monthSpend?: MonthlySpendMeter;
+  /** Set on an OAuth exchange key: its spend also counts against the (user, client) grant. */
+  oauthClientId?: string;
+};
+
 export interface IUserApiKeyRepository extends IBaseRepository<IUserApiKeyDocument> {
   /**
    * Active, unexpired, non-exchange keys that may still ride the legacy window, most recently
@@ -767,8 +824,15 @@ export interface IUserApiKeyRepository extends IBaseRepository<IUserApiKeyDocume
   /** Keys each user has created, deleted and revoked keys included; users with none are absent. */
   countCreatedByUserIds: (userIds: string[]) => Promise<Record<string, number>>;
   updateUsage: (id: string, usage: Partial<IUserApiKeyUsage>) => Promise<void>;
-  /** Atomically adds settled credits to `usage.totalSpendCredits`. No-op for non-finite or <= 0 amounts. */
-  incrementSpend: (id: string, credits: number) => Promise<void>;
+  /**
+   * Atomically adds settled credits to `usage.totalSpendCredits` and to the `usage.monthSpend` meter for
+   * `period` (rolling it over when it holds an earlier month). No-op for non-finite or <= 0 amounts.
+   */
+  incrementSpend: (id: string, credits: number, period?: string) => Promise<void>;
+  /** The fields a monthly cap pre-flight and the grant meter need; null when the key does not exist. */
+  findSpendState: (id: string) => Promise<UserApiKeySpendState | null>;
+  /** Sets the monthly ceiling; `null` clears it ($unset). */
+  setMonthlySpendCap: (id: string, monthlySpendCap: number | null) => Promise<void>;
   /** Sets the spend ceiling; `null` clears it ($unset), so the key becomes uncapped. */
   setSpendCap: (id: string, spendCap: number | null) => Promise<void>;
   /** Sets the prompt moderation exception; `null` clears it ($unset). */
@@ -803,6 +867,19 @@ export interface IUserApiKeyRepository extends IBaseRepository<IUserApiKeyDocume
    * revokeIfNotDisabled.
    */
   findDisabledByKeyPrefix?: (keyPrefix: string) => Promise<IUserApiKeyDocument[]>;
+  /** ACTIVE MCP keys whose `expiresAt` is after `now` and no later than `until` and that have no reminder claimed. */
+  findExpiringExplicitScopeOnly: (now: Date, until: Date) => Promise<IUserApiKeyDocument[]>;
+  /** Marks the expiry reminder claimed. True only for the one call that claimed it, so overlapping runs send once. */
+  claimExpiryReminder: (
+    id: string,
+    claimedAt: Date,
+    expectedExpiresAt: Date,
+    expectedUserId: string
+  ) => Promise<boolean>;
+  /** Undoes a claim after a failed send, only if it is still the one stamped `claimedAt`, so the next run retries. */
+  releaseExpiryReminder: (id: string, claimedAt: Date) => Promise<void>;
+  /** ACTIVE MCP keys under a prefix whose `expiresAt` has passed, so an expired key can be told how to renew. */
+  findExpiredExplicitScopeOnlyByKeyPrefix: (keyPrefix: string) => Promise<IUserApiKeyDocument[]>;
   deactivateAllByUserId: (userId: string) => Promise<void>;
   /**
    * Disables the key and stamps revokedAt/revokedBy/revokedReason, only if it is not already DISABLED.

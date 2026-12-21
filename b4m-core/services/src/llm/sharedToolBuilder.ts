@@ -93,6 +93,8 @@ export interface ToolBuilderDeps {
   sessionLakeScopeExplicit?: ToolContext['sessionLakeScopeExplicit'];
   /** libraryFlagForScope(session), forwarded to the tool context (see ToolContext.sessionIncludeLibraryFiles). */
   sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
+  sessionKbMaxSearches?: ToolContext['sessionKbMaxSearches'];
+  sessionKbMaxRetrieves?: ToolContext['sessionKbMaxRetrieves'];
   /** Pre-authorized lake ids, forwarded to the tool context (see ToolContext.sessionPreauthorizedLakeIds). */
   sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
   /** Followed lake ids, forwarded to the tool context (see ToolContext.followedLakeIds). */
@@ -425,6 +427,8 @@ export function buildSharedTools(
     sessionReaderConsentDatalakeTags,
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
+    sessionKbMaxSearches,
+    sessionKbMaxRetrieves,
     sessionPreauthorizedLakeIds,
     followedLakeIds,
     organizationId,
@@ -452,6 +456,8 @@ export function buildSharedTools(
       sessionReaderConsentDatalakeTags,
       sessionLakeScopeExplicit,
       sessionIncludeLibraryFiles,
+      sessionKbMaxSearches,
+      sessionKbMaxRetrieves,
       sessionPreauthorizedLakeIds,
       followedLakeIds,
       organizationId,

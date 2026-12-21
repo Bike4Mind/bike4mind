@@ -95,6 +95,8 @@ export const CreateDataLakeRequestInput = z.object({
   // an inferred flip: picking a Drive folder in the wizard IS the declaration, made in the same
   // request that creates the lake. Omitted means the Mongoose schema default ('curated') applies.
   origin: z.enum(DATA_LAKE_ORIGINS).optional(),
+  // Admin-only; the route refuses it for anyone else and passes the decision to the service.
+  ownerKind: z.literal('platform').optional(),
 });
 export type CreateDataLakeRequestInputType = z.infer<typeof CreateDataLakeRequestInput>;
 

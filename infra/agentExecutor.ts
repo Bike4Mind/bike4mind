@@ -15,7 +15,7 @@ import { imageProcessor } from './imageProcessor';
 import { mcpHandler } from './mcp';
 import { remoteMcpHandler } from './remoteMcp';
 import { searxngUrl } from './searxng';
-import { allSecrets, contributedSecretEnvironment, secrets } from './secrets';
+import { allSecrets, contributedSecretEnvironment } from './secrets';
 import { websocketApi } from './websocket';
 import { lambdaVpc } from './vpc';
 import { cdnUrlForLambdaEnv } from './router';
@@ -61,8 +61,6 @@ const SHARED_AGENT_EXECUTOR_CONFIG = {
     ...DEFAULT_LAMBDA_ENVIRONMENT,
     ...mailBodyEnvironment(appFilesBucket),
     ...TEST_GENERATION_PROVIDER_ENVIRONMENT,
-    // Read as plain env by a premium tool on the agent path, as on the chat path (infra/chatCompletion.ts).
-    OPTIHASHI_INSTANCE_SERVICE_TOKEN: secrets.OPTIHASHI_INSTANCE_SERVICE_TOKEN.value,
     // Personal sst dev stages serve files via the local proxy (apps/client/pages/api/app-files/serve); deployed stages use the real distribution.
     NEXT_PUBLIC_CDN_URL: cdnUrlForLambdaEnv(),
     // Internal SearXNG (infra/searxng.ts), only where it is deployed. The agent path's

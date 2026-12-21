@@ -3,7 +3,7 @@ import {
   apiAssignInviterPackage,
   apiCreateInviterPackage,
   apiCreateTestUser,
-  apiDeactivateGrantPackage,
+  apiDeleteTestGrantPackage,
   apiGetOtcCode,
   apiRevokeInviterAssignment,
 } from './helpers/api';
@@ -41,7 +41,7 @@ test.describe('Delegated invites', () => {
     const inviterId = (inviter.user.id || inviter.user._id) as string;
     const inviterAuth = { Authorization: `Bearer ${inviter.accessToken}` };
 
-    const pkg = await apiCreateInviterPackage(request, adminToken, `Partner prospect ${stamp}-${idSuffix}`);
+    const pkg = await apiCreateInviterPackage(request, adminToken, `E2E partner prospect ${stamp}-${idSuffix}`);
     let assignmentId: string | null = null;
     try {
       assignmentId = (await apiAssignInviterPackage(request, adminToken, inviterId, pkg.id)).id;
@@ -98,9 +98,7 @@ test.describe('Delegated invites', () => {
           console.warn(`Failed to revoke assignment ${assignmentId}:`, err);
         });
       }
-      await apiDeactivateGrantPackage(request, adminToken, pkg.id).catch(err => {
-        console.warn(`Failed to deactivate package ${pkg.id}:`, err);
-      });
+      await apiDeleteTestGrantPackage(request, pkg.id);
     }
   });
 });

@@ -3,7 +3,19 @@ import { z } from 'zod';
 import { ok, envelope } from './results';
 import { selectTools } from './register';
 import { defineTool } from './tool';
-import { parseToolsets, UnknownToolsetError } from './toolsets';
+import { DEFAULT_TOOLSETS, OPT_IN_TOOLSETS, parseToolsets, UnknownToolsetError } from './toolsets';
+
+const OPT_IN = [
+  'create',
+  'artifacts_write',
+  'notebook_admin',
+  'files',
+  'projects',
+  'functions',
+  'research',
+  'agents',
+  'bob',
+];
 
 const ids = (raw: Parameters<typeof parseToolsets>[0]) => [...parseToolsets(raw)].sort();
 
@@ -13,15 +25,33 @@ describe('parseToolsets', () => {
   });
   it('always includes jobs', () => expect(ids('about')).toEqual(['about', 'jobs']));
   it('handles all, default, empty and undefined', () => {
-    const all = ['about', 'account', 'chat', 'generate', 'jobs', 'live_artifacts'];
+    const defaults = [
+      'about',
+      'account',
+      'chat',
+      'generate',
+      'jobs',
+      'lakes',
+      'live_artifacts',
+      'notebooks',
+      'search_fetch',
+      'skills',
+    ];
+    const all = [...defaults, ...OPT_IN].sort();
     expect(ids('all')).toEqual(all);
-    expect(ids('default')).toEqual(all);
+    expect(ids('default')).toEqual(defaults);
     expect([...parseToolsets('all', [])].sort()).toEqual(all);
     expect([...parseToolsets('default', [])]).toEqual(['jobs']);
     expect([...parseToolsets('', [])]).toEqual(['jobs']);
-    expect(ids('')).toEqual(all);
-    expect(ids(undefined)).toEqual(all);
+    expect(ids('')).toEqual(defaults);
+    expect(ids(undefined)).toEqual(defaults);
     expect(ids('live_artifacts')).toEqual(['jobs', 'live_artifacts']);
+  });
+  it('enables an opt-in toolset only when named or with all', () => {
+    expect(OPT_IN_TOOLSETS).toEqual(OPT_IN);
+    expect(OPT_IN.filter(id => DEFAULT_TOOLSETS.includes(id))).toEqual([]);
+    expect(ids('files')).toEqual(['files', 'jobs']);
+    expect(ids('default,files,research')).toContain('research');
   });
   it('accepts a repeated query param as an array', () => expect(ids(['about', 'jobs'])).toEqual(['about', 'jobs']));
   it('throws a typed error naming the valid ids', () => {

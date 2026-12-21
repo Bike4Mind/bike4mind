@@ -37,6 +37,8 @@ const h = vi.hoisted(() => {
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: h.api }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
+  useWorkBenchStore: (selector: (state: { sessionStates: Record<string, { hydrated: boolean }> }) => unknown) =>
+    selector({ sessionStates: {} }),
   useSessions: () => ({ currentSession: { id: SESSION_ID }, currentSessionId: SESSION_ID }),
   useWorkBenchFiles: () => [],
   useSystemPromptFiles: () => ({ systemFiles: [] }),

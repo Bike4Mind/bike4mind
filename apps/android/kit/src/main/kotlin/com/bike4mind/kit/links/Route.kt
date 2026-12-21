@@ -12,6 +12,19 @@ sealed interface Route {
 
     data class Brief(val briefId: String) : Route
 
+    /** The latest brief, whose decisions section lists what waits on the user. */
+    data object LatestBrief : Route
+
+    /** The Studio gallery. */
+    data object Studio : Route
+
+    data object Settings : Route
+
+    /** The data lakes list. */
+    data object Lakes : Route
+
+    data class Lake(val lakeId: String) : Route
+
     /** A Bike4Mind page with no native screen: opened in the browser rather than dropped. */
     data class Web(val url: String) : Route
 

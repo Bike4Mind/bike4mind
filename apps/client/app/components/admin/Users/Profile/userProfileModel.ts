@@ -163,6 +163,11 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
     label: 'Manage organizations',
     description: 'Create organizations, manage their membership and administer Spaces.',
   },
+  'identity:manage': {
+    label: 'Manage identity',
+    description:
+      'View identity providers, OAuth clients and partner signup rules, edit existing OAuth clients and rotate their secrets, and create or edit partner signup rules that grant no credits, subscription, package or organization.',
+  },
   'credits:self_grant': {
     label: 'Self-grant credits',
     description: 'Add credits to their own account without a second admin approving. Super Admins hold it.',
@@ -170,5 +175,14 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
   'credits:approve_self_grant': {
     label: 'Approve self-grants',
     description: 'Approve credits another admin adds to their own account. Super Admins hold it.',
+  },
+  'email:manage': {
+    label: 'Manage email campaigns',
+    description:
+      'Create and edit email templates and campaigns, preview audiences, send tests and send to internal staff. An email campaigns API key acts with this permission.',
+  },
+  'email:send': {
+    label: 'Send email campaigns',
+    description: 'Send email campaigns to any audience, after typing the recipient count to confirm.',
   },
 };

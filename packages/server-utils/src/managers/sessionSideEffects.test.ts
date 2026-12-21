@@ -20,8 +20,9 @@ vi.mock('@bike4mind/utils/ws/ClientMessageSender', () => ({
 vi.mock('@bike4mind/database/models/social/ConnectionModel', () => ({ Connection: { __model: 'Connection' } }));
 vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRepository: { createActivity } }));
 
-vi.mock('@bike4mind/common', () => ({
+vi.mock('@bike4mind/common', async importOriginal => ({
   SessionEvents: { CREATE_SESSION: 'session.create' },
+  isTemporarySession: (await importOriginal<typeof import('@bike4mind/common')>()).isTemporarySession,
   ProjectEvents: { ADD_SESSION: 'project.addSession' },
   // Faithful stub of the real helper: shallow copy minus server-owned fields.
   redactSessionForClient: (s: Record<string, unknown> | null | undefined) => {
@@ -122,6 +123,14 @@ describe('sessionSideEffects', () => {
         },
         { ability }
       );
+    });
+
+    it('leaves out the name of a temporary session, which outlives the chat in the analytics log', async () => {
+      await logSessionCreatedEvent(
+        'user-1',
+        mockSession({ id: 's1', name: 'my first prompt', retentionMode: 'temporary' })
+      );
+      expect(logEvent.mock.calls[0][0].metadata.sessionName).toBe('');
     });
 
     it('defaults knowledgeIds and agentIds to empty arrays when absent', async () => {

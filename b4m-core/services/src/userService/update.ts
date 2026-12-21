@@ -5,7 +5,9 @@ import {
   IUserDocument,
   IUserPreferences,
   IUserRepository,
+  isTextSize,
   PushNotificationPreferencesSchema,
+  TEXT_SIZES,
   USERNAME_RULES_MESSAGE,
   usernameSchema,
 } from '@bike4mind/common';
@@ -30,6 +32,16 @@ export const updateUserSchema = z.object({
   preferredContact: z.string().nullable().optional(),
   preferredVoice: z.string().nullable().optional(),
   voiceOverrideId: z.string().nullable().optional(),
+  preferredRealtimeVoice: z.string().max(64).nullable().optional(),
+  // Same character set the client's cleanSpokenName keeps, so a name cannot carry markup or instructions
+  // into the call agent's context.
+  assistantName: z
+    .string()
+    .trim()
+    .max(40)
+    .regex(/^[\p{L}\p{N} '.\u2019-]*$/u)
+    .nullable()
+    .optional(),
   voiceSystemPromptOverride: z.string().nullable().optional(),
   preferredReasoningEffort: z.enum(['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh']).nullable().optional(),
   tshirtSize: z.string().nullable().optional(),
@@ -103,6 +115,10 @@ export const updateUserSchema = z.object({
       showSplashCards: z.boolean().optional(),
       desktopPromoDismissed: z.boolean().optional(),
       promptCacheTtl: z.enum(['5m', '1h']).optional(),
+      textSize: z
+        .number()
+        .refine(isTextSize, { message: `textSize must be one of ${TEXT_SIZES.join(', ')}` })
+        .optional(),
       pushNotifications: PushNotificationPreferencesSchema.optional(),
     })
     .nullable()

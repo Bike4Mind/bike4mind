@@ -5,21 +5,30 @@ import { join } from 'node:path';
 import type { IpcMain } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC_CHANNELS } from '@shared/ipc';
+import { markdownToDocx } from './markdownToDocx';
 import { ComposerDraftStore } from './ComposerDraftStore';
 import { registerComposerDraftsIpc, SESSION_ID_MAX_LENGTH } from './composerDraftsIpc';
 import { LocalContextPreference } from './LocalContextPreference';
 import { registerLocalContextIpc } from './localContextIpc';
 import { inheritancePolicy } from '@shared/orchestration';
 import { registerOrchestrationIpc } from './orchestrationIpc';
-import type { ChatSession, ChatSessionExportResult, ChatSessionSummary } from '@shared/chat';
+import type { ChatReplyExportResult, ChatSession, ChatSessionExportResult, ChatSessionSummary } from '@shared/chat';
+import { withSourcesBlock } from '@shared/replySources';
+import { numberTurnSources } from '@shared/webSearch';
 import { registerSessionCreateIpc, type SessionCreation } from './sessionCreateIpc';
 import { registerSessionExportIpc } from './sessionExportIpc';
+import { readZipEntry } from './zipEntry.testUtil';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { SIDEBAR_SESSION_ID_MAX_LENGTH } from '@shared/sidebarSections';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
 import type { SidebarSectionStore } from './SidebarSectionStore';
 import { SpawnLocationPreference } from './SpawnLocationPreference';
 import { registerSpawnLocationIpc } from './spawnLocationIpc';
+
+vi.mock('./markdownToDocx', async importOriginal => {
+  const actual = await importOriginal<typeof import('./markdownToDocx')>();
+  return { ...actual, markdownToDocx: vi.fn(actual.markdownToDocx) };
+});
 
 describe('composerDraftsIpc', () => {
   type Handler = Parameters<IpcMain['handle']>[1];
@@ -225,13 +234,29 @@ describe('sessionExportIpc', () => {
     messages: [{ id: 'm1', role: 'user', content: 'hello there', createdAt: '2026-10-01T00:00:00.000Z' }],
   } as unknown as ChatSession;
 
+  const FETCH = { name: 'web_fetch', status: 'done', preview: 'Source [1]: https://www.example.com/a\nBody' };
+  const REPLY_SESSION = {
+    ...SESSION,
+    id: 'session-2',
+    messages: [
+      ...SESSION.messages,
+      { id: 'r1', role: 'assistant', content: 'Fast [1].', toolCalls: [FETCH], createdAt: '2026-10-01T00:00:01.000Z' },
+      { id: 'r2', role: 'assistant', content: '# Plain\n\n- one', createdAt: '2026-10-01T00:00:02.000Z' },
+      { id: 'r3', role: 'assistant', content: '  \n', createdAt: '2026-10-01T00:00:03.000Z' },
+    ],
+  } as unknown as ChatSession;
+
   async function setup() {
     const directory = await mkdtemp(join(tmpdir(), 'b4m-session-export-'));
     const deps = {
-      sessions: { get: vi.fn(async (id: string) => (id === SESSION.id ? SESSION : null)) },
+      sessions: {
+        get: vi.fn(async (id: string) => [SESSION, REPLY_SESSION].find(session => session.id === id) ?? null),
+      },
       pickSavePath: vi.fn(async (_sender: unknown, _options: unknown): Promise<string | null> => null),
-      writeFile: vi.fn(async (_path: string, _content: string) => {}),
+      writeFile: vi.fn(async (_path: string, _content: string | Buffer) => {}),
       downloadsDirectory: () => join(directory, 'Downloads'),
+      reveal: vi.fn((_path: string) => {}),
+      logError: vi.fn((_message: string, _error: unknown) => {}),
     };
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     registerSessionExportIpc(
@@ -241,9 +266,22 @@ describe('sessionExportIpc', () => {
       },
       deps
     );
-    const exportSession = (sessionId: unknown) =>
-      handlers.get(IPC_CHANNELS.chatExportSession)!({ sender: {} }, sessionId) as Promise<ChatSessionExportResult>;
-    return { directory, deps, exportSession };
+    const exportSession = (sessionId: unknown, format: unknown = 'md') =>
+      handlers.get(IPC_CHANNELS.chatExportSession)!(
+        { sender: {} },
+        sessionId,
+        format
+      ) as Promise<ChatSessionExportResult>;
+    const revealExport = (path: unknown) => handlers.get(IPC_CHANNELS.chatRevealExport)!({}, path) as void;
+    const sessionMarkdown = (sessionId: unknown) =>
+      handlers.get(IPC_CHANNELS.chatSessionMarkdown)!({}, sessionId) as Promise<string>;
+    const exportReply = (sessionId: unknown, messageId: unknown) =>
+      handlers.get(IPC_CHANNELS.chatExportReply)!(
+        { sender: {} },
+        sessionId,
+        messageId
+      ) as Promise<ChatReplyExportResult>;
+    return { directory, deps, exportSession, exportReply, revealExport, sessionMarkdown };
   }
 
   describe('chat:export-session', () => {
@@ -252,52 +290,234 @@ describe('sessionExportIpc', () => {
       ctx = await setup();
     });
 
-    it('offers a sanitized .md name in Downloads with both formats', async () => {
-      await ctx.exportSession(SESSION.id);
-      expect(ctx.deps.pickSavePath).toHaveBeenCalledWith(expect.anything(), {
-        defaultPath: join(ctx.directory, 'Downloads', 'A-B notes.md'),
-        filters: [
-          { name: 'Markdown', extensions: ['md'] },
-          { name: 'JSON', extensions: ['json'] },
-        ],
-      });
-    });
+    it.each([
+      ['docx', 'Word document'],
+      ['html', 'Web page'],
+      ['md', 'Markdown'],
+      ['txt', 'Plain text'],
+      ['json', 'JSON'],
+    ] as const)(
+      'offers only the %s filter, a sanitized name in Downloads and a titled dialog',
+      async (format, name) => {
+        await ctx.exportSession(SESSION.id, format);
+        expect(ctx.deps.pickSavePath).toHaveBeenCalledWith(expect.anything(), {
+          title: 'Export "A/B notes"',
+          defaultPath: join(ctx.directory, 'Downloads', `A-B notes.${format}`),
+          filters: [{ name, extensions: [format] }],
+        });
+      }
+    );
 
     it('writes nothing and reports not saved when the dialog is cancelled', async () => {
       await expect(ctx.exportSession(SESSION.id)).resolves.toEqual({ saved: false });
       expect(ctx.deps.writeFile).not.toHaveBeenCalled();
     });
 
-    it('writes the stored record as JSON for a .json path', async () => {
-      const path = join(ctx.directory, 'out.JSON');
-      ctx.deps.pickSavePath.mockResolvedValueOnce(path);
-      ctx.deps.writeFile.mockImplementationOnce(async (to, content) => {
-        const { writeFile } = await import('node:fs/promises');
-        await writeFile(to, content, 'utf8');
-      });
-      await expect(ctx.exportSession(SESSION.id)).resolves.toEqual({ saved: true, path });
-      expect(JSON.parse(await readFile(path, 'utf8'))).toEqual(SESSION);
+    it('writes the renderer view of the record as JSON', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/out.json');
+      await expect(ctx.exportSession(SESSION.id, 'json')).resolves.toEqual({ saved: true, path: '/x/out.json' });
+      const [, content] = ctx.deps.writeFile.mock.calls[0];
+      expect(JSON.parse(content as string)).toEqual(SESSION);
     });
 
-    it('writes Markdown for a .md path and for any other extension', async () => {
-      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/notes.md').mockResolvedValueOnce('/x/notes.txt');
-      await ctx.exportSession(SESSION.id);
-      await ctx.exportSession(SESSION.id);
-      for (const [, content] of ctx.deps.writeFile.mock.calls) {
-        expect(content.startsWith('# A/B notes\n')).toBe(true);
-        expect(content).toContain('## User\n\nhello there');
-      }
+    it('writes Markdown and plain text as strings, HTML as a page, and Word as a zip', async () => {
+      ctx.deps.pickSavePath.mockResolvedValue('/x/out');
+      await ctx.exportSession(SESSION.id, 'md');
+      await ctx.exportSession(SESSION.id, 'txt');
+      await ctx.exportSession(SESSION.id, 'html');
+      await ctx.exportSession(SESSION.id, 'docx');
+      const [md, txt, html, docx] = ctx.deps.writeFile.mock.calls.map(([, content]) => content);
+      expect((md as string).startsWith('# A/B notes\n')).toBe(true);
+      expect(md).toContain('## User\n\nhello there');
+      expect(txt).toContain('A/B notes\n\nCreated 2026-10-01');
+      expect(txt).not.toContain('#');
+      expect(html).toContain('<h1>A/B notes</h1>');
+      expect(html).toContain('<p>hello there</p>');
+      expect(Buffer.isBuffer(docx)).toBe(true);
+      expect((docx as Buffer).subarray(0, 2).toString()).toBe('PK');
     });
 
-    it('rejects an unknown session, a malformed id, and a failed write', async () => {
+    it('rejects an unknown session, a malformed id, an unknown format, and a failed write', async () => {
       await expect(ctx.exportSession('missing')).rejects.toThrow('no longer exists');
       await expect(ctx.exportSession(42)).rejects.toThrow('Not a notebook id');
       await expect(ctx.exportSession('../etc')).rejects.toThrow('Not a notebook id');
+      await expect(ctx.exportSession(SESSION.id, 'pdf')).rejects.toThrow('Not an export format');
+      await expect(ctx.exportSession(SESSION.id, null)).rejects.toThrow('Not an export format');
       expect(ctx.deps.pickSavePath).not.toHaveBeenCalled();
 
       ctx.deps.pickSavePath.mockResolvedValueOnce('/x/notes.md');
       ctx.deps.writeFile.mockRejectedValueOnce(new Error('disk full'));
       await expect(ctx.exportSession(SESSION.id)).rejects.toThrow('disk full');
+    });
+  });
+
+  describe('chat:export-reply', () => {
+    let ctx: Awaited<ReturnType<typeof setup>>;
+    beforeEach(async () => {
+      ctx = await setup();
+    });
+
+    it.each([
+      ['a bad session id', '../x', 'r1', 'Not a notebook id.'],
+      ['a non-string message id', 'session-2', 7, 'Not a message id.'],
+      ['an empty message id', 'session-2', '', 'Not a message id.'],
+      ['an oversize message id', 'session-2', 'r'.repeat(201), 'Not a message id.'],
+      ['an unknown session', 'session-9', 'r1', 'That notebook no longer exists.'],
+      ['an unknown message', 'session-2', 'nope', 'Not a reply in this notebook.'],
+      ['a user message', 'session-2', 'm1', 'Not a reply in this notebook.'],
+      ['an empty reply', 'session-2', 'r3', 'That reply is empty.'],
+    ])('rejects %s without opening a dialog', async (_case, sessionId, messageId, message) => {
+      await expect(ctx.exportReply(sessionId, messageId)).rejects.toThrow(message);
+      expect(ctx.deps.pickSavePath).not.toHaveBeenCalled();
+      expect(ctx.deps.logError).toHaveBeenCalledOnce();
+    });
+
+    it('logs a store read or save dialog that throws before anything is written', async () => {
+      ctx.deps.sessions.get.mockRejectedValueOnce(new Error('store unreadable'));
+      await expect(ctx.exportReply('session-2', 'r1')).rejects.toThrow('store unreadable');
+      ctx.deps.pickSavePath.mockRejectedValueOnce(new Error('no window'));
+      await expect(ctx.exportReply('session-2', 'r1')).rejects.toThrow('no window');
+      expect(ctx.deps.logError).toHaveBeenCalledTimes(2);
+      expect(ctx.deps.writeFile).not.toHaveBeenCalled();
+    });
+
+    it('offers Markdown then Word under a reply name in Downloads', async () => {
+      await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: false });
+      expect(ctx.deps.writeFile).not.toHaveBeenCalled();
+      expect(ctx.deps.pickSavePath).toHaveBeenCalledWith(expect.anything(), {
+        title: 'Export reply',
+        defaultPath: join(ctx.directory, 'Downloads', 'A-B notes - reply.md'),
+        filters: [
+          { name: 'Markdown', extensions: ['md'] },
+          { name: 'Word document', extensions: ['docx'] },
+        ],
+      });
+    });
+
+    it('writes the Copy text, Sources block included, to a .md path and makes it revealable', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/reply.md');
+      await expect(ctx.exportReply('session-2', 'r1')).resolves.toEqual({ saved: true, path: '/x/reply.md' });
+      const [path, content] = ctx.deps.writeFile.mock.calls[0];
+      expect(path).toBe('/x/reply.md');
+      expect(content).toBe(withSourcesBlock('Fast [1].', numberTurnSources([FETCH])));
+      expect(content).toContain('\n\nSources:\n[1] ');
+      ctx.revealExport('/x/reply.md');
+      expect(ctx.deps.reveal).toHaveBeenCalledWith('/x/reply.md');
+    });
+
+    it('writes an uncited reply as its plain content', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/plain.md');
+      await ctx.exportReply('session-2', 'r2');
+      expect(ctx.deps.writeFile.mock.calls[0][1]).toBe('# Plain\n\n- one');
+    });
+
+    it('writes Word for a .DOCX path, keeping the picked name', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/Reply.DOCX');
+      await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: true, path: '/x/Reply.DOCX' });
+      const [path, content] = ctx.deps.writeFile.mock.calls[0];
+      expect(path).toBe('/x/Reply.DOCX');
+      expect(Buffer.isBuffer(content)).toBe(true);
+      expect((content as Buffer).subarray(0, 2).toString()).toBe('PK');
+    });
+
+    it('carries the Sources block into a cited reply saved as Word', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/cited.docx');
+      await ctx.exportReply('session-2', 'r1');
+      const xml = readZipEntry(ctx.deps.writeFile.mock.calls[0][1] as Buffer, 'word/document.xml');
+      expect(xml).toContain('Sources:');
+      expect(xml).toContain('https://www.example.com/a');
+    });
+
+    it('saves Markdown for a path with another or no extension', async () => {
+      for (const path of ['/x/reply.txt', '/x/reply']) {
+        ctx.deps.pickSavePath.mockResolvedValueOnce(path);
+        await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: true, path });
+      }
+      expect(ctx.deps.writeFile.mock.calls.map(call => call[1])).toEqual(['# Plain\n\n- one', '# Plain\n\n- one']);
+    });
+
+    it('reports a Markdown write failure as failed md', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/reply.md');
+      ctx.deps.writeFile.mockRejectedValueOnce(new Error('disk full'));
+      await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: false, failed: 'md' });
+      expect(ctx.deps.logError).toHaveBeenCalledOnce();
+    });
+
+    it('shares the revealable-path limit with session exports', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/reply.md');
+      await ctx.exportReply('session-2', 'r2');
+      for (let index = 0; index < 20; index += 1) {
+        ctx.deps.pickSavePath.mockResolvedValueOnce(`/x/${index}.md`);
+        await ctx.exportSession(SESSION.id);
+      }
+      expect(() => ctx.revealExport('/x/reply.md')).toThrow('Not an exported file');
+    });
+
+    it('reports a docx failure and writes nothing when the converter throws', async () => {
+      vi.mocked(markdownToDocx).mockRejectedValueOnce(new Error('bad zip'));
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/reply.docx');
+      await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: false, failed: 'docx' });
+      expect(ctx.deps.writeFile).not.toHaveBeenCalled();
+      expect(ctx.deps.logError).toHaveBeenCalledOnce();
+    });
+
+    it('reports the failed format and logs when the write throws', async () => {
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/reply.docx');
+      ctx.deps.writeFile.mockRejectedValueOnce(new Error('disk full'));
+      await expect(ctx.exportReply('session-2', 'r2')).resolves.toEqual({ saved: false, failed: 'docx' });
+      expect(ctx.deps.logError).toHaveBeenCalledOnce();
+      expect(() => ctx.revealExport('/x/reply.docx')).toThrow();
+    });
+  });
+
+  describe('chat:reveal-export', () => {
+    it('reveals a path this handler saved and refuses any other', async () => {
+      const ctx = await setup();
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/notes.md');
+      await ctx.exportSession(SESSION.id);
+      ctx.revealExport('/x/notes.md');
+      expect(ctx.deps.reveal).toHaveBeenCalledWith('/x/notes.md');
+      expect(() => ctx.revealExport('/etc/passwd')).toThrow('Not an exported file');
+      expect(() => ctx.revealExport(7)).toThrow('Not an exported file');
+      expect(ctx.deps.reveal).toHaveBeenCalledTimes(1);
+    });
+
+    it('forgets the oldest saved paths past its limit', async () => {
+      const ctx = await setup();
+      for (let index = 0; index < 21; index += 1) {
+        ctx.deps.pickSavePath.mockResolvedValueOnce(`/x/${index}.md`);
+        await ctx.exportSession(SESSION.id);
+      }
+      expect(() => ctx.revealExport('/x/0.md')).toThrow('Not an exported file');
+      ctx.revealExport('/x/20.md');
+      expect(ctx.deps.reveal).toHaveBeenCalledWith('/x/20.md');
+    });
+    it('treats a path saved again as the newest', async () => {
+      const ctx = await setup();
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/0.md');
+      await ctx.exportSession(SESSION.id);
+      for (let index = 1; index < 20; index += 1) {
+        ctx.deps.pickSavePath.mockResolvedValueOnce(`/x/${index}.md`);
+        await ctx.exportSession(SESSION.id);
+      }
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/0.md');
+      await ctx.exportSession(SESSION.id);
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/20.md');
+      await ctx.exportSession(SESSION.id);
+      ctx.revealExport('/x/0.md');
+      expect(ctx.deps.reveal).toHaveBeenCalledWith('/x/0.md');
+      expect(() => ctx.revealExport('/x/1.md')).toThrow('Not an exported file');
+    });
+  });
+
+  describe('chat:session-markdown', () => {
+    it('returns the same Markdown the .md export writes', async () => {
+      const ctx = await setup();
+      ctx.deps.pickSavePath.mockResolvedValueOnce('/x/notes.md');
+      await ctx.exportSession(SESSION.id, 'md');
+      await expect(ctx.sessionMarkdown(SESSION.id)).resolves.toBe(ctx.deps.writeFile.mock.calls[0][1]);
+      await expect(ctx.sessionMarkdown('missing')).rejects.toThrow('no longer exists');
+      await expect(ctx.sessionMarkdown('../etc')).rejects.toThrow('Not a notebook id');
     });
   });
 });

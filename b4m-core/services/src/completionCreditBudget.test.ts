@@ -133,6 +133,20 @@ describe('gateEveryRound', () => {
     expect(backend.sent.map(o => o.maxTokens)).toEqual([100, 99, 98]);
   });
 
+  it('transparently forwards recursive tool history and opaque future completion arguments', async () => {
+    const history = [{ name: 'lookup', success: false }];
+    const opaque = Symbol('server-state');
+    const complete = vi.fn(async (..._args: unknown[]) => {});
+    const backend = { currentModel: 'm', complete } as unknown as ICompletionBackend;
+    const gated = gateEveryRound(backend, async (_messages, options) => ({ ...options, maxTokens: 12 }));
+    const invoke = gated.complete as (...args: [...Parameters<Complete>, ...unknown[]]) => Promise<void>;
+    const callback = vi.fn();
+    await invoke.call(gated, 'm', [], { maxTokens: 99 }, callback, history, opaque);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(complete.mock.calls[0]).toEqual(['m', [], { maxTokens: 12 }, callback, history, opaque]);
+    expect(complete.mock.contexts[0]).toBe(gated);
+  });
+
   it('ends the turn without calling the model when the gate returns null', async () => {
     const backend = new LoopingBackend(5);
     const callback = vi.fn();

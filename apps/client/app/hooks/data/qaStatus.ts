@@ -5,6 +5,7 @@
 import { statusPathTarget } from '@bike4mind/common/status';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type {
+  QaDayTotal,
   QaDiffTest,
   QaE2eStats,
   QaFacets,
@@ -27,6 +28,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { rangeInstants, resolveRange } from '@client/app/components/QaStatus/dateRange';
 
 export type {
+  QaDayTotal,
   QaDiffTest,
   QaE2eStats,
   QaFacets,
@@ -52,6 +54,8 @@ export interface QaStatusSearch {
   tenant?: string;
   env?: string;
   branch?: string;
+  /** Exact run trigger, e.g. "Run via Schedule". */
+  trigger?: string;
   /** Inclusive local days, YYYY-MM-DD; see components/QaStatus/dateRange.ts. */
   from?: string;
   to?: string;
@@ -66,7 +70,7 @@ export function hasQaSearchKeys(search: Record<string, unknown>): boolean {
 
 export function parseQaStatusSearch(search: Record<string, unknown>): QaStatusSearch {
   const out: QaStatusSearch = {};
-  for (const key of ['product', 'tenant', 'env', 'branch', 'from', 'to'] as const) {
+  for (const key of ['product', 'tenant', 'env', 'branch', 'trigger', 'from', 'to'] as const) {
     const value = search[key];
     if (typeof value === 'string' && value) out[key] = value;
   }
@@ -82,6 +86,7 @@ function filterParams(search: QaStatusSearch): Record<string, string> {
   };
   if (search.tenant) params.tenant = search.tenant;
   if (search.env) params.env = search.env;
+  if (search.trigger) params.trigger = search.trigger;
   return params;
 }
 
@@ -115,17 +120,21 @@ export function useQaSummary(search: QaStatusSearch) {
 
 export function useQaRuns(search: QaStatusSearch) {
   const params = filterParams(search);
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return useInfiniteQuery({
-    queryKey: ['qa-runs', params],
+    queryKey: ['qa-runs', params, timeZone],
     enabled: Boolean(search.product),
-    initialPageParam: undefined as string | undefined,
+    initialPageParam: undefined as { before: string; beforeId?: string } | undefined,
     queryFn: async ({ pageParam }) =>
       (
         await api.get<QaRunPage>('/api/admin/qa/runs', {
-          params: { ...params, ...(pageParam ? { before: pageParam } : {}) },
+          params: { ...params, ...(pageParam ?? { tz: timeZone }) },
         })
       ).data,
-    getNextPageParam: last => last.nextBefore,
+    getNextPageParam: last =>
+      last.nextBefore
+        ? { before: last.nextBefore, ...(last.nextBeforeId ? { beforeId: last.nextBeforeId } : {}) }
+        : undefined,
   });
 }
 

@@ -74,6 +74,7 @@ export interface QuestHandle<Ack> {
 }
 
 export type CompletionStreamEvent = Schemas['createCompletionResponse200'];
+export type TurnStreamEvent = Schemas['createSessionTurnResponse200'];
 
 type AudioOperation = 'synthesizeSpeech' | 'generateMusic' | 'generateSoundEffect';
 
@@ -244,6 +245,35 @@ export function createClient(options: ClientOptions) {
     return result;
   }
 
+  async function* sseEvents<E extends { type: string }>(
+    path: string,
+    body: unknown,
+    opts: { signal?: AbortSignal; headers?: Record<string, string>; redirect?: RequestInit['redirect'] }
+  ): AsyncGenerator<E> {
+    const response = await send('POST', path, {
+      body,
+      signal: opts.signal,
+      headers: { accept: 'text/event-stream', ...opts.headers },
+      redirect: opts.redirect,
+    });
+    if (!response.body) return;
+    let sawDone = false;
+    let sawError = false;
+    for await (const data of parseSse(response.body, opts.signal, () => {
+      sawDone = true;
+    })) {
+      let event: E;
+      try {
+        event = JSON.parse(data) as E;
+      } catch {
+        continue;
+      }
+      if (event.type === 'error') sawError = true;
+      yield event;
+    }
+    if (!sawDone && !sawError) throw new B4mStreamEndedError();
+  }
+
   return {
     call,
     raw,
@@ -254,34 +284,31 @@ export function createClient(options: ClientOptions) {
      * error event throws. `url` overrides the path: an absolute http(s) URL is used as-is, anything else is joined
      * under `baseUrl`. An absolute `url` receives the same `Authorization` header, so pass only an origin you trust.
      */
-    async *completions(
+    completions(
       body: JsonBody<'createCompletion'>,
       opts: { signal?: AbortSignal; url?: string; headers?: Record<string, string> } = {}
     ): AsyncGenerator<CompletionStreamEvent> {
-      const response = await send('POST', opts.url ?? operations.createCompletion.path, {
-        body,
-        signal: opts.signal,
-        headers: { accept: 'text/event-stream', ...opts.headers },
-      });
-      if (!response.body) return;
-      let sawDone = false;
-      let sawError = false;
-      for await (const data of parseSse(response.body, opts.signal, () => {
-        sawDone = true;
-      })) {
-        let event: CompletionStreamEvent;
-        try {
-          event = JSON.parse(data) as CompletionStreamEvent;
-        } catch {
-          continue;
-        }
-        if (event.type === 'error') sawError = true;
-        yield event;
-      }
-      if (!sawDone && !sawError) throw new B4mStreamEndedError();
+      return sseEvents(opts.url ?? operations.createCompletion.path, body, opts);
     },
 
-    /** `POST /api/chat`, queued (the default): the turn's outcome is on the returned handle's `poll()`. */
+    /**
+     * Stream `POST /api/v1/turns` as parsed events: `turn` once the quest exists, then `delta`/`replace` frames and
+     * `settled`. A non-2xx before the stream throws `B4mApiError`; a server `{ type: 'error' }` event is yielded, not
+     * thrown. A stream that ends without `[DONE]` and without an error event throws `B4mStreamEndedError`. Stopping
+     * early cancels the body, which the server treats as a detach: the turn keeps running.
+     */
+    turns(
+      body: JsonBody<'createSessionTurn'>,
+      opts: { signal?: AbortSignal; headers?: Record<string, string>; redirect?: RequestInit['redirect'] } = {}
+    ): AsyncGenerator<TurnStreamEvent> {
+      return sseEvents(operations.createSessionTurn.path, body, opts);
+    },
+
+    /**
+     * `POST /api/chat`, queued (the default): the turn's outcome is on the returned handle's `poll()`.
+     * @deprecated `POST /api/chat` sunsets 2027-06-30. Stream each turn with `turns()` instead; it can start the
+     * notebook itself with `new_session: true`.
+     */
     async chat(body: JsonBody<'sendChatMessage'>, opts: { signal?: AbortSignal } = {}) {
       const ack = await call('sendChatMessage', { body, signal: opts.signal });
       return questHandle(ack.id, ack);

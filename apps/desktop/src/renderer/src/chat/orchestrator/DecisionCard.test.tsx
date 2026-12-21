@@ -58,8 +58,8 @@ describe('DecisionCard', () => {
       call: call('bash_execute'),
       collectsSecrets: false,
     });
-    await act(async () => el('chat-tool-approve-once').click());
-    expect(chat.respondToApproval).toHaveBeenCalledWith('ap1', { decision: 'once' });
+    await act(async () => el('chat-tool-approve-always').click());
+    expect(chat.respondToApproval).toHaveBeenCalledWith('ap1', { decision: 'always' });
     expect(query('decision-card')).toBeNull();
     expect(onSettled).toHaveBeenCalled();
   });
@@ -74,7 +74,7 @@ describe('DecisionCard', () => {
       call: call('bash_execute'),
       collectsSecrets: false,
     });
-    await act(async () => el('chat-tool-approve-once').click());
+    await act(async () => el('chat-tool-approve-always').click());
     expect(el('orchestrator-peek-pending-error').textContent).toBe('gate gone');
     expect(query('decision-card')).not.toBeNull();
     expect(onSettled).not.toHaveBeenCalled();
@@ -135,13 +135,52 @@ describe('DecisionCard', () => {
     expect(onSettled).toHaveBeenCalled();
   });
 
-  it('retries a failed turn once, and stays quiet when another surface already started it', async () => {
+  it('retries a failed turn once, and reports a stale card when another surface already started it', async () => {
     chat.regenerateReply.mockResolvedValue({ ok: false, error: 'This conversation is still replying.', busy: true });
-    await render({ kind: 'error', sessionId: 'g', decisionId: 'error:r', messageId: 'r', error: 'boom' });
+    const onStale = vi.fn();
+    const onActed = vi.fn();
+    await themed.render(
+      <DecisionCard
+        decision={{ kind: 'error', sessionId: 'g', decisionId: 'error:r', messageId: 'r', error: 'boom' }}
+        asker={asker}
+        onOpenDetails={onOpenDetails}
+        onSettled={onSettled}
+        onActed={onActed}
+        onStale={onStale}
+      />
+    );
     await act(async () => el('decision-card-retry-btn').click());
     expect(chat.regenerateReply).toHaveBeenCalledWith('g');
+    expect(onActed).toHaveBeenCalledTimes(1);
+    expect(onStale).toHaveBeenCalledTimes(1);
     expect(query('decision-card-error')).toBeNull();
     expect(onSettled).toHaveBeenCalled();
+  });
+
+  it('swaps the body for one muted line once answered elsewhere, keeping who asked', async () => {
+    await themed.render(
+      <DecisionCard
+        decision={{ kind: 'error', sessionId: 'g', decisionId: 'error:r', messageId: 'r', error: 'boom' }}
+        asker={asker}
+        answeredElsewhere
+        onOpenDetails={onOpenDetails}
+      />
+    );
+    expect(el('decision-card-answered-elsewhere').textContent).toBe('\u2713Answered elsewhere');
+    expect(el('decision-card-asker').textContent).toBe('Ada');
+    expect(query('decision-card-retry-btn')).toBeNull();
+  });
+
+  it('folds a deep path from depth 4 down, with the whole chain on hover', async () => {
+    await themed.render(
+      <DecisionCard
+        decision={{ kind: 'error', sessionId: 'g', decisionId: 'error:r', messageId: 'r', error: 'boom' }}
+        asker={{ name: 'Dee', path: ['Quest', 'Ada', 'Bo', 'Cy', 'Dee'] }}
+        onOpenDetails={onOpenDetails}
+      />
+    );
+    expect(el('decision-card-path').textContent).toBe('Quest > \u2026 > Cy > Dee');
+    expect(el('decision-card-path').getAttribute('title')).toBe('Quest > Ada > Bo > Cy > Dee');
   });
 
   it('shows a refusal that is not a turn already running', async () => {
@@ -216,7 +255,7 @@ describe('DecisionBody', () => {
       call: call('file_write'),
       collectsSecrets: false,
     });
-    await act(async () => el('chat-tool-approve-once').click());
+    await act(async () => el('chat-tool-approve-always').click());
     expect(onAnswered).toHaveBeenCalledWith('approved');
   });
 

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { markShapes, symbolCutoutPath } from './bob/bobMarkGeometry';
 
 /**
  * The handful of 16px glyphs the sidebar needs.
@@ -64,6 +65,15 @@ export function ChevronIcon({ open }: { open: boolean }) {
   return (
     <Glyph>
       <path d={open ? 'M4 10l4-4 4 4' : 'M6 4l4 4-4 4'} />
+    </Glyph>
+  );
+}
+
+/** A row that opens somewhere else, as the account menu's version row does. */
+export function ChevronRightIcon() {
+  return (
+    <Glyph>
+      <path d="M6 4l4 4-4 4" />
     </Glyph>
   );
 }
@@ -180,6 +190,16 @@ export function PaperclipIcon() {
 }
 
 /** Which b4m backend answers. A server, not a laptop: this app's agent always runs here. */
+export function CpuIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <rect x="4" y="4" width="8" height="8" rx="1.2" />
+      <rect x="6.5" y="6.5" width="3" height="3" rx="0.5" />
+      <path d="M6 1.5v2.5M10 1.5v2.5M6 12v2.5M10 12v2.5M1.5 6h2.5M1.5 10h2.5M12 6h2.5M12 10h2.5" />
+    </Glyph>
+  );
+}
+
 export function ServerIcon({ size }: { size?: number } = {}) {
   return (
     <Glyph size={size}>
@@ -266,6 +286,15 @@ export function ClockIcon({ size }: { size?: number } = {}) {
   return (
     <Glyph size={size}>
       <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 4.75V8l2.25 1.5" />
+    </Glyph>
+  );
+}
+
+export function TemporaryChatIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <circle cx="8" cy="8" r="6.25" strokeDasharray="2.4 1.9" />
       <path d="M8 4.75V8l2.25 1.5" />
     </Glyph>
   );
@@ -478,6 +507,33 @@ export function StopIcon() {
   );
 }
 
+export function PlayIcon() {
+  return (
+    <Glyph>
+      <path d="M5 3.25v9.5L12.5 8z" fill="currentColor" />
+    </Glyph>
+  );
+}
+
+export function PauseIcon() {
+  return (
+    <Glyph>
+      <rect x="4" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+      <rect x="9.25" y="3.5" width="2.75" height="9" rx="0.6" fill="currentColor" stroke="none" />
+    </Glyph>
+  );
+}
+
+/** A spoken line: a speaker with one sound wave. */
+export function SpeakerIcon() {
+  return (
+    <Glyph>
+      <path d="M3 6.25h2.25L8.5 3.5v9L5.25 9.75H3z" />
+      <path d="M10.75 5.75a3.25 3.25 0 0 1 0 4.5" />
+    </Glyph>
+  );
+}
+
 /** Clear the finished list. Only ever offered beside tasks that have already ended. */
 export function TrashIcon() {
   return (
@@ -485,6 +541,26 @@ export function TrashIcon() {
       <path d="M2.75 4.5h10.5M6.5 4.5V3.25a.75.75 0 0 1 .75-.75h1.5a.75.75 0 0 1 .75.75V4.5" />
       <path d="M4 4.5v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-8" />
       <path d="M6.75 7v4M9.25 7v4" />
+    </Glyph>
+  );
+}
+
+export function StarIcon({ filled = false }: { filled?: boolean } = {}) {
+  return (
+    <Glyph>
+      <path
+        d="M8 2.25l1.75 3.6 3.95.55-2.85 2.8.7 3.9L8 11.25 4.45 13.1l.7-3.9L2.3 6.4l3.95-.55z"
+        fill={filled ? 'currentColor' : 'none'}
+      />
+    </Glyph>
+  );
+}
+
+export function ArchiveIcon() {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="3" rx="0.75" />
+      <path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 8.5h3" />
     </Glyph>
   );
 }
@@ -605,6 +681,14 @@ export function ReloadIcon() {
     <Glyph>
       <path d="M13.25 8a5.25 5.25 0 1 1-1.9-4.05" />
       <path d="M13.4 2.4v3.1h-3.1" />
+    </Glyph>
+  );
+}
+
+export function LoopIcon({ size }: { size?: number } = {}) {
+  return (
+    <Glyph size={size}>
+      <path d="M2.5 7V5.5a2 2 0 0 1 2-2h8m-2.5-2.25 2.5 2.25L10 5.75M13.5 9v1.5a2 2 0 0 1-2 2h-8M6 10.25l-2.5 2.25L6 14.75" />
     </Glyph>
   );
 }
@@ -778,6 +862,17 @@ export function ImageIcon() {
   );
 }
 
+/** Direct, the AI director: a clapperboard. */
+export function ClapperIcon() {
+  return (
+    <Glyph>
+      <rect x="2.5" y="7" width="11" height="6.5" rx="1" />
+      <path d="M2.5 7 12.7 4a.8.8 0 0 1 1 .55l.3 1L3.1 8.8" />
+      <path d="M6 6l1.2 1.6M9.4 5l1.2 1.6" />
+    </Glyph>
+  );
+}
+
 /** Blank-chat suggestion: a film frame with a play triangle. */
 export function VideoIcon() {
   return (
@@ -943,6 +1038,15 @@ export function RecordIcon() {
   );
 }
 
+export function MicIcon() {
+  return (
+    <Glyph>
+      <rect x="6" y="2" width="4" height="7.5" rx="2" />
+      <path d="M3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75V14M6 14h4" />
+    </Glyph>
+  );
+}
+
 /** The place rail's glyphs: 17px, one size up from the sidebar's, per the rail spec. */
 const RAIL_GLYPH = 17;
 
@@ -993,13 +1097,94 @@ export function RailArtifactsIcon() {
   );
 }
 
-/** Stacked frames: everything made, kept. */
-export function RailLibraryIcon() {
+/** A folder: the Files place. */
+export function RailFilesIcon() {
   return (
     <Glyph size={RAIL_GLYPH}>
-      <rect x="2.5" y="5" width="9" height="8.5" rx="1.5" />
-      <path d="M5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v7" />
-      <path d="m2.5 11.5 2.5-2.5 2 2 1.5-1.5 3 3" />
+      <path d="M2 4.5A1.5 1.5 0 013.5 3h2.4l1.3 1.6h5.3A1.5 1.5 0 0114 6.1v5.4A1.5 1.5 0 0112.5 13h-9A1.5 1.5 0 012 11.5z" />
+    </Glyph>
+  );
+}
+
+/** The official Bob tile with the eyes cut out, tinted like the neighbouring rail glyphs. */
+export function RailBobIcon() {
+  const shapes = markShapes(RAIL_GLYPH);
+  return (
+    <svg width={RAIL_GLYPH} height={RAIL_GLYPH} viewBox="-1.25 -1.25 18.5 18.5" aria-hidden="true" focusable="false">
+      <path d={symbolCutoutPath(shapes)} fill="currentColor" fillRule="evenodd" />
+    </svg>
+  );
+}
+
+export function KeyIcon() {
+  return (
+    <Glyph>
+      <circle cx="5.5" cy="10.5" r="2.5" />
+      <path d="M7.3 8.7L13 3m-2 2l1.5 1.5M9.5 6.5L11 8" />
+    </Glyph>
+  );
+}
+
+export function LockIcon() {
+  return (
+    <Glyph>
+      <rect x="3" y="7" width="10" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5a2.5 2.5 0 015 0v2" />
+    </Glyph>
+  );
+}
+
+export function UsersIcon() {
+  return (
+    <Glyph>
+      <circle cx="6" cy="5.5" r="2.2" />
+      <path d="M2 13c0-2.2 1.8-3.8 4-3.8s4 1.6 4 3.8" />
+      <path d="M10.5 3.5a2.2 2.2 0 010 4M12 9.5c1.3.5 2 1.7 2 3.5" />
+    </Glyph>
+  );
+}
+
+export function LinkIcon() {
+  return (
+    <Glyph>
+      <path d="M6.5 9.5l3-3M7 4.5l.8-.8a2.5 2.5 0 013.5 3.5l-.8.8M9 11.5l-.8.8a2.5 2.5 0 01-3.5-3.5l.8-.8" />
+    </Glyph>
+  );
+}
+
+export function ListIcon() {
+  return (
+    <Glyph>
+      <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" />
+    </Glyph>
+  );
+}
+
+/** View counts: an open eye. */
+export function EyeIcon() {
+  return (
+    <Glyph>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </Glyph>
+  );
+}
+
+/** The filter popover's button: a funnel. */
+export function FilterIcon() {
+  return (
+    <Glyph>
+      <path d="M2.5 3.5h11l-4.25 5v4l-2.5 1v-5z" />
+    </Glyph>
+  );
+}
+
+/** Desktop-width preview: a screen on its stand. */
+export function MonitorIcon() {
+  return (
+    <Glyph>
+      <rect x="2" y="3" width="12" height="8" rx="1.25" />
+      <path d="M8 11v2.5M5.5 13.5h5" />
     </Glyph>
   );
 }

@@ -1,121 +1,152 @@
 ---
 title: Identity Providers
-description: Admin tab for configuring SAML and Okta SSO identity providers with email domain mapping
+description: Admin page for configuring SAML and Okta single sign-on providers, each tied to one email domain
 sidebar_position: 25
+last_reviewed: 2026-12-16
 tags: [admin, identity, saml, okta, sso]
 ---
 
 # Identity Providers
 
-The Identity Providers tab in the admin panel allows administrators to configure Single Sign-On (SSO) integrations using SAML or Okta. Each identity provider is mapped to an email domain, enabling automatic SSO routing based on the user's email address.
+The **Identity providers** page sets up SAML and Okta single sign-on (SSO), routed by the user's email domain. Open it from **Trust and safety > Identity providers** in the admin sidebar.
 
-## Provider List
+## Who can do what
 
-The main view displays a table of all configured identity providers:
+| Action | Who |
+|--------|-----|
+| View the list and SP metadata | Full admins, and delegated admins with `settings:manage` or `identity:manage` |
+| Add or edit a provider | Full admins only |
+| Delete a provider | Full admins, and delegated admins with `settings:manage` |
 
-| Column | Description |
-|--------|-------------|
-| **Name** | The display name of the provider (e.g., "My Company SSO") |
-| **Email domain** | The email domain mapped to this provider (e.g., `company.com`) |
-| **Type** | SAML or OKTA |
-| **Status** | Active (green) or Inactive (neutral) |
+For a delegated admin, the add and edit controls are disabled, and hovering one shows "Only full administrators can perform this action".
+
+## How sign-in uses a provider
+
+Each provider is tied to one email domain, and a domain can have only one provider. When someone enters their email to sign in, Bike4Mind checks the email's domain:
+
+- **No account exists for that email yet:** they are sent to the domain's active provider.
+- **The account signs in with SAML:** they are sent to the domain's active SAML provider. When the domain has no active provider, they get a sign-in code by email instead.
+- **The account signs in with Okta:** they are sent to the domain's active Okta provider. When no Okta provider is active at all, the deployment's own Okta configuration is used, when one is set.
+
+Other existing accounts are not sent to a provider, even when their domain has one. An inactive provider is never used for sign-in.
+
+The domain must match exactly: a provider for `company.com` does not cover `eu.company.com`. A sign-in through a provider is refused when the email the provider returns is outside the provider's domain.
+
+## Provider list
+
+| Column | Shows |
+|--------|-------|
+| **Name** | The provider's name |
+| **Email domain** | The email domain tied to the provider |
+| **Type** | `SAML` or `OKTA` |
+| **Status** | **Active** or **Inactive** |
 | **Created** | The date the provider was created |
 
-Each row has a **...** actions menu with **View SP metadata** (SAML only), **Edit provider** and **Delete provider**.
+Each row has an actions menu with **View SP metadata** (SAML providers only), **Edit provider** and **Delete provider**.
 
-When no providers are configured, the page shows an empty state with an **Add identity provider** button.
+When there are no providers, the page shows "No identity providers yet" with an **Add identity provider** button. If the list fails to load, you see "Could not load identity providers." with a **Try again** button.
 
-## Adding a Provider
+## Adding a provider
 
-Click the "Add identity provider" button to open the configuration dialog. The form includes common fields and type-specific configuration sections.
+Click **Add identity provider** to open the **Add identity provider** dialog.
 
-### Common Fields
-
-| Field | Description |
-|-------|-------------|
-| **Name** | A human-readable name for the provider |
-| **Email Domain** | The email domain to associate with this provider (e.g., `company.com`). Users with this email domain will be routed to this SSO provider. |
-| **Type** | Select between SAML and Okta |
-| **Active** | Toggle to enable or disable the provider |
-
-### SAML Configuration
-
-When the type is set to SAML, the following fields are displayed:
+### Common fields
 
 | Field | Description |
 |-------|-------------|
-| **Entry Point (SSO URL)** | The Identity Provider's SSO URL where SAML authentication requests are sent (e.g., `https://idp.company.com/saml/sso`) |
-| **Issuer** | The Entity ID of the Identity Provider (e.g., `https://idp.company.com`) |
-| **Certificate** | The X.509 certificate from the Identity Provider, used to verify SAML response signatures. Paste the full PEM-encoded certificate including the BEGIN/END markers. |
+| **Name** | A name for the provider, for example "My Company SSO". Required. |
+| **Email Domain** | The email domain to route to this provider, for example `company.com`. Required. It is stored in lowercase. |
+| **Type** | **SAML** or **Okta**. Required. |
+| **Active** | Whether the provider is used for sign-in. On by default. |
 
-The default identifier format is `urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress`. Default attribute mappings are:
+Click **Add identity provider** to save. If another provider already uses the domain, you see "An identity provider already exists for this email domain" and nothing is saved. Changing a provider's domain to one that another provider uses fails the same way.
 
-| Attribute | Default Mapping |
-|-----------|----------------|
-| `email` | `email` |
-| `firstName` | `firstName` |
-| `lastName` | `lastName` |
-| `name` | `name` |
+### SAML configuration
 
-### Okta Configuration
-
-When the type is set to Okta, the following fields are displayed:
+When **Type** is **SAML**, the dialog shows:
 
 | Field | Description |
 |-------|-------------|
-| **Audience (Okta Domain)** | The Okta organization URL (e.g., `https://company.okta.com`) |
-| **Client ID** | The OAuth client ID from the Okta application |
-| **Client Secret** | The OAuth client secret (hidden by default; toggle visibility with the eye icon) |
-| **Use Org-Level Authorization Server** | Checkbox to use the organization-level authorization server. When checked, the discovery URL uses `https://domain/.well-known/...` format. |
-| **Authorization Server ID** | Optional. The custom authorization server ID (defaults to `default`). This field is disabled when "Use Org-Level Authorization Server" is checked. |
+| **Entry Point (SSO URL)** | The IdP's SSO URL, for example `https://idp.company.com/saml/sso` |
+| **Issuer** | The IdP's entity ID, exactly as its metadata lists it, for example `https://idp.company.com`. Sign-ins whose Issuer does not match are refused. |
+| **Certificate** | The IdP's X.509 signing certificate, in PEM form (`-----BEGIN CERTIFICATE-----` ... `-----END CERTIFICATE-----`) |
 
-## Editing a Provider
+A SAML sign-in fails if the entry point, issuer or certificate is empty.
 
-Open the row's actions menu and choose **Edit provider** to reopen the configuration dialog pre-populated with the existing values. All fields can be modified. Click "Save changes" to save them.
+A new SAML provider is saved with the name ID format `urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress`. The user's details are read from these SAML attributes:
 
-## Deleting a Provider
+| User detail | SAML attribute |
+|-------------|----------------|
+| Email | `email`, or the name ID when there is no `email` attribute |
+| First name | `firstName` |
+| Last name | `lastName` |
+| Name | `name` |
 
-Open the row's actions menu and choose **Delete provider**. A **Delete identity provider** dialog names the provider and warns that users whose email domain matches it lose single sign-on. To delete it:
+When the first name, last name or name attribute is missing, the matching standard claim (`givenname`, `surname` or `name` under `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/`) is used instead. A missing name falls back to the first and last name, then to the email. These settings are not shown in the dialog.
 
-1. Pick a reason or write one of at least 5 characters. The reason is not stored yet; the admin audit log records the deletion without it.
+### Okta configuration
+
+When **Type** is **Okta**, the dialog shows:
+
+| Field | Description |
+|-------|-------------|
+| **Audience (Okta Domain)** | Your Okta organization URL, for example `https://company.okta.com` |
+| **Client ID** | The client ID of your Okta application |
+| **Client Secret** | The client secret of your Okta application. It is hidden as you type; click the eye icon to show or hide it. |
+| **Use Org-Level Authorization Server** | Check this to use Okta's org-level authorization server. Leave it unchecked for a custom authorization server. |
+| **Authorization Server ID (Optional)** | The custom authorization server's ID. Leave it blank to use `default`. Use only letters, digits, `_` and `-`: with any other ID, the Okta sign-in fails. The field is disabled when **Use Org-Level Authorization Server** is checked. |
+
+Bike4Mind reads the Okta configuration from `{audience}/.well-known/openid-configuration` with the org-level server, or `{audience}/oauth2/{server-id}/.well-known/openid-configuration` with a custom one. The audience must start with `https://`, or the Okta sign-in fails. If reading from a custom server returns a 4xx error, Bike4Mind retries the org-level server and, when that works, turns on **Use Org-Level Authorization Server** for the provider.
+
+## Editing a provider
+
+Open the row's actions menu and choose **Edit provider**. The **Edit identity provider** dialog opens with the saved values, and you can change any field. Click **Save changes**.
+
+A stored Okta client secret is never shown, so the **Client Secret** field is always blank when you edit. The text under it says whether a secret is stored:
+
+- "A secret is stored. Leave blank to keep it, or re-enter it if you change the audience."
+- "No secret is stored for this provider - logins will fall back to the deploy-level Okta credentials."
+
+If you change the audience and leave the secret blank, the save fails with "Re-enter the client secret when changing the Okta audience".
+
+A saved Okta change is used at once by the server instance that handled the save. When only the client secret changed, other instances can keep using the previous secret until their cached copy expires, 5 minutes by default.
+
+## Deleting a provider
+
+Open the row's actions menu and choose **Delete provider**. The **Delete identity provider** dialog says the provider and its configuration are deleted, and that users whose email domain matches it lose single sign-on. To delete it:
+
+1. Pick a reason or write one of at least 5 characters. The reason is not stored: the admin audit log records the deletion without it.
 2. Type the provider's name exactly as shown.
 3. Click **Delete provider**.
 
-The deletion cannot be undone. If it fails, an error message appears and the dialog stays open so you can try again. To stop a provider without losing its configuration, open **Edit provider** and turn **Active** off instead.
+The deletion cannot be undone. If it fails, an error message appears and the dialog stays open so you can try again. To stop using a provider without losing its configuration, open **Edit provider** and turn **Active** off instead.
 
-## Service Provider (SP) Metadata
+Creating, editing and deleting a provider are all recorded in the admin audit log.
 
-For SAML providers, open the row's actions menu and choose **View SP metadata** to view the Service Provider metadata. This dialog provides the values needed to configure the Identity Provider side of the integration:
+## Service provider (SP) metadata
 
-| Field | Value | Description |
-|-------|-------|-------------|
-| **ACS URL** | `{origin}/api/auth/saml/callback` | Assertion Consumer Service URL where the IdP sends SAML responses |
-| **Entity ID** | `{origin}/saml/metadata` | The Service Provider identifier |
-| **Start URL** | `{origin}/new` | Optional post-login redirect URL |
-| **SAML Initiation URL** | `{origin}/api/auth/saml?idp={id}` | Direct SAML authentication URL for testing |
+For a SAML provider, open the row's actions menu and choose **View SP metadata**. The **Service provider metadata** dialog shows the values to enter on the IdP side, each with a **Copy** button. `{origin}` is the address you opened the admin console on.
 
-Each field has a Copy button for easy clipboard access.
+| Field | Value |
+|-------|-------|
+| **ACS URL (Assertion Consumer Service URL)** | `{origin}/api/auth/saml/callback` |
+| **Entity ID (Service Provider Identifier)** | `{origin}/saml/metadata` |
+| **Start URL (Optional - Post-login redirect)** | `{origin}/new` |
+| **SAML Initiation URL (Use this for testing or direct links)** | `{origin}/api/auth/saml?idp={provider-id}` |
 
-### IdP Configuration Instructions
+The SAML Initiation URL starts a sign-in with this provider. It works only while the provider is active. A sign-in that starts at the IdP is restarted through this URL, so it needs the provider to be active too.
 
-The SP Metadata dialog includes step-by-step instructions:
+### Configuration instructions
 
-1. Copy the ACS URL and paste it as the "ACS URL" in your IdP configuration
-2. Copy the Entity ID and paste it as the "Entity ID" or "SP Identifier"
-3. Optionally, set the Start URL for post-login redirects
-4. Ensure the Name ID format is set to "Email Address" or "Persistent"
-5. Configure attribute mappings if needed (email, firstName, lastName)
-6. For testing, use the SAML Initiation URL instead of the generic callback URL
-7. If your IdP supports RelayState, set it to `idp={providerId}` to help identify the provider
+The dialog also lists these steps:
 
-## Best Practices
-
-- Map each identity provider to a specific email domain so that user authentication is routed automatically based on their email address.
-- Keep the provider's Active toggle disabled while configuring a new integration. Enable it only after verifying the SAML or Okta configuration is correct.
-- For SAML providers, use the SAML Initiation URL from the SP Metadata dialog for initial testing before relying on IdP-initiated flows.
-- Store Okta client secrets securely. The admin panel masks the client secret by default; use the visibility toggle only when needed.
-- When using Okta with a custom authorization server, ensure the Authorization Server ID matches the one configured in your Okta admin console. Leave it blank to use the "default" server.
-- For organizations using the Okta Org-Level Authorization Server, check the corresponding checkbox -- this changes the discovery URL format and disables the Authorization Server ID field.
+1. Copy the ACS URL and paste it as the "ACS URL" in your IdP configuration.
+2. Copy the Entity ID and paste it as the "Entity ID" or "SP Identifier".
+3. Optionally, set the Start URL for post-login redirects.
+4. Ensure the Name ID format is set to "Email Address" or "Persistent".
+5. Configure attribute mappings if needed (email, firstName, lastName).
+6. For testing, use the SAML Initiation URL instead of the generic callback URL.
+7. If your IdP supports RelayState, set it to `idp={provider-id}` to help identify this provider.
 
 ---
 

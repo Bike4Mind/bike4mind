@@ -4,7 +4,14 @@ import { createMocks } from 'node-mocks-http';
 const { handlers, repo, audit, usageRepos } = vi.hoisted(() => ({
   handlers: {} as Record<string, (req: unknown, res: unknown) => unknown>,
   usageRepos: { usageByGrantPackage: vi.fn(), countByGrantPackage: vi.fn() },
-  repo: { listPackages: vi.fn(), create: vi.fn(), findById: vi.fn(), updatePackage: vi.fn() },
+  repo: {
+    listPackages: vi.fn(),
+    create: vi.fn(),
+    findById: vi.fn(),
+    updatePackage: vi.fn(),
+    referenceCounts: vi.fn(),
+    deletePackage: vi.fn(),
+  },
   audit: vi.fn(),
 }));
 
@@ -18,7 +25,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
         return chain;
       },
     };
-    for (const method of ['get', 'post', 'patch']) {
+    for (const method of ['get', 'post', 'patch', 'delete']) {
       chain[method] = (fn: (req: unknown, res: unknown) => unknown) => {
         handlers[method] = async (req: unknown, res: unknown) => {
           for (const middleware of middlewares) middleware(req, res, () => undefined);
@@ -48,6 +55,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   }),
 }));
 
+import { KNOWN_ENTITLEMENT_KEYS } from '@bike4mind/server-utils/lib/entitlements/registry';
 import '@pages/api/admin/grant-packages/index';
 import '@pages/api/admin/grant-packages/[id]';
 
@@ -172,6 +180,39 @@ describe('/api/admin/grant-packages (POST) managed tags', () => {
   });
 });
 
+describe('/api/admin/grant-packages (POST) entitlements', () => {
+  const key = KNOWN_ENTITLEMENT_KEYS[0];
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repo.create.mockImplementation(async input => ({ id: 'p1', redeemedTotal: 0, capHits: 0, active: true, ...input }));
+  });
+
+  it('stores and audits known entitlement keys from a full admin', async () => {
+    const { req, res } = makeReqRes('POST', {
+      body: { ...small, entitlements: [key.toUpperCase()], tags: ['cohort'] },
+    });
+    await handlers.post(req, res);
+    expect(res._getStatusCode()).toBe(201);
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ entitlements: [key], tags: ['cohort'] }));
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ details: expect.objectContaining({ entitlements: [key], tags: ['cohort'] }) })
+    );
+  });
+
+  it('refuses an unknown entitlement key with a 400 and never writes', async () => {
+    const { req, res } = makeReqRes('POST', { body: { ...small, entitlements: ['partner:typo'] } });
+    await expect(handlers.post(req, res)).rejects.toThrow(/Unknown entitlement key\(s\): partner:typo/);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses entitlement keys from a delegated admin, as managed tags', async () => {
+    const { req, res } = makeReqRes('POST', { user: DELEGATE, body: { ...small, entitlements: [key] } });
+    await expect(handlers.post(req, res)).rejects.toThrow(/full administrators/i);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('/api/admin/grant-packages (POST) inviter cap', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -212,7 +253,7 @@ describe('/api/admin/grant-packages (GET)', () => {
     repo.listPackages.mockResolvedValue({ data: [], meta: { currentPage: 1, totalPages: 0, total: 0 } });
     const { req, res } = makeReqRes('GET', { query: { page: '2' } });
     await handlers.get(req, res);
-    expect(repo.listPackages).toHaveBeenCalledWith({ page: 2, limit: 25 });
+    expect(repo.listPackages).toHaveBeenCalledWith({ page: 2, limit: 25, status: 'all' });
     expect(res._getJSONData().reasonPolicy).toEqual({ singleGrantCredits: 50_000, dailyTotalCredits: 200_000 });
     expect(usageRepos.usageByGrantPackage).not.toHaveBeenCalled();
     expect(usageRepos.countByGrantPackage).not.toHaveBeenCalled();
@@ -234,7 +275,7 @@ describe('/api/admin/grant-packages (GET)', () => {
     const { req, res } = makeReqRes('GET', { query: { usage: '1' } });
     await handlers.get(req, res);
 
-    expect(repo.listPackages).toHaveBeenCalledWith({ page: 1, limit: 25 });
+    expect(repo.listPackages).toHaveBeenCalledWith({ page: 1, limit: 25, status: 'all' });
     expect(usageRepos.usageByGrantPackage).toHaveBeenCalledWith(['a', 'b']);
     expect(usageRepos.countByGrantPackage).toHaveBeenCalledWith(['a', 'b']);
     const [a, b] = res._getJSONData().data;
@@ -252,6 +293,19 @@ describe('/api/admin/grant-packages (GET)', () => {
       partnerDomains: 0,
       enabledPartnerDomains: 0,
     });
+  });
+
+  it.each(['active', 'inactive', 'all'])('passes status=%s to the repository', async status => {
+    repo.listPackages.mockResolvedValue({ data: [], meta: { currentPage: 1, totalPages: 0, total: 0 } });
+    const { req, res } = makeReqRes('GET', { query: { status } });
+    await handlers.get(req, res);
+    expect(repo.listPackages).toHaveBeenCalledWith({ page: 1, limit: 25, status });
+  });
+
+  it('rejects an unknown status with a 400', async () => {
+    const { req, res } = makeReqRes('GET', { query: { status: 'archived' } });
+    await expect(handlers.get(req, res)).rejects.toThrow(/status:/);
+    expect(repo.listPackages).not.toHaveBeenCalled();
   });
 
   it.each(['0', 'false', 'true'])('rejects usage=%s with a 400', async value => {
@@ -358,6 +412,74 @@ describe('/api/admin/grant-packages/[id] (PATCH)', () => {
     await expect(handlers.patch(req, res)).rejects.toThrow(/missing permission/i);
   });
 
+  describe('entitlements', () => {
+    const key = KNOWN_ENTITLEMENT_KEYS[0];
+
+    it('audits an entitlements change', async () => {
+      const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { entitlements: [key] } });
+      await handlers.patch(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(repo.updatePackage).toHaveBeenCalledWith('p1', { entitlements: [key] });
+      expect(audit).toHaveBeenCalledWith(
+        req,
+        expect.objectContaining({ changes: [{ field: 'entitlements', before: [], after: [key] }] })
+      );
+    });
+
+    it('refuses an added unknown entitlement key and never writes', async () => {
+      const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { entitlements: ['partner:typo'] } });
+      await expect(handlers.patch(req, res)).rejects.toThrow(/Unknown entitlement key/);
+      expect(repo.updatePackage).not.toHaveBeenCalled();
+    });
+
+    it('keeps a stored key the registry no longer knows, so other fields still save', async () => {
+      repo.findById.mockResolvedValue({ ...stored, entitlements: ['partner:retired'] });
+      const { req, res } = makeReqRes('PATCH', {
+        query: { id: 'p1' },
+        body: { name: 'Renamed', entitlements: ['partner:retired'] },
+      });
+      await handlers.patch(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(repo.updatePackage).toHaveBeenCalledWith('p1', expect.objectContaining({ name: 'Renamed' }));
+    });
+
+    it('treats a missing entitlements field as empty, so an unchanged save writes nothing', async () => {
+      expect(stored).not.toHaveProperty('entitlements');
+      const { req, res } = makeReqRes('PATCH', { query: { id: 'p1' }, body: { entitlements: [] } });
+      await handlers.patch(req, res);
+      expect(res._getStatusCode()).toBe(200);
+      expect(repo.updatePackage).not.toHaveBeenCalled();
+      expect(audit).not.toHaveBeenCalled();
+    });
+
+    it('refuses a delegated admin adding or removing an entitlement', async () => {
+      for (const [before, after] of [
+        [[], [key]],
+        [[key], []],
+      ]) {
+        repo.findById.mockResolvedValue({ ...stored, entitlements: before });
+        const { req, res } = makeReqRes('PATCH', {
+          user: DELEGATE,
+          query: { id: 'p1' },
+          body: { entitlements: after },
+        });
+        await expect(handlers.patch(req, res)).rejects.toThrow(/full administrators/i);
+      }
+      expect(repo.updatePackage).not.toHaveBeenCalled();
+    });
+
+    it('lets a delegated admin edit tags on a package whose entitlements stay the same', async () => {
+      repo.findById.mockResolvedValue({ ...stored, tags: ['beta-cohort'], entitlements: [key] });
+      const { req, res } = makeReqRes('PATCH', {
+        user: DELEGATE,
+        query: { id: 'p1' },
+        body: { tags: ['alpha-cohort'], entitlements: [key] },
+      });
+      await handlers.patch(req, res);
+      expect(res._getStatusCode()).toBe(200);
+    });
+  });
+
   describe('managed tags', () => {
     it('refuses a delegated admin adding a managed tag', async () => {
       repo.findById.mockResolvedValue({ ...stored, tags: ['beta-cohort'] });
@@ -442,5 +564,77 @@ describe('/api/admin/grant-packages/[id] (PATCH)', () => {
       expect(res._getStatusCode()).toBe(200);
       expect(repo.updatePackage).toHaveBeenCalledWith('p1', { tags: ['Developer'] });
     });
+  });
+});
+
+describe('/api/admin/grant-packages/[id] (DELETE)', () => {
+  const stored = { id: 'p1', ...small, redeemedTotal: 0, capHits: 0, active: false, createdBy: 'admin-1' };
+  const none = { redemptions: 0, invites: 0, partnerRules: 0, assignments: 0, users: 0 };
+  const del = (over: { user?: unknown; body?: unknown } = {}) =>
+    makeReqRes('DELETE', { query: { id: 'p1' }, body: { reason: 'Created in error' }, ...over });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repo.findById.mockResolvedValue(stored);
+    repo.referenceCounts.mockResolvedValue(none);
+    repo.deletePackage.mockResolvedValue(true);
+  });
+
+  it('refuses a settings:manage delegate who is not a full admin', async () => {
+    const { req, res } = del({ user: DELEGATE });
+    await expect(handlers.delete(req, res)).rejects.toThrow();
+    expect(repo.deletePackage).not.toHaveBeenCalled();
+  });
+
+  it('requires a reason', async () => {
+    const { req, res } = del({ body: {} });
+    await expect(handlers.delete(req, res)).rejects.toMatchObject({ statusCode: 400 });
+    expect(repo.deletePackage).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 for a missing package', async () => {
+    repo.findById.mockResolvedValue(null);
+    const { req, res } = del();
+    await expect(handlers.delete(req, res)).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it('refuses an active package with GRANT_PACKAGE_ACTIVE', async () => {
+    repo.findById.mockResolvedValue({ ...stored, active: true });
+    const { req, res } = del();
+    await expect(handlers.delete(req, res)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'GRANT_PACKAGE_ACTIVE' },
+    });
+    expect(repo.deletePackage).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it.each(Object.keys(none))('refuses a package with %s, reporting the counts', async key => {
+    const counts = { ...none, [key]: 3 };
+    repo.referenceCounts.mockResolvedValue(counts);
+    const { req, res } = del();
+    await expect(handlers.delete(req, res)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { code: 'GRANT_PACKAGE_IN_USE', counts },
+      message: expect.stringMatching(/\(3 [a-z ]+\)/),
+    });
+    expect(repo.deletePackage).not.toHaveBeenCalled();
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  it('deletes an unused inactive package and audits it with the snapshot', async () => {
+    const { req, res } = del();
+    await handlers.delete(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(repo.deletePackage).toHaveBeenCalledWith('p1');
+    expect(audit).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({
+        action: 'credits.grant_package.deleted',
+        target: expect.objectContaining({ id: 'p1', displayName: 'Launch' }),
+        reason: 'Created in error',
+        details: { package: stored },
+      })
+    );
   });
 });

@@ -36,21 +36,6 @@ There is no admin page for invoices, refunds, coupons, MRR/revenue, past due, tr
   - Ignores `trial_will_end`, `invoice.paid/finalized/upcoming` and `subscription.created`.
   - Persisted no events before the `BillingEvent` store (6.2); it now writes one row per owned event, which feeds the Timeline tab.
 - **Reconciliation:** the only cron is `creditPurchaseReconciliation`, which checks credit packs only. Nothing compares subscriptions or seats with Stripe.
-- **Guards on existing admin money routes:**
-
-| Route | Reason | Audit | Idempotency | Notes |
-|---|---|---|---|---|
-| `grant-subscription` | required | strict | - | self-grant denied |
-| `organizations/grant` | required | yes | - | |
-| `organizations/[id]/top-up` | required | yes | key | credits only |
-| `subscriptions/[id]/credits` | **none** | yes | - | changes future grants |
-| `subscriptions/[id]/remove` | **none** | strict | - | no Stripe cancel |
-| `organizations/[id]/revoke` | **optional** | yes | - | |
-| `organizations/[id]/seats` | **none** | yes | - | refuses Stripe-billed orgs |
-| `organizations/[id]/reconcile-seats` | removed | - | - | replaced by `subscriptions/[id]/sync` (Stripe-wins, audited with a reason) |
-| `organizations/[id]/convert-to-paid` | **none** | yes | - | creates Stripe customer + Checkout |
-
-  No admin money route is rate-limited.
 - **Audit:** `AdminAuditLogModel` is immutable, and its catalogue lives in `b4m-core/common/src/types/entities/adminAuditCatalogue.ts`. Reasons are free text of 5 to 500 characters (`AdminActionReasonSchema`); presets are client-only (`ADMIN_REASON_PRESETS`). There is no server undo token: the users-list bulk undo is its own mechanism.
 
 ---
@@ -157,7 +142,7 @@ The anatomy matches the users list (`Users/index.tsx`, `Users/List/*`).
 | Canceling | canceledAt set (cancel requested) and status not terminal, via `cancel=scheduled`; switches to the mirrored Stripe cancel fields (6.1) once they are backfilled | J4 |
 | Comped | source admin_grant, not terminal | J5 |
 | Churned (30 days) | status canceled, canceledAt within 30 days. Windows on canceledAt (when the cancel was requested), not when the subscription ended, until an endedAt mirror exists | J8 |
-| Mismatched | has an open reconciliation finding | J6 |
+| Mismatched | has an open reconciliation finding. The count also includes open Stripe orphans, which have no row and are listed above the table | J6 |
 | All | none | |
 
    The default view is Paying (status active or past_due, source stripe), so comps and canceled rows stay hidden until another view or the Source filter brings them in.

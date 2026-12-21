@@ -7,7 +7,7 @@ import { FIRST_STEPS_STEPS } from '@bike4mind/server-utils/tutorials/modules/fir
 import { GROUNDED_ANSWERS_STEPS } from '@bike4mind/server-utils/tutorials/modules/grounded-answers/steps';
 import { CoachMark, type Rect } from './CoachMark';
 
-// The steps that ask about a file just added: the "1 notebook file" chip on the status line above the composer is
+// The steps that ask about a file just added: the "1 file" chip on the status line above the composer is
 // the only sign it is attached, so the card must leave it in view.
 const askFile = FIRST_STEPS_STEPS.find(step => step.id === 'first-steps-ask-file')!;
 const groundedAsk = GROUNDED_ANSWERS_STEPS.find(step => step.id === 'grounded-answers-ask')!;
@@ -54,7 +54,7 @@ const renderStep = (step: TutorialStep) =>
         </div>
       </div>
       <div data-testid="session-bottom">
-        <button data-testid="session-files-btn">1 notebook file</button>
+        <button data-testid="session-files-btn">1 file</button>
         <div data-testid="session-bottom-container">
           <button data-testid="send-message-btn">Send</button>
         </div>

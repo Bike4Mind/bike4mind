@@ -1,6 +1,7 @@
 package com.bike4mind.app
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
@@ -11,10 +12,18 @@ import com.bike4mind.app.capture.MediaAudioRecorder
 import com.bike4mind.app.media.MediaGallerySaver
 import com.bike4mind.app.media.MediaImageLoader
 import com.bike4mind.app.media.downloadStorageFile
+import com.bike4mind.app.media.readStorageStream
 import com.bike4mind.app.push.AgentRunNotifications
 import com.bike4mind.app.push.FcmClient
 import com.bike4mind.app.push.SharedPreferencesPushTokenMemory
 import com.bike4mind.app.storage.KeystoreTokenStore
+import com.bike4mind.app.storage.PreferencesVoiceSelectionStore
+import com.bike4mind.app.voice.AndroidSpeechListener
+import com.bike4mind.app.voice.AudioFocusSession
+import com.bike4mind.app.voice.DeviceSpeechSpeaker
+import com.bike4mind.app.voice.MediaClipPlayer
+import com.bike4mind.app.widgets.GlanceWidgetUpdater
+import com.bike4mind.app.widgets.HomeWidgets
 import com.bike4mind.client.apis.AIApi
 import com.bike4mind.client.apis.AccountApi
 import com.bike4mind.client.apis.ArtifactsApi
@@ -30,15 +39,9 @@ import com.bike4mind.kit.account.StepUpController
 import com.bike4mind.kit.account.StepUpWire
 import com.bike4mind.kit.agents.AgentRunMonitor
 import com.bike4mind.kit.agents.AgentRunService
+import com.bike4mind.kit.agents.AgentRunTrackers
 import com.bike4mind.kit.agents.AgentRunWire
 import com.bike4mind.kit.approvals.PendingActionWire
-import com.bike4mind.kit.capture.CaptureEngine
-import com.bike4mind.kit.capture.CaptureJobStore
-import com.bike4mind.kit.capture.CaptureWire
-import com.bike4mind.kit.capture.ComposerAttachments
-import com.bike4mind.kit.capture.TranscriptionWire
-import com.bike4mind.kit.capture.TurnSender
-import com.bike4mind.kit.capture.VoiceDictation
 import com.bike4mind.kit.artifacts.ArtifactDetailController
 import com.bike4mind.kit.artifacts.ArtifactDocuments
 import com.bike4mind.kit.artifacts.ArtifactListController
@@ -53,11 +56,24 @@ import com.bike4mind.kit.briefs.BriefWire
 import com.bike4mind.kit.briefs.BusyBlockBriefController
 import com.bike4mind.kit.briefs.BusyBlockSyncer
 import com.bike4mind.kit.briefs.BusyBlocksWire
+import com.bike4mind.kit.capture.CaptureEngine
+import com.bike4mind.kit.capture.CaptureJobStore
+import com.bike4mind.kit.capture.CaptureWire
+import com.bike4mind.kit.capture.ComposerAttachments
+import com.bike4mind.kit.capture.TranscriptionWire
+import com.bike4mind.kit.capture.TurnSender
+import com.bike4mind.kit.capture.VoiceDictation
 import com.bike4mind.kit.chat.ChatController
 import com.bike4mind.kit.chat.ChatSendWire
 import com.bike4mind.kit.chat.LiveChatBackend
 import com.bike4mind.kit.credits.CreditsController
 import com.bike4mind.kit.environment.ServerEnvironment
+import com.bike4mind.app.lakes.LakeTempFiles
+import com.bike4mind.kit.lakes.LakeDetailController
+import com.bike4mind.kit.lakes.LakeDownloads
+import com.bike4mind.kit.lakes.LakeListController
+import com.bike4mind.kit.lakes.LakesBackend
+import com.bike4mind.kit.lakes.LakesWire
 import com.bike4mind.kit.media.FileMediaListCache
 import com.bike4mind.kit.media.LineageController
 import com.bike4mind.kit.media.MediaDetailController
@@ -88,15 +104,28 @@ import com.bike4mind.kit.studio.SceneDraft
 import com.bike4mind.kit.studio.StudioCreateController
 import com.bike4mind.kit.studio.StudioModelCatalog
 import com.bike4mind.kit.studio.StudioWire
+import com.bike4mind.kit.voice.ServerSpeechSpeaker
+import com.bike4mind.kit.voice.VoiceAccount
+import com.bike4mind.kit.voice.VoiceCatalog
+import com.bike4mind.kit.voice.VoiceConversation
+import com.bike4mind.kit.voice.VoicePhrases
+import com.bike4mind.kit.voice.VoicePicker
+import com.bike4mind.kit.voice.VoiceWire
+import com.bike4mind.kit.widgets.PendingDecisionsWire
+import com.bike4mind.kit.widgets.WidgetSnapshotRecorder
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -163,8 +192,20 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     private val agentRunScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val agentRunApi = AgentRunWire(environment, http)
     private val agentRunNotifications = AgentRunNotifications(appContext)
-    private val agentRunMonitor = AgentRunMonitor(agentRunApi, agentRunNotifications, agentRunScope)
-    private val agentRuns = AgentRunService(agentRunApi, agentRunNotifications, agentRunMonitor)
+
+    /** What the home-screen widgets show (widgets/HomeWidgets.kt), written as the app learns it. */
+    val widgets = WidgetSnapshotRecorder(HomeWidgets.store(appContext), GlanceWidgetUpdater(appContext)) { message, failure ->
+        Log.w("B4MWidgets", message, failure)
+    }
+    private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingDecisions = PendingDecisionsWire(environment, http)
+    private val agentRunTracker = AgentRunTrackers(agentRunNotifications, widgets)
+    private val agentRunMonitor = AgentRunMonitor(agentRunApi, agentRunTracker, agentRunScope)
+    private val agentRuns = AgentRunService(agentRunApi, agentRunTracker, agentRunMonitor)
+
+    init {
+        widgetScope.launch { widgets.clearRunning() }
+    }
 
     // Presigned storage URLs carry their own signature; a bearer token or the identity headers would break it.
     private val storageHttp = HttpClient(engine)
@@ -177,6 +218,30 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     val photos = PhotoUploader(captureWire, media)
     private val transcription = TranscriptionWire(environment, http, storageHttp)
     private val obligations = ObligationsWire(environment, http)
+    val lakes: LakesBackend = LakesWire(environment, http)
+    val lakeDownloads = LakeDownloads(lakes)
+
+    val lakeTempFiles = LakeTempFiles(appContext.cacheDir)
+    private val lakeFilesScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Lake file bytes from a presigned URL; through [storageHttp] so the bearer token never goes to storage. */
+    suspend fun downloadLakeFile(url: String, target: File) = downloadStorageFile(storageHttp, url, target)
+
+    /** The first [limit] bytes of a lake text file as UTF-8, and whether it was cut; the rest is never downloaded. */
+    suspend fun readLakeText(url: String, limit: Int): Pair<String, Boolean> =
+        readStorageStream(storageHttp, url) { _, input -> LakeTempFiles.readTextCapped(input, limit) }
+
+    fun discardLakeTempFiles() {
+        lakeFilesScope.launch { lakeTempFiles.clear() }
+    }
+
+    fun sweepLakeTempLeftovers() {
+        lakeFilesScope.launch { lakeTempFiles.sweepLeftovers() }
+    }
+
+    fun lakeList(scope: CoroutineScope) = LakeListController(lakes, scope)
+
+    fun lakeDetail(id: String, scope: CoroutineScope) = LakeDetailController(id, lakes, scope)
 
     /** One "Hand to assistant" run for a scanned bill. */
     fun obligationHandoff() = ObligationHandoffController(captureWire, obligations)
@@ -201,6 +266,48 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
     fun chat(sessionId: String?, scope: CoroutineScope) = ChatController(sessionId, chatBackend, scope, agentRuns = agentRuns)
 
     fun composerAttachments(scope: CoroutineScope) = ComposerAttachments(captureWire, scope)
+
+    private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val voiceWire = VoiceWire(environment, http)
+
+    /** The premium voice catalog and this device's pick, shared by the voice screen and Settings. */
+    val voiceCatalog = VoiceCatalog(
+        wire = voiceWire,
+        voiceSessionsEnabled = { clientConfig().features.voiceSessions },
+        store = PreferencesVoiceSelectionStore(appContext),
+        scope = voiceScope,
+        currentAccount = {
+            session.accessToken()?.let(AccountProfile::userId)?.let { VoiceAccount.of(it, environment.baseUrl) }
+        },
+    )
+
+    fun voicePicker() = VoicePicker(voiceCatalog, MediaClipPlayer(appContext.cacheDir))
+
+    /**
+     * A hands-free conversation in [sessionId] (null starts a new chat). Replies use the picked premium voice when
+     * it answers in time, else [device]; every call must come from the main thread.
+     */
+    suspend fun voiceConversation(
+        sessionId: String?,
+        device: DeviceSpeechSpeaker,
+        phrases: VoicePhrases,
+        scope: CoroutineScope,
+        onSessionStarted: (String) -> Unit,
+    ): VoiceConversation {
+        val speaker = voiceCatalog.premiumVoice()?.let { voiceId ->
+            ServerSpeechSpeaker(voiceWire, voiceId, device, MediaClipPlayer(appContext.cacheDir), scope)
+        } ?: device
+        return VoiceConversation(
+            sessionId = sessionId,
+            backend = chatBackend,
+            listener = AndroidSpeechListener(appContext),
+            speaker = speaker,
+            audioSession = AudioFocusSession(appContext),
+            phrases = phrases,
+            scope = scope,
+            onSessionStarted = onSessionStarted,
+        )
+    }
 
     fun dictation(scope: CoroutineScope) =
         VoiceDictation(MediaAudioRecorder(appContext), transcription, scope) { message, failure -> Log.w("B4MCapture", message, failure) }
@@ -262,9 +369,49 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         capture.discardAll()
         mediaFirstPages.invalidate()
         studioModels.invalidate()
+        voiceCatalog.reset()
         generationReset.await()
         mediaImages.clear()
-        withContext(Dispatchers.IO) { mediaExports.deleteRecursively() }
+        lakeDownloads.clear()
+        withContext(Dispatchers.IO) {
+            mediaExports.deleteRecursively()
+            lakeTempFiles.clear()
+            // A poll or fetch still in flight would write the last account's data back after the reset.
+            agentRunMonitor.stopAll()
+            widgetScope.coroutineContext.job.children.forEach { it.cancelAndJoin() }
+            widgets.signOut()
+        }
+    }
+
+    /** Re-reads the balance and the decisions waiting for the widgets; on every foreground while signed in. */
+    fun refreshWidgets() {
+        widgetScope.launch {
+            if (session.accessToken() == null) return@launch
+            widgetRead("credits") { widgets.recordCredits(accountApi.getCreditBalance().requireBody().balance.toDouble()) }
+            widgetRead("pending decisions") { widgets.recordPendingDecisions(pendingDecisions.count()) }
+        }
+    }
+
+    /** The gallery's newest image, for the latest-creation widget; its tile thumbnail is reused. */
+    fun publishLatestImage(item: MediaItem) {
+        widgetScope.launch {
+            if (widgets.hasLatestGeneration(item.id)) return@launch
+            val jpeg = mediaImages.thumbnail(item)?.let { bitmap ->
+                ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, WIDGET_JPEG_QUALITY, it) }.toByteArray()
+            }
+            widgets.recordLatestGeneration(item.id, item.displayTitle ?: item.fileName, item.createdAt.toEpochMilli(), jpeg)
+        }
+    }
+
+    private suspend fun widgetRead(what: String, read: suspend () -> Unit) {
+        try {
+            read()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            // The widget keeps its last value; approvals in it still lapse on the widget's own clock.
+            Log.w("B4MWidgets", "Refreshing the widget $what failed", failed)
+        }
     }
 
     fun settings(scope: CoroutineScope) = SettingsController(account, scope)
@@ -367,12 +514,16 @@ class AppGraph(context: Context, val environment: ServerEnvironment) {
         agentRunMonitor.stopAll()
         agentRunScope.cancel()
         studioScope.cancel()
+        voiceScope.cancel()
+        widgetScope.cancel()
         authHttp.close()
         http.close()
         storageHttp.close()
         engine.close()
     }
 }
+
+private const val WIDGET_JPEG_QUALITY = 85
 
 sealed interface SignInOutcome {
     data object SignedIn : SignInOutcome

@@ -120,9 +120,11 @@ const UNREACHABLE_ON_SELF_HOST: Record<string, string> = {
   // queues and declaring them in the open-core manifest would be wrong, not merely unnecessary.
   // They are listed here (not registered) precisely so that stays a stated decision.
   tavernHeartbeatQueue: 'premium overlay (b4m-tavern) handler; open core cannot consume it',
-  optihashiRunCompletionQueue: 'premium overlay handler; open core cannot consume it',
   bobRunQueue: 'premium overlay handler; open core cannot consume it',
   libreoncologyAudioRenderQueue: 'premium overlay handler; open core cannot consume it',
+  // Fed only by an SES configuration-set event destination (infra/sesFeedback.ts); self-host sends
+  // no SES mail, so nothing would ever arrive. Read off Resource only by the DLQ console's lookup.
+  sesFeedbackQueue: 'fed only by SES event publishing, which self-host does not use',
 };
 
 /**

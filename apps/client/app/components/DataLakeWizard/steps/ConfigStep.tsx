@@ -3,6 +3,7 @@ import {
   Box,
   Button,
   CircularProgress,
+  Checkbox,
   FormControl,
   FormHelperText,
   FormLabel,
@@ -16,6 +17,7 @@ import {
 } from '@mui/joy';
 import { useTheme } from '@mui/joy/styles';
 import { useEffect, useMemo, useRef } from 'react';
+import { useUser } from '@client/app/contexts/UserContext';
 import { useDataLakeWizardStore } from '@client/app/stores/useDataLakeWizardStore';
 import { useComputeHashes, useCheckDuplicates } from '@client/app/hooks/data/dataLakeWizard';
 // The name, its slug rule, and the duplicate-name hint moved to the source step (#824), so
@@ -49,6 +51,8 @@ export default function ConfigStep() {
   const duplicatePrefixLake = useDuplicatePrefixLake(submittedTagPrefix(config.tagPrefix), !!targetLake);
   const adoptAutoTagPrefix = useDataLakeWizardStore(s => s.adoptAutoTagPrefix);
   const hashingProgress = useDataLakeWizardStore(s => s.hashingProgress);
+
+  const isAdmin = useUser(s => s.isAdmin);
 
   const computeHashes = useComputeHashes();
   const checkDuplicates = useCheckDuplicates();
@@ -237,6 +241,18 @@ export default function ConfigStep() {
             be namespaced (contain &quot;:&quot;). Leave blank for tag-only access.
           </FormHelperText>
         </FormControl>
+
+        {/* Platform ownership - admin-only, create mode only (an existing lake's owner is not set here) */}
+        {isAdmin && !targetLake && (
+          <FormControl>
+            <Checkbox
+              data-testid="datalake-config-platform-checkbox"
+              checked={!!config.platformLake}
+              onChange={e => setConfig({ platformLake: e.target.checked })}
+              label="Platform lake (owned by the platform, private until released)"
+            />
+          </FormControl>
+        )}
 
         {/* Conflict Resolution — only show if duplicates found */}
         {duplicateCheckResults && duplicateCheckResults.duplicateCount > 0 && (

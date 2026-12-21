@@ -7,12 +7,16 @@ import {
   FEEDBACK_SUBJECTS,
   FEEDBACK_AI_AREAS,
   FEEDBACK_AI_SEVERITIES,
+  FEEDBACK_BUG_REASONS,
+  FeedbackBugReasonSchema,
   FeedbackEvents,
   FeedbackStatus,
   FeedbackType,
   hasFeedbackComment,
   isFeedbackTriageNoise,
   parseFeedbackClientContext,
+  parseFeedbackDiagnostics,
+  parseFeedbackTurnState,
   Permission,
   PromptMetaZodSchema,
   redactPromptMetaForViewer,
@@ -33,6 +37,7 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import type { RequestHandler } from 'express';
 import { EmailEvents } from '@bike4mind/server-utils/utils/eventBus';
+import { routeNewFeedback } from '@bike4mind/server-utils/utils/feedbackOwnerRouting';
 import { postFeedbackToSlack } from '@bike4mind/server-utils/integrations/slack/slack';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
@@ -60,7 +65,7 @@ import {
 import { accessibleBy } from '@casl/mongoose';
 import mongoose from 'mongoose';
 import qs from 'qs';
-import type { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import sanitizeHtml from 'sanitize-html';
 import { z } from 'zod';
 
@@ -88,11 +93,14 @@ export const FEEDBACK_LIST_FIELDS = [
   'subject',
   'helpContext',
   'clientContext',
+  'bugReason',
   'sessionId',
   'questId',
   'createdAt',
   'updatedAt',
 ].join(' ');
+// Who owns a report and how far it escalated is staff-only.
+const FEEDBACK_ADMIN_LIST_FIELDS = `${FEEDBACK_LIST_FIELDS} assigneeId assignedAt escalationLevel`;
 
 /**
  * Query contract for the feedback list. Every filter keys off a field #1864 indexed
@@ -123,6 +131,7 @@ const ListFeedbackQuerySchema = z
     area: z.enum(FEEDBACK_AI_AREAS).optional(),
     severity: z.enum(FEEDBACK_AI_SEVERITIES).optional(),
     type: z.union([z.enum(FeedbackType), z.array(z.enum(FeedbackType))]).optional(),
+    bugReason: z.enum(FEEDBACK_BUG_REASONS).optional(),
     received: z.enum(FEEDBACK_RECEIVED_WINDOWS).optional(),
     // A custom created-date range, both ends inclusive. Instants rather than calendar days: the
     // admin picks days in their own time zone, so the client resolves them to instants.
@@ -131,6 +140,7 @@ const ListFeedbackQuerySchema = z
     // Whether the report was submitted with text, which `contentStored` records permanently (the
     // text itself expires). An explicit enum for the same reason as includeOrganizations below.
     hasComment: z.enum(['true', 'false']).optional(),
+    mine: z.enum(['true', 'false']).optional(),
     // Capped: the value reaches a Mongo regex, so an unbounded pattern is a CPU sink even escaped.
     search: z.string().min(1).max(200).optional(),
     sort: z.enum(['asc', 'desc']).prefault('desc'),
@@ -149,7 +159,7 @@ const ListFeedbackQuerySchema = z
   });
 
 /** Distinct, non-empty organization names, sorted for the filter menu. */
-async function readOrganizationFacet(readable: FilterQuery<unknown>): Promise<string[]> {
+async function readOrganizationFacet(readable: QueryFilter<unknown>): Promise<string[]> {
   const names = await FeedbackModel.distinct('organization', readable);
   return names
     .filter((name): name is string => typeof name === 'string' && name.length > 0)
@@ -173,6 +183,10 @@ const CreateFeedbackRequestSchema = z.object({
   // Left loose here on purpose: parseFeedbackClientContext validates and bounds it, and a malformed
   // object must cost the report its context, not the report.
   clientContext: z.unknown().optional(),
+  // Same policy as clientContext: parsed leniently below, so a bad value costs the field, not the report.
+  bugReason: z.unknown().optional(),
+  diagnostics: z.unknown().optional(),
+  turnState: z.unknown().optional(),
 });
 
 // Trim each address and drop blanks so 'a@x.com, b@x.com' doesn't leave a leading space on every
@@ -313,14 +327,19 @@ const handler = baseApi()
     }
 
     const filter = await buildFeedbackListFilter(
-      { ...query, hasComment: query.hasComment === undefined ? undefined : query.hasComment === 'true' },
+      {
+        ...query,
+        hasComment: query.hasComment === undefined ? undefined : query.hasComment === 'true',
+        mine: query.mine === 'true',
+      },
       readable,
-      req.user?.isAdmin === true
+      req.user?.isAdmin === true,
+      req.user?.id
     );
 
     const [items, total, organizationFacet] = await Promise.all([
       FeedbackModel.find(filter)
-        .select(FEEDBACK_LIST_FIELDS)
+        .select(req.user?.isAdmin === true ? FEEDBACK_ADMIN_LIST_FIELDS : FEEDBACK_LIST_FIELDS)
         .sort({ createdAt: query.sort === 'asc' ? 1 : -1 })
         .skip((query.page - 1) * query.limit)
         .limit(query.limit),
@@ -349,7 +368,7 @@ const handler = baseApi()
     );
 
     return res.json({
-      items: await hydrateFeedbackText(items.map(toRedactedFeedback)),
+      items: await hydrateFeedbackText(items.map(item => toRedactedFeedback(item, req.user?.isAdmin === true))),
       total,
       page: query.page,
       limit: query.limit,
@@ -373,7 +392,11 @@ const handler = baseApi()
       sessionId,
       contextQuestId,
       clientContext: rawClientContext,
+      bugReason: rawBugReason,
+      diagnostics: rawDiagnostics,
+      turnState: rawTurnState,
     } = newFeedbackData;
+    const bugReason = type === FeedbackType.BUG ? FeedbackBugReasonSchema.safeParse(rawBugReason).data : undefined;
     const clientContext = parseFeedbackClientContext(rawClientContext, req.headers['user-agent']);
 
     // The org lookup must key off the resolved identity too, not the raw body userEmail -- otherwise
@@ -430,9 +453,14 @@ const handler = baseApi()
       organizationId: feedbackContext.organizationId,
       subject: feedbackContext.subject,
       clientContext,
+      bugReason,
+      diagnostics: parseFeedbackDiagnostics(rawDiagnostics),
+      turnState: parseFeedbackTurnState(rawTurnState),
       contentStored,
     });
     await saveFeedbackOrRollbackText({ feedback: newFeedback, contentStored, logger: req.logger });
+    // Auto-closed noise has nothing to own. routeNewFeedback never throws.
+    if (!autoClosed) await routeNewFeedback(newFeedback.id);
 
     const stageClass = classifyStage(Config.STAGE);
 

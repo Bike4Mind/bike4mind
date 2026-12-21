@@ -32,6 +32,7 @@ import {
 } from './queues';
 import { emailParserQueueSubscription, emailAnalyzerQueueSubscription } from './emailIngestion';
 import { emailBatchQueueSubscription, emailJobQueueSubscription } from './emailMarketing';
+import { sesFeedbackQueueSubscription } from './sesFeedback';
 import { agentContinuationQueueSubscription, agentExecutor } from './agentExecutor';
 import { agentExecutionAbandonedSweepCron, questTimeoutSweepCron } from './cron';
 import { chatCompletion } from './chatCompletion';
@@ -193,25 +194,25 @@ const individualLogGroups = $util.all([
   stripeCustomerSubscriptionUpdatedSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   // Queue handlers not previously monitored — gaps exposed by prod incident 2026-05-09
   githubWebhookQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
-  webhookDeliveryQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  webhookDeliveryQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   generationCallbackQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   notebookCurationQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
-  agentProactiveMessageQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  agentProactiveMessageQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   whatsNewGenerationQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   researchEngineQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   slackExportQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
-  callableFunctionCallQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
-  questExportQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
-  accountDataExportQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  callableFunctionCallQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  questExportQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  accountDataExportQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   accountErasureQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   publishThumbnailQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
-  generatedMediaPurgeQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  generatedMediaPurgeQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   publishThumbnailRenderer.nodes.logGroup.apply(lg => lg?.name),
   dataLakeCleanupQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
-  driveDisconnectPurgeQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  driveDisconnectPurgeQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   githubLakeIngestQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   githubLakeRevokeQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
-  dataLakeTaxonomyQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  dataLakeTaxonomyQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   dataLakeResearchQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   generationJobQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   overwatchAnalyticsQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
@@ -219,6 +220,7 @@ const individualLogGroups = $util.all([
   emailAnalyzerQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   emailBatchQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   emailJobQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  sesFeedbackQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   agentContinuationQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   // Agent runs that stall/crash and the sweeps that detect them previously had no
   // subscription, so LiveOps only heard about them if a user complained (GH #3228).

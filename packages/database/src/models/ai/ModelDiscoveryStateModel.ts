@@ -115,7 +115,7 @@ export class ModelDiscoveryStateRepository
     const doc = await this.model.findOneAndUpdate(
       { modelId },
       { $set: { lastSeenAt: at, lastSourceOkAt: at, missCount: 0 }, $unset: { firstMissAt: '' } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     return doc.toJSON() as IModelDiscoveryState;
   }
@@ -124,13 +124,17 @@ export class ModelDiscoveryStateRepository
     const doc = await this.model.findOneAndUpdate(
       { modelId },
       { $inc: { missCount: 1 }, $set: { lastSourceOkAt: at }, $setOnInsert: { firstMissAt: at } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     // $setOnInsert misses the case that matters most: an existing doc whose streak
     // was cleared by a sighting. Stamp the start of the new streak here. Second
     // write only on the first miss of a streak.
     if (!doc.firstMissAt) {
-      const stamped = await this.model.findOneAndUpdate({ modelId }, { $set: { firstMissAt: at } }, { new: true });
+      const stamped = await this.model.findOneAndUpdate(
+        { modelId },
+        { $set: { firstMissAt: at } },
+        { returnDocument: 'after' }
+      );
       if (stamped) return stamped.toJSON() as IModelDiscoveryState;
     }
     return doc.toJSON() as IModelDiscoveryState;
@@ -155,7 +159,7 @@ export class ModelDiscoveryStateRepository
     const doc = await this.model.findOneAndUpdate(
       { modelId },
       { $set: { suggestion: { ...suggestion, suggestedAt } } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     return doc.toJSON() as IModelDiscoveryState;
   }
@@ -164,7 +168,7 @@ export class ModelDiscoveryStateRepository
     const doc = await this.model.findOneAndUpdate(
       { modelId },
       { $inc: { probeAttempts: 1 } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
     return doc.toJSON() as IModelDiscoveryState;
   }
@@ -186,7 +190,7 @@ export class ModelDiscoveryStateRepository
     const doc = await this.model.findOneAndUpdate(
       { modelId, suggestion: { $exists: true } },
       { $set: { 'suggestion.resolvedAt': at, 'suggestion.resolution': resolution } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     return doc ? (doc.toJSON() as IModelDiscoveryState) : null;
   }

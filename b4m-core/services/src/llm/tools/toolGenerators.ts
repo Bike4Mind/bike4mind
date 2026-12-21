@@ -46,6 +46,8 @@ export const generateTools = (
     sessionReaderConsentDatalakeTags,
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
+    sessionKbMaxSearches,
+    sessionKbMaxRetrieves,
     sessionPreauthorizedLakeIds,
     followedLakeIds,
     organizationId,
@@ -74,6 +76,8 @@ export const generateTools = (
     sessionLakeScopeExplicit?: ToolContext['sessionLakeScopeExplicit'];
     /** libraryFlagForScope(session), forwarded to the tool context (see ToolContext.sessionIncludeLibraryFiles). */
     sessionIncludeLibraryFiles?: ToolContext['sessionIncludeLibraryFiles'];
+    sessionKbMaxSearches?: ToolContext['sessionKbMaxSearches'];
+    sessionKbMaxRetrieves?: ToolContext['sessionKbMaxRetrieves'];
     sessionPreauthorizedLakeIds?: ToolContext['sessionPreauthorizedLakeIds'];
     followedLakeIds?: ToolContext['followedLakeIds'];
     organizationId?: ToolContext['organizationId'];
@@ -143,6 +147,8 @@ export const generateTools = (
     sessionReaderConsentDatalakeTags,
     sessionLakeScopeExplicit,
     sessionIncludeLibraryFiles,
+    sessionKbMaxSearches,
+    sessionKbMaxRetrieves,
     sessionPreauthorizedLakeIds,
     followedLakeIds,
     organizationId,

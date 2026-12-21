@@ -1,5 +1,4 @@
-import { ownerBoundAgentUpdatePermission } from './ownerBoundAgentUpdatePermission';
-import { topSearchTerms } from '@bike4mind/common';
+import { ARTIFACT_VIEW_TREND_DAYS, viewsForLastDays, type DailyViewBucket } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { Project } from '@bike4mind/database/models/content/ProjectModel';
 // Sibling files, not the @server/services/publish barrel: the barrel reaches the annotations service,
@@ -8,8 +7,8 @@ import { buildListVisibilityFilter } from './buildListFilter';
 import { buildListQuery, type ListQueryParams } from './buildListQuery';
 import { excludeNonLiveOwners } from './loadLiveOwner';
 import type { PublishUser } from './checkScopePermission';
-import { heldPublicationsFilter } from './publicationControl';
-import { displayReplyTitle } from './plainTitle';
+import { ownerLivePublicationsFilter } from './publicationControl';
+import { finishPageRow, pageRowProjection } from './ownerPageRow';
 import { signOwnerThumbnailUrl } from './thumbnailUrl';
 
 /**
@@ -69,22 +68,35 @@ const NON_OWNER_VISIBLE_FIELDS = [
   'versionsCount',
 ] as const;
 
+/** The owner's 7-day view trend and last view, as the artifact list's live state carries them. */
+function viewTrend(dailyViews: unknown, lastViewedAt: unknown, now: Date) {
+  return {
+    viewsLast7Days: viewsForLastDays(
+      Array.isArray(dailyViews) ? (dailyViews as DailyViewBucket[]) : undefined,
+      now,
+      ARTIFACT_VIEW_TREND_DAYS
+    ),
+    lastViewedAt: lastViewedAt instanceof Date ? lastViewedAt.toISOString() : null,
+  };
+}
+
 export async function listPublishedPages(input: ListPublishedPagesInput): Promise<ListPublishedPagesResult> {
   const { user, sourceArtifactId, sourceMessageId, mine = false, facets: wantFacets = false } = input;
   const userId = String(user.id);
   const isAdmin = !!user.isAdmin;
 
   const scope: Record<string, unknown> = { deletedAt: null };
-  if (sourceArtifactId || sourceMessageId || mine) {
-    scope.ownerId = userId;
+  // Owner-scoped: every row is the caller's own live page.
+  const ownerScoped = Boolean(sourceArtifactId || sourceMessageId || mine);
+  if (ownerScoped) {
+    // Every owner-scoped lookup lists only pages the caller still holds.
+    Object.assign(scope, await ownerLivePublicationsFilter(userId));
     if (sourceArtifactId) {
       scope['source.artifactId'] = sourceArtifactId;
     } else if (sourceMessageId) {
       scope['source.kind'] = 'reply';
       scope['source.messageId'] = sourceMessageId;
     }
-    // Every owner-scoped lookup lists only pages the caller still holds.
-    Object.assign(scope, await heldPublicationsFilter(userId));
   } else {
     // Only the default visibility listing consults project visibility; membership rows store
     // userId (path is users.userId, not users.id).
@@ -120,23 +132,6 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
     titleSort: { $toLower: '$title' },
   };
 
-  // Reply rows published by an older title derivation still store "Recap: *Tides*", "| name | value |"
-  // or a code fence. The list shows them as the share page does (displayReplyTitle), which needs the
-  // reply body, so ship it only for reply rows whose title holds a marker character. `q` and the title
-  // sort still run on the stored value.
-  const replyTitleBody = {
-    $cond: [
-      {
-        $and: [
-          { $eq: ['$source.kind', 'reply'] },
-          { $regexMatch: { input: { $ifNull: ['$title', ''] }, regex: '[*_~`|\\[]' } },
-        ],
-      },
-      '$renderedBody',
-      '$$REMOVE',
-    ],
-  };
-
   // Authorization and caller narrowing share ONE leading $match so an index can serve it (Mongo does
   // not use indexes inside $facet). $and, never a spread: a narrowing key clobbering the visibility
   // clause would widen the authorized set.
@@ -156,38 +151,12 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
           { $skip: skip },
           { $limit: limit },
           ...(sortNeedsDerived ? [] : [{ $addFields: derived }]),
+          // searchTerms only for the owner's own pages (Page settings shows the top places) and admins.
           {
             $project: {
-              publicId: 1,
-              tier: 1,
-              scopeId: 1,
-              slug: 1,
-              title: 1,
-              description: 1,
-              tags: 1,
-              visibility: 1,
-              commentPolicy: 1,
-              // Seeds the share dialog's "List in search engines" switch.
-              discoverable: 1,
-              // Owner-only (not in NON_OWNER_VISIBLE_FIELDS): seeds the agent-updates switch.
-              agentUpdatePermission: 1,
-              source: 1,
-              size: 1,
-              publishedAt: 1,
-              updatedAt: 1,
-              viewCount: 1,
-              saveImageCount: 1,
-              searchCount: 1,
-              // Trimmed to topSearchTerms below. Only the owner's own listing and admins read it.
-              ...(mine || isAdmin ? { searchTerms: 1 } : {}),
-              ownerId: 1,
-              previousVersionMeta: 1,
-              versionsCount: 1,
-              // The gate KIND only: the hash must not leave the server even via an aggregate.
-              gateKind: '$accessGate.kind',
-              // Consumed and dropped below.
-              replyTitleBody,
-              thumbnailKey: '$thumbnail.key',
+              ...pageRowProjection({ withSearchTerms: ownerScoped || isAdmin }),
+              // Owner-scoped only, and reduced to the 7-day series below: raw buckets never leave the server.
+              ...(ownerScoped ? { dailyViews: 1, lastViewedAt: 1 } : {}),
             },
           },
         ],
@@ -227,28 +196,19 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
       return acc;
     }, {});
 
+  const now = new Date();
   const rows = await Promise.all(
-    ((result?.rows ?? []) as Array<Record<string, unknown>>).map(
-      async ({ replyTitleBody: body, thumbnailKey, searchTerms, ...rest }) => {
-        const managed = { ...rest };
-        if ('agentUpdatePermission' in managed) {
-          managed.agentUpdatePermission = ownerBoundAgentUpdatePermission(rest);
-        }
-        const row: Record<string, unknown> = searchTerms
-          ? { ...managed, topSearchTerms: topSearchTerms(searchTerms) }
-          : managed;
-        const titled =
-          typeof body === 'string' && typeof row.title === 'string'
-            ? { ...row, title: displayReplyTitle(row.title, body) || row.title }
-            : row;
-        // Thumbnails are owner-only: signed for the caller's own rows on `mine`, nowhere else.
-        if (!mine || row.ownerId !== userId || typeof row.publicId !== 'string' || typeof thumbnailKey !== 'string') {
-          return titled;
-        }
-        const thumbnailUrl = await signOwnerThumbnailUrl(row.publicId, thumbnailKey);
-        return thumbnailUrl ? { ...titled, thumbnailUrl } : titled;
-      }
-    )
+    ((result?.rows ?? []) as Array<Record<string, unknown>>).map(async ({ dailyViews, lastViewedAt, ...raw }) => {
+      const finished = finishPageRow(raw);
+      const { thumbnailKey } = finished;
+      const row: PublishedPageRecord = ownerScoped
+        ? { ...finished.row, ...viewTrend(dailyViews, lastViewedAt, now) }
+        : finished.row;
+      // Thumbnails are owner-only: signed for the caller's own rows on `mine`, nowhere else.
+      if (!mine || row.ownerId !== userId || typeof row.publicId !== 'string' || !thumbnailKey) return row;
+      const thumbnailUrl = await signOwnerThumbnailUrl(row.publicId, thumbnailKey);
+      return thumbnailUrl ? { ...row, thumbnailUrl } : row;
+    })
   );
   const items = isAdmin
     ? rows

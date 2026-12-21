@@ -65,7 +65,13 @@ export function useSubscriptionsViewCounts() {
   const canceling = useAdminSubscriptionsSummary({ cancel: 'scheduled' });
   const data: SubscriptionsViewCounts | undefined =
     all.data && canceling.data && !all.isError && !canceling.isError
-      ? { ...all.data.views, all: all.data.total, canceling: canceling.data.total }
+      ? {
+          ...all.data.views,
+          // A Stripe orphan has no row to list, but it is still out of sync, so the tab counts it.
+          mismatched: all.data.views.mismatched + (all.data.mismatches?.orphanStripe ?? 0),
+          all: all.data.total,
+          canceling: canceling.data.total,
+        }
       : undefined;
   return {
     data,

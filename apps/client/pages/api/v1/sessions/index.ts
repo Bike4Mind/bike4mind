@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import { createSession } from '@bike4mind/services/sessionService/create';
 import { resolveLakeSessionDefaults } from '@bike4mind/services/sessionService/resolveLakeSessionDefaults';
 import { assertLakeAccess } from '@bike4mind/services/dataLakeService/assertLakeAccess';
@@ -34,6 +35,7 @@ import {
   getWorkspaceSurface,
   ADMIN_ASSISTANT_SURFACE,
   isAdminAssistantGateOpen,
+  isTemporarySession,
 } from '@bike4mind/common';
 import { surfaceAccessForRequest } from '@server/entitlements/surfaceAccess';
 import * as projectService from '@bike4mind/services/projectService';
@@ -56,6 +58,8 @@ const BARE_SESSION_FIELDS: ReadonlySet<string> = new Set([
   'lastUsedModel',
   'temperature',
   'autoNamePlaceholder',
+  // Only narrows where the session can travel, so it attaches it to nothing shared.
+  'retentionMode',
 ]);
 
 /** See the cap check in the handler - bounds a sequential, two-reads-per-id authorization loop. */
@@ -95,8 +99,8 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
   // it always has, so an unknown surface is deliberately left alone here.
   if (
     body.surface &&
-    getWorkspaceSurface(body.surface) &&
-    !canUseSurface(await surfaceAccessForRequest(req)(), body.surface)
+    getWorkspaceSurface(body.surface, premiumWorkspaceSurfaces) &&
+    !canUseSurface(await surfaceAccessForRequest(req)(), body.surface, premiumWorkspaceSurfaces)
   ) {
     throw new ForbiddenError('You do not have access to that workspace');
   }
@@ -252,7 +256,8 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
         type: SessionEvents.CREATE_SESSION,
         metadata: {
           sessionId: newSession.id,
-          sessionName: newSession.name,
+          // A temporary chat's name is its first prompt; the analytics log outlives the chat's deletion.
+          sessionName: isTemporarySession(newSession) ? '' : newSession.name,
           knowledgeIds: newSession.knowledgeIds ?? [],
           agentIds: newSession.agentIds ?? [],
         },
@@ -261,10 +266,12 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
     )
   );
 
-  if (projectId) {
+  // createSession never attaches a temporary session to the requested project.
+  const createdProjectId = isTemporarySession(newSession) ? undefined : projectId;
+  if (createdProjectId) {
     const project = await projectService.get(
       userId,
-      { id: projectId },
+      { id: createdProjectId },
       {
         db: {
           projects: projectRepository,
@@ -279,7 +286,7 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
           userId,
           type: ProjectEvents.ADD_SESSION,
           metadata: {
-            projectId,
+            projectId: createdProjectId,
             projectName: project.name,
             contentId: newSession.id,
             contentType: 'session',
@@ -292,7 +299,7 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
     asyncPromises.push(
       activityRepository.createActivity(
         ActivityType.NOTEBOOK_ADDED_TO_PROJECT,
-        { type: 'Project', id: projectId },
+        { type: 'Project', id: createdProjectId },
         { type: 'User', id: userId }
       )
     );

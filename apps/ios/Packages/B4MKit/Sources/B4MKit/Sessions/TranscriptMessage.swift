@@ -57,6 +57,11 @@ public struct TranscriptMessage: Identifiable, Hashable, Sendable {
     }
   }
 
+  /// False while the reply is still streaming, queued or awaiting approval; its text is not final yet.
+  public var isSettled: Bool {
+    role == .user || (pendingAction == nil && (status?.isTerminal ?? true))
+  }
+
   public enum Badge: Hashable, Sendable {
     case queued
     case working

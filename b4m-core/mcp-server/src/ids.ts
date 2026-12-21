@@ -13,6 +13,8 @@ export const isSlug = (value: unknown): value is string => SlugSchema.safeParse(
 export const publicIdSchema = z.string().regex(PUBLIC_ID_RE, 'not a valid public id');
 export const objectIdSchema = z.string().regex(OBJECT_ID_RE, 'not a valid 24-character object id');
 export const uuidSchema = z.string().regex(UUID_RE, 'not a valid UUID');
+/** Artifact ids are minted strings (`artifact_<type>_...`), not ObjectIds; bounds match the v1 artifact routes. */
+export const artifactIdSchema = z.string().min(1).max(200);
 export const slugSchema = SlugSchema;
 
 export type PublishTier = 'user' | 'project' | 'organization';

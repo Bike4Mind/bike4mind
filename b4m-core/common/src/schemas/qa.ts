@@ -88,6 +88,8 @@ export interface QaSuiteSummary {
   passed: number;
   ran: number;
   notRun: number;
+  /** Tests skipped on purpose (test.skip). Missing on runs ingested before it was sent. */
+  skipped?: number;
 }
 
 export const QaMetricSchema = z.object({
@@ -153,6 +155,7 @@ export const QaSuiteSummaryIngestSchema = z.object({
   passed: count,
   ran: count,
   not_run: count,
+  skipped: count.optional(),
 });
 
 export const QaTestResultIngestSchema = z.object({
@@ -237,7 +240,13 @@ export function qaRunFromWire(req: QaRunIngestRequest): QaRunInput {
       ran: req.counts.ran,
       total: req.counts.total,
     },
-    suiteSummary: req.suite_summary.map(s => ({ name: s.name, passed: s.passed, ran: s.ran, notRun: s.not_run })),
+    suiteSummary: req.suite_summary.map(s => ({
+      name: s.name,
+      passed: s.passed,
+      ran: s.ran,
+      notRun: s.not_run,
+      ...(s.skipped !== undefined && { skipped: s.skipped }),
+    })),
     metrics: req.metrics,
     ...(req.report_prefix !== undefined && { reportPrefix: req.report_prefix }),
     externalRunId: req.external_run_id,

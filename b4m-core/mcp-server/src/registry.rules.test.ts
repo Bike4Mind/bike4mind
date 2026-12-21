@@ -1,10 +1,10 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import { checkToolDesign } from './designRules';
 import { ALL_TOOLS, registerBike4MindTools, selectTools } from './register';
 import { makeCtx } from './testUtils';
+import { aliasName } from './tool';
 
 describe('every registered tool obeys the design rules', () => {
   const ctx = makeCtx();
@@ -13,6 +13,11 @@ describe('every registered tool obeys the design rules', () => {
   it('registers every shipped tool when nothing is filtered', () => {
     expect(tools.map(t => t.name)).toEqual(ALL_TOOLS.map(t => t.name).sort());
     expect(new Set(tools.map(t => t.name)).size).toBe(tools.length);
+  });
+
+  it('never reuses a name between tools and stdio aliases', () => {
+    const names = ALL_TOOLS.flatMap(t => [t.name, ...(t.stdioAliases ?? []).map(aliasName)]);
+    expect(new Set(names).size).toBe(names.length);
   });
 
   it('has no violations', () => {

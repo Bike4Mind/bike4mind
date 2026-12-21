@@ -13,6 +13,7 @@ import {
   YAxis,
   type DotItemDotProps,
 } from 'recharts';
+import type { QaMetric } from '@bike4mind/common';
 import type { QaSeriesPoint } from '@client/app/hooks/data/qaStatus';
 import {
   dayLabel,
@@ -28,6 +29,7 @@ import {
   type ChartSeries,
   type LatencyData,
 } from './chartData';
+import { formatAxisTick } from './format';
 import { QA_THRESHOLD_COLOR, seriesColor } from './qaSeriesColors';
 
 type Mode = 'light' | 'dark';
@@ -143,7 +145,7 @@ const Plot: FC<PlotProps> = ({ id, data, off, colorOf, height, fitPercent }) => 
           tickFormatter={dayLabel}
           fontSize={11}
         />
-        <YAxis fontSize={11} width={40} domain={yDomain ?? ['auto', 'auto']} />
+        <YAxis fontSize={11} width={40} tickFormatter={formatAxisTick} domain={yDomain ?? ['auto', 'auto']} />
         <Tooltip labelFormatter={t => tooltipLabel(data, t)} />
         {data.thresholds.map(value => (
           <ReferenceLine
@@ -249,18 +251,27 @@ interface StatusChartsProps {
   series: QaSeriesPoint[];
   /** 30d plots daily buckets; 7d one point per run. */
   range?: ChartRange;
+  /** Metric kinds the product has ever reported (QaFacets.metricKinds). A per-model chart shows only for these. */
+  metricKinds?: QaMetric['kind'][];
 }
 
-const StatusCharts: FC<StatusChartsProps> = ({ series, range = '7d' }) => {
+const StatusCharts: FC<StatusChartsProps> = ({ series, range = '7d', metricKinds = [] }) => {
   const theme = useTheme();
   const mode = theme.palette.mode === 'dark' ? 'dark' : 'light';
+  // Data in range also counts, so a chart never hides points that are there (facets load separately).
+  const applies = (kind: QaMetric['kind']) =>
+    metricKinds.includes(kind) || series.some(p => p.metrics.some(m => m.kind === kind));
+  const showCredits = applies('credits');
+  const showLatency = applies('latency');
   const charts = useMemo(
     () => [
       { id: 'pass-rate', title: 'Pass rate', data: passRateData(series, range), fitPercent: true },
       { id: 'duration', title: 'Duration', data: durationData(series, range) },
-      { id: 'credits', title: 'Credits per model', data: metricData(series, 'credits', range), full: true },
+      ...(showCredits
+        ? [{ id: 'credits', title: 'Credits per model', data: metricData(series, 'credits', range), full: true }]
+        : []),
     ],
-    [series, range]
+    [series, range, showCredits]
   );
   const latency = useMemo(() => latencyData(series, range), [series, range]);
   return (
@@ -270,9 +281,11 @@ const StatusCharts: FC<StatusChartsProps> = ({ series, range = '7d' }) => {
           <Chart {...c} mode={mode} />
         </Grid>
       ))}
-      <Grid xs={12}>
-        <LatencyCard data={latency} mode={mode} />
-      </Grid>
+      {showLatency && (
+        <Grid xs={12}>
+          <LatencyCard data={latency} mode={mode} />
+        </Grid>
+      )}
     </Grid>
   );
 };

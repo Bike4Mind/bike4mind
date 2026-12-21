@@ -115,6 +115,7 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'sst.aws.Nextjs', reason: 'Web app and Pages-API surface.' },
   { shape: 'sst.aws.Router', reason: 'CDN routing to the web surface; .route() adds no background work.' },
   { shape: 'aws.cloudfront.OriginRequestPolicy', reason: 'CDN request-header forwarding, no background work.' },
+  { shape: 'aws.cloudfront.ResponseHeadersPolicy', reason: 'CDN response-header rewrite, no background work.' },
   {
     shape: 'aws.cloudfront.Function',
     reason: 'Viewer-response edge function on the status site CDN, no background work.',
@@ -171,6 +172,11 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'aws.ses.ActiveReceiptRuleSet', reason: 'Activation of the inventoried receipt rule set.' },
   { shape: 'aws.ses.ConfigurationSet', reason: 'Outbound mail metric configuration, no compute.' },
   { shape: 'aws.ses.EventDestination', reason: 'Outbound mail metrics sent to CloudWatch, no compute.' },
+  {
+    shape: 'aws.sesv2.ConfigurationSetEventDestination',
+    reason:
+      'Sends outbound bounce and complaint events to the default EventBridge bus, routed by an inventoried rule, no compute.',
+  },
   { shape: 'aws.s3.BucketLifecycleConfigurationV2', reason: 'Storage retention policy, not a compute trigger.' },
   {
     shape: 'aws.s3.BucketServerSideEncryptionConfiguration',
@@ -187,6 +193,7 @@ export const NOT_COVERED: readonly { shape: string; reason: string }[] = [
   { shape: 'aws.ec2.Subnet', reason: 'Network plumbing.' },
   { shape: 'aws.ec2.RouteTable', reason: 'Network plumbing.' },
   { shape: 'aws.ec2.RouteTableAssociation', reason: 'Network plumbing.' },
+  { shape: 'aws.ec2.DefaultNetworkAcl', reason: 'Network plumbing.' },
   { shape: 'aws.ec2.SecurityGroupRule', reason: 'Network plumbing.' },
   {
     shape: 'aws.ec2.VpcEndpoint',

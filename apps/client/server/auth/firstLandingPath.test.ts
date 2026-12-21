@@ -20,7 +20,7 @@ describe('consumeFirstLandingPath', () => {
     expect(mockFindOneAndUpdate).toHaveBeenCalledWith(
       { _id: 'u1', firstLandingPath: { $type: 'string' } },
       { $unset: { firstLandingPath: 1 } },
-      expect.objectContaining({ new: false, runValidators: true })
+      expect.objectContaining({ returnDocument: 'before', runValidators: true })
     );
   });
 

@@ -52,6 +52,8 @@ export interface ValidationResult {
   allowedOrigins?: string[];
   /** OAuth clients allowed to mint identified sessions on this embed key. */
   identifiedClientIds?: string[];
+  /** Signed-in only: anonymous embed sessions and chats are refused. */
+  identifiedOnly?: boolean;
   /** Lake ids this key is bound to for the manage-but-not-member session admission. */
   preauthorizedLakeIds?: string[];
   /** White-label config for an embed key; consumed by the widget serve route. */
@@ -139,6 +141,7 @@ function finalizeApiKeyValidation(
     agentId: apiKey.agentId,
     allowedOrigins: apiKey.allowedOrigins,
     identifiedClientIds: apiKey.identifiedClientIds,
+    identifiedOnly: apiKey.identifiedOnly,
     preauthorizedLakeIds: apiKey.preauthorizedLakeIds,
     branding: apiKey.branding,
     spendCap: apiKey.spendCap,
@@ -232,6 +235,24 @@ export const findOwnerOfDisabledUserApiKey = async (
     }
   }
   return null;
+};
+
+/**
+ * Whether `key` is the full secret of an MCP key that has expired, so the caller can be told to renew it
+ * rather than given a bare "Invalid API key". The secret must match, so a guessed prefix learns nothing.
+ */
+export const isExpiredExplicitScopeOnlyKey = async (
+  key: string,
+  adapters: { db: { userApiKeys: Pick<IUserApiKeyRepository, 'findExpiredExplicitScopeOnlyByKeyPrefix'> } }
+): Promise<boolean> => {
+  if (!key.startsWith('b4m_live_')) return false;
+  const candidates = await adapters.db.userApiKeys.findExpiredExplicitScopeOnlyByKeyPrefix(
+    key.substring(0, KEY_PREFIX_LENGTH)
+  );
+  for (const candidate of candidates) {
+    if (await matchStoredSecret(key, candidate)) return true;
+  }
+  return false;
 };
 
 /**

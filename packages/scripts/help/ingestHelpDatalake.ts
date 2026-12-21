@@ -183,6 +183,7 @@ export async function ensureHelpDataLake(
       fileTagPrefix: HELP_FILE_TAG_PREFIX,
       datalakeTag: HELP_DATALAKE_TAG,
       createdByUserId: opts.userId,
+      ownerKind: undefined,
       status: 'active',
       // Machine-fed: a production cron runs this ingest unattended on a schedule (see
       // infra/cron.ts), which is exactly what 'curated' declares this lake does NOT accept.

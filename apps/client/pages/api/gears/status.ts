@@ -1,8 +1,11 @@
 import { ApiKeyScope } from '@bike4mind/common';
+import { z } from 'zod';
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { GEAR_PRESENTATION } from '@client/lib/gears/presentation';
 import { evaluateGears, type GearKey, type GearKind, type GearPendingReason } from '@server/services/gears/catalog';
+import { promotionsByGear } from '@server/services/gears/promotions';
+import { GEAR_PROMOTION_KEY_PATTERN, type GearPromotionView } from '@client/lib/gears/promotion';
 
 /**
  * GET /api/gears/status - each gear's unlock and reward state for the Gears page.
@@ -15,6 +18,9 @@ import { evaluateGears, type GearKey, type GearKind, type GearPendingReason } fr
  * without moving anyone's balance.
  *
  * The catalog and the unlock checks live in server/services/gears/catalog.ts.
+ *
+ * `?gear=<promotionKey>` (the landing from a campaign link) reports that promotion on its gear in
+ * any state, so the page can explain an ended or unavailable bonus; see promotionsByGear.
  */
 
 export interface GearStatus {
@@ -42,7 +48,12 @@ export interface GearStatus {
   pendingReason?: GearPendingReason;
   /** With pendingReason 'too_new': the account age the payout waits for (gearRewardMinAccountAgeDays). */
   minAccountAgeDays?: number;
+  /** Gear promotion bonuses on this gear for this user, most actionable first; absent when none apply. */
+  promotions?: GearPromotionView[];
 }
+
+// An invalid key is ignored rather than refused: the page still loads from a mangled link.
+const QuerySchema = z.object({ gear: z.string().regex(GEAR_PROMOTION_KEY_PATTERN).optional() });
 
 const handler = baseApi({ requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN], grandfatherLegacyKeys: true }).get(
   asyncHandler(async (req, res) => {
@@ -53,7 +64,11 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMI
       return res.status(403).json({ error: 'Keys minted for a connected app cannot call this route' });
     }
 
-    const { evaluations, overrides, minAccountAgeDays } = await evaluateGears(String(userId));
+    const query = QuerySchema.safeParse(req.query);
+    const [{ evaluations, overrides, minAccountAgeDays }, promotions] = await Promise.all([
+      evaluateGears(String(userId)),
+      promotionsByGear(String(userId), query.success ? query.data.gear : undefined),
+    ]);
     const gears: GearStatus[] = evaluations.map(evaluation => {
       const { def, unlocked, credits, rewardEligible, alreadyRewarded, rewardQueued, pendingReason } = evaluation;
       const o = overrides.get(def.key);
@@ -77,6 +92,8 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMI
       if (rewardEligible && credits > 0 && !alreadyRewarded) gear.claimable = true;
       if (alreadyRewarded) gear.claimed = true;
       if (rewardQueued) gear.rewardQueued = true;
+      const gearPromotions = promotions.get(def.key);
+      if (gearPromotions) gear.promotions = gearPromotions;
       return gear;
     });
 

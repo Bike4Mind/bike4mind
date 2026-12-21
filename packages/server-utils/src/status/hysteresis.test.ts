@@ -165,6 +165,14 @@ describe('bookkeeping', () => {
     expect(ok.lastErrorClass).toBe('http_500');
   });
 
+  it('a classless degraded or failed result drops the last error class', () => {
+    const failed = play('f');
+    const degraded = stepProbeState(failed, RESULTS.d, inputAt(2, { fail: 3, recover: 5 }, 'major'));
+    expect(degraded.lastErrorClass).toBeUndefined();
+    const refailed = stepProbeState(failed, { outcome: 'fail' }, inputAt(2, { fail: 3, recover: 5 }, 'major'));
+    expect(refailed.lastErrorClass).toBeUndefined();
+  });
+
   it('treats a stored unknown as passing', () => {
     const start = { ...play('o'), state: 'unknown' as const };
     expect(play('o', { fail: 3, recover: 5 }, 'major', start).state).toBe('operational');
@@ -186,6 +194,37 @@ describe('bookkeeping', () => {
     const snapshot = { ...before };
     stepProbeState(before, RESULTS.f, inputAt(9, { fail: 3, recover: 5 }, 'major'));
     expect(before).toEqual(snapshot);
+  });
+});
+
+describe('probes whose skip means unconfigured', () => {
+  const unconfigured = (minute: number) => ({
+    ...inputAt(minute, { fail: 2, recover: 2 }, 'partial'),
+    skipMeansUnconfigured: true,
+  });
+  const notConfigured: ProbeResult = { outcome: 'skipped', errorClass: 'not_configured' };
+
+  it('a never-configured first skip reads unknown and not configured', () => {
+    const first = stepProbeState(null, notConfigured, unconfigured(1));
+    expect(first).toMatchObject({ state: 'unknown', lastErrorClass: 'not_configured' });
+    expect(first.lastResultAt.getTime()).toBe(0);
+  });
+
+  it('a skip after an outage resets to unknown instead of freezing the outage', () => {
+    const failing = play('ff', { fail: 2, recover: 2 }, 'partial');
+    expect(failing.state).toBe('partial_outage');
+    const after = stepProbeState(failing, { outcome: 'skipped', errorClass: 'not_authorized' }, unconfigured(10));
+    expect(after).toMatchObject({ state: 'unknown', fails: 0, degradeds: 0, passes: 0 });
+    expect(after.lastErrorClass).toBe('not_authorized');
+    expect(after.lastChangeAt).toEqual(at(10));
+    expect(after.lastResultAt).toEqual(failing.lastResultAt);
+    expect(stepProbeState(after, RESULTS.o, unconfigured(11)).state).toBe('operational');
+  });
+
+  it('a budget skip still holds the stored state', () => {
+    const failing = play('ff', { fail: 2, recover: 2 }, 'partial');
+    const after = stepProbeState(failing, { outcome: 'skipped', errorClass: 'budget' }, unconfigured(10));
+    expect(after).toEqual({ ...failing, lastRunScheduledAt: at(10) });
   });
 });
 

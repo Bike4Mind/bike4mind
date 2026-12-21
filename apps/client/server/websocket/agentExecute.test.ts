@@ -26,6 +26,8 @@ vi.mock('@bike4mind/database', () => ({
     findById: (...args: unknown[]) => mockFindById(...args),
     setAbortFlag: vi.fn().mockResolvedValue(undefined),
     markAborted: vi.fn().mockResolvedValue(undefined),
+    markAbortedIfStatus: vi.fn().mockResolvedValue(true),
+    findDagChildrenLean: vi.fn().mockResolvedValue([]),
     markComplete: vi.fn().mockResolvedValue(undefined),
     findBackgroundChildrenOf: vi.fn().mockResolvedValue([]),
     updatePermissionState: (...args: unknown[]) => mockUpdatePermissionState(...args),
@@ -41,6 +43,10 @@ vi.mock('@bike4mind/database', () => ({
   sessionToolApprovalRepository: {
     rememberDecision: (...args: unknown[]) => mockRememberDecision(...args),
   },
+}));
+// The shared abort util imports the repository from its model subpath; hand it the mock above.
+vi.mock('@bike4mind/database/models/billing/AgentExecutionModel', async () => ({
+  agentExecutionRepository: (await import('@bike4mind/database')).agentExecutionRepository,
 }));
 
 vi.mock('@bike4mind/server-utils/websocket/utils', () => ({
@@ -125,6 +131,7 @@ const mockRecordUserActivity = vi.hoisted(() => vi.fn());
 vi.mock('@server/users/recordUserActivity', () => ({ recordUserActivity: mockRecordUserActivity }));
 
 import { handleGateResponse } from '@bike4mind/server-utils/agentExecution/gateResponse';
+import { agentExecutionRepository } from '@bike4mind/database';
 import { func, handlePermissionResponse } from './agentExecute';
 
 const noopLogger = { info: vi.fn(), error: vi.fn(), warn: vi.fn(), updateMetadata: vi.fn() };
@@ -1033,6 +1040,65 @@ describe('WebSocket live activity settlement', () => {
       noopLogger as never
     );
     expect(endAgentRunLiveActivity).toHaveBeenCalledWith(execution, { status: 'stopped' }, noopLogger);
+  });
+
+  it('acknowledges an abort of a finished run without writing to it', async () => {
+    mockFindById.mockResolvedValue({ ...baseExecution, status: 'completed' });
+    vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('JWT required'));
+    vi.mocked(verifyJwtToken).mockResolvedValueOnce({ id: 'user-1' } as never);
+    const handle = func as unknown as (event: unknown, context: unknown, logger: typeof noopLogger) => Promise<unknown>;
+    await handle(
+      {
+        body: JSON.stringify({
+          accessToken: 'token',
+          action: 'agent_execute',
+          command: 'abort',
+          executionId: 'exec-1',
+        }),
+        requestContext: { connectionId: 'conn-1', domainName: 'example.test', stage: 'test' },
+      } as never,
+      {} as never,
+      noopLogger as never
+    );
+    const frames = mockApiGwSend.mock.calls.map(([sent]) => JSON.parse(sent.input.Data.toString()));
+    expect(frames).toContainEqual({
+      action: 'abort_acknowledged',
+      executionId: 'exec-1',
+      backgroundChildrenAborted: 0,
+    });
+    expect(agentExecutionRepository.setAbortFlag).not.toHaveBeenCalled();
+    expect(agentExecutionRepository.markAborted).not.toHaveBeenCalled();
+  });
+
+  it('aborts parked background children only while they still hold the status that was read', async () => {
+    mockFindById
+      .mockResolvedValueOnce({ ...baseExecution, status: 'running' })
+      .mockResolvedValueOnce({ ...baseExecution, status: 'running' });
+    vi.mocked(agentExecutionRepository.findBackgroundChildrenOf).mockResolvedValueOnce([
+      { id: 'bg-paused', status: 'paused' },
+      { id: 'bg-running', status: 'running' },
+    ] as never);
+    vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('JWT required'));
+    vi.mocked(verifyJwtToken).mockResolvedValueOnce({ id: 'user-1' } as never);
+    const handle = func as unknown as (event: unknown, context: unknown, logger: typeof noopLogger) => Promise<unknown>;
+    await handle(
+      {
+        body: JSON.stringify({
+          accessToken: 'token',
+          action: 'agent_execute',
+          command: 'abort',
+          executionId: 'exec-1',
+        }),
+        requestContext: { connectionId: 'conn-1', domainName: 'example.test', stage: 'test' },
+      } as never,
+      {} as never,
+      noopLogger as never
+    );
+    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('bg-paused');
+    expect(agentExecutionRepository.setAbortFlag).toHaveBeenCalledWith('bg-running');
+    expect(agentExecutionRepository.markAbortedIfStatus).toHaveBeenCalledWith('bg-paused', ['paused']);
+    expect(agentExecutionRepository.markAbortedIfStatus).not.toHaveBeenCalledWith('bg-running', expect.anything());
+    expect(agentExecutionRepository.markAborted).not.toHaveBeenCalledWith('bg-paused');
   });
 
   it('routes a gate_response message to handleGateResponse', async () => {

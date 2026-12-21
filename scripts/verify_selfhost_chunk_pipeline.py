@@ -10,7 +10,7 @@ Backend asserted: the default self-host retrieval path, vectors stored in Mongo 
 vector backend). The opt-in OpenSearch profile is not asserted.
 
 Prerequisites: stack up from compose.selfhost.yaml with .env.selfhost, an embedding provider
-configured (see SELF_HOST.md "Offline RAG"), the admin settings Enable Auto Chunk AND Enable
+configured (see https://docs.bike4mind.com/self-host/configuration#offline-rag), the admin settings Enable Auto Chunk AND Enable
 Data Lakes on (Data Lakes is off by default; search only reaches lake files, so the run needs
 it), and an API key in B4M_API_KEY with the files:write and data-lake write/query scopes. The
 base URL defaults to http://127.0.0.1:3000 (B4M_BASE_URL); ElasticMQ is read from

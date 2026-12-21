@@ -7,6 +7,7 @@ import { backgroundMethods, backgroundNotifications } from './background';
 import { clientCapabilitiesSchema, clientFocusMethods } from './clientRequests';
 import { folderMethods } from './folders';
 import { historyMethods, historyNotifications } from './history';
+import { loopMethods, loopNotifications } from './loops';
 import { sessionActionsMethods } from './sessionActions';
 import { sessionSettingsMethods, turnRevisionMethods } from './sessionSettings';
 import { skillsMethods } from './skills';
@@ -283,6 +284,7 @@ export const hostMethods = {
   ...sessionActionsMethods,
   ...historyMethods,
   ...backgroundMethods,
+  ...loopMethods,
   ...skillsMethods,
   ...folderMethods,
 } as const satisfies Record<string, { params: ZodType; result: ZodType }>;
@@ -331,6 +333,7 @@ export const hostNotifications = {
   'host/stateChanged': { params: z.object({ account: hostAccountSchema.nullable() }) },
   ...historyNotifications,
   ...backgroundNotifications,
+  ...loopNotifications,
   // Never sent by a host: a client's connection layer raises it when it could not resume a
   // subscription after a reconnect, so the subscriber reads the session with session/get and
   // subscribes again from the cursor that returns.

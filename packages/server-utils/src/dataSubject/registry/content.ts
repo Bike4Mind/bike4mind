@@ -67,6 +67,24 @@ export const contentHolders = {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
+  // An install goes with its owner. An organization admin who revoked or paused someone else's
+  // install, or a grant recorded by someone other than the owner, is only the actor on it.
+  InstalledApp: {
+    kind: 'holder',
+    references: [
+      { path: 'owner_id', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'status.revoked_by.user_id', matchBy: 'userId', action: 'anonymize' },
+      { path: 'status.disabled_by.user_id', matchBy: 'userId', action: 'anonymize' },
+      { path: 'grants.granted_by.user_id', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
+  // A bundle is one owner's built artifact content and is never shared across owners. Its stored
+  // files go first (they live under the owner's own storage prefix), then the record.
+  InstalledAppBundle: {
+    kind: 'holder',
+    beforeErasure: ['purgeUserInstalledAppFiles'],
+    references: [{ path: 'owner_id', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   BriefcasePrompt: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
@@ -125,6 +143,22 @@ export const contentHolders = {
   GearOverride: {
     kind: 'holder',
     references: [{ path: 'updatedBy', matchBy: 'userId', action: 'anonymize' }],
+  },
+  // A bonus attached to a campaign; the people who created or activated it are only attribution.
+  GearPromotion: {
+    kind: 'holder',
+    references: [
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize' },
+      { path: 'activatedBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+    // A count of the campaign's recipients, not a person.
+    unrelatedPaths: ['pool.recipients'],
+  },
+  GearPromotionCampaign: { kind: 'noUserData', note: 'Per-campaign bonus settings; no user reference.' },
+  // What one person earned from one campaign's bonuses. The credits themselves stay on the ledger.
+  GearPromotionEarning: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
   GearStamp: {
     kind: 'holder',
@@ -209,6 +243,12 @@ export const contentHolders = {
       { path: 'agentUpdatePermission.grantedBy', matchBy: 'userId', action: 'anonymize' },
     ],
     secretPaths: ['shareTokens.token', 'accessGate.passphraseHash'],
+  },
+  // A viewer's Explore reactions are theirs alone: they go with the account. The page's totals are
+  // recomputed from the remaining rows by runExploreScores.
+  PublishedArtifactReaction: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
   // Moderation record about someone else's artifact: the report stays, the reporter's identity goes.
   PublishedArtifactReport: {

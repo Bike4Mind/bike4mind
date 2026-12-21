@@ -78,7 +78,7 @@ export function SessionBottomModals({
         />
       )}
 
-      {/* Mobile Session Files Modal */}
+      {/* Mobile files modal */}
       <Modal open={sessionFilesOpen} onClose={() => setSessionFilesOpen(false)}>
         <ModalDialog
           sx={{
@@ -90,7 +90,7 @@ export function SessionBottomModals({
         >
           <ModalClose />
           <Typography level="title-lg" sx={{ mb: 1 }}>
-            Session Files
+            Files in this chat
           </Typography>
           <FilesSection model={model} />
         </ModalDialog>

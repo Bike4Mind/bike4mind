@@ -28,6 +28,11 @@ import type { ClaudeImportKind, ClaudeImportState } from '@shared/claudeImport';
 import { ClaudeImportSettings, claudeImportSummary, useClaudeImport } from './ClaudeImportSettings';
 import type { LocalContextFit, LocalContextSetting } from '@shared/localContextSetting';
 import { LocalContextSettings, localContextSummary, useLocalContextSetting } from './LocalContextSettings';
+import {
+  LocalImageEndpointSettings,
+  localImageEndpointSummary,
+  useLocalImageEndpoint,
+} from './LocalImageEndpointSettings';
 import { LocalHistorySettings } from './LocalHistorySettings';
 import type { ModelServerView } from '@shared/modelServers';
 import { ConnectionsSettings, connectionsAttention, connectionsSummary } from './ConnectionsSettings';
@@ -41,8 +46,16 @@ import {
 } from './PrAutomationDefaultsSettings';
 import type { PrAutomationDefaults, PrDefaultKey } from '@shared/prAutomationDefaults';
 import { TurnExtensionsSettings, turnExtensionsSummary, useTurnExtensions } from './TurnExtensionsSettings';
-import { shellSandboxSummary, useShellSandbox } from './ShellSandboxSetting';
+import {
+  SHELL_SANDBOX_CHOICES,
+  shellSandboxChoice,
+  shellSandboxStored,
+  shellSandboxSummary,
+  useShellSandbox,
+  type ShellSandboxChoice,
+} from './ShellSandboxSetting';
 import type { ShellSandboxSetting } from '@shared/chat';
+import { SandboxNetworkControl } from './SandboxNetworkSettings';
 import type { CuratedListSettings as CuratedListSettingsState } from '@shared/models';
 import { CuratedListSettings, curatedListSummary, useCuratedListSettings } from './CuratedListSettings';
 import { SettingsRow, entryAttentionChip, settingHighlightSx, type ConfigEntry } from './ConfigEntry';
@@ -73,6 +86,7 @@ import { notifyScopeSummary, useNotifyScope } from './notifyScopeSetting';
 import { spawnLocationSummary, useSpawnLocation } from './spawnLocationSetting';
 import { SPAWN_LOCATIONS, SPAWN_LOCATION_TEXT, type SpawnLocation } from '@shared/spawnLocation';
 import { useOrchestratorSound } from './orchestrator/chime';
+import { readSkipBudgetPrompt, writeSkipBudgetPrompt } from './orchestrator/orchestratorPrefs';
 import { SoundMixControl } from './orchestrator/SoundMixControl';
 import { columnStackSx, contentColumnSx, thinScrollbarSx } from './layout';
 import { useCostDisplayPreference } from './costDisplay';
@@ -558,6 +572,22 @@ function localContextEntry(
   };
 }
 
+function localImageEndpointEntry(
+  endpoint: string | null | undefined,
+  onSave: (endpoint: string) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'local-image-endpoint',
+    icon: <SlidersIcon />,
+    label: 'Local image server',
+    summary: localImageEndpointSummary(endpoint),
+    description:
+      'An SD.Next or other AUTOMATIC1111-compatible server Direct uses for key frames when images run locally. Leave it empty to render key frames with HyperFrames instead.',
+    control: <LocalImageEndpointSettings endpoint={endpoint} onSave={onSave} error={error} />,
+  };
+}
+
 function curatedListEntry(
   settings: CuratedListSettingsState | null,
   onEnabled: (enabled: boolean) => void,
@@ -586,9 +616,9 @@ function localHistoryEntry(): ConfigEntry {
   return {
     id: 'local-history',
     icon: <FolderIcon />,
-    label: 'Keep history on this device',
-    summary: 'Opted-in conversations and pages stay on this device and remain searchable offline.',
-    description: 'Conversations you opt in stay on this device and are never uploaded.',
+    label: 'Search message text',
+    summary: 'Index your chats on this device so sidebar search finds words inside them. Nothing is uploaded.',
+    description: 'Turning it off removes the indexed message text from this device.',
     control: <LocalHistorySettings />,
   };
 }
@@ -690,9 +720,21 @@ function permissionsEntry(
   };
 }
 
+function sandboxNetworkEntry(): ConfigEntry {
+  return {
+    id: 'sandbox-network',
+    icon: null,
+    label: 'Sandbox network',
+    summary: 'Hosts a sandboxed command may reach through the local proxy.',
+    description:
+      'The hosts a sandboxed command will be able to reach through a local proxy: git hosts and package registries by default, plus the hosts you add. An exact name or a *.suffix (any depth below it, not the name itself). Not enforced yet: this list is stored now and takes effect in a later update.',
+    control: <SandboxNetworkControl />,
+  };
+}
+
 function shellSandboxEntry(
   setting: ShellSandboxSetting | null,
-  onChange: (enabled: boolean) => void,
+  onChange: (enabled: boolean | null) => void,
   error: string | null
 ): ConfigEntry {
   return {
@@ -701,18 +743,30 @@ function shellSandboxEntry(
     label: 'Run commands in a sandbox',
     summary: shellSandboxSummary(setting),
     description:
-      'Agent shell commands that do not need the network run in a macOS sandbox: they write only inside your shared folders and temp, cannot reach other computers directly or read credential folders, and Approve for me runs them without asking. Servers on this computer, such as a dev server or a local proxy, stay reachable, so a local proxy can still pass traffic on. A command that needs more asks you first.',
+      'Agent shell commands that do not need the network run in a sandbox (Seatbelt on macOS, bubblewrap on Linux): they write only inside your shared folders and temp, cannot reach other computers directly or read credential folders, and on macOS Approve for me runs them without asking (on Linux a command whose writes Desktop cannot read still asks first). On macOS, servers on this computer, such as a dev server or a local proxy, stay reachable, so a local proxy can still pass traffic on; on Linux the sandbox has a network of its own, so they do not. A command that needs more asks you first.',
     control: (
       <Box>
-        <Switch
+        <Select
           size="sm"
-          checked={setting?.enabled ?? false}
+          value={shellSandboxChoice(setting)}
           disabled={!setting?.available}
-          onChange={event => onChange(event.target.checked)}
-          slotProps={{
-            input: { 'aria-label': 'Run commands in a sandbox', 'data-testid': 'settings-shell-sandbox-switch' },
+          onChange={(_event, next: ShellSandboxChoice | null) => {
+            if (next) onChange(shellSandboxStored(next));
           }}
-        />
+          slotProps={{ button: { 'aria-label': 'Run commands in a sandbox' } }}
+          data-testid="settings-shell-sandbox-select"
+          sx={{ minWidth: 220 }}
+        >
+          {SHELL_SANDBOX_CHOICES.map(choice => (
+            <Option
+              key={choice.value}
+              value={choice.value}
+              data-testid={`settings-shell-sandbox-${choice.value}-option`}
+            >
+              {choice.label}
+            </Option>
+          ))}
+        </Select>
         {error ? (
           <Typography level="body-xs" color="danger" sx={{ mt: 1 }}>
             {error}
@@ -870,6 +924,7 @@ function useSettingsEntries(
   const sortByAttention = usePrAttentionSort(state => state.sortByAttention);
   const setSortByAttention = usePrAttentionSort(state => state.setSortByAttention);
   const [orchestratorSound, toggleOrchestratorSound] = useOrchestratorSound();
+  const [showBudgetPrompt, setShowBudgetPrompt] = useState(() => !readSkipBudgetPrompt());
   const [autoFixAttempts, setAutoFixAttempts, autoFixAttemptsError] = useAutoFixAttempts();
   const [prDefaults, setPrDefault, prDefaultsError] = usePrAutomationDefaults();
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
@@ -878,6 +933,7 @@ function useSettingsEntries(
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
   const [localContext, setLocalContext, localContextError, localContextFit] = useLocalContextSetting();
+  const [localImageEndpoint, setLocalImageEndpoint, localImageEndpointError] = useLocalImageEndpoint();
   const [modelServers, setModelServers, modelServersError] = useModelServers();
   const curatedList = useCuratedListSettings();
   const hosts = useHostEntries();
@@ -885,7 +941,7 @@ function useSettingsEntries(
   const entries: ConfigEntry[] = [
     launchPlaceEntry(launchPlace, setLaunchPlace),
     appearanceEntry(mode, setMode, theme.palette.mode),
-    ambientGlowEntry(glowEnabled, enabled => chooseAmbientGlow(enabled, 'settings')),
+    ambientGlowEntry(glowEnabled, chooseAmbientGlow),
     menuBarEntry(menuBar, toggleMenuBar),
     suggestionsEntry(suggestions, toggleSuggestions, suggestionModel),
     nestedSessionsEntry(nestedSessions, toggleNestedSessions),
@@ -898,6 +954,26 @@ function useSettingsEntries(
     prAutomationDefaultsEntry(prDefaults, (option, enabled) => void setPrDefault(option, enabled), prDefaultsError),
     autoFixAttemptsEntry(autoFixAttempts, next => void setAutoFixAttempts(next), autoFixAttemptsError),
     turnExtensionsEntry(turnExtensions, next => void setTurnExtensions(next), turnExtensionsError),
+    {
+      id: 'orchestration-budget-prompt',
+      icon: <AgentsIcon />,
+      label: 'Ask for a credit budget',
+      summary: showBudgetPrompt ? 'Ask when Orchestrate is turned on' : 'Start without a budget',
+      description: 'Show the credit budget dialog when turning on Orchestrate.',
+      control: (
+        <Switch
+          size="sm"
+          checked={showBudgetPrompt}
+          onChange={event => {
+            setShowBudgetPrompt(event.target.checked);
+            writeSkipBudgetPrompt(!event.target.checked);
+          }}
+          slotProps={{
+            input: { 'aria-label': 'Ask for a credit budget', 'data-testid': 'settings-orchestration-budget-switch' },
+          }}
+        />
+      ),
+    },
     {
       id: 'orchestration-policy',
       icon: null,
@@ -922,6 +998,7 @@ function useSettingsEntries(
     },
     replyStatsEntry(replyStatsPrefs),
     localContextEntry(localContext, next => void setLocalContext(next), localContextError, localContextFit),
+    localImageEndpointEntry(localImageEndpoint, next => void setLocalImageEndpoint(next), localImageEndpointError),
     curatedListEntry(
       curatedList.settings,
       enabled => void curatedList.setEnabled(enabled),
@@ -933,6 +1010,7 @@ function useSettingsEntries(
     connectionsEntry(hosts),
     permissionsEntry(permissions, setPermissions, permissionsError, retryPermissions),
     shellSandboxEntry(shellSandbox, next => void setShellSandbox(next), shellSandboxError),
+    sandboxNetworkEntry(),
     localHistoryEntry(),
     localDataExportEntry(),
     claudeImportEntry(claudeImport, setClaudeImport, importError, retryImport, importFocus),
@@ -1206,6 +1284,8 @@ export function SettingsScreen({
   const navItem = (id: SettingsSection) => (
     <ListItem key={id}>
       <ListItemButton
+        variant={id === 'about' ? 'outlined' : undefined}
+        sx={id === 'about' ? { bgcolor: 'background.level1' } : undefined}
         selected={!searching && id === section}
         onClick={() => openSection(id)}
         data-testid={`settings-nav-${id}-btn`}

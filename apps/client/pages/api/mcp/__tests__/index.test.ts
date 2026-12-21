@@ -7,8 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
+const IMAGE_JOB_DATES = {
+  created_at: '2026-12-10T01:00:00.000Z',
+  updated_at: '2026-12-10T01:02:00.000Z',
+};
+
 const {
   mockValidate,
+  mockExpiredKey,
   mockFindUser,
   mockLogUsage,
   mockCheckRateLimit,
@@ -18,11 +24,13 @@ const {
   mockRegister,
   mockTransportOptions,
   innerRoute,
+  notebookRoute,
   mockBlockedIP,
   whatsNewStub,
   mockCallerModels,
 } = vi.hoisted(() => ({
   mockValidate: vi.fn(),
+  mockExpiredKey: vi.fn(),
   mockFindUser: vi.fn(),
   mockLogUsage: vi.fn(),
   mockCheckRateLimit: vi.fn(),
@@ -33,6 +41,7 @@ const {
   mockTransportOptions: vi.fn(),
   mockCallerModels: vi.fn(),
   innerRoute: vi.fn(),
+  notebookRoute: vi.fn(),
   mockBlockedIP: vi.fn(),
   // The real route is public; the keyed charge test makes the stub authenticate so the inner key check is visible.
   whatsNewStub: { public: false },
@@ -53,8 +62,31 @@ vi.mock('@server/middlewares/checkBlockedIP', () => ({
     },
 }));
 
+const mockResolveConnector = vi.hoisted(() => vi.fn());
+vi.mock('@server/auth/mcpConnector/accessToken', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  resolveConnectorAccessToken: (...a: unknown[]) => mockResolveConnector(...a),
+}));
+
+const mockAccessTier = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  resolveApiKeyAccessTier: async (...a: unknown[]) => (await mockAccessTier(...a)) ?? 'full',
+}));
+
+const mockTouchLastUsed = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  oauthGrantRepository: { touchLastUsed: (...a: unknown[]) => mockTouchLastUsed(...a) },
+}));
+
 vi.mock('@server/middlewares/apiKeyAnomalyDetection', () => ({
   apiKeyAnomalyDetection: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+// Fire-and-forget write: with no connection here it would warn in the middle of an unrelated assertion.
+vi.mock('@server/users/recordUserActivity', async orig => ({
+  ...(await orig<typeof import('@server/users/recordUserActivity')>()),
+  recordUserActivity: vi.fn(),
 }));
 vi.mock('@server/middlewares/clientUsage', () => ({
   clientUsageMiddleware: () => (_req: unknown, _res: unknown, next: () => void) => next(),
@@ -91,6 +123,7 @@ vi.mock('@bike4mind/database/connect', () => ({ connectDB: vi.fn().mockResolvedV
 vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   validateUserApiKey: (...a: unknown[]) => mockValidate(...a),
+  isExpiredExplicitScopeOnlyKey: (...a: unknown[]) => mockExpiredKey(...a),
 }));
 vi.mock('@bike4mind/database/models/auth/UserModel', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -133,9 +166,18 @@ vi.mock('@bike4mind/mcp-server', async orig => {
     name: 'scoped_about_fixture',
     scope: ApiKeyScope.ME_READ,
   } satisfies (typeof actual.ALL_TOOLS)[number];
+  // Gated on a scope no connector may request, so no consent could reveal it.
+  const adminAboutFixture = {
+    ...aboutTemplate,
+    name: 'admin_about_fixture',
+    scope: ApiKeyScope.ADMIN,
+  } satisfies (typeof actual.ALL_TOOLS)[number];
+  const allTools = [...actual.ALL_TOOLS, scopedAboutFixture, adminAboutFixture];
   return {
     ...actual,
-    ALL_TOOLS: [...actual.ALL_TOOLS, scopedAboutFixture],
+    ALL_TOOLS: allTools,
+    // The real one defaults to its own module's ALL_TOOLS, which never sees the fixtures above.
+    hiddenTools: (ctx: Parameters<typeof actual.hiddenTools>[0], tools = allTools) => actual.hiddenTools(ctx, tools),
     registerBike4MindTools: (...a: unknown[]) => mockRegister(...a),
   };
 });
@@ -171,6 +213,8 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
       ),
     };
   };
+  // The notebook resource's routes, stubbed so resources/list and resources/read dispatch without a DB.
+  const notebook = async () => ({ default: (req: unknown, res: unknown) => notebookRoute(req, res) });
   // generate_image dispatches createImageJob: the stub answers with a queued job.
   const createImageJob = async () => {
     const { baseApi } = await import('@server/middlewares/baseApi');
@@ -181,7 +225,28 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
       }),
     };
   };
-  return { ...actual, OPERATION_HANDLERS: { ...actual.OPERATION_HANDLERS, listWhatsNew, createImageJob } };
+  // tasks/get on an image job dispatches getImageJob: the stub reports it still running.
+  const getImageJob = async () => {
+    const { baseApi } = await import('@server/middlewares/baseApi');
+    return {
+      default: baseApi({ requiredScopes: ['ai:generate'] as never }).get(async (req, res) => {
+        await innerRoute(req);
+        res.status(200).json({ id: '65a0000000000000000000aa', state: 'running', ...IMAGE_JOB_DATES });
+      }),
+    };
+  };
+  return {
+    ...actual,
+    OPERATION_HANDLERS: {
+      ...actual.OPERATION_HANDLERS,
+      listWhatsNew,
+      createImageJob,
+      getImageJob,
+      listSessions: notebook,
+      getSessionById: notebook,
+      listSessionQuests: notebook,
+    },
+  };
 });
 vi.mock('@bike4mind/database', async orig => {
   const actual = await orig<Record<string, unknown>>();
@@ -196,8 +261,7 @@ vi.mock('@bike4mind/database', async orig => {
 
 import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, CreditHolderType, MCP_API_KEY_SCOPES } from '@bike4mind/common';
 import { CREDENTIAL_MESSAGES, KEYLESS_INITIALIZE_REFUSED_CLIENTS } from '@server/mcp/hosted/credential';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 import { routeBodyLimit } from '@server/mcp/hosted/operationHandlers';
 import route, { config, MCP_KEYLESS_REQUESTS_PER_MINUTE, MCP_ROUTE_SCOPES } from '../index';
 
@@ -264,6 +328,7 @@ async function post(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockExpiredKey.mockReset().mockResolvedValue(false);
   mockFindUser.mockResolvedValue({
     id: USER_ID,
     _id: USER_ID,
@@ -282,6 +347,9 @@ beforeEach(() => {
   mockAcquire.mockResolvedValue(true);
   mockRelease.mockResolvedValue(undefined);
   mockHandshakeWindow.mockResolvedValue({ success: true, count: 1, expiresAt: new Date(Date.now() + 60_000) });
+  notebookRoute.mockImplementation((_req, res: { status: (n: number) => { json: (b: unknown) => void } }) =>
+    res.status(200).json({ id: '0123456789abcdef01234567', name: 'Plan', data: [], next_cursor: null })
+  );
   withKey();
 });
 
@@ -353,6 +421,74 @@ describe('credential screen', () => {
     expect(res.status).toBe(401);
     expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.refused });
   }, 60_000);
+
+  it('preserves the expired-key reason and renewal metadata after a prefix lookup miss', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    mockExpiredKey.mockResolvedValue(true);
+
+    const res = await post(initialize('2025-06-18'));
+
+    expect(mockExpiredKey).toHaveBeenCalledWith('b4m_live_test', expect.any(Object));
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toBe(
+      'Bearer resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+    );
+    expect(res.json).toMatchObject({
+      error: CREDENTIAL_MESSAGES.expired,
+      errorCode: 'api_key_expired',
+      renewal: { renew_url: 'https://app.example.test/profile?tab=api-keys' },
+    });
+    expect(mockRegister).not.toHaveBeenCalled();
+    expect(mockAcquire).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('answers an expired key on tools/call with the typed 401 and renewal link', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    mockExpiredKey.mockResolvedValue(true);
+
+    const res = await post(toolCall('about_bike4mind'));
+
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toBe(
+      'Bearer resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+    );
+    expect(res.json).toMatchObject({
+      error: CREDENTIAL_MESSAGES.expired,
+      errorCode: 'api_key_expired',
+      renewal: { renew_url: 'https://app.example.test/profile?tab=api-keys' },
+    });
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('keeps an expired key typed when no renewal origin is configured', async () => {
+    vi.stubEnv('APP_URL', '');
+    mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+    mockExpiredKey.mockResolvedValue(true);
+
+    const res = await post(initialize('2025-06-18'));
+
+    expect(res.status).toBe(401);
+    expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.expired, errorCode: 'api_key_expired' });
+    expect(res.json).not.toHaveProperty('renewal');
+  }, 60_000);
+
+  it.each(['unknown', 'lookup failure'])(
+    'keeps %s key refusals generic without expiry metadata',
+    async state => {
+      mockValidate.mockResolvedValue({ isValid: false, reason: 'not_found' });
+      if (state === 'lookup failure') mockExpiredKey.mockRejectedValue(new Error('unavailable'));
+
+      const res = await post(initialize('2025-06-18'));
+
+      expect(res.status).toBe(401);
+      expect(res.json).toMatchObject({ error: CREDENTIAL_MESSAGES.invalid });
+      expect(res.json).not.toHaveProperty('errorCode');
+      expect(res.json).not.toHaveProperty('renewal');
+    },
+    60_000
+  );
 
   const everyMethod = [
     ['initialize', initialize('2025-06-18')],
@@ -491,14 +627,18 @@ describe('keyless', () => {
   }, 60_000);
 
   it.each(['wait_for_job', 'no_such_tool'])(
-    'answers %s with HTTP 200 and the key guidance, not a 401',
+    'answers %s with a 401 whose challenge points at the protected-resource metadata, which starts sign-in',
     async name => {
+      vi.stubEnv('APP_URL', 'https://app.example.test');
       const res = await keyless(toolCall(name));
-      expect(res.status).toBe(200);
-      expect(res.headers['www-authenticate']).toBeUndefined();
-      expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
-      const text = res.json.result.content[0].text as string;
-      expect(text).toContain('claude mcp add --transport http bike4mind https://localhost:3000/mcp --header');
+      expect(res.status).toBe(401);
+      expect(res.headers['www-authenticate']).toBe(
+        'Bearer resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+      );
+      const text = res.json.error as string;
+      expect(text).toContain(
+        'claude mcp add --transport http bike4mind https://localhost:3000/mcp --scope user --header'
+      );
       expect(mockRegister).not.toHaveBeenCalled();
     },
     60_000
@@ -538,10 +678,9 @@ describe('keyless', () => {
 
   it('refuses a scope-bearing about fixture before tool registration', async () => {
     const res = await keyless(toolCall('scoped_about_fixture'));
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(401);
     expect(mockRegister).not.toHaveBeenCalled();
-    expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: true } });
-    expect(res.json.result.content[0].text).toContain('claude mcp add --transport http bike4mind');
+    expect(res.json.error as string).toContain('claude mcp add --transport http bike4mind');
     expectNoKeyWork();
   }, 60_000);
 
@@ -585,7 +724,7 @@ describe('keyless', () => {
 });
 
 describe('protocol', () => {
-  it.each(['2025-06-18', '2025-11-25'])(
+  it.each(['2025-03-26', '2025-06-18', '2025-11-25'])(
     'initializes at %s and answers tools/list',
     async version => {
       const init = await post(initialize(version));
@@ -638,6 +777,261 @@ describe('protocol', () => {
   }, 60_000);
 });
 
+describe('protocol 2026-07-28', () => {
+  const MODERN = '2026-07-28';
+  const TASKS_EXT = 'io.modelcontextprotocol/tasks';
+  /** A per-request-envelope message and the headers the SDK requires to match it. */
+  const modern = (
+    method: string,
+    params: Record<string, unknown> = {},
+    {
+      version = MODERN,
+      tasks = true,
+      name,
+      headers = {},
+    }: { version?: string; tasks?: boolean; name?: string; headers?: Record<string, string | undefined> } = {}
+  ) =>
+    post(
+      rpc(method, {
+        ...params,
+        _meta: {
+          'io.modelcontextprotocol/protocolVersion': version,
+          'io.modelcontextprotocol/clientInfo': { name: 'test', version: '0' },
+          'io.modelcontextprotocol/clientCapabilities': tasks ? { extensions: { [TASKS_EXT]: {} } } : {},
+        },
+      }),
+      {
+        headers: {
+          'mcp-protocol-version': version,
+          'mcp-method': method,
+          ...(name === undefined ? {} : { 'mcp-name': name }),
+          ...headers,
+        },
+      }
+    );
+  const toolNames = (r: Awaited<ReturnType<typeof post>>) =>
+    (r.json.result.tools as { name: string }[]).map(t => t.name).sort();
+  const IMAGE_JOB = 'image_job:65a0000000000000000000aa';
+  const listCapabilities = {
+    tools: { listChanged: false },
+    prompts: { listChanged: false },
+    resources: { listChanged: false, subscribe: false },
+  };
+
+  it('answers server/discover with server info and the Tasks extension, uncharged', async () => {
+    const warn = vi.spyOn(console, 'warn');
+    const res = await modern('server/discover');
+    // The SDK's json-mode notice goes to the request logger's filter, not console, on every request.
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.result).toMatchObject({
+      supportedVersions: [MODERN],
+      capabilities: { ...listCapabilities, extensions: { [TASKS_EXT]: {} } },
+      _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'bike4mind' } },
+    });
+    expect(mockCheckRateLimit).not.toHaveBeenCalled();
+    expect(mockHandshakeWindow).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('answers server/discover without a key', async () => {
+    const res = await modern('server/discover', {}, { headers: { authorization: undefined } });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.result.supportedVersions).toEqual([MODERN]);
+    expect(res.json.result.capabilities).toMatchObject({ tools: listCapabilities.tools });
+    expect(res.json.result.capabilities).not.toHaveProperty('prompts');
+    expect(res.json.result.capabilities).not.toHaveProperty('resources');
+    expect(mockValidate).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it.each(['2025-06-18', '2025-03-26'])(
+    'lists the same tools as a client initialized at %s',
+    async version => {
+      const init = await post(initialize(version));
+      expect(init.json).toMatchObject({ result: { protocolVersion: version, capabilities: listCapabilities } });
+      const legacy = await post(rpc('tools/list'), { headers: { 'mcp-protocol-version': version } });
+      const current = await modern('tools/list');
+      expect(current.status).toBe(200);
+      expect(toolNames(current)).toContain('about_bike4mind');
+      expect(toolNames(current)).toEqual(toolNames(legacy));
+    },
+    60_000
+  );
+
+  it('refuses a protocol version it does not serve', async () => {
+    const res = await modern('tools/list', {}, { version: '2099-01-01' });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBeDefined();
+  }, 60_000);
+
+  it('returns a task for a job-starting tool call when the client declares Tasks, and the envelope otherwise', async () => {
+    const args = { name: 'generate_image', arguments: { prompt: 'a bicycle', model: 'gpt-image-1', wait_seconds: 0 } };
+    const task = await modern('tools/call', args, { name: 'generate_image' });
+    expect(task.status, JSON.stringify(task.json)).toBe(200);
+    expect(task.json.result).toMatchObject({
+      resultType: 'task',
+      taskId: IMAGE_JOB,
+      status: 'working',
+      createdAt: IMAGE_JOB_DATES.created_at,
+      lastUpdatedAt: IMAGE_JOB_DATES.updated_at,
+    });
+
+    const plain = await modern('tools/call', args, { name: 'generate_image', tasks: false });
+    expect(plain.json.result).toMatchObject({ structuredContent: { status: 'pending', job: IMAGE_JOB } });
+    expect(innerRoute.mock.calls.map(([request]) => request.method)).toEqual(['POST', 'GET', 'POST']);
+  }, 60_000);
+
+  it('refuses a keyless tasks/get with the Bearer challenge', async () => {
+    const res = await modern(
+      'tasks/get',
+      { taskId: IMAGE_JOB },
+      { name: IMAGE_JOB, headers: { authorization: undefined } }
+    );
+    expect(res.status).toBe(401);
+    expect(res.headers['www-authenticate']).toBe('Bearer');
+    expect(mockAcquire).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it.each(['tasks/get', 'tasks/cancel'])(
+    'holds an in-flight slot for %s and labels its usage row',
+    async method => {
+      const res = await modern(method, { taskId: 'nope:1' }, { name: 'nope:1' });
+      expect(res.json.error).toMatchObject({ code: -32602 });
+      expect(mockAcquire).toHaveBeenCalledTimes(1);
+      expect(mockRelease).toHaveBeenCalledWith('mcp-inflight:k1', mockAcquire.mock.calls[0][1]);
+      expect(mockLogUsage).toHaveBeenCalledWith(expect.objectContaining({ mcpTool: method }));
+    },
+    60_000
+  );
+
+  it("polls a task under the caller's key and holds the slot until the dispatch ends", async () => {
+    const order: string[] = [];
+    innerRoute.mockImplementationOnce(async () => {
+      order.push('dispatch start');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      order.push('dispatch end');
+    });
+    mockRelease.mockImplementationOnce(async () => {
+      order.push('release');
+    });
+    const res = await modern('tasks/get', { taskId: IMAGE_JOB }, { name: IMAGE_JOB });
+    expect(res.status, JSON.stringify(res.json)).toBe(200);
+    expect(res.json.result).toMatchObject({
+      resultType: 'complete',
+      taskId: IMAGE_JOB,
+      status: 'working',
+      createdAt: IMAGE_JOB_DATES.created_at,
+      lastUpdatedAt: IMAGE_JOB_DATES.updated_at,
+    });
+    expect(innerRoute).toHaveBeenCalledTimes(1);
+    expect(innerRoute.mock.calls[0][0].headers.authorization).toBe(KEY);
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['dispatch start', 'dispatch end', 'release']);
+  }, 60_000);
+
+  it('refuses tasks/get when the key has every slot busy', async () => {
+    mockAcquire.mockResolvedValue(false);
+    const res = await modern('tasks/get', { taskId: IMAGE_JOB }, { name: IMAGE_JOB });
+    expect(res.json.error).toMatchObject({ code: -32000, message: expect.stringContaining('calls running') });
+  }, 60_000);
+});
+
+describe('connector access token (OAuth sign-in)', () => {
+  const CONNECTOR = 'Bearer b4mc_fam1.secret';
+  const grant = (scopes: string[]) => ({
+    ok: true,
+    grant: {
+      user: { id: USER_ID, _id: USER_ID, groups: [], tags: [], aupAcceptedVersion: 'v1' },
+      clientId: 'https://claude.example/client.json',
+      scopes,
+      familyId: 'fam1',
+      grantId: '65a0000000000000000000aa',
+      exposureCeiling: 'organization',
+    },
+  });
+
+  beforeEach(() => {
+    mockTouchLastUsed.mockResolvedValue(undefined);
+  });
+
+  it('serves the tools the grant holds, without an API key lookup', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    const res = await post(rpc('tools/list'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(200);
+    expect(mockResolveConnector).toHaveBeenCalledWith('b4mc_fam1.secret');
+    expect(mockValidate).not.toHaveBeenCalled();
+    expect((res.json.result.tools as unknown[]).length).toBeGreaterThan(0);
+    expect(mockTouchLastUsed).toHaveBeenCalledWith('65a0000000000000000000aa');
+  }, 60_000);
+
+  it("passes the grant's exposure ceiling to the tools", async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    await post(toolCall('whoami'), { headers: { authorization: CONNECTOR } });
+    expect(mockRegister).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ exposureCeiling: 'organization' })
+    );
+  }, 60_000);
+
+  it('answers a tool its scopes hide with 403 insufficient_scope naming the scopes to ask for', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    const res = await post(toolCall('list_artifacts'), { headers: { authorization: CONNECTOR } });
+
+    expect(res.status).toBe(403);
+    expect(res.headers['www-authenticate']).toBe(
+      'Bearer error="insufficient_scope", scope="me:read notebooks:read", ' +
+        'resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+    );
+    expect(res.json).toMatchObject({ jsonrpc: '2.0', id: 1, error: { code: -32000 } });
+    expect(mockAcquire).not.toHaveBeenCalled();
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('sends no step-up for a tool gated on a scope no connector may request', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    const res = await post(toolCall('admin_about_fixture'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(mockAcquire).toHaveBeenCalled();
+  }, 60_000);
+
+  it('sends no step-up for a paid scope the grant holds once the account is non-spending', async () => {
+    mockAccessTier.mockResolvedValueOnce('nonSpending');
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ, ApiKeyScope.AI_GENERATE]));
+    const res = await post(toolCall('generate_image'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(mockAcquire).toHaveBeenCalled();
+  }, 60_000);
+
+  it('keeps the unknown-tool answer for a tool that does not exist', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    const res = await post(toolCall('no_such_tool'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+  }, 60_000);
+
+  it('keeps the unknown-tool answer for an API key whose scopes hide the tool', async () => {
+    withKey({ scopes: [ApiKeyScope.ME_READ] });
+    const res = await post(toolCall('list_artifacts'));
+    expect(res.status).toBe(200);
+    expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(mockAcquire).toHaveBeenCalled();
+  }, 60_000);
+
+  it('answers a revoked grant with a 401 that sends the client back to sign-in', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.test');
+    mockResolveConnector.mockResolvedValue({ ok: false, reason: 'revoked' });
+    const res = await post(rpc('tools/list'), { headers: { authorization: CONNECTOR } });
+    expect(res.status).toBe(401);
+    expect(res.json.error).toBe(CREDENTIAL_MESSAGES.connectorToken);
+    expect(res.headers['www-authenticate']).toBe(
+      'Bearer resource_metadata="https://app.example.test/.well-known/oauth-protected-resource/mcp"'
+    );
+  }, 60_000);
+});
+
 describe('toolsets', () => {
   it('limits tools/list to ?toolsets= plus the always-on jobs toolset', async () => {
     const all = await post(rpc('tools/list'));
@@ -656,9 +1050,19 @@ describe('toolsets', () => {
 });
 
 describe('prompts and resources', () => {
-  it('(AC) lists the publish prompt and serves the publish rules', async () => {
+  it('(AC) lists the publish and triage prompts, the page templates, and serves the publish rules', async () => {
     const prompts = await post(rpc('prompts/list'));
-    expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toEqual(['publish-live-artifact']);
+    expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toEqual([
+      'publish-live-artifact',
+      'continue-notebook',
+      'triage-comments',
+    ]);
+    const templates = await post(rpc('resources/templates/list'));
+    expect((templates.json.result.resourceTemplates as { uriTemplate: string }[]).map(t => t.uriTemplate)).toEqual([
+      'b4m://live-artifact/{publicId}',
+      'b4m://live-artifact/{publicId}/comments',
+      'b4m://notebook/{id}',
+    ]);
     const resources = await post(rpc('resources/list'));
     expect(resources.json.result.resources).toEqual([
       expect.objectContaining({ uri: 'b4m://docs/publish-rules', mimeType: 'text/markdown' }),
@@ -713,6 +1117,75 @@ describe('tool context', () => {
     const signal = (ctx() as { signal?: unknown }).signal;
     expect(signal).toBeInstanceOf(AbortSignal);
     expect(signal).toBe(mockTransportOptions.mock.calls[0][0].signal);
+  }, 60_000);
+});
+
+describe('resources and prompts', () => {
+  it('lists the notebook resource template and the continue-notebook prompt', async () => {
+    const templates = await post(rpc('resources/templates/list'));
+    expect(templates.json.result.resourceTemplates).toContainEqual(
+      expect.objectContaining({ uriTemplate: 'b4m://notebook/{id}', mimeType: 'text/markdown' })
+    );
+    const prompts = await post(rpc('prompts/list'));
+    expect((prompts.json.result.prompts as { name: string }[]).map(p => p.name)).toContain('continue-notebook');
+  }, 60_000);
+
+  it('holds an in-flight slot for resources/read and refuses it past the cap', async () => {
+    mockAcquire.mockResolvedValue(false);
+    const res = await post(rpc('resources/read', { uri: 'b4m://notebook/0123456789abcdef01234567' }));
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({
+      id: 1,
+      error: { code: -32000, message: expect.stringMatching(/already has 4 calls/) },
+    });
+    expect(mockRegister).not.toHaveBeenCalled();
+  }, 60_000);
+
+  const NOTEBOOK_URI = 'b4m://notebook/0123456789abcdef01234567';
+  const expectSlotReleased = () => {
+    expect(mockAcquire).toHaveBeenCalledTimes(1);
+    expect(mockAcquire).toHaveBeenCalledWith('mcp-inflight:k1', expect.any(String), 4, expect.any(Number));
+    expect(mockRelease).toHaveBeenCalledWith('mcp-inflight:k1', mockAcquire.mock.calls[0][1]);
+  };
+
+  it('acquires and releases one in-flight slot for a resources/read that succeeds', async () => {
+    const res = await post(rpc('resources/read', { uri: NOTEBOOK_URI }));
+    expect(res.json.result.contents[0].text).toContain('# Notebook 0123456789abcdef01234567');
+    expect(notebookRoute).toHaveBeenCalled();
+    expectSlotReleased();
+  }, 60_000);
+
+  it.each([
+    [
+      'answers 404',
+      () =>
+        notebookRoute.mockImplementationOnce((_req, res: { status: (n: number) => { json: (b: unknown) => void } }) =>
+          res.status(404).json({ error: 'Not found' })
+        ),
+    ],
+    [
+      'throws',
+      () =>
+        notebookRoute.mockImplementationOnce(() => {
+          throw new Error('route failed');
+        }),
+    ],
+  ])(
+    'releases the slot when the resources/read route %s',
+    async (_label, arrange) => {
+      arrange();
+      const res = await post(rpc('resources/read', { uri: NOTEBOOK_URI }));
+      expect(res.json.error).toBeDefined();
+      expectSlotReleased();
+    },
+    60_000
+  );
+
+  it('acquires and releases one in-flight slot for resources/list', async () => {
+    const res = await post(rpc('resources/list'));
+    expect(res.json.result.resources).toEqual([expect.objectContaining({ uri: 'b4m://docs/publish-rules' })]);
+    expect(notebookRoute).toHaveBeenCalledTimes(1);
+    expectSlotReleased();
   }, 60_000);
 });
 
@@ -814,7 +1287,7 @@ describe('tools/call', () => {
     const res = await post(toolCall('about_bike4mind'));
     expect(res.status).toBe(200);
     expect(res.json).toMatchObject({ id: 1, result: { isError: true } });
-    expect(res.json.result.content[0].text).toMatch(/already has 4 tool calls running/);
+    expect(res.json.result.content[0].text).toMatch(/already has 4 calls running/);
     expect(mockRelease).not.toHaveBeenCalled();
     expect(mockRegister).not.toHaveBeenCalled();
     expect(mockLogUsage).toHaveBeenCalledTimes(1);

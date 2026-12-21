@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   createSession: vi.fn(),
   findByIdAndUpdate: vi.fn(),
   logEvent: vi.fn(),
+  createActivity: vi.fn(),
 }));
 
 // Runs the contract's real request parse, as nextRouteForContract does, ahead of the handler.
@@ -50,7 +51,9 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   userRepository: {},
   User: { findByIdAndUpdate: h.findByIdAndUpdate },
 }));
-vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({ activityRepository: {} }));
+vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({
+  activityRepository: { createActivity: h.createActivity },
+}));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: h.logEvent }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: vi.fn() }));
 vi.mock('@bike4mind/services/sessionService/create', () => ({ createSession: h.createSession }));
@@ -64,6 +67,7 @@ vi.mock('@bike4mind/services/dataLakeService/authorizeLakeManage', async orig =>
 }));
 vi.mock('@bike4mind/services/projectService', () => ({ get: vi.fn() }));
 
+import { get as projectGet } from '@bike4mind/services/projectService';
 import handler from '../index';
 
 const makeRes = () => {
@@ -100,5 +104,41 @@ describe('POST /api/v1/sessions - origin stamping', () => {
   it('never takes the origin from the body', async () => {
     await run(post({ name: 'N', origin: { channel: 'slack' } }, { apiKeyInfo: { keyId: 'key-1', scopes: [] } }));
     expect(optionsOf()?.origin).toEqual({ channel: 'api', apiKeyId: 'key-1' });
+  });
+});
+
+describe('POST /api/v1/sessions - temporary session side effects', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.findByIdAndUpdate.mockResolvedValue(undefined);
+  });
+
+  it('logs no project add and no session name for a temporary session asked into a project', async () => {
+    h.createSession.mockResolvedValue({
+      id: 's1',
+      name: 'my first prompt',
+      retentionMode: 'temporary',
+      knowledgeIds: [],
+      agentIds: [],
+    });
+    await run(post({ name: 'my first prompt', projectId: 'a'.repeat(24), retentionMode: 'temporary' }));
+    expect(projectGet).not.toHaveBeenCalled();
+    expect(h.logEvent).toHaveBeenCalledTimes(1);
+    expect(h.logEvent.mock.calls[0][0].metadata.sessionName).toBe('');
+  });
+
+  it('still logs the project add and the session name for a standard session in a project', async () => {
+    const projectId = 'a'.repeat(24);
+    h.createSession.mockResolvedValue({ id: 's1', name: 'Plan', knowledgeIds: [], agentIds: [] });
+    vi.mocked(projectGet).mockResolvedValueOnce({ name: 'P' } as never);
+    await run(post({ name: 'Plan', projectId }));
+    expect(projectGet).toHaveBeenCalledWith('u1', { id: projectId }, expect.anything());
+    expect(h.logEvent).toHaveBeenCalledTimes(2);
+    expect(h.logEvent.mock.calls[0][0].metadata.sessionName).toBe('Plan');
+    expect(h.createActivity).toHaveBeenCalledWith(
+      expect.anything(),
+      { type: 'Project', id: projectId },
+      expect.anything()
+    );
   });
 });

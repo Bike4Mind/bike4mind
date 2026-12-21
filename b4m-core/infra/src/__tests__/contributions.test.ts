@@ -134,7 +134,7 @@ describe('partitionContributedQueues', () => {
     ['a core queue name', { name: 'imageGenerationQueue' }],
     ['a core DLQ name as its DLQ', { dlqName: 'imageGenerationDLQ' }],
     ['a core name in env form', { name: 'mongodbUri' }],
-    ['a core queue in another casing', { name: 'imageGenerationQUEUE' }],
+    ['a core queue in another casing', { name: 'imageGENERATIOnQueue' }],
     ['a contributed secret in env form', { name: 'exampleApiToken' }],
     ['a core DLQ label', { label: 'image-generation' }],
     ['an alarm-only core label', { label: 'fab-file-moderation' }],
@@ -171,6 +171,14 @@ describe('partitionContributedQueues', () => {
     ['an owner with a tab', { owner: 'Example\tops' }],
     ['an unknown replay value', { replay: 'maybe' as ContributedQueueSpec['replay'] }],
     ['an inherited replay key', { replay: 'toString' as ContributedQueueSpec['replay'] }],
+    ['an entity without a type', { entity: { paths: ['runId'] } as unknown as ContributedQueueSpec['entity'] }],
+    ['an entity type spanning two lines', { entity: { type: 'Run\nid', paths: ['runId'] } }],
+    ['an entity type over 64 characters', { entity: { type: 'x'.repeat(65), paths: ['runId'] } }],
+    ['an entity without paths', { entity: { type: 'Run', paths: [] } }],
+    ['an entity with five paths', { entity: { type: 'Run', paths: ['a', 'b', 'c', 'd', 'e'] } }],
+    ['an entity path with a space', { entity: { type: 'Run', paths: ['run id'] } }],
+    ['an entity path with an empty segment', { entity: { type: 'Run', paths: ['detail..runId'] } }],
+    ['a non-object entity', { entity: 'Run' as unknown as ContributedQueueSpec['entity'] }],
   ])('rejects %s', (_what, over) => {
     expect(dropped(queue(over)).rejected).toHaveLength(1);
   });
@@ -193,6 +201,11 @@ describe('partitionContributedQueues', () => {
       owner: 'o'.repeat(64),
     });
     expect(partitionContributedQueues([help], core).registered).toEqual([help]);
+  });
+
+  it('registers a pair naming its entity by dotted and indexed paths', () => {
+    const described = queue({ entity: { type: 'Run', paths: ['runId', 'detail.runId', 'Records.0.body', 'x'] } });
+    expect(partitionContributedQueues([described], core).registered).toEqual([described]);
   });
 
   it.each(['safe', 'side-effects', 'unsafe'] as const)('accepts the replay value %s', replay => {
@@ -248,7 +261,8 @@ describe('contributedQueuePairOptions', () => {
       replay: 'safe',
       replayNote: 'Upserts by id.',
       owner: 'Example',
-    } as const;
+      entity: { type: 'Job', paths: ['jobId'] },
+    };
     const plain = buildQueuePair(contributedQueuePairOptions(spec));
     const described = buildQueuePair(contributedQueuePairOptions({ ...spec, ...help }));
     expect(described.dlqArgs).toEqual(plain.dlqArgs);

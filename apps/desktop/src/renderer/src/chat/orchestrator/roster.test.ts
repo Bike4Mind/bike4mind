@@ -868,16 +868,25 @@ describe('activity', () => {
   });
 
   describe('activityLabel', () => {
+    it('describes checking background output in both phases', () => {
+      expect(activityLabel({ kind: 'phase', phase: 'writing-tool', tool: 'bash_output' })).toBe(
+        'Checking background output'
+      );
+      expect(activityLabel({ kind: 'tool', tool: 'bash_output', detail: '' })).toBe('Checking background output');
+    });
+
     it('names a tool and its detail, trimming when there is none', () => {
-      expect(activityLabel({ kind: 'tool', tool: 'file_edit', detail: 'X.ts' })).toBe('file_edit X.ts');
-      expect(activityLabel({ kind: 'tool', tool: 'file_edit', detail: '' })).toBe('file_edit');
+      expect(activityLabel({ kind: 'tool', tool: 'file_edit', detail: 'X.ts' })).toBe('Editing X.ts');
+      expect(activityLabel({ kind: 'tool', tool: 'file_edit', detail: '' })).toBe('Editing files');
     });
 
     it('words each phase', () => {
       expect(activityLabel({ kind: 'phase', phase: 'waiting' })).toBe('Waiting on the model');
       expect(activityLabel({ kind: 'phase', phase: 'thinking' })).toBe('Thinking');
       expect(activityLabel({ kind: 'phase', phase: 'responding' })).toBe('Writing a reply');
-      expect(activityLabel({ kind: 'phase', phase: 'writing-tool', tool: 'file_write' })).toBe('Preparing file_write');
+      expect(activityLabel({ kind: 'phase', phase: 'writing-tool', tool: 'file_write' })).toBe(
+        'Preparing to write a file'
+      );
     });
   });
 
@@ -903,7 +912,7 @@ describe('activity', () => {
     it('names the call an agent is waiting to have approved', () => {
       const activity = { kind: 'tool', tool: 'bash_execute', detail: 'git push' } as const;
       expect(agentNowText({ state: 'needs-you', activity, lastSnippet: 'older' })).toBe(
-        'Waiting for approval: bash_execute git push'
+        'Waiting for approval to run git push'
       );
       expect(
         agentNowText({ state: 'needs-you', activity: { kind: 'phase', phase: 'waiting' }, lastSnippet: 'older' })

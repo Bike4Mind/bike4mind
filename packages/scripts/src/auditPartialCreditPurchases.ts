@@ -125,7 +125,7 @@ async function repairPurchase(row: PurchaseRow): Promise<boolean> {
       const marked = await CreditTransaction.updateOne(
         { _id: row._id, 'metadata.balanceBackfilledAt': { $exists: false } },
         [{ $set: { metadata: { $mergeObjects: [{ $ifNull: ['$metadata', {}] }, { balanceBackfilledAt: now }] } } }],
-        { session }
+        { session, updatePipeline: true }
       );
       if (marked.modifiedCount === 0) return false;
       const credited = await User.updateOne(

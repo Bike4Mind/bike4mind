@@ -103,7 +103,7 @@ describe('applySignupDomainGrant', () => {
       matched: true,
       ruleId: 'rule-1',
       domain: 'partner.example',
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 1000,
       organizationId: 'org-1',
       tags: ['Partner', 'cohort-a'],
@@ -165,7 +165,7 @@ describe('applySignupDomainGrant', () => {
       organizationId: null,
       tags: [],
     });
-    mockEntitlementsForEmail.mockReturnValue(new Set(['optihashi:pro']));
+    mockEntitlementsForEmail.mockReturnValue(new Set(['acme:pro']));
     mockSignupCreditsForKeys.mockReturnValue(250);
 
     const result = await run();
@@ -192,7 +192,7 @@ describe('applySignupDomainGrant', () => {
   it('skips the tag write when the matched rule has no tags', async () => {
     mockPartnerGrant.mockResolvedValue({
       matched: true,
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 1000,
       organizationId: null,
       tags: [],
@@ -248,7 +248,7 @@ describe('applySignupDomainGrant', () => {
       matched: true,
       ruleId: 'rule-1',
       domain: 'partner.example',
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 0,
       organizationId: null,
       tags: [],
@@ -379,7 +379,7 @@ describe('applySignupDomainGrant', () => {
         organizationId: null,
         tags: [],
       });
-      mockEntitlementsForEmail.mockReturnValue(new Set(['optihashi:pro']));
+      mockEntitlementsForEmail.mockReturnValue(new Set(['acme:pro']));
       mockSignupCreditsForKeys.mockReturnValue(250);
       mockClaimFreeCreditGrant.mockResolvedValue(false);
       const logger = makeLogger();
@@ -399,7 +399,7 @@ describe('applySignupDomainGrant', () => {
         matched: true,
         ruleId: 'rule-1',
         domain: 'partner.example',
-        entitlements: new Set(['optihashi:pro']),
+        entitlements: new Set(['acme:pro']),
         signupCredits: 1000,
         organizationId: 'org-1',
         tags: ['Partner', 'cohort-a'],
@@ -459,7 +459,7 @@ describe('applySignupDomainGrant', () => {
         matched: true,
         ruleId: 'rule-1',
         domain: 'partner.example',
-        entitlements: new Set(['optihashi:pro']),
+        entitlements: new Set(['acme:pro']),
         signupCredits: 0,
         organizationId: null,
         tags: [],
@@ -649,7 +649,7 @@ describe('applySignupDomainGrant', () => {
         signupCredits: 0,
         organizationId: null,
       });
-      mockEntitlementsForEmail.mockReturnValue(new Set(['optihashi:pro']));
+      mockEntitlementsForEmail.mockReturnValue(new Set(['acme:pro']));
       mockSignupCreditsForKeys.mockReturnValue(250);
 
       await run();
@@ -711,7 +711,7 @@ describe('applySignupDomainGrant - rule linked to a grant package', () => {
       matched: true,
       ruleId: 'rule-1',
       domain: 'partner.example',
-      entitlements: new Set(['optihashi:pro']),
+      entitlements: new Set(['acme:pro']),
       signupCredits: 1000,
       grantPackageId: 'pkg-1',
       organizationId: 'org-1',

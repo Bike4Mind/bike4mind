@@ -1,5 +1,8 @@
-import type { ChatArtifact, ChatMessage, ChatSession, ChatToolCall } from '@shared/chat';
+import type { ChatArtifact, ChatMessage, ChatSession, ChatSessionExportFormat, ChatToolCall } from '@shared/chat';
 import { sessionForRenderer } from './ChatService';
+import { markdownToDocx } from './markdownToDocx';
+import { markdownToHtml } from './markdownToHtml';
+import { markdownToText } from './markdownToText';
 
 const FILENAME_MAX = 100;
 const SUMMARY_MAX = 80;
@@ -95,4 +98,32 @@ export function sessionToMarkdown(session: ChatSession): string {
 export function sessionToJson(session: ChatSession): string {
   // The renderer's view, so per-round request payloads kept for cache replay stay out of the file.
   return JSON.stringify(sessionForRenderer(session), null, 2);
+}
+
+export function sessionToDocx(session: ChatSession): Promise<Buffer> {
+  return markdownToDocx(sessionToMarkdown(session));
+}
+
+export function sessionToHtml(session: ChatSession): Promise<string> {
+  return markdownToHtml(sessionToMarkdown(session), session.title);
+}
+
+export function sessionToText(session: ChatSession): Promise<string> {
+  return markdownToText(sessionToMarkdown(session));
+}
+
+/** The file's bytes for `format`: text for the text formats, a Buffer for Word. */
+export async function sessionToFormat(session: ChatSession, format: ChatSessionExportFormat): Promise<string | Buffer> {
+  switch (format) {
+    case 'docx':
+      return sessionToDocx(session);
+    case 'html':
+      return sessionToHtml(session);
+    case 'txt':
+      return sessionToText(session);
+    case 'json':
+      return sessionToJson(session);
+    case 'md':
+      return sessionToMarkdown(session);
+  }
 }

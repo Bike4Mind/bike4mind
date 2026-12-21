@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { FeedbackStatus, FeedbackSubject, FeedbackType } from '@bike4mind/common';
+import { FeedbackBugReason, FeedbackStatus, FeedbackSubject, FeedbackType } from '@bike4mind/common';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { FeedbackFilters, FeedbackListFilterParams, UseFeedbackFiltersReturn } from '../types';
 import { calendarDayBoundary, DEFAULT_FEEDBACK_VIEW, type FeedbackCommentFilter } from '../feedbackTabSearch';
@@ -57,9 +57,16 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     createdFrom,
     createdTo,
     comment,
+    mine,
     sortAscending,
     page,
   } = view;
+
+  const bugReason = view.bugReason;
+  const setBugReason = useCallback(
+    (next: FeedbackBugReason | undefined) => updateView({ bugReason: next, page: 1 }),
+    [updateView]
+  );
 
   const setSearchTerm = useCallback(
     (term: string) => {
@@ -113,6 +120,8 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     [updateView]
   );
 
+  const setMine = useCallback((next: boolean) => updateView({ mine: next, page: 1 }), [updateView]);
+
   const showOnly = useCallback<UseFeedbackFiltersReturn['showOnly']>(
     next => {
       clearSearchTerm('');
@@ -126,9 +135,11 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
         createdFrom: DEFAULT_FEEDBACK_VIEW.createdFrom,
         createdTo: DEFAULT_FEEDBACK_VIEW.createdTo,
         comment: DEFAULT_FEEDBACK_VIEW.comment,
+        mine: DEFAULT_FEEDBACK_VIEW.mine,
         area: undefined,
         severity: undefined,
         resolution: undefined,
+        bugReason: undefined,
         ...next,
         page: 1,
       });
@@ -150,11 +161,13 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     userId,
     subject,
     resolution,
+    bugReason,
     types,
     received,
     createdFrom,
     createdTo,
     comment,
+    mine,
     sortAscending,
   };
 
@@ -171,11 +184,13 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
       // Single-valued, unlike status/organization: the endpoint takes one subject or none.
       ...(subject ? { subject } : {}),
       ...(resolution ? { resolution } : {}),
+      ...(bugReason ? { bugReason } : {}),
       ...(types.length > 0 ? { type: types } : {}),
       ...(received ? { received } : {}),
       ...(createdFrom ? { createdFrom: calendarDayBoundary(createdFrom, 'start') } : {}),
       ...(createdTo ? { createdTo: calendarDayBoundary(createdTo, 'end') } : {}),
       ...(comment ? { hasComment: comment === 'with' } : {}),
+      ...(mine ? { mine } : {}),
       ...(debouncedSearchTerm.trim() ? { search: debouncedSearchTerm.trim() } : {}),
       sort: sortAscending ? 'asc' : 'desc',
     };
@@ -183,6 +198,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     area,
     severity,
     resolution,
+    bugReason,
     statusFilters,
     selectedOrganizations,
     userId,
@@ -192,6 +208,7 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     createdFrom,
     createdTo,
     comment,
+    mine,
     debouncedSearchTerm,
     sortAscending,
   ]);
@@ -206,10 +223,12 @@ export const useFeedbackFilters = (): UseFeedbackFiltersReturn => {
     setUserId,
     setSubject,
     setResolution,
+    setBugReason,
     setTypes,
     setReceived,
     setCreatedRange,
     setComment,
+    setMine,
     showOnly,
     toggleSortDirection,
     filterParams,

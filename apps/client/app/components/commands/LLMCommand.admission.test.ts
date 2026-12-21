@@ -1,9 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AxiosError, AxiosHeaders } from 'axios';
 
-const { post, toastError } = vi.hoisted(() => ({ post: vi.fn(), toastError: vi.fn() }));
+const { post, get, toastError } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), toastError: vi.fn() }));
 
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post } }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get } }));
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }));
 vi.mock('i18next', () => ({ default: { t: (key: string) => key } }));
 vi.mock('@client/app/utils/llm', () => ({
@@ -41,6 +41,9 @@ const send = (invalidateQueries: ReturnType<typeof vi.fn>) =>
     sendJsonMessage: vi.fn(),
     skipRapidReply: true,
   } as unknown as HandlerArgs);
+
+// The composer defaults to turns; these suites cover the legacy /api/ai/llm path unless a block opts back in.
+beforeEach(() => localStorage.setItem('b4m.composerViaTurns', 'false'));
 
 describe('handleLLMCommand - a model turned off after the picker loaded', () => {
   beforeEach(() => {
@@ -111,5 +114,47 @@ describe('isModelAccessRefusal', () => {
     expect(isModelAccessRefusal({ error: 'Model "x" requires a paid plan.' })).toBe(false);
     expect(isModelAccessRefusal({ message: 'Model "x" is not accessible' })).toBe(false);
     expect(isModelAccessRefusal(undefined)).toBe(false);
+  });
+});
+
+describe('handleLLMCommand - composer sending through the turns endpoint', () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    post.mockReset();
+    get.mockReset();
+    toastError.mockReset();
+    fetchMock.mockReset();
+    get.mockResolvedValue({ data: { sseTurnsUrl: '' } });
+    vi.stubGlobal('fetch', fetchMock);
+    localStorage.setItem('b4m.composerViaTurns', 'true');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('maps the turns model refusal to the same toast and model access refetch', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: 'Model "model-turned-off" is not accessible and no fallback available' }), {
+        status: 403,
+      })
+    );
+    const invalidateQueries = vi.fn().mockResolvedValue(undefined);
+
+    await expect(send(invalidateQueries)).rejects.toBeInstanceOf(AxiosError);
+
+    expect(post).not.toHaveBeenCalled();
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['llm-model-configurations'] });
+    expect(toastError).toHaveBeenCalledWith('session.errors.modelUnavailable');
+  });
+
+  it('maps a turns 429 to the too-many-requests toast', async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: 'slow down' }), { status: 429 }));
+
+    await expect(send(vi.fn())).rejects.toBeInstanceOf(AxiosError);
+
+    expect(toastError).toHaveBeenCalledWith('session.errors.tooManyRequests');
   });
 });

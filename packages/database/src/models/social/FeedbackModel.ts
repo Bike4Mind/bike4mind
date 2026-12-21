@@ -3,7 +3,9 @@ import mongoose, { Model, model, Schema } from 'mongoose';
 import {
   FeedbackStatus,
   FEEDBACK_RESOLUTIONS,
+  FEEDBACK_BUG_REASONS,
   FEEDBACK_CLIENT_PLATFORMS,
+  FEEDBACK_DIAGNOSTIC_KINDS,
   FEEDBACK_SUBJECTS,
   HELP_FEEDBACK_REPORT_TYPES,
   HELP_FEEDBACK_SURFACES,
@@ -73,11 +75,50 @@ const feedbackSchema = new Schema<IFeedbackDocument>(
       ),
       required: false,
     },
+    bugReason: { type: String, enum: FEEDBACK_BUG_REASONS, required: false },
+    // Capped by parseFeedbackDiagnostics before it gets here; diagnostic only, never read for authorization.
+    diagnostics: {
+      type: [
+        new Schema(
+          {
+            kind: { type: String, enum: FEEDBACK_DIAGNOSTIC_KINDS, required: true },
+            at: { type: Number, required: true },
+            method: { type: String, required: false },
+            route: { type: String, required: false },
+            status: { type: Number, required: false },
+            requestId: { type: String, required: false },
+            message: { type: String, required: false },
+          },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
+    turnState: {
+      type: new Schema(
+        {
+          clientId: { type: String, required: true },
+          finishReason: { type: String, required: false },
+          errorText: { type: String, required: false },
+          timedOut: { type: Boolean, required: false },
+          retryCount: { type: Number, required: false },
+        },
+        { _id: false }
+      ),
+      required: false,
+    },
     contentStored: { type: Boolean, required: true, default: false },
     userIdVerified: { type: Boolean, required: false },
     handledBy: { type: String, required: false },
     handledAt: { type: Date, required: false },
     handledAuditEntryId: { type: String, required: false },
+    // Owner routing (feedbackRouting.ts). Written only by routing and the admin assignee route.
+    assigneeId: { type: String, required: false },
+    assignedAt: { type: Date, required: false },
+    routingTeamId: { type: String, required: false },
+    routingRuleId: { type: String, required: false },
+    escalationLevel: { type: Number, required: false, default: 0 },
+    lastEscalatedAt: { type: Date, required: false },
   },
   {
     timestamps: true,
@@ -135,6 +176,11 @@ feedbackSchema.index(
   { status: 1, contentStored: 1, createdAt: -1 },
   { name: 'feedback_status_contentStored_createdAt' }
 );
+
+// "Mine" in the admin queue, and each routing member's open load when picking an owner.
+feedbackSchema.index({ assigneeId: 1, status: 1, createdAt: -1 }, { name: 'feedback_assignee_status_createdAt' });
+// The escalation sweep: New reports by owner, oldest assignment first.
+feedbackSchema.index({ status: 1, assigneeId: 1, assignedAt: 1 }, { name: 'feedback_status_assignee_assignedAt' });
 
 export const FeedbackModel: Model<IFeedbackDocument> =
   mongoose.models.Feedback ?? model<IFeedbackDocument>('Feedback', feedbackSchema);

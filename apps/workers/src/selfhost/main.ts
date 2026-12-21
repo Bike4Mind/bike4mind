@@ -41,6 +41,8 @@ import { registerDataLakeCleanupQueue } from './dataLakeCleanupQueue';
 import { registerTelemetryCleanup } from './telemetryCleanup';
 import { registerSignupIpRetention } from './signupIpRetention';
 import { registerApiKeyBaselineCalculation } from './apiKeyBaselineCalculation';
+import { registerApiKeyExpiryReminder } from './apiKeyExpiryReminder';
+import { registerLakeDigest } from './lakeDigest';
 import { registerLakeInconsistencySweep } from './lakeInconsistencySweep';
 import { registerCreditLotSweep } from './creditLotSweep';
 import { registerSpendReconciliation } from './spendReconciliation';
@@ -48,6 +50,7 @@ import { registerCreditPurchaseReconciliation } from './creditPurchaseReconcilia
 import { registerVoiceHoldSweep } from './voiceHoldSweep';
 import { registerBriefScheduleReconcile } from './briefScheduleReconcile';
 import { registerCreditHoldSweep } from './creditHoldSweep';
+import { registerExploreScores } from './exploreScores';
 import { registerReferralRewardRelease } from './referralRewardRelease';
 import { registerAbandonedExecutionSweep } from './abandonedExecutionSweep';
 import { registerQuestTimeoutSweep } from './questTimeoutSweep';
@@ -163,6 +166,8 @@ async function main() {
   registerTelemetryCleanup(worker);
   registerSignupIpRetention(worker);
   registerApiKeyBaselineCalculation(worker);
+  registerApiKeyExpiryReminder(worker);
+  registerLakeDigest(worker);
   registerLakeInconsistencySweep(worker);
   registerCreditLotSweep(worker);
   registerSpendReconciliation(worker);
@@ -170,6 +175,7 @@ async function main() {
   registerVoiceHoldSweep(worker);
   registerBriefScheduleReconcile(worker);
   registerCreditHoldSweep(worker);
+  registerExploreScores(worker);
   registerReferralRewardRelease(worker);
 
   worker.registerQueueHandler('researchEngineQueue', Resource.researchEngineQueue.url, researchEngineDispatch, {

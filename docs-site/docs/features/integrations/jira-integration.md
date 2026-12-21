@@ -2,25 +2,26 @@
 title: Jira Integration
 description: Connect Jira to Bike4Mind for AI-powered issue management, sprint tracking, and real-time webhooks
 sidebar_position: 1
+last_reviewed: 2026-12-16
 tags: [jira, atlassian, integration, oauth, webhooks]
 ---
 
 # Jira Integration
 
-Connect your Atlassian account to Bike4Mind and let AI agents manage Jira issues, track sprints, search with JQL, and receive real-time webhook notifications — all through natural conversation.
+Connect your Atlassian account to Bike4Mind and let AI agents manage Jira issues, track sprints, search with JQL, and receive real-time webhook notifications - all through natural conversation.
 
 ## Overview
 
 With the Jira integration, you can:
 
-- **Manage issues** — create, update, delete, search, transition, and assign issues
-- **Bulk operations** — create or update up to 50 issues at once
-- **Sprint management** — create, start, close sprints, and move issues between them
-- **Board views** — browse Scrum and Kanban boards with configurable grouping
-- **JQL search** — powerful Jira Query Language search from conversations
-- **Issue links** — create dependencies, duplicates, and other relationships
-- **Attachments** — upload, download, and manage issue attachments
-- **Webhooks** — receive real-time notifications for issue, comment, and sprint events
+- **Manage issues** - create, update, delete, search, transition, and assign issues
+- **Bulk operations** - create up to 50 issues, or update labels on or transition up to 1,000 issues, in one call
+- **Sprint management** - create, start, close sprints, and move issues between them
+- **Board views** - browse Scrum and Kanban boards with configurable grouping
+- **JQL search** - powerful Jira Query Language search from conversations
+- **Issue links** - create dependencies, duplicates, and other relationships
+- **Attachments** - upload, download, and manage issue attachments
+- **Webhooks** - receive real-time notifications for issue, comment, and sprint events
 
 ## Getting Started
 
@@ -28,12 +29,11 @@ With the Jira integration, you can:
 
 Jira and Confluence share a single Atlassian OAuth connection:
 
-1. Navigate to **Profile → Integrations** in Bike4Mind
-2. Click **Connect Atlassian**
-3. You'll be redirected to Atlassian to authorize access
-4. Review and approve the requested permissions
-5. **Select your Atlassian site** (if you have access to multiple sites)
-6. You'll be redirected back to Bike4Mind with the connection complete
+1. Open the **Connections** page, go to its **Integrations** tab, and click **Connect** on the **Jira and Confluence** row. You can also open your profile, go to the **Integrations** tab, and click **Link** next to **Atlassian (Jira, Confluence)**.
+2. You'll be redirected to Atlassian to authorize access
+3. Review and approve the requested permissions
+4. **Select your Atlassian site** (if you have access to multiple sites; a single site is selected for you)
+5. You'll be redirected back to Bike4Mind with the connection complete
 
 :::tip One Connection, Two Services
 Connecting Atlassian grants access to both Jira and Confluence on your selected site. You don't need to connect them separately.
@@ -52,14 +52,14 @@ Once connected, AI agents can access your Jira data. Ask in a conversation:
 
 The connection follows a multi-step OAuth 2.0 flow:
 
-1. **Connect** — Initiates OAuth with CSRF-protected state parameter
-2. **Authorize** — Redirects to Atlassian for consent
-3. **Callback** — Receives authorization code, exchanges for tokens
-4. **Site Selection** — Choose which Atlassian site to connect (auto-selected if only one)
-5. **Finalize** — Completes connection, enables MCP tools
+1. **Connect** - Initiates OAuth with CSRF-protected state parameter
+2. **Authorize** - Redirects to Atlassian for consent
+3. **Callback** - Receives authorization code, exchanges for tokens
+4. **Site Selection** - Choose which Atlassian site to connect (auto-selected if only one)
+5. **Finalize** - Completes connection, enables MCP tools
 
 :::info Token Management
-Access tokens are automatically refreshed before expiration. If a token refresh fails, you'll need to reconnect Atlassian in Profile → Integrations.
+Bike4Mind refreshes the access token when it is within 5 minutes of expiring. If Atlassian rejects the refresh token, the connection is marked as needing a reconnect: the Atlassian card in your profile **Integrations** tab then shows **Reconnect**.
 :::
 
 ## Key Features
@@ -68,12 +68,12 @@ Access tokens are automatically refreshed before expiration. If a token refresh 
 
 | Action | What It Does | Example Prompt |
 |---|---|---|
-| Create issue | Create with summary, description, type, priority, assignee, labels | *"Create a bug for the login crash on iOS"* |
-| Bulk create | Create 2-50 issues/subtasks in one operation | *"Create subtasks for each acceptance criteria"* |
-| Update issue | Modify summary, description, priority, labels | *"Update PROJ-123 priority to High"* |
-| Bulk update | Update labels on 2-1,000 issues at once | *"Add 'sprint-15' label to all open issues"* |
-| Search issues | JQL-powered search with filters and pagination | *"Find all P1 bugs assigned to me"* |
-| Delete issue | Permanently remove an issue | *"Delete PROJ-999"* |
+| Create issue | Create with summary, description, type, assignee, labels | *"Create a bug for the login crash on iOS"* |
+| Bulk create | Create 1-50 issues/subtasks in one operation (the tool descriptions tell the agent to use it for 2 or more) | *"Create subtasks for each acceptance criteria"* |
+| Update issue | Modify summary, description, labels | *"Add the 'backend' label to PROJ-123"* |
+| Bulk update | Add, remove or set labels on 1-1,000 issues at once | *"Add 'sprint-15' label to all open issues"* |
+| Search issues | JQL-powered search, up to 100 results per call | *"Find all P1 bugs assigned to me"* |
+| Delete issue | Delete an issue. The tool's own warning says it cannot be undone. Jira does not delete an issue that has subtasks, and Bike4Mind does not set the `deleteSubtasks` option. | *"Delete PROJ-999"* |
 
 ### Sprint and Board Management
 
@@ -83,8 +83,8 @@ Access tokens are automatically refreshed before expiration. If a token refresh 
 | List sprints | View sprints with state filtering | *"Show active sprints for board 42"* |
 | Create sprint | Create a new sprint with goals and dates | *"Create a sprint called 'Sprint 16' for next iteration"* |
 | Sprint issues | View all issues in a sprint with JQL filtering | *"Show me bugs in the current sprint"* |
-| Move to sprint | Move 1-50 issues to a sprint | *"Move these 5 issues to Sprint 16"* |
-| Board config | View columns, WIP limits, swimlanes | *"What's the board configuration?"* |
+| Move to sprint | Move up to 50 issues to a sprint | *"Move these 5 issues to Sprint 16"* |
+| Board config | View columns with their WIP limits, the board filter and estimation settings | *"What's the board configuration?"* |
 
 ### Workflow Transitions
 
@@ -112,6 +112,8 @@ Jira webhooks deliver real-time notifications when events happen in your Jira pr
 
 ### Supported Events
 
+Bike4Mind formats these events into a Slack message. Any other event Jira sends is posted with a generic format.
+
 | Event | Description |
 |---|---|
 | `jira:issue_created` | New issue created |
@@ -128,7 +130,7 @@ Jira webhooks deliver real-time notifications when events happen in your Jira pr
 
 ### Webhook Configuration
 
-Organization admins manage Jira webhook configs:
+You create a webhook configuration for your Atlassian site (one per site), then register the URL and secret it returns as a webhook in Jira. Only the config's creator or a Bike4Mind admin can update or delete it:
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -139,7 +141,7 @@ Organization admins manage Jira webhook configs:
 
 ### Webhook Subscriptions
 
-Individual users subscribe to specific events:
+Individual users create their own subscriptions:
 
 | Method | Endpoint | Description |
 |---|---|---|
@@ -150,13 +152,13 @@ Individual users subscribe to specific events:
 
 Subscriptions support filters by project, priority, and issue type, with delivery to Slack channels or DMs.
 
-Each event is delivered only to subscribers whose own Atlassian connection is to the same site and can see the event's issue, comment, project or board. A skipped delivery is recorded as `filtered`. If your Jira alerts stop, reconnect Atlassian and check that your Jira account can still open the issue.
+Each event is delivered only to subscribers whose own Atlassian connection is to the same site and can see the event's issue, comment, project or board. A skipped delivery is recorded as `filtered`. Events not tied to an issue, project or board go only to the config's creator. If your Jira alerts stop, reconnect Atlassian and check that your Jira account can still open the issue.
 
 ### Secret Rotation
 
 Rotate the webhook secret without downtime:
 
-1. Call the rotation endpoint to generate a new secret
+1. Send `PUT /api/webhooks/jira/config` with `rotateSecret: true`. The response shows the new secret once.
 2. Both old and new secrets are accepted for **24 hours**
 3. Update the secret in your Jira webhook configuration
 4. After 24 hours, only the new secret is accepted
@@ -165,8 +167,8 @@ Rotate the webhook secret without downtime:
 
 | Threshold | Behavior |
 |---|---|
-| **10 consecutive failures** | Subscription auto-disabled |
-| **Re-enable** | User manually re-enables after investigating |
+| **10 consecutive failed Slack deliveries** | Subscription auto-disabled |
+| **Re-enable** | Update the subscription with `enabled: true` after investigating |
 
 ### Webhook Rate Limits
 
@@ -174,55 +176,45 @@ Rotate the webhook secret without downtime:
 |---|---|
 | Incoming webhooks | 120 requests/minute per config |
 | Window | 60-second sliding window |
-| Payload size | 1 MB maximum |
+| Payload size | 1 MB maximum (larger requests are rejected with `413`) |
 
 :::warning Rate Limit Exceeded
-When the rate limit is exceeded, webhooks are rejected with `429 Too Many Requests`. Jira will retry with exponential backoff.
+When the rate limit is exceeded, webhooks are rejected with `429 Too Many Requests`.
 :::
 
 ## Permissions and Scopes
 
-The Atlassian OAuth integration requests these scopes for Jira:
+The Atlassian OAuth integration requests these classic Jira scopes:
 
-| Scope | Purpose |
+| Scope | Atlassian's description |
 |---|---|
-| `read:jira-work` | Read issues, projects, boards, sprints |
-| `write:jira-work` | Create and update issues, transitions, comments |
-| `manage:jira-project` | Project configuration and settings |
-| `manage:jira-configuration` | Workflow and field configuration |
+| `read:jira-work` | Read Jira project and issue data, search for issues and objects associated with issues like attachments and worklogs |
+| `write:jira-work` | Create and edit issues in Jira, post comments as the user, create worklogs, and delete issues |
+| `read:jira-user` | View user information in Jira that the user has access to, including usernames, email addresses, and avatars |
+| `manage:jira-project` | Create and edit project settings and create new project-level objects (for example, versions and components) |
+| `manage:jira-configuration` | Take Jira administration actions (for example, create projects and custom fields, view workflows, and manage issue link types) |
+| `manage:jira-webhook` | Fetch, register, refresh, and delete dynamically declared Jira webhooks |
+
+It also requests the granular and Jira Software scopes `read:project:jira`, `read:issue-details:jira`, `read:jql:jira`, `read:board-scope:jira-software`, `read:board-scope.admin:jira-software`, `write:board-scope:jira-software`, `read:sprint:jira-software` and `write:sprint:jira-software`, plus `offline_access`. Your own Jira permissions still apply.
 
 ## Rate Limits
 
-Atlassian API enforces rate limits:
-
-| Type | Limit | Notes |
-|---|---|---|
-| REST API | Varies by endpoint | Typically 100-500 requests/minute |
-| Bulk operations | Subject to standard limits | Each item in bulk counts as a request |
-| Search (JQL) | Rate limited separately | Complex queries may take longer |
+When Atlassian rate limits a Jira request, it returns a `429` status with a `Retry-After` header.
 
 :::info Atlassian Rate Limit Behavior
-When rate limited, Atlassian returns a `429` status with a `Retry-After` header. Bike4Mind surfaces these errors in the conversation with guidance on when to retry.
+Bike4Mind retries a `429` once after the `Retry-After` delay (5 seconds if none is given, plus up to 1 second of jitter, capped at 10 seconds). If the retry is also limited, the error is returned to the conversation.
 :::
 
 ## Known Limitations
 
-- **Single site connection** — you can connect to one Atlassian site at a time. To switch sites, disconnect and reconnect.
-- **Subtask depth** — only one level of subtasks is supported (no nested subtasks)
-- **Bulk operations** — create supports 2-50 items, update supports 2-1,000, transition supports 1-1,000
-- **JQL complexity** — very complex JQL queries may time out on large instances
-- **Attachment size** — uploads are limited by Jira's configured attachment size limit
-- **Webhook payloads** — only sanitized data is stored (sensitive fields stripped before storage)
+- **Single site connection** - you can connect to one Atlassian site at a time. If your account has several sites, you pick one on the site selection page when you connect.
+- **Bulk operations** - create supports 1-50 items, label update supports 1-1,000, transition supports 1-1,000
+- **Attachment size** - the upload tool rejects files larger than 20 MB
+- **Webhook payloads** - when a delivery fails, Bike4Mind stores a trimmed copy of the payload; issue descriptions and comment bodies are not kept
 
 ## Error Handling
 
-| Error | Cause | Recovery |
-|---|---|---|
-| `401 Unauthorized` | Token expired or revoked | Reconnect Atlassian in Profile → Integrations |
-| `403 Forbidden` | Insufficient project permissions | Verify your Jira permissions for the project |
-| `404 Not Found` | Issue, project, or board doesn't exist | Check the issue key or project key |
-| `400 Bad Request` | Invalid JQL, missing required fields | Check error details for specifics |
-| `429 Too Many Requests` | Rate limit exceeded | Wait for the retry-after period |
+When Atlassian rejects a request, the tool returns `Error: Jira API error (<status>): <response body>`, with the status Atlassian sent (for example `400`, `401`, `403` or `404`) and its response body. A `429` is retried once, as described under Rate Limits.
 
 ## Troubleshooting
 
@@ -230,14 +222,13 @@ For common issues, see the [Troubleshooting Guide](./troubleshooting.md#jira).
 
 **Quick fixes:**
 
-- **"Site not found"** → Verify your Atlassian site URL is correct
-- **"Permission denied"** → Check your Jira project role assignments
-- **"Token expired"** → Reconnect Atlassian in Profile → Integrations
-- **Webhook not delivering** → Check that the webhook URL and secret are correctly configured in Jira
+- **Jira API error (403)** - check your Jira project permissions for the project
+- **Atlassian card shows Reconnect** - reconnect Atlassian in your profile **Integrations** tab
+- **Webhook not delivering** - check that the webhook URL and secret are correctly configured in Jira
 
 ## Related Documentation
 
-- [Jira MCP Tools Reference](./jira-mcp-tools.md) — All 40 tools with JQL reference
-- [Confluence Integration](./confluence-integration.md) — Shared Atlassian OAuth
-- [Troubleshooting](./troubleshooting.md) — Cross-integration troubleshooting guide
-- [External Integrations Overview](./index.md) — All integrations at a glance
+- [Jira MCP Tools Reference](./jira-mcp-tools.md) - All 40 tools with JQL reference
+- [Confluence Integration](./confluence-integration.md) - Shared Atlassian OAuth
+- [Troubleshooting](./troubleshooting.md) - Cross-integration troubleshooting guide
+- [External Integrations Overview](./index.md) - All integrations at a glance

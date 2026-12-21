@@ -1,3 +1,4 @@
+import { premiumWorkspaceSurfaces } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSurfaces.generated';
 import dynamic from 'next/dynamic';
 import { Box, Stack, CircularProgress, Typography } from '@mui/joy';
 import { useLocation } from '@tanstack/react-router';
@@ -51,6 +52,7 @@ const CombinedNotebooks = dynamic(() => import('./CombinedNotebooks'), {
 // route a premium nav owns is the overlay's knowledge, and that is what lets more than one overlay
 // have one.
 import { premiumNotebookSidenavs } from '@client/app/premium-generated/premiumNotebookSidenavs.generated';
+import { autoHideScrollbarSx, useAutoHideScrollbar } from './autoHideScrollbar';
 
 const NotebookSideNav = () => {
   const { t } = useTranslation();
@@ -67,10 +69,13 @@ const NotebookSideNav = () => {
   // path.
   const pathname = useLocation({ select: l => l.pathname });
   const hostedWorkspace = hostedWorkspaceAt(pathname, premiumRoutes);
-  const hostedPrefix = hostedWorkspace ? getWorkspaceSurface(hostedWorkspace)?.routePrefix : undefined;
+  const hostedPrefix = hostedWorkspace
+    ? getWorkspaceSurface(hostedWorkspace, premiumWorkspaceSurfaces)?.routePrefix
+    : undefined;
   const PremiumSidenav =
     premiumNotebookSidenavs.find(nav => nav.path === pathname)?.component ??
     premiumNotebookSidenavs.find(nav => nav.path === hostedPrefix)?.component;
+  const { ref: scrollbarRef, onScrollCapture: onListScroll } = useAutoHideScrollbar<HTMLDivElement>();
 
   return (
     <Stack
@@ -122,7 +127,13 @@ const NotebookSideNav = () => {
           scroll region (a premium nav's own conversation list) stays bounded and scrolls in place -
           without it, on short viewports the content overflows the sidebar and pushes the list
           (and footer) off-screen instead of scrolling. */}
-      <Stack flexGrow={1} sx={{ minHeight: 0 }}>
+      <Stack
+        ref={scrollbarRef}
+        data-testid="sidenav-scroll-shell"
+        onScrollCapture={onListScroll}
+        flexGrow={1}
+        sx={{ minHeight: 0, ...autoHideScrollbarSx }}
+      >
         {PremiumSidenav ? <PremiumSidenav /> : <CombinedNotebooks />}
       </Stack>
 

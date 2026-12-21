@@ -140,17 +140,6 @@ export function missingQueueHelp(entry: Partial<Record<keyof DlqQueueHelp, unkno
  */
 const DLQ_REGISTRY = [
   {
-    label: 'cloud-security-scan',
-    displayName: 'Cloud Security Scan',
-    application: 'Security',
-    sourceQueue: null,
-    replay: 'unsafe',
-    description: 'Retains failed cloud security scan invocations for inspection.',
-    replayNote: 'No SQS replay destination; inspect the failure and request a new scan from the security dashboard.',
-    owner: 'Security',
-    describe: noEntity,
-  },
-  {
     label: 'fab-file-vectorize',
     displayName: 'FabFile Vectorize',
     application: 'FabFileProcessing',
@@ -447,6 +436,17 @@ const DLQ_REGISTRY = [
     describe: entityAt('Email job', 'jobId'),
   },
   {
+    label: 'ses-feedback',
+    displayName: 'SES Feedback',
+    application: 'EmailMarketing',
+    sourceQueue: 'sesFeedbackQueue',
+    description: 'Records an SES bounce or complaint: suppresses the address and marks the campaign send.',
+    replay: 'safe',
+    replayNote: 'Idempotent: a replayed event finds the address already suppressed and the send already marked.',
+    owner: 'Email marketing',
+    describe: entityAt('SES message', 'detail.mail.messageId'),
+  },
+  {
     label: 'tavern-heartbeat',
     displayName: 'Tavern Heartbeat',
     application: 'TavernHeartbeat',
@@ -504,17 +504,6 @@ const DLQ_REGISTRY = [
       'The execution is claimed atomically from a resumable status, so a replay of a run that moved on exits; otherwise the agent resumes and spends credits.',
     owner: 'Agents',
     describe: entityAt('Agent execution', 'childExecutionId', 'executionId'),
-  },
-  {
-    label: 'optihashi-run-completion',
-    displayName: 'OptiHashi Run Completion',
-    application: 'OptiHashiIntegration',
-    sourceQueue: 'optihashiRunCompletionQueue',
-    description: 'Processes queued OptiHashi Run Completion messages.',
-    replay: 'unsafe',
-    replayNote: 'Handled by a premium module; confirm with the owner before replaying.',
-    owner: 'Premium integrations',
-    describe: entityAt('Run', 'runId'),
   },
   {
     label: 'bob-run',
@@ -714,6 +703,18 @@ const DLQ_REGISTRY = [
     staleWhen: 'superseded-schedule',
   },
   {
+    label: 'feedback-escalation-sweep',
+    displayName: 'Feedback Escalation Sweep',
+    application: 'Support',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed feedback escalation sweep invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next hourly run is the retry.',
+    owner: 'Support',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
     label: 'spend-monitor',
     displayName: 'Spend Monitor',
     application: 'Billing',
@@ -768,6 +769,19 @@ const DLQ_REGISTRY = [
     description: 'Retains failed account deletion sweep invocations for inspection.',
     replayNote: 'No SQS replay destination; inspect the failed invocation before manual recovery.',
     owner: 'Accounts',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
+    label: 'lake-digest',
+    displayName: 'Lake Digest',
+    application: 'DataLakes',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed lake digest invocations for inspection.',
+    replayNote:
+      'No SQS replay destination; the next daily run re-covers the window, so inspect the failure before acting.',
+    owner: 'Data Lakes',
     describe: noEntity,
     staleWhen: 'superseded-schedule',
   },
@@ -1003,7 +1017,7 @@ const resolvers: DlqResolvers = {
 // infra/queues.ts partitions the same specs against the same reservedQueueNames, so the
 // registry lists exactly the pairs that deploy. Registers nothing when codegen could not read
 // the core names, or read names this file's DLQ_REGISTRY contradicts (a stale generated file).
-function contributedDescriptors(): (DlqDescriptor & Partial<DlqQueueHelp>)[] {
+function contributedDescriptors(): (DlqDescriptor & Partial<DlqQueueHelp> & { describe?: DlqDescribe })[] {
   const specs = generatedInfraResources.contributedInfraResources.queues;
   if (specs.length === 0) return [];
   const reserved = reservedQueueNames(generatedInfraResources);
@@ -1027,17 +1041,20 @@ function contributedDescriptors(): (DlqDescriptor & Partial<DlqQueueHelp>)[] {
   }
   const result = partitionContributedQueues(specs, reserved);
   for (const line of describeDroppedContributions('contributed queue', result)) Logger.warn(`[dlqRegistry] ${line}`);
-  return result.registered.map(({ label, displayName, application, name, description, replay, replayNote, owner }) => ({
-    label,
-    displayName,
-    application,
-    sourceQueue: name,
-    // Only declared help keys, so an entry without help stays exactly as it was.
-    ...(description === undefined ? {} : { description }),
-    ...(replay === undefined ? {} : { replay }),
-    ...(replayNote === undefined ? {} : { replayNote }),
-    ...(owner === undefined ? {} : { owner }),
-  }));
+  return result.registered.map(
+    ({ label, displayName, application, name, description, replay, replayNote, owner, entity }) => ({
+      label,
+      displayName,
+      application,
+      sourceQueue: name,
+      // Only declared help keys, so an entry without help stays exactly as it was.
+      ...(description === undefined ? {} : { description }),
+      ...(replay === undefined ? {} : { replay }),
+      ...(replayNote === undefined ? {} : { replayNote }),
+      ...(owner === undefined ? {} : { owner }),
+      ...(entity === undefined ? {} : { describe: entityAt(entity.type, ...entity.paths) }),
+    })
+  );
 }
 
 let registry: ReturnType<typeof createInspectableDlqRegistry<readonly InspectableDlqDescriptor[]>> | undefined;

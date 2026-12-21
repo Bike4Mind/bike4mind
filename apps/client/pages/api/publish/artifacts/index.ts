@@ -1,6 +1,8 @@
 import { ApiKeyScope } from '@bike4mind/common';
+import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { baseApi } from '@server/middlewares/baseApi';
 import { listPublishedPages } from '@server/services/publish/listPublishedPages';
+import { publicationCredential } from '@server/publish/publicationCredential';
 
 /**
  * GET /api/publish/artifacts - list artifacts visible to the caller.
@@ -20,7 +22,7 @@ import { listPublishedPages } from '@server/services/publish/listPublishedPages'
  *                             group-bys with no allowDiskUse over the caller's whole scope, the
  *                             existence check the profile screen makes (limit=1) has no use for
  *                             them, and the only caller that wants them is owner-scoped anyway.
- *   limit, skip             - paging. `limit` defaults to LEGACY_LIMIT so callers written
+ *   limit, skip             - paging. `limit` defaults to LIST_DEFAULT_LIMIT so callers written
  *                             before paging existed keep their previous behaviour.
  *
  * Always returns `total` alongside the page, which is what lets a caller tell a full page
@@ -30,7 +32,16 @@ import { listPublishedPages } from '@server/services/publish/listPublishedPages'
  * On `mine`, each row the caller owns carries `thumbnailUrl` (a short-lived presigned GET, stable
  * within a signing window so the browser can cache it; see thumbnailUrl.ts) once its owner-only
  * thumbnail has rendered. No other listing, and no other route, ever exposes one.
+ *
+ * DELETE /api/publish/artifacts?sourceArtifactId=<id> - take down every live page the caller owns
+ * that was published from one library artifact, however many there are (unpublishArtifactPages, the
+ * same path DELETE /api/artifacts/[id]?unpublish=true takes). `sourceArtifactId` is required, so
+ * the verb never reaches past one artifact. Returns `{ unpublished }`, the number of pages taken down.
+ * A key with an exposure ceiling gets 202 needs_confirmation for one page per call: retry after each
+ * approval until it answers 200.
  */
+
+const PUBLISH_REQUIRED = 'Taking down live pages needs an API key with artifacts:publish';
 
 const optionalInt = (value: unknown): number | undefined => {
   const parsed = parseInt(String(value ?? ''), 10);
@@ -41,35 +52,63 @@ const optionalString = (value: unknown): string | undefined => (typeof value ===
 const handler = baseApi({
   requiredScopes: [ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN],
   grandfatherLegacyKeys: true,
-}).get(async (req, res) => {
-  if (!req.user) {
-    return res.status(401).json({ error: 'Authentication required' });
-  }
-  const { query } = req;
-  const result = await listPublishedPages({
-    user: req.user,
-    sourceArtifactId: optionalString(query.sourceArtifactId),
-    sourceMessageId: optionalString(query.sourceMessageId),
-    mine: query.mine === 'true' || query.mine === '1',
-    facets: query.facets === 'true' || query.facets === '1',
-    limit: optionalInt(query.limit),
-    skip: optionalInt(query.skip),
-    q: optionalString(query.q),
-    kind: optionalString(query.kind),
-    visibility: optionalString(query.visibility),
-    gate: optionalString(query.gate),
-    comments: optionalString(query.comments),
-    tag: optionalString(query.tag),
-    sort: optionalString(query.sort),
+})
+  .get(async (req, res) => {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const { query } = req;
+    const result = await listPublishedPages({
+      user: req.user,
+      sourceArtifactId: optionalString(query.sourceArtifactId),
+      sourceMessageId: optionalString(query.sourceMessageId),
+      mine: query.mine === 'true' || query.mine === '1',
+      facets: query.facets === 'true' || query.facets === '1',
+      limit: optionalInt(query.limit),
+      skip: optionalInt(query.skip),
+      q: optionalString(query.q),
+      kind: optionalString(query.kind),
+      visibility: optionalString(query.visibility),
+      gate: optionalString(query.gate),
+      comments: optionalString(query.comments),
+      tag: optionalString(query.tag),
+      sort: optionalString(query.sort),
+    });
+    return res.status(200).json({
+      artifacts: result.items,
+      total: result.total,
+      limit: result.limit,
+      skip: result.skip,
+      facets: result.facets,
+    });
+  })
+  .delete(async (req, res) => {
+    // Route-level grandfathering would let a legacy key through; this verb never had a legacy caller.
+    assertApiKeyScope(req, [ApiKeyScope.ARTIFACTS_PUBLISH, ApiKeyScope.ADMIN], PUBLISH_REQUIRED);
+    if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const sourceArtifactId = optionalString(req.query.sourceArtifactId);
+    if (!sourceArtifactId) {
+      return res.status(400).json({ error: 'sourceArtifactId is required' });
+    }
+    // Loaded on DELETE only: it reaches the database root barrel, which the list GET must not load.
+    const managePages = await import('@server/services/publish/managePublishedPages');
+    try {
+      const unpublished = await managePages.unpublishArtifactPages({
+        user: req.user,
+        logger: req.logger,
+        artifactId: sourceArtifactId,
+        credential: publicationCredential(req),
+      });
+      return res.status(200).json({ unpublished });
+    } catch (error) {
+      if (managePages.isManagePublishedPageError(error)) {
+        return res.status(error.statusCode).json(managePages.toLegacyErrorBody(error));
+      }
+      throw error;
+    }
   });
-  return res.status(200).json({
-    artifacts: result.items,
-    total: result.total,
-    limit: result.limit,
-    skip: result.skip,
-    facets: result.facets,
-  });
-});
 
 export const config = {
   api: { externalResolver: true },

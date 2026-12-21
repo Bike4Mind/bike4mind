@@ -277,6 +277,52 @@ describe('grantLakeAccess', () => {
     expect(upsertGrant).not.toHaveBeenCalled();
   });
 
+  describe('space principal', () => {
+    const liveSpace = (over: Record<string, unknown> = {}) => ({
+      id: 's1',
+      ownerUserId: 'someone',
+      members: [{ userId: 'creator' }],
+      parentOrganizationId: 'org1',
+      ...over,
+    });
+    const withSpaces = (base: ReturnType<typeof makeAdapters>, space: unknown) => ({
+      ...base,
+      adapters: {
+        db: { ...(base.adapters as { db: object }).db, spaces: { findLiveById: vi.fn(async () => space) } },
+      } as never,
+    });
+    const input = { principalType: 'space', principalId: 's1', role: 'reader' } as const;
+
+    it('refuses when the Spaces repository is not wired', async () => {
+      const { adapters, lakeArgs, upsertGrant } = makeAdapters();
+      await expect(grantLakeAccess(owner, ...lakeArgs, input, adapters)).rejects.toThrow(/Spaces are not available/i);
+      expect(upsertGrant).not.toHaveBeenCalled();
+    });
+
+    it('refuses a Space the actor does not belong to', async () => {
+      const base = makeAdapters();
+      const { adapters, lakeArgs, upsertGrant } = withSpaces(base, liveSpace({ members: [] }));
+      await expect(grantLakeAccess(owner, ...lakeArgs, input, adapters)).rejects.toThrow(/Space you belong to/i);
+      expect(upsertGrant).not.toHaveBeenCalled();
+    });
+
+    it('upserts a member reader grant without offering consent', async () => {
+      const base = makeAdapters();
+      const { adapters, lakeArgs, upsertGrant, createOffer } = withSpaces(base, liveSpace());
+      const result = await grantLakeAccess(owner, ...lakeArgs, input, adapters);
+
+      expect(upsertGrant).toHaveBeenCalledWith({
+        dataLakeId: 'lake1',
+        principalType: 'space',
+        principalId: 's1',
+        role: 'reader',
+        grantedByUserId: 'creator',
+      });
+      expect(result).toMatchObject({ principalType: 'space', principalId: 's1', role: 'reader' });
+      expect(createOffer).not.toHaveBeenCalled();
+    });
+  });
+
   it('records nothing when the principal already holds that role', async () => {
     const { adapters, lakeArgs, upsertGrant, record } = makeAdapters({
       existing: grantRow({ principalId: 'u1', role: 'reader' }),

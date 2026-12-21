@@ -2,6 +2,7 @@ import {
   getQuestErrorCode,
   insufficientCreditsError,
   usdToCredits,
+  type IDataLakeDocument,
   type IDataLakeResearchConfigRepository,
   type IDataLakeResearchRunDocument,
   type IDataLakeResearchRunRepository,
@@ -22,6 +23,8 @@ import {
 } from '../dataLakeService/recordLakeConfigChange';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { aiAccessDeniedMessage } from '../userService/accountState';
+import { isPlatformLake } from '../dataLakeService/assertLakeAccess';
+import { assertPlatformResearchBudget, isPlatformBudgetExhaustedError } from './researchBudget';
 import { normalizeResearchLevers } from './researchLevers';
 
 /**
@@ -35,11 +38,12 @@ import { normalizeResearchLevers } from './researchLevers';
 
 /** Who started the run: a person pressing Run, or the scheduler with nobody behind it. */
 export type ResearchRunStarter =
-  { trigger: 'on_demand'; actor: ManageActor; grants: readonly LakeGrant[] } | { trigger: 'periodic' };
+  | { trigger: 'on_demand'; actor: ManageActor; grants: readonly LakeGrant[]; apiKeyId?: string | null }
+  | { trigger: 'periodic' };
 
 type ResearchRunRefusalReason = Exclude<
   ResearchScheduleSkipReason,
-  'review_backlog' | 'lake_inactive' | 'insufficient_credits' | 'spend_frozen'
+  'review_backlog' | 'lake_inactive' | 'insufficient_credits' | 'spend_frozen' | 'platform_budget_exhausted'
 >;
 
 /**
@@ -75,12 +79,17 @@ export function isResearchRunCreditRefusal(error: unknown): boolean {
   return getQuestErrorCode(error) === 'insufficient_credits';
 }
 
+/** The platform lake's budget refusal: a 422 `platform_budget_exhausted`, a skipped scheduler tick like the credit refusal. */
+export function isResearchRunBudgetRefusal(error: unknown): boolean {
+  return isPlatformBudgetExhaustedError(error);
+}
+
 export interface StartResearchRunAdapters extends LakeConfigAuditAdapters {
   db: LakeConfigAuditAdapters['db'] & {
     dataLakeResearchConfigs: Pick<IDataLakeResearchConfigRepository, 'findByIdInLake' | 'recordRunStarted'>;
     dataLakeResearchRuns: Pick<
       IDataLakeResearchRunRepository,
-      'createRun' | 'countActiveByLake' | 'countStartedSince' | 'findActiveRunTrigger'
+      'createRun' | 'countActiveByLake' | 'countStartedSince' | 'findActiveRunTrigger' | 'listBudgetLedgerRows'
     >;
     // REQUIRED - see the matching note on ResearchConfigAdapters.
     lakeConfigChangeEvents: NonNullable<LakeConfigAuditAdapters['db']['lakeConfigChangeEvents']>;
@@ -171,7 +180,7 @@ async function assertResearchRunAffordable(
 
 export async function startResearchRun(
   configId: string,
-  lake: LakeConfigAuditLakeRef,
+  lake: LakeConfigAuditLakeRef & Pick<IDataLakeDocument, 'researchBudgetMonthlyUsd'>,
   starter: ResearchRunStarter,
   { db, logger, now = () => new Date() }: StartResearchRunAdapters
 ): Promise<IDataLakeResearchRunDocument> {
@@ -233,17 +242,26 @@ export async function startResearchRun(
 
   // Last of the three rails, so the two cheap common mistakes (a double-clicked Run, a burst) keep
   // their clearer messages, and before the row is written so a refusal leaves no run behind.
-  const owner = await db.users.findById(lake.createdByUserId);
-  // The owner pays, so a blocked owner refuses the run whoever starts it, and whether or not credits are enforced.
-  if (owner && aiAccessDeniedMessage(owner)) {
-    throw new ForbiddenError("This data lake's owner account cannot run research. Please contact support.");
+  if (isPlatformLake(lake)) {
+    // The platform pays and nobody is debited, so the creator's account state is not read at all:
+    // the monthly budget is the only spend rail.
+    await assertPlatformResearchBudget(lake, levers.costCeilingMicroUsd, {
+      db: { dataLakeResearchRuns: db.dataLakeResearchRuns, adminSettings: db.adminSettings },
+      now,
+    });
+  } else {
+    const owner = await db.users.findById(lake.createdByUserId);
+    // The owner pays, so a blocked owner refuses the run whoever starts it, and whether or not credits are enforced.
+    if (owner && aiAccessDeniedMessage(owner)) {
+      throw new ForbiddenError("This data lake's owner account cannot run research. Please contact support.");
+    }
+    // The owner pays, so it is the owner's freeze that counts, with credits enforced or not. A lake with
+    // no owner has nobody to freeze; the balance pre-flight below refuses it when credits are enforced.
+    if (owner) {
+      await assertSpendNotFrozen({ userId: owner.id, organizationId: owner.organizationId ?? null }, { db });
+    }
+    await assertResearchRunAffordable(owner, levers.costCeilingMicroUsd, { db });
   }
-  // The owner pays, so it is the owner's freeze that counts, with credits enforced or not. A lake with
-  // no owner has nobody to freeze; the balance pre-flight below refuses it when credits are enforced.
-  if (owner) {
-    await assertSpendNotFrozen({ userId: owner.id, organizationId: owner.organizationId ?? null }, { db });
-  }
-  await assertResearchRunAffordable(owner, levers.costCeilingMicroUsd, { db });
 
   const run = await db.dataLakeResearchRuns.createRun({
     dataLakeId,
@@ -252,6 +270,7 @@ export async function startResearchRun(
     // How THIS run started, not the config's trigger: Run now on a scheduled config is still on-demand.
     trigger: starter.trigger,
     startedByUserId: starter.trigger === 'on_demand' ? starter.actor.userId : null,
+    apiKeyId: starter.trigger === 'on_demand' ? (starter.apiKeyId ?? null) : null,
     startedAt: null,
     completedAt: null,
   });

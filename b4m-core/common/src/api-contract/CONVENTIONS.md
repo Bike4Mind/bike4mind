@@ -126,6 +126,7 @@ re-deciding per endpoint:
 | Missing or invalid credential | `401` | - |
 | Valid key, missing scope | `403` | - (the body carries `required_scopes`, and `also_required_scopes` when set) |
 | Valid credential, but an admin suspended the owner's account | `403` | `account_suspended` (the body carries `suspension`: `reason_category`, and `terms_url` / `appeal_url` when the deployment has a website; never the signals behind the decision; not retryable) |
+| A real secret of an expired MCP key | `401` | `api_key_expired` (the body carries `renewal.renew_url` when the deployment has an app URL; remediation is minting a replacement key) |
 | Method the contract does not declare | `405` | - (`Allow` header; answered before auth, auto-documented on every operation) |
 | Provider rejected *our* credentials | `401` | `provider_rejected` |
 | Provider failed to generate (upstream error) | `502` | - |
@@ -140,6 +141,9 @@ re-deciding per endpoint:
 | `end_user_id` sent on a credential other than an API key holding `ai:end-user-id` (a well-formed value) | `400` | `end_user_id_not_allowed` |
 | `end_user_id` that is not 1-64 characters of letters, digits, `_`, `:` and `-` (checked before the credential) | `400` | `invalid_end_user_id` |
 | The model's provider is not configured on this deployment, or the self-hosted model server that lists it (Ollama, local image) is unreachable | `503` | `provider_not_configured` |
+| Every voice call slot on the deployment (or the free-account share) is in use, so a voice call cannot start (`Retry-After`) | `503` | `voice_capacity_reached` |
+| The voice provider failed to open a call, or its agent cannot take calls (`Retry-After`) | `503` | `voice_provider_unavailable` |
+| The caller already has as many voice calls open as one account may | `403` | `voice_user_limit` |
 | Insufficient credits | `422` | `insufficient_credits` |
 | Spend cap exceeded | `422` | `spend_cap_exceeded` |
 | An admin paused spending for the account, organization or API key | `403` | `spend_frozen` (the body carries `frozenScope`: `user`, `organization` or `api_key`, and `frozenAt`; never the reason; not retryable) |
@@ -171,6 +175,7 @@ re-deciding per endpoint:
 | The caller's organization policy does not allow the requested model | `403` | `org_model_not_allowed` (choose a model from `GET /api/v1/models`, which lists only allowed ones) |
 | The request names a built-in tool the caller's organization policy does not allow | `403` | `org_tool_not_allowed` (drop the tool from the request) |
 | An organization sharing policy refuses a public page or share link (publish routes) | `403` | `public_sharing_blocked` or `external_sharing_blocked` |
+| A skill or Skill Market write would reach people beyond the API key's exposure ceiling, or a key with a ceiling withdraws a listing (skill routes) | `403` | `exposure_ceiling_exceeded` (the body carries `exposure_ceiling`, and `audience` when the write has one; nothing is held for confirmation) |
 | Org-billed API key's organization is gone, or its holder has left it | `400` | - (re-mint the key); the publish routes classify a gone organization as `billing_organization_unavailable` |
 | Cancel of a job the provider is already rendering and billing | `409` | `not_cancellable` (do not retry; the job runs to its end and is charged if it produces output) |
 | Declared client build (`X-Client-Name` + `X-Client-Version`) is below the minimum served for that client | `426` | `upgrade_required` (the body carries `client_name` and `minimum_version`; answered by every transport, auto-documented on every operation, see [section 9](#9-client-versions)) |

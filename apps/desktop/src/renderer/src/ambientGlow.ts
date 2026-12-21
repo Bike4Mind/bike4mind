@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { z } from 'zod';
-import type { AmbientGlowChoice, AmbientGlowChoiceSource } from '@shared/appearance';
+import type { AmbientGlowChoice } from '@shared/appearance';
 
 /**
  * The soft radial glow first drawn behind the sign-in card, shared by every screen that carries it.
@@ -26,32 +26,28 @@ export const AMBIENT_WASH = `radial-gradient(ellipse at 55% 35%, color-mix(in sr
  */
 export const EMPTY_STATE_ATTRIBUTE = 'data-empty-state';
 
-const preferenceSchema = z.object({ enabled: z.boolean(), promptSeen: z.boolean() }).partial();
+const preferenceSchema = z.object({ enabled: z.boolean() });
 
 type AmbientGlowPreference = {
   enabled: boolean;
-  /** The one-time corner card has been answered, or the switch was changed before it was. */
-  promptSeen: boolean;
   setEnabled: (enabled: boolean) => void;
-  /** A choice the user made: applies it, retires the prompt and reports it (hosted only, in main). */
-  choose: (enabled: boolean, source: AmbientGlowChoiceSource) => void;
+  choose: (enabled: boolean) => void;
 };
 
 export const useAmbientGlowPreference = create<AmbientGlowPreference>()(
   persist(
     set => ({
       enabled: true,
-      promptSeen: false,
       setEnabled: enabled => set({ enabled }),
-      choose: (enabled, source) => {
-        set({ enabled, promptSeen: true });
-        recordChoice({ enabled, source });
+      choose: enabled => {
+        set({ enabled });
+        recordChoice({ enabled, source: 'settings' });
       },
     }),
     {
       name: 'b4m.appearance.ambientGlow',
       storage: createJSONStorage(() => localStorage),
-      partialize: state => ({ enabled: state.enabled, promptSeen: state.promptSeen }),
+      partialize: state => ({ enabled: state.enabled }),
       merge: (stored, current) => {
         const parsed = preferenceSchema.safeParse(stored);
         return parsed.success ? { ...current, ...parsed.data } : current;

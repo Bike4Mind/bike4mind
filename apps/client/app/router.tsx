@@ -1,4 +1,5 @@
 import { FC, lazy, LazyExoticComponent, Suspense, useState } from 'react';
+import { GEAR_PROMOTION_KEY_PATTERN } from '@client/lib/gears/promotion';
 import { captureUtmParams } from '@client/app/utils/utmCapture';
 import { holdDiscoveryForCampaign } from '@client/lib/gears/discovery';
 import { beaconVisit } from '@client/app/utils/visitBeacon';
@@ -29,6 +30,7 @@ import { captureCodeFromFragment } from './routes/personas/personaRedeemCode';
 import { captureEmailLinkToken } from './utils/emailLinkToken';
 import { bootstrapSession } from '@client/app/utils/sessionBootstrap';
 import useDataLakeMode from '@client/app/hooks/useDataLakeMode';
+import { QuestPageVisits } from '@client/app/hooks/useQuestPageVisits';
 
 // Keep layout components as eager imports for optimal performance
 import RestrictedPage from './components/common/RestrictedPage';
@@ -51,7 +53,10 @@ import { legacyUserLinkRedirect, parseUserProfileSearch } from './components/adm
 import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/Detail/subscriptionDetailSearch';
 import { parseModelDetailSearch } from './components/admin/Models/modelDetailSearch';
 import { parseLakePageSearch } from './components/DataLakeWizard/lakePage/lakePageSearch';
+import { validateArtifactLibrarySearch } from './components/artifacts/library/artifactLibrarySearch';
+import { validateExploreSearch } from './components/explore/exploreSearch';
 import { optionalStringSearchValue } from './utils/optionalStringSearchValue';
+import { parseOAuthAuthorizeSearch } from './routes/oauth/authorizeSearch';
 import {
   isIntegrationsPageSource,
   PERSONA_LOGIN_PAGE_PATH,
@@ -108,6 +113,7 @@ const VerifyEmailPage = lazy(() => import('./routes/verify-email'));
 const VerifyEmailChangePage = lazy(() => import('./routes/verify-change'));
 const SubscribePage = lazy(() => import('./routes/subscribe'));
 const ArtifactsPage = lazy(() => import('./routes/artifacts/index'));
+const ExplorePage = lazy(() => import('./routes/explore/index'));
 const ArtifactPage = lazy(() => import('./routes/artifacts/$id'));
 const FunctionsPage = lazy(() => import('./routes/functions/index'));
 const FunctionPage = lazy(() => import('./routes/functions/$id'));
@@ -128,6 +134,7 @@ const SlackInstallPage = lazy(() => import('./routes/integrations/slack/install'
 const SlackSuccessPage = lazy(() => import('./routes/integrations/slack/success'));
 const SlackErrorPage = lazy(() => import('./routes/integrations/slack/error'));
 const EmailUnsubscribePage = lazy(() => import('./routes/email/unsubscribe'));
+const LakeDigestUnsubscribePage = lazy(() => import('./routes/email/lakeDigestUnsubscribe'));
 const DesktopDownloadPage = lazy(() => import('./routes/desktop'));
 const ArenaPage = lazy(() => import('./routes/arena'));
 const McpOAuthCallbackPage = lazy(() => import('./routes/integrations/mcp-oauth-callback'));
@@ -290,6 +297,8 @@ function RootComponent() {
           </Box>
         )}
       </AccountDeletionPendingGate>
+      {/* At the root so every page a Rounds player opens counts, in or out of the app shell. */}
+      <QuestPageVisits />
       {process.env.NEXT_PUBLIC_ENABLE_DEVTOOLS === 'true' && <TanStackRouterDevtools position="top-right" />}
     </>
   );
@@ -433,6 +442,11 @@ const notebookRoute = createRoute({
 const gearsRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/gears',
+  // `gear`: the campaign bonus a newsletter link names. A malformed key is dropped, not refused,
+  // so a mangled link still opens the page.
+  validateSearch: (search: Record<string, unknown>): { gear?: string } => ({
+    gear: typeof search.gear === 'string' && GEAR_PROMOTION_KEY_PATTERN.test(search.gear) ? search.gear : undefined,
+  }),
   component: () => (
     <Suspense fallback={<RouteLoadingFallback />}>
       <GearsPage />
@@ -1152,6 +1166,19 @@ const artifactsRoute = createRoute({
       <ArtifactsPage />
     </Suspense>
   ),
+  validateSearch: validateArtifactLibrarySearch,
+});
+
+// Explore: the gallery of pages their owners listed there.
+const exploreRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/explore',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <ExplorePage />
+    </Suspense>
+  ),
+  validateSearch: validateExploreSearch,
 });
 
 const artifactRoute = createRoute({
@@ -1429,6 +1456,8 @@ export const qaStatusRoute = createRoute({
 export const qaRunRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/admin/qa/runs/$id',
+  // Carries the status page's filters so Back to status restores them.
+  validateSearch: parseQaStatusSearch,
   component: () => (
     <RestrictedPage requireAdmin>
       <Box sx={adminPageFrame}>
@@ -1445,6 +1474,8 @@ export const qaRunRoute = createRoute({
 export const qaTestRoute = createRoute({
   getParentRoute: () => adminLayoutRoute,
   path: '/admin/qa/tests/$testKey',
+  // Carries the status page's filters so Back to status restores them.
+  validateSearch: parseQaStatusSearch,
   component: () => (
     <RestrictedPage requireAdmin>
       <Box sx={adminPageFrame}>
@@ -1585,6 +1616,17 @@ const emailUnsubscribeRoute = createRoute({
   ),
 });
 
+// Lake digest unsubscribe: public, token taken from the address like the route above.
+const lakeDigestUnsubscribeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/email/lake-digest/unsubscribe',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <LakeDigestUnsubscribePage />
+    </Suspense>
+  ),
+});
+
 // Desktop app download page - no layout, public, so it can be linked from anywhere.
 const desktopDownloadRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -1638,27 +1680,7 @@ const oauthAuthorizeRoute = createRoute({
       <OAuthAuthorizePage />
     </Suspense>
   ),
-  validateSearch: (
-    search: Record<string, unknown>
-  ): {
-    client_id?: string;
-    redirect_uri?: string;
-    response_type?: string;
-    scope?: string;
-    state?: string;
-    code_challenge?: string;
-    code_challenge_method?: string;
-    nonce?: string;
-  } => ({
-    client_id: optionalStringParam(search, 'client_id'),
-    redirect_uri: optionalStringParam(search, 'redirect_uri'),
-    response_type: optionalStringParam(search, 'response_type'),
-    scope: optionalStringParam(search, 'scope'),
-    state: optionalStringParam(search, 'state'),
-    code_challenge: optionalStringParam(search, 'code_challenge'),
-    code_challenge_method: optionalStringParam(search, 'code_challenge_method'),
-    nonce: optionalStringParam(search, 'nonce'),
-  }),
+  validateSearch: parseOAuthAuthorizeSearch,
 });
 
 // OIDC RP-Initiated Logout (end_session_endpoint) - no layout, public. No consent redirect: signing
@@ -1730,6 +1752,7 @@ const routeTree = rootRoute.addChildren([
     spaceDetailRoute,
     artifactsRoute,
     artifactRoute,
+    exploreRoute,
     functionsRoute,
     functionRoute,
     artifactsDemoRoute,
@@ -1785,6 +1808,7 @@ const routeTree = rootRoute.addChildren([
   slackSuccessRoute,
   slackErrorRoute,
   emailUnsubscribeRoute,
+  lakeDigestUnsubscribeRoute,
   desktopDownloadRoute,
   // Atlassian integration routes (no layout)
   atlassianSelectSiteRoute,

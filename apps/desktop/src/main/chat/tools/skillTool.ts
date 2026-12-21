@@ -1,4 +1,5 @@
 import { expandSkill } from '../skills/expand';
+import { readableRoots } from './paths';
 import { requireString, type ToolContext, type ToolDefinition } from './types';
 
 /**
@@ -73,7 +74,7 @@ export const skillTool: ToolDefinition = {
       );
     }
 
-    const expanded = await expandSkill(command, args, context.roots, context.workingDirectory);
+    const expanded = await expandSkill(command, args, readableRoots(context), context.workingDirectory);
     if (!expanded.body.trim()) throw new Error(`The skill "${name}" has an empty body, so there is nothing to run.`);
     if (!command.untrusted && (command.source === 'global' || command.source === 'project'))
       context.report?.ownContent?.();

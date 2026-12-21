@@ -15,6 +15,7 @@ import {
   type CompletionRunAttribution,
   type IUserDocument,
   type ModelInfo,
+  monthlySpendPeriod,
 } from '@bike4mind/common';
 import { silentLogger } from '../__tests__/utils/testUtils';
 import { getAvailableModels } from '@bike4mind/llm-adapters';
@@ -31,6 +32,15 @@ import { ImageEditBodySchema, ImageEditService, type ImageEditBody } from './Ima
 import type { SaveGeneratedAssetFn } from './saveGeneratedImage';
 
 const notFrozen = { findActiveForSubject: async () => null };
+const noKeySpend = {
+  userApiKeys: { findSpendState: async () => null, incrementSpend: async () => undefined },
+  oauthGrants: {
+    findSpendState: async () => null,
+    findSpendStateById: async () => null,
+    incrementMonthlySpend: async () => undefined,
+    incrementMonthlySpendById: async () => undefined,
+  },
+};
 
 // The real stochastic rounding, with its draw pinned so the final debit is assertable.
 const { settlementDraw } = vi.hoisted(() => ({ settlementDraw: vi.fn(() => 0.5) }));
@@ -191,6 +201,7 @@ describe('ImageEditService.process model dispatch', () => {
       creditHolds,
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: { findById: vi.fn(async () => quest), update: vi.fn(async () => quest) },
         users: { findById: vi.fn(async () => richUser) },
@@ -1085,6 +1096,7 @@ describe('ImageEditService.process reference images (#2744)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: { findById: vi.fn(async () => quest), update: vi.fn(async () => quest) },
         users: { findById: vi.fn(async () => richUser) },
@@ -1350,6 +1362,7 @@ describe('ImageEditService.process mask access (#3069)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: { findById: vi.fn(async () => quest), update: vi.fn(async () => quest) },
         users: { findById: vi.fn(async () => richUser) },
@@ -1728,6 +1741,7 @@ describe('ImageEditService.invoke (retry quest bound to its session)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: {
           findById: vi.fn(async () => ({
@@ -1812,6 +1826,7 @@ describe('ImageEditService quest partial writes', () => {
       creditHolds,
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         sessions: { findById: vi.fn(async () => ({ id: 'session1' })) },
         quests: { findById: vi.fn(async () => quest), update },
         users: { findById: vi.fn(async () => richUser) },
@@ -2015,6 +2030,39 @@ describe('ImageEditService quest partial writes', () => {
         expect(doneWrite(update)?.status).toBe('done');
       });
     });
+
+    it('refuses a key at its monthly spend cap with spend_cap_exceeded before the hold and the provider call', async () => {
+      editSpy.mockResolvedValue({ type: 'success', dataUrl: 'https://example.invalid/out.png' });
+      const findSpendState = vi.fn(async () => ({
+        name: 'capped key',
+        userId: 'user1',
+        monthlySpendCap: 1,
+        monthSpend: { period: monthlySpendPeriod(new Date()), credits: 5 },
+      }));
+      const { service, update, creditHolds } = makeService('session1', undefined, {
+        keySpend: { ...noKeySpend, userApiKeys: { ...noKeySpend.userApiKeys, findSpendState } },
+      });
+
+      await service.process({
+        body: {
+          sessionId: 'session1',
+          questId: 'quest1',
+          userId: 'user1',
+          prompt: 'make it blue',
+          model: ImageModels.GPT_IMAGE_1_5,
+          image: 'https://example.invalid/source.png',
+          fabFileIds: [],
+          apiKeyId: 'key-1',
+        } as never,
+        logger: silentLogger,
+      });
+
+      expect(findSpendState).toHaveBeenCalledWith('key-1');
+      expect(editSpy).not.toHaveBeenCalled();
+      expect(creditHolds.hold).not.toHaveBeenCalled();
+      const errorWrite = update.mock.calls.map(c => c[0] as Record<string, unknown>).find(arg => arg.type === 'error');
+      expect(errorWrite?.errorCode).toBe('spend_cap_exceeded');
+    });
   });
 
   describe('saving the edited image to the user files', () => {
@@ -2171,6 +2219,7 @@ describe('ImageEditService.process (settled quest and early failure)', () => {
       assertModelAdmission: async () => {},
       db: {
         spendFreezes: notFrozen,
+        keySpend: noKeySpend,
         quests: { findById: vi.fn(async () => quest), update },
         users: { findById: usersFindById },
         organizations: { findById: vi.fn(async () => null) },

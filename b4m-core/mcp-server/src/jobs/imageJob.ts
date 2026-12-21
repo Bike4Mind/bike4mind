@@ -1,9 +1,12 @@
 import { objectIdSchema } from '../ids';
-import { isTransientStatus, type JobKind, type JobStatus } from './types';
+import { resourceLink } from '../results';
+import { isTransientStatus, readJobTimestamps, StopRefusedError, type JobKind, type JobStatus } from './types';
 
 interface UpstreamImageJob {
   id?: unknown;
   state?: unknown;
+  created_at?: unknown;
+  updated_at?: unknown;
   error?: { code?: unknown; message?: unknown } | null;
   output?: {
     availability?: unknown;
@@ -63,20 +66,28 @@ export const imageJob: JobKind = {
   idSchema: objectIdSchema,
   stopNote: IMAGE_STOP_NOTE,
 
+  links(result) {
+    const { url, content_type } = (result ?? {}) as { url?: unknown; content_type?: unknown };
+    return typeof url === 'string' && url
+      ? [resourceLink(url, 'image', typeof content_type === 'string' ? content_type : undefined)]
+      : [];
+  },
+
   async poll(id, ctx, signal) {
     const res = await ctx.transport.call('getImageJob', { params: { id }, signal });
-    if (res.status === 404) return { state: 'failed', error: 'Image job not found.' };
+    if (res.status === 404) return { state: 'failed', error: 'Image job not found.', missing: true };
     if (isTransientStatus(res.status)) throw new Error(`image job lookup returned HTTP ${res.status}`);
     if (res.status < 200 || res.status >= 300)
       return { state: 'failed', error: `Image job lookup was refused with HTTP ${res.status}.` };
-    return imageJobStatus(res.json);
+    const job = (res.json ?? {}) as UpstreamImageJob;
+    return { ...imageJobStatus(job), ...readJobTimestamps(job.created_at, job.updated_at) };
   },
 
   async stop(id, ctx, signal) {
     const res = await ctx.transport.call('cancelImageJob', { params: { id }, signal });
     if (res.status === 404) return false;
     if (res.status === 409)
-      throw new Error('the image is already rendering; it will finish and its credits will be charged');
+      throw new StopRefusedError('the image is already rendering; it will finish and its credits will be charged');
     if (res.status < 200 || res.status >= 300) throw new Error(`cancelling the image job returned HTTP ${res.status}`);
     // An accepted cancel only flags the job, so it comes back still pending or running (an async model such as FLUX
     // is cancelled mid-render by the next engine step). A storing, finished or already cancelled job comes back as is.

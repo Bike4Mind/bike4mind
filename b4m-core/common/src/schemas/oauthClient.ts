@@ -24,8 +24,14 @@ export const oauthClientUnpaidAccountLimitsSchema = z
 
 export type OAuthClientUnpaidAccountLimits = z.infer<typeof oauthClientUnpaidAccountLimitsSchema>;
 
-export const OAUTH_CLIENT_TYPES = ['first-party', 'relying-party'] as const;
+/**
+ * `mcp-connector` is an MCP host signing in to the hosted MCP endpoint: it gets resource-bound opaque tokens, never a
+ * session or an id_token. It is set by the connector registration paths (a Client ID Metadata Document today), never
+ * by the admin create form, which offers {@link OAUTH_ADMIN_CLIENT_TYPES}.
+ */
+export const OAUTH_CLIENT_TYPES = ['first-party', 'relying-party', 'mcp-connector'] as const;
 export type OAuthClientType = (typeof OAUTH_CLIENT_TYPES)[number];
+export const OAUTH_ADMIN_CLIENT_TYPES = ['first-party', 'relying-party'] as const satisfies readonly OAuthClientType[];
 
 export const OAUTH_FEDERATED_SUBJECT_SOURCES = ['identities', 'sub'] as const;
 
@@ -162,7 +168,7 @@ export const createOAuthClientSchema = z
     name: z.string().trim().min(1, 'Name is required').max(100, 'Name is too long'),
     redirectUris: redirectUrisSchema,
     postLogoutRedirectUris: postLogoutRedirectUrisSchema.optional(),
-    clientType: z.enum(OAUTH_CLIENT_TYPES).default('relying-party'),
+    clientType: z.enum(OAUTH_ADMIN_CLIENT_TYPES).default('relying-party'),
     federatedIdp: oauthFederatedIdpInputSchema.optional(),
     rateLimit: oauthClientRateLimitSchema.optional(),
     unpaidAccountLimits: oauthClientUnpaidAccountLimitsSchema.optional(),
@@ -314,3 +320,23 @@ export interface UserOAuthClientRolesView {
   roles: OAuthClientRole[];
   assigned: Array<{ role: string; label: string; assignedBy: string; assignedAt: string }>;
 }
+
+/**
+ * RFC 7591 registration request for an MCP connector (POST /api/oauth/register). A connector is a public client
+ * using PKCE and the code flow, so other auth methods, grant types and response types are refused. Other RFC 7591
+ * fields (logo_uri, client_uri, ...) are dropped, not refused. Each redirect URI is classified separately by
+ * classifyDcrRedirectUri (constants/mcpConnector.ts).
+ */
+export const mcpClientRegistrationRequestSchema = z.object({
+  redirect_uris: z
+    .array(z.string())
+    .min(1, 'At least one redirect URI is required')
+    .max(10, 'Too many redirect URIs')
+    .refine(uris => new Set(uris).size === uris.length, 'Redirect URIs must be unique'),
+  client_name: z.string().trim().min(1).max(100).optional(),
+  token_endpoint_auth_method: z.literal('none').optional(),
+  grant_types: z.array(z.enum(['authorization_code', 'refresh_token'])).optional(),
+  response_types: z.array(z.literal('code')).optional(),
+});
+
+export type McpClientRegistrationRequest = z.infer<typeof mcpClientRegistrationRequestSchema>;

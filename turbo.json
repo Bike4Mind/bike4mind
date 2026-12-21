@@ -4,7 +4,9 @@
   // Strict env mode hands tasks only declared vars, so without VITEST_MAX_WORKERS here a local
   // `pnpm verify` gives every vitest pool all host cores (vitest.shared.ts reads it). Pass-through,
   // not hashed: the worker count does not change results. CI runs --env-mode=loose either way.
-  "globalPassThroughEnv": ["NODE_OPTIONS", "VITEST_MAX_WORKERS"],
+  // TMPDIR: without it os.tmpdir() falls back to /tmp while macOS tools such as mktemp still use the
+  // per-user /var/folders dir, so SeatbeltRuntime.integration.test.ts fails under turbo on a Mac.
+  "globalPassThroughEnv": ["NODE_OPTIONS", "VITEST_MAX_WORKERS", "TMPDIR"],
   // dataLakeSearchMetrics.test.ts reads infra/dataLakeSearchDashboard.ts to pin the metric names
   // the dashboard graphs, because infra/ cannot import the constants. That file sits outside every
   // package, so without it here a dashboard-only edit is a cache hit for the very test meant to
@@ -30,10 +32,12 @@
         "../../packages/scripts/migrate/migrations/core.generated.ts"
       ]
     },
+    // Co-located tests are excluded: every tsdown entry is explicit, so they never reach dist, and
+    // hashing them would make a test edit invalidate every dependent package's tasks.
     "build": {
       "dependsOn": ["codegen", "^build"],
       "outputs": ["dist/**"],
-      "inputs": ["src/**", "tsconfig.json", "tsdown.config.ts", "package.json"]
+      "inputs": ["src/**", "!src/**/*.test.*", "!src/**/__tests__/**", "tsconfig.json", "tsdown.config.ts", "package.json"]
     },
     "typecheck:tsc": {
       "dependsOn": ["codegen", "^build"]
@@ -135,14 +139,42 @@
     "@bike4mind/desktop#build": {
       "dependsOn": ["^build"],
       "outputs": ["out/**"],
-      "inputs": ["src/**", "electron.vite.config.ts", "buildShared.ts", "tsconfig*.json", "package.json"]
+      // server-utils is source-only, so ^build never hashes the React bundler main compiles in. The
+      // libraries that bundler's output loads are copied from the web app and from vendor/.
+      "inputs": [
+        "src/**",
+        "vendor/**",
+        "electron.vite.config.ts",
+        "buildShared.ts",
+        "tsconfig*.json",
+        "package.json",
+        "$TURBO_ROOT$/packages/server-utils/src/**",
+        "$TURBO_ROOT$/apps/client/public/static/lib/**"
+      ]
+    },
+    "@bike4mind/desktop#typecheck:tsc": {
+      "dependsOn": ["codegen", "^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/server-utils/src/**"]
+    },
+    "@bike4mind/desktop#typecheck": {
+      "dependsOn": ["codegen", "^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/server-utils/src/**"]
+    },
+    "@bike4mind/desktop#test": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".turbo/test-context",
+        "$TURBO_ROOT$/packages/server-utils/src/**",
+        "$TURBO_ROOT$/apps/client/public/static/lib/**"
+      ]
     },
     // local-models bundles the Curated models list from catalog/model-hub, and its tests validate that file.
     // Desktop and the CLI get it only through this build, so ^build carries a manifest change to them.
     "@bike4mind/local-models#build": {
       "dependsOn": ["codegen", "^build"],
       "outputs": ["dist/**"],
-      "inputs": ["src/**", "tsconfig.json", "tsdown.config.ts", "package.json", "$TURBO_ROOT$/catalog/model-hub/**"]
+      "inputs": ["src/**", "!src/**/*.test.*", "!src/**/__tests__/**", "tsconfig.json", "tsdown.config.ts", "package.json", "$TURBO_ROOT$/catalog/model-hub/**"]
     },
     // providerUsagePricing.catalog.test.ts reads the model catalog seed in packages/database.
     "@bike4mind/services-core#test": {
@@ -180,17 +212,18 @@
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".turbo/test-context", "$TURBO_ROOT$/catalog/model-hub/**"]
     },
-    // @bike4mind/workers compiles and tests apps/client/server code through its interim path
-    // alias (apps/workers/tsconfig.json), and some of that code imports the premium-generated
-    // stubs @bike4mind/client's codegen writes - same cross-package edge as @bike4mind/scripts.
-    // The extra inputs keep a client-only edit from replaying a cached workers result.
+    // @bike4mind/workers no longer imports apps/client code: its typecheck reads only
+    // ../client/global.d.ts (tsconfig include) and its tests only ../client/vitest.setup.ts
+    // (vitest setupFiles), so those are the only client files hashed. A workers import of
+    // @server/@client/@pages must add the imported files here, or a client edit replays a stale result.
     // packages/scripts/help is imported from source (cron/helpDatalakeIngest.ts) and has no build
     // task, so ^build never hashes it - list it here for the same reason.
     "@bike4mind/workers#typecheck:tsc": {
       "dependsOn": ["^build", "@bike4mind/client#codegen"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "../client/**/*.ts",
+        "../client/global.d.ts",
+        "../client/vitest.setup.ts",
         "../client/tsconfig.json",
         "../../packages/scripts/help/**/*.ts",
         "../../packages/server-utils/**",
@@ -202,7 +235,8 @@
       "dependsOn": ["^build", "@bike4mind/client#codegen"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "../client/**/*.ts",
+        "../client/global.d.ts",
+        "../client/vitest.setup.ts",
         "../client/tsconfig.json",
         "../../packages/scripts/help/**/*.ts",
         "../../packages/server-utils/**",
@@ -222,7 +256,8 @@
         "$TURBO_ROOT$/packages/scripts/generateWeeklyUserActivity.ts",
         "$TURBO_ROOT$/infra/cron.ts",
         "$TURBO_ROOT$/b4m-core/mcp/src/remote/__fixtures__/remoteFixtureServer.ts",
-        "../client/**/*.ts",
+        "../client/global.d.ts",
+        "../client/vitest.setup.ts",
         "../client/tsconfig.json",
         "$TURBO_ROOT$/infra/queues.ts",
         "$TURBO_ROOT$/infra/analyticsRollup.ts",
@@ -259,7 +294,8 @@
         "$TURBO_ROOT$/packages/scripts/generateWeeklyUserActivity.ts",
         "$TURBO_ROOT$/infra/cron.ts",
         "$TURBO_ROOT$/b4m-core/mcp/src/remote/__fixtures__/remoteFixtureServer.ts",
-        "../client/**/*.ts",
+        "../client/global.d.ts",
+        "../client/vitest.setup.ts",
         "../client/tsconfig.json",
         "$TURBO_ROOT$/infra/queues.ts",
         "$TURBO_ROOT$/infra/analyticsRollup.ts",
@@ -349,7 +385,8 @@
         "$TURBO_DEFAULT$",
         ".turbo/test-context",
         "$TURBO_ROOT$/packages/scripts/src/curatedCatalog/devKey.ts",
-        "$TURBO_ROOT$/packages/cli/src/models/curatedDevKey.ts",
+        "$TURBO_ROOT$/packages/cli/src/**",
+        "$TURBO_ROOT$/packages/sdk/src/**",
         "../../packages/server-utils/**",
         "!../../packages/server-utils/node_modules/**",
         "!../../packages/server-utils/.turbo/**",
@@ -383,7 +420,8 @@
         "$TURBO_DEFAULT$",
         ".turbo/test-context",
         "$TURBO_ROOT$/packages/scripts/src/curatedCatalog/devKey.ts",
-        "$TURBO_ROOT$/packages/cli/src/models/curatedDevKey.ts",
+        "$TURBO_ROOT$/packages/cli/src/**",
+        "$TURBO_ROOT$/packages/sdk/src/**",
         "../../packages/server-utils/**",
         "!../../packages/server-utils/node_modules/**",
         "!../../packages/server-utils/.turbo/**",

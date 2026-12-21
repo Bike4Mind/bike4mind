@@ -40,8 +40,7 @@ function bump<K>(counts: Map<K, number>, key: K): void {
 /**
  * The user's own Chrome sessions, in the agent's browser, for sites they named.
  *
- * BrowserManager keeps one jar apart from everything the user browses. This deliberately
- * reverses that for named hosts, and the four things that keep the reversal honest live here:
+ * Each importer tracks one of BrowserManager's cookie jars.
  *
  * - Nothing on this class is reachable from a tool. It is called from IPC handlers that answer
  *   a click; see @shared/browserCookies for why the type surface has no cookie in it.
@@ -52,10 +51,6 @@ function bump<K>(counts: Map<K, number>, key: K): void {
  *   `sites` is held in memory for the same reason - on the next launch there is nothing to
  *   remember, because there is nothing left.
  * - No value and no cookie name is logged, returned or thrown out of here. Counts only.
- *
- * What is NOT scoped: the jar is shared by every conversation in this window, so a site
- * imported in one is signed in for all of them. Per-conversation jars would mean a partition
- * per conversation, which is a different change; until then the pane says so in as many words.
  */
 export class CookieImporter {
   private readonly sites = new Map<string, ImportedSite>();

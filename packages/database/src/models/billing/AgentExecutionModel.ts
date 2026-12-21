@@ -24,6 +24,9 @@ export { AGENT_EXECUTION_STATUSES, ACTIVE_AGENT_EXECUTION_STATUSES, type AgentEx
 
 // --- Iteration Billing ---
 
+/** An execution `markAbandoned` flipped; `lastUpdatedAt` is its updatedAt before the sweep wrote. */
+export type AbandonedExecution = { id: string; userId: string; linkedQuestId?: string; lastUpdatedAt: Date };
+
 export interface IIterationBilling {
   iteration: number;
   inputTokens: number;
@@ -395,6 +398,11 @@ export interface IAgentExecution {
    * invocation, since the tool list is rebuilt per Lambda.
    */
   scopeDeniedTools?: string[];
+  /**
+   * No user MCP servers, connectors or agent delegation on this run, whatever its notebook says: the run-level twin
+   * of `ISession.disableUserIntegrations`, set for an MCP-key run and inherited by its children.
+   */
+  disableUserIntegrations?: boolean;
   /**
    * The `b4m_live_` key that started the run, when one did. Server-derived (`req.apiKeyInfo`);
    * forwarded to ToolContext.apiKeyId so a tool-driven lake write is audited under the key.
@@ -845,6 +853,7 @@ const AgentExecutionSchema = new mongoose.Schema(
     },
     resolvedEnabledTools: { type: [String], default: undefined },
     scopeDeniedTools: { type: [String], default: undefined },
+    disableUserIntegrations: { type: Boolean },
     apiKeyId: { type: String },
     oauthClientId: { type: String },
     authOrigin: { type: String, enum: AuthOriginSchema.options },
@@ -1409,12 +1418,12 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * thousands of stale docs would otherwise hammer the connection pool on the
    * first sweep.
    */
-  async markAbandoned(ids: string[], olderThan?: Date): Promise<Array<{ id: string; userId: string }>> {
+  async markAbandoned(ids: string[], olderThan?: Date): Promise<AbandonedExecution[]> {
     if (ids.length === 0) return [];
     const CHUNK_SIZE = 200;
     const now = new Date();
-    const projection = { _id: 1, userId: 1 } as const;
-    const results: Array<{ id: string; userId: string }> = [];
+    const projection = { _id: 1, userId: 1, linkedQuestId: 1, updatedAt: 1 } as const;
+    const results: AbandonedExecution[] = [];
     for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
       const chunk = ids.slice(i, i + CHUNK_SIZE);
       const updates = await Promise.all(
@@ -1434,13 +1443,22 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
                   error: { message: 'Abandoned: stale active execution' },
                 },
               },
-              { projection, new: true, lean: true }
+              // returnDocument: 'before' returns the pre-update doc, so `updatedAt` is when the run last made progress
+              // rather than the sweep's own write.
+              { projection, returnDocument: 'before', lean: true }
             )
-            .lean<{ _id: mongoose.Types.ObjectId; userId: string } | null>()
+            .lean<{ _id: mongoose.Types.ObjectId; userId: string; linkedQuestId?: string; updatedAt: Date } | null>()
         )
       );
       for (const doc of updates) {
-        if (doc) results.push({ id: doc._id.toString(), userId: doc.userId });
+        if (doc) {
+          results.push({
+            id: doc._id.toString(),
+            userId: doc.userId,
+            linkedQuestId: doc.linkedQuestId,
+            lastUpdatedAt: doc.updatedAt,
+          });
+        }
       }
     }
     return results;
@@ -1857,7 +1875,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
         ...(recordTelemetry ? { $min: { 'confidenceTelemetry.minConfidence': confidence } } : {}),
         $set: { lastConfidence: confidence, ...(belowThreshold ? {} : { lowConfidenceStreak: 0 }) },
       },
-      { new: true, projection: { lowConfidenceStreak: 1 } }
+      { returnDocument: 'after', projection: { lowConfidenceStreak: 1 } }
     );
     return updated?.lowConfidenceStreak ?? 0;
   }
@@ -1942,8 +1960,23 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     await this.model.updateOne({ _id: id }, { $set: update });
   }
 
+  /** `markAborted` only while the status is still one of `fromStatuses`; false when it moved on. */
+  async markAbortedIfStatus(id: string, fromStatuses: AgentExecutionStatus[]): Promise<boolean> {
+    const now = new Date();
+    const result = await this.model.updateOne(
+      { _id: id, status: { $in: fromStatuses } },
+      { $set: { status: 'aborted', abortedAt: now, completedAt: now } },
+      { runValidators: true }
+    );
+    return result.modifiedCount > 0;
+  }
+
+  /** No-op on a run that already finished, so `abortedAt` never lands on a terminal run. */
   async setAbortFlag(id: string): Promise<void> {
-    await this.model.updateOne({ _id: id }, { $set: { abortedAt: new Date() } });
+    await this.model.updateOne(
+      { _id: id, status: { $in: ACTIVE_AGENT_EXECUTION_STATUSES } },
+      { $set: { abortedAt: new Date() } }
+    );
   }
 
   async checkAbortFlag(id: string): Promise<boolean> {
@@ -1977,7 +2010,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     const result = await this.model.findOneAndUpdate(
       { _id: id },
       { $inc: { lambdaInvocationCount: 1 } },
-      { new: true, projection: { lambdaInvocationCount: 1 } }
+      { returnDocument: 'after', projection: { lambdaInvocationCount: 1 } }
     );
     return result?.lambdaInvocationCount ?? 0;
   }
@@ -1988,9 +2021,16 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * `awaiting_subagent`, and records what the parent is waiting on - all in one update
    * so a Lambda kill cannot leave the doc in an inconsistent state (e.g., status updated
    * but checkpoint stale).
+   *
+   * Skips the write and returns false when `abortedAt` is set, so an abort that lands
+   * before the handoff is never overwritten by a waiting status.
    */
-  async setWaitingOnChild(id: string, waitingOnChild: IWaitingOnChild, checkpoint: unknown): Promise<void> {
-    await this.model.updateOne({ _id: id }, { $set: { waitingOnChild, status: 'awaiting_subagent', checkpoint } });
+  async setWaitingOnChild(id: string, waitingOnChild: IWaitingOnChild, checkpoint: unknown): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: id, abortedAt: { $exists: false } },
+      { $set: { waitingOnChild, status: 'awaiting_subagent', checkpoint } }
+    );
+    return result.matchedCount > 0;
   }
 
   /**
@@ -2026,7 +2066,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     const result = await this.model.findOneAndUpdate(
       { _id: id },
       { $inc: { subagentHandoffCount: 1 } },
-      { new: true, projection: { subagentHandoffCount: 1 } }
+      { returnDocument: 'after', projection: { subagentHandoffCount: 1 } }
     );
     return result?.subagentHandoffCount ?? 0;
   }
@@ -2193,12 +2233,13 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
    * Mark the parent as `awaiting_dag_children` and record what it's waiting on.
    * Mirrors `setWaitingOnChild` shape - the resume Lambda uses this to know
    * which child nodes are still in flight without re-scanning all siblings.
+   * Same `abortedAt` guard and boolean return as `setWaitingOnChild`.
    */
   async setWaitingOnDagChildren(
     id: string,
     waitingOnDagChildren: IWaitingOnDagChildren,
     checkpoint?: unknown
-  ): Promise<void> {
+  ): Promise<boolean> {
     const setOps: Record<string, unknown> = {
       waitingOnDagChildren,
       status: 'awaiting_dag_children',
@@ -2206,7 +2247,8 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     if (checkpoint !== undefined) {
       setOps.checkpoint = checkpoint;
     }
-    await this.model.updateOne({ _id: id }, { $set: setOps });
+    const result = await this.model.updateOne({ _id: id, abortedAt: { $exists: false } }, { $set: setOps });
+    return result.matchedCount > 0;
   }
 
   /**

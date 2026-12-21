@@ -97,6 +97,19 @@ public final class ChatViewModel {
     TranscriptMapper.messages(from: turns)
   }
 
+  /// `turns` for Copy/Share transcript: a prompt that never reached the server is left out, and the note
+  /// written on the client for an untracked agent run is not passed off as the assistant's reply.
+  public var exportTurns: [QuestTurn] {
+    turns.compactMap { turn in
+      guard sendFailures[turn.id] == nil else { return nil }
+      guard turn.id.hasPrefix("local-"), turn.reply == Self.untrackedRunReply else { return turn }
+      return QuestTurn(
+        id: turn.id, prompt: turn.prompt, reply: nil, status: turn.status, kind: turn.kind,
+        errorCode: turn.errorCode, createdAt: turn.createdAt, creditsUsed: turn.creditsUsed,
+        pendingAction: turn.pendingAction, rawReplyLength: nil)
+    }
+  }
+
   /// Whether the composer can offer "run as agent": only when this build wires a run service.
   public var canRunAgent: Bool { agentRuns != nil }
 

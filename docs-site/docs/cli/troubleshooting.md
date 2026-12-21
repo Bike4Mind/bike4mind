@@ -1,809 +1,237 @@
 ---
 title: Troubleshooting
-description: Common issues and solutions for B4M CLI
+description: Fix common B4M CLI problems with installation, sign-in, configuration, tools, connections and sessions
 sidebar_position: 8
+last_reviewed: 2026-12-16
 ---
 
 # Troubleshooting
 
-Solutions to common issues and frequently asked questions.
+Fixes for common B4M CLI problems, and answers to frequent questions.
 
 ## Subscription access refused
 
 Hosted CLI and desktop cloud access require an active paid subscription by default. This includes
-browser device login, token refresh and existing sessions. Paid standalone plans and organization
-seats qualify; administrators and developer-tagged users are exempt. Self-hosted installations
-default to open access.
+browser device login, token refresh and existing sessions. Paid standalone plans, subscriptions an
+administrator granted, organization seats and users who have bought credits qualify; administrators
+and developer-tagged users are exempt. Self-hosted installations default to open access.
 
-If login or a command reports that it **requires an active paid subscription**, check your plan
-or ask your administrator to check **Security > API Rate Limiting > API Key Access**. Setting it to
-`all` opens access; `disabled` refuses access except for the exemptions. Changes apply within
-30 seconds. Logging in again does not bypass the policy. See
+If `/login` fails with `subscription_required`, or the browser approval page or a command reports "The
+CLI and desktop app require an active paid subscription", check your plan or ask your administrator to check **Security > API Rate Limiting > API Key Access**.
+Setting it to `all` opens access; `disabled` refuses access except for the exemptions. Changes apply
+within 30 seconds. Logging in again does not bypass the policy. See
 [API authentication](../api/completions/authentication.md#subscription-access) for key-specific rules.
 
-## Installation Issues
+## Installation issues
 
 ### "command not found: b4m"
 
-**Problem:** After installing, `b4m` command isn't recognized.
-
-**Solutions:**
-
-**1. Check if installed globally:**
+**1. Check that the package is installed globally:**
 
 ```bash
 npm list -g @bike4mind/cli
 ```
 
-If not listed, install it:
+If it is not listed, install it:
 
 ```bash
 npm install -g @bike4mind/cli
 ```
 
-**2. Check your PATH:**
+The package installs two commands, `b4m` and `bike4mind`.
+
+**2. Check that npm's global bin directory is on your PATH:**
 
 ```bash
 echo $PATH
-```
-
-Ensure npm's global bin directory is in your PATH:
-
-```bash
-# Find npm global bin directory
 npm config get prefix
-
-# Should output something like: /usr/local
-# The bin directory is: /usr/local/bin
 ```
 
-**3. Add to PATH (if missing):**
+On macOS and Linux, global commands go in the `bin` directory under that prefix; on Windows, they go directly in the prefix directory. If it is missing from your PATH, add it in `~/.bashrc` or `~/.zshrc`:
 
 ```bash
-# For bash (~/.bashrc)
 export PATH="$PATH:$(npm config get prefix)/bin"
-
-# For zsh (~/.zshrc)
-export PATH="$PATH:$(npm config get prefix)/bin"
-
-# Reload shell
-source ~/.bashrc  # or ~/.zshrc
 ```
 
-**4. Use npx as workaround:**
+Then open a new shell.
+
+**3. Run it without installing:**
 
 ```bash
-npx @bike4mind/cli
+npx --package=@bike4mind/cli b4m
 ```
 
 ---
 
-### "permission denied" on macOS/Linux
+### "permission denied" (EACCES) on macOS or Linux
 
-**Problem:** Installation fails with EACCES permission error.
+**Problem:** `npm install -g` fails with an EACCES permission error.
 
-**Solution:** Use one of these methods:
-
-**Method 1: Fix npm permissions (recommended)**
+npm's guide, [Resolving EACCES permissions errors when installing packages globally](https://docs.npmjs.com/resolving-eacces-permissions-errors-when-installing-packages-globally), recommends reinstalling npm with a Node version manager. The guide also shows how to configure npm to use a different directory. You can also run the CLI without installing it:
 
 ```bash
-mkdir ~/.npm-global
-npm config set prefix '~/.npm-global'
-echo 'export PATH=~/.npm-global/bin:$PATH' >> ~/.bashrc
-source ~/.bashrc
-npm install -g @bike4mind/cli
+npx --package=@bike4mind/cli b4m
 ```
-
-**Method 2: Use npx (no install)**
-
-```bash
-npx @bike4mind/cli
-```
-
-**Method 3: Use sudo (not recommended)**
-
-```bash
-sudo npm install -g @bike4mind/cli
-```
-
-**Why avoid sudo?**
-
-- Can cause permission issues later
-- Security risk
-- Method 1 is better long-term solution
 
 ---
 
 ### Node.js version too old
 
-**Problem:** Error about unsupported Node.js version.
-
-**Check version:**
+The CLI requires Node.js 24 or higher. Check your version:
 
 ```bash
 node --version
 ```
 
-**Requirements:** Node.js 24 or higher
-
-**Update Node.js:**
-
-**Using nvm (recommended):**
+With [nvm](https://github.com/nvm-sh/nvm) installed:
 
 ```bash
-# Install nvm if needed
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.0/install.sh | bash
-
-# Install latest Node.js
 nvm install 24
 nvm use 24
 nvm alias default 24
-
-# Verify
-node --version  # Should show v24.x.x
 ```
 
-**Using official installer:**
-
-- Download from: https://nodejs.org/
-- Install LTS version (24.x recommended)
+Or download version 24 or newer from https://nodejs.org/en/download.
 
 ---
 
-## Authentication Issues
+### Native module errors after install
 
-### Can't authenticate / login fails
-
-**Problem:** OAuth flow doesn't complete or tokens don't save.
-
-**Solutions:**
-
-**1. Check internet connection:**
-
-```bash
-ping app.bike4mind.com
-```
-
-**2. Clear existing tokens:**
-
-```bash
-rm ~/.bike4mind/config.json
-b4m
-/login
-```
-
-**3. Check file permissions:**
-
-```bash
-ls -la ~/.bike4mind/config.json
-# Should show: -rw------- (600)
-
-# Fix if wrong:
-chmod 600 ~/.bike4mind/config.json
-```
-
-**4. Try manual auth flow:**
-
-```bash
-b4m
-/logout
-/login
-# Follow the verification URL manually
-```
-
-**5. Check for proxy/firewall:**
-If behind corporate proxy:
-
-```bash
-export HTTP_PROXY=http://proxy.company.com:8080
-export HTTPS_PROXY=http://proxy.company.com:8080
-b4m
-```
+The CLI uses the native module `better-sqlite3`. After `npm install -g @bike4mind/cli`, the package's install script checks that it loads and, if its bindings are missing, tries `pnpm rebuild better-sqlite3`. That step needs `pnpm` on your PATH. If it fails, it prints `Could not rebuild better-sqlite3 automatically. If the CLI reports a native-bindings error, run: npm rebuild better-sqlite3`.
 
 ---
 
-### "Unauthorized" or "Invalid token"
+## Authentication issues
 
-**Problem:** CLI shows authentication errors during use.
+### Sign-in fails
 
-**Solutions:**
+The CLI shows `Authentication Failed` with a reason. Common reasons:
 
-**1. Check token expiration:**
+- `Could not connect to <url> - is the server running?`: the CLI cannot reach the server. Run `/api-info` to see which server it uses, and see [Choose a backend](./configuration.md#choose-a-backend).
+- `Could not resolve hostname: <url>`: the server URL is wrong. Set it again with `b4m --api-url <url>`.
+- `Connection timed out - server may be unreachable`: check your network, proxy or VPN.
+- `User denied the authorization request`: someone clicked **Deny** in the browser. Run `/login` again.
+- `Authorization code has expired`: the code ran out before you approved it. Run `/login` again.
 
-```bash
-b4m
-/whoami
-# If shows expired, re-authenticate
-/login
-```
+If the CLI declines to open the browser, the box says why (for example, `Not opening browser: verification URL origin ... does not match the configured server ...`). Only continue if you trust the address shown. When the address itself fails the check, the box offers no `c` copy key: open the address and type the code yourself. Otherwise press `c` to copy the link (or the code), or open the address and type the code.
 
-**2. Verify API endpoint:**
+### Signed in but requests fail
 
-```bash
-b4m
-/api-info
-# Should show: https://app.bike4mind.com/api
+1. Run `/whoami` to check that you are signed in.
+2. Run `/api-info` to check the server. If it is wrong, run `b4m --reset-api` or `b4m --api-url <url>`.
+3. Run `/logout`, then `/login`.
 
-# If wrong, reset:
-/reset-api
-```
+### Sign-in seems stuck after switching servers
 
-**3. Clear and re-authenticate:**
+`--api-url`, `--reset-api`, `/set-api` and `/reset-api` clear the current sign-in. Restart `b4m` and run `/login`. If it still fails, run `/logout`, then `/login`.
 
-```bash
-rm ~/.bike4mind/config.json
-b4m
-```
+### Asked to pick a server, or `/api-info` says `Unconfigured`
+
+The CLI asks `Where should b4m connect?` in two cases: no server is set at all (`/api-info` shows `Type: Unconfigured`), or your build has a built-in default server, you have not chosen one yet and you are not signed in. Choose one at the prompt, or set one: `b4m --api-url <url>`. Running from source (no built `dist/`, or `NODE_ENV=development`) with no server set does not ask; it defaults to `http://localhost:3000`.
+
+### Self-hosted instance
+
+- **Can't reach it.** Check that the app is up and that you used the right host port. The default self-host stack serves the app on port 3000. See [Self-hosting](../self-host/index.md).
+- **No sign-in code.** The default stack sends mail, including sign-in codes, to Mailpit at `http://localhost:8025`, not to your inbox.
 
 ---
 
-## Configuration Issues
+## Configuration issues
 
-### Config file corruption
+### The CLI will not start because of the config file
 
-**Problem:** CLI won't start due to invalid config.
-
-**Solution:**
+If `~/.bike4mind/config.json` is not valid JSON, the CLI stops with `Could not load <path>: it is not valid JSON.` Check the file:
 
 ```bash
-# Backup corrupt file
+python3 -m json.tool ~/.bike4mind/config.json
+```
+
+To start over, move the file aside and start the CLI. It then runs with default settings, and you sign in again:
+
+```bash
 mv ~/.bike4mind/config.json ~/.bike4mind/config.broken.json
-
-# Start CLI (creates new config)
 b4m
-/login
 ```
 
-**Validate JSON:**
+If the file is valid JSON but does not match the expected settings, the CLI prints `Global config validation error:` and `Using default configuration` and runs with defaults.
 
-```bash
-# Check if JSON is valid
-cat ~/.bike4mind/config.json | python3 -m json.tool
+If the file does not exist, the CLI uses default settings.
 
-# Or with jq
-cat ~/.bike4mind/config.json | jq .
-```
+The config file holds your sign-in tokens. If its permissions are anything other than `600`, the CLI warns and sets them to `600` when it loads the file.
 
 ---
 
-### Can't find config file
-
-**Problem:** CLI can't read `~/.bike4mind/config.json`.
-
-**Solutions:**
-
-**1. Check if directory exists:**
-
-```bash
-ls ~/.bike4mind/
-```
-
-**2. Create if missing:**
-
-```bash
-mkdir -p ~/.bike4mind
-chmod 700 ~/.bike4mind
-```
-
-**3. Fix permissions:**
-
-```bash
-chmod 700 ~/.bike4mind
-chmod 600 ~/.bike4mind/config.json
-```
-
----
-
-## Tool Execution Issues
+## Tool execution issues
 
 ### decide is missing or unavailable
 
-The CLI hides `decide` when the decision-model lookup fails or your account has no callable model. Activate an OpenAI or TypeSafe key in Profile > API Keys, or ask your administrator to configure one on the server. Local chat model availability alone does not enable this tool.
+The CLI offers `decide` only while you are signed in. It also hides it when the decision-model lookup fails or your account has no callable model. Activate an OpenAI or TypeSafe key under the profile menu's **More > API Keys**, or ask your administrator to configure one on the server. Local chat model availability alone does not enable this tool.
 
 Check that your agent's tool allowlist includes `decide` and its denylist does not exclude it. CLI eval runs exclude it deliberately. After correcting the configuration or connection, restart the CLI to rebuild its tools. Use `b4m --verbose` to check for a decision-model availability lookup failure.
 
-### Tool API key errors
+### web_search or weather_info missing
 
-**Problem:** "API key required" or "Invalid API key" errors.
-
-**Solutions:**
-
-**1. Add keys to config:**
-
-```bash
-# Edit config
-nano ~/.bike4mind/config.json
-
-# Add:
-{
-  "toolApiKeys": {
-    "openweather": "your-key-here",
-    "serper": "your-key-here"
-  }
-}
-```
-
-**2. Use environment variables:**
-
-```bash
-export OPENWEATHER_API_KEY="your-key"
-export SERPER_API_KEY="your-key"
-b4m
-```
-
-**3. Verify keys are valid:**
-
-```bash
-# Test OpenWeather key
-curl "https://api.openweathermap.org/data/2.5/weather?q=London&appid=YOUR_KEY"
-
-# Test Serper key
-curl -X POST "https://google.serper.dev/search" \
-  -H "X-API-KEY: YOUR_KEY" \
-  -d '{"q":"test"}'
-```
+`weather_info`, `web_search` and `web_fetch` run on the Bike4Mind server and need no key from you. The CLI offers them only while you are signed in, so run `/login` if you are chatting signed out with local models.
 
 ---
 
-### "Permission denied" for bash_execute
-
-**Problem:** Bash commands won't run or permission prompts appear.
-
-**Solutions:**
-
-**1. Grant permission when asked:**
-
-```
-Select: ✓ Always allow (trust this tool)
-```
-
-**2. Trust bash_execute upfront:**
-
-```bash
-b4m
-/trust bash_execute
-```
-
-**3. Check tool isn't blocked:**
-
-```bash
-b4m
-/trusted
-# bash_execute should be in the list
-
-# If blocked, untrust and re-trust:
-/untrust bash_execute
-/trust bash_execute
-```
-
----
-
-### MCP server won't start
-
-**Problem:** MCP tools aren't available or server fails.
-
-**Solutions:**
-
-**1. Check server is enabled:**
-
-```json
-{
-  "mcpServers": [
-    {
-      "name": "github",
-      "enabled": true // Must be true!
-    }
-  ]
-}
-```
-
-**2. For Docker servers, check Docker:**
-
-```bash
-# Check if Docker is running
-docker ps
-
-# Start Docker if needed
-# macOS: Open Docker Desktop
-# Linux: sudo systemctl start docker
-```
-
-**3. For internal servers, build packages:**
-
-```bash
-cd /path/to/bike4mind
-pnpm core:build
-```
-
-**4. Check environment variables:**
-
-```json
-{
-  "env": {
-    "GITHUB_ACCESS_TOKEN": "ghp_..." // Must not be empty!
-  }
-}
-```
-
-**5. View debug logs:**
-
-```bash
-b4m --verbose
-# Look for MCP server startup errors
-```
-
----
-
-## Performance Issues
-
-### Slow responses
-
-**Problem:** Agent takes a long time to respond.
-
-**Causes & Solutions:**
-
-**1. Network latency:**
-
-```bash
-# Test connection speed
-curl -w "@-" -o /dev/null -s https://app.bike4mind.com/api << 'EOF'
-     time_total: %{time_total}s
-EOF
-```
-
-**2. Large context:**
-
-- Avoid very large context files (keep under 10KB)
-- Split large tasks into smaller steps
-
-**3. Complex tool chains:**
-
-- Agent making many tool calls sequentially
-- This is normal for complex tasks
-
----
-
-### High memory usage
-
-**Problem:** CLI consuming excessive memory.
-
-**Solutions:**
-
-**1. Restart CLI regularly:**
-
-```bash
-# After long sessions
-/exit
-b4m
-```
-
-**2. Limit session size:**
-
-```bash
-# Save and start fresh after ~50 messages
-/save my-work
-/exit
-b4m
-```
-
-**3. Check for memory leaks:**
-
-```bash
-# Monitor memory usage
-top -pid $(pgrep -f bike4mind-cli)
-```
-
----
-
-## UI/Display Issues
-
-### Colors don't display
-
-**Problem:** Terminal shows escape codes instead of colors.
-
-**Solutions:**
-
-**1. Check terminal support:**
-
-```bash
-echo $TERM
-# Should be: xterm-256color or similar
-```
-
-**2. Enable colors:**
-
-```bash
-export TERM=xterm-256color
-b4m
-```
-
-**3. Disable colors if needed:**
-
-```bash
-export NO_COLOR=1
-b4m
-```
-
----
-
-### Text wrapping issues
-
-**Problem:** Long lines don't wrap correctly.
-
-**Solution:**
-
-**1. Resize terminal:**
-
-- Make terminal wider
-- Most readable at 80-120 columns
-
-**2. Check terminal emulator:**
-
-- Use modern terminal (iTerm2, Windows Terminal, GNOME Terminal)
-- Avoid older terminals with limited rendering
-
----
-
-### Unicode/emoji display issues
-
-**Problem:** Emojis or special characters show as boxes.
-
-**Solutions:**
-
-**1. Use font with emoji support:**
-
-- JetBrains Mono (recommended)
-- Fira Code
-- Cascadia Code
-
-**2. Check locale:**
-
-```bash
-echo $LANG
-# Should be: en_US.UTF-8 or similar
-
-# Set if needed:
-export LANG=en_US.UTF-8
-```
-
----
-
-## Debug & Logging Issues
-
-### Can't find debug logs
-
-**Problem:** Debug logs aren't being created.
-
-**Solutions:**
-
-**1. Check directory exists:**
-
-```bash
-ls ~/.bike4mind/debug/
-```
-
-**2. Create if missing:**
-
-```bash
-mkdir -p ~/.bike4mind/debug
-chmod 755 ~/.bike4mind/debug
-```
-
-**3. Check disk space:**
-
-```bash
-df -h ~
-# Ensure sufficient space available
-```
-
----
-
-### Verbose mode not working
-
-**Problem:** `--verbose` flag doesn't show logs.
-
-**Solutions:**
-
-**1. Use correct flag:**
-
-```bash
-b4m --verbose    # ✓ Correct
-b4m -v           # ✓ Also works
-b4m verbose      # ✗ Wrong
-```
-
-**2. Check if logs appear in file:**
-
-```bash
-tail -f ~/.bike4mind/debug/*.txt
-# Even without --verbose, logs go to file
-```
-
----
-
-## Connection Issues
+## Connection issues
 
 ### "Cannot connect to server"
 
-**Problem:** CLI can't reach Bike4Mind API.
-
-**Solutions:**
-
-**1. Check internet:**
-
-```bash
-ping app.bike4mind.com
-```
-
-**2. Check firewall:**
-
-- Ensure outbound HTTPS (port 443) is allowed
-- Disable VPN temporarily to test
-
-**3. Check API endpoint:**
-
-```bash
-b4m
-/api-info
-# Should show: https://app.bike4mind.com/api
-
-# Reset if wrong:
-/reset-api
-```
-
-**4. Try custom DNS:**
-
-```bash
-# Use Google DNS
-echo "nameserver 8.8.8.8" | sudo tee /etc/resolv.conf
-```
+1. Run `/api-info` to see the server URL, and check that you can reach it from this machine.
+2. Ensure outbound HTTPS is allowed, or test without your VPN.
+3. If the URL is wrong, run `b4m --reset-api` or `b4m --api-url <url>`.
+4. Run `b4m doctor` to check the installation, and `b4m --verbose` to see debug logs in the console. Interactive sessions and headless runs also write a debug log under `~/.bike4mind/debug/`.
 
 ---
 
-### SSL/TLS errors
+### SSL/TLS certificate errors
 
-**Problem:** Certificate validation errors.
-
-**Solutions:**
-
-**1. Update Node.js:**
-
-```bash
-node --version
-# Update to latest LTS if old
-```
-
-**2. Check system time:**
+Check that your system clock is correct, since a wrong date makes valid certificates look invalid:
 
 ```bash
 date
-# Ensure system clock is correct
-```
-
-**3. Update certificates (macOS):**
-
-```bash
-brew install ca-certificates
-```
-
-**4. Update certificates (Linux):**
-
-```bash
-sudo apt update
-sudo apt install ca-certificates
 ```
 
 ---
 
-## Session Issues
+## Session issues
 
-### Session won't save
+The CLI saves the current session to `~/.bike4mind/sessions/` after each message, one JSON file per session. `/save <name>` saves it under a name.
 
-**Problem:** `/save` command fails or session not persisted.
+### /save fails
 
-**Solutions:**
-
-**1. Check directory permissions:**
+- `No active session to save` or `Cannot save session with no messages`: send a message first.
+- Otherwise, check that you can write to the sessions folder and that the disk has space:
 
 ```bash
 ls -ld ~/.bike4mind/sessions/
-# Should be writable
-
-# Fix if needed:
-mkdir -p ~/.bike4mind/sessions
-chmod 755 ~/.bike4mind/sessions
-```
-
-**2. Check disk space:**
-
-```bash
 df -h ~
 ```
 
-**3. Try with different name:**
+### /sessions shows no sessions
+
+`/sessions` lists the 20 most recently updated sessions. If any session file is not valid JSON, the whole list fails: the CLI prints `Failed to list sessions:` and shows `No saved sessions found.`
+
+Find the broken file and move it out of the folder:
 
 ```bash
-/save test-session
+for f in ~/.bike4mind/sessions/*.json; do python3 -m json.tool "$f" > /dev/null || echo "$f"; done
 ```
+
+Listing sessions also deletes session files that have no messages.
 
 ---
 
-### Can't list sessions
-
-**Problem:** `/sessions` shows no sessions but files exist.
-
-**Solutions:**
-
-**1. Check files exist:**
-
-```bash
-ls -la ~/.bike4mind/sessions/
-```
-
-**2. Validate JSON:**
-
-```bash
-# Check if session files are valid JSON
-cat ~/.bike4mind/sessions/*.json | python3 -m json.tool
-```
-
-**3. Remove corrupt sessions:**
-
-```bash
-# Backup first
-cp -r ~/.bike4mind/sessions ~/.bike4mind/sessions.backup
-
-# Remove corrupt files (if identified)
-rm ~/.bike4mind/sessions/corrupt-file.json
-```
-
----
-
-## Common Error Messages
-
-### "ENOENT: no such file or directory"
-
-**Cause:** Missing file or directory.
-
-**Solution:**
-
-```bash
-# Recreate B4M directory structure
-mkdir -p ~/.bike4mind/{sessions,debug}
-chmod 700 ~/.bike4mind
-```
-
----
-
-### "EACCES: permission denied"
-
-**Cause:** Insufficient file permissions.
-
-**Solution:**
-
-```bash
-# Fix permissions
-chmod 600 ~/.bike4mind/config.json
-chmod 755 ~/.bike4mind/
-chmod 755 ~/.bike4mind/sessions/
-chmod 755 ~/.bike4mind/debug/
-```
-
----
+## Common error messages
 
 ### "ERR_MODULE_NOT_FOUND"
 
-**Cause:** Missing dependencies or build issue.
-
-**Solution:**
+Reinstall the CLI:
 
 ```bash
-# Reinstall CLI
 npm uninstall -g @bike4mind/cli
-npm install -g @bike4mind/cli
-
-# Or clear npm cache
-npm cache clean --force
 npm install -g @bike4mind/cli
 ```
 
@@ -811,145 +239,123 @@ npm install -g @bike4mind/cli
 
 ### "fetch failed" or "ECONNREFUSED"
 
-**Cause:** Network or API endpoint issue.
+Check the server address and sign in again:
 
-**Solution:**
-
-```bash
-# 1. Check internet
-ping app.bike4mind.com
-
-# 2. Verify API endpoint
-b4m
+```text
 /api-info
-
-# 3. Try reset
-/reset-api
 /logout
 /login
 ```
 
+If `/api-info` shows the wrong server, run `/reset-api` or `b4m --api-url <url>`.
+
 ---
 
-## Getting More Help
+## Getting more help
 
-### Enable Debug Logging
+### Debug logging
 
-Always start here when troubleshooting:
+Start the CLI with debug logs in the console:
 
 ```bash
 b4m --verbose
 ```
 
-View debug logs:
+Interactive sessions and headless runs also write a debug log to `~/.bike4mind/debug/<session-id>.txt`. To find the newest one:
 
 ```bash
-ls -ltr ~/.bike4mind/debug/ | tail -1  # Find latest log
-tail -100 ~/.bike4mind/debug/[latest-file].txt
+ls -t ~/.bike4mind/debug/ | head -1
 ```
 
 ---
 
-### Collect Diagnostic Info
+### Collect diagnostic info
 
-When reporting issues, include:
+When you report a problem, include:
 
 ```bash
-# 1. Version
+# CLI version
 b4m --version
 
-# 2. Node version
+# Node.js version
 node --version
 
-# 3. OS info
-uname -a  # Linux/macOS
-# or
-ver  # Windows
+# OS (macOS or Linux)
+uname -a
 
-# 4. Config (remove sensitive data!)
-cat ~/.bike4mind/config.json | sed 's/"access.*"/"REDACTED"/g'
-
-# 5. Recent debug log (last 50 lines, remove sensitive data!)
-tail -50 ~/.bike4mind/debug/*.txt
+# Installation checks
+b4m doctor
 ```
+
+Add the end of the latest debug log, after removing anything sensitive. Do not share `~/.bike4mind/config.json`: it holds your sign-in tokens.
 
 ---
 
-### Report Issues
+### Report issues
 
-**GitHub Issues:** https://github.com/bike4mind/bike4mind/issues
+Report problems at https://github.com/bike4mind/bike4mind/issues. Include:
 
-**Include:**
-
-1. Clear description of problem
-2. Steps to reproduce
-3. Expected vs actual behavior
-4. Diagnostic info (see above)
-5. Debug logs (sanitized)
+1. A clear description of the problem
+2. Steps to reproduce it
+3. Expected and actual behavior
+4. The diagnostic info above
 
 ---
 
 ## FAQ
 
-### Q: Can I use B4M CLI offline?
+### Can I use the CLI offline?
 
-**A:** No, B4M CLI requires internet connection for:
-
-- Authentication
-- API requests to Bike4Mind
-- External tool APIs (weather, search, etc.)
-
-Local models are supported via [Ollama](/cli/local-models) - point the CLI at your Ollama host to run models offline. Cloud features still require a connection.
+Signed out, the CLI chats with local models only. Point it at an Ollama endpoint, which can run on your own machine; see [Self-hosted Ollama](./local-models.md). Bike4Mind cloud models, sign-in and the server-side tools (`web_search`, `web_fetch`, `weather_info`, `decide`) need a connection to your Bike4Mind server.
 
 ---
 
-### Q: How much does B4M CLI cost?
+### What does the CLI cost?
 
-**A:** B4M CLI itself is free. You need:
-
-- Bike4Mind account (check [pricing](https://bike4mind.com/pricing))
-- Optional: Third-party API keys (OpenWeather, Serper) for specific tools
+The CLI is the `@bike4mind/cli` package on npm. Bike4Mind cloud models use your Bike4Mind account, and hosted CLI access requires a paid subscription by default (see [Subscription access refused](#subscription-access-refused)). See [pricing](https://bike4mind.com/pricing). You do not need third-party API keys for `web_search` or `weather_info`.
 
 ---
 
-### Q: Can I use my own LLM?
+### Can I use my own models?
 
-**A:** Yes - see [Local Models](/cli/local-models) for running your own models via Ollama. You can also self-host the whole platform; see [Self-Hosting](/self-host).
-
----
-
-### Q: Is my data secure?
-
-**A:** Yes:
-
-- Tokens stored with 600 permissions (owner-only)
-- HTTPS for all API communication
-- No data stored on device except sessions you explicitly save
-- Self-hosted option available for enterprises
+Yes. See [Self-hosted Ollama](./local-models.md) to use models from an Ollama endpoint. You can also self-host the whole platform; see [Self-hosting](../self-host/index.md).
 
 ---
 
-### Q: How do I uninstall?
+### What does the CLI store on my machine?
+
+Under `~/.bike4mind/`, the CLI stores, among other files:
+
+- `config.json`: your settings and sign-in tokens. The CLI keeps it at `600` permissions.
+- `sessions/`: your conversations, saved after each message.
+- `debug/`: a debug log for each session. The folder is `700` and the files are `600`.
+
+---
+
+### How do I uninstall?
 
 ```bash
-# Remove CLI
 npm uninstall -g @bike4mind/cli
+```
 
-# Remove data (optional)
+To also delete your local data, remove `~/.bike4mind`. This permanently deletes everything in it, including your settings and sign-in tokens, your trusted tools and trusted folders, saved sessions, input history, debug logs, your global context file (`AI.md` or `AI.local.md`), and any agents, commands and plugins you keep there:
+
+```bash
 rm -rf ~/.bike4mind
 ```
 
----
-
-### Q: Can I contribute?
-
-**A:** Yes! See [Contributing Guide](https://github.com/bike4mind/bike4mind/blob/main/CONTRIBUTING.md)
+Removing the folder deletes the sign-in tokens from this computer only. `/logout` clears the sign-in for the current server from this computer only. Neither ends the sign-in on the server.
 
 ---
 
-## See Also
+### Can I contribute?
 
-- [Getting Started →](/cli/getting-started) - Setup guide
-- [Configuration →](/cli/configuration) - Config options
-- [Commands Reference →](/cli/commands) - All commands
-- [GitHub Issues](https://github.com/bike4mind/bike4mind/issues) - Report problems
+Yes. See the [Contributing Guide](https://github.com/bike4mind/bike4mind/blob/main/CONTRIBUTING.md).
+
+---
+
+## Next steps
+
+- [Getting Started](./getting-started.md) - install and sign in.
+- [Configuration](./configuration.md) - config files and options.
+- [Commands](./commands.md) - all slash commands.

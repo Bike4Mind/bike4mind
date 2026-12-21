@@ -1,16 +1,14 @@
 import Alert from '@mui/joy/Alert';
 import Button from '@mui/joy/Button';
+import Divider from '@mui/joy/Divider';
 import LinearProgress from '@mui/joy/LinearProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { describeBusy, type UpdateBusyReport } from '@shared/update';
-import { ExternalLinkIcon } from './icons';
+import { CopyMessageButton } from './CopyMessageButton';
+import { UpdateCheckStatus, useCheckRun } from './UpdateCheckStatus';
 import type { AppUpdateController } from './useAppUpdate';
-
-function lastChecked(at: number | null): string {
-  if (at === null) return 'Not checked yet';
-  return `Last checked ${new Date(at).toLocaleString()}`;
-}
+import { WhatsNewSection } from './WhatsNewSection';
 
 /**
  * The version, and whatever can be done about it.
@@ -26,6 +24,8 @@ function lastChecked(at: number | null): string {
  */
 export function UpdateSettings({ controller }: { controller: AppUpdateController }) {
   const { state, blockedBy, check, download, install, dismissBlock } = controller;
+  const { run, start } = useCheckRun(state, check);
+  const scanning = run.phase === 'scanning';
 
   const body = (() => {
     switch (state.status) {
@@ -59,18 +59,35 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
     }
   })();
 
-  const busy = state.status === 'checking' || state.status === 'downloading';
+  // A staged download is past anything a check can change (main skips the check outright), so
+  // the button would be a no-op that looks broken; restarting is the only next step there.
+  const canCheck = state.status !== 'unsupported' && state.status !== 'ready' && !blockedBy;
   const releaseUrl = state.releaseUrl;
 
   return (
     <Stack spacing={1.5} data-testid="update-settings">
-      {/* The version is the section's own summary line, so only what that line cannot say is
-          repeated here. */}
-      {state.status !== 'unsupported' && (
-        <Typography level="body-xs" textColor="text.tertiary" data-testid="update-last-checked">
-          {lastChecked(state.checkedAt)}
+      {/* The summary line drops the version once an update is pending, and a bug report wants the
+          exact string, so it is always here to read or copy. */}
+      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+        <Typography level="body-sm" textColor="text.tertiary">
+          Version
         </Typography>
-      )}
+        <Typography
+          level="body-sm"
+          fontFamily="monospace"
+          sx={{ minWidth: 0, overflowWrap: 'anywhere' }}
+          data-testid="update-current-version"
+        >
+          {state.currentVersion}
+        </Typography>
+        <CopyMessageButton
+          text={state.currentVersion}
+          label="Copy version"
+          testId="settings-about-copy-version-btn"
+          alwaysVisible
+        />
+      </Stack>
+      {state.status !== 'unsupported' && <UpdateCheckStatus run={run} checkedAt={state.checkedAt} />}
 
       <div data-testid="update-body">{body}</div>
 
@@ -79,30 +96,16 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
       )}
 
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ justifyContent: 'flex-end' }}>
-        {releaseUrl && (
-          <Button
-            size="sm"
-            variant="plain"
-            color="neutral"
-            endDecorator={<ExternalLinkIcon />}
-            onClick={() => void window.b4m.shell.openExternal(releaseUrl)}
-            sx={{ mr: 'auto' }}
-            data-testid="update-release-notes-btn"
-          >
-            Release notes
-          </Button>
-        )}
-        {state.status !== 'unsupported' && !blockedBy && (
+        {canCheck && (
           <Button
             size="sm"
             variant="outlined"
             color="neutral"
-            loading={state.status === 'checking'}
-            disabled={busy}
-            onClick={check}
+            disabled={scanning || state.status === 'downloading'}
+            onClick={start}
             data-testid="update-check-btn"
           >
-            {state.status === 'unreachable' ? 'Try again' : 'Check again'}
+            {scanning ? 'Checking...' : state.status === 'unreachable' ? 'Try again' : 'Check again'}
           </Button>
         )}
 
@@ -118,6 +121,9 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
           </Button>
         )}
       </Stack>
+
+      <Divider />
+      <WhatsNewSection currentVersion={state.currentVersion} releaseUrl={releaseUrl} />
     </Stack>
   );
 }

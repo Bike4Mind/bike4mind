@@ -17,7 +17,7 @@ import { connectDB, securityFindingRunRepository } from '@bike4mind/database';
 import { isUnconfiguredSecret } from '@bike4mind/common';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { resolveStage } from '@bike4mind/server-utils/security/resolveStage';
-import { getTargetUrlForStage } from '@bike4mind/server-utils/integrations/github/githubWorkflowTrigger';
+import { getTargetUrlForStage } from '@bike4mind/server-utils/integrations/github/securityScanTarget';
 import { e2eExposureProbe } from './probes/e2eExposure';
 import { otcSendFloodProbe } from './probes/otcSendFlood';
 import { refreshTokenSecurityProbe } from './probes/refreshTokenSecurity';

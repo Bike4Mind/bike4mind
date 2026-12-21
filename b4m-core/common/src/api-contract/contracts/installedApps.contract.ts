@@ -1,5 +1,4 @@
 import { defineEndpoint } from '../defineEndpoint';
-import { EXAMPLE_RESOURCE_ID } from '../exampleIds';
 import { ApiErrorSchema } from '../../schemas/chat';
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import {
@@ -12,18 +11,19 @@ import { InstalledAppSchema } from '../../installedApps/installRecord';
 
 /**
  * Installed apps: an HTML or React artifact installed from the desktop app as a standalone app.
- * These contracts are not in CONTRACTS yet; they are registered (and so published in the spec)
- * together with their handlers.
+ * Registered in CONTRACTS and served by apps/client/pages/api/v1/installed-apps/.
  */
 
 const JWT_ONLY_NOTE =
   'Authenticate with a JWT access token only: installing and running apps is a signed-in ' +
   'desktop feature, and API keys cannot call it. ';
 
+// Artifact ids are minted strings (createArtifactId), not ObjectIds. Artifacts declare no
+// capability requests yet, so the only grant list the server accepts today is empty.
 const INSTALL_EXAMPLE = {
-  artifact_id: EXAMPLE_RESOURCE_ID,
+  artifact_id: 'artifact_react_pomodoro-timer_1764547200000_1',
   artifact_version: 3,
-  grants: [{ kind: 'notifications' }],
+  grants: [],
 };
 
 export const installAppContract = defineEndpoint({
@@ -53,8 +53,9 @@ export const installAppContract = defineEndpoint({
     401: { description: 'Missing or invalid JWT.', schema: ApiErrorSchema },
     403: {
       description:
-        'Installed apps are turned off for the organization, or a requested capability needs an ' +
-        "artifact the caller owns or that belongs to the caller's organization.",
+        'Installed apps are turned off for the scope the install would belong to (the platform, or ' +
+        "the artifact's organization), or a requested capability needs an artifact the caller owns " +
+        "or that belongs to the caller's organization.",
       schema: ApiErrorSchema,
     },
     404: { description: 'No artifact with that id and version is visible to the caller.', schema: ApiErrorSchema },
@@ -62,7 +63,7 @@ export const installAppContract = defineEndpoint({
       description:
         'The caller already has an install of this artifact that is not revoked. A disabled ' +
         'install counts: it comes back when its condition ends, so a second one would split the ' +
-        "app's data.",
+        "app's data. Also returned when the caller already has the maximum number of live installs.",
       schema: ApiErrorSchema,
     },
     422: {
@@ -91,6 +92,7 @@ export const listInstalledAppsContract = defineEndpoint({
   responses: {
     200: { description: 'One page of installs.', schema: InstalledAppListResponseSchema },
     401: { description: 'Missing or invalid JWT.', schema: ApiErrorSchema },
+    422: { description: 'The page cursor is invalid.', schema: ApiErrorSchema },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
   },
   codeSample: { authToken: '<access_token>', streaming: false },
@@ -125,7 +127,8 @@ export const getInstalledAppBundleContract = defineEndpoint({
   summary: "Get an installed app's bundle",
   description:
     'Returns the immutable bundle the install pins: its descriptor (manifest, per-file hashes) and ' +
-    'short-lived download URLs for its files. Verify each file against its hash before serving it. ' +
+    'short-lived download URLs for its files. The URLs serve bytes as attachments, not pages; ' +
+    'verify each file against its hash and serve it with its descriptor content type. ' +
     JWT_ONLY_NOTE,
   tags: ['Artifacts'],
   auth: 'jwtOnly',
@@ -133,7 +136,10 @@ export const getInstalledAppBundleContract = defineEndpoint({
   responses: {
     200: { description: 'The bundle and where to download its files.', schema: AppBundleFetchResponseSchema },
     401: { description: 'Missing or invalid JWT.', schema: ApiErrorSchema },
-    403: { description: 'The install is revoked or disabled.', schema: ApiErrorSchema },
+    403: {
+      description: 'The install is revoked or disabled, or installed apps are turned off for its scope.',
+      schema: ApiErrorSchema,
+    },
     404: { description: 'No install with that id is visible to the caller.', schema: ApiErrorSchema },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
   },

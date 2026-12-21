@@ -17,7 +17,8 @@ export const MAX_INSTRUCTIONS_BYTES = 40_000;
 export const MAX_IMPORT_DEPTH = 5;
 
 const PROJECT_INSTRUCTION_FILES = ['CLAUDE.md', 'AGENTS.md'] as const;
-const USER_INSTRUCTION_FILE = 'CLAUDE.md';
+/** Read from the user's Claude config folder; the protected-places table must list it (protectedPlaces.test.ts). */
+export const USER_INSTRUCTION_FILE = 'CLAUDE.md';
 
 /** Where the user's own instructions live, shared with the skills loader's ~/.claude convention. */
 export function defaultUserInstructionsRoot(): string {

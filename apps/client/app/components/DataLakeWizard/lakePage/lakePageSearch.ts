@@ -17,7 +17,7 @@ export const LAKE_SETTINGS_TABS = ['settings', 'research', 'spend', 'history', '
 
 export type LakeSettingsSheetTab = (typeof LAKE_SETTINGS_TABS)[number];
 
-export type LakePageSearch = { tab?: LakePageTab; settings?: LakeSettingsSheetTab };
+export type LakePageSearch = { tab?: LakePageTab; settings?: LakeSettingsSheetTab; digest?: 'on' };
 
 export const isLakePageTab = (value: unknown): value is LakePageTab =>
   typeof value === 'string' && (LAKE_PAGE_TABS as readonly string[]).includes(value);
@@ -32,9 +32,12 @@ export const isLakeSettingsTab = (value: unknown): value is LakeSettingsSheetTab
 export const parseLakePageSearch = (search: Record<string, unknown>): LakePageSearch => ({
   tab: isLakePageTab(search.tab) ? search.tab : undefined,
   settings: isLakeSettingsTab(search.settings) ? search.settings : undefined,
+  digest: search.digest === 'on' ? 'on' : undefined,
 });
 
 /** Tab changes keep the rest of the search, so a deep-linked settings sheet survives them. */
 export const withTab = (prev: LakePageSearch, tab: LakePageTab): LakePageSearch => ({ ...prev, tab });
+
+export const withoutDigest = (prev: LakePageSearch): LakePageSearch => ({ ...prev, digest: undefined });
 
 export const withoutSettings = (prev: LakePageSearch): LakePageSearch => ({ ...prev, settings: undefined });

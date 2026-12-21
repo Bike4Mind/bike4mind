@@ -97,9 +97,9 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
     // leaves no session behind. invoke() parses the body again, but only after that write.
     const body = LLMApiRequestBodySchema.parse(req.body);
     const fileInputsAllowed = fileInputsAllowedFor(req);
-    // agentIds and messageOnlyFileIds are destructured out so session-write input never rides into the
+    // agentIds, retentionMode and messageOnlyFileIds are destructured out so session-write input never rides into the
     // completion body.
-    const { sessionId: reqSessionId, sessionName, agentIds, messageOnlyFileIds, ...invokeParams } = body;
+    const { sessionId: reqSessionId, sessionName, agentIds, retentionMode, messageOnlyFileIds, ...invokeParams } = body;
 
     // Resolve the billing org from the client-supplied value, rejecting any org the caller is
     // not a member of (a bare body value would otherwise let A bill B's credit pool).
@@ -132,6 +132,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       // In-app sends only: an API-key turn keeps its files per-run, as the v1 agent route does.
       ...(req.apiKeyInfo ? {} : { messageFileIds: body.messageFileIds, messageOnlyFileIds }),
       agentIds,
+      retentionMode,
       origin: resolveSessionOrigin(req),
       user: req.user,
       ability: req.ability,

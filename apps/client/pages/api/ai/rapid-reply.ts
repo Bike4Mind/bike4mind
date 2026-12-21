@@ -10,7 +10,12 @@ import {
   saveRapidReplyResult,
 } from '@server/rapidReply/generateRapidReply';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
-import { ChatModels, NotFoundError, isTerminalCreditRefusal } from '@bike4mind/common';
+import {
+  ChatModels,
+  NotFoundError,
+  isTerminalCreditRefusal,
+  readExperimentalFeaturePreference,
+} from '@bike4mind/common';
 import { Resource } from 'sst';
 import { z } from 'zod';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
@@ -18,7 +23,7 @@ import { createRequestCompletionMeter } from '@bike4mind/server-utils/billing/me
 
 const rapidReplyMessageSchema = z.string().transform(m => m.slice(0, RAPID_REPLY_MAX_MESSAGE_CHARS));
 
-// OptiHashi sessions get the instant ack even when RapidReply is globally off. When no DB
+// /opti-surface sessions (isOpti) get the instant ack even when RapidReply is globally off. When no DB
 // mapping is configured for the main model, fall back to a fast Haiku + this prompt so the
 // user sees a quick, request-specific ack while the full briefing loads.
 const OPTI_RAPID_SYSTEM_PROMPT =
@@ -53,7 +58,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
     // routing, and DB persistence, so a spoofed id could consume another user's keys or send
     // updates to the wrong user. Always use the authenticated user.
     const userId = req.user.id;
-    // The OptiHashi bypass of the global RapidReply toggle must be gated on a real server-side
+    // The /opti-surface (isOpti) bypass of the global RapidReply toggle must be gated on a real server-side
     // signal, not just the client hint - otherwise any caller could opt in by sending isOpti:true.
     const normalizedTags = (req.user.tags || []).map((t: string) => t.toLowerCase());
     const hasOptiAccess =
@@ -89,18 +94,21 @@ const handler = baseApi({ auth: 'jwtOnly' })
     }
 
     try {
-      // 1. Feature toggle - OptiHashi sessions bypass the global toggle (scoped enablement)
+      // 1. Feature toggle - /opti-surface sessions (isOpti) bypass the global toggle (scoped enablement)
       // so the sales surface gets the instant ack without turning RapidReply on platform-wide.
-      const adminSettings = await adminSettingsRepository.getSettingsValue('EnableRapidReply');
-      const rapidReplyEnabled = adminSettings === true;
-      const userPreference = req.user.preferences?.experimentalFeatures?.rapidReply !== false;
+      const [adminEnabled, adminDefault] = await Promise.all([
+        adminSettingsRepository.getSettingsValue('EnableRapidReply'),
+        adminSettingsRepository.getSettingsValue('EnableRapidReplyDefault'),
+      ]);
+      // Must resolve like useFeatureEnabled on the client, or the toggle shows a state this ignores.
+      const userEnabled = readExperimentalFeaturePreference(req.user, 'enableRapidReply') ?? adminDefault === true;
 
-      if (!isOpti && (!rapidReplyEnabled || !userPreference)) {
+      if (!isOpti && (adminEnabled !== true || !userEnabled)) {
         req.logger.info('⏭️ [RapidReply] Feature disabled');
         return res.json({ success: false, reason: 'disabled' });
       }
 
-      // 2. Resolve mapping - OptiHashi falls back to a fast Haiku + sales ack prompt when no
+      // 2. Resolve mapping - /opti-surface sessions fall back to a fast Haiku + sales ack prompt when no
       // DB mapping is configured for the main model (e.g. Opus 4.8 has no seeded mapping).
       const dbMapping = await rapidReplyMappingRepository.findByMainModel(mainModel);
       const rapidReplyMapping = dbMapping?.enabled

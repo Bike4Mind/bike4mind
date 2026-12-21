@@ -54,6 +54,10 @@ export const hasUserFilters = (params: ISearchFabFilesParams): boolean =>
     params.filters?.starred
   );
 
+/** True when the locked filters narrow the list. Same truthiness as `toSearchFilters`, so a lock that filters nothing does not count. */
+export const hasLockedFilters = (locked: FileBrowserFilters | undefined): boolean =>
+  Object.keys(toSearchFilters(locked)).length > 0;
+
 /** Truthy, matching `toSearchFilters`: a lock that filters nothing (`false`, `''`) does not hide the control. */
 export const isFilterLocked = (locked: FileBrowserFilters | undefined, key: FileBrowserFilterKey): boolean =>
   Boolean(locked?.[key]);

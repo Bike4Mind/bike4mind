@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, DialogTitle, IconButton, Modal, ModalDialog, Stack, Typography } from '@mui/joy';
+import { Alert, Button, DialogTitle, IconButton, Modal, ModalDialog, Stack, Tooltip, Typography } from '@mui/joy';
 import DevicesIcon from '@mui/icons-material/Devices';
 import { useNavigate } from '@tanstack/react-router';
 import { HandoffDevicesResponseSchema, SessionHandoffAction, type HandoffDevice } from '@bike4mind/common';
@@ -7,6 +7,10 @@ import { api } from '@client/app/contexts/ApiContext';
 import { useWebsocket } from '@client/app/contexts/WebsocketContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 
+/**
+ * An outlined square icon button. `compact` is the phone top bar, sized like its menu button (Notebook Header);
+ * otherwise it matches the desktop chat header's buttons (ChatSettingsMenu).
+ */
 export function SessionHandoffButton({ sessionId, compact = false }: { sessionId: string; compact?: boolean }) {
   const { clientId } = useWebsocket();
   const [open, setOpen] = useState(false);
@@ -57,21 +61,19 @@ export function SessionHandoffButton({ sessionId, compact = false }: { sessionId
   };
   return (
     <>
-      {compact ? (
+      <Tooltip title="Open on another device" disableInteractive>
         <IconButton
           size="sm"
-          variant="plain"
+          variant="outlined"
+          color="neutral"
           aria-label="Open on another device"
           data-testid="session-handoff-open-btn"
           onClick={() => setOpen(true)}
+          sx={compact ? undefined : { width: '32px', height: '32px', '--Icon-fontSize': '18px' }}
         >
           <DevicesIcon />
         </IconButton>
-      ) : (
-        <Button size="sm" variant="plain" data-testid="session-handoff-open-btn" onClick={() => setOpen(true)}>
-          Open on another device
-        </Button>
-      )}
+      </Tooltip>
       <Modal open={open} onClose={() => setOpen(false)}>
         <ModalDialog data-testid="session-handoff-dialog">
           <DialogTitle>Open on another device</DialogTitle>

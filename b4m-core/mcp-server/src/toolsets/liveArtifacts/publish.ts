@@ -1,7 +1,7 @@
 import { PublishAccessGateRequestSchema, type PublishedPageDetail } from '@bike4mind/common';
 import { z } from 'zod';
 import { MCP_INLINE_CONTENT_MAX_BYTES, type ToolContext } from '../../context';
-import { objectIdSchema, uuidSchema } from '../../ids';
+import { artifactIdSchema, objectIdSchema, uuidSchema } from '../../ids';
 import { envelope, fail, ok } from '../../results';
 import { defineTool } from '../../tool';
 import {
@@ -294,22 +294,61 @@ async function publishBundle(ctx: ToolContext, args: Args, detail: PublishedPage
     : result;
 }
 
-async function publishFromArtifact(
-  ctx: ToolContext,
-  args: Args,
-  artifactId: string,
-  detail: PublishedPageDetail | null
-) {
-  await assertGateEnforceable(ctx, args, detail);
-  const patch = {
+/**
+ * The settings PATCH that follows an artifact publish. A first publish already carries visibility and the gate in
+ * its body; a republish keeps the page's own unless this call passes them.
+ */
+function settingsPatch(args: Args, republished: boolean) {
+  return {
     ...(args.title !== undefined ? { title: args.title } : {}),
     ...(args.description !== undefined ? { description: args.description } : {}),
     ...(args.tags !== undefined ? { tags: args.tags } : {}),
     ...(args.comment_policy !== undefined ? { comment_policy: args.comment_policy } : {}),
-    ...(detail && args.visibility !== undefined ? { visibility: args.visibility } : {}),
-    ...(detail && args.access_gate ? { access_gate: args.access_gate } : {}),
+    ...(republished && args.visibility !== undefined ? { visibility: args.visibility } : {}),
+    ...(republished && args.access_gate ? { access_gate: args.access_gate } : {}),
   };
-  const pending = Object.keys(patch).join(', ');
+}
+
+/** POST republish; a confirmation answer names the settings of this call it will not apply. */
+async function republish(ctx: ToolContext, artifactId: string, pending: string, publicId?: string) {
+  try {
+    const raw = await ctx.transport.call('republishArtifact', {
+      params: { id: artifactId },
+      ...(publicId ? { query: { public_id: publicId } } : {}),
+    });
+    // Reached only after the first publish's 409, so no page of the caller's means the derived slug is taken.
+    if (!publicId && raw.status === 404) {
+      throw new StepError(
+        fail('Another of your pages already uses this address. Use publish_live_artifact with artifact_id and a slug.')
+      );
+    }
+    const res = expectOk(raw, 'Republishing the artifact');
+    return (res.json as { public_id?: string } | undefined)?.public_id;
+  } catch (error) {
+    // The confirmation replays the republish only; the settings of this call are not part of it.
+    if (!pending || !isConfirmation(error)) throw error;
+    throw withNote(
+      error,
+      `Approving republishes the content only. Not applied: ${pending}. Once wait_for_job reports done, run ` +
+        `update_live_artifact with page ${publicId ?? '(the public id the job reports)'} and those settings.`
+    );
+  }
+}
+
+/**
+ * `republishExisting` is the old CLI tool's behavior, kept for its alias: when the artifact already has a page,
+ * the first publish's 409 becomes a republish of the caller's newest page for it.
+ */
+async function publishFromArtifact(
+  ctx: ToolContext,
+  args: Args,
+  artifactId: string,
+  detail: PublishedPageDetail | null,
+  { republishExisting = false } = {}
+) {
+  await assertGateEnforceable(ctx, args, detail);
+  let patch = settingsPatch(args, detail !== null);
+  let pending = Object.keys(patch).join(', ');
 
   let publicId: string;
   if (detail) {
@@ -322,25 +361,7 @@ async function publishFromArtifact(
         fail(`This page is a ${detail.tier} page, which an artifact republish cannot refresh. Republish it with files.`)
       );
     }
-    let republished: string | undefined;
-    try {
-      const res = expectOk(
-        await ctx.transport.call('republishArtifact', {
-          params: { id: artifactId },
-          query: { public_id: detail.public_id },
-        }),
-        'Republishing the artifact'
-      );
-      republished = (res.json as { public_id?: string } | undefined)?.public_id;
-    } catch (error) {
-      // The confirmation replays the republish only; the settings of this call are not part of it.
-      if (!pending || !isConfirmation(error)) throw error;
-      throw withNote(
-        error,
-        `Approving republishes the content only. Not applied: ${pending}. Once wait_for_job reports done, run ` +
-          `update_live_artifact with page ${detail.public_id} and those settings.`
-      );
-    }
+    const republished = await republish(ctx, artifactId, pending, detail.public_id);
     // A server that ignores public_id refreshes the newest page for the artifact; say so rather than patch this one.
     if (republished !== detail.public_id) {
       throw new StepError(
@@ -360,21 +381,28 @@ async function publishFromArtifact(
         ...(args.access_gate ? { access_gate: args.access_gate } : {}),
       },
     });
-    if (res.status === 409) {
+    if (res.status === 409 && republishExisting) {
+      patch = settingsPatch(args, true);
+      pending = Object.keys(patch).join(', ');
+      const republished = await republish(ctx, artifactId, pending);
+      if (!republished) throw new StepError(fail('The artifact was republished but its page id was not returned.'));
+      publicId = republished;
+    } else if (res.status === 409) {
       throw new StepError(
         fail('The artifact may already have a page: pass that page as page to republish it, or choose another slug.')
       );
-    }
-    try {
-      publicId = (expectOk(res, 'Publishing the artifact').json as { public_id: string }).public_id;
-    } catch (error) {
-      // The confirmation replays the publish only; the settings of this call are not part of it.
-      if (!pending || !isConfirmation(error)) throw error;
-      throw withNote(
-        error,
-        `Approving publishes the page only. Not applied: ${pending}. Once wait_for_job reports done, run ` +
-          'update_live_artifact with page (the public id the job reports) and those settings.'
-      );
+    } else {
+      try {
+        publicId = (expectOk(res, 'Publishing the artifact').json as { public_id: string }).public_id;
+      } catch (error) {
+        // The confirmation replays the publish only; the settings of this call are not part of it.
+        if (!pending || !isConfirmation(error)) throw error;
+        throw withNote(
+          error,
+          `Approving publishes the page only. Not applied: ${pending}. Once wait_for_job reports done, run ` +
+            'update_live_artifact with page (the public id the job reports) and those settings.'
+        );
+      }
     }
   }
 
@@ -416,7 +444,7 @@ export const publishLiveArtifact = defineTool({
     files: z.array(fileInput).min(1).max(50).optional(),
     edits: z.array(editInput).min(1).max(50).optional(),
     staged_upload_id: uuidSchema.optional().describe('From stage_live_artifact_upload, after every PUT.'),
-    artifact_id: objectIdSchema.optional().describe('A Bike4Mind artifact to publish or, with page, republish.'),
+    artifact_id: artifactIdSchema.optional().describe('A Bike4Mind artifact to publish or, with page, republish.'),
     ...settingsInput,
     access_gate: PublishAccessGateRequestSchema.optional().describe(
       'A passphrase or email-domain gate. Needs a public page or a live share link.'
@@ -434,6 +462,24 @@ export const publishLiveArtifact = defineTool({
       kept: z.array(z.string()),
     })
   ),
+  stdioAliases: [
+    {
+      name: 'publish_artifact',
+      inputSchema: {
+        artifactId: artifactIdSchema.describe('The artifact id'),
+        visibility: z
+          .enum(['public', 'private'])
+          .optional()
+          .describe("Who can open the link. Omit to keep an existing page's visibility; a first publish is private."),
+        title: settingsInput.title.describe("Page title; defaults to the artifact's title"),
+      },
+      mapArgs: ({ artifactId, visibility, title }) => ({ artifact_id: artifactId, visibility, title }),
+      handler: (args, ctx) =>
+        runStep(() =>
+          publishFromArtifact(ctx, args as Args, String(args.artifact_id), null, { republishExisting: true })
+        ),
+    },
+  ],
   handler: (raw, ctx) =>
     runStep(async () => {
       const args = raw as Args;

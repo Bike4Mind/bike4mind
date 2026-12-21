@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import { SESSION_RETENTION_MODES } from './sessionRetention';
 import { DEEP_RESEARCH_MAX_DEPTH, DEEP_RESEARCH_MAX_DURATION_MIN } from './constants/llmLimits';
 import { ChatCompletionCreateInputSchema, ImageOutputFormatSchema, OpenAIImageGenerationInput } from './schemas/openai';
-import { b4mLLMTools, B4MLLMTools } from './schemas/llm';
+import { b4mLLMTools, B4MLLMTools, ResearchModeParametersSchema } from './schemas/llm';
 import { supportedVoiceGenerationVendor, voiceOutputFormatSchema } from './voiceGeneration';
 import { BFLSafetyToleranceSchema } from './schemas/bfl';
 import { PROMPT_TEXT_MAX } from './schemas/briefcasePrompt';
@@ -29,13 +30,7 @@ export const ResearchModeConfigurationSchema = z.object({
   id: z.string(),
   enabled: z.boolean(),
   model: z.string(),
-  parameters: z.object({
-    temperature: z.number().optional(),
-    maxTokens: z.number().optional(),
-    topP: z.number().optional(),
-    presencePenalty: z.number().optional(),
-    frequencyPenalty: z.number().optional(),
-  }),
+  parameters: ResearchModeParametersSchema,
   label: z.string().optional(),
 });
 
@@ -521,6 +516,8 @@ export const LLMApiRequestBodySchema = ChatCompletionInvokeParamsSchema.omit({ t
    * is absent; ignored when an existing session is resolved.
    */
   agentIds: z.array(z.string()).optional(),
+  /** `temporary` asks for a temporary chat; like `agentIds`, applied only when `sessionId` is absent. */
+  retentionMode: z.enum(SESSION_RETENTION_MODES).optional(),
   /**
    * The subset of `messageFileIds` the user scoped to this message only. Every other notebook-scope
    * message attachment is pinned to the session so it stays in context on later turns.

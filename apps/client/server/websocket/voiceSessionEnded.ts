@@ -26,12 +26,15 @@ import {
   withTransaction,
 } from '@bike4mind/database';
 import { sessionService } from '@bike4mind/services';
+import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { connectionHoldsScope } from '@server/websocket/connectionScope';
 import { REALTIME_VOICE_RESERVE_USD, realtimeCreditsFloor } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import {
   isVoiceLedgerKeyTaken,
   recordVoiceUsage,
   VOICE_TRANSACTION_OPTIONS,
+  recordVoiceCallEnded,
 } from '@bike4mind/server-utils/voice/settleVoiceHold';
 
 export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async (event, context, logger) => {
@@ -246,6 +249,21 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
             ...(shortfall > 0 ? { metadata: { shortfallCredits: shortfall } } : {}),
           });
         }
+        // Everything the call paid, the responses billed earlier plus this frame.
+        const total = billed + charged;
+        // Connected from the first billed response (recordVoiceActivity above), never the hold's start:
+        // a hold closed without a conversation still pays its floor but is not a finished call.
+        if (total > 0 && session.voiceConnectedAt) {
+          await recordVoiceCallEnded({
+            userId: user.id,
+            sessionId,
+            provider: 'openai',
+            connectedAt: new Date(session.voiceConnectedAt),
+            endedAt: new Date(startedAt.getTime() + elapsedMs),
+            chargedCredits: total,
+            holdStartedAt: startedAt,
+          });
+        }
         return { credits: charged, capped, floor: floored ? floor : null };
       }, transactionOptions);
     } catch (err) {
@@ -271,6 +289,9 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     }
     actualCredits = closed.credits;
   }
+
+  // After the commit, with what the ledger row carries; a replayed frame returned above, so it never meters twice.
+  await recordKeySpendSafely(session.voiceHoldApiKeyId, actualCredits, keySpendMeterDb, logger);
 
   if (shortfall > 0) {
     // The balance is now zero, so the exhausted notice below ends the call.

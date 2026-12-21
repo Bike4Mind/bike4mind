@@ -1,12 +1,10 @@
 # Mementos 2.0 - Unified Principal-Scoped Memory
 
-**Status:** Design (incremental). **Authors:** Ember + Erik Bethke. **Date:** 2026-07-09.
+**Status:** Design (incremental). **Date:** 2026-07-09.
 
-Design context (kept in the private strategy repo, not here): the ledger-fold memory spec
-(`MEMENTOS_SPEC` v0.1). This document is the *incremental* path from what B4M ships today toward
-that model, with one added requirement: the same substrate must serve **agents** as well as users,
-without duplicating the write path (DRY). This repo is open-core; keep it engineering-register (no
-competitive/moat framing - that lives in the strategy repo).
+This document is the *incremental* path from what B4M ships today toward
+a ledger-fold memory model, with one added requirement: the same substrate must serve **agents** as well as users,
+without duplicating the write path (DRY).
 
 ## Goal
 
@@ -113,5 +111,3 @@ inter-instance contact) and hitting the strain points directly:
 
 - Not rewriting the shipped wake system.
 - Not building the full spec at once; grow properties incrementally.
-- Not importing the strategy repo's competitive/moat framing into this open-core repo - engineering
-  register only.

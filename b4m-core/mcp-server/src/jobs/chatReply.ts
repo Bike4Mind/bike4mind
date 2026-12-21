@@ -1,6 +1,6 @@
 import { objectIdSchema } from '../ids';
 import { billingRefusal } from '../refusal';
-import { isTransientStatus, type JobKind, type JobStatus } from './types';
+import { isTransientStatus, readJobTimestamps, type JobKind, type JobStatus } from './types';
 
 interface UpstreamQuest {
   id?: unknown;
@@ -9,6 +9,8 @@ interface UpstreamQuest {
   errorCode?: unknown;
   reply?: unknown;
   sessionId?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
   fallbackInfo?: { fallbackModel?: unknown } | null;
 }
 
@@ -49,11 +51,17 @@ export const chatReplyJob: JobKind = {
 
   async poll(id, ctx, signal) {
     const res = await ctx.transport.call('getQuest', { params: { id }, signal });
-    if (res.status === 404) return { state: 'failed', error: 'Chat reply not found; its notebook may be deleted.' };
+    if (res.status === 404)
+      return { state: 'failed', error: 'Chat reply not found; its notebook may be deleted.', missing: true };
     if (isTransientStatus(res.status)) throw new Error(`chat reply lookup returned HTTP ${res.status}`);
     if (res.status < 200 || res.status >= 300)
       return { state: 'failed', error: `Chat reply lookup was refused with HTTP ${res.status}.` };
-    return chatReplyStatus(res.json, ctx.baseUrl);
+    const quest = (res.json ?? {}) as UpstreamQuest;
+    return {
+      ...chatReplyStatus(quest, ctx.baseUrl),
+      ...(quest.status === 'stopped' ? { taskState: 'cancelled' as const } : {}),
+      ...readJobTimestamps(quest.createdAt, quest.updatedAt),
+    };
   },
 
   async stop(id, ctx, signal) {

@@ -14,7 +14,7 @@
  *   IF(visible > 0, age, 0) because SQS stops publishing the age metric on an empty queue;
  *   the known residuals are documented at the age alarms below.
  *
- * Stage-gated: Only deployed to `dev` and `production` stages.
+ * Stage-gated: Only deployed to the `production` stage.
  * Set ENABLE_MONITORING=true to opt in for other stages.
  */
 
@@ -67,7 +67,6 @@ import {
   overwatchAnalyticsQueueDLQ,
   overwatchAnalyticsEmitDLQ,
   agentContinuationQueueDLQ,
-  optihashiRunCompletionQueueDLQ,
   bobRunQueueDLQ,
   libreoncologyAudioRenderQueueDLQ,
   contributedQueues,
@@ -84,6 +83,7 @@ import {
 } from './eventBus';
 import { emailIngestionQueueDLQ, emailAnalysisQueueDLQ } from './emailIngestion';
 import { emailBatchQueueDLQ, emailJobQueueDLQ } from './emailMarketing';
+import { sesFeedbackQueueDLQ } from './sesFeedback';
 import {
   isMonitoredStage as _isMonitoredStage,
   bindDlqAlarmDimensions,
@@ -97,19 +97,20 @@ import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDe
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
+import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
 import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
+import { feedbackEscalationSweepDeadLetter } from './feedbackEscalationSweepDeadLetter';
 import { dlqTriageSweepDeadLetter } from './dlqTriageSweepDeadLetter';
 import { dlqTriageEvidencePermissions, dlqTriagePermissions, dlqTriageRoleNames } from './dlqTriagePermissions';
 import { refusedRequestRuleName, type RefusedRequestRuleKind } from './refusedRequestRules';
-import { cloudSecurityScanDeadLetter } from './cloudScanDeadLetter';
 import { callableFunctionRuntime, createCallableFunctionRuntimeAlarms } from './callableFunctionRuntime';
 import { serviceHealthAlarmTopic } from './serviceHealthAlarms';
 
-const MONITORED_STAGES = ['dev', 'production'] as const;
+const MONITORED_STAGES = ['production'] as const;
 const isMonitoredStage = _isMonitoredStage($app.stage, MONITORED_STAGES, process.env.ENABLE_MONITORING);
 
 /**
@@ -613,14 +614,6 @@ const DLQ_DESCRIPTORS: InfraDlqDescriptor[] = [
     sourceQueue: 'agentContinuationQueue',
     queue: agentContinuationQueueDLQ,
   },
-  // queues.ts - optihashi integration
-  {
-    label: 'optihashi-run-completion',
-    displayName: 'OptiHashi Run Completion',
-    application: 'OptiHashiIntegration',
-    sourceQueue: 'optihashiRunCompletionQueue',
-    queue: optihashiRunCompletionQueueDLQ,
-  },
   // queues.ts - Bob panel run (@bike4mind/premium-bob, issue #33 step B)
   {
     label: 'bob-run',
@@ -695,6 +688,16 @@ if (isMonitoredStage) {
     });
   }
 
+  // Exists only on stages that send campaign mail (infra/sesFeedback.ts).
+  if (sesFeedbackQueueDLQ) {
+    createDlqAlarms({
+      label: 'ses-feedback',
+      displayName: 'SES Feedback',
+      application: 'EmailMarketing',
+      queue: sesFeedbackQueueDLQ,
+    });
+  }
+
   if (apiProbeDetectorDeadLetter) {
     createDlqAlarms({
       label: 'api-probe-detector',
@@ -719,6 +722,15 @@ if (isMonitoredStage) {
       displayName: 'Image Moderation Review Sweep',
       application: 'Moderation',
       queue: imageModerationReviewSweepDeadLetter.queue,
+    });
+  }
+
+  if (feedbackEscalationSweepDeadLetter) {
+    createDlqAlarms({
+      label: 'feedback-escalation-sweep',
+      displayName: 'Feedback Escalation Sweep',
+      application: 'Support',
+      queue: feedbackEscalationSweepDeadLetter.queue,
     });
   }
 
@@ -767,6 +779,15 @@ if (isMonitoredStage) {
     });
   }
 
+  if (lakeDigestDeadLetter) {
+    createDlqAlarms({
+      label: 'lake-digest',
+      displayName: 'Lake Digest',
+      application: 'DataLakes',
+      queue: lakeDigestDeadLetter.queue,
+    });
+  }
+
   if (organizationRetentionDeadLetter) {
     createDlqAlarms({
       label: 'organization-retention',
@@ -784,13 +805,6 @@ if (isMonitoredStage) {
       queue: dataRetentionEnforcementDeadLetter.queue,
     });
   }
-
-  createDlqAlarms({
-    label: 'cloud-security-scan',
-    displayName: 'Cloud Security Scan',
-    application: 'Security',
-    queue: cloudSecurityScanDeadLetter.queue,
-  });
 
   // S3 invokes the Lambda directly; the registry exposes this DLQ without a replay destination.
   createDlqAlarms({

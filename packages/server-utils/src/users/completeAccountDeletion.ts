@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { ADMIN_ERASURE_COMPLETED_ACTION, type AdminErasureCollection, type IUserDeletion } from '@bike4mind/common';
+import {
+  ADMIN_ERASURE_COMPLETED_ACTION,
+  PLATFORM_LAKES_SYSTEM_USER_ID,
+  type AdminErasureCollection,
+  type IUserDeletion,
+} from '@bike4mind/common';
 import {
   Organization,
   User,
@@ -98,7 +103,7 @@ async function claimPurge(userId: string, now: Date, leaseId: string) {
   const firstClaim = await User.findOneAndUpdate(
     { ...dueFilter(userId, now), 'deletion.purgeStartedAt': null, ...noLiveExport },
     { $set: { ...lease, 'deletion.purgeStartedAt': new Date() } },
-    { new: true, projection }
+    { returnDocument: 'after', projection }
   ).lean<ClaimedUser>();
   if (firstClaim) return firstClaim;
 
@@ -113,7 +118,7 @@ async function claimPurge(userId: string, now: Date, leaseId: string) {
       ],
     },
     { $set: lease },
-    { new: true, projection }
+    { returnDocument: 'after', projection }
   ).lean<ClaimedUser>();
 }
 
@@ -131,6 +136,10 @@ export async function completeAccountDeletion(
     now = new Date(),
   }: { logger: DeletionLogger; erasureRegistry: ErasureRegistry; now?: Date }
 ): Promise<AccountDeletionCompletion> {
+  // The purge deletes the principal's files, memory and the platform-lake spend ledger it owns.
+  if (String(userId) === PLATFORM_LAKES_SYSTEM_USER_ID) {
+    throw new Error('Account deletion refused: the platform lakes system user is never purged');
+  }
   if (!(await User.exists(dueFilter(userId, now)))) {
     return { deleted: false, reason: (await User.exists({ _id: userId })) ? 'not_due' : 'not_found' };
   }

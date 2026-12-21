@@ -69,6 +69,20 @@ export function canonicalizeEmail(email: string): string | null {
 }
 
 /**
+ * The mailbox an address is linked by for abuse review: canonicalizeEmail, then the `+tag` dropped at
+ * every domain, not only the plus-addressing providers. A review signal tolerates the rare host where
+ * `+` names a different inbox; the free-credit dedupe key (canonicalizeEmail) does not. Null when
+ * canonicalizeEmail is, or when nothing is left before the tag.
+ */
+export function linkMailboxOf(email: string): string | null {
+  const canonical = canonicalizeEmail(email);
+  if (!canonical) return null;
+  const atIndex = canonical.lastIndexOf('@');
+  const localPart = stripPlusTag(canonical.slice(0, atIndex));
+  return localPart ? `${localPart}${canonical.slice(atIndex)}` : null;
+}
+
+/**
  * The `+tag` of an address at a provider that delivers it to the untagged mailbox (Gmail and the
  * plus-addressing providers above), lowercased; null when there is none. Real people use tags, so
  * this is a soft signal only (packages/server-utils/src/auth/signupGrantRisk.ts), never a refusal.

@@ -34,6 +34,7 @@ import {
   ScheduleDeletionDialog,
   ShadowTierDialog,
 } from './actions/accountDialogs';
+import { EmailPreferencesDialog } from './actions/EmailPreferencesDialog';
 import type { ProfileAction, ProfileDialogProps } from './actions/profileActions';
 import { UserProfileHeader, deletionBlockedReason, moderationBlockedReason } from './UserProfileHeader';
 import { UserProfileStats } from './UserProfileStats';
@@ -87,6 +88,8 @@ const ActionHost: React.FC<ProfileDialogProps & { action: ProfileAction; onDelet
       return <ResetMfaDialog {...props} />;
     case 'emailVerification':
       return <EmailVerificationDialog {...props} />;
+    case 'emailPreferences':
+      return <EmailPreferencesDialog {...props} />;
     case 'apiKeyTrust':
       return <ApiKeyTrustDialog {...props} />;
     case 'newAccountSpendCap':

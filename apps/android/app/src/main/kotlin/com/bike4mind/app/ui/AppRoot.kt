@@ -55,6 +55,8 @@ fun AppRoot(
     var openStudio by rememberSaveable(graph) { mutableStateOf(false) }
     // The artifacts list, opened from the chats list when features.artifacts is on.
     var openArtifacts by rememberSaveable(graph) { mutableStateOf(false) }
+    // LAKE_LIST for the data lakes list, or the id of the lake open on top of it.
+    var openLakes by rememberSaveable(graph) { mutableStateOf<String?>(null) }
     // SETTINGS or DELETE_ACCOUNT while Settings is up.
     var openSettings by rememberSaveable(graph) { mutableStateOf<String?>(null) }
     // The session a new chat's first message created; [openChat] stays NEW_CHAT so its view models are kept.
@@ -69,6 +71,7 @@ fun AppRoot(
         openSettings = null
         openStudio = false
         openArtifacts = false
+        openLakes = null
         openBrief = null
         composeDraft = draft
         if (draft != null) chatLaunch++
@@ -110,6 +113,8 @@ fun AppRoot(
             app.onboarding.complete()
             onSignedIn()
             graph.startPush()
+            // A cold start resumes before the session is restored, so the foreground refresh found no token.
+            graph.refreshWidgets()
         } else {
             graph.push.sessionDidEnd()
             // A new session starts clean; a call that still finds the account pending raises it again.
@@ -118,6 +123,7 @@ fun AppRoot(
             openSettings = null
             openStudio = false
             openArtifacts = false
+            openLakes = null
         }
     }
 
@@ -129,12 +135,28 @@ fun AppRoot(
             Route.Sessions -> showChat(null)
             is Route.Session -> showChat(pending.sessionId)
             is Route.Brief -> {
-                openSettings = null
-                openStudio = false
-                openArtifacts = false
-                startedChat = null
-                openChat = null
+                showChat(null)
                 openBrief = pending.briefId
+            }
+            Route.LatestBrief -> {
+                showChat(null)
+                openBrief = LATEST_BRIEF
+            }
+            Route.Studio -> {
+                showChat(null)
+                openStudio = true
+            }
+            Route.Settings -> {
+                showChat(null)
+                openSettings = SETTINGS
+            }
+            Route.Lakes -> {
+                showChat(null)
+                openLakes = LAKE_LIST
+            }
+            is Route.Lake -> {
+                showChat(null)
+                openLakes = pending.lakeId
             }
             is Route.Compose -> when (val landing = ComposeLanding.of(pending) { graph.sessions.list(limit = 1).sessions.firstOrNull()?.id }) {
                 is ComposeLanding.Chat -> showChat(landing.sessionId ?: NEW_CHAT, landing.draft)
@@ -153,7 +175,7 @@ fun AppRoot(
         val live = liveSlots(
             holding = upgrade != null || !restored,
             accountScreenUp = accountScreenUp,
-            overlayUp = openSettings != null || openBrief != null || openArtifacts || openStudio,
+            overlayUp = openSettings != null || openBrief != null || openArtifacts || openLakes != null || openStudio,
             twoPane = twoPane,
             chatOpen = openChat != null,
         )
@@ -163,7 +185,7 @@ fun AppRoot(
 
         @Composable
         fun Sessions() = ScreenScope(key = Screen.Sessions(graph)) {
-            SessionListScreen(
+            SessionListRoute(
                 graph = graph,
                 onOpen = { if (it != startedChatShown(openChat, startedChat)) showChat(it) },
                 onNewChat = {
@@ -173,6 +195,7 @@ fun AppRoot(
                 onOpenBrief = { openBrief = LATEST_BRIEF },
                 onOpenStudio = { openStudio = true },
                 onOpenArtifacts = { openArtifacts = true },
+                onOpenLakes = { openLakes = LAKE_LIST },
                 onOpenSettings = { openSettings = SETTINGS },
                 selectedId = if (twoPane) openChat?.takeUnless { it == NEW_CHAT } ?: startedChatShown(openChat, startedChat) else null,
                 refreshSignal = listRefresh,
@@ -212,15 +235,15 @@ fun AppRoot(
             }
             openSettings == DELETE_ACCOUNT -> ScreenScope(key = Screen.DeleteAccount(graph)) {
                 BackHandler { openSettings = SETTINGS }
-                DeleteAccountScreen(graph = graph, onBack = { openSettings = SETTINGS })
+                DeleteAccountRoute(graph = graph, onBack = { openSettings = SETTINGS })
             }
             openSettings == SETTINGS -> ScreenScope(key = Screen.Settings(graph)) {
                 BackHandler { openSettings = null }
-                SettingsScreen(graph = graph, onBack = { openSettings = null }, onDeleteAccount = { openSettings = DELETE_ACCOUNT })
+                SettingsRoute(graph = graph, onBack = { openSettings = null }, onDeleteAccount = { openSettings = DELETE_ACCOUNT })
             }
             openBrief != null -> ScreenScope(key = Screen.Brief(graph, openBrief)) {
                 BackHandler { openBrief = null }
-                BriefScreen(
+                BriefRoute(
                     graph = graph,
                     briefId = openBrief.takeUnless { it == LATEST_BRIEF },
                     onBack = { openBrief = null },
@@ -229,7 +252,20 @@ fun AppRoot(
             }
             openArtifacts -> ScreenScope(key = Screen.Artifacts(graph)) {
                 BackHandler { openArtifacts = false }
-                ArtifactListScreen(graph = graph, onBack = { openArtifacts = false })
+                ArtifactListRoute(graph = graph, onBack = { openArtifacts = false })
+            }
+            openLakes != null -> ScreenScope(key = Screen.Lakes(graph)) {
+                val closeLakes = {
+                    openLakes = null
+                    graph.discardLakeTempFiles()
+                }
+                BackHandler(onBack = closeLakes)
+                LakeListRoute(
+                    graph = graph,
+                    openLakeId = openLakes?.takeIf { it != LAKE_LIST },
+                    onOpenLake = { openLakes = it ?: LAKE_LIST },
+                    onBack = closeLakes,
+                )
             }
             openStudio -> ScreenScope(key = Screen.Studio(graph)) {
                 BackHandler { openStudio = false }
@@ -251,6 +287,7 @@ private sealed interface Screen {
     data class Settings(val graph: AppGraph) : Screen
     data class Studio(val graph: AppGraph) : Screen
     data class Artifacts(val graph: AppGraph) : Screen
+    data class Lakes(val graph: AppGraph) : Screen
     data class DeleteAccount(val graph: AppGraph) : Screen
     data class Restore(val graph: AppGraph) : Screen
 }
@@ -258,6 +295,7 @@ private sealed interface Screen {
 private const val TAG = "B4MAuth"
 internal const val NEW_CHAT = ""
 private const val LATEST_BRIEF = ""
+private const val LAKE_LIST = ""
 private const val SETTINGS = "settings"
 private const val DELETE_ACCOUNT = "delete-account"
 

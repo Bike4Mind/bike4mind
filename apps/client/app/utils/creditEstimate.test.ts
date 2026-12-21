@@ -1,19 +1,30 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   ARTIFACT_EMISSION_PROMPT,
+  buildWorkspaceSurfaces,
   ChatModels,
   CONTEXT_WINDOW_SAFETY_BUFFER_TOKENS,
   getTextModelCost,
   getTextModelCreditsPer1M,
+  getViewSummaryForLLM,
   isModelDeprecated,
+  MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH,
+  MAX_CONTRIBUTED_VIEW_ID_LENGTH,
+  MAX_CONTRIBUTED_VIEW_LABEL_LENGTH,
+  MAX_CONTRIBUTED_WORKSPACE_VIEWS,
+  type NavigableView,
+  registerContributedViews,
   reservationOutputTokens,
+  resetContributedViews,
   tokenEstimateMultiplier,
   type ModelInfo,
   usdToCredits,
 } from '@bike4mind/common';
 import { buildThinkingParams } from '@bike4mind/llm-adapters/model-sizing';
+import { buildAlwaysOnPromptFloor } from '@bike4mind/services/llm/alwaysOnPromptFloor';
 import {
   APP_PROMPT_TOKENS,
+  CONTRIBUTED_VIEW_SUMMARY_ALLOWANCE_CHARS,
   estimateAnswerCount,
   estimateNextInputTokens,
   formatAnswersEstimate,
@@ -52,7 +63,61 @@ describe('typical answer size', () => {
   it("counts the app's own system prompt, not just the user's words", () => {
     // The artifact block alone is thousands of tokens; an estimate that leaves it out undercounts every turn.
     expect(APP_PROMPT_TOKENS).toBeGreaterThan(ARTIFACT_EMISSION_PROMPT.length / 5);
-    expect(TYPICAL_ANSWER_INPUT_TOKENS).toBe(APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS);
+    expect(TYPICAL_ANSWER_INPUT_TOKENS).toBeGreaterThan(TYPICAL_PROMPT_TOKENS);
+    // Admission counts contributed views at their limit; the typical-answer price counts today's list.
+    expect(TYPICAL_ANSWER_INPUT_TOKENS).toBeLessThan(APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS);
+    expect(estimateNextInputTokens(undefined, '')).toBe(APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS);
+  });
+
+  afterEach(() => {
+    resetContributedViews();
+  });
+
+  it("covers the server's always-on prompt floor, so the composer never admits a turn the server refuses", () => {
+    // The server registers contributed workspace views at startup. Register the most it admits: the
+    // cap, every field at its limit, each view under its own workspace section.
+    const surfaceIds = Array.from({ length: MAX_CONTRIBUTED_WORKSPACE_VIEWS + 1 }, (_, i) =>
+      `w${String(i).padStart(2, '0')}`.padEnd(MAX_CONTRIBUTED_VIEW_ID_LENGTH / 2, 'x')
+    );
+    const surfaces = buildWorkspaceSurfaces(
+      surfaceIds.map(id => ({
+        id,
+        label: 'Lab',
+        iconKey: 'lab',
+        requiredEntitlement: null,
+        movable: false,
+        routePrefix: `/${id}`,
+        sessionHref: `/${id}/{sessionId}`,
+        hideable: true,
+      }))
+    );
+    const contributed = surfaceIds.map(surface => ({
+      id: `${surface}.`.padEnd(MAX_CONTRIBUTED_VIEW_ID_LENGTH, 'v'),
+      section: surface,
+      surface,
+      label: 'L'.repeat(MAX_CONTRIBUTED_VIEW_LABEL_LENGTH),
+      description: 'd'.repeat(MAX_CONTRIBUTED_VIEW_DESCRIPTION_LENGTH),
+      navigationType: 'route',
+      target: `/${surface}`,
+      keywords: [],
+    })) as NavigableView[];
+    const staticSummary = getViewSummaryForLLM({ isAdmin: false }).length;
+    const result = registerContributedViews(contributed, surfaces);
+    expect(result.registered).toHaveLength(MAX_CONTRIBUTED_WORKSPACE_VIEWS);
+    expect(result.rejected).toEqual([contributed[MAX_CONTRIBUTED_WORKSPACE_VIEWS].id]);
+    expect(getViewSummaryForLLM({ isAdmin: false }).length - staticSummary).toBeLessThanOrEqual(
+      CONTRIBUTED_VIEW_SUMMARY_ALLOWANCE_CHARS
+    );
+
+    // Worst case for a non-admin: the longest en-US date line and the on-an-/admin-page nudge.
+    const floor = buildAlwaysOnPromptFloor({
+      now: new Date('2026-09-30T12:00:00Z'),
+      timeZone: 'UTC',
+      currentPath: '/admin',
+    });
+
+    // 4 chars per token, as APP_PROMPT_TOKENS is sized.
+    expect(APP_PROMPT_TOKENS * 4).toBeGreaterThanOrEqual(floor.chars);
   });
 });
 
@@ -82,7 +147,7 @@ describe('typicalAnswerCredits', () => {
   it('lands near what a one-line Sonnet 5.5 question is billed, and well above a mini model', () => {
     // A trivial turn bills about 50 credits on Sonnet 5.5 and about 9 on GPT-5.4 Mini.
     expect(typicalAnswerCredits(SONNET_55)).toBeGreaterThan(45);
-    expect(typicalAnswerCredits(SONNET_55)).toBeLessThan(70);
+    expect(typicalAnswerCredits(SONNET_55)).toBeLessThan(71);
     expect(typicalAnswerCredits(GPT_MINI)).toBeGreaterThan(9);
     expect(typicalAnswerCredits(GPT_MINI)).toBeLessThan(typicalAnswerCredits(SONNET_55)! / 2);
   });
@@ -104,8 +169,8 @@ describe('typicalAnswerCredits', () => {
 
 describe('preflight affordability', () => {
   it('includes a growing draft and uses a context floor before the first completed turn', () => {
-    expect(estimateNextInputTokens(undefined, '')).toBe(TYPICAL_ANSWER_INPUT_TOKENS);
-    expect(estimateNextInputTokens(undefined, 'hello')).toBe(TYPICAL_ANSWER_INPUT_TOKENS + 5);
+    expect(estimateNextInputTokens(undefined, '')).toBe(APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS);
+    expect(estimateNextInputTokens(undefined, 'hello')).toBe(APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS + 5);
     expect(estimateNextInputTokens(INPUT_TOKENS, 'hello')).toBe(INPUT_TOKENS + 5);
     expect(estimateNextInputTokens(INPUT_TOKENS, 'x'.repeat(40_000))).toBe(INPUT_TOKENS + 40_000);
   });
@@ -114,7 +179,7 @@ describe('preflight affordability', () => {
     expect(estimateNextInputTokens(90_000, 'hello', GPT_MINI.id, SONNET_55.id)).toBe(60_005);
     expect(estimateNextInputTokens(60_000, 'hello', SONNET_55.id, GPT_MINI.id)).toBe(90_005);
     expect(estimateNextInputTokens(undefined, '', SONNET_55.id)).toBe(
-      Math.ceil(TYPICAL_ANSWER_INPUT_TOKENS * tokenEstimateMultiplier(SONNET_55.id))
+      Math.ceil((APP_PROMPT_TOKENS + TYPICAL_PROMPT_TOKENS) * tokenEstimateMultiplier(SONNET_55.id))
     );
   });
 
@@ -385,11 +450,11 @@ describe('first-screen estimate at catalog prices', () => {
       { enabled: false, budget_tokens: 16_000 }
     );
 
-  it('holds 1,371 credits to start an Opus 5.5 answer that bills about 120', () => {
+  it('holds 1,416 credits to start an Opus 5.5 answer that bills about 140', () => {
     const estimate = firstScreen(OPUS_55_CATALOG);
 
-    expect(estimate.admissionCredits).toBe(1_371);
-    expect(estimate.answer?.creditsPerAnswer).toBeCloseTo(120, 0);
+    expect(estimate.admissionCredits).toBe(1_416);
+    expect(estimate.answer?.creditsPerAnswer).toBeCloseTo(140.4, 1);
     // The server's hold for a model that reasons within its output budget (ChatCompletionProcess).
     expect(estimate.admissionCredits).toBe(
       usdToCredits(
@@ -402,7 +467,7 @@ describe('first-screen estimate at catalog prices', () => {
     );
   });
 
-  it('quotes no answers on Opus 5.5 at 1,000 credits, where the banner says the hold is 1,371', () => {
+  it('quotes no answers on Opus 5.5 at 1,000 credits, where the banner says the hold is 1,416', () => {
     const estimate = firstScreen(OPUS_55_CATALOG);
 
     expect(estimateAnswerCount(STARTING_CREDITS, estimate.answer!.creditsPerAnswer, estimate.admissionCredits!)).toBe(
@@ -415,10 +480,10 @@ describe('first-screen estimate at catalog prices', () => {
   it('counts the answers that can still start on Sonnet 5.5 at 1,000 credits, with no banner', () => {
     const estimate = firstScreen(SONNET_55_CATALOG);
 
-    expect(estimate.admissionCredits).toBe(686);
-    // 1 + floor((1,000 - 686) / 60) = 6, not the 16 that 1,000 / 60 alone would quote.
+    expect(estimate.admissionCredits).toBe(708);
+    // 1 + floor((1,000 - 708) / 69.8) = 5, not the 14 that 1,000 / 69.8 alone would quote.
     expect(formatAnswersEstimate(STARTING_CREDITS, estimate.answer, estimate.admissionCredits!)).toMatch(
-      /^Estimate: about 6 answers on Claude Sonnet 5\.5\./
+      /^Estimate: about 5 answers on Claude Sonnet 5\.5\./
     );
     expect(bannerOffer(SONNET_55_CATALOG)).toBeNull();
   });
@@ -426,15 +491,29 @@ describe('first-screen estimate at catalog prices', () => {
   it('starts exactly one answer when the balance equals the hold, and none one credit below', () => {
     const { answer, admissionCredits } = firstScreen(OPUS_55_CATALOG);
 
-    expect(formatAnswersEstimate(1_371, answer, admissionCredits!)).toMatch(/^Estimate: about 1 answer on /);
-    expect(formatAnswersEstimate(1_370, answer, admissionCredits!)).toBeNull();
+    expect(formatAnswersEstimate(1_416, answer, admissionCredits!)).toMatch(/^Estimate: about 1 answer on /);
+    expect(formatAnswersEstimate(1_415, answer, admissionCredits!)).toBeNull();
+  });
+
+  it('quotes no Opus 5.5 answer on a balance the server would refuse a "Hi" on', () => {
+    // The server holds about 1,386 for "Hi" on an empty chat: its system prompt, the navigate_view
+    // registry and the auto-added tool schemas. A balance below that must not read as an answer.
+    const { answer, admissionCredits } = modelCreditEstimate(
+      OPUS_55_CATALOG,
+      estimateNextInputTokens(undefined, 'Hi', OPUS_55_CATALOG.id),
+      computeDefaultMaxTokens(OPUS_55_CATALOG),
+      { enabled: false, budget_tokens: 16_000 }
+    );
+
+    expect(admissionCredits).toBeGreaterThanOrEqual(1_386);
+    expect(formatAnswersEstimate(1_375, answer, admissionCredits!)).toBeNull();
   });
 
   it('leaves the last answers the hold blocks out of a large balance', () => {
     const { answer, admissionCredits } = firstScreen(OPUS_55_CATALOG);
 
-    // 1 + floor(98,629 / 120.2) = 821, rounded to 820; 100,000 / 120.2 alone would quote 830.
-    expect(estimateAnswerCount(100_000, answer!.creditsPerAnswer, admissionCredits!)).toBe(820);
+    // 1 + floor(98,584 / 140.4) = 703, rounded to 700; 100,000 / 140.4 alone would quote 712.
+    expect(estimateAnswerCount(100_000, answer!.creditsPerAnswer, admissionCredits!)).toBe(700);
   });
 
   it('never quotes more answers than the balance pays for when the hold is below one answer', () => {

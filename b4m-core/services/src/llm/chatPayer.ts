@@ -23,6 +23,7 @@ import {
   type DeductTextGenerationCreditsParams,
   type NewAccountSpendCapAdapters,
 } from '../creditService';
+import { recordKeySpendSafely, type KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import { notifyOrgEvent } from '../organizationService/orgEventObserver';
 import { buildMemberCreditCapMessage } from './insufficientCreditsMessage';
 
@@ -182,6 +183,8 @@ export type ChatPayerDeps = {
     organizations: IOrganizationRepository;
     creditTransactions?: ICreditTransactionRepository;
     newAccountSpendCap: NewAccountSpendCapAdapters;
+    /** Meters each ledger row a key's turn writes. Optional: wired only where an API key can start a turn. */
+    keySpend?: KeySpendMeterDb;
   };
   logger: ILogger;
 };
@@ -235,6 +238,7 @@ function sharedOperations(
         },
         { skipBalanceUpdate: true, currentCreditHolder: currentCreditHolder ?? undefined }
       );
+      await meterKeySpend(deps, entry.apiKeyId, entry.credits);
     },
     recordToolUsage: async (entry, currentCreditHolder) => {
       await subtractCredits(
@@ -257,8 +261,13 @@ function sharedOperations(
           currentCreditHolder: currentCreditHolder ?? undefined,
         }
       );
+      await meterKeySpend(deps, entry.apiKeyId, entry.credits);
     },
   };
+}
+
+async function meterKeySpend(deps: ChatPayerDeps, apiKeyId: string | undefined, credits: number): Promise<void> {
+  if (deps.db.keySpend) await recordKeySpendSafely(apiKeyId, credits, deps.db.keySpend, deps.logger);
 }
 
 function userPayer(deps: ChatPayerDeps): UserChatPayer {

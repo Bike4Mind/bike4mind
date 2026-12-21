@@ -1,4 +1,5 @@
 import { ApiKeyScope } from '@bike4mind/common';
+import { recordPublishedArtifactView } from '@bike4mind/database/models/content/recordPublishedArtifactView';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
 import { isCrawlerUserAgent } from '@server/services/publish/isCrawlerUserAgent';
 import {
@@ -24,8 +25,10 @@ import {
   checkShareGrant,
   checkVisibility,
   collectInlineAssets,
+  defaultShareImage,
   loadLiveOwner,
   prepareShareMeta,
+  prepareShareTokenMeta,
   recordGatedView,
   renderBundleLoaderShell,
   renderNotFoundPage,
@@ -35,8 +38,15 @@ import {
   stripToText,
   type PublishUser,
   type SandboxAsset,
+  type ShareImage,
+  type ShareMetaOutput,
 } from '@server/services/publish';
-import { ANNOTATION_ANCHOR_TEXT_MAX, stripSearchResultCardFences, type CitableSource } from '@bike4mind/common';
+import {
+  ANNOTATION_ANCHOR_TEXT_MAX,
+  parseShareImageUrl,
+  stripSearchResultCardFences,
+  type CitableSource,
+} from '@bike4mind/common';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import { parsePublishPath } from '@server/services/publish/parsePublishPath';
 import { HASH_BRIDGE_JS } from '@bike4mind/server-utils/services/publish/fragmentNav';
@@ -262,6 +272,27 @@ const plainTitle = (title: string, artifact: { source: { kind: string }; rendere
   artifact.source.kind === 'reply'
     ? displayReplyTitleFromBasis(title, cachedReplyTitleBasis(artifact)) || SHARED_FALLBACK_TITLE
     : title;
+/**
+ * The publisher's own card image, else the deploy default. The stored URL is re-parsed so a
+ * value that slipped past write-time validation (an older row, a direct DB edit) is dropped.
+ */
+function shareImageFor(artifact: PublishedArtifactLean): ShareImage | undefined {
+  const own = artifact.shareImageUrl ? parseShareImageUrl(artifact.shareImageUrl) : null;
+  if (!own) return defaultShareImage(process.env.APP_NAME);
+  return { url: own, alt: plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact) };
+}
+/** Link card for an ungated `/a/<token>` link; callers check the gate. */
+function shareTokenMeta(
+  artifact: PublishedArtifactLean,
+  title = plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact)
+): ShareMetaOutput {
+  return prepareShareTokenMeta({
+    title,
+    description: artifact.description,
+    siteName: process.env.APP_NAME || '',
+    image: shareImageFor(artifact),
+  });
+}
 const withAppHost = (base: string) => (APP_HOST_SRC ? `${base} ${APP_HOST_SRC}` : base);
 const ASSET_CSP = [
   "default-src 'none'",
@@ -758,6 +789,28 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     // we render the placeholder card instead of a frame that can never load.
     const canFrameArtifacts = isOpenPublic || isShare || passphraseVerified;
     const exportFormats = exportSelfAuthorizes ? exportFormatsFor(artifact.source.kind) : [];
+    // Same open-public / ungated-share split as the bundle wrapper's shareMeta: a token link
+    // to an open-public artifact still gets only the token card. The page is already
+    // server-rendered text, so it needs no noscript excerpt.
+    const docOrigin = resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
+    const canonicalUrl = `${docOrigin}/p/${sourcePrefix}/${artifact.publicId}`;
+    const buildShareMeta: ViewerShareMetaBuilder | null =
+      !isShare && isOpenPublic
+        ? view =>
+            prepareShareMeta({
+              title: view.title,
+              description:
+                artifact.description?.trim() ||
+                (artifact.source.kind === 'fabfile' ? view.excerpt.replace(/\s+/g, ' ').trim() : undefined),
+              bodyForExcerpt: artifact.source.kind === 'reply' ? view.excerpt : undefined,
+              canonicalUrl,
+              rawUrl: `${canonicalUrl}?format=raw`,
+              siteName: process.env.APP_NAME || '',
+              image: shareImageFor(artifact),
+            })
+        : isShare && !artifact.accessGate
+          ? view => shareTokenMeta(artifact, view.title)
+          : null;
     const page = renderViewerPage(artifact, {
       noindex: !searchIndexable,
       noReferrer: isShare,
@@ -768,6 +821,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
       signupGate: showSignupGate,
       starterCredits: showSignupGate ? await getOpenSignupStarterCredits() : 0,
       signupReturnTo: selfPath,
+      buildShareMeta,
     });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     // The page itself stays script-free (`script-src 'none'` neutralizes any markup that
@@ -1154,9 +1208,10 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     : '';
   // OPEN-public shares emit full server-rendered meta + a noscript body + a link to
   // the raw plain-text variant so unfurlers, LLM URL fetchers, and non-JS crawlers see
-  // more than the JS shell. Gated shares (access gate OR non-public) deliberately do
-  // not - the pre-auth shells carry no artifact data, and even post-auth renders skip
-  // the SEO surface so a gate regression can never leak meta to crawlers.
+  // more than the JS shell. Passphrase- and domain-gated pages deliberately get no meta -
+  // the pre-auth shells carry no artifact data, and even post-auth renders skip the SEO
+  // surface so a gate regression can never leak meta to crawlers. An ungated share-token
+  // link gets only the author-chosen card (no body text, no canonical or og:url).
   //
   // Intentionally keyed on isOpenPublic and NOT on `discoverable`: unfurling and search
   // indexing are different things. Pasting a link into Slack should still produce a
@@ -1165,8 +1220,10 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   // out of discovery are opting out of the index, not out of link previews.
   // A sub-page is not the canonical document, so it carries none of this (its canonical
   // link would name the index while describing a different page).
-  const shareMeta =
-    !isShare && isOpenPublic && !isSubPage
+  // An ungated share-token link gets the author-chosen card only (see prepareShareTokenMeta).
+  const shareMeta = isSubPage
+    ? null
+    : !isShare && isOpenPublic
       ? prepareShareMeta({
           title: plainTitle(artifact.title || SHARED_FALLBACK_TITLE, artifact),
           description: artifact.description,
@@ -1174,8 +1231,11 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
           canonicalUrl: `${docOrigin}${canonicalPath}`,
           rawUrl: `${docOrigin}${canonicalPath}?format=raw`,
           siteName: process.env.APP_NAME || '',
+          image: shareImageFor(artifact),
         })
-      : null;
+      : isShare && !artifact.accessGate
+        ? shareTokenMeta(artifact)
+        : null;
   // Lead-gen targets, both runtime-derived (no hardcoded brand host). The author's share
   // link comes first: it lands on the same tagged marketing page (signup when none is
   // configured), and a signup that follows credits the author (server/referrals/shareLink.ts).
@@ -1242,6 +1302,13 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
 // with one set of vars; defaults are the project palette.
 const LIVERY_NAVY = process.env.NEXT_PUBLIC_SHARE_BRAND_NAVY || '#0d1830';
 const LIVERY_ORANGE = process.env.NEXT_PUBLIC_SHARE_BRAND_ORANGE || '#F26C1F';
+// Material Symbols paths (DesktopWindows, LightMode, DarkMode) for the bar's Page theme control.
+const THEME_ICON_SYSTEM =
+  'M20 3H4c-1.1 0-2 .9-2 2v11c0 1.1.9 2 2 2h6v2H8v2h8v-2h-2v-2h6c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 13H4V5h16v11z';
+const THEME_ICON_LIGHT =
+  'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM2 13h2a1 1 0 0 0 0-2H2a1 1 0 0 0 0 2zm18 0h2a1 1 0 0 0 0-2h-2a1 1 0 0 0 0 2zM11 2v2a1 1 0 0 0 2 0V2a1 1 0 0 0-2 0zm0 18v2a1 1 0 0 0 2 0v-2a1 1 0 0 0-2 0zM5.99 4.58a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 0 0 1.41-1.41L5.99 4.58zm12.37 12.37a1 1 0 0 0-1.41 1.41l1.06 1.06a1 1 0 0 0 1.41-1.41l-1.06-1.06zm1.06-10.96a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 0 0 1.41 1.41l1.06-1.06zM7.05 18.36a1 1 0 0 0-1.41-1.41l-1.06 1.06a1 1 0 0 0 1.41 1.41l1.06-1.06z';
+const THEME_ICON_DARK =
+  'M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z';
 // Whether to ship the project's OWN brand artwork (the bicycle-spoke wordmark) and
 // registered mark on the livery. Same opt-in as the baked share footer: a fork does
 // NOT ship the upstream logo, and its brand name is not the registered mark, so both
@@ -1275,7 +1342,7 @@ function renderBundleWrapper(
   srcdoc: string,
   requestedVersion: string,
   isolatedSrc: string,
-  shareMeta: { metaTags: string; noscriptBody: string; alternateLink: string } | null,
+  shareMeta: ShareMetaOutput | null,
   noindex: boolean,
   /** Share links only - suppresses Referer so the capability token can't leak outbound. */
   noReferrer: boolean,
@@ -1369,11 +1436,29 @@ function renderBundleWrapper(
   // needs no re-authorization and rides along on every own-tab render. `hidden` until the
   // widget binds it - a button that does nothing without JS is worse than no button.
   const barPrint = `\n    <button class="b4m-bar-print" type="button" hidden>Save as PDF</button>`;
+  // Page theme (System / Light / Dark): `hidden` until the widget hears from the frame's theme
+  // bridge (packages/server-utils/src/services/publish/themeBridge.ts) that the artifact has
+  // prefers-color-scheme rules - an artifact with one theme gets no control that does nothing.
+  const themeIcon = (name: 'system' | 'light' | 'dark', path: string) =>
+    `<svg class="b4m-ti-${name}" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="${path}"/></svg>`;
+  const themeIcons = (
+    [
+      ['system', THEME_ICON_SYSTEM],
+      ['light', THEME_ICON_LIGHT],
+      ['dark', THEME_ICON_DARK],
+    ] as const
+  ).map(([name, path]) => themeIcon(name, path));
+  const themeItem = (mode: 'system' | 'light' | 'dark', label: string, icon: string) =>
+    `<button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-b4m-theme="${mode}">${icon}<span>${label}</span><span class="b4m-theme-check" aria-hidden="true">&#10003;</span></button>`;
+  const barTheme = `\n    <span class="b4m-theme" hidden>
+    <button class="b4m-bar-theme" type="button" aria-label="Page theme" title="Page theme" aria-haspopup="menu" aria-expanded="false" data-b4m-theme-mode="system">${themeIcons.join('')}</button>
+    <span class="b4m-theme-menu" role="menu" aria-label="Page theme" hidden>${themeItem('system', 'System', themeIcons[0])}${themeItem('light', 'Light', themeIcons[1])}${themeItem('dark', 'Dark', themeIcons[2])}</span>
+    </span>`;
   const bar = barPresent
     ? `\n<div class="b4m-bar">
   <span class="b4m-bar-l"><span class="b4m-bar-w">Built with </span>${liveryBarMark(brandName)}${LIVERY_REG}</span>
   <input type="checkbox" id="b4m-more" class="b4m-bar-toggle">
-  <span class="b4m-bar-r">
+  <span class="b4m-bar-r">${barTheme}
     <label for="b4m-more" class="b4m-bar-more" aria-label="More actions"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></label>
     <span class="b4m-bar-menu">${barPrint}${barExport}
     <a class="b4m-bar-report" href="${reportHref}" rel="nofollow" target="_top">Report</a>
@@ -1424,6 +1509,24 @@ function renderBundleWrapper(
 .b4m-bar-cta{padding:8px 14px;border-radius:9px;background:${LIVERY_ORANGE};color:#fff;font-weight:700;text-decoration:none;white-space:nowrap}
 .b4m-bar-cta:hover{filter:brightness(1.07)}
 .b4m-bar-menu{display:flex;align-items:center;gap:14px}
+.b4m-theme{position:relative;display:inline-flex}
+.b4m-theme[hidden],.b4m-theme-menu[hidden]{display:none}
+.b4m-bar-theme{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:0;border-radius:8px;
+  background:none;color:#94a3b8;cursor:pointer}
+.b4m-bar-theme:hover,.b4m-bar-theme[aria-expanded="true"]{color:#fff;background:rgba(255,255,255,.08)}
+.b4m-bar-theme:focus-visible{outline:2px solid #fff;outline-offset:-2px}
+.b4m-bar-theme svg{width:18px;height:18px;display:none}
+.b4m-bar-theme[data-b4m-theme-mode="system"] .b4m-ti-system,.b4m-bar-theme[data-b4m-theme-mode="light"] .b4m-ti-light,
+.b4m-bar-theme[data-b4m-theme-mode="dark"] .b4m-ti-dark{display:block}
+.b4m-theme-menu{position:absolute;left:0;bottom:calc(100% + 10px);display:flex;flex-direction:column;min-width:160px;padding:4px 0;
+  background:${LIVERY_NAVY};border:1px solid rgba(255,255,255,.14);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.35)}
+.b4m-theme-menu button{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 16px;border:0;background:none;color:#cbd5e1;
+  font:500 13px/1 ui-sans-serif,system-ui,-apple-system,sans-serif;text-align:left;cursor:pointer}
+.b4m-theme-menu button:hover,.b4m-theme-menu button:focus-visible{background:rgba(255,255,255,.08);color:#fff;outline:none}
+.b4m-theme-menu svg{width:16px;height:16px;opacity:.8;flex:none}
+.b4m-theme-check{margin-left:auto;padding-left:12px;color:${LIVERY_ORANGE};visibility:hidden}
+.b4m-theme-menu [aria-checked="true"]{color:#fff}
+.b4m-theme-menu [aria-checked="true"] .b4m-theme-check{visibility:visible}
 .b4m-bar-more{display:none;align-items:center;justify-content:center;width:40px;height:40px;border-radius:8px;color:#cbd5e1;cursor:pointer}
 .b4m-bar-toggle{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
 .b4m-bar-toggle:focus-visible~.b4m-bar-r .b4m-bar-more{outline:2px solid #fff;outline-offset:-2px}
@@ -1432,6 +1535,7 @@ function renderBundleWrapper(
 .b4m-bar-w{display:none}
 .b4m-bar-r{gap:6px}
 .b4m-bar-more{display:inline-flex}
+.b4m-bar-theme{width:40px;height:40px}
 .b4m-bar-menu{display:none;position:absolute;right:12px;bottom:calc(100% + 6px);flex-direction:column;align-items:stretch;gap:0;
   background:${LIVERY_NAVY};border:1px solid rgba(255,255,255,.14);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.35);padding:4px 0;min-width:160px}
 .b4m-bar-toggle:checked~.b4m-bar-r .b4m-bar-menu{display:flex}
@@ -1628,6 +1732,8 @@ interface PublishedArtifactLean {
   slug: string;
   title: string;
   description?: string;
+  /** Publisher's link-card image (see shareImageFor). */
+  shareImageUrl?: string;
   visibility: PublishVisibility;
   /** Optional gate on top of `public` (issue #383). passphraseHash is select:false
    *  on the schema, so it never appears in this lean read. */
@@ -1726,17 +1832,19 @@ function bumpViewCount(
       signedInOther &&
       (await hasQualifyingSocialParty(String(artifact.ownerId), [String(viewer!.id)]).catch(() => false));
     if (countsAsExternal) void recordVerifiedView(artifact, String(viewer!.id), true).catch(() => undefined);
-    const inc = countsAsExternal ? { viewCount: 1, externalViewCount: 1 } : { viewCount: 1 };
-    await (countsAsShareView
-      ? PublishedArtifact.updateOne(
-          { publicId: artifact.publicId },
-          {
-            $inc: { ...inc, 'shareTokens.$[entry].viewCount': 1 },
-            $set: { 'shareTokens.$[entry].lastViewedAt': new Date() },
-          },
-          { arrayFilters: [{ 'entry._id': shareTokenEntryId }] }
-        )
-      : PublishedArtifact.updateOne({ publicId: artifact.publicId }, { $inc: inc }));
+    const inc: Record<string, number> = countsAsExternal ? { viewCount: 1, externalViewCount: 1 } : { viewCount: 1 };
+    const now = new Date();
+    await recordPublishedArtifactView(
+      { publicId: artifact.publicId },
+      countsAsShareView
+        ? {
+            inc: { ...inc, 'shareTokens.$[entry].viewCount': 1 },
+            set: { 'shareTokens.$[entry].lastViewedAt': now },
+            arrayFilters: [{ 'entry._id': shareTokenEntryId }],
+          }
+        : { inc },
+      now
+    );
   })().catch(() => undefined);
   // Audit non-owner authenticated gate views only: the point is who OTHER than the
   // owner reached a gated artifact, and the owner bypasses their own gate anyway.
@@ -1962,6 +2070,8 @@ function renderArtifactBlock(
  * embedded `<artifact>` blocks extracted and framed the same way. The PAGE is served with
  * script-src 'none' so injected markup cannot execute; artifact JS runs only inside the sandbox.
  */
+type ViewerShareMetaBuilder = (view: { title: string; excerpt: string }) => ShareMetaOutput;
+
 function renderViewerPage(
   artifact: PublishedArtifactLean,
   opts: {
@@ -1992,6 +2102,8 @@ function renderViewerPage(
     starterCredits?: number;
     /** Path the sign-up gate's /register link returns to. */
     signupReturnTo?: string;
+    /** Builds the unfurl head from the final viewer title and visible prose/file text. */
+    buildShareMeta?: ViewerShareMetaBuilder | null;
   }
 ): string {
   const {
@@ -2005,15 +2117,18 @@ function renderViewerPage(
     signupGate = false,
     starterCredits = 0,
     signupReturnTo,
+    buildShareMeta = null,
   } = opts;
   const body = replyBodyForExport(artifact);
   let contentHtml: string;
+  let excerpt = '';
   let displayTitle = artifact.title || SHARED_FALLBACK_TITLE;
   if (artifact.source.kind === 'reply') {
     const { artifacts, cleanedContent } = extractViewerArtifacts(body, 'reply');
     const article = cleanedContent
       ? sanitizeRenderedHtml(marked.parse(cleanedContent, { async: false }) as string)
       : '';
+    excerpt = article;
     const block = (a: ParsedArtifact, i: number, hero = false) =>
       renderArtifactBlock(a, i, selfPath, canFrameArtifacts, standalone, { hero });
     // A reply that LEADS with an html/svg artifact IS that artifact; the prose after it is the
@@ -2045,6 +2160,7 @@ function renderViewerPage(
     // branch, and the SAME parser+kind runs here and in the `?a=` handler, so `?a={i}` resolves to
     // the block rendered at index i.
     const { artifacts, cleanedContent } = extractViewerArtifacts(body, 'fabfile');
+    excerpt = artifacts.length === 0 ? body : cleanedContent;
     if (artifacts.length === 0) {
       // No embedded artifacts: render the file body exactly as before, verbatim (parseArtifacts
       // trims cleanedContent, so use the raw body to preserve leading/trailing whitespace).
@@ -2062,6 +2178,7 @@ function renderViewerPage(
     }
     displayTitle = cleanViewerTitle(artifact.title, artifacts);
   }
+  const shareMeta = buildShareMeta?.({ title: displayTitle, excerpt }) ?? null;
   const titleHtml = escapeHtml(displayTitle);
   const noindexHead = `${noindex ? `\n${NOINDEX_META}` : ''}${noReferrer ? `\n${NO_REFERRER_META}` : ''}`;
   // CSP as a meta so the no-JS posture survives when this page is injected as the loader
@@ -2095,8 +2212,12 @@ function renderViewerPage(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">${noindexHead}${cspMeta}
-<meta property="og:title" content="${titleHtml}">
-<meta property="og:description" content="${escapeHtml(SHARED_FALLBACK_TITLE)}">
+${
+  shareMeta
+    ? `${shareMeta.metaTags}${shareMeta.alternateLink ? `\n${shareMeta.alternateLink}` : ''}`
+    : `<meta property="og:title" content="${titleHtml}">
+<meta property="og:description" content="${escapeHtml(SHARED_FALLBACK_TITLE)}">`
+}
 <title>${titleHtml}</title>
 <style>
   :root { color-scheme: light dark; }

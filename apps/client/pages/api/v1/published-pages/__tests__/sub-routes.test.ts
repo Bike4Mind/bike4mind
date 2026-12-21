@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  CreatePublishedPageCommentRequestSchema,
   PublishedPageCommentSchema,
   ListPublishedPageCommentsResponseSchema,
   PublishedPageResourceSchema,
@@ -134,6 +135,21 @@ describe('published page sub-routes', () => {
       expect(body.data[0]).toMatchObject({ anchor: { x: 0.5, scroll_section: 'intro' }, artifact_version_sha: 'sha1' });
       expect(body.data[1]).toMatchObject({ anchor: null, artifact_version_sha: null, thread_root_id: null });
       expect(body.data[1].updated_at).toBe('2026-10-03T08:00:00.000Z');
+    });
+
+    it('returns the pinned element text, which a create request may not set', async () => {
+      mocks.list.mockResolvedValue({
+        annotations: [dto({ anchor: { selector: '#total', elementText: 'Total: 42' } }), dto({ anchor: { x: 0.1 } })],
+        hasMore: false,
+      });
+      const body = ListPublishedPageCommentsResponseSchema.parse(
+        (await callRoute(comments, { method: 'GET', query: PAGE })).json
+      );
+      expect(body.data[0].anchor).toEqual({ selector: '#total', element_text: 'Total: 42' });
+      expect(body.data[1].anchor).toEqual({ x: 0.1 });
+      expect(
+        CreatePublishedPageCommentRequestSchema.safeParse({ body: 'x', anchor: { element_text: 'spoofed' } }).success
+      ).toBe(false);
     });
 
     it('pages the list by limit, hands out a cursor and rejects a malformed one', async () => {
