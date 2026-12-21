@@ -467,13 +467,16 @@ private val PREVIEW_REGIONS = listOf(
     EditRegion("r2", RegionBox(0.55f, 0.5f, 0.9f, 0.9f)),
 )
 
-/** A blank stand-in for the photo: the canvas behind it is black, so the region outlines still show. */
-private val PREVIEW_IMAGE = ImageBitmap(PREVIEW_IMAGE_WIDTH, PREVIEW_IMAGE_HEIGHT)
 private const val PREVIEW_IMAGE_WIDTH = 400
 private const val PREVIEW_IMAGE_HEIGHT = 300
 
+/** [image] defaults to a blank stand-in for the photo: the canvas behind it is black, so the region outlines still show. */
 @Composable
-private fun RegionEditPreview(state: RegionEditState, image: ImageBitmap? = PREVIEW_IMAGE, loadFailed: Boolean = false) {
+private fun RegionEditPreview(
+    state: RegionEditState,
+    image: ImageBitmap? = remember { ImageBitmap(PREVIEW_IMAGE_WIDTH, PREVIEW_IMAGE_HEIGHT) },
+    loadFailed: Boolean = false,
+) {
     B4MTheme {
         RegionEditScreen(
             state = state,
