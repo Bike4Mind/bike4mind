@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -559,7 +559,14 @@ describe('ChatService running a script written in the same session', () => {
       );
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
-      expect(asked.approvalRules).toContain(OUTSIDE_SANDBOX_RULE);
+      // The Linux sandbox keeps .git/hooks read-only, so there the write fails and a hook it cannot read is not
+      // offered the saved rule.
+      const written = await access(join(root, '.git/hooks/pre-commit')).then(
+        () => true,
+        () => false
+      );
+      if (written) expect(asked.approvalRules).toContain(OUTSIDE_SANDBOX_RULE);
+      else expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
       approvals.resolve(asked.approvalId!, { decision: 'once' });
       await settled('bash_execute', 2);
 
