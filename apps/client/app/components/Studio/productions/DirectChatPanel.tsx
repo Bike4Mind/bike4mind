@@ -161,7 +161,7 @@ const DirectChatPanel = ({ sessionId, composition, progress, isRunning, onExport
               </Stack>
             )}
             <Box sx={{ flexShrink: 0, width: '100%' }}>
-              <SessionBottom />
+              <SessionBottom fillParent />
             </Box>
           </ChatCompletionProvider>
         </NotebookFilepondProvider>
