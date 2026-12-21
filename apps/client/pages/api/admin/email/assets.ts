@@ -4,6 +4,7 @@ import {
   EMAIL_ASSET_PRODUCT_RE,
   EMAIL_CAMPAIGNS_MANAGE,
   EMAIL_CAMPAIGNS_READ,
+  isFullAdmin,
   type EmailAssetListItem,
 } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
@@ -83,6 +84,7 @@ const toListItem = (asset: IEmailAsset): EmailAssetListItem => ({
   originalName: asset.originalName ?? null,
   createdAt: new Date(asset.createdAt).toISOString(),
   large: asset.bytes > EMAIL_IMAGE_WARN_BYTES,
+  purging: asset.purgingAt != null,
 });
 
 type ListQuery = { product?: string; cursor?: string; limit: number };
@@ -134,9 +136,10 @@ const handler = adminApi({
     asyncHandler(async (req: Request, res: Response) => {
       const query = parseListQuery(req.query);
       if (typeof query === 'string') return res.status(400).json({ error: query });
+      const includePurging = isFullAdmin(req.user);
       const [page, products] = await Promise.all([
-        emailAssetRepository.list(query),
-        emailAssetRepository.listProducts(),
+        emailAssetRepository.list({ ...query, includePurging }),
+        emailAssetRepository.listProducts(includePurging),
       ]);
       return res.status(200).json({ items: page.items.map(toListItem), nextCursor: page.nextCursor, products });
     })
@@ -289,7 +292,8 @@ const handler = adminApi({
           );
         const winner = await reuse();
         if (winner) return winner;
-        throw err;
+        // The winner can be permanently deleted before we look it up again.
+        return res.status(409).json({ error: 'The image library changed during upload. Try uploading again.' });
       }
 
       req.logger.info('Email image uploaded', { key, bytes: body.length, userId: req.user.id });

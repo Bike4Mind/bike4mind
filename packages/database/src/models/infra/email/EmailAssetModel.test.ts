@@ -73,6 +73,19 @@ describe('emailAssetRepository.list', () => {
     expect(second.nextCursor).toBeNull();
   });
 
+  it('includes pending purges for full admins while keeping hidden images out', async () => {
+    const pending = await emailAssetRepository.create(asset({ products: ['agents'] }));
+    const hidden = await emailAssetRepository.create(asset({ products: ['notebooks'] }));
+    await emailAssetRepository.markPurging(String(pending._id), new Date());
+    await emailAssetRepository.hide(String(hidden._id));
+
+    const page = await emailAssetRepository.list({ limit: 10, includePurging: true });
+    expect(page.items.map(image => image._id)).toEqual([pending._id]);
+    expect(await emailAssetRepository.listProducts(true)).toEqual(['agents']);
+    expect((await emailAssetRepository.list({ limit: 10 })).items).toEqual([]);
+    expect(await emailAssetRepository.listProducts()).toEqual([]);
+  });
+
   it('filters by product and lists the visible product tags', async () => {
     const tagged = await emailAssetRepository.create(asset({ products: ['notebooks', 'agents'] }));
     await emailAssetRepository.create(asset());

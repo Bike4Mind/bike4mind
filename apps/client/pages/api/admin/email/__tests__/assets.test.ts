@@ -398,6 +398,14 @@ describe('POST /api/admin/email/assets', () => {
       expect(res.body).toMatchObject({ id: 'asset-1', key: 'email-assets/newsletters/2026-01/old.png', deduped: true });
     });
 
+    it('asks for a retry if the winning record is deleted before the duplicate lookup', async () => {
+      h.create.mockRejectedValue(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));
+      h.findBySha256.mockResolvedValue(null);
+      const { res } = await post('image/png', [PNG]);
+      expect(res.statusCode).toBe(409);
+      expect(h.deletePermanently).toHaveBeenCalledWith(h.upload.mock.calls[0][1]);
+    });
+
     it('still returns the winner when deleting its own duplicate object fails', async () => {
       h.create.mockRejectedValue(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));
       h.deletePermanently.mockRejectedValue(new Error('s3 down'));

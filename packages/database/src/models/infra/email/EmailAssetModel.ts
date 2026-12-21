@@ -68,6 +68,10 @@ export const EmailAsset =
   (mongoose.models.EmailAsset as mongoose.Model<IEmailAsset> | undefined) ??
   mongoose.model<IEmailAsset>('EmailAsset', schema);
 
+// Full admins need to recover interrupted purges without surfacing normally hidden images.
+const libraryVisibility = (includePurging: boolean) =>
+  includePurging ? { $or: [{ hiddenAt: null }, { purgingAt: { $ne: null } }] } : { hiddenAt: null };
+
 export const emailAssetRepository = {
   async create(input: EmailAssetInput): Promise<IEmailAsset> {
     const doc = await EmailAsset.create(input);
@@ -91,13 +95,14 @@ export const emailAssetRepository = {
     ).lean<IEmailAsset>();
   },
 
-  /** Visible images, newest first. `cursor` is the last `_id` of the previous page. */
+  /** Library images, newest first. `cursor` is the last `_id` of the previous page. */
   async list(options: {
     product?: string;
     cursor?: string;
     limit: number;
+    includePurging?: boolean;
   }): Promise<{ items: IEmailAsset[]; nextCursor: string | null }> {
-    const filter: Record<string, unknown> = { hiddenAt: null };
+    const filter: Record<string, unknown> = libraryVisibility(options.includePurging ?? false);
     if (options.product) filter.products = options.product;
     if (options.cursor) filter._id = { $lt: new mongoose.Types.ObjectId(options.cursor) };
     const docs = await EmailAsset.find(filter)
@@ -109,8 +114,8 @@ export const emailAssetRepository = {
     return { items, nextCursor };
   },
 
-  async listProducts(): Promise<string[]> {
-    const products = (await EmailAsset.distinct('products', { hiddenAt: null })) as string[];
+  async listProducts(includePurging = false): Promise<string[]> {
+    const products = (await EmailAsset.distinct('products', libraryVisibility(includePurging))) as string[];
     return products.sort();
   },
 
@@ -133,8 +138,8 @@ export const emailAssetRepository = {
   },
 
   /**
-   * Hides and marks as being purged in one write, so the image drops out of the list and cannot be reused or
-   * restored while its object is deleted. The caller must record the strict audit before marking.
+   * Hides and marks as being purged in one write, so the image cannot be reused or restored while its object
+   * is deleted. The caller must record the strict audit before marking.
    */
   async markPurging(id: string, at: Date): Promise<IEmailAsset | null> {
     return EmailAsset.findOneAndUpdate(
