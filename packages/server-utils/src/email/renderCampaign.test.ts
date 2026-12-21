@@ -275,6 +275,22 @@ describe('buildCampaignVariables', () => {
     expect(vars.offerEndsAt).toBe('2026-01-04 03:04 UTC');
     expect(vars.userEmail).toBe('ada@example.com');
   });
+
+  it('lets a bonus deadline win over a job or computed variable of the same name', () => {
+    const vars = buildCampaignVariables({
+      job: {
+        variables: { bonusEndsAt: 'spoof', 'bonusClaimBy:voice': 'spoof' },
+        computedVariables: [{ ...offer, key: 'bonusEndsAt' }],
+      },
+      recipient: { email: 'ada@example.com' },
+      now,
+      gearLinks: { gearLink: 'https://app.example.com/gears' },
+      bonusDeadlines: { bonusEndsAt: 'Monday CT', 'bonusClaimBy:voice': 'Later CT' },
+    });
+    expect(vars.bonusEndsAt).toBe('Monday CT');
+    expect(vars['bonusClaimBy:voice']).toBe('Later CT');
+    expect(vars.gearLink).toBe('https://app.example.com/gears');
+  });
 });
 
 describe('renderCampaignForRecipient', () => {

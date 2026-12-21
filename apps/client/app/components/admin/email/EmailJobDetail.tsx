@@ -239,6 +239,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const [previewRecipient, setPreviewRecipient] = useState<PreviewRecipientChoice | null>(null);
   const { currentUser } = useUser();
   const [previewReady, setPreviewReady] = useState(false);
+  const [unresolvedBonusTokens, setUnresolvedBonusTokens] = useState<string[]>([]);
   const [recipientPreviewError, setRecipientPreviewError] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   // One key per unsaved form: the server returns the job an earlier create with it made, never a second one.
@@ -601,7 +602,13 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
   // A saved campaign sends only after a preview of it; a new one is saved as part of Save & Send.
   const previewCurrent = Boolean(!isEditing || (!hasUnsavedChanges && previewReady));
-  const canSend = Boolean(canSave && formData.recipientType && recipientPreviewData?.eligibleCount && previewCurrent);
+  const canSend = Boolean(
+    canSave &&
+    formData.recipientType &&
+    recipientPreviewData?.eligibleCount &&
+    previewCurrent &&
+    unresolvedBonusTokens.length === 0
+  );
   // Must name a reason for every way canSend can be false, or Send sits disabled with no explanation.
   // The audience-free test needs only a name and a template.
   const canSendMeTest = Boolean(formData.name && formData.templateId);
@@ -619,7 +626,9 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
             ? 'Save the campaign, then check its preview to send.'
             : !previewReady
               ? 'Waiting for the preview of the saved campaign.'
-              : null;
+              : unresolvedBonusTokens.length > 0
+                ? `Add a bonus for ${unresolvedBonusTokens.join(', ')} in Reward, or remove the token, to send.`
+                : null;
 
   // Every send and schedule, saved or not, is confirmed in a dialog. A send outside the staff domains also
   // carries the confirmed count, typed from TYPED_CONFIRM_RECIPIENT_THRESHOLD recipients up; the server
@@ -1399,6 +1408,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
             onSelectionChange={setPreviewRecipient}
             onOpenFullscreen={() => setFullscreenPreviewOpen(true)}
             onReadyChange={setPreviewReady}
+            onUnresolvedTokensChange={setUnresolvedBonusTokens}
             title={
               <Typography level="title-md" sx={{ flexShrink: 0, mr: 'auto' }}>
                 Email Preview

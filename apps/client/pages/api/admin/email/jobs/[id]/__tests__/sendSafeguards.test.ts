@@ -6,6 +6,7 @@ import { BadRequestError, ConflictError, ForbiddenError } from '@bike4mind/commo
 type RouteFn = (req: unknown, res: unknown) => unknown;
 
 const h = vi.hoisted(() => ({
+  assertBonusTokens: vi.fn(),
   findById: vi.fn(),
   update: vi.fn(),
   claimForSending: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
 }));
 vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/email/campaignSendSafeguards')>()),
+  assertBonusTokensResolvable: h.assertBonusTokens,
   assertCampaignSendAllowed: h.assertCampaignSendAllowed,
 }));
 
@@ -142,6 +144,24 @@ describe('send safeguards on the enqueue routes', () => {
     expect(h.claimForStart).not.toHaveBeenCalled();
     expect(h.update).not.toHaveBeenCalled();
     expect(h.claimForSchedule).not.toHaveBeenCalled();
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['send', sendHandler, { confirmRecipientCount: 3 }, h.claimForSending],
+    ['start', startHandler, { confirmRecipientCount: 3 }, h.claimForStart],
+    ['schedule', scheduleHandler, { scheduledAt: future(), confirmRecipientCount: 3 }, h.claimForSchedule],
+  ])('%s refuses a bonus token no bonus fills before claiming', async (_name, handler, body, claim) => {
+    h.findById.mockResolvedValue({ ...draftJob, subject: 'Ends {{bonusEndsAt}}' });
+    h.assertBonusTokens.mockRejectedValueOnce(new BadRequestError('no bonus fills it'));
+
+    await expect(call(handler, body)).rejects.toMatchObject({ statusCode: 400 });
+    expect(h.assertBonusTokens).toHaveBeenCalledWith({
+      id: 'job-1',
+      templateId: 'tpl-1',
+      subject: 'Ends {{bonusEndsAt}}',
+    });
+    expect(claim).not.toHaveBeenCalled();
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 

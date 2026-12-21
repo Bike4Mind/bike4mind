@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   transitionStatus: vi.fn(),
   sendToQueue: vi.fn(),
   assertScheduledCampaignSendAllowed: vi.fn(),
+  assertBonusTokensResolvable: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
@@ -29,6 +30,7 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 
 vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.sendToQueue }));
 vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', () => ({
   assertScheduledCampaignSendAllowed: h.assertScheduledCampaignSendAllowed,
+  assertBonusTokensResolvable: h.assertBonusTokensResolvable,
 }));
 
 import { BadRequestError, ConflictError } from '@bike4mind/server-utils/utils/errors';
@@ -51,6 +53,7 @@ beforeEach(() => {
   h.transitionStatus.mockResolvedValue(true);
   h.sendToQueue.mockResolvedValue(undefined);
   h.assertScheduledCampaignSendAllowed.mockResolvedValue({ recipientCount: 3, internalOnly: false });
+  h.assertBonusTokensResolvable.mockResolvedValue(undefined);
 });
 
 describe('emailCampaignScheduler handler', () => {
@@ -141,6 +144,18 @@ describe('emailCampaignScheduler handler', () => {
       });
     }
   );
+
+  it('marks a due campaign failed, never claiming it, when a bonus token it uses no longer resolves', async () => {
+    h.findDueScheduledJobs.mockResolvedValue([job('bonus-gone'), job('ok')]);
+    h.assertBonusTokensResolvable.mockRejectedValueOnce(new BadRequestError('no bonus fills {{bonusEndsAt}}'));
+
+    await handler(undefined as never, context);
+
+    expect(h.assertBonusTokensResolvable).toHaveBeenCalledWith(expect.objectContaining({ id: 'bonus-gone' }));
+    expect(h.transitionStatus).toHaveBeenCalledWith('bonus-gone', 'scheduled', 'failed', updatedAt);
+    expect(h.claimScheduledForQueue).not.toHaveBeenCalledWith('bonus-gone', expect.anything());
+    expect(h.sendToQueue).toHaveBeenCalledTimes(1);
+  });
 
   it('leaves a campaign scheduled, with no write and no claim, when the checks error for a non-refusal reason', async () => {
     h.findDueScheduledJobs.mockResolvedValue([job('flaky')]);

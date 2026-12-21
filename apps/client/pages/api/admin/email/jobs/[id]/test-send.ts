@@ -5,7 +5,11 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertCampaignSendAllowed, campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import {
+  assertBonusTokensResolvable,
+  assertCampaignSendAllowed,
+  campaignSenderOf,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
 import { z } from 'zod';
 
 export const MAX_TEST_SEND_ADDRESSES = 10;
@@ -46,6 +50,13 @@ const handler = adminApi({
   if (!existingJob) {
     throw new NotFoundError('Job not found');
   }
+
+  await assertBonusTokensResolvable({
+    id,
+    templateId: existingJob.templateId,
+    subject: existingJob.subject,
+    variables: existingJob.variables,
+  });
 
   const sendCheck = await assertCampaignSendAllowed({
     jobId: id,

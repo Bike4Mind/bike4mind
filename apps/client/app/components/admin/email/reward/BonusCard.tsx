@@ -17,6 +17,7 @@ import {
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { InlineBar, StatusChip } from '../../shared';
 import type { CampaignBonus } from '@client/app/hooks/data/gearPromotions';
+import { browserTimeZone, formatCampaignShort, formatLocalEquivalent, sameOffsetAt } from '@bike4mind/common';
 import {
   VOICE_ACTION,
   MAX_CLAIM_GRACE_DAYS,
@@ -24,20 +25,30 @@ import {
   bonusLink,
   claimByOf,
   formatCredits,
-  formatDateTime,
   formatNumber,
   formatWindow,
+  instantOf,
   isEditable,
   isRunning,
   maxSpendOf,
   maxSpendWorking,
   statusOf,
+  timeZoneOptions,
   type BonusForm,
   type FieldErrors,
 } from './rewardModel';
 
 export const SEND_PERMISSION_REASON = 'Activating a bonus needs the email send permission.';
 export const SAVE_FIRST_REASON = 'Save the bonus before activating it.';
+export const ZONE_LOCKED_HELPER = "Time zone can't be changed once the bonus is active.";
+
+/** "= Sat Dec 26, 1:59 PM your time (GMT+8)", or null when the admin's zone keeps the same clock. */
+function localEquivalent(wallTime: string, timeZone: string): string | null {
+  const instant = instantOf(wallTime, timeZone);
+  if (!instant) return null;
+  const local = browserTimeZone();
+  return sameOffsetAt(instant, timeZone, local) ? null : `= ${formatLocalEquivalent(instant, local)}`;
+}
 
 /** A control the admin cannot use right now, with the reason on hover and focus. */
 function Gated({ reason, children }: { reason: string | null; children: (disabled: boolean) => ReactNode }) {
@@ -159,7 +170,7 @@ export function BonusCard({
     live.amount ? formatCredits(live.amount) : null,
     form.firstN.trim() ? `first ${formatNumber(Number(form.firstN))} people` : 'everyone who qualifies',
     !expanded && status === 'draft' && live.amount ? `max ${formatNumber(maxSpend)}` : null,
-    bonus ? formatWindow(bonus.startsAt, bonus.endsAt) : null,
+    bonus ? formatWindow(bonus.startsAt, bonus.endsAt, bonus.timeZone) : null,
   ].filter(Boolean);
 
   const activateReason = sendBlockedReason ?? (dirty || !bonus ? SAVE_FIRST_REASON : null);
@@ -360,6 +371,28 @@ export function BonusCard({
           )}
 
           <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+            <FormControl error={Boolean(errors.timeZone)} sx={{ gridColumn: '1 / -1' }}>
+              <FormLabel>Time zone</FormLabel>
+              <Select
+                value={form.timeZone}
+                disabled={!editable('timeZone')}
+                onChange={(_, value) => value && set('timeZone')(value)}
+                slotProps={{ button: { 'aria-label': 'Time zone' }, listbox: { sx: { maxHeight: '20rem' } } }}
+                data-testid="email-job-reward-timezone-select"
+              >
+                {timeZoneOptions(form.timeZone).map(option => (
+                  <Option key={option.value} value={option.value}>
+                    {option.label}
+                  </Option>
+                ))}
+              </Select>
+              <FormHelperText>
+                {errors.timeZone ??
+                  (isRunning(status) || status === 'ended'
+                    ? ZONE_LOCKED_HELPER
+                    : 'Starts, Ends and the claim deadline are in this zone.')}
+              </FormHelperText>
+            </FormControl>
             <FormControl error={Boolean(errors.startsAt)}>
               <FormLabel>Starts</FormLabel>
               <Input
@@ -374,6 +407,11 @@ export function BonusCard({
                   lockedHelper('startsAt') ??
                   (status === 'draft' ? 'Leave empty to start when the campaign is sent.' : null)}
               </FormHelperText>
+              {form.startsAt && localEquivalent(form.startsAt, form.timeZone) && (
+                <FormHelperText data-testid="email-job-reward-starts-local">
+                  {localEquivalent(form.startsAt, form.timeZone)}
+                </FormHelperText>
+              )}
             </FormControl>
             <FormControl error={Boolean(errors.endsAt)}>
               <FormLabel>Ends</FormLabel>
@@ -386,6 +424,11 @@ export function BonusCard({
               />
               {(errors.endsAt || isRunning(status)) && (
                 <FormHelperText>{errors.endsAt ?? `Can be extended while ${status}.`}</FormHelperText>
+              )}
+              {form.endsAt && localEquivalent(form.endsAt, form.timeZone) && (
+                <FormHelperText data-testid="email-job-reward-ends-local">
+                  {localEquivalent(form.endsAt, form.timeZone)}
+                </FormHelperText>
               )}
             </FormControl>
             <FormControl error={Boolean(errors.claimGraceDays)}>
@@ -410,7 +453,7 @@ export function BonusCard({
                   (() => {
                     const claimBy = claimByOf(form);
                     return claimBy
-                      ? `The call must end before Ends; claims are accepted until ${formatDateTime(claimBy)}.`
+                      ? `The call must end before Ends; claims are accepted until ${formatCampaignShort(claimBy, form.timeZone)}.`
                       : null;
                   })()}
               </FormHelperText>

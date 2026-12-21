@@ -5,6 +5,7 @@ import { createMocks } from 'node-mocks-http';
 type RouteFn = (req: unknown, res: unknown) => unknown;
 
 const h = vi.hoisted(() => ({
+  assertBonusTokens: vi.fn(),
   findById: vi.fn(),
   claimForSending: vi.fn(),
   claimForStart: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
 }));
 vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/email/campaignSendSafeguards')>()),
+  assertBonusTokensResolvable: h.assertBonusTokens,
   assertCampaignSendAllowed: h.assertCampaignSendAllowed,
 }));
 

@@ -481,6 +481,8 @@ export interface PreviewForUserResponse {
     name?: string;
     type: 'user' | 'subscriber';
   };
+  /** {{bonusEndsAt}} / {{bonusClaimBy}} tokens no bonus on the campaign fills; sending is refused while any remain. */
+  unresolvedTokens?: string[];
 }
 
 export const usePreviewForUser = (params: PreviewForUserParams | null) => {

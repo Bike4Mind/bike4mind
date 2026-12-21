@@ -15,15 +15,19 @@ describe('emailJobVariablesSchema', () => {
     expect(emailJobVariablesSchema.safeParse({ [key]: 'v' }).success).toBe(false);
   });
 
-  it.each(['userName', 'userEmail', 'appName', 'date', 'unsubscribeUrl', 'preferencesUrl'])(
-    'rejects the reserved key %j',
-    key => {
-      expect(emailJobVariablesSchema.safeParse({ [key]: 'v' }).success).toBe(false);
-      expect(emailComputedVariablesSchema.safeParse([{ key, kind: 'offerEndsAt', offsetHours: 1 }]).success).toBe(
-        false
-      );
-    }
-  );
+  it.each([
+    'userName',
+    'userEmail',
+    'appName',
+    'date',
+    'unsubscribeUrl',
+    'preferencesUrl',
+    'bonusEndsAt',
+    'bonusClaimBy',
+  ])('rejects the reserved key %j', key => {
+    expect(emailJobVariablesSchema.safeParse({ [key]: 'v' }).success).toBe(false);
+    expect(emailComputedVariablesSchema.safeParse([{ key, kind: 'offerEndsAt', offsetHours: 1 }]).success).toBe(false);
+  });
 
   it('rejects non-object bodies, non-string values and oversized values', () => {
     expect(emailJobVariablesSchema.safeParse([]).success).toBe(false);
