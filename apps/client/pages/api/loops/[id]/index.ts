@@ -1,7 +1,6 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import {
-  adminSettingsRepository,
   agentExecutionRepository,
   loopDirectiveRepository,
   loopEventRepository,
@@ -26,11 +25,10 @@ const WAITING_ON_CHILDREN: readonly string[] = ['awaiting_subagent', 'awaiting_d
 
 /**
  * Whether a run of the loop may still be working. Lanes the scheduler would fold (terminal or stale, as in
- * apps/workers/src/cron/loopScheduler.ts reconcileRun) do not count, nor does anything while EnableLoops is
- * off, since the scheduler then never folds them and the loop could not be deleted at all.
+ * apps/workers/src/cron/loopScheduler.ts reconcileRun) do not count. Independent of EnableLoops: a lane keeps
+ * running with the flag off, and goes stale on its own if it dies.
  */
 async function hasLiveRuns(loop: ILoop, userId: string): Promise<boolean> {
-  if ((await adminSettingsRepository.getSettingsValue('EnableLoops')) !== true) return false;
   const laneIds = loop.activeExecutionIds ?? [];
   const lanes = laneIds.length > 0 ? await agentExecutionRepository.find({ _id: { $in: laneIds } }) : [];
   const now = Date.now();
@@ -75,6 +73,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
       body: req.body as LoopConfigBody,
       userId: req.user!.id,
       logger: req.logger,
+      user: req.user!,
       by: 'owner',
     });
     res.json(loop);

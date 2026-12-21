@@ -89,6 +89,7 @@ const executions = vi.hoisted(() => ({
   listLoopRunsSince: vi.fn(),
   find: vi.fn(),
 }));
+const sessions = vi.hoisted(() => ({ delete: vi.fn() }));
 const users = vi.hoisted(() => ({ findById: vi.fn(), setLoopsDailyCredits: vi.fn() }));
 const presence = vi.hoisted(() => ({ findByUserId: vi.fn() }));
 const agents = vi.hoisted(() => ({ findById: vi.fn() }));
@@ -103,6 +104,7 @@ vi.mock('@bike4mind/database', () => ({
   loopRunnerPresenceRepository: presence,
   agentRepository: agents,
   skillRepository: skills,
+  sessionRepository: sessions,
   apiKeyRepository: {},
   adminSettingsRepository: {
     getSettingsValue: async (key: string) => settings[key as keyof typeof settings],
@@ -214,7 +216,13 @@ beforeEach(() => {
   directives.listToLoop.mockResolvedValue([]);
   executions.listLoopRunsSince.mockResolvedValue({ runs: [], truncated: false });
   tickets.listForLoopStats.mockResolvedValue({ items: [], truncated: false });
-  getCallerModelList.mockResolvedValue({ models: [] });
+  getCallerModelList.mockResolvedValue({
+    models: ['m1', 'm2', 'm3', 'cheap', 'strong', 'stage-strong', 'other', 'huge', 'claude-x'].map(id => ({
+      id,
+      type: 'text',
+    })),
+  });
+  sessions.delete.mockResolvedValue(undefined);
   resolveToolAvailability.mockResolvedValue({});
   loopAdmission.mockResolvedValue({ ok: true });
   p2RunsLeft.mockResolvedValue(Infinity);
@@ -316,7 +324,45 @@ describe('POST /api/loops', () => {
     expect(repo.create).not.toHaveBeenCalled();
   });
 
+  it('rolls the loop and its notebook back when parallel creates overshoot the cap', async () => {
+    repo.countForUser.mockResolvedValueOnce(LOOPS_PER_USER_MAX - 1).mockResolvedValueOnce(LOOPS_PER_USER_MAX + 1);
+    repo.deleteForUser.mockResolvedValue(true);
+    await expect(call('collection', 'post', { body: validBody }).result).rejects.toThrow(/At most/);
+    expect(repo.deleteForUser).toHaveBeenCalledWith(OID, 'u1');
+    expect(sessions.delete).toHaveBeenCalledWith('s-new');
+  });
+
+  it('rejects a model the caller cannot chat with, before creating the notebook', async () => {
+    getCallerModelList.mockResolvedValue({ models: [{ id: 'claude-x', type: 'text' }] });
+    await expect(call('collection', 'post', { body: { ...validBody, model: 'nope' } }).result).rejects.toMatchObject({
+      statusCode: 400,
+    });
+    expect(getOrCreateSession).not.toHaveBeenCalled();
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a built-in tool the caller is not offered', async () => {
+    resolveToolAvailability.mockResolvedValue({ web_search: false });
+    await expect(
+      call('collection', 'post', { body: { ...validBody, tools: ['web_search'] } }).result
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects a bad stage model on PATCH', async () => {
+    getCallerModelList.mockResolvedValue({ models: [{ id: 'claude-x', type: 'text' }] });
+    repo.findByIdAndUserId.mockResolvedValue(loop());
+    await expect(
+      call('item', 'patch', {
+        query: { id: OID },
+        body: { stageConfig: [{ stage: 'todo', model: 'nope' }] },
+      }).result
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(repo.updateForUser).not.toHaveBeenCalled();
+  });
+
   it('keeps an explicit model', async () => {
+    getCallerModelList.mockResolvedValue({ models: [{ id: 'claude-x', type: 'text' }] });
     await call('collection', 'post', { body: { ...validBody, model: 'claude-x' } }).result;
     expect(resolveDefaultChatModel).not.toHaveBeenCalled();
     expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ model: 'claude-x' }));
@@ -824,14 +870,13 @@ describe('DELETE /api/loops/:id', () => {
     expect(repo.deleteForUser).not.toHaveBeenCalled();
   });
 
-  it('deletes a loop with a lane in progress while EnableLoops is off', async () => {
+  it('is a 409 while a lane is in progress, with EnableLoops off too', async () => {
     settings.EnableLoops = false;
     repo.findByIdAndUserId.mockResolvedValue(loop({ activeExecutionIds: ['e1'] }));
-    tickets.listForLoop.mockResolvedValue([{ id: 't1', status: 'in_progress', executionId: 'e1' }]);
-    repo.deleteForUser.mockResolvedValue(true);
-    const { res, result } = call('item', 'delete', { query: { id: OID } });
-    await result;
-    expect(res._getStatusCode()).toBe(204);
+    executions.find.mockResolvedValue([{ id: 'e1', status: 'running', updatedAt: new Date() }]);
+    tickets.listForLoop.mockResolvedValue([]);
+    await expect(call('item', 'delete', { query: { id: OID } }).result).rejects.toMatchObject({ statusCode: 409 });
+    expect(repo.deleteForUser).not.toHaveBeenCalled();
   });
 
   it('deletes a loop whose lanes are all finished or stale', async () => {

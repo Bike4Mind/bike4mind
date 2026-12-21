@@ -4,6 +4,7 @@ import {
   adminSettingsRepository,
   agentExecutionRepository,
   loopRepository,
+  sessionRepository,
   workItemRepository,
 } from '@bike4mind/database';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
@@ -12,6 +13,7 @@ import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { verifyOrgMembership } from '@bike4mind/server-utils/utils/orgAccess';
 import { resolveDefaultChatModel } from '@server/utils/chatCompletionDefaults';
 import { getOrCreateSession } from '@bike4mind/server-utils/managers/sessionCrud';
+import { assertLoopRunnable } from '@server/utils/loopConfig';
 import {
   assertLoopsEnabled,
   LOOP_RATE_LIMIT,
@@ -101,7 +103,8 @@ const handler = baseApi({ auth: 'jwtOnly' })
     await validateLoopAgentsAndSkills({ userId: req.user!.id, organizationId }, agentId, stageConfig ?? []);
 
     // Same default as POST /api/v1/agent-executions, resolved once so every run uses the same model.
-    let model = body.model === undefined ? undefined : validateLoopModel(body.model);
+    const validatedModel = body.model === undefined ? undefined : validateLoopModel(body.model);
+    let model = validatedModel;
     if (!model) {
       const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
       const resolved = await resolveDefaultChatModel({
@@ -111,6 +114,16 @@ const handler = baseApi({ auth: 'jwtOnly' })
       });
       model = resolved.model;
     }
+
+    await assertLoopRunnable(req.user!, req.logger, {
+      models: [
+        validatedModel,
+        policy.triageModel as string | undefined,
+        policy.escalationModel as string | undefined,
+        ...(stageConfig ?? []).flatMap(config => [config.model, config.escalationModel]),
+      ],
+      tools: [...tools, ...(stageConfig ?? []).flatMap(config => config.tools ?? [])],
+    });
 
     const { sessionId } = await getOrCreateSession({ sessionName: name, user: req.user!, logger: req.logger });
 
@@ -135,6 +148,15 @@ const handler = baseApi({ auth: 'jwtOnly' })
       ...policy,
       status: 'draft',
     } as Omit<ILoop, 'id' | 'createdAt' | 'updatedAt'>);
+
+    // Concurrent POSTs can all pass the count above; the count after the write catches the overshoot.
+    if ((await loopRepository.countForUser(req.user!.id)) > LOOPS_PER_USER_MAX) {
+      await loopRepository.deleteForUser(created.id, req.user!.id);
+      await sessionRepository
+        .delete(sessionId)
+        .catch(error => req.logger.warn('[Loops] Could not remove a notebook', { sessionId, error }));
+      throw new BadRequestError(`At most ${LOOPS_PER_USER_MAX} loops per user; delete one to create another`);
+    }
 
     // The same shape the list returns, so a new loop reads like any other (nothing spent yet).
     const response: ILoopWithUsage = { ...created, creditsUsed: 0, creditsToday: 0, blockedTickets: 0 };

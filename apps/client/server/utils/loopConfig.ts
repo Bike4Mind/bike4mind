@@ -1,16 +1,18 @@
 import isEqual from 'lodash/isEqual';
 import {
+  B4MLLMToolsList,
   LOOP_VERSIONED_FIELDS,
   stageConfigOf,
   type ILoop,
   type ILoopStageConfig,
   type ILoopConfigChange,
+  type IUserDocument,
   type LoopConfigChangeBy,
   type LoopVersionedField,
 } from '@bike4mind/common';
-import { loopEventRepository, loopRepository } from '@bike4mind/database';
+import { adminSettingsRepository, apiKeyRepository, loopEventRepository, loopRepository } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
-import { ConflictError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, ServiceUnavailableError } from '@bike4mind/server-utils/utils/errors';
 import { requestLoopDispatch } from '@bike4mind/server-utils/utils/loopDispatch';
 import { makeDueIfReady } from '@bike4mind/server-utils/utils/loopTickets';
 import { loopConfigChangeSummary } from './loopConfigSummary';
@@ -85,6 +87,43 @@ export function loopMatches(loop: Partial<ILoop>, values: Partial<Record<LoopVer
   });
 }
 
+interface LoopRunInputs {
+  models: Array<string | undefined | null>;
+  tools: Array<string | undefined | null>;
+}
+
+/**
+ * Rejects at save a model the owner cannot chat with, or a built-in tool they cannot be offered, which would
+ * otherwise fail every scheduled run. Tools outside the built-in list (MCP, agent-defined) are not checked.
+ */
+export async function assertLoopRunnable(user: IUserDocument, logger: Logger, inputs: LoopRunInputs): Promise<void> {
+  const models = [...new Set(inputs.models.filter((id): id is string => !!id))];
+  const builtinTools = [...new Set(inputs.tools.filter((id): id is string => !!id))].filter(tool =>
+    (B4MLLMToolsList as string[]).includes(tool)
+  );
+  if (models.length > 0) {
+    // Lazy: callerModelList pulls in the entitlements and billing graph, which most importers do not need.
+    const { getCallerModelList } = await import('@server/utils/callerModelList');
+    const catalog = (await getCallerModelList(user, logger)).models;
+    if (catalog.length === 0) throw new ServiceUnavailableError('Model catalog is unavailable; try again shortly');
+    for (const id of models) {
+      if (!catalog.some(model => model.id === id && model.type === 'text')) {
+        throw new BadRequestError(`Model is not available: ${id}`);
+      }
+    }
+  }
+  if (builtinTools.length > 0) {
+    const { isToolOfferable, resolveToolAvailability } = await import('@bike4mind/services/llm/toolAvailability');
+    const availability = await resolveToolAvailability(
+      user.id,
+      { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository } },
+      { logger }
+    );
+    const unavailable = builtinTools.find(tool => !isToolOfferable(tool, availability));
+    if (unavailable) throw new BadRequestError(`Tool is not available: ${unavailable}`);
+  }
+}
+
 /** The model a stage runs on before any escalation. */
 export const stageModelOf = (loop: Pick<ILoop, 'model' | 'stageConfig'>, stage: string): string =>
   stageConfigOf(loop, stage).model ?? loop.model;
@@ -94,6 +133,8 @@ export interface ApplyLoopConfigPatchInput {
   body: LoopConfigBody;
   userId: string;
   logger: Logger;
+  /** When given, new or changed models and tools are checked against what this user can run (the owner PATCH). */
+  user?: IUserDocument;
   by: LoopConfigChangeBy;
   suggestionKey?: string;
   /** Server-built fields written with the patch, unvalidated (the coach trial). Never from a request body. */
@@ -114,6 +155,7 @@ export async function applyLoopConfigPatch({
   body,
   userId,
   logger,
+  user,
   by,
   suggestionKey,
   extraPatch,
@@ -171,6 +213,31 @@ export async function applyLoopConfigPatch({
     changedStageConfig
   );
   Object.assign(patch, validateLoopPriorityPolicy(body as Record<string, unknown>));
+  if (user) {
+    const priorStages = existing.stageConfig ?? [];
+    const changedStages = ((patch.stageConfig as ILoopStageConfig[] | null | undefined) ?? []).map(config => ({
+      config,
+      before: priorStages.find(prior => prior.stage === config.stage),
+    }));
+    const changed = <T>(next: T | undefined | null, prior: T | undefined | null) => (next !== prior ? next : undefined);
+    await assertLoopRunnable(user, logger, {
+      models: [
+        changed(patch.model as string | undefined, existing.model),
+        changed(patch.triageModel as string | undefined | null, existing.triageModel),
+        changed(patch.escalationModel as string | undefined | null, existing.escalationModel),
+        ...changedStages.flatMap(({ config, before }) => [
+          changed(config.model, before?.model),
+          changed(config.escalationModel, before?.escalationModel),
+        ]),
+      ],
+      tools: [
+        ...((patch.tools as string[] | undefined)?.filter(tool => !existing.tools?.includes(tool)) ?? []),
+        ...changedStages.flatMap(
+          ({ config, before }) => config.tools?.filter(tool => !before?.tools?.includes(tool)) ?? []
+        ),
+      ],
+    });
+  }
   const now = new Date();
   const wakeMode =
     patch.wakeMode === undefined ? existing.wakeMode : ((patch.wakeMode as ILoop['wakeMode']) ?? undefined);
