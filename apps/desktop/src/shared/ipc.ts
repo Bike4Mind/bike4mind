@@ -6,6 +6,7 @@ import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
+import type { AccountFilesApi } from './accountFiles';
 import type { DictationApi } from './dictation';
 import type { BobApi } from './bob';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
@@ -149,7 +150,7 @@ import type {
   TerminalInfo,
   TerminalsChangedEvent,
 } from './terminal';
-import type { UpdateInstallResult, UpdateState } from './update';
+import type { UpdateCheckResult, UpdateInstallResult, UpdateState } from './update';
 import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
@@ -238,6 +239,19 @@ export const IPC_CHANNELS = {
   libraryPage: 'library:page',
   libraryMedia: 'library:media',
   libraryLocate: 'library:locate',
+  accountFilesList: 'files:list',
+  accountFilesGet: 'files:get',
+  accountFilesPreview: 'files:preview',
+  accountFilesRename: 'files:rename',
+  accountFilesDelete: 'files:delete',
+  accountFilesBulkDelete: 'files:bulk-delete',
+  accountFilesDownload: 'files:download',
+  accountFilesDownloadMany: 'files:download-many',
+  accountFilesReveal: 'files:reveal',
+  accountFilesOpen: 'files:open',
+  accountFilesUpload: 'files:upload',
+  accountFilesCancelUpload: 'files:cancel-upload',
+  accountFilesUploadProgress: 'files:upload-progress',
   dictationRequestAccess: 'dictation:request-access',
   dictationOpenSettings: 'dictation:open-settings',
   dictationTranscribe: 'dictation:transcribe',
@@ -979,6 +993,7 @@ export interface DesktopApi {
   studio: StudioApi;
   host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
+  accountFiles: AccountFilesApi;
   dictation: DictationApi;
   bob: BobApi;
   productions: ProductionsApi & ProductionsEditingApi;
@@ -1003,8 +1018,11 @@ export interface DesktopApi {
   setTheme(mode: 'light' | 'dark' | 'system', backgroundColor: string): Promise<void>;
   update: {
     getState(): Promise<UpdateState>;
-    /** Resolves when the check finishes; the OUTCOME arrives on onStateChanged. */
-    check(): Promise<void>;
+    /**
+     * Resolves when the check finishes, with whether it reached the feed. What the feed said
+     * arrives on onStateChanged.
+     */
+    check(): Promise<UpdateCheckResult>;
     download(): Promise<void>;
     /** Hide the "update available" notice for this version only. Arrives back on onStateChanged. */
     dismiss(version: string): Promise<void>;

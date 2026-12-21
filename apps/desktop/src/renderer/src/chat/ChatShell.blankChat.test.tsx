@@ -17,6 +17,7 @@ import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY_STATE_ATTRIBUTE, useAmbientGlowPreference } from '../ambientGlow';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { resetCreationToolsCache } from './useCreationTools';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';

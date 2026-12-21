@@ -1107,6 +1107,18 @@ export interface ISession {
    * Absent for a hold billed by connected time alone.
    */
   voiceMinimumCredits?: number;
+
+  /**
+   * Latest point the open voice hold's billing starts, connect beat or not; set and cleared with
+   * voiceHoldUserId. Absent for a hold billed from its first connect signal alone.
+   */
+  voiceConnectBy?: Date;
+
+  /**
+   * The open voice call's lease id in the platform call cap (voiceCallCapacity.ts), set and cleared
+   * with voiceHoldUserId, so ending the call frees its own slot. Absent when no cap applied.
+   */
+  voiceCallSlotId?: string;
 }
 
 ///////////

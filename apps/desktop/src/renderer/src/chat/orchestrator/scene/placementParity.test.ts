@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import type { AgentState } from '@shared/agentState';
 import { placeAgents, placementMap, type PlacedAgent, type Placement, type PlacementMap } from './placement';

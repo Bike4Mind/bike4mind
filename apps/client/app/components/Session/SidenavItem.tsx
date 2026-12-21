@@ -1017,7 +1017,7 @@ const SessionSidenavItem: FC<{
         data-testid="confirm-delete-modal"
         open={openDeleteModal}
         title={t('notebooks.delete')}
-        description={t('notebooks.delete_confirm', { name: displayName })}
+        description={t('notebooks.delete_confirm', { name: displayName, interpolation: { escapeValue: false } })}
         onGoForward={handleDeleteSessionConfirm}
         onGoBackward={handleDeleteSessionCancel}
         forwardButtonText="Delete"

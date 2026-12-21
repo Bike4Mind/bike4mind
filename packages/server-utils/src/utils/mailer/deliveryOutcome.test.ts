@@ -53,8 +53,20 @@ describe('recordEmailDeliveryOutcome', () => {
     expect(mocks.logError).toHaveBeenCalledWith(expect.stringContaining('incidentAlert inc-1: db down'));
   });
 
-  it('resolves when the recount throws', async () => {
-    mocks.reconcile.mockRejectedValue(new Error('db down'));
-    await expect(recordEmailDeliveryOutcome(ref, ok)).resolves.toBeUndefined();
+  it('surfaces a required outcome write failure without running a recount', async () => {
+    const unavailable = new Error('db down');
+    mocks.record.mockRejectedValueOnce(unavailable);
+    await expect(
+      recordEmailDeliveryOutcome(ref, { ok: false, error: 'unsent' }, { requirePersistence: true })
+    ).rejects.toBe(unavailable);
+    expect(mocks.reconcile).not.toHaveBeenCalled();
+  });
+
+  it('keeps a saved outcome final when the recount throws', async () => {
+    mocks.reconcile.mockRejectedValueOnce(new Error('db down'));
+    await expect(
+      recordEmailDeliveryOutcome(ref, { ok: false, error: 'unsent' }, { requirePersistence: true })
+    ).resolves.toBeUndefined();
+    expect(mocks.logError).toHaveBeenCalledWith(expect.stringContaining('recount failed for email job job-1'));
   });
 });

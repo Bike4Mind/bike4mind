@@ -7,6 +7,7 @@ import { campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafe
 import {
   ActivateGearPromotionSchema,
   promotionChanges,
+  recountGearPromotion,
   transitionGearPromotion,
   type PromotionChange,
   type PromotionTransition,
@@ -69,6 +70,26 @@ export const promotionTransitionHandler = (transition: PromotionTransition) => a
     id: String(after._id ?? after.id),
     key: after.key,
     status: after.status,
+    maxSpend: after.pool.maxCredits ?? null,
+  });
+};
+
+/** The POST handler of the recount route: re-counts a running bonus's max spend on the typed confirmation. */
+export const promotionRecountHandler = async (req: Request, res: Response) => {
+  const { id } = req.query as { id: string };
+  const { confirmMaxSpend } = parseBody(ActivateGearPromotionSchema, req.body);
+  const { after } = await recountGearPromotion({
+    id,
+    sender: campaignSenderOf(req),
+    confirmMaxSpend,
+    audit: change =>
+      auditPromotionChange(req, 'settings.gear_promotion.max_spend_recounted', 're-counted max spend of', change),
+  });
+  return res.json({
+    id: String(after._id ?? after.id),
+    key: after.key,
+    status: after.status,
+    recipients: after.pool.recipients ?? null,
     maxSpend: after.pool.maxCredits ?? null,
   });
 };

@@ -97,8 +97,9 @@ export function captureProjectPage(options: {
   folder: string;
   pagePath: string;
   aspectRatio: StudioOutputAspectRatio;
-  /** Tests shorten it. */
+  /** Tests shorten these. */
   timeoutMs?: number;
+  settleMs?: number;
 }): Promise<Buffer[]> {
   const run = queue.then(() => capture(options));
   queue = run.catch(() => undefined);
@@ -110,6 +111,7 @@ async function capture(options: {
   pagePath: string;
   aspectRatio: StudioOutputAspectRatio;
   timeoutMs?: number;
+  settleMs?: number;
 }): Promise<Buffer[]> {
   const { root, page } = await resolveCapturePage(options.folder, options.pagePath);
   const captureSession = session.fromPartition(PARTITION, { cache: false });
@@ -142,7 +144,7 @@ async function capture(options: {
   window.webContents.on('will-navigate', event => event.preventDefault());
   try {
     return await within(
-      shoot(window, page, size),
+      shoot(window, page, size, options.settleMs ?? SETTLE_MS),
       options.timeoutMs ?? CAPTURE_TIMEOUT_MS,
       'The page took too long to capture.'
     );
@@ -152,9 +154,14 @@ async function capture(options: {
   }
 }
 
-async function shoot(window: BrowserWindow, page: string, size: { width: number; height: number }): Promise<Buffer[]> {
+async function shoot(
+  window: BrowserWindow,
+  page: string,
+  size: { width: number; height: number },
+  settleMs: number
+): Promise<Buffer[]> {
   await within(window.loadURL(pathToFileURL(page).toString()), LOAD_TIMEOUT_MS, 'The page took too long to load.');
-  await delay(SETTLE_MS);
+  await delay(settleMs);
   const scrollHeight: unknown = await window.webContents.executeJavaScript(
     'document.documentElement.scrollHeight',
     true
@@ -166,7 +173,7 @@ async function shoot(window: BrowserWindow, page: string, size: { width: number;
     // A section mostly past the end of the page would repeat the last one.
     if (index > 0 && top + size.height / 3 >= pageHeight) break;
     await window.webContents.executeJavaScript(`window.scrollTo(0, ${top})`, true);
-    await delay(SETTLE_MS);
+    await delay(settleMs);
     const image = await window.webContents.capturePage(undefined, { stayHidden: true });
     if (!image.isEmpty()) stills.push(image.toPNG());
   }

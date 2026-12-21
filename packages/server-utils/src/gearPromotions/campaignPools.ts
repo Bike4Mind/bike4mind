@@ -31,14 +31,19 @@ export const poolMaxCreditsFor = (
  * Re-caps every bonus on a sent campaign from the people it actually reached. Called when a send run
  * completes (reconcileEmailJob). A cap never drops below what a bonus has already granted.
  *
- * No person is behind this write, so it only ever lowers a running bonus's cap: the cap a person
- * confirmed at activation (and the platform ceiling checked then) stays the most it can pay. A draft
- * takes the delivered count as is; activation confirms it.
+ * Only a campaign that has reached a real recipient is re-capped: a test run completes the job too,
+ * but reaches no one who can claim, and its count of 0 is not the campaign's audience.
+ *
+ * No person is behind this write, so a running bonus's cap never rises above the cap a person
+ * confirmed (activation, an admin edit, the admin recount), which the platform ceiling was checked
+ * against. Below that it follows the delivered count, so a later run can restore it. A draft takes
+ * the delivered count as is; activation confirms it.
  */
 export async function recomputeCampaignPools(campaignRef: CampaignRef): Promise<void> {
   if (campaignRef.channel !== 'email') return;
   const promotions = (await gearPromotionRepository.listByCampaign(campaignRef)).filter(p => p.status !== 'ended');
   if (promotions.length === 0) return;
+  if (!(await emailSendAttemptRepository.hasDeliveredToRealRecipients(campaignRef.id))) return;
   const recipients = await emailSendAttemptRepository.countDeliveredUsers(campaignRef.id);
   for (const promotion of promotions) {
     if (promotionCredits(promotion) === 0) continue;

@@ -131,6 +131,8 @@ export class DependencyInstaller {
     const plan = await planInstall(request.workingDirectory);
     if (!plan) return;
 
+    // No wakeOnExit: it would cost a wake turn in most new worktree sessions and show the agent
+    // as Waiting (BackgroundProcessRegistry.wakingJobs). promptLines must not promise a wake.
     const info = await this.registry.start({
       sessionId: request.sessionId,
       command: plan.command,
@@ -174,11 +176,13 @@ function describe(
   if (info.status === 'running') {
     return [
       `Dependencies are installing in the background (${handle}). Do not poll it with bash_output`,
-      'in a loop: you are told automatically when it finishes. Do not start another install.',
+      'in a loop: this note changes when it finishes. Do not start another install.',
       'Do work that does not need node_modules first. Once a step needs them, block on the install',
       `with one bash_output call: id="${install.processId}", wait_seconds=${MAX_WAIT_SECONDS}.`,
-      // A spawned agent's turn ending counts as the agent finishing, so it cannot wait by ending it.
-      ...(spawned ? ['Never end your turn to wait for it: that reports you as finished. Wait with bash_output.'] : []),
+      // Started without wakeOnExit (see DependencyInstaller.start), so ending the turn never comes back.
+      spawned
+        ? 'Never end your turn to wait for it: that reports you as finished. Wait with bash_output.'
+        : 'Never end your turn to wait for it: nothing wakes you when it finishes. Wait with bash_output.',
     ];
   }
   if (info.status === 'killed') return [];

@@ -31,6 +31,10 @@ vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({
   creditTransactionRepository: { createTransaction },
 }));
 vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: { record: vi.fn() } }));
+// Written inside the settlement transaction, so an unmocked write would fail the settle.
+vi.mock('@bike4mind/database/models/billing/VoiceCallModel', () => ({
+  voiceCallRepository: { recordEnded: vi.fn(async () => undefined) },
+}));
 vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({ newAccountSpendCapAdapters: {} }));
 vi.mock('@bike4mind/observability', () => ({
   Logger: class {

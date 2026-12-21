@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   assertRealtimeAgentReady,
+  assertVoiceAgentCallLengthCapped,
   mintRealtimeConversationToken,
   RealtimeAgentNotReadyError,
   resetRealtimeAgentChecks,
@@ -118,6 +119,16 @@ describe('assertRealtimeAgentReady', () => {
   it('refuses an agent the key cannot read', async () => {
     const fetchImpl = vi.fn().mockResolvedValue(json({}, 404));
     await expect(assertRealtimeAgentReady('key', 'agent-1', fetchImpl)).rejects.toThrow('status 404');
+    await expect(assertRealtimeAgentReady('key', 'agent-1', fetchImpl)).rejects.toBeInstanceOf(
+      RealtimeAgentNotReadyError
+    );
+  });
+
+  it.each([429, 500, 503])('reports a provider %i as the provider failing, not as our configuration', async status => {
+    const fetchImpl = vi.fn().mockResolvedValue(json({}, status));
+    const check = assertRealtimeAgentReady('key', 'agent-1', fetchImpl);
+    await expect(check).rejects.toThrow(`status ${status}`);
+    await expect(check).rejects.not.toBeInstanceOf(RealtimeAgentNotReadyError);
   });
 
   it('remembers a pass for ten minutes and never a refusal', async () => {
@@ -154,5 +165,37 @@ describe('mintRealtimeConversationToken', () => {
     await expect(mintRealtimeConversationToken('key', 'a', vi.fn().mockResolvedValue(json({})))).rejects.toThrow(
       'missing token'
     );
+  });
+});
+
+describe('assertVoiceAgentCallLengthCapped', () => {
+  beforeEach(() => resetRealtimeAgentChecks());
+
+  it('passes a Voice v2 agent capped at the hold length, whatever its voice mode', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(json(readyAgent({ realtime: null, auth: false })));
+    await expect(assertVoiceAgentCallLengthCapped('key', 'agent-2', fetchImpl)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['an uncapped agent', { conversation_config: {} }],
+    ['an agent capped past the hold', readyAgent({ maxDuration: 301 })],
+  ])('refuses %s', async (_label, agent) => {
+    const fetchImpl = vi.fn().mockResolvedValue(json(agent));
+    await expect(assertVoiceAgentCallLengthCapped('key', 'agent-2', fetchImpl)).rejects.toBeInstanceOf(
+      RealtimeAgentNotReadyError
+    );
+  });
+
+  it('remembers a pass for ten minutes and never a refusal', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(json(readyAgent({ maxDuration: 900 })))
+      .mockResolvedValue(json(readyAgent()));
+    await expect(assertVoiceAgentCallLengthCapped('key', 'agent-2', fetchImpl, 0)).rejects.toThrow();
+    await assertVoiceAgentCallLengthCapped('key', 'agent-2', fetchImpl, 1);
+    await assertVoiceAgentCallLengthCapped('key', 'agent-2', fetchImpl, 10 * 60 * 1000);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    await assertVoiceAgentCallLengthCapped('key', 'agent-2', fetchImpl, 10 * 60 * 1000 + 1);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 });

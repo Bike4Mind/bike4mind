@@ -13,6 +13,11 @@ const CSV_HEADERS = [
   'Created At',
   'Is Admin',
   'Is Banned',
+  'Email Verified',
+  'Last Active',
+  'First Value',
+  'Is Internal',
+  'Is Synthetic',
 ];
 
 /** One row of GET /api/admin/users/export (exportAdminUsers), as JSON. */
@@ -26,7 +31,14 @@ type ExportedUser = {
   createdAt?: string;
   isAdmin?: boolean;
   isBanned?: boolean;
+  emailVerified?: boolean;
+  lastActiveAt?: string | null;
+  firstValueAt?: string | null;
+  isInternal?: boolean;
+  isSynthetic?: boolean;
 };
+
+const isoOrEmpty = (value: string | null | undefined) => (value ? new Date(value).toISOString() : '');
 
 /**
  * Downloads every user the filter matches as CSV. Resolves with whether the server stopped at its
@@ -47,6 +59,11 @@ export const exportUsersCsv = async (filter: AdminUsersFilter): Promise<{ trunca
     user.createdAt,
     user.isAdmin ? 'Yes' : 'No',
     user.isBanned ? 'Yes' : 'No',
+    user.emailVerified ? 'Yes' : 'No',
+    isoOrEmpty(user.lastActiveAt),
+    isoOrEmpty(user.firstValueAt),
+    user.isInternal ? 'Yes' : 'No',
+    user.isSynthetic ? 'Yes' : 'No',
   ]);
   downloadData(toCsv([CSV_HEADERS, ...rows]), 'users.csv', 'text/csv;charset=utf-8;');
   return { truncated: data.truncated };
