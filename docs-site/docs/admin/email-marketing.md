@@ -66,6 +66,10 @@ Click a variable chip under **Available Variables** to copy it to your clipboard
 | `{{date}}` | Current date |
 | `{{unsubscribeUrl}}` | Unsubscribe link (the editor marks it as required for marketing emails) |
 | `{{preferencesUrl}}` | Link to the email preferences page, where the recipient picks which categories to get. It is the same page as `{{unsubscribeUrl}}`. |
+| `{{bonusEndsAt}}` | When the campaign's first bonus ends, in the bonus's time zone, for example `Monday, December 21, 2026, 12:00 PM CT`. `{{bonusEndsAt:<key>}}` names a bonus by its key. |
+| `{{bonusClaimBy}}` | The last moment the campaign's first bonus can be claimed (its end plus the claim grace days), in the same format. `{{bonusClaimBy:<key>}}` names a bonus by its key. |
+
+The two bonus variables are filled only in a campaign that has a bonus: a template's own test email and preview leave them as written. When a campaign's content uses one that none of its bonuses fills, the campaign preview lists it and sending, scheduling and test sends are refused until the bonus is added or the variable removed.
 
 The template preview fills these with sample values. Each recipient's own values are filled in when the campaign is sent, so these names cannot be used as campaign variables (see [Content](#content)).
 

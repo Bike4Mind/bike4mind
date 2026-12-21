@@ -149,6 +149,13 @@ export default function EmailRecipientPreview({
         </Box>
       ) : (
         <Stack spacing={1.5} sx={{ p: 2, flex: 1, minHeight: 0 }}>
+          {preview.data.unresolvedTokens && preview.data.unresolvedTokens.length > 0 && (
+            <Alert size="sm" color="warning" data-testid="email-compose-unresolved-tokens">
+              {preview.data.unresolvedTokens.join(', ')} {preview.data.unresolvedTokens.length === 1 ? 'has' : 'have'}{' '}
+              no bonus to fill {preview.data.unresolvedTokens.length === 1 ? 'it' : 'them'}. Add the bonus in Reward or
+              remove the token; the campaign cannot be sent until then.
+            </Alert>
+          )}
           <Box>
             <Typography level="body-xs" sx={{ color: 'neutral.500' }}>
               Subject

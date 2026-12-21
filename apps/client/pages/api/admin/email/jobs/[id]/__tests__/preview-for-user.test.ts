@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   findTemplate: vi.fn(),
   findUser: vi.fn(),
   findSubscriber: vi.fn(),
+  bonusVariables: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -22,10 +23,10 @@ vi.mock('@server/middlewares/adminApi', () => ({
     return chain;
   },
 }));
-// Bonus links come from the campaign's gear promotions; none here.
-vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', () => ({
-  gearLinkVariables: vi.fn().mockResolvedValue({}),
-  resolveUnknownGearLinks: (source: string) => source,
+// Bonus links and deadlines come from the campaign's gear promotions; none unless a test sets them.
+vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/gearPromotions/campaignPools')>()),
+  campaignBonusVariables: h.bonusVariables,
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -49,6 +50,7 @@ describe('GET /api/admin/email/jobs/:id/preview-for-user', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('APP_URL', 'https://app.example.com');
+    h.bonusVariables.mockResolvedValue({ gearLinks: {}, deadlines: {} });
     h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'template-1', variables: new Map([['promo', '$&10']]) });
     h.findTemplate.mockResolvedValue({
       subject: 'Hi {{userFirstName}}',
@@ -82,6 +84,29 @@ describe('GET /api/admin/email/jobs/:id/preview-for-user', () => {
     expect(body.html).toContain('/api/email/track/open/preview-token');
     expect(body.text).toContain('Ada Lovelace $&10');
     expect(body.recipient).toEqual({ id: USER_ID, email: 'ada@example.com', name: 'Ada Lovelace', type: 'user' });
+  });
+
+  it('fills bonus deadlines and lists the bonus tokens no bonus fills', async () => {
+    h.findTemplate.mockResolvedValue({
+      subject: 'Ends {{bonusEndsAt}}',
+      htmlContent: '<p>Claim by {{bonusClaimBy:voice}}, {{bonusEndsAt:gone}}</p>',
+    });
+    h.bonusVariables.mockResolvedValue({
+      gearLinks: {},
+      deadlines: { bonusEndsAt: 'Monday, December 21, 2026, 12:00 PM CT', 'bonusClaimBy:voice': 'Later CT' },
+    });
+    const body = await call({ userId: USER_ID });
+    expect(body.subject).toBe('Ends Monday, December 21, 2026, 12:00 PM CT');
+    expect(body.html).toContain('Claim by Later CT, {{bonusEndsAt:gone}}');
+    expect(body.unresolvedTokens).toEqual(['{{bonusEndsAt:gone}}']);
+    expect(h.bonusVariables).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' }, 'https://app.example.com');
+
+    h.bonusVariables.mockResolvedValue({ gearLinks: {}, deadlines: {} });
+    expect((await call({ userId: USER_ID })).unresolvedTokens).toEqual([
+      '{{bonusEndsAt}}',
+      '{{bonusClaimBy:voice}}',
+      '{{bonusEndsAt:gone}}',
+    ]);
   });
 
   it('returns the substituted preheader beside the subject', async () => {

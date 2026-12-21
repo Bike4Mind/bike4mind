@@ -66,8 +66,10 @@ export function buildCampaignVariables(params: {
   recipient: CampaignRecipient;
   now: Date;
   sendStartedAt?: Date | null;
-  /** The campaign's bonus links (gearLinkVariables in server-utils gearPromotions/campaignPools); job variables win. */
+  /** The campaign's bonus links (campaignBonusVariables in server-utils gearPromotions/campaignPools); job variables win. */
   gearLinks?: Record<string, string>;
+  /** The campaign's bonus deadlines (same source); they win over job and computed variables. */
+  bonusDeadlines?: Record<string, string>;
 }): Record<string, string> {
   const { job, recipient, now } = params;
   const localPart = recipient.email.split('@')[0];
@@ -75,6 +77,7 @@ export function buildCampaignVariables(params: {
     ...params.gearLinks,
     ...jobVariablesToRecord(job.variables),
     ...computeJobVariables(job.computedVariables, params.sendStartedAt ?? now),
+    ...params.bonusDeadlines,
     recipientEmail: recipient.email,
     userEmail: recipient.email,
     userName: recipient.name || localPart,
@@ -187,6 +190,7 @@ export async function renderCampaignForRecipient(params: {
   /** The send's claim time (job.startedAt, set by every send, start and scheduler claim); the preview leaves it unset. */
   sendStartedAt?: Date | null;
   gearLinks?: Record<string, string>;
+  bonusDeadlines?: Record<string, string>;
 }): Promise<RenderedCampaign> {
   const { job, template, email, trackingToken, baseUrl } = params;
   const recipientData = await getCampaignRecipientData(params.recipientId, params.recipientType);
@@ -196,6 +200,7 @@ export async function renderCampaignForRecipient(params: {
     now: params.now ?? new Date(),
     sendStartedAt: params.sendStartedAt,
     gearLinks: params.gearLinks,
+    bonusDeadlines: params.bonusDeadlines,
   });
   return renderCampaignEmail({
     template,

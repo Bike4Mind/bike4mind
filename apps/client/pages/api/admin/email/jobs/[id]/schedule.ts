@@ -5,6 +5,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
+  assertBonusTokensResolvable,
   assertCampaignSendAllowed,
   campaignSenderOf,
   ConfirmRecipientCountSchema,
@@ -51,6 +52,8 @@ const handler = adminApi({
   if (testMode && !job.testEmailAddresses?.length) {
     throw new BadRequestError('Test mode requires at least one test recipient email address.');
   }
+  await assertBonusTokensResolvable({ id, templateId: job.templateId, subject: job.subject });
+
   const sendCheck = await assertCampaignSendAllowed({
     jobId: id,
     category: job.category,

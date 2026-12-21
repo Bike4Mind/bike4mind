@@ -6,6 +6,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
+  assertBonusTokensResolvable,
   assertCampaignSendAllowed,
   campaignSenderOf,
   ConfirmRecipientCountSchema,
@@ -26,6 +27,8 @@ const handler = adminApi({
   if (!existingJob) {
     throw new NotFoundError('Job not found');
   }
+
+  await assertBonusTokensResolvable({ id, templateId: existingJob.templateId, subject: existingJob.subject });
 
   // The orchestrator sends a started job to its stored filter, never in test mode.
   const sendCheck = await assertCampaignSendAllowed({
