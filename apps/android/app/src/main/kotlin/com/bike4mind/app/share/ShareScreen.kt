@@ -1,5 +1,6 @@
 package com.bike4mind.app.share
 
+import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,17 +36,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.B4MApplication
 import com.bike4mind.app.R
+import com.bike4mind.app.ui.B4MTheme
 import com.bike4mind.app.ui.Spacing
 import com.bike4mind.app.ui.TopBarIconButton
 import com.bike4mind.app.ui.TopBarTitle
 import com.bike4mind.kit.capture.CaptureDestination
+import com.bike4mind.kit.capture.IncomingFile
 import com.bike4mind.kit.sessions.SessionSummary
+import java.io.ByteArrayInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -86,10 +91,19 @@ internal class ShareSendViewModel(private val io: CoroutineDispatcher = Dispatch
 /**
  * Choose New chat or a recent chat, add a message, send. Sending only queues; CaptureWorker delivers. [onQueued] runs
  * as soon as the job is queued, then a Snackbar acknowledges it briefly before [onDone] closes the sheet.
+ *
+ * Owns the session restore, the recent chats load, the choice, the note and the send; [ShareScreen] draws them.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Unit, onDone: () -> Unit, onOpenApp: () -> Unit, onCancel: () -> Unit) {
+fun ShareRoute(
+    app: B4MApplication,
+    content: SharedContent,
+    onQueued: () -> Unit,
+    onDone: () -> Unit,
+    onOpenApp: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val graph = app.graph.collectAsStateWithLifecycle().value ?: return
     val signedIn by graph.session.isSignedIn.collectAsStateWithLifecycle()
     var restored by remember(graph) { mutableStateOf(false) }
@@ -123,8 +137,61 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Uni
         }
     }
 
+    ShareScreen(
+        content = content,
+        restored = restored,
+        signedIn = signedIn,
+        chats = chats,
+        chatsFailed = chatsFailed,
+        chosen = chosen,
+        note = note,
+        sendState = sender.state,
+        onChoose = { chosen = it },
+        onNoteChange = { note = it },
+        onSend = {
+            val destination = if (chosen == NEW_CHAT) {
+                CaptureDestination.NewChat
+            } else {
+                CaptureDestination.Session(chosen, chats?.firstOrNull { it.id == chosen }?.title)
+            }
+            val message = listOf(note.trim(), content.text.orEmpty()).filter { it.isNotEmpty() }
+                .joinToString("\n\n").ifEmpty { attached }
+            sender.send({ graph.capture.enqueue(destination, message, content.files) }, onQueued)
+        },
+        onOpenApp = onOpenApp,
+        onCancel = onCancel,
+        modifier = modifier,
+        snackbarHostState = snackbar,
+    )
+}
+
+/**
+ * The share sheet's form: what was shared, a note, and New chat or a recent chat to send it to. Stateless:
+ * [ShareRoute] supplies the state and handles every callback. [chosen] is a chat id, or [NEW_CHAT]; [chats] is
+ * null while the recent chats load.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ShareScreen(
+    content: SharedContent,
+    restored: Boolean,
+    signedIn: Boolean,
+    chats: List<SessionSummary>?,
+    chatsFailed: Boolean,
+    chosen: String,
+    note: String,
+    sendState: SendState,
+    onChoose: (String) -> Unit,
+    onNoteChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onOpenApp: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+) {
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("share-sent-snackbar")) },
+        modifier = modifier,
+        snackbarHost = { SnackbarHost(snackbarHostState, Modifier.testTag("share-sent-snackbar")) },
         topBar = {
             TopAppBar(
                 title = { TopBarTitle(stringResource(R.string.share_title)) },
@@ -139,17 +206,8 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Uni
                 actions = {
                     TextButton(
                         modifier = Modifier.testTag("share-send-btn"),
-                        enabled = signedIn && sender.state != SendState.Sending && !queued && !content.isEmpty,
-                        onClick = {
-                            val destination = if (chosen == NEW_CHAT) {
-                                CaptureDestination.NewChat
-                            } else {
-                                CaptureDestination.Session(chosen, chats?.firstOrNull { it.id == chosen }?.title)
-                            }
-                            val message = listOf(note.trim(), content.text.orEmpty()).filter { it.isNotEmpty() }
-                                .joinToString("\n\n").ifEmpty { attached }
-                            sender.send({ graph.capture.enqueue(destination, message, content.files) }, onQueued)
-                        },
+                        enabled = signedIn && sendState != SendState.Sending && sendState != SendState.Queued && !content.isEmpty,
+                        onClick = onSend,
                     ) { Text(stringResource(R.string.share_send)) }
                 },
             )
@@ -176,10 +234,10 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Uni
                             maxLines = 3,
                         )
                     }
-                    if (sender.state == SendState.Failed) Text(stringResource(R.string.share_read_failed), color = MaterialTheme.colorScheme.error)
+                    if (sendState == SendState.Failed) Text(stringResource(R.string.share_read_failed), color = MaterialTheme.colorScheme.error)
                     OutlinedTextField(
                         value = note,
-                        onValueChange = { note = it },
+                        onValueChange = onNoteChange,
                         label = { Text(stringResource(R.string.share_note_label)) },
                         modifier = Modifier.fillMaxWidth().testTag("share-note-field"),
                     )
@@ -188,10 +246,10 @@ fun ShareScreen(app: B4MApplication, content: SharedContent, onQueued: () -> Uni
                     if (chats == null && !chatsFailed) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         item(key = NEW_CHAT) {
-                            DestinationRow(stringResource(R.string.share_new_chat), chosen == NEW_CHAT, "share-destination-new") { chosen = NEW_CHAT }
+                            DestinationRow(stringResource(R.string.share_new_chat), chosen == NEW_CHAT, "share-destination-new") { onChoose(NEW_CHAT) }
                         }
                         items(chats.orEmpty(), key = { it.id }) { chat ->
-                            DestinationRow(chat.title, chosen == chat.id, "share-destination-chat") { chosen = chat.id }
+                            DestinationRow(chat.title, chosen == chat.id, "share-destination-chat") { onChoose(chat.id) }
                         }
                     }
                 }
@@ -211,4 +269,94 @@ private fun DestinationRow(label: String, selected: Boolean, tag: String, onSele
         RadioButton(selected = selected, onClick = null)
         Text(label, maxLines = 1)
     }
+}
+
+private val PREVIEW_CHATS = listOf(
+    SessionSummary("s1", "Trip planning", null, "2026-12-01T09:00:00Z"),
+    SessionSummary("s2", "Quarterly numbers", null, "2026-11-28T16:30:00Z"),
+)
+
+private val PREVIEW_CONTENT = SharedContent(
+    text = "https://example.com/article",
+    files = listOf(IncomingFile("receipt.pdf", "application/pdf") { ByteArrayInputStream(ByteArray(0)) }),
+)
+
+@Composable
+private fun SharePreview(
+    content: SharedContent = PREVIEW_CONTENT,
+    restored: Boolean = true,
+    signedIn: Boolean = true,
+    chats: List<SessionSummary>? = PREVIEW_CHATS,
+    chatsFailed: Boolean = false,
+    chosen: String = NEW_CHAT,
+    note: String = "",
+    sendState: SendState = SendState.Idle,
+) {
+    B4MTheme {
+        ShareScreen(
+            content = content,
+            restored = restored,
+            signedIn = signedIn,
+            chats = chats,
+            chatsFailed = chatsFailed,
+            chosen = chosen,
+            note = note,
+            sendState = sendState,
+            onChoose = {},
+            onNoteChange = {},
+            onSend = {},
+            onOpenApp = {},
+            onCancel = {},
+        )
+    }
+}
+
+@Preview(name = "Ready", showBackground = true)
+@Preview(name = "Ready, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ShareReadyPreview() {
+    SharePreview(chosen = "s1", note = "For the trip")
+}
+
+@Preview(name = "Restoring", showBackground = true)
+@Composable
+private fun ShareRestoringPreview() {
+    SharePreview(restored = false)
+}
+
+@Preview(name = "Signed out", showBackground = true)
+@Composable
+private fun ShareSignedOutPreview() {
+    SharePreview(signedIn = false)
+}
+
+@Preview(name = "Nothing shared", showBackground = true)
+@Composable
+private fun ShareNothingPreview() {
+    SharePreview(content = SharedContent(text = null, files = emptyList()))
+}
+
+@Preview(name = "Loading chats", showBackground = true)
+@Composable
+private fun ShareLoadingChatsPreview() {
+    SharePreview(chats = null)
+}
+
+@Preview(name = "Chats failed", showBackground = true)
+@Composable
+private fun ShareChatsFailedPreview() {
+    SharePreview(chats = null, chatsFailed = true)
+}
+
+@Preview(name = "Send failed", showBackground = true)
+@Preview(name = "Send failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ShareSendFailedPreview() {
+    SharePreview(sendState = SendState.Failed)
+}
+
+@Preview(name = "Sending", showBackground = true)
+@Composable
+private fun ShareSendingPreview() {
+    SharePreview(sendState = SendState.Sending)
 }
