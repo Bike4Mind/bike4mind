@@ -17,8 +17,9 @@ const repo = vi.hoisted(() => ({
 }));
 vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({ mcpConnectionRepository: repo }));
 const tryIncrement = vi.hoisted(() => vi.fn(async () => ({ success: h.claim, count: 1, expiresAt: new Date() })));
+const deleteByKey = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
-  cacheRepository: { tryIncrementWithinLimitFixedWindow: tryIncrement },
+  cacheRepository: { tryIncrementWithinLimitFixedWindow: tryIncrement, deleteByKey },
 }));
 const resolveCustomMcpContext = vi.hoisted(() => vi.fn(async () => h.context));
 vi.mock('@bike4mind/server-utils/mcpConnections/customMcpAccess', () => ({
@@ -198,6 +199,38 @@ describe('createEmbedMcpToolHost', () => {
     discoverConnectionTools.mockRejectedValue(new Error('down'));
     const offers = await host(['c1']).listConnections('owner-1');
     expect(offers[0]!.tools.map(t => t.name)).toEqual(['search']);
+    expect(deleteByKey).toHaveBeenCalledWith('embed-mcp-rediscover:c1');
+  });
+
+  it('omits a connection whose refresh another turn is still running', async () => {
+    seed('c1', { toolsFetchedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) });
+    h.claim = false;
+    expect(await host(['c1']).listConnections('owner-1')).toEqual([]);
+    expect(discoverConnectionTools).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/being refreshed/),
+      expect.objectContaining({ connectionId: 'c1' })
+    );
+  });
+
+  it("uses the stored list another turn's finished refresh left, so a changed tool is not offered", async () => {
+    seed('c1', { toolsFetchedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) });
+    const staleDoc = structuredClone(h.connections.get('c1')!);
+    h.claim = false;
+    // The first read is the stale document; by the re-read the other turn has stored the fresh list.
+    repo.findByIdForOwner.mockImplementationOnce(async () => staleDoc);
+    seed('c1', { tools: [tool('search', { state: 'pending_review', enabled: false }), tool('other')] });
+
+    const offers = await host(['c1']).listConnections('owner-1');
+    expect(offers[0]!.tools.map(t => t.name)).toEqual(['other']);
+    expect(discoverConnectionTools).not.toHaveBeenCalled();
+  });
+
+  it('omits a due connection when the refresh lock cannot be checked', async () => {
+    seed('c1', { toolsFetchedAt: undefined });
+    tryIncrement.mockRejectedValueOnce(new Error('cache down'));
+    expect(await host(['c1']).listConnections('owner-1')).toEqual([]);
+    expect(deleteByKey).not.toHaveBeenCalled();
   });
 });
 

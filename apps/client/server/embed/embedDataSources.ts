@@ -103,7 +103,9 @@ export async function validateEmbedDataSources({
 /**
  * Refreshes a connection's tools at most once a day across all embed traffic. A changed or new
  * tool comes back pending review and disabled (mergeDiscoveredTools), so it stops being offered
- * until the owner reviews it. A failure keeps the stored list.
+ * until the owner reviews it. A turn that finds another turn's refresh still running gets `null`
+ * (omit the connection), since the stored list may still approve a tool the server changed; so does
+ * a failed lock check. A refresh failure keeps the stored list for this turn and frees the lock so the next turn retries.
  */
 async function rediscoverIfDue(
   connection: IMcpConnectionDocument,
@@ -111,15 +113,23 @@ async function rediscoverIfDue(
   context: CustomMcpContext,
   embed: EmbedMcpCaller,
   logger: Pick<Logger, 'warn'>
-): Promise<IMcpConnectionDocument> {
+): Promise<IMcpConnectionDocument | null> {
   if (!shouldRediscoverMcpTools(connection)) return connection;
+  const lockKey = `embed-mcp-rediscover:${connection.id}`;
+  let claimed = false;
   try {
-    const { success } = await cacheRepository.tryIncrementWithinLimitFixedWindow(
-      `embed-mcp-rediscover:${connection.id}`,
+    ({ success: claimed } = await cacheRepository.tryIncrementWithinLimitFixedWindow(
+      lockKey,
       1,
       MCP_TOOLS_REDISCOVERY_TTL_MS
-    );
-    if (!success) return connection;
+    ));
+    if (!claimed) {
+      const fresh = await mcpConnectionRepository.findByIdForOwner(connection.id, {
+        ownerType: 'user',
+        ownerKey: ownerId,
+      });
+      return fresh && !shouldRediscoverMcpTools(fresh) ? fresh : null;
+    }
     const outcome = await discoverConnectionTools(connection.id, ownerId, { context, embed });
     if (outcome.changed.length > 0 || outcome.added.length > 0) {
       logger.warn('[EMBED_CHAT] Data source tools changed; they wait for the owner to review them', {
@@ -131,11 +141,13 @@ async function rediscoverIfDue(
     }
     return outcome.connection;
   } catch (error) {
-    logger.warn('[EMBED_CHAT] Data source tool refresh failed; using the stored tools', {
+    logger.warn('[EMBED_CHAT] Data source tool refresh failed', {
       keyId: embed.keyId,
       connectionId: connection.id,
       error: error instanceof Error ? error.message : String(error),
     });
+    if (!claimed) return null;
+    await cacheRepository.deleteByKey(lockKey).catch(() => undefined);
     return connection;
   }
 }
@@ -180,6 +192,13 @@ export function createEmbedMcpToolHost({
           continue;
         }
         const connection = await rediscoverIfDue(stored, ownerId, resolved, embed, logger);
+        if (!connection) {
+          logger.warn('[EMBED_CHAT] Skipping a data source whose tools are being refreshed', {
+            keyId,
+            connectionId: id,
+          });
+          continue;
+        }
         offers.push({
           connectionId: connection.id,
           slug: connection.slug,
