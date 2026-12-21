@@ -367,6 +367,10 @@ const FloatingChatWindow: React.FC<FloatingChatWindowProps> = ({
           {...adminSurfaceExcludeProps}
           sx={theme => ({
             position: 'fixed',
+            // Without insets the window starts at its static position (right of the sidebar), while
+            // the drag position and every clamp below are viewport coordinates.
+            top: 0,
+            left: 0,
             width: realPx(localSize.width),
             height: realPx(localSize.height),
             zIndex: theme.zIndex.modal,
