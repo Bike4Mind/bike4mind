@@ -76,6 +76,7 @@ import {
   type NestedSecretGroup,
 } from './nestedSettingSecrets';
 import { ReleaseNotesConfigSchema } from './releaseNotes';
+import { DEFAULT_REALTIME_VOICES_SETTING, RealtimeVoicesSettingSchema } from './realtimeVoices';
 import {
   DEFAULT_STUDIO_RENDER_PRICING,
   StudioRenderPricingSchema,
@@ -444,6 +445,9 @@ export const SettingKeySchema = z.enum([
   'dataRetentionEnforcementMode',
   'AdminEmail',
   'mailFrom',
+  'campaignSenderDomains',
+  'campaignBlockedSenderDomains',
+  'emailSendRatePerSecond',
   'MaxFileSize',
   'AiEditVersionRetention',
   'DefaultContext',
@@ -524,6 +528,9 @@ export const SettingKeySchema = z.enum([
   'apiKeyUntrustedTokensPerMin',
   'apiKeyUntrustedMaxConcurrent',
   'gearRewardMinAccountAgeDays',
+  'gearPromotionMaxCredits',
+  'gearPromotionMaxPool',
+  'gearPromotionDefaultMinSeconds',
   'usagePatternSignalsEnabled',
   'usagePatternSignalsConfig',
   'abuseAssessmentEnabled',
@@ -753,12 +760,15 @@ export const SettingKeySchema = z.enum([
   'voiceV2Enabled',
   'voiceRealtimeEnabled',
   'voiceRealtimeAgentId',
+  'voiceRealtimeVoices',
   'elevenLabsServerApiKey',
   'elevenLabsMusicConcurrencyLimit',
   'elevenLabsSoundConcurrencyLimit',
   'elevenLabsPlanCycleStartDay',
   'elevenLabsPlanMonthlyCredits',
   'elevenLabsPlanAgentMinutes',
+  'voicePlatformMaxConcurrentCalls',
+  'voicePaidReservedCalls',
   'voiceSessionAiVoice',
   'voiceSessionTranscriptionModel',
   'voiceSessionVadType',
@@ -1858,7 +1868,7 @@ export const AutoContainmentConfigSchema = z.object({
       enabled: z.boolean().prefault(true).meta({
         title: 'Enabled',
         description:
-          'When the model does not act, deterministic link rules (shared owned domain, admin-held signup domain, banned same device) may decide Limit or Hold signup grant, under the settings of those tiers.',
+          'When the model does not act, deterministic link rules (shared owned domain, admin-held signup domain, banned same device, coordinated campaign) may decide Limit or Hold signup grant, under the settings of those tiers.',
       }),
     })
     .prefault({})
@@ -2637,6 +2647,9 @@ export const API_SERVICE_GROUPS = {
       { key: 'elevenLabsPlanAgentMinutes', order: 12 },
       { key: 'voiceRealtimeEnabled', order: 13 },
       { key: 'voiceRealtimeAgentId', order: 14 },
+      { key: 'voiceRealtimeVoices', order: 15 },
+      { key: 'voicePlatformMaxConcurrentCalls', order: 16 },
+      { key: 'voicePaidReservedCalls', order: 17 },
     ],
   },
   XAI: {
@@ -3013,6 +3026,9 @@ export const API_SERVICE_GROUPS = {
       { key: 'statusPageVendorFeedsEnabled', order: 6 },
       { key: 'statusPageSyntheticLlmEnabled', order: 7 },
       { key: 'remoteAccessEnabled', order: 8 },
+      { key: 'campaignSenderDomains', order: 9 },
+      { key: 'campaignBlockedSenderDomains', order: 10 },
+      { key: 'emailSendRatePerSecond', order: 11 },
     ],
   },
   REGISTRATION: {
@@ -5329,6 +5345,45 @@ export const settingsMap = {
         message: `Use one line of at most ${MAIL_FROM_SETTING_MAX_LENGTH} characters, or leave it empty.`,
       }),
   },
+  // Read by the campaign sender checks (packages/server-utils/src/utils/mailer/sender.ts, resolveSendingPolicy).
+  campaignSenderDomains: makeObjectSetting<string[]>({
+    key: 'campaignSenderDomains',
+    name: 'Campaign Sending Domains',
+    defaultValue: [],
+    description:
+      'Extra domains an email campaign template may use as its from address, one per line. Each must be a verified sending identity for the mail transport (on Amazon SES, a verified domain identity, and the SES send permission of the stage must also cover it, or every send from it is refused). The domain of the global sender is always allowed. A listed domain does not cover its subdomains.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 9,
+    // Plain strings so one malformed stored entry cannot fail the whole list; the update route
+    // refuses invalid entries and readers filter with partitionDomainList.
+    schema: z.array(z.string()),
+  }),
+  campaignBlockedSenderDomains: makeObjectSetting<string[]>({
+    key: 'campaignBlockedSenderDomains',
+    name: 'Blocked Campaign Sending Domains',
+    defaultValue: [],
+    description:
+      'Domains an email campaign template may never use as its from address, one per line, even when they are listed as campaign sending domains. A domain also blocks every subdomain. A template with a from name but no from address sends from the global sender address, so when that domain is blocked the template sender is ignored and the campaign sends from the global sender unchanged. System emails such as sign-in codes are not affected.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 10,
+    schema: z.array(z.string()),
+  }),
+  // Read by the send-rate limiter (packages/server-utils/src/utils/mailer/sendRateLimiter.ts).
+  emailSendRatePerSecond: makeNumberSetting({
+    key: 'emailSendRatePerSecond',
+    name: 'Email Send Rate (per second)',
+    defaultValue: 10,
+    min: 1,
+    max: 50,
+    int: true,
+    description:
+      'Target maximum email send rate across hosted email workers. Keep it below the provider account sending rate to leave room for delivery jitter. Campaign batches are paced below this rate to leave room for transactional mail. Changes apply within a minute. This setting does not affect self-hosted SMTP.',
+    category: 'Admin',
+    group: API_SERVICE_GROUPS.ADMIN.id,
+    order: 11,
+  }),
   MaxFileSize: makeNumberSetting({
     key: 'MaxFileSize',
     userReadable: true,
@@ -5507,6 +5562,38 @@ export const settingsMap = {
     int: true,
     description:
       'Account age, in days, before a verified account can claim Gears credit rewards. 0 lets new accounts claim at once. The Gears page quotes this value.',
+    category: 'Users',
+  }),
+  // Campaign bonuses (gear promotions): limits the admin API checks when a bonus is written or
+  // activated. See apps/client/server/services/gears/promotionAdmin.ts.
+  gearPromotionMaxCredits: makeNumberSetting({
+    key: 'gearPromotionMaxCredits',
+    name: 'Campaign Bonus Maximum per Person (credits)',
+    defaultValue: 10_000,
+    min: 1,
+    max: 1_000_000,
+    int: true,
+    description: 'The most credits one campaign bonus can pay one person.',
+    category: 'Users',
+  }),
+  gearPromotionMaxPool: makeNumberSetting({
+    key: 'gearPromotionMaxPool',
+    name: 'Campaign Bonus Maximum Spend (credits)',
+    defaultValue: 0,
+    min: 0,
+    int: true,
+    description:
+      "Optional safety ceiling on one campaign bonus's computed max spend (recipients x bonus). A bonus over it cannot be activated. 0 turns it off.",
+    category: 'Users',
+  }),
+  gearPromotionDefaultMinSeconds: makeNumberSetting({
+    key: 'gearPromotionDefaultMinSeconds',
+    name: 'Campaign Bonus Default Minimum Call Length (seconds)',
+    defaultValue: 30,
+    min: 1,
+    max: 3600,
+    int: true,
+    description: 'The minimum call length a new voice-call campaign bonus starts with.',
     category: 'Users',
   }),
   allowOpenRegistration: makeBooleanSetting({
@@ -8543,6 +8630,20 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 18,
   }),
+  // Not userReadable: users get the list through /api/voice/realtime/voices, which drops the voices the
+  // agent cannot speak in.
+  voiceRealtimeVoices: makeObjectSetting({
+    key: 'voiceRealtimeVoices',
+    name: 'Realtime Voice Call Voices',
+    hideFromSettingsList: true, // has its own admin UI (Voice tab)
+    defaultValue: DEFAULT_REALTIME_VOICES_SETTING,
+    description:
+      "The voices offered on realtime voice calls: the agent's own voice, then the voices a call may move to. A voice is offered only while it is enabled and its label is among the agent's supported voices.",
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 19,
+    schema: RealtimeVoicesSettingSchema,
+  }),
   elevenLabsServerApiKey: makeStringSetting({
     key: 'elevenLabsServerApiKey',
     name: 'ElevenLabs Server API Key (Voice v2)',
@@ -8620,6 +8721,32 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 16,
+  }),
+  voicePlatformMaxConcurrentCalls: makeNumberSetting({
+    key: 'voicePlatformMaxConcurrentCalls',
+    name: 'Voice Call Concurrency Limit',
+    defaultValue: 10,
+    min: 0,
+    max: 1000,
+    int: true,
+    description:
+      'How many ElevenLabs voice calls (Voice and Voice v2) may be open at once across all users. Match it to the concurrent calls the ElevenLabs Agents plan includes (Creator: 10, Pro: 20, Scale: 30; ElevenLabs does not report it through its API). Burst calls above the plan limit cost twice as much, so a higher value buys availability with burst minutes. A caller over the limit is told Voice is busy and is not charged. 0 removes the limit.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 17,
+  }),
+  voicePaidReservedCalls: makeNumberSetting({
+    key: 'voicePaidReservedCalls',
+    name: 'Voice Calls Reserved for Paid Accounts',
+    defaultValue: 2,
+    min: 0,
+    max: 1000,
+    int: true,
+    description:
+      'Of the Voice Call Concurrency Limit, how many calls only paid accounts (and admins) may take: free accounts can hold at most the limit minus this many calls at once. 0 lets free accounts use every call. Ignored while the concurrency limit is 0.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 18,
   }),
   voiceSessionAiVoice: makeStringSetting({
     key: 'voiceSessionAiVoice',

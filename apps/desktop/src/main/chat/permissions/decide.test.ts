@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
-import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE, OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
 import type { ApprovalPrompt } from '../tools/types';
 import {
   askedParts,
@@ -79,12 +79,32 @@ describe('the decider order', () => {
     expect(run([part(['escape', 'session-code-outside'])], permission).verdict).toBe('ask');
   });
 
+  it('lets the outside-sandbox rule cover session code and the sandbox exit while enforcing other decisions', () => {
+    const script = part(['session-code-outside', 'escape']);
+    const permission = { outsideSandboxRule: OUTSIDE_SANDBOX_RULE };
+    expect(run([script], permission).verdict).toBe('allow');
+    expect(run([script, part(['protected'])], permission).verdict).toBe('ask');
+    expect(run([script, part(['write'])], { ...permission, mode: 'ask' }).verdict).toBe('ask');
+    expect(run([part(script.effects, { rule: { list: 'ask', text: 'Bash(bash:*)' } })], permission).verdict).toBe(
+      'ask'
+    );
+  });
+
   it('offers the sandbox rule only on an escape whose script check did not fail', () => {
     const prompt = (effects: Effect[], reasonCodes: string[] = []) =>
       ({ effects, reasonCodes }) as unknown as ApprovalPrompt;
     expect(isOutsideSandboxShell('bash_execute', prompt(['escape']))).toBe(true);
-    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside']))).toBe(false);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside']))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside'], ['script-unchecked']))).toBe(false);
     expect(isOutsideSandboxShell('bash_execute', prompt(['escape'], ['script-unchecked']))).toBe(false);
+  });
+
+  it('offers the outside-sandbox rule on session code whenever the call did not run sandboxed', () => {
+    const prompt = (sandboxed?: boolean) =>
+      ({ effects: ['session-code-outside'], reasonCodes: [], sandboxed }) as unknown as ApprovalPrompt;
+    expect(isOutsideSandboxShell('bash_execute', prompt(undefined))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(false))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(true))).toBe(false);
   });
 
   it('lets a deny rule beat everything, an ungated call included', () => {

@@ -378,3 +378,14 @@ describe('OAuthGrantModel connector consent details', () => {
     expect((await OAuthGrantModel.findById(created?.id).lean())?.lastUsedAt).toBeNull();
   });
 });
+
+describe('OAuthGrantModel clientUnverified', () => {
+  it('records the flag when given and keeps it when a later consent omits it', async () => {
+    const base = { userId: 'uv', clientId: 'cv', scopes: ['mcp:read'], source: 'mcp-connector' };
+    expect((await oauthGrantRepository.upsertGrant({ ...base, clientUnverified: true }))?.clientUnverified).toBe(true);
+    expect((await oauthGrantRepository.upsertGrant(base))?.clientUnverified).toBe(true);
+    expect((await oauthGrantRepository.upsertGrant({ ...base, clientUnverified: false }))?.clientUnverified).toBe(
+      false
+    );
+  });
+});

@@ -57,11 +57,13 @@ async function mount(
   sessions: BulkDeleteSession[],
   {
     inspections = {},
+    selectedInspections = {},
     defaultRemoveWorktree,
     inspectError,
     hiddenCount,
   }: {
     inspections?: Record<string, SessionWorktreeRemoval | null>;
+    selectedInspections?: Record<string, SessionWorktreeRemoval | null>;
     defaultRemoveWorktree?: boolean;
     inspectError?: string;
     hiddenCount?: number;
@@ -69,9 +71,9 @@ async function mount(
 ) {
   const onConfirm = vi.fn<(requests: BulkDeleteRequest[]) => void>();
   const onClose = vi.fn();
-  const inspect = vi.fn(async (id: string) => {
+  const inspect = vi.fn(async (id: string, alsoDeleting?: string[]) => {
     if (inspectError) throw new Error(inspectError);
-    return inspections[id] ?? null;
+    return (alsoDeleting ? selectedInspections[id] : inspections[id]) ?? null;
   });
   (window as unknown as { b4m: unknown }).b4m = { chat: { inspectWorktreeRemoval: inspect } };
   host = document.createElement('div');
@@ -142,17 +144,18 @@ describe('BulkDeleteDialog', () => {
       {
         inspections: {
           a: removal(),
-          b: removal({ safe: false, reason: 'Has uncommitted changes' }),
+          b: removal({ path: '/repo/.b4m/worktrees/b', safe: false, reason: 'Has uncommitted changes' }),
           c: removal({ removable: false, reason: 'Used by another chat' }),
         },
       }
     );
-    expect(inspect.mock.calls.map(([id]) => id)).toEqual(['a', 'b', 'c']);
+    expect(inspect.mock.calls).toEqual([['a'], ['b'], ['c'], ['c', ['a', 'b']]]);
     expect(worktreeBox('a')?.checked).toBe(true);
-    expect(worktreeBox('b')?.checked).toBe(true);
+    expect(worktreeBox('b')?.checked).toBe(false);
     expect(worktreeBox('c')).toBeNull();
     expect(worktreeBox('remote')).toBeNull();
     expect(element('bulk-delete-worktree-checkbox-a').textContent).toBe('Remove worktree and branch for Chat a');
+    await act(async () => worktreeBox('b')?.click());
     expect(element('bulk-delete-worktree-note-b').className).toContain('colorWarning');
 
     await act(async () => worktreeBox('a')?.click());
@@ -160,9 +163,27 @@ describe('BulkDeleteDialog', () => {
     await act(async () => element('bulk-delete-confirm-btn').click());
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith([
       { id: 'a', removeWorktree: false },
-      { id: 'b', removeWorktree: true },
+      { id: 'b', removeWorktree: true, allowDiscard: true },
       { id: 'c', removeWorktree: false },
       { id: 'remote', removeWorktree: false },
+    ]);
+  });
+
+  it.each([true, false])('offers a shared worktree only once and checks it by default when safe=%s', async safe => {
+    const shared = removal({ safe: false, removable: false, reason: 'Used by another conversation' });
+    const { onConfirm, inspect } = await mount([local('a', { inspect: true }), local('b', { inspect: true })], {
+      inspections: { a: shared, b: shared },
+      selectedInspections: { a: removal({ safe }), b: removal({ safe }) },
+    });
+    expect(inspect).toHaveBeenCalledWith('a', ['b']);
+    expect(inspect).toHaveBeenCalledWith('b', ['a']);
+    expect(worktreeBox('a')?.checked).toBe(safe);
+    expect(worktreeBox('b')).toBeNull();
+
+    await act(async () => element('bulk-delete-confirm-btn').click());
+    expect(onConfirm).toHaveBeenCalledExactlyOnceWith([
+      { id: 'a', removeWorktree: safe },
+      { id: 'b', removeWorktree: false },
     ]);
   });
 

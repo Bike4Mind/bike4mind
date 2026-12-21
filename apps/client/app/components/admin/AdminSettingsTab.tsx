@@ -167,6 +167,8 @@ const STRING_LIST_SETTING_KEYS = new Set<string>([
   'ImageModerationReviewerEmails',
   'ImageModerationEscalationEmails',
   'blockedEmailDomains',
+  'campaignSenderDomains',
+  'campaignBlockedSenderDomains',
   'freeTierAllowedModels',
   'pythonArtifactDataOrigins',
 ]);

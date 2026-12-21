@@ -1,5 +1,5 @@
 import { isWebToolCallId } from '@shared/claudeImport';
-import { useState, type MouseEvent } from 'react';
+import { Suspense, useState, type MouseEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import ButtonGroup from '@mui/joy/ButtonGroup';
@@ -29,6 +29,7 @@ import type {
 import {
   OUTBOUND_WRITE_RULE,
   SANDBOX_ESCAPE_RULE,
+  OUTSIDE_SANDBOX_RULE,
   isDesktopWideShellRule,
   type RememberedLaunch,
 } from '@shared/permissions';
@@ -52,7 +53,8 @@ import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
 import { signedInSiteOf } from '@shared/signedInSite';
 import { VideoJobsForCall } from './VideoJobCard';
-import { PRODUCTION_ASSEMBLE_TOOL_NAME, ProductionCutCard } from './studio/productions/ProductionCutCard';
+import { PRODUCTION_ASSEMBLE_TOOL_NAME } from './studio/productions/productionNavigation';
+import { lazyPanel } from './lazyPanel';
 import { WebResultCount, WebToolDetail, useWebSearchHits } from './WebResults';
 import {
   diffTotals,
@@ -66,6 +68,10 @@ import {
   type DiffTotals,
   type ToolCallGroup,
 } from './toolRows';
+
+const ProductionCutCard = lazyPanel(() =>
+  import('./studio/productions/ProductionCutCard').then(m => m.ProductionCutCard)
+);
 
 /** Tools that spend credits on the server rather than doing something to this machine. */
 function isGeneration(name: string): boolean {
@@ -219,9 +225,18 @@ function siteHosts(rules: readonly string[]): string | null {
   return hosts.length > 0 && hosts.every(host => host !== null) ? hosts.join(', ') : null;
 }
 
+const DESKTOP_SHELL_RULE_COPY = {
+  [SANDBOX_ESCAPE_RULE]: { label: 'Always allow outside the sandbox', scope: 'runs outside the sandbox' },
+  [OUTBOUND_WRITE_RULE]: { label: 'Always allow sending data', scope: 'outbound shell writes to any host or service' },
+  [OUTSIDE_SANDBOX_RULE]: {
+    label: 'Always allow outside the sandbox',
+    scope: 'runs outside the sandbox, including scripts, configs and Git hooks a chat set up',
+  },
+};
+
 function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChatAllowance: boolean }) {
   const selectableRules = call.approvalRules ?? [];
-  const desktopWide = selectableRules.some(isDesktopWideShellRule);
+  const desktopWide = selectableRules.filter(isDesktopWideShellRule);
   const scope = chatApprovalScope(call);
   return (
     <Typography
@@ -242,8 +257,8 @@ function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChat
       )}
       {call.approvalRules && call.approvalRules.length > 0 && (
         <span data-testid="chat-tool-approval-rules">
-          {desktopWide
-            ? ` The saved permission applies to future ${selectableRules.map(rule => (rule === SANDBOX_ESCAPE_RULE ? 'runs outside the sandbox' : 'outbound shell writes to any host or service')).join(' or ')} in every chat. Manage ${selectableRules.join(' or ')} in Settings > Permissions.`
+          {desktopWide.length > 0
+            ? ` The saved permission applies to future ${desktopWide.map(rule => DESKTOP_SHELL_RULE_COPY[rule].scope).join(' or ')} in every chat. Manage ${desktopWide.join(' or ')} in Settings > Permissions.`
             : siteHosts(call.approvalRules)
               ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
               : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
@@ -538,9 +553,7 @@ function ApprovalPrompt({
                           }
                           data-testid={`chat-tool-approve-everywhere-${rule}`}
                         >
-                          {rule === OUTBOUND_WRITE_RULE
-                            ? 'Always allow sending data'
-                            : 'Always allow outside the sandbox'}
+                          {DESKTOP_SHELL_RULE_COPY[rule].label}
                         </MenuItem>
                       ))}
                     {desktopWideRules.length <= 1 && !!call.approvalRules?.length && (
@@ -1181,7 +1194,11 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
             />
           )}
           {call.name === GENERATE_VIDEO_TOOL_NAME && <VideoJobsForCall callId={call.id} />}
-          {call.name === PRODUCTION_ASSEMBLE_TOOL_NAME && call.status === 'done' && <ProductionCutCard call={call} />}
+          {call.name === PRODUCTION_ASSEMBLE_TOOL_NAME && call.status === 'done' && (
+            <Suspense fallback={null}>
+              <ProductionCutCard call={call} />
+            </Suspense>
+          )}
         </Box>
       ))}
     </Box>

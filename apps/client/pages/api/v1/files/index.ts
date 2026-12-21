@@ -7,7 +7,11 @@
  */
 
 import { createFileUploadContract, listFilesContract } from '@bike4mind/common';
-import { fabFileRepository } from '@bike4mind/database';
+import { dataLakeRepository, fabFileRepository } from '@bike4mind/database';
+import {
+  findPrefixArmChanges,
+  loadPrefixArmCandidateLakes,
+} from '@bike4mind/services/dataLakeService/prefixArmMembership';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
@@ -16,8 +20,34 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { UnprocessableEntityError } from '@bike4mind/server-utils/utils/errors';
 import { createPresignedUpload, PRESIGNED_UPLOAD_EXPIRES_IN } from '@server/files/createPresignedUpload';
 import { toPublicFileSummary } from '@server/files/toPublicFile';
+import type { Logger } from '@bike4mind/observability';
 
 const CURSOR_SCOPE = 'v1.files';
+const MCP_SOURCE_TAG = 'source:mcp';
+
+/**
+ * The tag an MCP key's or connector's upload carries so its owner can find what agents added, or none when it would
+ * join one of the owner's lakes through a `source:` fileTagPrefix: a lake add from an MCP key goes through
+ * POST /api/v1/data-lakes/{id}/files/{file_id} and its owner gate, never through a tag.
+ */
+async function mcpSourceTags(userId: string, logger: Logger) {
+  const db = { dataLakes: dataLakeRepository };
+  try {
+    const candidateLakes = await loadPrefixArmCandidateLakes([userId], { db });
+    if (candidateLakes.length > 0) {
+      const { joins } = await findPrefixArmChanges(
+        { fileOwnerUserId: userId, currentTagNames: [], resultingTagNames: [MCP_SOURCE_TAG] },
+        { db, candidateLakes }
+      );
+      if (joins.length > 0) return [];
+    }
+  } catch (error) {
+    // The tag is optional; without the lake check it could join a lake, so drop it rather than fail the upload.
+    logger.warn('Skipping the source:mcp tag: the lake check failed', { error });
+    return [];
+  }
+  return [{ name: MCP_SOURCE_TAG, strength: 1 }];
+}
 
 const listRoute = nextRouteForContract(listFilesContract, {
   // Like GET /api/v1/files/{id} and every sibling v1 list: a page costs no daily slot. Only safe
@@ -46,10 +76,12 @@ const createRoute = nextRouteForContract(createFileUploadContract, {
   rateLimit: perUserRateLimit('POST /api/v1/files'),
 }).post(async (req, res) => {
   const { file_name, mime_type, file_size } = req.validated;
+  const tags = req.apiKeyInfo?.exposureCeiling ? await mcpSourceTags(String(req.user.id), req.logger) : [];
   const { url, fileId } = await createPresignedUpload(req, {
     fileName: file_name,
     mimeType: mime_type,
     fileSize: file_size,
+    ...(tags.length > 0 && { tags }),
   });
 
   return res.status(201).json({

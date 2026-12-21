@@ -1,13 +1,35 @@
 import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailJobOverallStatus, EmailJobStatus, EmailRecipientFilterSchema } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EMAIL_CAMPAIGNS_READ,
+  EmailJobOverallStatus,
+  EmailJobStatus,
+  EmailRecipientFilterSchema,
+  type IEmailJobDocument,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
+import { z } from 'zod';
 import { assertParseableDate } from '@server/utils/dateParam';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { jobResponseFor } from '@bike4mind/server-utils/email/campaignRedaction';
+
+const DraftKeySchema = z.string().min(8).max(128).optional();
+
+/** The job an earlier create from the same form made, or a conflict if another admin's form owns the key. */
+const findJobForDraftKey = async (draftKey: string, userId: string): Promise<IEmailJobDocument | null> => {
+  const existing = await emailJobRepository.findByDraftKey(draftKey);
+  if (existing && existing.createdBy !== userId) {
+    throw new ConflictError('This draft key belongs to another campaign.');
+  }
+  return existing;
+};
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, POST: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 })
   .get(async (req, res) => {
     const {
@@ -38,7 +60,7 @@ const handler = adminApi({
       endDate: endDate ? new Date(endDate) : undefined,
     });
 
-    return res.json(result);
+    return res.json({ ...result, data: result.data.map(job => jobResponseFor(req, job)) });
   })
   .post(async (req, res) => {
     const { name, templateId, subject, variables = {}, isTestMode, testEmailAddresses } = req.body;
@@ -53,41 +75,66 @@ const handler = adminApi({
       throw new BadRequestError('Name and templateId are required');
     }
 
-    // Validate template exists
-    const template = await emailTemplateRepository.findById(templateId);
-    if (!template) {
-      throw new NotFoundError('Template not found');
+    const draftKeyResult = DraftKeySchema.safeParse(req.body.draftKey);
+    if (!draftKeyResult.success) {
+      throw new BadRequestError('draftKey must be a string of 8 to 128 characters');
+    }
+    const draftKey = draftKeyResult.data;
+
+    // A form sends the same draftKey on every create, so a retried or double-clicked Save & Send gets the
+    // job the first request made instead of a second campaign. The unique index settles a concurrent pair.
+    const createOrReplay = async (): Promise<{ job: IEmailJobDocument; isNew: boolean }> => {
+      const earlier = draftKey ? await findJobForDraftKey(draftKey, req.user.id) : null;
+      if (earlier) return { job: earlier, isNew: false };
+
+      const template = await emailTemplateRepository.findById(templateId);
+      if (!template) {
+        throw new NotFoundError('Template not found');
+      }
+
+      try {
+        const job = await emailJobRepository.create({
+          name,
+          templateId,
+          subject,
+          variables,
+          category: template.category,
+          status: EmailJobStatus.DRAFT,
+          overallStatus: EmailJobOverallStatus.DRAFT,
+          recipientFilter,
+          recipientCount: 0,
+          isTestMode: isTestMode || false,
+          testEmailAddresses: testEmailAddresses || [],
+          sentCount: 0,
+          failedCount: 0,
+          cancelledCount: 0,
+          openedCount: 0,
+          clickedCount: 0,
+          totalEmailsSent: 0,
+          createdBy: req.user.id,
+          ...(draftKey && { draftKey }),
+        });
+        return { job, isNew: true };
+      } catch (error) {
+        if (!draftKey || !isDuplicateKeyError(error)) throw error;
+        const winner = await findJobForDraftKey(draftKey, req.user.id);
+        if (!winner) throw error;
+        return { job: winner, isNew: false };
+      }
+    };
+
+    const { job, isNew } = await createOrReplay();
+    if (isNew) {
+      await recordAdminActionFromRequest(req, {
+        action: 'email.job.created',
+        target: { kind: 'settings', id: job.id, displayName: job.name },
+        summary: `created email job ${job.name}`,
+        details: { templateId, isTestMode: Boolean(job.isTestMode) },
+      });
     }
 
-    const job = await emailJobRepository.create({
-      name,
-      templateId,
-      subject,
-      variables,
-      category: template.category,
-      status: EmailJobStatus.DRAFT,
-      overallStatus: EmailJobOverallStatus.DRAFT,
-      recipientFilter,
-      recipientCount: 0,
-      isTestMode: isTestMode || false,
-      testEmailAddresses: testEmailAddresses || [],
-      sentCount: 0,
-      failedCount: 0,
-      cancelledCount: 0,
-      openedCount: 0,
-      clickedCount: 0,
-      totalEmailsSent: 0,
-      createdBy: req.user.id,
-    });
-
-    await recordAdminActionFromRequest(req, {
-      action: 'email.job.created',
-      target: { kind: 'settings', id: job.id, displayName: job.name },
-      summary: `created email job ${job.name}`,
-      details: { templateId, isTestMode: Boolean(job.isTestMode) },
-    });
-
-    return res.status(201).json(job);
+    // A replayed draftKey answers 200 with the job the first create made.
+    return res.status(isNew ? 201 : 200).json(jobResponseFor(req, job));
   });
 
 export const config = {

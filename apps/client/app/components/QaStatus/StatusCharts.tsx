@@ -29,6 +29,7 @@ import {
   type ChartSeries,
   type LatencyData,
 } from './chartData';
+import { formatAxisTick } from './format';
 import { QA_THRESHOLD_COLOR, seriesColor } from './qaSeriesColors';
 
 type Mode = 'light' | 'dark';
@@ -144,7 +145,7 @@ const Plot: FC<PlotProps> = ({ id, data, off, colorOf, height, fitPercent }) => 
           tickFormatter={dayLabel}
           fontSize={11}
         />
-        <YAxis fontSize={11} width={40} domain={yDomain ?? ['auto', 'auto']} />
+        <YAxis fontSize={11} width={40} tickFormatter={formatAxisTick} domain={yDomain ?? ['auto', 'auto']} />
         <Tooltip labelFormatter={t => tooltipLabel(data, t)} />
         {data.thresholds.map(value => (
           <ReferenceLine

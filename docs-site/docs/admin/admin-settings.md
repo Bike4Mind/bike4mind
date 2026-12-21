@@ -69,6 +69,15 @@ The Experimental Features group holds the feature switches, for example **Enable
 
 The **System Email Sender** (`mailFrom`), in Server Administration, is the sender of every system email, as an address or as `Name <address>`. Leave it empty to send from the `MAIL_FROM` secret. A save is refused unless the value is one sender on one line. On Amazon SES, when the `MAIL_FROM` secret is set, the address must also be on that secret's domain. Changes apply to the next email. Only a full administrator can change it.
 
+### Campaign Sending Domains
+
+An email campaign template can set its own from address. Two settings next to the System Email Sender decide which domains that address may use. Only a full administrator can change them. Enter one domain per line; a save is refused if an entry is not a valid domain or is a bare public suffix such as `co.uk`.
+
+- **Campaign Sending Domains** (`campaignSenderDomains`) - extra domains a template from address may use. The global sender's domain is always allowed. A listed domain does not cover its subdomains. Each domain must be verified with the mail provider; on Amazon SES the stage's send permission must cover it too (see [Email Setup](../deployment/email/index.md#campaign-sending-domains)).
+- **Blocked Campaign Sending Domains** (`campaignBlockedSenderDomains`) - domains a template from address may never use, with all their subdomains. The block list wins over the allow list and over the global sender's domain.
+
+Both lists are checked when a template is saved and again when a campaign sends. When a later change makes a saved template's sender not allowed, the campaign sends from the global sender, and the email job detail says why. System emails such as sign-in codes always use the System Email Sender.
+
 ## Special Components
 
 ### Operations Model Setting

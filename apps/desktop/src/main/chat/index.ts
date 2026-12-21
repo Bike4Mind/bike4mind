@@ -7,15 +7,22 @@ import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
+import { registerFiles } from './files/registerFiles';
 import { registerDictation } from '../dictation/registerDictation';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
 import { configureLinkedFolderStore } from './productions/linkedFolder';
+import { configureProjectRefsStore } from './productions/projectRefs';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
 import { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { probeLocalSteps } from './productions/localGeneration/registry';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
+import { localImageEndpoint } from './productions/localGeneration/LocalImageEndpointPreference';
+import { registerLocalImageEndpointIpc } from './productions/localGeneration/localImageEndpointIpc';
+import { createKeyFrameBrandSource } from './productions/localGeneration/keyFrameBrand';
+import { setKeyFrameBrandSource } from './productions/localGeneration/renderedFrameGenerator';
+import { localImageBackendLabel } from './productions/localGeneration/keyFrameBackend';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
@@ -120,7 +127,7 @@ import { VideoJobScheduler } from './media/VideoJobScheduler';
 import { VideoJobStore } from './media/VideoJobStore';
 import { registerMediaProtocol } from './media/protocol';
 import type { SessionStore } from './SessionStore';
-import { LocalHistory } from './LocalHistory';
+import { openLocalHistory } from './LocalHistory';
 import { captureHistoryPage } from './captureHistoryPage';
 import { forgetLocalContexts, forgetLocalContextOf, OllamaLocal } from './OllamaLocal';
 import { registerModelServersIpc } from '../modelServers/ipc';
@@ -369,6 +376,8 @@ export function registerChat(
     pinnedProjectors?(): ReadonlyMap<string, number>;
     /** The curated family sampling for an installed local model; see ModelHubService.catalogSampling. */
     catalogSampling?: CatalogSamplingHook;
+    /** Bob's service, so agents get the Bob tools where the server serves it. */
+    bob?: ChatServiceDeps['bob'];
   } = {}
 ): RegisteredChat {
   const logger = createMainLogger(VERBOSE);
@@ -391,6 +400,7 @@ export function registerChat(
   const composerDraftsLoaded = composerDrafts.load();
   const media = new MediaStore(join(userData, 'media'));
   configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
+  configureProjectRefsStore(join(userData, 'production-project-refs.json'));
   registerMediaProtocol(media);
   registerArtifactProtocol();
   registerModelProtocol();
@@ -639,6 +649,7 @@ export function registerChat(
       },
       spareWorktrees,
       media,
+      bob: hooks.bob,
       videoJobs,
       directModes,
       sidebarSections,
@@ -655,7 +666,9 @@ export function registerChat(
     },
     optional: {
       history: (changed, messagesEnabled) =>
-        new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed, messagesEnabled),
+        openLocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed, messagesEnabled, reason =>
+          logger.warn(`CHAT: local history file was unreadable (${reason}); set it aside and started a new one`)
+        ),
       simulator: { driver: simulatorDriver, view: simulatorView },
       resolvePty: nodePtyResolves,
     },
@@ -725,6 +738,8 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
+  const filesService = registerFiles({ ipc: ipcMain, userData, sessions: store, media, auth, send });
+  onAuthStateChanged(() => filesService.syncScope());
   registerDictation({ ipc: ipcMain, auth });
   const productions = registerProductions({
     ipc: ipcMain,
@@ -760,10 +775,26 @@ export function registerChat(
             const api = auth.getApiClient();
             return api ? new MediaApiClient(api).listMusicModels() : [];
           },
+          directorModel: () => service.directorModel(),
         },
         line => logger.warn(line)
       ),
+    localImageBackend: () => localImageBackendLabel(),
   });
+  localImageEndpoint.useFile(join(userData, 'local-image-endpoint.json'));
+  registerLocalImageEndpointIpc(ipcMain, localImageEndpoint);
+  const keyFrameFiles = () => {
+    const api = auth.getSessionBoundApiClient();
+    if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+    return new MediaApiClient(api);
+  };
+  setKeyFrameBrandSource(
+    createKeyFrameBrandSource({
+      getBrandKit: async id => (await directClient().get(id)).brandKit,
+      getFile: id => keyFrameFiles().getFile(id),
+      openDownload: (url, signal) => keyFrameFiles().openVideoDownload(url, signal),
+    })
+  );
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
 
@@ -1162,6 +1193,7 @@ export function registerChat(
       typeof content === 'string' ? writeFile(path, content, 'utf8') : writeFile(path, content),
     downloadsDirectory: () => app.getPath('downloads'),
     reveal: path => shell.showItemInFolder(path),
+    logError: (message, error) => logger.error(message, error),
   });
 
   registerLocalDataExportIpc(ipcMain, {

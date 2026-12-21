@@ -109,14 +109,52 @@ describe('UpdateService', () => {
         },
       });
 
-      await expect(service.check()).resolves.toBeUndefined();
+      await expect(service.check()).resolves.toBe('unreachable');
       expect(service.snapshot().status).toBe('unreachable');
+    });
+
+    it('reports a failed check as unreachable while keeping the offer it already held', async () => {
+      const { service } = harness({
+        updater: {
+          check: vi.fn(async () => {
+            throw new Error('getaddrinfo ENOTFOUND');
+          }),
+          download: vi.fn(async () => undefined),
+          install: vi.fn(),
+        },
+      });
+      service.apply({ type: 'available', version: '1.1.0', at: 1 });
+
+      await expect(service.check()).resolves.toBe('unreachable');
+      expect(service.snapshot()).toMatchObject({ status: 'available', version: '1.1.0' });
+    });
+
+    it('reports a check that reached the feed as checked', async () => {
+      const { service } = harness();
+      await expect(service.check()).resolves.toBe('checked');
+    });
+
+    it('lets a second caller join the running check and share its result', async () => {
+      let finish: () => void = () => undefined;
+      const port: UpdaterPort = {
+        check: vi.fn(() => new Promise<void>(resolve => (finish = resolve))),
+        download: vi.fn(async () => undefined),
+        install: vi.fn(),
+      };
+      const { service } = harness({ updater: port });
+
+      const first = service.check();
+      const second = service.check();
+      finish();
+
+      await expect(Promise.all([first, second])).resolves.toEqual(['checked', 'checked']);
+      expect(port.check).toHaveBeenCalledTimes(1);
     });
 
     it('does not re-check over a staged update', async () => {
       const { service, port } = harness();
       stage(service);
-      await service.check();
+      await expect(service.check()).resolves.toBe('skipped');
       expect(port.check).not.toHaveBeenCalled();
       expect(service.snapshot().status).toBe('ready');
     });

@@ -5,6 +5,8 @@ import { creditService, userService } from '@bike4mind/services';
 import { withTransaction } from '@bike4mind/database';
 import { buildCreditRewardAdapters } from '@bike4mind/server-utils/credits/creditRewardAdapters';
 import { GEAR_DEFAULTS, evaluateGears, gearTxId, type GearKey } from '@server/services/gears/catalog';
+import { claimGearPromotion } from '@server/services/gears/promotionClaim';
+import { GEAR_PROMOTION_KEY_PATTERN } from '@client/lib/gears/promotion';
 
 /**
  * POST /api/gears/claim - pay out one gear's reward, at the user's request.
@@ -21,9 +23,13 @@ import { GEAR_DEFAULTS, evaluateGears, gearTxId, type GearKey } from '@server/se
  *
  * The ledger row and the balance are written in one transaction: a ledger row with no
  * balance behind it would read as paid here forever and the reward would be lost.
+ *
+ * With `promotion`, the claim is for a gear promotion's bonus (server/services/gears/promotionClaim.ts),
+ * and pays the gear's own reward in the same transaction when that is claimable too.
  */
 const BodySchema = z.object({
   key: z.enum(GEAR_DEFAULTS.map(g => g.key) as [GearKey, ...GearKey[]]),
+  promotion: z.string().regex(GEAR_PROMOTION_KEY_PATTERN).optional(),
 });
 
 // jwtOnly: claiming pays credits and is a click in the Gears UI, so there is no
@@ -34,7 +40,11 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
     if (!userId) return res.status(401).json({ error: 'Authentication required' });
     const parsed = BodySchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
-    const { key } = parsed.data;
+    const { key, promotion } = parsed.data;
+    if (promotion) {
+      const { status, body } = await claimGearPromotion(String(userId), key, promotion);
+      return res.status(status).json(body);
+    }
 
     const {
       evaluations: [gear],

@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { CONTROLS_ARM_MS, RealtimeVoiceDockView, type RealtimeVoiceDockViewProps } from './RealtimeVoiceDockView';
-import { REALTIME_VOICES } from './realtimeVoices';
+import { DEFAULT_REALTIME_VOICES } from './realtimeVoices';
 
 vi.mock('./RealtimeVoiceGlow', () => ({ RealtimeVoiceGlow: () => <div data-testid="realtime-voice-glow" /> }));
 
@@ -31,7 +31,7 @@ const baseProps: RealtimeVoiceDockViewProps = {
 };
 
 const voiceProps = {
-  options: REALTIME_VOICES,
+  options: DEFAULT_REALTIME_VOICES,
   selectedId: null,
   onSelect: vi.fn(),
 };

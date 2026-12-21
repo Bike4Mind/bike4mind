@@ -78,6 +78,7 @@ const NOT_TRACED_TO_AN_ORG_EVENT = new Set([
     'githubWebhook',
     'publishThumbnail',
     'questExport',
+    'sesFeedback',
     'slackExport',
     'sreFix',
     'webhookDelivery',

@@ -32,6 +32,7 @@ import {
 } from './queues';
 import { emailParserQueueSubscription, emailAnalyzerQueueSubscription } from './emailIngestion';
 import { emailBatchQueueSubscription, emailJobQueueSubscription } from './emailMarketing';
+import { sesFeedbackQueueSubscription } from './sesFeedback';
 import { agentContinuationQueueSubscription, agentExecutor } from './agentExecutor';
 import { agentExecutionAbandonedSweepCron, questTimeoutSweepCron } from './cron';
 import { chatCompletion } from './chatCompletion';
@@ -219,6 +220,7 @@ const individualLogGroups = $util.all([
   emailAnalyzerQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   emailBatchQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   emailJobQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
+  sesFeedbackQueueSubscription?.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   agentContinuationQueueSubscription.nodes.function.nodes.logGroup.apply(lg => lg?.name),
   // Agent runs that stall/crash and the sweeps that detect them previously had no
   // subscription, so LiveOps only heard about them if a user complained (GH #3228).

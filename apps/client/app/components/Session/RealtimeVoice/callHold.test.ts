@@ -46,6 +46,32 @@ describe('callHold', () => {
       expect(postsTo(endUrl('nb-2'))).toHaveLength(1);
     });
 
+    it('waits for a connect report still in flight, so /end claims the hold after it lands', async () => {
+      let answerBeat!: (value: unknown) => void;
+      h.post.mockImplementationOnce(() => new Promise(resolve => (answerBeat = resolve)));
+
+      const stopBeats = hold.startActivityBeats('nb-1', null);
+      stopBeats();
+      hold.settleHold('nb-1');
+      await flush();
+      expect(postsTo(endUrl('nb-1'))).toHaveLength(0);
+
+      answerBeat({ data: {} });
+      await flush();
+      expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+    });
+
+    it('still settles when the connect report fails', async () => {
+      h.post.mockRejectedValueOnce(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      hold.startActivityBeats('nb-1', null)();
+      hold.settleHold('nb-1');
+      await hold.holdsSettled();
+
+      expect(postsTo(endUrl('nb-1'))).toHaveLength(1);
+    });
+
     it('keeps the chain going after a settle fails', async () => {
       h.post.mockRejectedValueOnce(new Error('offline'));
 
@@ -54,6 +80,65 @@ describe('callHold', () => {
       await hold.holdsSettled();
 
       expect(postsTo(endUrl('nb-2'))).toHaveLength(1);
+    });
+  });
+
+  describe('settleHoldAsPageCloses', () => {
+    const fetchMock = vi.fn();
+    const keptAliveTo = () => fetchMock.mock.calls.map(([url, init]) => ({ url, keepalive: init?.keepalive }));
+    beforeEach(() => {
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+      vi.stubGlobal('fetch', fetchMock);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('ends the hold as the page goes once the connect report was answered', async () => {
+      hold.startActivityBeats('nb-1', null)();
+      await flush();
+
+      hold.settleHoldAsPageCloses('nb-1');
+
+      expect(keptAliveTo()).toEqual([{ url: endUrl('nb-1'), keepalive: true }]);
+    });
+
+    it('sends the connect report again instead of /end while it is still unanswered', async () => {
+      h.post.mockImplementationOnce(() => new Promise(() => {}));
+      hold.startActivityBeats('nb-1', null)();
+
+      hold.settleHoldAsPageCloses('nb-1');
+
+      // One request, so /end can never claim the hold before the connect lands; the sweep settles it.
+      expect(keptAliveTo()).toEqual([{ url: activityUrl('nb-1'), keepalive: true }]);
+    });
+
+    it('sends the connect report again when the first one failed', async () => {
+      h.post.mockRejectedValueOnce(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      hold.startActivityBeats('nb-1', null)();
+      await flush();
+
+      hold.settleHoldAsPageCloses('nb-1');
+
+      expect(keptAliveTo()).toEqual([{ url: activityUrl('nb-1'), keepalive: true }]);
+    });
+
+    it('ends the next call on the notebook when the last one hung up with its report unanswered', async () => {
+      h.post.mockRejectedValueOnce(new Error('offline'));
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      hold.startActivityBeats('nb-1', null)();
+      hold.settleHold('nb-1');
+      await hold.holdsSettled();
+
+      hold.settleHoldAsPageCloses('nb-1');
+
+      expect(keptAliveTo()).toEqual([{ url: endUrl('nb-1'), keepalive: true }]);
+    });
+
+    it('ends a call that never connected', () => {
+      hold.settleHoldAsPageCloses('nb-1');
+
+      expect(keptAliveTo()).toEqual([{ url: endUrl('nb-1'), keepalive: true }]);
     });
   });
 

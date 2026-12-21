@@ -1,5 +1,47 @@
 # @bike4mind/common
 
+## 35.13.0
+
+### Minor Changes
+
+- [#10449](https://github.com/Bike4Mind/bike4mind/pull/10449) [`c93e57b`](https://github.com/Bike4Mind/bike4mind/commit/c93e57b3189752ced926b46450fdc3e2bf81ec63) Thanks [@jjmarfa](https://github.com/jjmarfa)! - dynamic client registration for MCP connectors
+
+- [#10704](https://github.com/Bike4Mind/bike4mind/pull/10704) [`7132441`](https://github.com/Bike4Mind/bike4mind/commit/7132441e74b56af517b5cb24c42cd95e491edc8a) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - configurable campaign sending domains and blocked domains
+
+- [#10714](https://github.com/Bike4Mind/bike4mind/pull/10714) [`c5a69f2`](https://github.com/Bike4Mind/bike4mind/commit/c5a69f25c837d66853f5baf7b6914d9c0f1e5ca7) Thanks [@julsanchez](https://github.com/julsanchez)! - decide containment from additional detector evidence
+
+- [#10716](https://github.com/Bike4Mind/bike4mind/pull/10716) [`aea6069`](https://github.com/Bike4Mind/bike4mind/commit/aea6069a0fcfa304e48cfe9e271693222c21bb9d) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - upload and check images in the email template editor
+
+- [#10728](https://github.com/Bike4Mind/bike4mind/pull/10728) [`181b3aa`](https://github.com/Bike4Mind/bike4mind/commit/181b3aa9a548c451cfc93100949794845753b99d) Thanks [@onoya](https://github.com/onoya)! - add the Explore page
+
+- [#10743](https://github.com/Bike4Mind/bike4mind/pull/10743) [`dcc1e7e`](https://github.com/Bike4Mind/bike4mind/commit/dcc1e7ed9476e5554ce0327519c359c4ce4b2432) Thanks [@onoya](https://github.com/onoya)! - let readers re-subscribe to email categories
+
+## 35.12.0
+
+### Minor Changes
+
+- [#10651](https://github.com/Bike4Mind/bike4mind/pull/10651) [`ab61841`](https://github.com/Bike4Mind/bike4mind/commit/ab61841a311ff097f09df4a33ca86fcca870efff) Thanks [@jebie](https://github.com/jebie)! - accept MCP keys, new_session and tool_mode on POST /api/v1/turns
+
+- [#10687](https://github.com/Bike4Mind/bike4mind/pull/10687) [`3fc2808`](https://github.com/Bike4Mind/bike4mind/commit/3fc2808931c431527e51b934fc772988ef67a3ae) Thanks [@onoya](https://github.com/onoya)! - store whether a page is listed in Explore
+
+- [#10689](https://github.com/Bike4Mind/bike4mind/pull/10689) [`9dbd306`](https://github.com/Bike4Mind/bike4mind/commit/9dbd306e982e9703c58ac7b63909ca149c16c3f8) Thanks [@onoya](https://github.com/onoya)! - internal staff audience and send safeguards
+
+- [#10690](https://github.com/Bike4Mind/bike4mind/pull/10690) [`3f76124`](https://github.com/Bike4Mind/bike4mind/commit/3f761244c0698379ea8e6dbe615df0987c37f378) Thanks [@onoya](https://github.com/onoya)! - plain-text part, one-click unsubscribe and per-campaign sender
+
+- [#10693](https://github.com/Bike4Mind/bike4mind/pull/10693) [`8cf8724`](https://github.com/Bike4Mind/bike4mind/commit/8cf8724ec4b10816642ebcd85c991b47edd0e040) Thanks [@onoya](https://github.com/onoya)! - add the listing API and ranking job
+
+- [#10698](https://github.com/Bike4Mind/bike4mind/pull/10698) [`ce686e7`](https://github.com/Bike4Mind/bike4mind/commit/ce686e776fa651beea1765aaf731b1af4e54bd70) Thanks [@onoya](https://github.com/onoya)! - active users audience
+
+- [#10705](https://github.com/Bike4Mind/bike4mind/pull/10705) [`2796a8a`](https://github.com/Bike4Mind/bike4mind/commit/2796a8a97c4dbef1de8693c598c90edc07c6aacd) Thanks [@onoya](https://github.com/onoya)! - add reactions to listed pages
+
+- [#10707](https://github.com/Bike4Mind/bike4mind/pull/10707) [`d79ba1d`](https://github.com/Bike4Mind/bike4mind/commit/d79ba1d09951ecbe277b884ec5f61155904c5be6) Thanks [@onoya](https://github.com/onoya)! - name unsubscribe categories by what is sent and mark the email's own
+
+- [#10708](https://github.com/Bike4Mind/bike4mind/pull/10708) [`68d6c7d`](https://github.com/Bike4Mind/bike4mind/commit/68d6c7d09037f1370aca035208fcd3fdd108fc76) Thanks [@onoya](https://github.com/onoya)! - email campaign permissions, scoped API key and internal-only sends for keys
+
+### Patch Changes
+
+- [#10715](https://github.com/Bike4Mind/bike4mind/pull/10715) [`28e916a`](https://github.com/Bike4Mind/bike4mind/commit/28e916a934ea37a811add1561de069f09b574d7c) Thanks [@jebie](https://github.com/jebie)! - admit signed-in native app sessions on the paid-subscription gate
+
 ## 35.11.0
 
 ### Minor Changes

@@ -37,6 +37,8 @@ export interface IOAuthGrantDocument extends IMongoDocument {
   exposureCeiling?: ApiKeyExposureCeiling;
   /** The client name the user approved, kept for clients with no registration row (metadata documents). */
   clientName?: string;
+  /** The connector registered with a redirect URI off the allowlist: held to non-spending scopes and private. */
+  clientUnverified?: boolean;
   /** Last request made through this grant, at LAST_USED_RESOLUTION_MS precision. Absent = never used. */
   lastUsedAt?: Date | null;
   createdAt: Date;
@@ -66,6 +68,7 @@ type UpsertGrantParams = {
   source: string;
   exposureCeiling?: ApiKeyExposureCeiling;
   clientName?: string;
+  clientUnverified?: boolean;
   /** A cap the user set at consent; replaces the stored one. Absent leaves the stored cap as it is. */
   monthlySpendCap?: number;
 };
@@ -89,6 +92,7 @@ const OAuthGrantSchema = new Schema<IOAuthGrantDocument>(
     },
     exposureCeiling: { type: String, enum: API_KEY_EXPOSURE_CEILINGS },
     clientName: { type: String },
+    clientUnverified: { type: Boolean },
     lastUsedAt: { type: Date, default: null },
   },
   { timestamps: true }
@@ -118,6 +122,7 @@ class OAuthGrantRepository extends BaseRepository<IOAuthGrantDocument> implement
     const consentDetails = {
       ...(params.exposureCeiling ? { exposureCeiling: params.exposureCeiling } : {}),
       ...(params.clientName ? { clientName: params.clientName } : {}),
+      ...(params.clientUnverified !== undefined ? { clientUnverified: params.clientUnverified } : {}),
       ...(params.monthlySpendCap !== undefined ? { monthlySpendCap: params.monthlySpendCap } : {}),
     };
     let attempt = 0;

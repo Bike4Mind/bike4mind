@@ -2,7 +2,7 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Typography from '@mui/joy/Typography';
 import { useId } from 'react';
-import { ORCHESTRATOR_VIEW_INFO } from './ViewSwitcher';
+import { ORCHESTRATOR_VIEW_INFO } from './viewInfo';
 
 const SCENES = ['tavern', 'aquarium', 'office'] as const;
 

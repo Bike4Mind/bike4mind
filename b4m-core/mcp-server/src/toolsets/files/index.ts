@@ -4,6 +4,7 @@ import { objectIdSchema } from '../../ids';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 import { httpFailure, nextCursor, str, strOrNull } from '../http';
+import { addToLake } from './addToLake';
 import { FILE_NOT_FOUND as NOT_FOUND, readFile } from './readFile';
 
 const MODERATION = ['pending', 'scanning', 'clean', 'blocked'] as const;
@@ -123,4 +124,4 @@ export const uploadFile = defineTool({
   },
 });
 
-export const fileTools = [listFiles, getFile, readFile, uploadFile];
+export const fileTools = [listFiles, getFile, readFile, uploadFile, addToLake];

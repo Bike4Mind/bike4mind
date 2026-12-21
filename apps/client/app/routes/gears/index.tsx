@@ -1,8 +1,8 @@
-import { Box, Button, TabList, TabPanel, Tabs, Typography } from '@mui/joy';
+import { Box, Button, Stack, TabList, TabPanel, Tabs, Typography } from '@mui/joy';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { isAxiosError } from 'axios';
-import { useClaimGear, type GearKey, type GearStatus } from '@client/app/hooks/useGearsStatus';
+import { useSearch } from '@tanstack/react-router';
+import { claimErrorCode, useClaimGear, type GearKey, type GearStatus } from '@client/app/hooks/useGearsStatus';
 import { useVisibleGears } from '@client/app/hooks/useVisibleGears';
 import { useGearCta } from '@client/app/hooks/useGearCta';
 import { GEARS_TABS, TABS_WITH_DETAIL, groupGearsByTab, type GearsTabKey } from '@client/lib/gears/tabs';
@@ -19,12 +19,19 @@ import { useLogEvent } from '@client/app/hooks/data/analytics';
 import { GearCard } from '@client/app/components/gears/GearCard';
 import {
   ClaimButton,
-  creditText,
+  formatCredits,
   PendingRewardNote,
   QUEUED_PAYOUT_TEXT,
   RewardChip,
   rewardState,
 } from '@client/app/components/gears/gearReward';
+import {
+  claimCredits,
+  findPromotion,
+  GearPromotionBanner,
+  GearPromotionNotes,
+  readyPromotions,
+} from '@client/app/components/gears/gearPromotion';
 
 /**
  * Gears - the feature tour, where each feature's one-time reward is claimed.
@@ -34,6 +41,9 @@ import {
  * live copy or reward change needs no deploy. This page contributes only the
  * ctaAction interpreter.
  */
+
+const smoothScroll = (): ScrollBehavior =>
+  typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
 const panelSx = {
   px: 0,
@@ -45,6 +55,22 @@ const panelSx = {
   isolation: 'isolate',
 } as const;
 
+/** Toast copy for a refused campaign-bonus claim, keyed on the claim route's error code. */
+const PROMOTION_REFUSALS: Record<string, string> = {
+  promotion_ended: 'This bonus has ended.',
+  promotion_not_started: "This bonus hasn't started yet.",
+  promotion_paused: "This bonus is paused, so it can't be claimed right now.",
+  claim_period_ended: 'The time to claim this bonus has ended.',
+  pool_exhausted: 'Everyone this bonus could pay has claimed it, so there is none left.',
+  campaign_limit_reached: "You've earned the most this newsletter offers, so this bonus can't be added.",
+  credit_limit_reached: "You're at your credit limit, so this bonus can't be added yet.",
+  not_completed: 'Finish the action first, then claim.',
+  not_eligible: "This bonus isn't available for your account.",
+  account_blocked: "This bonus isn't available for your account.",
+};
+
+const CLAIM_FAILED = "Couldn't claim the reward. Try again.";
+
 const GearsPage = () => {
   const { mutate: logEvent } = useLogEvent();
   // Ref-guarded so StrictMode's dev double-mount does not log the open twice.
@@ -55,10 +81,12 @@ const GearsPage = () => {
     logEvent({ type: FirstRunEvents.GEARS_PAGE_OPENED });
   }, [logEvent]);
   const [tab, setTab] = useState<GearsTabKey>('getting-started');
+  // The campaign bonus a newsletter link named (`/gears?gear=<promotionKey>`).
+  const { gear: promotionKey } = useSearch({ strict: false });
   // Which card is expanded, per tab. Cleared on tab change so switching away and
   // back lands on the list rather than reopening whatever was last read.
   const [openKey, setOpenKey] = useState<GearKey | null>(null);
-  const { gears, isPending, refetch } = useVisibleGears();
+  const { gears, isPending, refetch } = useVisibleGears(promotionKey);
   // On a phone the Help Center moves up into the app header, beside the page name.
   const isMobile = useIsMobile();
   const helpCenter = useMemo(() => <HelpCenterButton testId="gears-helpcenter-btn" />, []);
@@ -102,25 +130,68 @@ const GearsPage = () => {
   }, [openKey]);
 
   const { mutate: claimGear, isPending: claiming } = useClaimGear();
+  // One click claims the gear's reward and every ready bonus on it. A bonus refused after
+  // something was paid re-renders from the refetched status; the toast reports what was paid.
   const claim = (gear: GearStatus) => {
     if (claiming) return;
-    claimGear(gear.key, {
-      onSuccess: result => {
-        if (result.creditsAwarded) toast.success(`Reward claimed - ${creditText(gear)} for ${gear.title}`);
-        else if (result.queued)
-          toast.success(`Reward queued - ${creditText(gear)} for ${gear.title} ${QUEUED_PAYOUT_TEXT}`);
-      },
-      onError: error =>
-        toast.error(
+    const promotions = readyPromotions(gear).map(p => p.key);
+    const bonusOnly = !gear.claimable;
+    claimGear(
+      { key: gear.key, promotions },
+      {
+        onSuccess: result => {
+          if (result.creditsAwarded) {
+            toast.success(
+              `${bonusOnly ? 'Bonus' : 'Reward'} claimed - ${formatCredits(result.creditsAwarded)} for ${gear.title}`
+            );
+          } else if (result.queued) {
+            toast.success(
+              `Reward queued - ${formatCredits(claimCredits(gear))} for ${gear.title} ${QUEUED_PAYOUT_TEXT}`
+            );
+          }
+          // A later refusal normally shows in its re-rendered block. At the credit cap the bonus is
+          // still Ready there, so say why it is waiting next to the reward that landed.
+          if (result.laterRefusal === 'credit_limit_reached') toast.error(PROMOTION_REFUSALS.credit_limit_reached);
+        },
+        onError: error => {
+          const code = claimErrorCode(error);
+          if (promotions.length > 0) {
+            toast.error((code && PROMOTION_REFUSALS[code]) ?? CLAIM_FAILED);
+            return;
+          }
           // Keyed on the route's error code: other 403s (an impersonation session) are not a refused account.
-          isAxiosError(error) && error.response?.data?.error === 'account_blocked'
-            ? "This reward isn't available for your account."
-            : "Couldn't claim the reward. Try again."
-        ),
-    });
+          toast.error(code === 'account_blocked' ? "This reward isn't available for your account." : CLAIM_FAILED);
+        },
+      }
+    );
   };
 
   const tabCards = groupGearsByTab(gears);
+  const landing = findPromotion(gears, promotionKey);
+
+  // A campaign link lands on its bonus's card: switch to its tab, then centre and focus the card so
+  // the focus outline marks it and Tab reaches its claim next. Once per landing; a later tab change
+  // does not jump back.
+  const landingGearKey = landing?.gear.key;
+  const landingTab = landingGearKey
+    ? GEARS_TABS.find(({ key }) => tabCards[key].some(g => g.key === landingGearKey))?.key
+    : undefined;
+  const landingDone = useRef<{ tabSet: boolean; focused: boolean }>({ tabSet: false, focused: false });
+  useEffect(() => {
+    if (!landingTab || landingDone.current.tabSet) return;
+    landingDone.current.tabSet = true;
+    setTab(landingTab);
+  }, [landingTab]);
+  useEffect(() => {
+    if (!landingGearKey || landingDone.current.focused || tab !== landingTab) return;
+    const card = cardRefs.current.get(landingGearKey);
+    if (!card) return;
+    landingDone.current.focused = true;
+    card.scrollIntoView({ block: 'center', behavior: smoothScroll() });
+    // focusVisible draws the outline for a programmatic focus too (Chrome, Firefox).
+    const options: FocusOptions & { focusVisible?: boolean } = { preventScroll: true, focusVisible: true };
+    card.focus(options);
+  }, [tab, landingTab, landingGearKey]);
 
   const onCta = useGearCta(() => void refetch());
 
@@ -155,6 +226,30 @@ const GearsPage = () => {
     );
   };
 
+  const renderDetailBanner = (open: GearStatus) => {
+    const reward = rewardState(open);
+    const credits = claimCredits(open);
+    const pending = reward === 'pending' && <PendingRewardNote gear={open} />;
+    const notes = !!open.promotions?.length && <GearPromotionNotes gear={open} mt="0px" />;
+    const claimButton = credits > 0 && (isMobile || reward !== 'claimable') && (
+      <ClaimButton
+        gear={open}
+        onClaim={() => claim(open)}
+        credits={credits}
+        mt="0px"
+        testId={`gear-detail-claim-${open.key}`}
+      />
+    );
+    if (!notes) return pending || claimButton || undefined;
+    return (
+      <Stack spacing={1}>
+        {pending}
+        {notes}
+        {claimButton}
+      </Stack>
+    );
+  };
+
   /** A tab's body: the card grid, or the long-form view of whichever card is open. */
   const renderPanel = (cards: GearStatus[], tabKey: GearsTabKey) => {
     const opensDetail = TABS_WITH_DETAIL.includes(tabKey);
@@ -166,16 +261,19 @@ const GearsPage = () => {
         item={open}
         onBack={closeCard}
         testIdPrefix="gear-detail"
-        aside={<RewardChip gear={open} reward={rewardState(open)} onClaim={() => claim(open)} labeled />}
-        // A phone's header has room for the chip alone, and the copy below is long,
-        // so the claim goes right under the header rather than after it.
-        banner={
-          rewardState(open) === 'pending' ? (
-            <PendingRewardNote gear={open} />
-          ) : isMobile && rewardState(open) === 'claimable' ? (
-            <ClaimButton gear={open} onClaim={() => claim(open)} mt="0px" testId={`gear-detail-claim-${open.key}`} />
-          ) : undefined
+        aside={
+          <RewardChip
+            gear={open}
+            reward={rewardState(open)}
+            onClaim={() => claim(open)}
+            claimCredits={claimCredits(open)}
+            labeled
+          />
         }
+        // A phone's header has room for the chip alone, and the copy below is long,
+        // so the claim goes right under the header rather than after it. A ready bonus on a
+        // gear already claimed has no header button on a desktop either, so it claims here.
+        banner={renderDetailBanner(open)}
         cta={
           <Button
             size="sm"
@@ -240,6 +338,9 @@ const GearsPage = () => {
           </Typography>
         </Box>
 
+        {/* Only when the status reports the linked bonus: a stale or mistyped key shows nothing. */}
+        {landing && <GearPromotionBanner gear={landing.gear} promotion={landing.promotion} />}
+
         {/* The tabs are static, so they render before the status lands - only the
             grid inside a panel waits. */}
         <Tabs
@@ -279,7 +380,7 @@ const GearsPage = () => {
           >
             <TabList data-testid="gears-tablist" sx={pageTabListSx}>
               {GEARS_TABS.map(({ key, label }) => {
-                const claimable = tabCards[key].filter(g => rewardState(g) === 'claimable').length;
+                const claimable = tabCards[key].filter(g => claimCredits(g) > 0).length;
                 return (
                   <PageTab key={key} value={key} data-testid={`gears-tab-${key}`}>
                     {/* Colour set here, as on /profile: the opacity step in PageTab is what

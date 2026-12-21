@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act } from './lazyPanel.testHelper';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatSession, ChatSessionSummary } from '@shared/chat';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { lastSeenTranscripts } from '../host/lastSeenTranscripts';
 import {
@@ -236,6 +237,15 @@ describe('a session on another host in the shell', () => {
     ]);
     await open(REMOTE.title);
     expect(await headerItems()).toEqual(['chat-header-copy-session-id-btn']);
+  });
+
+  it('offers Export reply on a local reply only', async () => {
+    await renderShell();
+    await open(LOCAL.title);
+    expect(find('chat-message-assistant-export-btn')).not.toBeNull();
+    await open(REMOTE.title);
+    expect(find('chat-message-assistant')).not.toBeNull();
+    expect(find('chat-message-assistant-export-btn')).toBeNull();
   });
 
   it('keeps every IPC control for a local session', async () => {

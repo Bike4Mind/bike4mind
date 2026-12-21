@@ -6,6 +6,7 @@ import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
 import type { StudioApi } from './studioIpc';
 import type { LibraryApi } from './library';
+import type { AccountFilesApi } from './accountFiles';
 import type { DictationApi } from './dictation';
 import type { BobApi } from './bob';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
@@ -77,6 +78,7 @@ import type {
   ChatSessionMode,
   ChatSessionExportFormat,
   ChatSessionExportResult,
+  ChatReplyExportResult,
   ChatSessionSummary,
   OrchestratorLabel,
   RaiseRunBudgetResult,
@@ -102,6 +104,7 @@ import type { PrActionResult, PrBarState, PrOption, PrSummaryEvent } from './pul
 import type { PrAutomationDefaults, PrDefaultKey } from './prAutomationDefaults';
 import type { ReviewRecordEvent } from './reviewStatus';
 import type { LocalContextFit, LocalContextSetting } from './localContextSetting';
+import type { LocalImageEndpointResult } from './localImageEndpoint';
 import type { SpawnLocation } from './spawnLocation';
 import type { SidebarSectionsState } from './sidebarSections';
 import type { ComposerDrafts } from './composerDrafts';
@@ -147,7 +150,7 @@ import type {
   TerminalInfo,
   TerminalsChangedEvent,
 } from './terminal';
-import type { UpdateInstallResult, UpdateState } from './update';
+import type { UpdateCheckResult, UpdateInstallResult, UpdateState } from './update';
 import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
@@ -236,6 +239,19 @@ export const IPC_CHANNELS = {
   libraryPage: 'library:page',
   libraryMedia: 'library:media',
   libraryLocate: 'library:locate',
+  accountFilesList: 'files:list',
+  accountFilesGet: 'files:get',
+  accountFilesPreview: 'files:preview',
+  accountFilesRename: 'files:rename',
+  accountFilesDelete: 'files:delete',
+  accountFilesBulkDelete: 'files:bulk-delete',
+  accountFilesDownload: 'files:download',
+  accountFilesDownloadMany: 'files:download-many',
+  accountFilesReveal: 'files:reveal',
+  accountFilesOpen: 'files:open',
+  accountFilesUpload: 'files:upload',
+  accountFilesCancelUpload: 'files:cancel-upload',
+  accountFilesUploadProgress: 'files:upload-progress',
   dictationRequestAccess: 'dictation:request-access',
   dictationOpenSettings: 'dictation:open-settings',
   dictationTranscribe: 'dictation:transcribe',
@@ -244,10 +260,41 @@ export const IPC_CHANNELS = {
   bobRead: 'bob:read',
   bobQuota: 'bob:quota',
   bobScreenshot: 'bob:screenshot',
+  bobReport: 'bob:report',
+  bobRechecks: 'bob:rechecks',
+  bobRecheck: 'bob:recheck',
+  bobPublishReport: 'bob:publish-report',
+  bobPublishComparison: 'bob:publish-comparison',
+  bobDownloadReport: 'bob:download-report',
   bobWatch: 'bob:watch',
   bobUnwatch: 'bob:unwatch',
+  bobPanels: 'bob:panels',
+  bobSavePanel: 'bob:save-panel',
+  bobDeletePanel: 'bob:delete-panel',
+  bobReaders: 'bob:readers',
+  bobSaveReader: 'bob:save-reader',
+  bobDeleteReader: 'bob:delete-reader',
+  bobClassify: 'bob:classify',
+  bobCompareStart: 'bob:compare-start',
+  bobCompareRead: 'bob:compare-read',
+  bobCompareCandidates: 'bob:compare-candidates',
+  bobCompareWatch: 'bob:compare-watch',
+  bobCompareUnwatch: 'bob:compare-unwatch',
+  bobHistory: 'bob:history',
+  bobUpdateRun: 'bob:update-run',
+  bobDeleteRun: 'bob:delete-run',
+  /** Bob's own signed-in jar, separate from the browser pane's. Counts and hosts only; see @shared/browserCookies. */
+  bobCookiesState: 'bob:cookies-state',
+  bobCookiesProfiles: 'bob:cookies-profiles',
+  bobCookiesHosts: 'bob:cookies-hosts',
+  /** The one Bob call that prompts the Keychain and writes to the jar. */
+  bobCookiesImport: 'bob:cookies-import',
+  bobCookiesForget: 'bob:cookies-forget',
+  bobCookiesClear: 'bob:cookies-clear',
+  bobCookiesUsesImported: 'bob:cookies-uses-imported',
   /** main -> renderer push of a watched run's progress. */
   bobRunChanged: 'bob:run-changed',
+  bobComparisonChanged: 'bob:comparison-changed',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
   productionsCreate: 'productions:create',
@@ -268,6 +315,9 @@ export const IPC_CHANNELS = {
   productionsAddContext: 'productions:add-context',
   productionsClearLinkedFolder: 'productions:clear-linked-folder',
   productionsLinkedFolder: 'productions:linked-folder',
+  productionsProjectScan: 'productions:project-scan',
+  productionsImportProject: 'productions:import-project',
+  productionsProjectScreens: 'productions:project-screens',
   productionsImage: 'productions:image',
   productionsEditor: 'productions:editor',
   productionsSaveTimeline: 'productions:save-timeline',
@@ -312,6 +362,9 @@ export const IPC_CHANNELS = {
   chatGetLocalContext: 'chat:get-local-context',
   chatSetLocalContext: 'chat:set-local-context',
   chatGetLocalContextFit: 'chat:get-local-context-fit',
+  /** The local image server Direct uses for key frames in local mode; see @shared/localImageEndpoint. */
+  chatGetLocalImageEndpoint: 'chat:get-local-image-endpoint',
+  chatSetLocalImageEndpoint: 'chat:set-local-image-endpoint',
   /** Where a suggested session starts (SpawnLocation); main pushes `chatSpawnLocation` when it changes. */
   chatGetSpawnLocation: 'chat:get-spawn-location',
   chatSetSpawnLocation: 'chat:set-spawn-location',
@@ -340,6 +393,7 @@ export const IPC_CHANNELS = {
   chatSetRolePolicy: 'chat:set-role-policy',
   chatConfirmArchive: 'chat:confirm-archive',
   chatExportSession: 'chat:export-session',
+  chatExportReply: 'chat:export-reply',
   chatRevealExport: 'chat:reveal-export',
   chatSessionMarkdown: 'chat:session-markdown',
   chatExportLocalData: 'chat:export-local-data',
@@ -948,6 +1002,7 @@ export interface DesktopApi {
   studio: StudioApi;
   host: HostBridgeApi & HostConnectionsApi & HostInstallApi;
   library: LibraryApi;
+  accountFiles: AccountFilesApi;
   dictation: DictationApi;
   bob: BobApi;
   productions: ProductionsApi & ProductionsEditingApi;
@@ -972,8 +1027,11 @@ export interface DesktopApi {
   setTheme(mode: 'light' | 'dark' | 'system', backgroundColor: string): Promise<void>;
   update: {
     getState(): Promise<UpdateState>;
-    /** Resolves when the check finishes; the OUTCOME arrives on onStateChanged. */
-    check(): Promise<void>;
+    /**
+     * Resolves when the check finishes, with whether it reached the feed. What the feed said
+     * arrives on onStateChanged.
+     */
+    check(): Promise<UpdateCheckResult>;
     download(): Promise<void>;
     /** Hide the "update available" notice for this version only. Arrives back on onStateChanged. */
     dismiss(version: string): Promise<void>;
@@ -1116,6 +1174,10 @@ export interface DesktopApi {
     setLocalContext(setting: LocalContextSetting): Promise<LocalContextSetting>;
     /** Which local models each fixed size may not fit, by the memory estimate. */
     getLocalContextFit(): Promise<LocalContextFit>;
+    /** The local image server for Direct key frames, or null when unset. */
+    getLocalImageEndpoint(): Promise<string | null>;
+    /** Empty clears it; a refused URL keeps the old one and says why in `error`. */
+    setLocalImageEndpoint(endpoint: string): Promise<LocalImageEndpointResult>;
     /** Where a suggested session starts; see @shared/spawnLocation. */
     getSpawnLocation(): Promise<SpawnLocation>;
     setSpawnLocation(location: SpawnLocation): Promise<SpawnLocation>;
@@ -1170,7 +1232,9 @@ export interface DesktopApi {
     confirmArchive(question: ArchiveQuestion): Promise<ArchiveAnswer | null>;
     /** Save a conversation in `format` to a path picked in a save dialog. Rejects on a write failure. */
     exportSession(sessionId: string, format: ChatSessionExportFormat): Promise<ChatSessionExportResult>;
-    /** Show a file `exportSession` just saved in the OS file manager. Rejects for any other path. */
+    /** Save one assistant reply, with its Sources block, as Markdown or Word picked in a save dialog. */
+    exportReply(sessionId: string, messageId: string): Promise<ChatReplyExportResult>;
+    /** Show a file `exportSession` or `exportReply` just saved in the OS file manager. Rejects for any other path. */
     revealExport(path: string): Promise<void>;
     /** The conversation as Markdown, the same text the Markdown export saves. */
     sessionMarkdown(sessionId: string): Promise<string>;

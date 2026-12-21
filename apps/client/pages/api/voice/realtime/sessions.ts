@@ -15,6 +15,7 @@ import { fabFileRepository } from '@bike4mind/database/models/content/FabFileMod
 import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { spendFreezeRepository } from '@bike4mind/database/models/billing/SpendFreezeModel';
+import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import { CONVERSATIONAL_VOICE_MODEL_ID, insufficientCreditsError } from '@bike4mind/common';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import {
@@ -26,7 +27,6 @@ import { estimateElevenLabsConversationalCost } from '@bike4mind/voice';
 import { baseApi } from '@server/middlewares/baseApi';
 import { createModelAdmission } from '@bike4mind/server-utils/billing/modelAdmission';
 import {
-  BadGatewayError,
   BadRequestError,
   ConflictError,
   ForbiddenError,
@@ -36,8 +36,16 @@ import {
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import {
+  MAX_CONCURRENT_VOICE_CALLS_PER_USER,
+  admitVoiceCall,
+  logVoiceProviderFailure,
+  voiceProviderUnavailableError,
+  voiceUserLimitError,
+} from '@bike4mind/server-utils/voice/voiceCallCapacity';
+import {
   AGENT_CALL_MINIMUM_SECONDS,
   MAX_SESSION_SECONDS,
+  VOICE_CONNECT_GRACE_SECONDS,
   creditsForElapsed,
 } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
@@ -53,9 +61,6 @@ import {
 import type { RealtimeAgentInfo } from '@server/voice/realtimeVoiceAgent';
 import { Request } from 'express';
 import { z } from 'zod';
-
-// Same cap as Voice v2: each open call holds a credit reservation.
-const MAX_CONCURRENT_VOICE_SESSIONS = 2;
 
 const bodySchema = z.object({ sessionId: z.string().optional() });
 
@@ -83,7 +88,14 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   const settings = await getSettingsMap(
     { adminSettings: adminSettingsRepository },
     {
-      names: ['voiceRealtimeEnabled', 'voiceRealtimeAgentId', 'enforceCredits', 'elevenLabsServerApiKey'],
+      names: [
+        'voiceRealtimeEnabled',
+        'voiceRealtimeAgentId',
+        'enforceCredits',
+        'elevenLabsServerApiKey',
+        'voicePlatformMaxConcurrentCalls',
+        'voicePaidReservedCalls',
+      ],
       skipCache: true,
     }
   );
@@ -98,9 +110,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   }
 
   const activeVoiceCount = await sessionRepository.countActiveVoiceSessionsByUserId(user.id);
-  if (activeVoiceCount >= MAX_CONCURRENT_VOICE_SESSIONS) {
-    throw new ForbiddenError(`Maximum ${MAX_CONCURRENT_VOICE_SESSIONS} concurrent voice sessions allowed`);
-  }
+  if (activeVoiceCount >= MAX_CONCURRENT_VOICE_CALLS_PER_USER) throw voiceUserLimitError();
 
   // No slot: the call runs on the provider long after this request returns.
   await admitRequestCompletion(req, { holdSlot: false });
@@ -130,82 +140,100 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     throw holdUnaffordableError(reservedCredits);
   }
 
-  let conversationToken: string;
-  let agentInfo: RealtimeAgentInfo;
-  try {
-    [conversationToken, agentInfo] = await Promise.all([
-      mintRealtimeConversationToken(apiKey, agentId),
-      assertRealtimeAgentReady(apiKey, agentId),
-    ]);
-  } catch (error) {
-    // Upstream messages can echo provider internals, so they stay in the log, not the body.
-    req.logger.error('[voice-realtime/sessions] provider call failed', {
-      err: error instanceof Error ? error.message : String(error),
-    });
-    if (error instanceof RealtimeAgentNotReadyError) throw notConfiguredError();
-    throw new BadGatewayError('Failed to provision voice transport');
-  }
-
-  // The credit hold lives on a notebook, so a call started outside one gets its own. Made only
-  // now, so a refused call leaves no empty notebook behind.
-  if (!session) {
-    // Loaded only on this branch: most calls start in a notebook.
-    const { createSession } = await import('@bike4mind/services/sessionService/create');
-    session = await createSession(
-      user,
-      { name: 'Voice call' },
-      {
-        db: {
-          sessions: sessionRepository,
-          projects: projectRepository,
-          fabFiles: fabFileRepository,
-          agents: agentRepository,
-        },
-        resolveLakeAccess: async () =>
-          (
-            await import('@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope')
-          ).resolveRetrievalLakeScopeForUser(user),
-      },
-      { origin: resolveSessionOrigin(req) }
-    );
-  }
-  if (!session) throw new HTTPError(500, 'Failed to create or retrieve session');
-
-  // After the provider calls, so a failure before this point has nothing to refund.
-  const opened = await reserveVoiceHold({
-    userId: user.id,
-    sessionId: session.id,
-    priorStartedAt: priorHoldStartedAt,
-    apiKeyId: req.apiKeyInfo?.keyId,
-    apiKeyBillingOwnerType: req.apiKeyInfo?.billingOwnerType,
-    organizationId,
-    spendFreezes: spendFreezeRepository,
-    reservedCredits: enforceCredits ? reservedCredits : null,
-    startedAt: new Date(),
-    // `realtime` there means the per-response billing of the OpenAI transport; this call bills connected time.
-    realtime: false,
-    // The call runs between the browser and the provider, so the token going out is the one moment we see.
-    connectedFromStart: true,
-    minimumCredits: enforceCredits ? creditsForElapsed(reservedCredits, AGENT_CALL_MINIMUM_SECONDS) : null,
-    unaffordable: () => {
-      void recordVoiceRefusal(user.id, reservedCredits);
-      return holdUnaffordableError(reservedCredits);
+  // Last gate before the provider: a refused call has made no provider call and holds no credits.
+  const { slotId, release: releaseSlot } = await admitVoiceCall({
+    user,
+    limits: {
+      // The schema prefaults both to their defaults; `?? 0` only narrows the type.
+      maxConcurrentCalls: getSettingsValue('voicePlatformMaxConcurrentCalls', settings) ?? 0,
+      paidReservedCalls: getSettingsValue('voicePaidReservedCalls', settings) ?? 0,
     },
-    newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
+    store: cacheRepository,
+    logger: req.logger,
+    route: 'realtime',
   });
-  if (!opened) {
-    throw new ConflictError('Another voice call on this session started at the same time; retry');
+  // From here until the hold opens, any failure gives the slot back.
+  try {
+    let conversationToken: string;
+    let agentInfo: RealtimeAgentInfo;
+    try {
+      [conversationToken, agentInfo] = await Promise.all([
+        mintRealtimeConversationToken(apiKey, agentId),
+        assertRealtimeAgentReady(apiKey, agentId),
+      ]);
+    } catch (error) {
+      logVoiceProviderFailure(req.logger, '[voice-realtime/sessions] provider call failed', error);
+      if (error instanceof RealtimeAgentNotReadyError) throw notConfiguredError();
+      throw voiceProviderUnavailableError();
+    }
+
+    // The credit hold lives on a notebook, so a call started outside one gets its own. Made only
+    // now, so a refused call leaves no empty notebook behind.
+    if (!session) {
+      // Loaded only on this branch: most calls start in a notebook.
+      const { createSession } = await import('@bike4mind/services/sessionService/create');
+      session = await createSession(
+        user,
+        { name: 'Voice call' },
+        {
+          db: {
+            sessions: sessionRepository,
+            projects: projectRepository,
+            fabFiles: fabFileRepository,
+            agents: agentRepository,
+          },
+          resolveLakeAccess: async () =>
+            (
+              await import('@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope')
+            ).resolveRetrievalLakeScopeForUser(user),
+        },
+        { origin: resolveSessionOrigin(req) }
+      );
+    }
+    if (!session) throw new HTTPError(500, 'Failed to create or retrieve session');
+
+    // After the provider calls, so a failure before this point has nothing to refund.
+    const opened = await reserveVoiceHold({
+      userId: user.id,
+      sessionId: session.id,
+      priorStartedAt: priorHoldStartedAt,
+      apiKeyId: req.apiKeyInfo?.keyId,
+      apiKeyBillingOwnerType: req.apiKeyInfo?.billingOwnerType,
+      organizationId,
+      spendFreezes: spendFreezeRepository,
+      reservedCredits: enforceCredits ? reservedCredits : null,
+      startedAt: new Date(),
+      callSlotId: slotId,
+      // `realtime` there means the per-response billing of the OpenAI transport; this call bills connected time.
+      realtime: false,
+      // Not connected yet: the browser still has to get the microphone and finish the provider
+      // handshake. Billing starts at its connect beat (RealtimeVoice/callHold.ts), or at the end of
+      // the grace if that comes first.
+      connectGraceSeconds: VOICE_CONNECT_GRACE_SECONDS,
+      minimumCredits: enforceCredits ? creditsForElapsed(reservedCredits, AGENT_CALL_MINIMUM_SECONDS) : null,
+      unaffordable: () => {
+        void recordVoiceRefusal(user.id, reservedCredits);
+        return holdUnaffordableError(reservedCredits);
+      },
+      newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
+    });
+    if (!opened) {
+      throw new ConflictError('Another voice call on this session started at the same time; retry');
+    }
+
+    req.logger.info('[voice-realtime/sessions] provisioned', { sessionId: session.id, isNewSession: !sessionId });
+
+    return res.status(200).json({
+      sessionId: session.id,
+      isNewSession: !sessionId,
+      conversationToken,
+      voiceOverride: agentInfo.voiceOverride,
+      liveVoiceLabels: agentInfo.liveVoiceLabels,
+    });
+  } catch (error) {
+    await releaseSlot();
+    throw error;
   }
-
-  req.logger.info('[voice-realtime/sessions] provisioned', { sessionId: session.id, isNewSession: !sessionId });
-
-  return res.status(200).json({
-    sessionId: session.id,
-    isNewSession: !sessionId,
-    conversationToken,
-    voiceOverride: agentInfo.voiceOverride,
-    liveVoiceLabels: agentInfo.liveVoiceLabels,
-  });
 });
 
 export default handler;

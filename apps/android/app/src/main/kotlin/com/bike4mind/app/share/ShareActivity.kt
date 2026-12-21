@@ -43,7 +43,7 @@ class ShareActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize().semantics { testTagsAsResourceId = true },
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    ShareScreen(
+                    ShareRoute(
                         app = app,
                         content = content,
                         onQueued = { app.scope.launch { CaptureWorker.schedule(app) } },

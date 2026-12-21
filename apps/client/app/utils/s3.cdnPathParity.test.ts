@@ -11,6 +11,7 @@ describe('appFileKeyToCdnPath parity with toCdnPath', () => {
     'admin/logos/site.png',
     'profile-photos/user-1/photo.jpg',
     'proxied-images/abc.png',
+    'email-assets/newsletters/2026-12/x.png',
     '6f1c2b0e-9d7a-4c1e-8f00-1234567890ab',
   ])('maps %s the same way the client builds the URL', key => {
     expect(appFileKeyToCdnPath(key)).toBe(toCdnPath(key));

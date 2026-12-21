@@ -1,5 +1,5 @@
 import { emailJobRepository, emailSendAttemptRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailSendStatus } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE, EmailSendStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
@@ -15,8 +15,8 @@ const TIMEOUT_THRESHOLD_MINUTES = 30;
  * - Recounts the job's totals and completes it once nothing is in flight
  */
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
 

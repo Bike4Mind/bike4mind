@@ -2927,6 +2927,11 @@ describe('GET /api/publish/serve - embed allowlist', () => {
     expect(menu).toContain('class="b4m-bar-print"');
     expect(menu).toContain('class="b4m-bar-report"');
     expect(menu).not.toContain('b4m-bar-cta');
+    // Page theme ships hidden (the widget reveals it once the frame reports light + dark rules),
+    // outside the phones-only menu so it stays one tap away.
+    expect(data).toContain('<span class="b4m-theme" hidden>');
+    expect(data).toContain('aria-label="Page theme"');
+    expect(menu).not.toContain('b4m-bar-theme');
     // Chrome still present (version switcher), lifted above the bar.
     expect(data).toContain('<div class="b4m-ver">');
     // Fork default (no NEXT_PUBLIC_SHARE_BUILTIN_LOGO): text wordmark, no logo, no (R).

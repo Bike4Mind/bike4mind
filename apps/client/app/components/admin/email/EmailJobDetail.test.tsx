@@ -1,3 +1,4 @@
+import { useImperativeHandle, type Ref } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -43,9 +44,26 @@ const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsyn
 
 vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useEmailJob: () => ({ data: m.job, isLoading: false }),
-  useEmailTemplates: () => ({ data: { data: [{ id: 't1', name: 'Template one', category: 'marketing' }] } }),
+  useEmailTemplates: () => ({
+    data: {
+      data: [
+        { id: 't1', name: 'Template one', category: 'marketing', isActive: true },
+        { id: 't2', name: 'Template two', category: 'marketing', isActive: true },
+      ],
+    },
+  }),
   useEmailTemplate: (id: string) => ({
-    data: id ? { id, subject: 'Hi {{userName}}', htmlContent: '<p>Hello {{userName}}</p>' } : undefined,
+    data: id
+      ? {
+          id,
+          subject: 'Hi {{userName}}',
+          htmlContent: '<p>Hello {{userName}}</p>',
+          resolvedSender:
+            id === 't2'
+              ? { from: '"Promo" <promo@example.com>', source: 'template' }
+              : { from: '"News" <news@example.org>', replyTo: 'hello@example.net', source: 'template' },
+        }
+      : undefined,
   }),
   useCreateEmailJob: () => mutation(m.create),
   useUpdateEmailJob: () => mutation(m.update),
@@ -61,6 +79,26 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
 vi.mock('./EmailStatusSummary', () => ({ default: () => <div data-testid="status-summary-stub" /> }));
 vi.mock('./EmailActivityHistory', () => ({ default: () => <div data-testid="activity-history-stub" /> }));
 vi.mock('./EmailPreviewModal', () => ({ default: () => null }));
+// The Reward section has its own suite (reward/RewardSection.test.tsx); here only its seam with the page's Save.
+const reward = vi.hoisted(() => ({ save: vi.fn<() => Promise<boolean>>() }));
+vi.mock('./reward/RewardSection', () => ({
+  RewardSection: ({
+    ref,
+    campaignId,
+    onDirtyChange,
+  }: {
+    ref?: Ref<{ save: () => Promise<boolean> }>;
+    campaignId?: string;
+    onDirtyChange?: (dirty: boolean) => void;
+  }) => {
+    useImperativeHandle(ref, () => ({ save: reward.save }));
+    return (
+      <button data-testid="reward-section-stub" data-campaign-id={campaignId} onClick={() => onDirtyChange?.(true)}>
+        edit reward
+      </button>
+    );
+  },
+}));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const renderDetail = (jobId?: string) =>
@@ -123,6 +161,7 @@ describe('EmailJobDetail', () => {
     vi.clearAllMocks();
     m.job = draftJob();
     m.preview.mockResolvedValue(previewResult());
+    reward.save.mockResolvedValue(true);
   });
 
   it('renders an empty create form with no status summary and no recipient fetch', () => {
@@ -132,6 +171,17 @@ describe('EmailJobDetail', () => {
     expect(screen.getByPlaceholderText('Weekly Newsletter - Dec 2024')).toHaveValue('');
     expect(screen.queryByTestId('status-summary-stub')).toBeNull();
     expect(m.preview).not.toHaveBeenCalled();
+  });
+
+  it("shows the template's resolved From and Reply-to, and nothing before a template is chosen", async () => {
+    const { unmount } = renderDetail('job1');
+    expect((await screen.findByTestId('email-job-sender-from')).textContent).toBe('"News" <news@example.org>');
+    expect(screen.getByTestId('email-job-sender-replyto').textContent).toBe('hello@example.net');
+    unmount();
+
+    m.job = undefined;
+    renderDetail();
+    expect(screen.queryByTestId('email-job-sender')).toBeNull();
   });
 
   it('loads the job into the form and fetches the recipient preview', async () => {
@@ -285,8 +335,46 @@ describe('EmailJobDetail', () => {
     expect(m.update).not.toHaveBeenCalled();
   });
 
+  describe('Reward section', () => {
+    it("saves the campaign's bonuses with the page's Save, after the campaign", async () => {
+      renderDetail('job1');
+      expect(await screen.findByTestId('reward-section-stub')).toHaveAttribute('data-campaign-id', 'job1');
+
+      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+
+      await waitFor(() => expect(reward.save).toHaveBeenCalled());
+      expect(m.update).toHaveBeenCalled();
+      expect(m.update.mock.invocationCallOrder[0]).toBeLessThan(reward.save.mock.invocationCallOrder[0]);
+      expect(screen.queryByTestId('email-job-action-error')).not.toBeInTheDocument();
+    });
+
+    it('says so when a bonus change was refused', async () => {
+      reward.save.mockResolvedValueOnce(false);
+      renderDetail('job1');
+      fireEvent.click(await screen.findByRole('button', { name: /^Save$/ }));
+
+      expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent(
+        'Some bonus changes were not saved. See the Reward section.'
+      );
+    });
+
+    it('lets a sending campaign save its bonuses without touching the campaign', async () => {
+      m.job = draftJob(EmailJobOverallStatus.SENDING);
+      renderDetail('job1');
+      fireEvent.click(await screen.findByTestId('reward-section-stub'));
+
+      fireEvent.click(await screen.findByRole('button', { name: /^Save$/ }));
+
+      await waitFor(() => expect(reward.save).toHaveBeenCalled());
+      expect(m.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('schedule and send actions', () => {
     const scheduleButton = () => screen.queryByRole('button', { name: 'Schedule' });
+    // Every send and schedule is confirmed; an internal-only audience needs no typed count.
+    const confirmAction = async () =>
+      fireEvent.click(await screen.findByTestId('email-job-send-confirm-dialog-confirm-btn'));
 
     // An internal-only audience, so these cover the actions without the typed-count step.
     beforeEach(() => {
@@ -320,6 +408,7 @@ describe('EmailJobDetail', () => {
       fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
       const [, submit] = screen.getAllByRole('button', { name: 'Schedule' });
       fireEvent.click(submit);
+      await confirmAction();
 
       expect(await screen.findByTestId('email-job-schedule-error')).toHaveTextContent(
         'Can only schedule jobs in draft status'
@@ -340,6 +429,7 @@ describe('EmailJobDetail', () => {
       fireEvent.click(scheduleButton()!);
       fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
       fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+      await confirmAction();
       await screen.findByTestId('email-job-schedule-error');
 
       m.job = { ...draftJob(), status: EmailJobStatus.SCHEDULED };
@@ -364,9 +454,11 @@ describe('EmailJobDetail', () => {
       fireEvent.click(scheduleButton()!);
       fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
       fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+      await confirmAction();
       await screen.findByTestId('email-job-schedule-error');
 
       fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+      await confirmAction();
 
       await waitFor(() => expect(screen.queryByLabelText('Send At')).toBeNull());
       expect(screen.queryByTestId('email-job-schedule-error')).toBeNull();
@@ -393,6 +485,7 @@ describe('EmailJobDetail', () => {
         .getAllByRole('button', { name: /^Send Campaign/ })
         .filter(el => !el.hasAttribute('aria-expanded'));
       fireEvent.click(send);
+      await confirmAction();
 
       expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent('Template not found');
       expect(m.send).not.toHaveBeenCalled();
@@ -427,6 +520,7 @@ describe('EmailJobDetail', () => {
         .getAllByRole('button', { name: /^Send Campaign/ })
         .filter(el => !el.hasAttribute('aria-expanded'));
       fireEvent.click(send);
+      await confirmAction();
 
       expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent(
         'Campaign has no eligible recipients'
@@ -513,6 +607,10 @@ describe('EmailJobDetail', () => {
   describe('audience and send confirmation', () => {
     const typedInput = () => screen.getByTestId('email-job-send-confirm-dialog-typed-input');
     const confirmButton = () => screen.getByTestId('email-job-send-confirm-dialog-confirm-btn');
+    const previewOf = (count: number) =>
+      m.preview.mockResolvedValue(
+        previewResult({ totalCount: count, eligibleCount: count, excludedCount: 0, recipients: makeRecipients(count) })
+      );
 
     beforeEach(() => {
       m.update.mockResolvedValue({});
@@ -574,24 +672,39 @@ describe('EmailJobDetail', () => {
       );
     });
 
-    it('asks for the typed recipient count before sending to active users', async () => {
+    it('asks for the typed recipient count before sending to active users from the threshold up', async () => {
       m.job = { ...draftJob(), recipientFilter: { segment: 'logged_in_users' } };
-      m.preview.mockResolvedValue(previewResult({ internalOnly: false }));
+      previewOf(60);
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+      expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('60 recipients');
+      expect(m.send).not.toHaveBeenCalled();
+      fireEvent.change(typedInput(), { target: { value: '60' } });
+      fireEvent.click(confirmButton());
+
+      await waitFor(() =>
+        expect(m.send).toHaveBeenCalledWith(
+          expect.objectContaining({ recipientFilter: { segment: 'logged_in_users' }, confirmRecipientCount: 60 })
+        )
+      );
+    });
+
+    it('confirms a send to a few active users without a typed count', async () => {
+      m.job = { ...draftJob(), recipientFilter: { segment: 'logged_in_users' } };
+      previewOf(30);
       renderDetail('job1');
       await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
 
       fireEvent.click(screen.getByTestId('email-job-send-btn'));
 
       expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('30 recipients');
-      expect(m.send).not.toHaveBeenCalled();
-      fireEvent.change(typedInput(), { target: { value: '30' } });
+      expect(screen.queryByTestId('email-job-send-confirm-dialog-typed-input')).toBeNull();
       fireEvent.click(confirmButton());
 
-      await waitFor(() =>
-        expect(m.send).toHaveBeenCalledWith(
-          expect.objectContaining({ recipientFilter: { segment: 'logged_in_users' }, confirmRecipientCount: 30 })
-        )
-      );
+      await waitFor(() => expect(m.send).toHaveBeenCalled());
     });
 
     it('previews the internal staff segment when it is picked', async () => {
@@ -606,7 +719,7 @@ describe('EmailJobDetail', () => {
       );
     });
 
-    it('sends to internal staff with no typed count', async () => {
+    it('confirms a send to internal staff, with no typed count', async () => {
       m.job = { ...draftJob(), recipientFilter: { segment: 'internal_staff' } };
       m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
       renderDetail('job1');
@@ -614,34 +727,225 @@ describe('EmailJobDetail', () => {
 
       fireEvent.click(screen.getByTestId('email-job-send-btn'));
 
-      await waitFor(() => expect(m.send).toHaveBeenCalled());
-      expect(m.send).toHaveBeenCalledWith(
-        expect.objectContaining({ recipientFilter: { segment: 'internal_staff' }, confirmRecipientCount: undefined })
+      const dialog = await screen.findByTestId('email-job-send-confirm-dialog');
+      expect(dialog).toHaveTextContent('emails 30 recipients, all on the team.');
+      expect(screen.queryByTestId('email-job-send-confirm-dialog-typed-input')).toBeNull();
+      expect(m.send).not.toHaveBeenCalled();
+      fireEvent.click(confirmButton());
+
+      await waitFor(() =>
+        expect(m.send).toHaveBeenCalledWith(
+          expect.objectContaining({ recipientFilter: { segment: 'internal_staff' }, confirmRecipientCount: undefined })
+        )
       );
-      expect(screen.queryByTestId('email-job-send-confirm-dialog')).toBeNull();
     });
 
-    it('asks for the typed recipient count before a send outside the staff domains', async () => {
+    describe('on a new, unsaved campaign', () => {
+      const fillNewCampaign = async (segment: 'internal_staff' | 'logged_in_users') => {
+        m.job = undefined;
+        m.create.mockResolvedValue({ id: 'new-job' });
+        const onBack = vi.fn();
+        render(
+          <CssVarsProvider theme={appTheme}>
+            <EmailJobDetail onBack={onBack} />
+          </CssVarsProvider>
+        );
+        fireEvent.change(screen.getByPlaceholderText('Weekly Newsletter - Dec 2024'), {
+          target: { value: 'Newsletter' },
+        });
+        fireEvent.click(screen.getAllByRole('combobox').find(el => el.textContent?.includes('Select a template'))!);
+        fireEvent.click(await screen.findByRole('option', { name: /Template one/ }));
+        fireEvent.click(screen.getByTestId(`email-job-audience-${segment}`));
+        await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+        expect(screen.getByTestId('email-job-send-btn')).toHaveTextContent('(Save & Send)');
+        return { onBack };
+      };
+
+      it.each([
+        ['internal_staff', true, 'all on the team'],
+        ['logged_in_users', false, 'including people outside the team'],
+      ] as const)('confirms Save & Send to %s before saving anything', async (segment, internalOnly, reach) => {
+        m.preview.mockResolvedValue(previewResult({ internalOnly }));
+        await fillNewCampaign(segment);
+
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+        const dialog = await screen.findByTestId('email-job-send-confirm-dialog');
+        expect(dialog).toHaveTextContent(`emails 30 recipients, ${reach}.`);
+        expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
+        expect(screen.getByTestId('email-job-confirm-sender-replyto')).toHaveTextContent('hello@example.net');
+        expect(confirmButton()).toHaveTextContent('Send to 30 recipients');
+        expect(m.create).not.toHaveBeenCalled();
+        expect(m.send).not.toHaveBeenCalled();
+      });
+
+      it('creates and sends once when the confirm is double-clicked', async () => {
+        m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
+        let finishSend: (value: unknown) => void = () => {};
+        m.send.mockReturnValue(new Promise(resolve => (finishSend = resolve)));
+        const { onBack } = await fillNewCampaign('internal_staff');
+
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        fireEvent.click(confirmButton());
+        fireEvent.click(confirmButton());
+        await waitFor(() => expect(m.send).toHaveBeenCalled());
+        fireEvent.click(confirmButton());
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        finishSend({});
+
+        await waitFor(() => expect(onBack).toHaveBeenCalled());
+        expect(m.create).toHaveBeenCalledTimes(1);
+        expect(m.create).toHaveBeenCalledWith(expect.objectContaining({ draftKey: expect.any(String) }));
+        expect(m.send).toHaveBeenCalledTimes(1);
+        expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-job' }));
+      });
+
+      it('retries a failed send against the job it already created, with the same draft key', async () => {
+        m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
+        m.send.mockRejectedValueOnce(badRequest('Queue unavailable')).mockResolvedValueOnce({});
+        await fillNewCampaign('internal_staff');
+
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        fireEvent.click(confirmButton());
+        expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent('Queue unavailable');
+
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        fireEvent.click(confirmButton());
+
+        await waitFor(() => expect(m.send).toHaveBeenCalledTimes(2));
+        expect(m.create).toHaveBeenCalledTimes(1);
+        expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-job' }));
+        expect(m.send).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'new-job' }));
+      });
+
+      it('saves edits made after a failed send to the job it already created', async () => {
+        m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
+        m.send.mockRejectedValueOnce(badRequest('Queue unavailable'));
+        const { onBack } = await fillNewCampaign('internal_staff');
+
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        fireEvent.click(confirmButton());
+        expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent('Queue unavailable');
+
+        fireEvent.change(screen.getByPlaceholderText('Weekly Newsletter - Dec 2024'), {
+          target: { value: 'Renamed' },
+        });
+        fireEvent.click(screen.getByTestId('email-job-detail-save-btn'));
+
+        await waitFor(() => expect(onBack).toHaveBeenCalled());
+        expect(m.create).toHaveBeenCalledTimes(1);
+        expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-job', name: 'Renamed' }));
+      });
+
+      it('applies edits to the replayed job when a retried create follows one that failed', async () => {
+        m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
+        await fillNewCampaign('internal_staff');
+        m.create.mockRejectedValueOnce(badRequest('Network timeout'));
+
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        fireEvent.click(confirmButton());
+        expect(await screen.findByTestId('email-job-action-error')).toHaveTextContent('Network timeout');
+
+        fireEvent.change(screen.getByPlaceholderText('Weekly Newsletter - Dec 2024'), {
+          target: { value: 'Renamed' },
+        });
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        fireEvent.click(confirmButton());
+
+        await waitFor(() => expect(m.send).toHaveBeenCalledTimes(1));
+        expect(m.create).toHaveBeenCalledTimes(2);
+        const [firstKey, secondKey] = m.create.mock.calls.map(([data]) => (data as { draftKey: string }).draftKey);
+        expect(secondKey).toBe(firstKey);
+        expect(m.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'new-job', name: 'Renamed' }));
+        expect(m.update.mock.invocationCallOrder[0]).toBeLessThan(m.send.mock.invocationCallOrder[0]);
+      });
+    });
+
+    it.each([
+      [1, '1 recipient', 'Send to 1 recipient'],
+      [2, '2 recipients', 'Send to 2 recipients'],
+      [49, '49 recipients', 'Send to 49 recipients'],
+    ])('confirms a send to %i recipients with a plain button and no typed count', async (count, body, label) => {
+      previewOf(count);
       renderDetail('job1');
       await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
 
       fireEvent.click(screen.getByTestId('email-job-send-btn'));
 
-      expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('30 recipients');
+      const dialog = await screen.findByTestId('email-job-send-confirm-dialog');
+      expect(dialog).toHaveTextContent(`emails ${body}, including`);
+      expect(screen.queryByTestId('email-job-send-confirm-dialog-typed-input')).toBeNull();
+      expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
+      expect(confirmButton()).not.toBeDisabled();
+      expect(confirmButton()).toHaveTextContent(label);
       expect(m.send).not.toHaveBeenCalled();
-      fireEvent.change(typedInput(), { target: { value: '29' } });
+
+      fireEvent.click(confirmButton());
+      await waitFor(() =>
+        expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ confirmRecipientCount: count }))
+      );
+    });
+
+    it('requires the typed count at exactly 50 recipients', async () => {
+      previewOf(50);
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+      await screen.findByTestId('email-job-send-confirm-dialog');
+      expect(typedInput()).toBeInTheDocument();
+      expect(confirmButton()).toBeDisabled();
+      expect(confirmButton()).toHaveTextContent('Send to 50 recipients');
+    });
+
+    it('uses the singular in the schedule confirmation below the threshold', async () => {
+      previewOf(1);
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+      fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+      fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+
+      const dialog = await screen.findByTestId('email-job-send-confirm-dialog');
+      expect(dialog).toHaveTextContent('schedules an email to 1 recipient, including');
+      expect(screen.queryByTestId('email-job-send-confirm-dialog-typed-input')).toBeNull();
+      expect(confirmButton()).toHaveTextContent('Schedule for 1 recipient');
+      expect(confirmButton()).not.toBeDisabled();
+    });
+
+    it('asks for the typed recipient count before a send outside the staff domains', async () => {
+      previewOf(50);
+      renderDetail('job1');
+      await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
+
+      fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+      expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('50 recipients');
+      expect(m.send).not.toHaveBeenCalled();
+      expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
+      expect(screen.getByTestId('email-job-confirm-sender-replyto')).toHaveTextContent('hello@example.net');
+      fireEvent.change(typedInput(), { target: { value: '49' } });
       expect(confirmButton()).toBeDisabled();
 
-      fireEvent.change(typedInput(), { target: { value: '30' } });
+      fireEvent.change(typedInput(), { target: { value: '50' } });
       fireEvent.click(confirmButton());
 
-      await waitFor(() => expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ confirmRecipientCount: 30 })));
+      await waitFor(() => expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ confirmRecipientCount: 50 })));
       await waitFor(() => expect(screen.queryByTestId('email-job-send-confirm-dialog')).toBeNull());
     });
 
     it('asks for the typed recipient count before scheduling outside the staff domains', async () => {
+      previewOf(50);
       renderDetail('job1');
-      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+      await screen.findByRole('button', { name: 'View All 50 Recipients' });
 
       fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
       fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
@@ -649,23 +953,67 @@ describe('EmailJobDetail', () => {
 
       await screen.findByTestId('email-job-send-confirm-dialog');
       expect(m.schedule).not.toHaveBeenCalled();
-      fireEvent.change(typedInput(), { target: { value: '30' } });
+      expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
+      fireEvent.change(typedInput(), { target: { value: '50' } });
       fireEvent.click(confirmButton());
 
       await waitFor(() =>
-        expect(m.schedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'job1', confirmRecipientCount: 30 }))
+        expect(m.schedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'job1', confirmRecipientCount: 50 }))
       );
     });
 
-    it('sends a test with no typed count', async () => {
+    describe('with an unsaved template change', () => {
+      const pickTemplateTwo = async () => {
+        renderDetail('job1');
+        await screen.findByRole('button', { name: 'View All 30 Recipients' });
+        const templateSelect = screen.getAllByRole('combobox').find(el => el.textContent?.includes('Template one'));
+        fireEvent.click(templateSelect!);
+        fireEvent.click(await screen.findByRole('option', { name: /Template two/ }));
+        await waitFor(() => expect(screen.getByTestId('email-job-sender-from')).toHaveTextContent('promo@example.com'));
+        await screen.findByRole('button', { name: 'View All 30 Recipients' });
+      };
+
+      it("confirms Send with the form's template sender, since Send saves the form first", async () => {
+        await pickTemplateTwo();
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"Promo" <promo@example.com>');
+        expect(screen.getByTestId('email-job-confirm-sender-replyto')).toHaveTextContent('Same as From');
+      });
+
+      it("confirms Schedule with the saved job's template sender, since Schedule sends the saved job", async () => {
+        await pickTemplateTwo();
+        fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+        fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+        fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+
+        await screen.findByTestId('email-job-send-confirm-dialog');
+        expect(screen.getByTestId('email-job-confirm-sender-from')).toHaveTextContent('"News" <news@example.org>');
+        expect(screen.getByTestId('email-job-confirm-sender-replyto')).toHaveTextContent('hello@example.net');
+      });
+    });
+
+    it('confirms a test send to the test addresses, with no typed count', async () => {
       m.job = { ...draftJob(), isTestMode: true, testEmailAddresses: ['tester@other.example'] };
+      previewOf(60);
       renderDetail('job1');
       await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
 
       fireEvent.click(screen.getByTestId('email-job-send-btn'));
 
-      await waitFor(() => expect(m.send).toHaveBeenCalledWith(expect.objectContaining({ testMode: true })));
-      expect(screen.queryByTestId('email-job-send-confirm-dialog')).toBeNull();
+      expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent(
+        'This emails 1 test address.'
+      );
+      expect(screen.queryByTestId('email-job-send-confirm-dialog-typed-input')).toBeNull();
+      expect(m.send).not.toHaveBeenCalled();
+      fireEvent.click(confirmButton());
+
+      await waitFor(() =>
+        expect(m.send).toHaveBeenCalledWith(
+          expect.objectContaining({ testMode: true, confirmRecipientCount: undefined })
+        )
+      );
     });
   });
 

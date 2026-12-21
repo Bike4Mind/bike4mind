@@ -1,7 +1,16 @@
 import * as z from 'zod';
-import { type EmailCategory, type EmailRecipientFilter, isInternalOnlyAudience } from '@bike4mind/common';
+import {
+  type AdminIdentity,
+  EMAIL_CAMPAIGNS_BROAD_SEND,
+  type EmailCategory,
+  type EmailRecipientFilter,
+  isInternalOnlyAudience,
+  isInternalStaffEmail,
+  meetsAdminPermissionRequirement,
+  TYPED_CONFIRM_RECIPIENT_THRESHOLD,
+} from '@bike4mind/common';
 import { emailSendAttemptRepository } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
-import { BadRequestError, ConflictError } from '../utils/errors';
+import { BadRequestError, ConflictError, ForbiddenError } from '../utils/errors';
 import {
   configuredInternalStaffDomains,
   InternalStaffDomainsNotConfiguredError,
@@ -11,6 +20,67 @@ import {
 /** The count an admin typed to confirm a send to a non-internal audience. */
 export const ConfirmRecipientCountSchema = z.number().int().nonnegative().optional();
 
+/**
+ * Who asks for a send. Any request authenticated by an API key is `apiKey`, even from a browser; the MCP and chat
+ * tools pass their own. Only a `session` user may send outside the staff domains.
+ */
+export type CampaignSendActor = 'session' | 'apiKey' | 'mcp' | 'chat';
+
+/** `errorCode` of the 403 for a key, MCP or chat send that reaches anyone outside the staff domains. */
+export const INTERNAL_ONLY_FOR_AGENTS = 'internal_only_for_agents';
+
+export type CampaignSender = {
+  actor: CampaignSendActor;
+  /** Holds a permission to send to any audience (EMAIL_CAMPAIGNS_BROAD_SEND); only a session actor uses it. */
+  mayBroadSend: boolean;
+};
+
+/** The sender a send route acts for. */
+export function campaignSenderOf(req: { apiKeyInfo?: unknown; user?: AdminIdentity | null }): CampaignSender {
+  return {
+    actor: req.apiKeyInfo ? 'apiKey' : 'session',
+    mayBroadSend: meetsAdminPermissionRequirement(req.user, EMAIL_CAMPAIGNS_BROAD_SEND),
+  };
+}
+
+function assertMaySendBroadly(sender: CampaignSender, testMode: boolean): void {
+  if (sender.actor !== 'session') {
+    throw new ForbiddenError(
+      'An API key, MCP or chat tool can only send to internal staff. A person sends to anyone else from the admin console.',
+      { errorCode: INTERNAL_ONLY_FOR_AGENTS }
+    );
+  }
+  // Test sends are part of drafting (email:manage); only a real send outside the staff domains needs email:send.
+  if (!testMode && !sender.mayBroadSend) {
+    throw new ForbiddenError('Sending to people outside the staff domains needs the email:send permission.', {
+      required_any_of: [...EMAIL_CAMPAIGNS_BROAD_SEND],
+    });
+  }
+}
+
+/** `errorCode` of the 403 for a content change to a campaign that is scheduled or sending. */
+export const CAMPAIGN_CONTENT_LOCKED = 'campaign_content_locked';
+
+/**
+ * Once a campaign is scheduled or sending, the worker reads its template and variables at send time, so a
+ * change then rewrites what was approved. Only a person who may send to anyone (EMAIL_CAMPAIGNS_BROAD_SEND)
+ * changes it; a key, or a person with only email:manage, cancels the schedule first.
+ */
+export function assertMayChangeLiveCampaignContent(sender: CampaignSender): void {
+  if (sender.actor === 'session' && sender.mayBroadSend) return;
+  throw new ForbiddenError(
+    'This campaign is scheduled or sending, so its content is locked. Cancel it first, or have a person with email:send make the change.',
+    { errorCode: CAMPAIGN_CONTENT_LOCKED, required_any_of: [...EMAIL_CAMPAIGNS_BROAD_SEND] }
+  );
+}
+
+/** `jane@example.com` -> `j***@example.com`: the audience preview an agent gets outside the staff domains. */
+export function maskEmailAddress(email: string): string {
+  const at = email.lastIndexOf('@');
+  if (at <= 0) return '***';
+  return `${email[0]}***${email.slice(at)}`;
+}
+
 export type CampaignSendCheck = {
   /** Recipients the send resolves to now; null for a test send, which goes to its test addresses. */
   recipientCount: number | null;
@@ -18,13 +88,31 @@ export type CampaignSendCheck = {
 };
 
 /**
+ * A test send to addresses alone, such as a template test: internal-only when every address is on a staff
+ * domain. Anything else needs a session sender; a key, MCP or chat tool gets 403 `internal_only_for_agents`.
+ */
+export function assertTestAddressesAllowed(
+  sender: CampaignSender,
+  addresses: readonly string[]
+): { internalOnly: boolean } {
+  const staffDomains = configuredInternalStaffDomains();
+  const internalOnly = addresses.length > 0 && addresses.every(email => isInternalStaffEmail(email, staffDomains));
+  if (!internalOnly) assertMaySendBroadly(sender, true);
+  return { internalOnly };
+}
+
+/**
  * The checks every path that enqueues a campaign onto emailJobQueue runs first (send, start,
  * schedule; the scheduler cron runs assertScheduledCampaignSendAllowed instead):
  * - a campaign that has delivered to real recipients is never sent again (clone it instead);
  * - a send must reach someone;
- * - a send to anyone outside the staff domains needs `confirmRecipientCount` equal to the freshly
- *   resolved recipient count, so an admin cannot email the whole user base by a stray click.
- * Test sends go only to the typed test addresses, so they skip the resend and count checks.
+ * - a send to anyone outside the staff domains that reaches TYPED_CONFIRM_RECIPIENT_THRESHOLD or more
+ *   recipients needs `confirmRecipientCount` equal to the freshly resolved recipient count, so an admin
+ *   cannot email the whole user base by a stray click.
+ * - a send that reaches anyone outside the staff domains needs a session sender (never a key, MCP or chat
+ *   tool: 403 `internal_only_for_agents`) holding EMAIL_CAMPAIGNS_BROAD_SEND.
+ * Test sends go only to the typed test addresses, so they skip the resend and count checks; they count as
+ * internal-only when every test address is on a staff domain.
  * campaignSendGate.repo.test.ts fails the build when an emailJobQueue producer calls neither check.
  */
 export async function assertCampaignSendAllowed(input: {
@@ -33,17 +121,25 @@ export async function assertCampaignSendAllowed(input: {
   filter: EmailRecipientFilter | undefined | null;
   userIds?: readonly string[];
   testMode: boolean;
+  /** The addresses a test send goes to; required to treat a test send as internal-only. */
+  testRecipients?: readonly string[];
   confirmRecipientCount: number | undefined;
+  sender: CampaignSender;
 }): Promise<CampaignSendCheck> {
   const staffDomains = configuredInternalStaffDomains();
 
   if (input.testMode) {
     if (input.filter?.segment && staffDomains.length === 0) throw new InternalStaffDomainsNotConfiguredError();
-    return { recipientCount: null, internalOnly: false };
+    return { recipientCount: null, ...assertTestAddressesAllowed(input.sender, input.testRecipients ?? []) };
   }
 
   const audience = await resolveSendableAudience({ ...input, staffDomains });
-  if (!audience.internalOnly && input.confirmRecipientCount !== audience.recipientCount) {
+  if (!audience.internalOnly) assertMaySendBroadly(input.sender, false);
+  if (
+    !audience.internalOnly &&
+    audience.recipientCount >= TYPED_CONFIRM_RECIPIENT_THRESHOLD &&
+    input.confirmRecipientCount !== audience.recipientCount
+  ) {
     throw new BadRequestError(
       `This audience has ${audience.recipientCount} recipients. Type that number to confirm the send.`
     );
@@ -78,7 +174,10 @@ export async function assertScheduledCampaignSendAllowed(job: {
       category: job.category,
       filter: job.recipientFilter,
       testMode: true,
+      testRecipients: job.testEmailAddresses,
       confirmRecipientCount: undefined,
+      // The schedule route checked the real sender; the edit route locks the test addresses until it fires.
+      sender: { actor: 'session', mayBroadSend: true },
     });
   }
 
@@ -88,9 +187,19 @@ export async function assertScheduledCampaignSendAllowed(job: {
     filter: job.recipientFilter,
     staffDomains: configuredInternalStaffDomains(),
   });
-  if (!audience.internalOnly && typeof job.confirmedRecipientCount !== 'number') {
+  const confirmedCount = job.confirmedRecipientCount;
+  if (!audience.internalOnly && typeof confirmedCount !== 'number') {
     throw new BadRequestError(
       'This audience reaches people outside the staff domains, but no recipient count was confirmed when it was scheduled.'
+    );
+  }
+  if (
+    typeof confirmedCount === 'number' &&
+    audience.recipientCount >= TYPED_CONFIRM_RECIPIENT_THRESHOLD &&
+    confirmedCount < TYPED_CONFIRM_RECIPIENT_THRESHOLD
+  ) {
+    throw new BadRequestError(
+      `This audience has grown to ${audience.recipientCount} recipients since it was scheduled. Reschedule it and type the count to confirm.`
     );
   }
   return audience;

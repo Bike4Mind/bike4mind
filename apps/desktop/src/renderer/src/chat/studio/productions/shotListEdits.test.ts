@@ -8,6 +8,7 @@ import {
   removeShot,
   removeTake,
   sendShotsToTimeline,
+  takeFromFile,
   updateShot,
 } from './shotListEdits';
 
@@ -40,6 +41,17 @@ describe('shot list edits', () => {
   it('drops cleared prompts but keeps a title that is cleared', () => {
     const [edited] = updateShot([shot('one', { prompt: 'old', title: 'Hook' })], 'one', { prompt: '  ', title: ' ' });
     expect(edited).toEqual({ id: 'one', title: 'Hook', fileIds: [] });
+  });
+
+  it('makes a project screenshot the chosen take and drops a clip animated from another take', () => {
+    const [edited] = takeFromFile(
+      [shot('one', { fileIds: [FILE_A], chosenFileId: FILE_A, clipFileId: FILE_D })],
+      'one',
+      FILE_B
+    );
+    expect(edited).toEqual({ id: 'one', title: 'one', fileIds: [FILE_A, FILE_B], chosenFileId: FILE_B });
+    const [again] = takeFromFile([edited], 'one', FILE_B);
+    expect(again.fileIds).toEqual([FILE_A, FILE_B]);
   });
 
   it('chooses the first take added and falls back when the chosen take is removed', () => {

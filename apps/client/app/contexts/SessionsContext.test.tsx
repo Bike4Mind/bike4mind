@@ -95,7 +95,8 @@ vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
   useFeatureEnabled: () => ({ isFeatureEnabled: mockIsFeatureEnabled, isLoading: false }),
 }));
 
-import { SessionsProvider, useSessions } from './SessionsContext';
+import type { IFabFileDocument } from '@bike4mind/common';
+import { SessionsProvider, useSessions, useWorkBenchStore } from './SessionsContext';
 
 function makeWrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -138,5 +139,31 @@ describe('SessionsContext — addMessageToSession admin-default override', () =>
     expect(featureFlags.enableArtifacts).toBe(true);
     // enableAgents follows isFeatureEnabled too
     expect(featureFlags.enableAgents).toBe(false);
+  });
+});
+
+describe('workbench store clearAllSessions', () => {
+  const file = (id: string) => ({ id, fileName: id }) as IFabFileDocument;
+  beforeEach(() => useWorkBenchStore.setState({ sessionStates: {} }));
+
+  it('keeps only the named bucket, and clears all without one', () => {
+    const store = useWorkBenchStore.getState();
+    store.setWorkBenchFiles('', [file('a')]);
+    store.setWorkBenchFiles('nb-1', [file('b')]);
+
+    useWorkBenchStore.getState().clearAllSessions('');
+    expect(useWorkBenchStore.getState().getWorkBenchFiles('').map(f => f.id)).toEqual(['a']);
+    expect(useWorkBenchStore.getState().sessionStates['nb-1']).toBeUndefined();
+
+    useWorkBenchStore.getState().clearAllSessions();
+    expect(useWorkBenchStore.getState().sessionStates).toEqual({});
+  });
+
+  it('keeps nothing when the named bucket does not exist', () => {
+    useWorkBenchStore.getState().setWorkBenchFiles('nb-1', [file('b')]);
+
+    useWorkBenchStore.getState().clearAllSessions('');
+
+    expect(useWorkBenchStore.getState().sessionStates).toStrictEqual({});
   });
 });

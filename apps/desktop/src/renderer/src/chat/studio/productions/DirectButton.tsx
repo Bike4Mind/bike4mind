@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Button from '@mui/joy/Button';
 import Checkbox from '@mui/joy/Checkbox';
 import DialogActions from '@mui/joy/DialogActions';
@@ -15,6 +15,7 @@ import { directorStepOn, type DirectorSteps } from '@bike4mind/common';
 import { DIRECT_BRIEF_MAX_LENGTH } from '@shared/directPrompt';
 import {
   DIRECT_STEPS,
+  directBalanceWarning,
   directEstimate,
   directShotPlan,
   formatDirectCredits,
@@ -25,8 +26,9 @@ import {
   usableDirectModes,
   type DirectStepModes,
 } from '@shared/directSteps';
+import type { AccountSelection, BillingAccount } from '@shared/account';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
-import type { ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
+import type { ProductionDetail, ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { KokoroVoiceSelect } from './KokoroVoiceSelect';
@@ -56,7 +58,10 @@ function StepsPicker({
   disabled,
   voice,
   onVoiceChange,
+  payer,
 }: {
+  /** The account that pays for the director's turns and the cloud steps. */
+  payer: BillingAccount | null;
   state: ProductionDirectState;
   steps: DirectorSteps;
   onChange: (steps: DirectorSteps) => void;
@@ -71,6 +76,12 @@ function StepsPicker({
     () => directEstimate(state.pricing, plan, steps, modes),
     [state.pricing, plan, steps, modes]
   );
+  const director = state.pricing.director;
+  const warning = directBalanceWarning(payer?.credits ?? null, estimate, director);
+  const holder = (balance: number) =>
+    payer && !payer.personal
+      ? `${payer.name} has ${formatDirectCredits(balance)} credits`
+      : `You have ${formatDirectCredits(balance)} credits`;
   const localNames = DIRECT_STEPS.filter(
     ({ key }) =>
       isDirectLocalStep(key) && runsLocally(modes, key) && (!isOptionalDirectStep(key) || directorStepOn(steps, key))
@@ -97,6 +108,11 @@ function StepsPicker({
             <FormHelperText sx={{ ml: 3.5, mt: 0 }}>
               {missing ? 'Not available on your account' : optional ? detail : `${detail} (always runs)`}
             </FormHelperText>
+            {key === 'images' && state.localImageBackend && (
+              <FormHelperText sx={{ ml: 3.5, mt: 0 }} data-testid="studio-production-direct-images-backend">
+                {`Locally: ${state.localImageBackend}`}
+              </FormHelperText>
+            )}
             {localStep && (
               <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: 3.5, mt: 0.5 }}>
                 <ToggleButtonGroup
@@ -147,6 +163,28 @@ function StepsPicker({
           {`Runs locally on this computer (0 credits): ${localNames.join(', ')}`}
         </Typography>
       )}
+      {director && (
+        <Typography level="body-xs" data-testid="studio-production-direct-director-cost">
+          {director.local
+            ? `The director (storyboard and orchestration) runs on ${director.model} on this computer (0 credits).`
+            : `The director (storyboard and orchestration) runs on ${director.model} and is not free: ` +
+              (director.holdCredits === null
+                ? 'its cost could not be priced.'
+                : `allow about ${formatDirectCredits(director.holdCredits)} credits per request.`)}
+        </Typography>
+      )}
+      {warning && (
+        <Typography
+          level="body-sm"
+          sx={{ color: studioColor('danger') }}
+          data-testid="studio-production-direct-balance-warning"
+        >
+          {warning.kind === 'below-director-estimate'
+            ? `${holder(warning.balance)}. The first director request is estimated to need ` +
+              `${formatDirectCredits(warning.needed)} credits. Add credits or pick a cheaper or local chat model.`
+            : `${holder(warning.balance)}, less than the estimate; the run may stop ` + 'part way.'}
+        </Typography>
+      )}
       <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
         {`Based on about ${plan.shots} shots; the final cost depends on the storyboard and any retries.`}
       </Typography>
@@ -164,11 +202,18 @@ export function useDirectLauncher({
   onDirected,
   api = window.b4m.productionDirect,
   library = window.b4m.productions,
+  onProjectImported,
+  selection = () => window.b4m.account.getSelection(true),
 }: {
+  /** The selected payer and its balance, to warn before a run it cannot cover. */
+  selection?: () => Promise<AccountSelection>;
   productionId: string;
   onDirected: OnDirected;
   api?: ProductionDirectApi;
-  library?: Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
+  library?: Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'> &
+    Partial<Pick<ProductionsApi, 'projectScan' | 'importProject'>>;
+  /** The production as saved after the user applied the linked folder's scan to the brand kit. */
+  onProjectImported?: (detail: ProductionDetail) => void;
 }): DirectLauncher {
   const [dialog, setDialog] = useState<Dialog>({ status: 'closed' });
   const [brief, setBrief] = useState('');
@@ -180,9 +225,29 @@ export function useDirectLauncher({
   const [error, setError] = useState<string | null>(null);
   // A start or close mid-upload would drop the photo, or set it into a dialog already gone.
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [payer, setPayer] = useState<BillingAccount | null>(null);
+  const dialogOpen = dialog.status === 'ready';
+  // Read once per open; `selection` is a fresh closure every render.
+  const readSelection = useRef(selection);
+  readSelection.current = selection;
+
+  useEffect(() => {
+    if (!dialogOpen) return;
+    let current = true;
+    void Promise.resolve()
+      .then(() => readSelection.current())
+      .then(
+        read => current && setPayer(read.selected),
+        () => current && setPayer(null)
+      );
+    return () => {
+      current = false;
+    };
+  }, [dialogOpen]);
 
   const open = async ({ fresh = false }: { fresh?: boolean } = {}) => {
     setError(null);
+    setPayer(null);
     setContextFiles([]);
     setDialog({ status: 'loading' });
     const result = await api.state({ id: productionId }).catch((cause: unknown) => ({
@@ -237,8 +302,10 @@ export function useDirectLauncher({
         setError(result.error.message);
         return;
       }
-      await onDirected(result.value.sessionId, result.value.prompt);
+      // The session exists now; its first send is shown beside the button if it fails, not behind a spinner.
       setDialog({ status: 'closed' });
+      setStarting(false);
+      await onDirected(result.value.sessionId, result.value.prompt);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -281,6 +348,7 @@ export function useDirectLauncher({
                   disabled={starting}
                   voice={voice}
                   onVoiceChange={setVoice}
+                  payer={payer}
                 />
                 {isAd && (
                   <Stack spacing={0.75} data-testid="studio-production-direct-product">
@@ -291,6 +359,8 @@ export function useDirectLauncher({
                       disabled={starting}
                       onChange={setContextFiles}
                       onBusyChange={setPhotoBusy}
+                      onProjectBrief={setBrief}
+                      {...(onProjectImported ? { onProjectImported } : {})}
                     />
                     <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
                       Images become the product photo. Other files and a project folder give the director ideas for the

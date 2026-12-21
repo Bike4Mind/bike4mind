@@ -224,6 +224,24 @@ describe('createPresignedUpload - upload allowance', () => {
 
     expect(h.consumeFileUploadBudget).not.toHaveBeenCalled();
   });
+
+  it('stores generated audio', async () => {
+    await createPresignedUpload(req, { ...upload(), fileName: 'voiceover.wav', mimeType: 'audio/wav' } as never);
+
+    expect(h.createFabFile.mock.calls[0][0]).toMatchObject({ fileName: 'voiceover.wav', mimeType: 'audio/wav' });
+  });
+
+  // mp4 is admitted only for the admin What's New upload (createFabFile.ts isModalVideo).
+  it.each([
+    ['clip.mp4', 'video/mp4'],
+    ['clip', 'video/mp4'],
+    ['x.exe', 'application/octet-stream'],
+  ])('refuses %s claimed as %s', async (fileName, mimeType) => {
+    await expect(createPresignedUpload(req, { ...upload(), fileName, mimeType } as never)).rejects.toThrow(
+      /unsupported file type/
+    );
+    expect(h.createFabFile).not.toHaveBeenCalled();
+  });
 });
 
 describe('createPresignedUpload - in-flight uploads', () => {

@@ -264,6 +264,19 @@ describe('session actions through the local host', () => {
     });
     expect(sessions().sessions).toEqual([]);
   });
+
+  it('can remove a worktree without authorizing Git to discard newer edits', async () => {
+    const { host } = stubHost({ 'session/page': page([summary('s1')]), 'session/delete': {} });
+    const sessions = await render<SessionsController>(useSessions);
+
+    await act(async () => void (await sessions().remove('s1', true, [], [], false)));
+
+    expect(host.request).toHaveBeenCalledWith(LOCAL_HOST_ID, 'session/delete', {
+      sessionId: 's1',
+      removeWorktree: true,
+      allowDiscard: false,
+    });
+  });
 });
 
 describe('a held context notice across a reconnect', () => {

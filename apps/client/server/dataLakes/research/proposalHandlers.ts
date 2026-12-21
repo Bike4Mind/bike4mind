@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { dataLakeService } from '@bike4mind/services';
 import {
   withTransaction,
@@ -92,6 +93,8 @@ export async function decideLakeProposal(
     return { decision, proposal };
   }
 
+  // Approving brings a new file into the lake, so an MCP key or connector may only decline or restore.
+  refuseMcpKeyLakeJoin(req.apiKeyInfo);
   const { proposal, fabFile } = await dataLakeService.approveDataLakeProposal(
     proposalId,
     actor,

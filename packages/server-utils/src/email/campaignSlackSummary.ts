@@ -3,7 +3,7 @@ import { emailSendAttemptRepository } from '@bike4mind/database/models/infra/ema
 import { emailTemplateRepository } from '@bike4mind/database/models/infra/email/EmailTemplateModel';
 import { Logger } from '@bike4mind/observability';
 import { postToEmailAuditChannel } from '../integrations/slack/slack';
-import { resolveCampaignSender, resolveMailSender } from '../utils/mailer/sender';
+import { describeCampaignSender, resolveSendingPolicy } from '../utils/mailer/sender';
 
 export type CampaignRunSummary = {
   name: string;
@@ -37,12 +37,12 @@ export async function postCampaignRunSummary(
 ): Promise<void> {
   try {
     const runFilter = job.lastSentAt ? { jobId: job.id, createdAt: { $gte: job.lastSentAt } } : { jobId: job.id };
-    const [testAttempts, template, globalSender] = await Promise.all([
+    const [testAttempts, template, policy] = await Promise.all([
       emailSendAttemptRepository.count({ ...runFilter, isTestEmail: true }),
       emailTemplateRepository.findById(job.templateId),
-      resolveMailSender(),
+      resolveSendingPolicy(),
     ]);
-    const sender = (template && resolveCampaignSender(template, globalSender.from).from) || globalSender.from || '-';
+    const sender = (template ? describeCampaignSender(template, policy).from : policy.sendingFrom) || '-';
     await postToEmailAuditChannel(
       buildCampaignSummaryMessage({
         name: job.name,

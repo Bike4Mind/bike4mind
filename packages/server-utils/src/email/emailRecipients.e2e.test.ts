@@ -4,7 +4,10 @@ import { EmailCategory } from '@bike4mind/common';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { Session } from '@bike4mind/database/models/auth/SessionModel';
 import { Quest } from '@bike4mind/database/models/content/QuestModel';
-import { EmailPreferences } from '@bike4mind/database/models/infra/email/EmailPreferencesModel';
+import {
+  EmailPreferences,
+  emailPreferencesRepository,
+} from '@bike4mind/database/models/infra/email/EmailPreferencesModel';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
 import {
   filterUnsubscribed,
@@ -299,5 +302,19 @@ describe('unsubscribes', () => {
       staffDomains,
     });
     expect(emailsOf(eligible)).toEqual(['bob@staff.example']);
+  });
+
+  it('exclude an address SES feedback suppressed (bounce or complaint), whatever its case', async () => {
+    await seedUsers([{ email: 'Ann@staff.example' }, { email: 'bob@staff.example' }, { email: 'cy@staff.example' }]);
+    const at = new Date('2026-01-02T00:00:00Z');
+    await emailPreferencesRepository.suppress('ANN@staff.example', 'bounce', at);
+    await emailPreferencesRepository.suppress('bob@staff.example', 'complaint', at);
+
+    const eligible = await resolveEligibleRecipients({
+      filter: { segment: 'internal_staff' },
+      category: EmailCategory.NEWSLETTER,
+      staffDomains,
+    });
+    expect(emailsOf(eligible)).toEqual(['cy@staff.example']);
   });
 });
