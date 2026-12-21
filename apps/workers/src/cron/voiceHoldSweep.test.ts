@@ -9,9 +9,11 @@ const {
   emitMetrics,
   countOpenVoiceHolds,
   readVoicePlanMinuteStatus,
+  readProviderConversation,
 } = vi.hoisted(() => ({
   countOpenVoiceHolds: vi.fn(async () => 3),
   readVoicePlanMinuteStatus: vi.fn(),
+  readProviderConversation: vi.fn(),
   findStaleVoiceHolds: vi.fn(),
   claimVoiceHold: vi.fn(),
   incrementCredits: vi.fn(),
@@ -59,6 +61,10 @@ vi.mock('@bike4mind/server-utils/voice/voicePlanUsage', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://host/%STAGE%' } }));
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
+vi.mock('@bike4mind/server-utils/voice/providerConversation', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  readProviderConversation,
+}));
 
 import { voicePlanMinuteStatus } from '@bike4mind/common';
 import {
@@ -68,7 +74,10 @@ import {
   runVoiceHoldSweep,
   VOICE_HOLD_STALE_AFTER_MS,
   VOICE_HOLD_SWEEP_LIMIT,
+  VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS,
 } from './voiceHoldSweep';
+import { PROVIDER_CONVERSATION_TIMEOUT_MS } from '@bike4mind/server-utils/voice/providerConversation';
+import { PROVIDER_LOOKUP_MIN_MS } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import {
   creditsForElapsed,
   MAX_SESSION_SECONDS,
@@ -260,6 +269,71 @@ describe('voiceHoldSweep', () => {
     await runVoiceHoldSweep(NOW);
 
     expect(emitMetrics).not.toHaveBeenCalled();
+  });
+
+  describe("provider's conversation record", () => {
+    const withConversation = (id: string, connectedAt: Date | null, lastActivityAt: Date | null) => ({
+      ...hold(id, connectedAt, lastActivityAt),
+      voiceProviderConversationId: `conv-${id}`,
+    });
+
+    it('settles a backlog of slow provider reads within the run budget, falling back past it', async () => {
+      const backlog = Array.from({ length: 40 }, (_, i) => withConversation(`h${i}`, at(10), at(160)));
+      findStaleVoiceHolds.mockResolvedValue(backlog);
+      // Every read runs out its full timeout, on a clock the test advances.
+      let clock = NOW.getTime();
+      vi.spyOn(Date, 'now').mockImplementation(() => clock);
+      const timeouts: number[] = [];
+      readProviderConversation.mockImplementation(async (_id: string, options: { timeoutMs: number }) => {
+        timeouts.push(options.timeoutMs);
+        clock += options.timeoutMs;
+        return { kind: 'unavailable', reason: 'TimeoutError' };
+      });
+
+      try {
+        const result = await runVoiceHoldSweep(NOW);
+
+        expect(result).toMatchObject({ candidates: 40, settled: 40, failed: 0 });
+        const budgetedReads =
+          Math.floor((VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS - PROVIDER_LOOKUP_MIN_MS) / PROVIDER_CONVERSATION_TIMEOUT_MS) +
+          1;
+        expect(readProviderConversation).toHaveBeenCalledTimes(budgetedReads);
+        expect(clock - NOW.getTime()).toBeLessThanOrEqual(VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS);
+        expect(Math.max(...timeouts)).toBeLessThanOrEqual(PROVIDER_CONVERSATION_TIMEOUT_MS);
+        // Every hold, read or not, still bills its connected time from the connect beats.
+        expect(incrementCredits).toHaveBeenCalledTimes(40);
+        expect(incrementCredits).toHaveBeenLastCalledWith('user-h39', RESERVED - creditsForElapsed(RESERVED, 150));
+      } finally {
+        vi.mocked(Date.now).mockRestore();
+      }
+    });
+
+    it('bills a record still in progress at the sweep from the connect beats, not the whole hold', async () => {
+      findStaleVoiceHolds.mockResolvedValue([withConversation('a', at(10), at(160))]);
+      claimVoiceHold.mockResolvedValue({ billedCredits: null, providerConversationId: 'conv-a' });
+      readProviderConversation.mockResolvedValue({
+        kind: 'found',
+        conversation: { status: 'in-progress', startedAt: at(10), durationSeconds: 0 },
+      });
+
+      await runVoiceHoldSweep(NOW);
+
+      expect(readProviderConversation).toHaveBeenCalledWith('conv-a', expect.anything());
+      expect(incrementCredits).toHaveBeenCalledWith('user-a', RESERVED - creditsForElapsed(RESERVED, 150));
+    });
+
+    it("bills a finished record's duration at the sweep", async () => {
+      findStaleVoiceHolds.mockResolvedValue([withConversation('a', null, null)]);
+      claimVoiceHold.mockResolvedValue({ billedCredits: null, providerConversationId: 'conv-a' });
+      readProviderConversation.mockResolvedValue({
+        kind: 'found',
+        conversation: { status: 'done', startedAt: at(10), durationSeconds: 180 },
+      });
+
+      await runVoiceHoldSweep(NOW);
+
+      expect(incrementCredits).toHaveBeenCalledWith('user-a', RESERVED - creditsForElapsed(RESERVED, 180));
+    });
   });
 
   it('publishes the plan minute metrics after the sweep', async () => {

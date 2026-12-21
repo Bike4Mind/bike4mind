@@ -33,7 +33,10 @@ export type ProviderConversation = {
 export type ProviderConversationLookup =
   { kind: 'found'; conversation: ProviderConversation } | { kind: 'unavailable'; reason: string };
 
-export type ProviderConversationReader = (conversationId: string) => Promise<ProviderConversationLookup>;
+export type ProviderConversationReader = (
+  conversationId: string,
+  options?: { timeoutMs?: number }
+) => Promise<ProviderConversationLookup>;
 
 /** Fetch one conversation's record. Never throws: a failure is `unavailable`, for the caller's fallback. */
 export async function fetchProviderConversation(
@@ -70,14 +73,14 @@ export async function fetchProviderConversation(
 }
 
 /** The default reader: the platform ElevenLabs key from admin settings, which also mints the call's token. */
-export const readProviderConversation: ProviderConversationReader = async conversationId => {
+export const readProviderConversation: ProviderConversationReader = async (conversationId, options = {}) => {
   const settings = await getSettingsMap(
     { adminSettings: adminSettingsRepository },
     { names: ['elevenLabsServerApiKey'] }
   );
   const apiKey = getSettingsValue('elevenLabsServerApiKey', settings);
   if (!apiKey) return { kind: 'unavailable', reason: 'no provider key' };
-  return fetchProviderConversation(apiKey, conversationId);
+  return fetchProviderConversation(apiKey, conversationId, options);
 };
 
 /**

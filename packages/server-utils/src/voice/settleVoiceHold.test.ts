@@ -81,6 +81,7 @@ vi.mock('@bike4mind/observability', () => ({
 
 import {
   lastSeenAt,
+  PROVIDER_LOOKUP_MIN_MS,
   reserveVoiceHold,
   settlePriorVoiceHold,
   settleVoiceHold,
@@ -88,7 +89,11 @@ import {
   voiceHoldSettleTransactionId,
 } from './settleVoiceHold';
 import { MAX_SESSION_SECONDS, REALTIME_VOICE_HOLD_SECONDS, realtimeCreditsFloor } from './voiceSessionLimits';
-import type { ProviderConversationReader, ProviderConversationStatus } from './providerConversation';
+import {
+  PROVIDER_CONVERSATION_TIMEOUT_MS,
+  type ProviderConversationReader,
+  type ProviderConversationStatus,
+} from './providerConversation';
 
 const STARTED = new Date('2026-10-11T12:00:00Z');
 const at = (seconds: number) => new Date(STARTED.getTime() + seconds * 1000);
@@ -412,7 +417,7 @@ describe('settleVoiceHold', () => {
         readConversation,
       });
 
-      expect(readConversation).toHaveBeenCalledWith('conv_1');
+      expect(readConversation).toHaveBeenCalledWith('conv_1', { timeoutMs: PROVIDER_CONVERSATION_TIMEOUT_MS });
       expect(result).toEqual({ settled: true, connected: true, chargedCredits: 600, refundedCredits: 1400 });
       expect(recordVoiceCall).toHaveBeenCalledWith(expect.objectContaining({ connectedAt: at(30), endedAt: at(120) }));
       expect(recordUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ units: 90 }));
@@ -447,12 +452,48 @@ describe('settleVoiceHold', () => {
       expect(result).toEqual({ settled: true, connected: false, chargedCredits: 0, refundedCredits: 2000 });
     });
 
-    it('bills a conversation still running from its recorded start to now', async () => {
-      const result = await settleVoiceHold(PROVIDER_HOLD, lastSeenAt(PROVIDER_HOLD), 'sweep', at(30 + 150), {
+    it('bills a conversation still running at its end from its recorded start to now', async () => {
+      const result = await settleVoiceHold(PROVIDER_HOLD, at(30 + 150), 'end', at(30 + 150), {
         readConversation: recorded(0, 'in-progress'),
       });
 
       expect(result).toMatchObject({ connected: true, chargedCredits: 1000 });
+    });
+
+    it('falls back to the connect-beat rule for a record the sweep still finds running', async () => {
+      // Long past the longest call, where billing a running record to now would take the whole hold.
+      const result = await settleVoiceHold(
+        { ...PROVIDER_HOLD, voiceConnectedAt: at(20), voiceLastActivityAt: at(200) },
+        at(200),
+        'sweep',
+        at(3600),
+        { readConversation: recorded(0, 'in-progress') }
+      );
+
+      expect(result).toMatchObject({ chargedCredits: 1200, refundedCredits: 800 });
+      expect(logInfo).toHaveBeenCalledWith(
+        VOICE_HOLD_SETTLED_LOG,
+        expect.objectContaining({ billingBasis: 'connect_beat' })
+      );
+    });
+
+    it("skips the read past the caller's lookup deadline and cuts the read to fit before it", async () => {
+      const spent = recorded(90);
+      const late = await settleVoiceHold({ ...PROVIDER_HOLD, voiceConnectedAt: at(20) }, at(200), 'sweep', at(200), {
+        readConversation: spent,
+        lookupDeadline: new Date(Date.now() + PROVIDER_LOOKUP_MIN_MS - 1),
+      });
+      expect(spent).not.toHaveBeenCalled();
+      expect(late).toMatchObject({ chargedCredits: 1200 });
+
+      const tight = recorded(90);
+      await settleVoiceHold({ ...PROVIDER_HOLD, voiceConnectedAt: at(20) }, at(200), 'sweep', at(200), {
+        readConversation: tight,
+        lookupDeadline: new Date(Date.now() + 2_000),
+      });
+      const [, options] = vi.mocked(tight).mock.calls[0];
+      expect(options?.timeoutMs).toBeGreaterThan(0);
+      expect(options?.timeoutMs).toBeLessThanOrEqual(2_000);
     });
 
     it('falls back to the connect-beat rule when the lookup is unavailable or throws', async () => {
@@ -488,6 +529,7 @@ describe('settleVoiceHold', () => {
       expect(result).toMatchObject({ chargedCredits: 1200 });
     });
 
+    // A backstop: a real claim always carries the hold's own id (see the replaced-hold e2e test).
     it('ignores a record for any conversation but the one bound to the claimed hold', async () => {
       claimVoiceHold.mockResolvedValue({
         billedCredits: null,

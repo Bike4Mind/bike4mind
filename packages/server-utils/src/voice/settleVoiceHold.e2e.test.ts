@@ -381,7 +381,7 @@ describe('reserveVoiceHold on a real replica set', () => {
       chargedCredits: creditsFor(180),
       refundedCredits: HOLD_CREDITS - creditsFor(180),
     });
-    expect(readConversation).toHaveBeenCalledWith('conv_e2e');
+    expect(readConversation).toHaveBeenCalledWith('conv_e2e', expect.anything());
     expect(await balanceOf(ids.userId)).toBe(STARTING_BALANCE - creditsFor(180));
   });
 
@@ -397,6 +397,44 @@ describe('reserveVoiceHold on a real replica set', () => {
     expect(await settleVoiceHold(hold, lastSeenAt(hold), 'sweep', new Date(), { readConversation })).toMatchObject({
       chargedCredits: creditsFor(120),
     });
+  });
+
+  it('a late settler of a replaced hold claims nothing, whatever the provider says about its conversation', async () => {
+    const startedAt = new Date(Date.now() - 30 * 60 * 1000);
+    const ids = await openAgentCall(startedAt, 'conv_old');
+    const staleRead = await readHold(ids, startedAt);
+    const readConversation = vi.fn(async () => ({
+      kind: 'found' as const,
+      conversation: { status: 'done' as const, startedAt: secondsAfter(startedAt, 20), durationSeconds: 180 },
+    }));
+    // A fresh call settles the old hold, then opens its own with a new start and conversation.
+    expect(await settleVoiceHold(staleRead, new Date(), 'bootstrap', new Date(), { readConversation })).toMatchObject({
+      settled: true,
+    });
+    const replacedAt = new Date();
+    expect(
+      await reserveVoiceHold({
+        ...ids,
+        priorStartedAt: null,
+        reservedCredits: HOLD_CREDITS,
+        startedAt: replacedAt,
+        realtime: false,
+        minimumCredits: AGENT_MINIMUM,
+        connectGraceSeconds: VOICE_CONNECT_GRACE_SECONDS,
+        providerConversationId: 'conv_new',
+        unaffordable: () => new Error('insufficient credits'),
+        organizationId: null,
+        spendFreezes: { findActiveForSubject: async () => null },
+      })
+    ).toBe(true);
+    const balanceAfterReplace = await balanceOf(ids.userId);
+
+    // The sweep or a repeat /end still holding the old read: its claim on the old start finds nothing.
+    expect(await settleVoiceHold(staleRead, lastSeenAt(staleRead), 'sweep', new Date(), { readConversation })).toEqual({
+      settled: false,
+    });
+    expect(await balanceOf(ids.userId)).toBe(balanceAfterReplace);
+    expect((await readHold(ids, replacedAt)).voiceProviderConversationId).toBe('conv_new');
   });
 
   it('opens the hold and takes the reserve together', async () => {

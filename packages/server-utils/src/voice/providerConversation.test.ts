@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 
-import { fetchProviderConversation, providerBilledSpan } from './providerConversation';
+import {
+  fetchProviderConversation,
+  PROVIDER_CONVERSATION_TIMEOUT_MS,
+  providerBilledSpan,
+} from './providerConversation';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const RECORD = {
@@ -51,6 +55,21 @@ describe('fetchProviderConversation', () => {
     });
 
     expect(lookup).toEqual({ kind: 'unavailable', reason: 'conversation id mismatch' });
+  });
+
+  it('sends the key to the fixed conversations URL, bounded by the default timeout', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(json(RECORD));
+
+    await fetchProviderConversation('key', 'conv/1?x', { fetchImpl });
+
+    expect(PROVIDER_CONVERSATION_TIMEOUT_MS).toBeLessThanOrEqual(5_000);
+    expect(timeout).toHaveBeenCalledWith(PROVIDER_CONVERSATION_TIMEOUT_MS);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe('https://api.elevenlabs.io/v1/convai/conversations/conv%2F1%3Fx');
+    expect(init?.headers).toEqual({ 'xi-api-key': 'key' });
+    expect(init?.signal).toBe(timeout.mock.results[0].value);
+    timeout.mockRestore();
   });
 
   it('times the request out', async () => {

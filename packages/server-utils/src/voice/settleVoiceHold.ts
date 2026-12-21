@@ -20,6 +20,7 @@ import { spendFreezeSubjectForRequest } from '../billing/spendFreezeSubject';
 import { creditsForElapsed, realtimeCreditsFloor } from './voiceSessionLimits';
 import { emitVoiceConnectedSeconds } from './voicePlanUsage';
 import {
+  PROVIDER_CONVERSATION_TIMEOUT_MS,
   providerBilledSpan,
   readProviderConversation,
   type ProviderConversationLookup,
@@ -173,30 +174,47 @@ export function agentBillingStart(
   return new Date(Math.min(...times.map(time => time.getTime())));
 }
 
+/** Below this much of a lookup deadline left, settlement skips the provider read: it could not finish. */
+export const PROVIDER_LOOKUP_MIN_MS = 500;
+
+export type ProviderLookupDeps = {
+  readConversation?: ProviderConversationReader;
+  /** The caller's own budget for provider reads (the sweep's run time); each read is cut to fit it. */
+  lookupDeadline?: Date;
+};
+
 /**
  * The connected span the provider's record bills, when the record can decide it: read before the
  * settlement transaction (no network inside it), and used only if the claim confirms the same id.
  */
 async function lookUpProviderSpan(
-  conversationId: string | null | undefined,
-  readConversation: ProviderConversationReader,
+  hold: VoiceHold,
+  source: VoiceHoldSettlementSource,
   now: Date,
-  sessionId: string
+  deps: ProviderLookupDeps
 ): Promise<{ conversationId: string; startedAt: Date; seconds: number } | null> {
+  const conversationId = hold.voiceProviderConversationId;
   if (!conversationId) return null;
+  const fallBack = (reason: string) => {
+    logger.warn('voice provider record unavailable, billing from connect beat', { sessionId: hold.id, reason });
+    return null;
+  };
+  let timeoutMs = PROVIDER_CONVERSATION_TIMEOUT_MS;
+  if (deps.lookupDeadline) {
+    const remainingMs = deps.lookupDeadline.getTime() - Date.now();
+    if (remainingMs < PROVIDER_LOOKUP_MIN_MS) return fallBack('lookup budget spent');
+    timeoutMs = Math.min(timeoutMs, remainingMs);
+  }
   let lookup: ProviderConversationLookup;
   try {
-    lookup = await readConversation(conversationId);
+    lookup = await (deps.readConversation ?? readProviderConversation)(conversationId, { timeoutMs });
   } catch (err) {
     lookup = { kind: 'unavailable', reason: err instanceof Error ? err.message : 'lookup threw' };
   }
-  if (lookup.kind === 'unavailable') {
-    logger.warn('voice provider record unavailable, billing from connect beat', {
-      sessionId,
-      reason: lookup.reason,
-    });
-    return null;
-  }
+  if (lookup.kind === 'unavailable') return fallBack(lookup.reason);
+  // The sweep only sees a hold well past the longest call, so a record still running then is stale
+  // on the provider's side, and billing it to `now` would always charge the whole hold.
+  if (source === 'sweep' && lookup.conversation.status === 'in-progress') return fallBack('still in progress at sweep');
   const span = providerBilledSpan(lookup.conversation, now);
   return span ? { conversationId, ...span } : null;
 }
@@ -210,7 +228,8 @@ async function lookUpProviderSpan(
  * An ElevenLabs hold is billed connected time, capped at the hold and no less than the minimum it
  * opened with. The time is the duration ElevenLabs recorded for the hold's conversation
  * (voiceProviderConversationId, providerConversation.ts) whenever that record can be read. Without
- * it (no id, a lookup failure or timeout, a conversation the provider has not seen start) it runs
+ * it (no id, a lookup failure or timeout, a conversation the provider has not seen start, or one the
+ * sweep finds still running, and any lookup past the caller's `lookupDeadline`) it runs
  * from voiceConnectedAt (or its connect deadline, if that is earlier: agentBillingStart) to
  * `endedAt`, and a call that ends before its billing starts costs nothing. A realtime hold (billed per response) keeps at
  * least what its responses drew from it and never less than the hold's own rate over the time it
@@ -232,15 +251,10 @@ export async function settleVoiceHold(
   endedAt: Date,
   source: VoiceHoldSettlementSource,
   now: Date = new Date(),
-  deps: { readConversation?: ProviderConversationReader } = {}
+  deps: ProviderLookupDeps = {}
 ): Promise<VoiceHoldSettlement> {
   const reserved = hold.voiceReservedCredits;
-  const providerSpan = await lookUpProviderSpan(
-    hold.voiceProviderConversationId,
-    deps.readConversation ?? readProviderConversation,
-    now,
-    hold.id
-  );
+  const providerSpan = await lookUpProviderSpan(hold, source, now, deps);
   const billing: { basis?: VoiceBillingBasis } = {};
   let settlement: VoiceHoldSettlement;
   // Set by the claimer of an ElevenLabs hold, for the usage event written after the transaction commits.
@@ -268,7 +282,8 @@ export async function settleVoiceHold(
       const connectedAt = claimed.connectedAt ?? hold.voiceConnectedAt ?? null;
       let billedFrom: Date | null = connectedAt ? new Date(connectedAt) : null;
       let billedUntil = endedAt;
-      // Only the conversation bound to this very hold counts; the claim's copy is the hold's own.
+      // Backstop only: openVoiceHold rewrites the id in the same update that moves the start, so a
+      // replaced hold already fails the claim above and a claimed hold cannot carry another id.
       const provider =
         providerSpan && claimed.providerConversationId === providerSpan.conversationId ? providerSpan : null;
       if (billedCredits !== null) {
