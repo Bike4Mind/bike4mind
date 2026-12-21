@@ -86,6 +86,9 @@ const comparison = (extra: Partial<BobComparison> = {}): BobComparison => ({
 function fakeApi(overrides: Partial<BobApi> = {}) {
   const listeners = new Set<(event: BobComparisonChangedEvent) => void>();
   const api: BobApi = {
+    cookies: {
+      state: vi.fn(async () => ({ ok: false, kind: 'failed', error: 'none' })),
+    } as unknown as BobApi['cookies'],
     availability: vi.fn(async () => 'available' as const),
     start: vi.fn(),
     read: vi.fn<BobApi['read']>(async () => ({ ok: true, run: side('acme.io', { status: 'ok', runId: RUN_ID }) })),

@@ -8,6 +8,7 @@ import { muteAgentAudioElements, stopMutingLateAgentAudio } from './agentAudio';
 import { callIntroNote } from './callIntro';
 import { holdsSettled, settleHold, settleHoldAsPageCloses, startActivityBeats } from './callHold';
 import { playEndCue, playReadyCue, primeCallCues, releaseCallCues } from './callCues';
+import { callerMemoryNote, fetchCallerMemory } from './callerMemory';
 import { createCallTranscript, type CallTranscript } from './callTranscript';
 import { beginConnectProbe, endConnectProbe, markConnectStep, markSessionRequest } from './connectProbe';
 import {
@@ -20,6 +21,7 @@ import {
   voiceSwitchNote,
   type RealtimeVoiceOption,
 } from './realtimeVoices';
+import { lookUpUserData } from './userDataLookup';
 import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
 import { formatVoiceStartError } from './voiceStartError';
 
@@ -166,6 +168,8 @@ const clientTools = {
     if (!outcome.success) throw new Error(outcome.error);
     return outcome.result ?? '';
   },
+  search_user_data: (params: Record<string, unknown>): Promise<string> =>
+    lookUpUserData(typeof params.query === 'string' ? params.query : '', liveSessionId ?? undefined),
 };
 
 /** While held, the agent does not start speaking; a hang-up releases it. */
@@ -241,15 +245,34 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     const stale = () => mine !== generation;
     set({ ...NO_CALL, open: true, phase: 'connecting', requesting: true });
 
+    let memory: Promise<string[]> | null = null;
+    let memorySent = false;
+    let savedVoiceApplied = false;
+    // Called when the call connects and when its handle arrives: the facts go out after the last of the three.
+    const sendMemory = () =>
+      void memory?.then(facts => {
+        if (stale() || memorySent || !conversation || get().phase !== 'connected') return;
+        const note = callerMemoryNote(facts);
+        if (!note) return;
+        memorySent = true;
+        conversation.sendContextualUpdate(note);
+        // The note lands after the saved voice was applied; repeat the voice so it stays the most recent instruction.
+        const { callVoiceId, callStartVoiceId } = get();
+        const voice = savedVoiceApplied && callVoices.find(option => option.id === callVoiceId);
+        if (voice) conversation.sendContextualUpdate(voiceSwitchNote(voice, callStartVoiceId));
+      });
+
     let boot: SessionsResponse;
     try {
       await holdsSettled();
       if (stale()) return;
       markConnectStep('settled');
-      const res = await api.post<SessionsResponse>('/api/voice/realtime/sessions', {
+      const starting = api.post<SessionsResponse>('/api/voice/realtime/sessions', {
         sessionId,
       });
-      boot = res.data;
+      // Out right behind the start request and read while the call connects; nothing waits for it.
+      memory = fetchCallerMemory(sessionId);
+      boot = (await starting).data;
     } catch (err) {
       if (stale()) return;
       endConnectProbe();
@@ -291,6 +314,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
       if (!savedVoiceId) return;
       // The picker must not show a voice this call is not using.
       const applied = get().canPickVoice && get().switchVoice(savedVoiceId);
+      savedVoiceApplied = applied;
       if (!applied) useRealtimeVoicePreference.getState().setVoiceId(null);
     };
     // Sent before the saved voice so the voice instruction stays the most recent one.
@@ -305,6 +329,7 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     const applyCallSetup = () => {
       applyCallIntro();
       applySavedVoice();
+      sendMemory();
     };
 
     try {

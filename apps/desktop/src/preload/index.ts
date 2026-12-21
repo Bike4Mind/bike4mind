@@ -163,6 +163,15 @@ const api: DesktopApi = {
     transcribe: request => ipcRenderer.invoke(IPC_CHANNELS.dictationTranscribe, request),
   },
   bob: {
+    cookies: {
+      state: () => ipcRenderer.invoke(IPC_CHANNELS.bobCookiesState),
+      profiles: () => ipcRenderer.invoke(IPC_CHANNELS.bobCookiesProfiles),
+      hosts: request => ipcRenderer.invoke(IPC_CHANNELS.bobCookiesHosts, request),
+      importSites: request => ipcRenderer.invoke(IPC_CHANNELS.bobCookiesImport, request),
+      forget: request => ipcRenderer.invoke(IPC_CHANNELS.bobCookiesForget, request),
+      clear: () => ipcRenderer.invoke(IPC_CHANNELS.bobCookiesClear),
+      usesImportedCookies: request => ipcRenderer.invoke(IPC_CHANNELS.bobCookiesUsesImported, request),
+    },
     availability: () => ipcRenderer.invoke(IPC_CHANNELS.bobAvailability),
     start: request => ipcRenderer.invoke(IPC_CHANNELS.bobStart, request),
     read: runId => ipcRenderer.invoke(IPC_CHANNELS.bobRead, runId),

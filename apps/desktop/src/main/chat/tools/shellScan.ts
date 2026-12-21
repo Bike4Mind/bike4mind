@@ -1269,6 +1269,31 @@ function holdsUntrustedComment(root: Node, command: string): boolean {
 }
 
 /**
+ * Whether a process substitution follows an assignment with no blank between, as in `x=a<(k1) k0`. Bash reads the
+ * whole word as the value and runs `k0` as the program; the parse names the substitution as the program.
+ */
+function processSubstitutionGluedToAssignment(root: Node): boolean {
+  return root.descendantsOfType('command').some(command => {
+    const name = command?.childForFieldName('name');
+    if (!command || !name || !/^[<>]\(/.test(name.text)) return false;
+    return command.namedChildren.some(
+      child => child?.type === 'variable_assignment' && child.endIndex === name.startIndex
+    );
+  });
+}
+
+/** The process substitutions in `node` that no other substitution in it encloses. */
+function outermostProcessSubstitutions(node: Node): Node[] {
+  return node.descendantsOfType('process_substitution').filter((inner): inner is Node => {
+    if (inner === null) return false;
+    for (let up = inner.parent; up !== null && up.id !== node.id; up = up.parent) {
+      if (up.type === 'process_substitution' || up.type === 'command_substitution') return false;
+    }
+    return true;
+  });
+}
+
+/**
  * Whether the script can assign a variable whose name the text does not spell out: an ANSI-C quote, the
  * alias and command hash tables, a nameref, or a computed or brace-expanded name given to a builtin that
  * assigns by name. `text` has its quotes and backslashes removed.
@@ -9480,7 +9505,10 @@ export async function scanShell(
         toplevels.set(state.cwd, wslLocation(state.cwd) ? null : await gitToplevel(state.cwd));
       }
       for (const child of node.children) {
-        if (child && child.type !== 'command_name') await visit(child);
+        if (!child) continue;
+        if (child.type !== 'command_name') await visit(child);
+        // Bash runs a process substitution in the program's place before it looks the program up.
+        else for (const inner of outermostProcessSubstitutions(child)) await visit(inner);
       }
 
       const tokens = node.children.some(child => child?.type === 'command_name') ? words(node) : [];
@@ -11680,7 +11708,11 @@ export async function scanShell(
       }
     }
     if (homeGuessed) return null;
-    if (holdsUncoveredSubstitutionText(tree.rootNode) || holdsUntrustedComment(tree.rootNode, command)) {
+    if (
+      holdsUncoveredSubstitutionText(tree.rootNode) ||
+      holdsUntrustedComment(tree.rootNode, command) ||
+      processSubstitutionGluedToAssignment(tree.rootNode)
+    ) {
       unreadCode = true;
       unreadOperands++;
     }
