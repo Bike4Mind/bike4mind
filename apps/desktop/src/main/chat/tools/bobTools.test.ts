@@ -242,13 +242,22 @@ describe('the unattended Bob tools', () => {
   });
 
   it('recheck returns the new reading and surfaces a refusal', async () => {
-    const ok = harness({ recheck: vi.fn().mockResolvedValue({ result: 'fixed' }) });
+    const getRun = vi.fn().mockResolvedValue(run());
+    const ok = harness({ getRun, recheck: vi.fn().mockResolvedValue({ result: 'fixed' }) });
     expect(await bobRecheckTool.run({ runId: RUN_ID, checkId: 'k1' }, ok.context)).toContain('fixed');
     const limited = harness({
+      getRun,
       recheck: vi.fn().mockRejectedValue(new BobApiError('failed', 'Slow down', 429, 5000)),
     });
     await expect(bobRecheckTool.run({ runId: RUN_ID, checkId: 'k1' }, limited.context)).rejects.toThrow('Slow down');
     await expect(bobRecheckTool.run({ runId: 'nope', checkId: 'k1' }, ok.context)).rejects.toThrow('UUID');
+  });
+
+  it('recheck refuses a signed-in run without re-reading it', async () => {
+    const recheck = vi.fn();
+    const { context } = harness({ getRun: vi.fn().mockResolvedValue(run({ signedIn: true })), recheck });
+    await expect(bobRecheckTool.run({ runId: RUN_ID, checkId: 'k1' }, context)).rejects.toThrow('run signed in');
+    expect(recheck).not.toHaveBeenCalled();
   });
 
   it('get_bob_report returns the report, and an unavailable server fails', async () => {
