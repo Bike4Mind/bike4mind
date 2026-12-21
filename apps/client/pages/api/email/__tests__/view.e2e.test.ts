@@ -5,6 +5,7 @@ import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import {
   createMongoReplSet,
   MONGO_TEST_TIMEOUT_MS,
+  settleAutoIndexBuilds,
 } from '../../../../../../packages/database/src/__test__/createMongoServer';
 import { EmailCategory, EmailJobStatus, EmailSendStatus } from '@bike4mind/common';
 import { User } from '@bike4mind/database/models/auth/UserModel';
@@ -60,8 +61,9 @@ let handler: Handler;
 beforeAll(async () => {
   process.env.APP_URL = APP_URL;
   server = await createMongoReplSet();
-  await mongoose.connect(server.getUri());
+  await mongoose.connect(server.getUri(), { autoIndex: false });
   handler = (await import('../view/[token]')).default as unknown as Handler;
+  await settleAutoIndexBuilds(mongoose);
 });
 
 afterAll(async () => {
