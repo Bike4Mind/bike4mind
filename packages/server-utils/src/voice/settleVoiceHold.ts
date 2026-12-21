@@ -332,6 +332,8 @@ export async function reserveVoiceHold(args: {
   connectGraceSeconds?: number;
   /** The UserApiKey that authenticated the bootstrap; every ledger row billed against the hold names it. */
   apiKeyId?: string;
+  /** The call's lease in the platform call cap (voiceCallCapacity.ts), stored so its end frees it. */
+  callSlotId?: string | null;
   unaffordable: () => Error;
   /** Organization the caller spends under, for the spend freeze check. */
   organizationId: string | null;
@@ -371,6 +373,7 @@ export async function reserveVoiceHold(args: {
         ? { connectBy: new Date(args.startedAt.getTime() + args.connectGraceSeconds * 1000) }
         : {}),
       ...(args.apiKeyId ? { apiKeyId: args.apiKeyId } : {}),
+      callSlotId: args.callSlotId,
     });
     if (!opened) return false;
     if (args.reservedCredits) {

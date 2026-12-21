@@ -381,7 +381,7 @@ describe('useConversationalVoice - credit hold on a failed start', () => {
 
     const state = useConversationalVoiceStore.getState();
     expect(state.phase).toBe('error');
-    expect(state.errorMessage).toMatch(/409/);
+    expect(state.errorMessage).toBe('A voice call on this notebook is already starting');
     expect(endCalls()).toHaveLength(0);
     expect(startSessionMock).not.toHaveBeenCalled();
   });

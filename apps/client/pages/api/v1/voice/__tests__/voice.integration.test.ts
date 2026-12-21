@@ -34,6 +34,9 @@ const mocks = vi.hoisted(() => ({
   createSession: vi.fn(),
   signVoiceSessionToken: vi.fn(),
   assertModelAdmission: vi.fn(),
+  tryAcquireLease: vi.fn(),
+  releaseLease: vi.fn(),
+  assertCallLengthCapped: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
@@ -80,6 +83,10 @@ vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
 }));
 vi.mock('@server/voice/voiceSessionToken', () => ({
   signVoiceSessionToken: (...a: unknown[]) => mocks.signVoiceSessionToken(...a),
+}));
+vi.mock('@server/voice/realtimeVoiceAgent', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  assertVoiceAgentCallLengthCapped: (...a: unknown[]) => mocks.assertCallLengthCapped(...a),
 }));
 
 vi.mock('@bike4mind/utils', async orig => ({
@@ -155,6 +162,12 @@ vi.mock('@bike4mind/database', async orig => {
       findById: async (id: string) => ({ id }),
     },
     spendFreezeRepository: { findActiveForSubject: async () => null },
+    // The platform voice-call cap takes a lease slot per fresh call.
+    cacheRepository: {
+      ...(actual.cacheRepository as object),
+      tryAcquireLease: (...a: unknown[]) => mocks.tryAcquireLease(...a),
+      releaseLease: (...a: unknown[]) => mocks.releaseLease(...a),
+    },
     newAccountSpendCapAdapters: {
       adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
       personalSpendSince: async () => [],
@@ -318,6 +331,9 @@ beforeEach(() => {
   mocks.findByIdAndUserId.mockResolvedValue({ id: SESSION_ID, name: 'My notebook' });
   mocks.createSession.mockResolvedValue({ id: SESSION_ID, name: 'Voice' });
   mocks.signVoiceSessionToken.mockReturnValue('signed-session-token');
+  mocks.tryAcquireLease.mockResolvedValue(true);
+  mocks.releaseLease.mockResolvedValue(undefined);
+  mocks.assertCallLengthCapped.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -444,7 +460,16 @@ describe('POST /api/v1/voice/sessions', () => {
     expect(directReads).toEqual([
       [
         { adminSettings: adminSettingsRepository },
-        { names: ['voiceV2Enabled', 'enforceCredits', 'elevenLabsServerApiKey'], skipCache: true },
+        {
+          names: [
+            'voiceV2Enabled',
+            'enforceCredits',
+            'elevenLabsServerApiKey',
+            'voicePlatformMaxConcurrentCalls',
+            'voicePaidReservedCalls',
+          ],
+          skipCache: true,
+        },
       ],
     ]);
   });
@@ -639,6 +664,9 @@ describe('POST /api/v1/voice/sessions', () => {
       expect.objectContaining({ voiceReservedCredits: RESERVED_CREDITS, realtime: false })
     );
     expect(mocks.findByIdAndUserId).toHaveBeenCalledWith(SESSION_ID, 'user-1');
+    // The hold names the lease this call took, so its end frees that slot and no other.
+    const [, leasedId] = mocks.tryAcquireLease.mock.calls[0] as [string, string];
+    expect(mocks.openVoiceHold.mock.calls[0][2]).toMatchObject({ callSlotId: leasedId });
   });
 
   it("names the call's hold in its session token, so its activity marks only that hold", async () => {
@@ -769,7 +797,7 @@ describe('POST /api/v1/voice/sessions', () => {
     );
   });
 
-  it('does not refund on a 502 when a reconnect reused the live hold', async () => {
+  it('does not refund or take a slot when a reconnect reused the live hold and the provider fails', async () => {
     mocks.findByIdAndUserId.mockResolvedValue({
       id: SESSION_ID,
       name: 'My notebook',
@@ -779,9 +807,13 @@ describe('POST /api/v1/voice/sessions', () => {
     mocks.createTransportSession.mockRejectedValue(new Error(UPSTREAM_SECRET_DETAIL));
     const { res, run } = fireSessions({ body: { sessionId: SESSION_ID, isReconnect: true } });
     await run();
-    expect(res._getStatusCode()).toBe(502);
+    expect(res._getStatusCode()).toBe(503);
+    expect(res._getJSONData()).toMatchObject({ errorCode: 'voice_provider_unavailable' });
     expect(mocks.incrementCredits).not.toHaveBeenCalled();
     expect(mocks.openVoiceHold).not.toHaveBeenCalled();
+    // A reconnect keeps the slot its call already holds, so it neither takes nor gives one back.
+    expect(mocks.tryAcquireLease).not.toHaveBeenCalled();
+    expect(mocks.releaseLease).not.toHaveBeenCalled();
   });
 
   it('returns 404 for a session the caller cannot see', async () => {
@@ -799,13 +831,36 @@ describe('POST /api/v1/voice/sessions', () => {
     expect(mocks.findByIdAndUserId).not.toHaveBeenCalled();
   });
 
-  it('returns 502 without exposing the upstream message, and takes no reserve', async () => {
+  it('answers 503 voice_provider_unavailable on a provider failure without exposing it, and gives the slot back', async () => {
     mocks.createTransportSession.mockRejectedValue(new Error(UPSTREAM_SECRET_DETAIL));
     const { res, run } = fireSessions();
     await run();
-    expect(res._getStatusCode()).toBe(502);
+    expect(res._getStatusCode()).toBe(503);
+    expect(res._getJSONData()).toMatchObject({
+      error: 'Voice is busy right now. Try again in a few minutes.',
+      errorCode: 'voice_provider_unavailable',
+    });
+    expect(res._getHeaders()['retry-after']).toBe('60');
     expect(res._getJSONData()).not.toHaveProperty('detail');
     expect(JSON.stringify(res._getJSONData())).not.toContain('sk_live_internal');
+    expect(mocks.incrementCredits).not.toHaveBeenCalled();
+    expect(mocks.openVoiceHold).not.toHaveBeenCalled();
+    expect(mocks.tryAcquireLease).toHaveBeenCalled();
+    expect(mocks.releaseLease).toHaveBeenCalled();
+  });
+
+  it('answers 503 voice_capacity_reached with Retry-After when every call slot is taken, before any hold', async () => {
+    mocks.tryAcquireLease.mockResolvedValue(false);
+    const { res, run } = fireSessions();
+    await run();
+    expect(res._getStatusCode()).toBe(503);
+    expect(res._getJSONData()).toMatchObject({
+      error: 'Voice is busy right now. Try again in a few minutes.',
+      errorCode: 'voice_capacity_reached',
+    });
+    expect(res._getHeaders()['retry-after']).toBe('60');
+    expect(mocks.createSession).not.toHaveBeenCalled();
+    expect(mocks.createTransportSession).not.toHaveBeenCalled();
     expect(mocks.incrementCredits).not.toHaveBeenCalled();
     expect(mocks.openVoiceHold).not.toHaveBeenCalled();
   });
@@ -853,6 +908,33 @@ describe('POST /api/v1/voice/sessions/{id}/end', () => {
     await run();
     expect(res._getStatusCode()).toBe(404);
     expect(mocks.findByIdAndUserId).not.toHaveBeenCalled();
+  });
+
+  it("frees the call's own slot lease and no other", async () => {
+    mocks.findByIdAndUserId.mockResolvedValue({
+      id: SESSION_ID,
+      voiceReservedCredits: RESERVED_CREDITS,
+      voiceSessionStartedAt: new Date(Date.now() - 1000),
+      voiceCallSlotId: 'slot-of-this-call',
+    });
+    const { res, run } = fireEnd();
+    await run();
+    expect(res._getStatusCode()).toBe(200);
+    expect(mocks.releaseLease.mock.calls.map(([, holderId]) => holderId)).toEqual([
+      'slot-of-this-call',
+      'slot-of-this-call',
+    ]);
+  });
+
+  it('releases no slot for a call that never took one', async () => {
+    mocks.findByIdAndUserId.mockResolvedValue({
+      id: SESSION_ID,
+      voiceReservedCredits: RESERVED_CREDITS,
+      voiceSessionStartedAt: new Date(Date.now() - 1000),
+    });
+    const { run } = fireEnd();
+    await run();
+    expect(mocks.releaseLease).not.toHaveBeenCalled();
   });
 
   it('refunds the unused part of the hold', async () => {
