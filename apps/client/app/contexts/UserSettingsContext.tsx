@@ -199,6 +199,7 @@ function writeFailureMessage(error: unknown, fallback: string): string {
  * Callers apply their optimistic update first, so a rejected write leaves the UI showing a
  * value the server does not have - which is why `rollback` runs on every failure, not just
  * the ones we toast. Callers guard their own rollback against clobbering a newer write.
+ * On success it also reports `savedAt`, the saved copy's server write time, when the response has one.
  */
 async function persistPreferences(
   userId: string,
@@ -209,13 +210,13 @@ async function persistPreferences(
     rollback,
     rerunTelemetryDeletion,
   }: { logLabel: string; fallbackMessage: string; rollback: () => void; rerunTelemetryDeletion?: boolean }
-): Promise<PreferencesSaveResult | undefined> {
+): Promise<{ result: PreferencesSaveResult; savedAt: number | undefined } | undefined> {
   try {
     const saved = (await updateUserToServer(userId, {
       preferences,
       ...(rerunTelemetryDeletion && { rerunTelemetryDeletion: true }),
-    })) as PreferencesSaveResult | null | undefined;
-    return { telemetryDeletion: saved?.telemetryDeletion };
+    })) as (PreferencesSaveResult & { updatedAt?: unknown }) | null | undefined;
+    return { result: { telemetryDeletion: saved?.telemetryDeletion }, savedAt: serverWriteTime(saved) };
   } catch (error) {
     // The console stays the only place the two write paths are told apart, so keep them named.
     console.warn(`[UserSettings] Failed to write ${logLabel} to server`, error);
@@ -283,9 +284,38 @@ function pendingValues(pending: PendingWrites, maxSeq = Infinity): Partial<IUser
   );
 }
 
-/** Settings with every in-flight scalar write laid over them, so a server value cannot replace a newer pick. */
-function withPendingWrites(settings: UserSettings, pending: PendingWrites): UserSettings {
-  return Object.assign({ ...settings }, pendingValues(pending));
+/** Per experimental toggle: the latest pick no save has settled yet, and its sequence number. */
+type PendingToggles = Map<ExperimentalFeature, { value: boolean; seq: number }>;
+
+function pendingToggleValues(pending: PendingToggles): Partial<Record<ExperimentalFeature, boolean>> {
+  return Object.fromEntries([...pending].map(([feature, entry]) => [feature, entry.value]));
+}
+
+/** Drops each of `keys` whose pending pick is no later than `seq`; returns the keys dropped. */
+function releaseSettled<K>(pending: Map<K, { seq: number }>, keys: readonly K[], seq: number): K[] {
+  return keys.filter(key => {
+    const entry = pending.get(key);
+    if (!entry || entry.seq > seq) return false;
+    pending.delete(key);
+    return true;
+  });
+}
+
+/** Settings with every unsettled pick laid over them, so a server value cannot replace a newer pick. */
+function withPendingWrites(settings: UserSettings, pending: PendingWrites, toggles: PendingToggles): UserSettings {
+  const next = Object.assign({ ...settings }, pendingValues(pending));
+  if (toggles.size > 0) {
+    next.experimentalFeatures = { ...settings.experimentalFeatures, ...pendingToggleValues(toggles) };
+  }
+  return next;
+}
+
+/** The server write time of a user copy in ms (its updatedAt), or undefined when it has none. */
+function serverWriteTime(user: { updatedAt?: unknown } | null | undefined): number | undefined {
+  const value = user?.updatedAt;
+  if (!(value instanceof Date) && typeof value !== 'string') return undefined;
+  const ms = new Date(value).getTime();
+  return Number.isNaN(ms) ? undefined : ms;
 }
 
 /** One preferences save waiting for the save ahead of it; later calls merge into it. */
@@ -353,12 +383,15 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   const [rawExperimentalPreferences, setRawExperimentalPreferences] = useState<
     Partial<Record<ExperimentalFeature, boolean>>
   >({});
+  // Toggle picks no save has settled yet, laid over the store's toggles like scalar picks are
+  // (pendingWritesRef below): an older push must not flip the switch back while its save waits.
+  const pendingTogglesRef = useRef<PendingToggles>(new Map());
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setRawExperimentalPreferences(
-      (currentUser?.preferences?.experimentalFeatures as Partial<Record<ExperimentalFeature, boolean>>) ?? {}
-    );
+    setRawExperimentalPreferences({
+      ...(currentUser?.preferences?.experimentalFeatures as Partial<Record<ExperimentalFeature, boolean>>),
+      ...pendingToggleValues(pendingTogglesRef.current),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rawExpKey]);
 
@@ -383,7 +416,33 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   const writeInFlightRef = useRef(false);
   // Per key and per toggle, the value the latest successful save sent for it: the rollback
   // baseline for a failed save, since the store copy may be an older echo that lacks it.
-  const acknowledgedRef = useRef<{ userId: string; preferences: Partial<IUserPreferences> } | null>(null);
+  // `savedAt` is the server write time of that baseline, when known.
+  const acknowledgedRef = useRef<{
+    userId: string;
+    preferences: Partial<IUserPreferences>;
+    savedAt: number | undefined;
+  } | null>(null);
+
+  // A server copy written after the baseline holds the newest value of each key, so it becomes the
+  // baseline for the keys the baseline holds: a failed save then restores what another tab saved
+  // since, not this tab's older value. An older echo (written before it) leaves the baseline alone.
+  useEffect(
+    () =>
+      useUser.subscribe(({ currentUser: user }) => {
+        const acknowledged = acknowledgedRef.current;
+        const writtenAt = serverWriteTime(user);
+        if (!user || !acknowledged || acknowledged.userId !== user.id) return;
+        if (acknowledged.savedAt === undefined || writtenAt === undefined || writtenAt <= acknowledged.savedAt) {
+          return;
+        }
+        acknowledgedRef.current = {
+          userId: user.id,
+          preferences: acknowledgedPicks(user.preferences ?? {}, acknowledged.preferences),
+          savedAt: writtenAt,
+        };
+      }),
+    []
+  );
 
   // Apply server preferences when content changes (not on every reference change).
   // An absent preferences object is a real state, not just "not loaded yet" - the model
@@ -393,7 +452,11 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   // carried over, since mergeServerPreferences only knows about preference-derived fields.
   useEffect(() => {
     setSettings(prev => ({
-      ...withPendingWrites(mergeServerPreferences(serverPreferences), pendingWritesRef.current),
+      ...withPendingWrites(
+        mergeServerPreferences(serverPreferences),
+        pendingWritesRef.current,
+        pendingTogglesRef.current
+      ),
       serverSettings: prev.serverSettings,
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -410,13 +473,15 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   // Show what the store holds now, under the picks still pending. For paths the server-apply
   // effect does not re-run on, because the store's preferences did not change content.
   const showStorePreferences = useCallback(() => {
+    const preferences = useUser.getState().currentUser?.preferences;
     setSettings(prev => ({
-      ...withPendingWrites(
-        mergeServerPreferences(useUser.getState().currentUser?.preferences),
-        pendingWritesRef.current
-      ),
+      ...withPendingWrites(mergeServerPreferences(preferences), pendingWritesRef.current, pendingTogglesRef.current),
       serverSettings: prev.serverSettings,
     }));
+    setRawExperimentalPreferences({
+      ...(preferences?.experimentalFeatures as Partial<Record<ExperimentalFeature, boolean>>),
+      ...pendingToggleValues(pendingTogglesRef.current),
+    });
   }, []);
 
   // Sends one save. The payload is built now, not when it was queued, from the store as the
@@ -424,19 +489,16 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   const sendWrite = useCallback(
     async ({ userId, diff, rerunTelemetryDeletion, seq }: QueuedPreferencesWrite) => {
       const scalarKeys = SCALAR_PREF_KEYS.filter(key => diff[key] != null);
+      const toggleKeys = Object.keys(diff.experimentalFeatures ?? {}) as ExperimentalFeature[];
       // This save's keys that no later call has picked again; a re-picked key stays pending
       // until the save carrying the newer pick settles.
-      const releaseOwnKeys = () =>
-        scalarKeys.filter(key => {
-          const entry = pendingWritesRef.current.get(key);
-          if (!entry || entry.seq > seq) return false;
-          pendingWritesRef.current.delete(key);
-          return true;
-        });
+      const releaseOwnKeys = () => releaseSettled(pendingWritesRef.current, scalarKeys, seq);
+      const releaseOwnToggles = () => releaseSettled(pendingTogglesRef.current, toggleKeys, seq).length > 0;
       const currentUser = useUser.getState().currentUser;
       // The account changed while this save waited, so it is no longer this user's to send.
       if (currentUser?.id !== userId) {
-        if (releaseOwnKeys().length > 0) showStorePreferences();
+        const releasedToggles = releaseOwnToggles();
+        if (releaseOwnKeys().length > 0 || releasedToggles) showStorePreferences();
         return undefined;
       }
       const fullPreferences = {
@@ -457,19 +519,20 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       // reseeded as identify initialData (5-min staleTime skips the refetch), reverting on reload when
       // the `users` socket is silent. See useGetIdentify initialData guard.
       const previousPreferences = currentUser.preferences;
-      // Saves go one at a time, so no other save moves this baseline before this one settles.
-      const acknowledged = acknowledgedRef.current?.userId === userId ? acknowledgedRef.current.preferences : {};
+      // Read when this save settles: a newer server copy can move the baseline while it is in flight.
+      const readAcknowledged = () => (acknowledgedRef.current?.userId === userId ? acknowledgedRef.current : null);
       useUser.getState().setCurrentUser({ ...currentUser, preferences: fullPreferences });
-      const result = await persistPreferences(userId, fullPreferences, {
+      const outcome = await persistPreferences(userId, fullPreferences, {
         logLabel: 'preferences',
         fallbackMessage: 'Could not save your preference change. Please try again.',
         rerunTelemetryDeletion,
         rollback: () => {
           const released = releaseOwnKeys();
+          const releasedToggles = releaseOwnToggles();
           const store = useUser.getState();
           // The keys this save carried go back to what the server last acknowledged, not to the
           // copy an older echo left in the store; the queued save of a re-picked key sends its own.
-          const picks = acknowledgedPicks(acknowledged, diff);
+          const picks = acknowledgedPicks(readAcknowledged()?.preferences ?? {}, diff);
           const hasPicks = Object.keys(picks).length > 0;
           // The store holds the very object this save set, so a different reference means a
           // server echo landed after us and must not be undone beyond those keys.
@@ -487,13 +550,22 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
             void queryClient.invalidateQueries({ queryKey: ['identify'] });
           }
           // A key picked again since stays on screen; the queued save carrying it goes next.
-          if (released.length > 0) showStorePreferences();
+          if (released.length > 0 || releasedToggles) showStorePreferences();
         },
       });
-      if (!result) return undefined;
-      acknowledgedRef.current = { userId, preferences: mergeDiffs(acknowledged, diff) };
+      if (!outcome) return undefined;
+      const { savedAt } = outcome;
+      const acknowledged = readAcknowledged();
+      // A server copy written after this save already became the baseline (see the subscription).
+      if (!(savedAt !== undefined && acknowledged?.savedAt !== undefined && acknowledged.savedAt > savedAt)) {
+        acknowledgedRef.current = { userId, preferences: mergeDiffs(acknowledged?.preferences ?? {}, diff), savedAt };
+      }
       const confirmed = releaseOwnKeys();
+      const releasedToggles = releaseOwnToggles();
       const store = useUser.getState();
+      const storeWrittenAt = serverWriteTime(store.currentUser);
+      // Another tab saved after this save and its push is in the store: those values are the newer ones.
+      const storeIsNewer = savedAt !== undefined && storeWrittenAt !== undefined && storeWrittenAt > savedAt;
       const storedPreferences = store.currentUser?.preferences;
       const storedToggles = storedPreferences?.experimentalFeatures ?? {};
       // Toggles no queued call flips again: a queued call's own save carries its newer pick.
@@ -503,6 +575,7 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       // An older echo may have replaced the store's copy while this save was in flight. The
       // store seeds identify and the next save's payload, so put the saved values back.
       if (
+        !storeIsNewer &&
         store.currentUser?.id === userId &&
         (confirmed.some(key => storedPreferences?.[key] !== diff[key]) ||
           savedToggles.some(([feature, value]) => storedToggles[feature] !== value))
@@ -512,8 +585,10 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
           saved.experimentalFeatures = { ...storedToggles, ...Object.fromEntries(savedToggles) };
         }
         store.setCurrentUser({ ...store.currentUser, preferences: { ...storedPreferences, ...saved } });
+      } else if (storeIsNewer && (confirmed.length > 0 || releasedToggles)) {
+        showStorePreferences();
       }
-      return result;
+      return outcome.result;
     },
     [queryClient, showStorePreferences]
   );
@@ -568,11 +643,14 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
 
       if (!currentUser?.id) return Promise.resolve(undefined);
       const userId = currentUser.id;
-      // Each scalar pick stays pending until the save carrying it settles, so an older echo cannot
-      // revert it and every save sent meanwhile, of any key, carries it.
+      // Each pick stays pending until the save carrying it settles, so an older echo cannot revert it;
+      // every save sent meanwhile, of any key, carries a pending scalar pick.
       const seq = ++writeSeqRef.current;
       for (const key of SCALAR_PREF_KEYS) {
         if (diff[key] != null) pendingWritesRef.current.set(key, { value: diff[key], seq });
+      }
+      for (const [feature, value] of Object.entries(diff.experimentalFeatures ?? {})) {
+        if (typeof value === 'boolean') pendingTogglesRef.current.set(feature as ExperimentalFeature, { value, seq });
       }
       const rerunTelemetryDeletion = Boolean(options?.rerunTelemetryDeletion);
       return new Promise<PreferencesSaveResult | undefined>(resolve => {
