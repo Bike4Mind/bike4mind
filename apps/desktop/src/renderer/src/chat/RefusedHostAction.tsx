@@ -6,7 +6,7 @@ import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { useSessionHost } from '../host/sessionHost';
 import { ipcErrorDetail } from './ipcErrorDetail';
 
-/** Buttons drawn under one row, so a command that tried hundreds of hosts stays one row. */
+/** Buttons drawn under one call, so a command that tried hundreds of hosts stays short. */
 export const MAX_SHOWN_REFUSED_HOSTS = 10;
 
 type State = { kind: 'idle' } | { kind: 'saving' } | { kind: 'allowed' } | { kind: 'failed'; reason: string };

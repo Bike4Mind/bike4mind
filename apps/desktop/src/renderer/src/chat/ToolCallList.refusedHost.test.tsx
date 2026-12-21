@@ -4,12 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import { sessionDirectory } from '../host/sessionDirectory';
 import { MAX_SHOWN_REFUSED_HOSTS } from './RefusedHostAction';
 import { ToolCallList } from './ToolCallList';
-
-const sessionHost = vi.hoisted(() => ({ id: 'local' }));
-vi.mock('../host/sessionHost', () => ({ useSessionHost: () => sessionHost.id }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 window.matchMedia = (query => ({
@@ -39,7 +36,7 @@ describe('ToolCallList refused host action', () => {
   let allowRefusedHost: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    sessionHost.id = LOCAL_HOST_ID;
+    sessionDirectory.forget(['session-1']);
     allowRefusedHost = vi.fn().mockResolvedValue({});
     vi.stubGlobal('b4m', { chat: { allowRefusedHost } });
     container = document.createElement('div');
@@ -153,13 +150,15 @@ describe('ToolCallList refused host action', () => {
     expect(find('chat-refused-hosts')).toBeNull();
   });
   it('offers nothing for a chat on a connected host, whose list lives on that host', () => {
-    sessionHost.id = 'remote-host';
+    sessionDirectory.record('remote-host', ['session-1']);
     render([refused()]);
     expect(find('chat-refused-hosts')).toBeNull();
   });
 
-  it('offers a host once per row when several of its calls were refused it', () => {
+  it('offers a host once per row, on the first call that was refused it', async () => {
     render([refused(), refused({ id: 'call-2', refusedHosts: ['cdn.example.com', 'other.example.com'] })]);
     expect(all('chat-refused-host').map(row => row.dataset.host)).toEqual(['cdn.example.com', 'other.example.com']);
+    await act(async () => all('chat-refused-host-allow-btn')[0].click());
+    expect(allowRefusedHost).toHaveBeenCalledWith('session-1', 'call-1', 'cdn.example.com');
   });
 });
