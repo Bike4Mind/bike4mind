@@ -16,7 +16,7 @@ vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({
   usageEventRepository: { providerUnitsBreakdown: h.providerUnitsBreakdown },
 }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: h.findById } }));
-vi.mock('@bike4mind/utils', () => ({
+vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: vi.fn(async () => h.settings),
   getSettingsValue: (key: string, settings: Record<string, number>) => settings[key],
 }));

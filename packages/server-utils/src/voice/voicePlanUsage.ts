@@ -26,7 +26,7 @@ import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEv
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { SCHEDULED_JOB_STAGES, VOICE_METRICS, VOICE_NAMESPACE } from '@bike4mind/infra';
 import type { Logger } from '@bike4mind/observability';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { resolveStage } from '../security/resolveStage';
 import { emitMetric } from '../utils/cloudwatch';
 import { isFreeVoiceCaller } from './voiceCallCapacity';
