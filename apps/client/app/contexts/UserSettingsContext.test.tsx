@@ -1188,26 +1188,23 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
   it.each([
     ['after the save ahead settles', false],
     ['before the save ahead settles', true],
-  ])(
-    'keeps a saved toggle when the queued flip of it fails and an older update lands %s',
-    async (_when, echoFirst) => {
-      const result = renderSettings();
+  ])('keeps a saved toggle when the queued flip of it fails and an older update lands %s', async (_when, echoFirst) => {
+    const result = renderSettings();
 
-      save(result, { experimentalFeatures: { enableAgents: true } });
-      save(result, { experimentalFeatures: { enableAgents: false } });
-      if (echoFirst) serverEcho({ textSize: 150 });
-      await settle(0);
-      if (!echoFirst) serverEcho({ textSize: 150 });
-      await settle(1, { error: axiosError(500) });
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    save(result, { experimentalFeatures: { enableAgents: false } });
+    if (echoFirst) serverEcho({ textSize: 150 });
+    await settle(0);
+    if (!echoFirst) serverEcho({ textSize: 150 });
+    await settle(1, { error: axiosError(500) });
 
-      expect(writes[1].preferences.experimentalFeatures).toEqual({ enableAgents: false });
-      expect(storedFeatures().enableAgents).toBe(true);
-      expect(result.current.rawExperimentalPreferences.enableAgents).toBe(true);
-      expect(result.current.settings.experimentalFeatures.enableAgents).toBe(true);
-      save(result, { showDebug: true });
-      expect(writes[2].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: true } });
-    }
-  );
+    expect(writes[1].preferences.experimentalFeatures).toEqual({ enableAgents: false });
+    expect(storedFeatures().enableAgents).toBe(true);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(true);
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(true);
+    save(result, { showDebug: true });
+    expect(writes[2].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: true } });
+  });
 
   it.each([
     ['after the save ahead settles', false],
@@ -1587,6 +1584,21 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(result.current.settings.textSize).toBe(110);
     save(result, { showDebug: true });
     expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: 110 });
+  });
+
+  it("keeps another tab's size that the save reply already holds", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    // The other tab wrote between this write and the re-read that dates the reply.
+    serverPush({ textSize: 125 }, at(2));
+    await settle(0, { response: { updatedAt: at(2), preferences: { experimentalFeatures: {}, textSize: 125 } } });
+
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+    save(result, { showDebug: true });
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: 125 });
   });
 
   it.each<{ by: string; newerPushes: Array<[number, number]>; expected: number }>([

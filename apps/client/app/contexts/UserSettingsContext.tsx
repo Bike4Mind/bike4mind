@@ -210,13 +210,21 @@ async function persistPreferences(
     rollback,
     rerunTelemetryDeletion,
   }: { logLabel: string; fallbackMessage: string; rollback: () => void; rerunTelemetryDeletion?: boolean }
-): Promise<{ result: PreferencesSaveResult; savedAt: number | undefined } | undefined> {
+): Promise<
+  | { result: PreferencesSaveResult; savedAt: number | undefined; savedPreferences: IUserPreferences | undefined }
+  | undefined
+> {
   try {
     const saved = (await updateUserToServer(userId, {
       preferences,
       ...(rerunTelemetryDeletion && { rerunTelemetryDeletion: true }),
-    })) as (PreferencesSaveResult & { updatedAt?: unknown }) | null | undefined;
-    return { result: { telemetryDeletion: saved?.telemetryDeletion }, savedAt: serverWriteTime(saved) };
+    })) as (PreferencesSaveResult & { updatedAt?: unknown; preferences?: IUserPreferences | null }) | null | undefined;
+    return {
+      result: { telemetryDeletion: saved?.telemetryDeletion },
+      savedAt: serverWriteTime(saved),
+      // The row as re-read after the write: the copy `savedAt` belongs to.
+      savedPreferences: saved?.preferences ?? undefined,
+    };
   } catch (error) {
     // The console stays the only place the two write paths are told apart, so keep them named.
     console.warn(`[UserSettings] Failed to write ${logLabel} to server`, error);
@@ -598,11 +606,12 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
         },
       });
       if (!outcome) return undefined;
-      const { savedAt } = outcome;
+      const { savedAt, savedPreferences } = outcome;
       // Newest confirmed value per key: a server copy written after this save, even one that landed
-      // before any save was acknowledged, wins over the values this save sent.
+      // before any save was acknowledged, wins over the values this save sent. The reply's own copy
+      // goes first: another tab's write can land between this write and the re-read that dates it.
       const baseline = withNewerServerCopy(
-        { userId, preferences: mergeDiffs(readAcknowledged()?.preferences ?? {}, diff), savedAt },
+        { userId, preferences: mergeDiffs(readAcknowledged()?.preferences ?? {}, savedPreferences ?? diff), savedAt },
         latestServerCopyRef.current
       );
       acknowledgedRef.current = baseline;
