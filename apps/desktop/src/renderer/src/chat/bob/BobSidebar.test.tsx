@@ -262,6 +262,31 @@ describe('the Bob history sidebar', () => {
     expect(byTestId('bob-history-notice')?.textContent).toContain('Saving the change failed.');
   });
 
+  it('marks a signed-in row and says its uploaded pages are deleted with it', async () => {
+    const { api } = fakeApi({
+      history: vi.fn<BobApi['history']>(async () => ({
+        ok: true,
+        page: { rows: [runRow(1, { signedIn: true }), runRow(2)], cursor: null },
+      })),
+    });
+    await mount(api);
+    expect(allByTestId('bob-history-row-signed-in')).toHaveLength(1);
+    expect(rowEl(idOf(1))?.querySelector('[data-testid="bob-history-row-signed-in"]')).not.toBeNull();
+    expect(rowEl(idOf(2))?.querySelector('[data-testid="bob-history-row-signed-in"]')).toBeNull();
+
+    await rowMenu(idOf(1));
+    await click(byTestId('bob-history-menu-delete'));
+    expect(byTestId('bob-history-delete-text')?.textContent).toContain('pages Bob uploaded');
+  });
+
+  it('keeps the ordinary delete text for a run read signed out', async () => {
+    const { api } = fakeApi();
+    await mount(api);
+    await rowMenu(idOf(1));
+    await click(byTestId('bob-history-menu-delete'));
+    expect(byTestId('bob-history-delete-text')?.textContent).toContain('here and on the web');
+  });
+
   it('deletes a run after confirming', async () => {
     const onDeleted = vi.fn();
     const { api } = fakeApi();
