@@ -3,9 +3,8 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { test, expect, openPageAs } from './fixtures';
 import { TIMEOUTS } from './constants';
 import { apiAcceptPolicies, apiCreateThrowawayUser } from './helpers/api';
-import { deactivateOAuthClient } from './helpers/oauth-clients';
+import { cleanupOAuthClient } from './helpers/oauth-clients';
 import { signInThroughForm } from './helpers/signInThroughForm';
-import { getTestUsers } from './helpers/test-users';
 import { bypassTurnstile } from './helpers/turnstile';
 import { fetchWithWafBypass, installWafBypass, wafBypassHeaders } from './helpers/waf-bypass';
 import { LoginPage } from './pages/LoginPage';
@@ -233,11 +232,6 @@ test.describe.serial('OAuth sign-in through /oauth/authorize', () => {
     if (!clientId) return;
     // Room for a fresh admin page to hydrate and list the clients on a loaded stage.
     test.setTimeout(2 * TIMEOUTS.TEST);
-    const { page, close } = await openPageAs(browser, baseURL, getTestUsers().admin);
-    try {
-      await deactivateOAuthClient(page, clientId);
-    } finally {
-      await close();
-    }
+    await cleanupOAuthClient(browser, baseURL, clientId);
   });
 });

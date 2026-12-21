@@ -2,8 +2,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, openPageAs } from './fixtures';
 import { TIMEOUTS } from './constants';
 import { apiAcceptPolicies, apiCreateThrowawayUser } from './helpers/api';
-import { deactivateOAuthClient } from './helpers/oauth-clients';
-import { getTestUsers } from './helpers/test-users';
+import { cleanupOAuthClient } from './helpers/oauth-clients';
 import { installWafBypass } from './helpers/waf-bypass';
 
 // OIDC RP-Initiated Logout: an admin registers a post-logout redirect URI, then /oauth/logout
@@ -111,11 +110,6 @@ test.describe.serial('OAuth RP-Initiated Logout', () => {
     if (!clientId) return;
     // Room for a fresh admin page to hydrate and list the clients on a loaded stage.
     test.setTimeout(2 * TIMEOUTS.TEST);
-    const { page, close } = await openPageAs(browser, baseURL, getTestUsers().admin);
-    try {
-      await deactivateOAuthClient(page, clientId);
-    } finally {
-      await close();
-    }
+    await cleanupOAuthClient(browser, baseURL, clientId);
   });
 });
