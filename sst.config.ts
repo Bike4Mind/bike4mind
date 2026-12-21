@@ -212,6 +212,7 @@ export default $config({
       bobRunQueueSubscription,
       cluster,
       resolvedVpcId,
+      appSecurityGroup,
       PRODUCTION_STAGES,
       wafReadPermissions,
       wafWebAclArn,
@@ -327,6 +328,7 @@ export default $config({
       registerDlqConsumer,
       cluster,
       resolvedVpcId,
+      appSecurityGroupId: appSecurityGroup?.id,
       isProductionScaleStage: PRODUCTION_STAGES.includes($app.stage),
     };
     contributeOptiInfra(optiInfraContext);
