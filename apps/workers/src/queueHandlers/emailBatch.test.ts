@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { EmailJobOverallStatus, EmailJobStatus, EmailSendStatus } from '@bike4mind/common';
+import { EmailJobOverallStatus, EmailJobStatus, EmailSendStatus, NewsletterIssueSchema } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 
 // Passthrough so `dispatch` is the raw (event, ctx, logger) handler - the queue is
@@ -88,6 +88,8 @@ const mockLogger = {
 import { buildSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import { dispatch } from './emailBatch';
 import { PREVIEW_TRACKING_TOKEN, renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
+import { renderNewsletterIssue } from '@bike4mind/server-utils/email/newsletter/renderNewsletterIssue';
+import { SAMPLE_ISSUE, SAMPLE_RENDER_OPTIONS } from '@bike4mind/server-utils/email/newsletter/__fixtures__/sampleIssue';
 
 function makeSqsEvent(messages: Array<{ messageId: string; body: Record<string, unknown> }>) {
   return {
@@ -237,6 +239,49 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sent.body).toBe(swap(preview.html));
     expect(sent.text).toBe(swap(preview.text));
     expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1">Preferences');
+  });
+
+  it('sends a rendered newsletter issue exactly as the shared preview renders it', async () => {
+    const issue = renderNewsletterIssue(NewsletterIssueSchema.parse(SAMPLE_ISSUE), SAMPLE_RENDER_OPTIONS);
+    const template = {
+      id: 'template-1',
+      subject: issue.subject,
+      preheader: issue.preheader,
+      htmlContent: issue.html,
+      textContent: issue.text,
+    };
+    const job = {
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: new Map<string, string>(),
+      computedVariables: [{ key: 'offerEndsAt', kind: 'offerEndsAt' as const, offsetHours: 48 }],
+      startedAt: new Date('2026-03-01T10:15:00Z'),
+    };
+    mockFindJobById.mockResolvedValue(job);
+    mockFindTemplateById.mockResolvedValue(template);
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+    const sent = sendMocks.publish.mock.calls[0][0];
+
+    const preview = await renderCampaignForRecipient({
+      job,
+      template: template as never,
+      recipientId: 'user-1',
+      recipientType: 'user',
+      email: 'to@example.org',
+      trackingToken: PREVIEW_TRACKING_TOKEN,
+      baseUrl: 'https://app.example.com',
+      sendStartedAt: job.startedAt,
+    });
+    const swap = (value: string) => value.split(PREVIEW_TRACKING_TOKEN).join('tok-1');
+
+    expect(sent.subject).toBe(swap(preview.subject));
+    expect(sent.body).toBe(swap(preview.html));
+    expect(sent.text).toBe(swap(preview.text));
+    expect(sent.body + sent.text).not.toContain('{{');
+    expect(sent.body).toContain('2026-03-03 10:15 UTC');
+    expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1"');
+    expect(sent.body.split(issue.preheader)).toHaveLength(2);
   });
 
   it('sends with the job subject override in place of the template subject', async () => {
