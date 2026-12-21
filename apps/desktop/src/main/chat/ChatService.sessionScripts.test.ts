@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
-import { OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
+import { OUTSIDE_SANDBOX_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
 import { isQuickApproval } from '@shared/watch';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
@@ -204,6 +204,66 @@ describe('ChatService running a script written in the same session', () => {
       write('pr-body.md', 'Test PR description'),
       shell(command),
     ]);
+    await settled('bash_execute');
+    expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+    expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
+      asked: false,
+      decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
+    });
+  });
+
+  const desktopAllows = (...texts: string[]): PermissionRuleSet =>
+    new PermissionRuleSet(
+      texts.flatMap(text => {
+        const parsed = parseRule(text, { native: true, list: 'allow' });
+        if (!parsed.ok) throw new Error(parsed.reason);
+        const rule = compileRule(
+          parsed.rule,
+          'allow',
+          { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' },
+          { home: root, root, cwd: root }
+        );
+        return rule ? [rule] : [];
+      })
+    );
+
+  it('still asks for session code and offers OutsideSandbox when only the legacy SandboxEscape rule is saved', async () => {
+    rules = desktopAllows(SANDBOX_ESCAPE_RULE);
+    const run = vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+    await reply(await session('auto'), [read(), write('setup.sh'), shell('bash setup.sh')], 'ask');
+
+    const asked = await awaitCall('bash_execute', 'awaiting-approval');
+    expect(asked.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  // The write record overflowed, so any script on disk counts as possibly written in this session.
+  const untrackedRun = () =>
+    vi.spyOn(sessionScripts, 'sessionScriptRun').mockResolvedValue({
+      names: ['run.sh'],
+      hooks: [],
+      hookWrites: [],
+      configWrites: [],
+      untracked: true,
+      generation: '*',
+    });
+
+  it('offers OutsideSandbox on a script that may have been written in this session', async () => {
+    untrackedRun();
+    vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+    await reply(await session('auto'), [shell('bash run.sh')], 'ask');
+
+    const asked = await awaitCall('bash_execute', 'awaiting-approval');
+    expect(asked.approvalDetail).toContain('may have been written in this session');
+    expect(asked.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
+  });
+
+  it('runs a script that may have been written in this session unasked under a saved OutsideSandbox rule', async () => {
+    rules = desktopAllows(OUTSIDE_SANDBOX_RULE);
+    untrackedRun();
+    vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+    await reply(await session('auto'), [shell('bash run.sh')]);
+
     await settled('bash_execute');
     expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
     expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({

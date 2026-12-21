@@ -99,6 +99,14 @@ describe('the decider order', () => {
     expect(isOutsideSandboxShell('bash_execute', prompt(['escape'], ['script-unchecked']))).toBe(false);
   });
 
+  it('offers the outside-sandbox rule on session code whenever the call did not run sandboxed', () => {
+    const prompt = (sandboxed?: boolean) =>
+      ({ effects: ['session-code-outside'], reasonCodes: [], sandboxed }) as unknown as ApprovalPrompt;
+    expect(isOutsideSandboxShell('bash_execute', prompt(undefined))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(false))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(true))).toBe(false);
+  });
+
   it('lets a deny rule beat everything, an ungated call included', () => {
     const deny = { list: 'deny', text: 'Bash(rm:*)' } as const;
     for (const effects of [[], ['read'], ['protected'], ['refused']] as Effect[][]) {
