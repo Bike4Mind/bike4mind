@@ -349,6 +349,11 @@ describe('sessionScriptRun', () => {
     "printf $'-v' PATH x; bash setup.sh",
     "printf '-v' PATH x; bash setup.sh",
     'printf "$f" PATH; bash setup.sh',
+    'echo hi {HOME}>f; bash setup.sh',
+    'echo hi {HOME}>&-; bash setup.sh',
+    'cat <<EOF\n$((HOME=1))\nEOF\nbash setup.sh',
+    'cat <<EOF\n${a[HOME=1]}\nEOF\nbash setup.sh',
+    'echo ${x:-$((HOME=1))}; bash setup.sh',
   ])('lists no readable contents for %s', async command => {
     const bodies = (await sessionScriptRun(command, root, session))?.bodies;
     expect(bodies?.unlisted).toBe(true);
@@ -379,6 +384,15 @@ describe('sessionScriptRun', () => {
     ['declare -n x=HOME; git status', true],
     ['export "$v"; git status', true],
     ['export -n HOME; git status', true],
+    // `{NAME}>file` reads as a word and a redirect; `$((...))` in a here-document or `${x:-...}` as `$( (...) )`.
+    ['echo hi {HOME}>f; git status', true],
+    ['echo ${x}>f; git status', false],
+    ['cat <<EOF\n$((HOME=1))\nEOF\ngit status', true],
+    ['cat <<EOF\n${a[HOME=1]}\nEOF\ngit status', true],
+    ["cat <<'EOF'\n$((HOME=1))\nEOF\ngit status", false],
+    ['echo ${x:-$((HOME=1))}; git status', true],
+    ['echo "${x:-$((HOME=1))}"; git status', true],
+    ['echo "$( (HOME=1) )"; git status', false],
   ])('says whether %s changes what the programs it starts inherit', async (command, changed) => {
     const id = 'session-scripts-state';
     const repo = join(root, 'repo');

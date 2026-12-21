@@ -884,6 +884,8 @@ function onlyFreshNodes(root: Node): boolean {
     ) {
       return false;
     }
+    // The parser reads `$((x=1))` in a here-document or `${x:-...}` as a command substitution of a subshell.
+    if (node.type === 'command_substitution' && node.text.startsWith('$((')) return false;
     if (node.type === 'test_command') {
       if (node.child(0)?.type !== '[') return false;
       if (!plainTest(node.text.slice(1).trim().split(/\s+/))) return false;
@@ -913,6 +915,8 @@ function plainDeclaration(node: Node): boolean {
  * scan follows those itself (`gitAssignments`).
  */
 function changesShellState(root: Node, { assignments = true } = {}): boolean {
+  // `{NAME}>file` (bash 4.1+) assigns NAME; the parser reads `{NAME}` as a plain word before the redirect.
+  if (/(?<!\$)\{[^{}\s]*\}[<>&]/.test(root.text)) return true;
   if (!onlyFreshNodes(root)) return true;
   if (assignments && root.descendantsOfType(['variable_assignment', 'declaration_command']).length > 0) return true;
   const declarations = root.descendantsOfType('declaration_command').filter((node): node is Node => node !== null);
