@@ -2,7 +2,14 @@
 import { CssVarsProvider } from '@mui/joy/styles';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { type ChatAttachment, type ChatMessage, type ChatToolCall, RUN_BUDGET_STOP } from '@shared/chat';
+import {
+  type ChatAttachment,
+  type ChatMessage,
+  type ChatToolCall,
+  MID_TURN_NOTE,
+  RUN_BUDGET_STOP,
+  sentWhileWorking,
+} from '@shared/chat';
 import { formatModelEditNote } from '@shared/modelEdit';
 import type { SkillSource } from '@shared/skills';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -227,6 +234,29 @@ describe('a point-and-edit turn in the thread', () => {
   it('draws no chip on an ordinary turn', () => {
     render({ id: 'm2', role: 'user', content: 'hello', createdAt: new Date().toISOString() });
     expect(byTestId('chat-message-model-edit-chip')).toBeNull();
+  });
+
+  it('captions a message that reached a turn already running, outside the bubble', () => {
+    render({
+      id: 'm3',
+      role: 'user',
+      content: 'what are you building?',
+      createdAt: new Date().toISOString(),
+      notes: [MID_TURN_NOTE],
+    });
+    expect(byTestId('chat-message-user-midturn')?.textContent).toBe('Sent while working');
+    expect(byTestId('chat-message-user')?.contains(byTestId('chat-message-user-midturn'))).toBe(false);
+    expect(byTestId('chat-message-user')?.textContent).not.toContain('still working');
+  });
+
+  it('never captions a relay, which carries its own note and is not the user typing', () => {
+    expect(sentWhileWorking({ system: true, notes: [MID_TURN_NOTE] })).toBe(false);
+    expect(sentWhileWorking({ notes: [MID_TURN_NOTE] })).toBe(true);
+  });
+
+  it('draws no caption on an ordinary turn', () => {
+    render({ id: 'm4', role: 'user', content: 'hello', createdAt: new Date().toISOString() });
+    expect(byTestId('chat-message-user-midturn')).toBeNull();
   });
 });
 

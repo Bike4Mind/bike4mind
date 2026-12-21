@@ -27,6 +27,7 @@ import {
   lastBoundaryIndex,
   RUN_BUDGET_STOP,
   SERVER_CREDENTIALS_STOP,
+  sentWhileWorking,
   SESSION_EXPIRED_STOP,
   type ChatMessage,
   type ChatToolCall,
@@ -52,7 +53,7 @@ import { OPTIMISTIC_ID_PREFIX } from './arrivedMessage';
 import { failureAnchor, type AutoCompaction } from './autoCompaction';
 import { TurnStatus } from './TurnStatus';
 import { AttachmentRow } from './Attachments';
-import { ChevronIcon } from './icons';
+import { ChevronIcon, ClockIcon } from './icons';
 import { contentColumnSx, scrollingColumnHostSx } from './layout';
 import { ReplyMarkdown } from './markdown/ReplyMarkdown';
 import { FindBar } from './FindBar';
@@ -362,7 +363,7 @@ const UserTurn = memo(function UserTurn({
     );
   }
 
-  return (
+  const bubble = (
     <Stack direction="row" justifyContent="flex-end" alignItems="flex-end" spacing={0.5} sx={revealCopyButtonSx}>
       {editable && <EditMessageButton disabled={editDisabled} onClick={() => setEditing(true)} />}
       {copyText && <CopyMessageButton text={copyText} testId="chat-message-user-copy-btn" />}
@@ -449,6 +450,23 @@ const UserTurn = memo(function UserTurn({
           ))
         )}
       </Sheet>
+    </Stack>
+  );
+
+  // Below the bubble, not in it: how the message was delivered, not what the user wrote.
+  if (!sentWhileWorking(message)) return bubble;
+  return (
+    <Stack spacing={0.25}>
+      {bubble}
+      <Typography
+        level="body-xs"
+        textColor="text.tertiary"
+        startDecorator={<ClockIcon size={12} />}
+        sx={{ alignSelf: 'flex-end' }}
+        data-testid="chat-message-user-midturn"
+      >
+        Sent while working
+      </Typography>
     </Stack>
   );
 });
