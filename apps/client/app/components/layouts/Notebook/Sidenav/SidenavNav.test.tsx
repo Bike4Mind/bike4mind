@@ -54,9 +54,9 @@ const {
   adminSettings: { authedSettingsLoaded: false, spacesOn: false },
 }));
 
-const exploreFlag = vi.hoisted(() => ({ enabled: true }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled }),
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
 }));
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
   useFeatureEnabled: () => ({ isFeatureEnabled: useFeatureEnabledMock }),
@@ -222,12 +222,22 @@ describe('SidenavNav Explore row', () => {
   });
 
   it('has no Explore row while Explore is switched off', () => {
-    exploreFlag.enabled = false;
+    Object.assign(exploreFlag, { enabled: false, available: false });
     try {
       renderNav();
       expect(screen.queryByTestId('sidenav-nav-explore')).not.toBeInTheDocument();
     } finally {
-      exploreFlag.enabled = true;
+      Object.assign(exploreFlag, { enabled: true, available: true });
+    }
+  });
+
+  it('keeps the Explore row hidden from admins too while Explore is switched off', () => {
+    Object.assign(exploreFlag, { enabled: false, available: true });
+    try {
+      renderNav();
+      expect(screen.queryByTestId('sidenav-nav-explore')).not.toBeInTheDocument();
+    } finally {
+      Object.assign(exploreFlag, { enabled: true, available: true });
     }
   });
 

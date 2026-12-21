@@ -6,9 +6,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 import { ExploreListingToggle, EXPLORE_LISTING_COPY } from './ExploreListingToggle';
 
-const exploreFlag = vi.hoisted(() => ({ enabled: true }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled }),
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
 }));
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn().mockResolvedValue({ data: {} }), delete: vi.fn() },
@@ -77,12 +77,22 @@ describe('ExploreListingToggle', () => {
   });
 
   it('renders nothing while Explore is switched off', () => {
-    exploreFlag.enabled = false;
+    Object.assign(exploreFlag, { enabled: false, available: false });
     try {
       renderToggle();
       expect(screen.queryByTestId('explore-listing-toggle')).not.toBeInTheDocument();
     } finally {
-      exploreFlag.enabled = true;
+      Object.assign(exploreFlag, { enabled: true, available: true });
+    }
+  });
+
+  it('stays available to an admin seeding Explore while it is switched off', () => {
+    Object.assign(exploreFlag, { enabled: false, available: true });
+    try {
+      renderToggle();
+      expect(toggle()).toBeInTheDocument();
+    } finally {
+      Object.assign(exploreFlag, { enabled: true, available: true });
     }
   });
 

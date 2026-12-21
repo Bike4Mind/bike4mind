@@ -5,9 +5,9 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 
-const exploreFlag = vi.hoisted(() => ({ enabled: true }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled }),
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
 }));
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: vi.fn(), patch: vi.fn().mockResolvedValue({ data: {} }) },

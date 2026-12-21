@@ -15,9 +15,9 @@ const h = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
-const exploreFlag = vi.hoisted(() => ({ enabled: true }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled }),
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
 }));
 vi.mock('@/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
@@ -439,7 +439,7 @@ describe('ArtifactLibrary', () => {
   });
 
   it('shows no In Explore chip while Explore is switched off', async () => {
-    exploreFlag.enabled = false;
+    Object.assign(exploreFlag, { enabled: false, available: false });
     try {
       useArtifactLibraryView.setState({ view: 'grid' });
       h.get.mockResolvedValue(page([artifact(1, { live: { ...LIVE, listedInExplore: true } })], 0, false));
@@ -447,7 +447,7 @@ describe('ArtifactLibrary', () => {
       await screen.findByTestId('artifact-library-grid');
       expect(screen.queryByTestId(/^artifact-library-explore-chip-/)).not.toBeInTheDocument();
     } finally {
-      exploreFlag.enabled = true;
+      Object.assign(exploreFlag, { enabled: true, available: true });
     }
   });
 

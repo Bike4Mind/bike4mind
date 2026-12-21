@@ -13,10 +13,11 @@ const routeApi = getRouteApi('/layout/explore');
 
 const ExploreRoutePage: React.FC = () => {
   useDocumentTitle('Explore');
-  const { ready, enabled } = useExploreEnabled();
+  // The side nav hides Explore until it is switched on; admins can still open it here to seed it.
+  const { ready, available } = useExploreEnabled();
   // Clears the sidenav's NEW chip, whichever way the user arrived.
   const userId = useUser(state => state.currentUser?.id);
-  useMarkExploreVisited(enabled && userId ? String(userId) : undefined);
+  useMarkExploreVisited(available && userId ? String(userId) : undefined);
   const search = routeApi.useSearch();
   const navigate = routeApi.useNavigate();
   // Tabs, periods and tags push history so Back steps through them; typing in search replaces it.
@@ -32,7 +33,7 @@ const ExploreRoutePage: React.FC = () => {
       </Box>
     );
   }
-  if (!enabled) return <NotFound />;
+  if (!available) return <NotFound />;
   return <ExplorePage search={search} onSearchChange={onSearchChange} />;
 };
 

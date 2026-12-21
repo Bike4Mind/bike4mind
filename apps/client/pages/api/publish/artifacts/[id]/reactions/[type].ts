@@ -1,8 +1,8 @@
 import { ExploreReactionTypeSchema } from '@bike4mind/common';
-import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { baseApi } from '@server/middlewares/baseApi';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
+import { requireExploreAccess } from '@server/services/publish/exploreAccess';
 import {
   addExploreReaction,
   removeExploreReaction,
@@ -28,7 +28,7 @@ function parse(query: Record<string, unknown>) {
 }
 
 const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['PUT', 'DELETE'] })
-  .use(requireFeatureEnabled('EnableExplore'))
+  .use(requireExploreAccess())
   .use(csrfProtection())
   .use(rateLimit({ limit: 60, windowMs: 60_000, bucket: 'explore-reaction' }))
   .put(async (req, res) => {

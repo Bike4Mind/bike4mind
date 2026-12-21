@@ -4,7 +4,6 @@ import { VISIBILITY_ORDER, normalizePublishTags, parseShareImageUrl, type Publis
 import { PublishedArtifact, liveShareTokenMatch, liveShareTokens } from '@bike4mind/database';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
-import { isFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import {
   BadRequestError,
   ConflictError,
@@ -27,6 +26,7 @@ import {
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
 import { mayManagePublication, ownerLivePublicationsFilter, type ControlledPublication } from './publicationControl';
 import { consumePublishAction } from './publishRateLimit';
+import { isExploreOpenTo } from './exploreAccess';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import type { PublishedPageRecord } from './listPublishedPages';
 
@@ -209,7 +209,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     fail(ForbiddenError, 'forbidden', 'Only the signed-in page owner can show it in Explore');
   }
   // Unlisting stays open while Explore is switched off, so an owner can still take a page out.
-  if (turnsOnExplore && !(await isFeatureEnabled('EnableExplore'))) {
+  if (turnsOnExplore && !(await isExploreOpenTo(user))) {
     fail(ForbiddenError, 'feature_disabled', 'Explore is turned off on this server');
   }
   // Hashed first, so a patch frozen for confirmation never stores the passphrase itself.

@@ -5,9 +5,9 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 const navigate = vi.hoisted(() => vi.fn());
-const exploreFlag = vi.hoisted(() => ({ enabled: true }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled }),
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
 }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 vi.mock('react-i18next', () => ({
@@ -41,7 +41,7 @@ describe('CommandPalette', () => {
   });
 
   it('has no Explore entry while Explore is switched off', () => {
-    exploreFlag.enabled = false;
+    Object.assign(exploreFlag, { enabled: false, available: false });
     try {
       render(
         <CssVarsProvider theme={appTheme}>
@@ -51,7 +51,7 @@ describe('CommandPalette', () => {
       fireEvent.change(screen.getByPlaceholderText('Search commands\u2026'), { target: { value: 'explore' } });
       expect(screen.queryAllByRole('option').some(option => option.textContent?.includes('Explore'))).toBe(false);
     } finally {
-      exploreFlag.enabled = true;
+      Object.assign(exploreFlag, { enabled: true, available: true });
     }
   });
 

@@ -22,8 +22,8 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/services/publish/listExplorePages', () => ({ listExplorePages }));
-vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
-  requireFeatureEnabled: (key: string) => ({ requiresFeature: key }),
+vi.mock('@server/services/publish/exploreAccess', () => ({
+  requireExploreAccess: () => ({ requiresFeature: 'EnableExplore' }),
 }));
 
 import handler from '../index';
@@ -42,7 +42,7 @@ describe('GET /api/explore', () => {
     expect(baseApiOptions[0]).toMatchObject({ auth: 'jwtOnly', allowedMethods: ['GET'] });
   });
 
-  it('answers only while the EnableExplore platform switch is on', () => {
+  it('answers only while Explore is open to the caller (EnableExplore, or an admin)', () => {
     expect(middlewares).toContainEqual({ requiresFeature: 'EnableExplore' });
   });
 

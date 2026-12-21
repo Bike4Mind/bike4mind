@@ -66,7 +66,7 @@ function LiveFooter({ live, updatedAt }: { live: ArtifactLiveState; updatedAt: s
 function ArtifactCard({ item, actions }: { item: ArtifactListItem; actions: ArtifactActions }) {
   const isPage = item.rowKind === 'page';
   const live = item.live;
-  const { enabled: exploreEnabled } = useExploreEnabled();
+  const { available: exploreAvailable } = useExploreEnabled();
   return (
     <Sheet
       component="li"
@@ -115,7 +115,7 @@ function ArtifactCard({ item, actions }: { item: ArtifactListItem; actions: Arti
         >
           <PreviewBadge live={live !== null} data-testid={`artifact-library-badge-${item.id}`} />
           <PageKindBadge item={item} />
-          {exploreEnabled && live?.listedInExplore && (
+          {exploreAvailable && live?.listedInExplore && (
             <PreviewBadge live data-testid={`artifact-library-explore-chip-${item.id}`}>
               <ExploreOutlinedIcon sx={{ fontSize: 12 }} />
               In Explore

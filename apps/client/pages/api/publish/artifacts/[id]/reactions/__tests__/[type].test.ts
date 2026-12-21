@@ -23,8 +23,8 @@ vi.mock('@server/middlewares/baseApi', () => ({
     return chain;
   },
 }));
-vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
-  requireFeatureEnabled: (key: string) => ({ requiresFeature: key }),
+vi.mock('@server/services/publish/exploreAccess', () => ({
+  requireExploreAccess: () => ({ requiresFeature: 'EnableExplore' }),
 }));
 vi.mock('@server/middlewares/csrfProtection', () => ({ csrfProtection: () => () => undefined }));
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
@@ -58,7 +58,7 @@ describe('/api/publish/artifacts/[id]/reactions/[type]', () => {
     expect(rateLimitOptions[0]).toEqual({ limit: 60, windowMs: 60_000, bucket: 'explore-reaction' });
   });
 
-  it('answers only while the EnableExplore platform switch is on', () => {
+  it('answers only while Explore is open to the caller (EnableExplore, or an admin)', () => {
     expect(middlewares).toContainEqual({ requiresFeature: 'EnableExplore' });
   });
 

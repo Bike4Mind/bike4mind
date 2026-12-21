@@ -549,6 +549,16 @@ describe('listing a page in Explore', () => {
       mocks.exploreEnabled.mockResolvedValue(true);
     }
   });
+
+  it('lets an admin list their own page while Explore is switched off, to seed it', async () => {
+    mocks.exploreEnabled.mockResolvedValue(false);
+    try {
+      const admin = { id: 'owner-1', isAdmin: true };
+      expect((await patchPage({ listedInExplore: true }, {}, admin)).listedInExplore).toBe(true);
+    } finally {
+      mocks.exploreEnabled.mockResolvedValue(true);
+    }
+  });
 });
 
 describe('the standing agent permission', () => {

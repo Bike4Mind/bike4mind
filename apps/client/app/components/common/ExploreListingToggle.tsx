@@ -58,7 +58,7 @@ export function ExploreListingToggle({
 }: ExploreListingToggleProps) {
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
-  const { enabled: exploreEnabled } = useExploreEnabled();
+  const { available: exploreAvailable } = useExploreEnabled();
 
   // A held choice must not re-arm itself if the page is widened again later. A saved listing is the
   // parent's to clear, once its visibility or gate write has succeeded (the server clears it then).
@@ -66,8 +66,8 @@ export function ExploreListingToggle({
     if (!publicId && !eligible && listed) onListedChange(false);
   }, [publicId, eligible, listed, onListedChange]);
 
-  // With Explore switched off platform-wide there is no listing to offer; stored ones are kept.
-  if (!exploreEnabled) return null;
+  // With Explore switched off there is no listing to offer (admins excepted); stored ones are kept.
+  if (!exploreAvailable) return null;
 
   const blockedForNonOwner = !isOwner && !listed;
   const helper = !eligible

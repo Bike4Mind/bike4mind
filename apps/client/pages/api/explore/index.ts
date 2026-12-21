@@ -1,6 +1,6 @@
 import { ExploreQuerySchema } from '@bike4mind/common';
-import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { baseApi } from '@server/middlewares/baseApi';
+import { requireExploreAccess } from '@server/services/publish/exploreAccess';
 import { listExplorePages } from '@server/services/publish/listExplorePages';
 
 /**
@@ -8,7 +8,7 @@ import { listExplorePages } from '@server/services/publish/listExplorePages';
  * users of the app. Query: ExploreQuerySchema (tab, period, lens, tag, q, limit, skip).
  */
 const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['GET'] })
-  .use(requireFeatureEnabled('EnableExplore'))
+  .use(requireExploreAccess())
   .get(async (req, res) => {
     if (!req.user) {
       return res.status(401).json({ error: 'Authentication required' });
