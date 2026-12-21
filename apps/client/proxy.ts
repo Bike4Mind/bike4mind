@@ -24,8 +24,9 @@ const BACKSLASH_PATTERN = /\\/;
 const PDF_WORKER_PATH = /^\/pdf\.worker(-\d+\.\d+\.\d+)?\.min\.mjs$/;
 const SIGNED_FILE_CONTENT_PATH = /^\/api\/files\/[^/]+\/content$/;
 // Exactly one token segment, as the next.config rewrite matches; a deeper path falls to the SPA and keeps the app headers.
-// The rewrite matches case-insensitively (Next's default); the API route itself does not.
-const EMAIL_WEB_VERSION_REWRITE_PATH = new RegExp(`^${CAMPAIGN_WEB_VERSION_PATH}/[^/]+$`, 'i');
+// Case-sensitive because the deployed rewrite is: a mixed-case prefix never reaches the handler's own headers.
+const EMAIL_WEB_VERSION_REWRITE_PATH = new RegExp(`^${CAMPAIGN_WEB_VERSION_PATH}/[^/]+$`);
+const EMAIL_WEB_VERSION_ANY_CASE_PATH = new RegExp(`^${CAMPAIGN_WEB_VERSION_PATH}/([^/]+)$`, 'i');
 const EMAIL_WEB_VERSION_API_PATH = new RegExp(`^/api${CAMPAIGN_WEB_VERSION_PATH}/[^/]+$`);
 const isEmailWebVersionPath = (pathname: string) =>
   EMAIL_WEB_VERSION_REWRITE_PATH.test(pathname) || EMAIL_WEB_VERSION_API_PATH.test(pathname);
@@ -110,6 +111,14 @@ export function proxy(request: NextRequest) {
   // introduced. Sits after the [SECURITY] guards so probes that also trip them are still logged.
   if (request.headers.has(NEXT_ACTION_HEADER)) {
     return new NextResponse('Not found', { status: 404 });
+  }
+
+  // The token is case-sensitive, so only the prefix is normalized.
+  const anyCaseWebVersion = EMAIL_WEB_VERSION_ANY_CASE_PATH.exec(pathname);
+  if (anyCaseWebVersion && !EMAIL_WEB_VERSION_REWRITE_PATH.test(pathname)) {
+    const target = new URL(request.url);
+    target.pathname = `${CAMPAIGN_WEB_VERSION_PATH}/${anyCaseWebVersion[1]}`;
+    return NextResponse.redirect(target, 308);
   }
 
   // Strip the origin secret before route handlers see it, so nothing that logs headers leaks it.
