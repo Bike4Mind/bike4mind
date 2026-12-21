@@ -40,9 +40,12 @@ import {
   type BobApiClient,
 } from './BobApiClient';
 import type { BobComparisonPoller } from './BobComparisonPoller';
+import type { BobCookies } from './BobCookies';
 import type { BobRunPoller } from './BobRunPoller';
 
 export interface BobServiceDeps {
+  /** Bob's own signed-in jar, separate from the browser pane's. */
+  cookies: BobCookies;
   /** A client bound to the current session, or null when signed out. */
   client: () => BobApiClient | null;
   /** The signed-in account and server, or null when signed out. Availability is cached per key. */
@@ -128,6 +131,10 @@ export class BobService {
   private readonly freshComparisons = new Map<string, FreshComparison>();
 
   constructor(private readonly deps: BobServiceDeps) {}
+
+  clearCookiesOnQuit(): Promise<void> {
+    return this.deps.cookies.clearOnQuit();
+  }
 
   /**
    * Availability without waiting: the cached answer, or undefined while a probe runs in the
