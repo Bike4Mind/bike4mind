@@ -1,7 +1,7 @@
 import type { ChatApprovalMode, ChatAutomaticOrigin, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import { DEFAULT_HOLD_LABELS, type LoopStageGuards } from '@shared/loopRunner';
 import type { PrRef, PrSnapshot, PrMergeMethod } from '@shared/pullRequest';
-import type { LoopMergePolicy } from '@bike4mind/common';
+import type { ApiErrorCode, LoopMergePolicy } from '@bike4mind/common';
 import type { AutomaticTurnResult } from '../chat/ChatService';
 import type { GhRunner } from '../pr/gh';
 import { mergeDecision, readLabels, runDeployCheck, runSmoke, type SmokeDeps } from './guards';
@@ -12,7 +12,11 @@ import { mergeDecision, readLabels, runDeployCheck, runSmoke, type SmokeDeps } f
  * turn; its merge goes through the stage's policy.
  */
 
-const CREDIT_STOP_CODES = new Set(['insufficient_credits', 'spend_cap_exceeded']);
+const CREDIT_STOP_CODES = new Set<string>([
+  'insufficient_credits',
+  'spend_cap_exceeded',
+  'admin_ai_budget_exhausted',
+] satisfies ApiErrorCode[]);
 
 /** A completions refusal at the credit or spend cap: the run stops and the ticket goes back, never retried. */
 export const isCreditStop = (event: ChatStreamEvent): boolean =>
