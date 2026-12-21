@@ -1,8 +1,12 @@
 import { crc32 } from 'node:zlib';
 
-export type EmailImageMime = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type EmailImageMime = 'image/png' | 'image/jpeg' | 'image/gif';
 
-export const EMAIL_IMAGE_MIME_TYPES: readonly EmailImageMime[] = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+export const EMAIL_IMAGE_MIME_TYPES: readonly EmailImageMime[] = ['image/png', 'image/jpeg', 'image/gif'];
+
+// Images over this size still upload, but load slowly in email clients; the response flags them.
+// Mirrored in apps/client/app/components/admin/email/EmailImageUploadButton.tsx.
+export const EMAIL_IMAGE_WARN_BYTES = 200 * 1024;
 
 export const isEmailImageMime = (value: string): value is EmailImageMime =>
   (EMAIL_IMAGE_MIME_TYPES as readonly string[]).includes(value);
@@ -21,9 +25,6 @@ export function detectEmailImageType(buf: Buffer): { mime: EmailImageMime; ext: 
   if (startsWithBytes(buf, [0xff, 0xd8, 0xff])) return { mime: 'image/jpeg', ext: 'jpg' };
   if (startsWithBytes(buf, ascii('GIF87a')) || startsWithBytes(buf, ascii('GIF89a'))) {
     return { mime: 'image/gif', ext: 'gif' };
-  }
-  if (startsWithBytes(buf, ascii('RIFF')) && startsWithBytes(buf, ascii('WEBP'), 8)) {
-    return { mime: 'image/webp', ext: 'webp' };
   }
   return null;
 }
@@ -115,54 +116,6 @@ const isGifComplete = (buf: Buffer): boolean => {
   return false;
 };
 
-// Calls visit for each chunk in [start, end); false if a chunk runs past end or visit rejects it.
-const walkRiffChunks = (
-  buf: Buffer,
-  start: number,
-  end: number,
-  visit: (fourcc: string, dataStart: number, size: number) => boolean
-): boolean => {
-  let offset = start;
-  while (offset + 8 <= end) {
-    const fourcc = buf.toString('latin1', offset, offset + 4);
-    const size = buf.readUInt32LE(offset + 4);
-    if (offset + 8 + size > end) return false;
-    if (!visit(fourcc, offset + 8, size)) return false;
-    offset += 8 + size + (size % 2);
-  }
-  return offset >= end;
-};
-
-const isWebpBitstream = (fourcc: string): boolean => fourcc === 'VP8 ' || fourcc === 'VP8L';
-
-// An animated WebP holds each frame in an ANMF chunk: a 16-byte frame header, then the frame's own chunks.
-const ANMF_HEADER_BYTES = 16;
-
-const isWebpFrameComplete = (buf: Buffer, dataStart: number, size: number): boolean => {
-  let sawBitstream = false;
-  const chunksOk = walkRiffChunks(buf, dataStart + ANMF_HEADER_BYTES, dataStart + size, fourcc => {
-    if (isWebpBitstream(fourcc)) sawBitstream = true;
-    return true;
-  });
-  return chunksOk && sawBitstream;
-};
-
-const isWebpComplete = (buf: Buffer): boolean => {
-  const riffEnd = 8 + buf.readUInt32LE(4);
-  if (riffEnd > buf.length) return false;
-  let sawBitstream = false;
-  const chunksOk = walkRiffChunks(buf, 12, riffEnd, (fourcc, dataStart, size) => {
-    if (fourcc === 'ANMF') {
-      if (!isWebpFrameComplete(buf, dataStart, size)) return false;
-      sawBitstream = true;
-    } else if (isWebpBitstream(fourcc)) {
-      sawBitstream = true;
-    }
-    return true;
-  });
-  return chunksOk && sawBitstream;
-};
-
 /**
  * Walks the container structure of an image detectEmailImageType already identified, so a file cut short
  * or with a broken chunk is rejected before it is stored permanently. Not a full decode: pixel data inside
@@ -176,7 +129,5 @@ export function isCompleteEmailImage(buf: Buffer, mime: EmailImageMime): boolean
       return isJpegComplete(buf);
     case 'image/gif':
       return isGifComplete(buf);
-    case 'image/webp':
-      return isWebpComplete(buf);
   }
 }

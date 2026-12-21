@@ -40,7 +40,7 @@ const handler = adminApi({
       .trim()
       .toLowerCase();
     if (!isEmailImageMime(declared)) {
-      return res.status(400).json({ error: 'Only PNG, JPEG, GIF and WebP images are accepted' });
+      return res.status(400).json({ error: 'Only PNG, JPEG and GIF images are accepted' });
     }
 
     // Hard mid-stream cap so a missing or false Content-Length cannot buffer an unbounded body.
@@ -62,7 +62,7 @@ const handler = adminApi({
 
     const sniffed = detectEmailImageType(body);
     if (!sniffed || sniffed.mime !== declared) {
-      return res.status(400).json({ error: 'File contents do not match a PNG, JPEG, GIF or WebP image' });
+      return res.status(400).json({ error: 'File contents do not match a PNG, JPEG or GIF image' });
     }
     if (!isCompleteEmailImage(body, sniffed.mime)) {
       return res.status(400).json({ error: 'Image file is incomplete or corrupt' });
