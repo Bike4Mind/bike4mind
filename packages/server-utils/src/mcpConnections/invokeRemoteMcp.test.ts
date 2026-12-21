@@ -1485,3 +1485,107 @@ describe('API-key rotation while a request is in flight', () => {
     }
   );
 });
+
+describe('invokeRemoteMcp - embed bubble calls', () => {
+  const embed = { keyId: 'key-1', sessionId: 'sess-1', clientIp: '203.0.113.9' };
+
+  it('counts the key, session and IP buckets instead of the owner one, and audits key and session', async () => {
+    const id = seed('/mcp');
+    await invokeRemoteMcp(
+      { action: 'callTool', connectionId: id, userId: 'user-1', toolName: 'echo', args: { text: 'x' } },
+      { runner, context: context(), embed }
+    );
+    expect(tryIncrement.mock.calls.map(call => [call[0], call[1]])).toEqual([
+      [`custom-mcp-embed:key:key-1:${id}`, 120],
+      [`custom-mcp-embed:session:sess-1:${id}`, 10],
+      [`custom-mcp-embed:ip:203.0.113.9:${id}`, 30],
+    ]);
+    expect(state.audits[0]).toMatchObject({
+      outcome: 'success',
+      context: { metadata: { keyId: 'key-1', sessionId: 'sess-1' } },
+    });
+  });
+
+  it('a full session bucket refuses that visitor before any network', async () => {
+    const id = seed('/mcp');
+    tryIncrement.mockImplementation(async (key: string) => ({
+      success: !key.includes(':session:'),
+      count: 1,
+      expiresAt: new Date(),
+    }));
+    try {
+      await expect(
+        invokeRemoteMcp(
+          { action: 'callTool', connectionId: id, userId: 'user-1', toolName: 'echo' },
+          { runner, context: context(), embed }
+        )
+      ).rejects.toBeInstanceOf(TooManyRequestsError);
+      expect(fixture.requests).toHaveLength(0);
+    } finally {
+      tryIncrement.mockImplementation(async () => ({ success: state.allowCalls, count: 1, expiresAt: new Date() }));
+    }
+  });
+
+  it('refuses a tool not marked read-only even without requireReadOnly', async () => {
+    const id = seed('/mcp');
+    const tools = state.connections.get(id)!.tools as Array<Record<string, unknown>>;
+    tools[0]!.annotations = {};
+    await expect(
+      invokeRemoteMcp(
+        { action: 'callTool', connectionId: id, userId: 'user-1', toolName: 'echo', approved: true },
+        { runner, context: context(), embed }
+      )
+    ).rejects.toMatchObject({ additionalInfo: { code: 'tool_not_read_only' } });
+  });
+
+  it('an auth failure or an outage leaves the shared connection status alone', async () => {
+    const authId = seed('/unauthorized', {
+      auth: {
+        kind: 'api_key',
+        apiKey: { headerName: 'Authorization', scheme: 'Bearer', valueEnc: 'enc:k', last4: '****' },
+      },
+    });
+    await expectRemoteCode(
+      invokeRemoteMcp(
+        { action: 'callTool', connectionId: authId, userId: 'user-1', toolName: 'echo' },
+        { runner, context: context(), embed }
+      ),
+      'auth_required'
+    );
+    const downId = seed('/slow');
+    await expectRemoteCode(
+      invokeRemoteMcp(
+        { action: 'listTools', connectionId: downId, userId: 'user-1', limits: { connectTimeoutMs: 150 } },
+        { runner, context: context(), embed }
+      ),
+      'timeout'
+    );
+    expect(repo.setStatus).not.toHaveBeenCalled();
+    expect(repo.setPendingAuth).not.toHaveBeenCalled();
+  });
+
+  it("uses a per-key breaker, so one key's outages do not open the owner's", async () => {
+    const id = seed('/broken');
+    for (let i = 0; i < 5; i++) {
+      await expectRemoteCode(
+        invokeRemoteMcp(
+          { action: 'listTools', connectionId: id, userId: 'user-1' },
+          { runner, context: context(), embed }
+        ),
+        'upstream_5xx'
+      );
+    }
+    await expect(
+      invokeRemoteMcp(
+        { action: 'listTools', connectionId: id, userId: 'user-1' },
+        { runner, context: context(), embed }
+      )
+    ).rejects.toBeInstanceOf(CustomMcpUnavailableError);
+    const before = fixture.requests.length;
+    await expectRemoteCode(
+      invokeRemoteMcp({ action: 'listTools', connectionId: id, userId: 'user-1' }, { runner, context: context() }),
+      'upstream_5xx'
+    );
+    expect(fixture.requests.length).toBeGreaterThan(before);
+  });
+});
