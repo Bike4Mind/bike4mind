@@ -11,12 +11,22 @@ function register() {
     add: vi.fn(async () => ({})),
     remove: vi.fn(async () => ({})),
   };
+  const sessions = {
+    get: vi.fn(async () => ({
+      id: 's1',
+      project: { directory: '/work/project', workingDirectory: '/work/project' },
+      messages: [
+        { id: 'm1', role: 'assistant', content: '', toolCalls: [{ id: 'c1', refusedHosts: ['cdn.example.com'] }] },
+      ],
+    })),
+  };
   registerSandboxNetworkIpc(
     { handle: (channel, handler) => void handlers.set(channel, handler as never) },
-    store as unknown as SandboxNetworkStore
+    store as unknown as SandboxNetworkStore,
+    sessions as never
   );
   const call = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({}, ...args);
-  return { store, call };
+  return { store, sessions, call };
 }
 
 describe('registerSandboxNetworkIpc', () => {
@@ -24,6 +34,19 @@ describe('registerSandboxNetworkIpc', () => {
     const { store, call } = register();
     await call(IPC_CHANNELS.chatAddSandboxHost, 'user', 'example.com', '/ignored');
     expect(store.add).toHaveBeenCalledWith('user', 'example.com', undefined);
+  });
+
+  it('allows a refused host for the chat project from a tool row', async () => {
+    const { store, sessions, call } = register();
+    await call(IPC_CHANNELS.chatAllowRefusedHost, 's1', 'c1', 'cdn.example.com');
+    expect(sessions.get).toHaveBeenCalledWith('s1');
+    expect(store.add).toHaveBeenCalledWith('project', 'cdn.example.com', '/work/project');
+  });
+
+  it('refuses a host the call did not record as refused', async () => {
+    const { store, call } = register();
+    await expect(call(IPC_CHANNELS.chatAllowRefusedHost, 's1', 'c1', 'other.example.com')).rejects.toThrow();
+    expect(store.add).not.toHaveBeenCalled();
   });
 
   it('requires an absolute project path for a project list', () => {

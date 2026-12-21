@@ -51,6 +51,7 @@ import { McpServerRequestCard } from './McpServerRequestCard';
 import { CaretDownIcon, CheckIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
+import { RefusedHostActions } from './RefusedHostAction';
 import { signedInSiteOf } from '@shared/signedInSite';
 import { VideoJobsForCall } from './VideoJobCard';
 import { PRODUCTION_ASSEMBLE_TOOL_NAME } from './studio/productions/productionNavigation';
@@ -1078,7 +1079,15 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
  * the only part of a row that runs to hundreds of lines, and so the only part that can actually
  * build the wall the paragraph above is about.
  */
-function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCallToBackground }) {
+function ToolGroupRow({
+  group,
+  onMove,
+  sessionId,
+}: {
+  group: ToolCallGroup;
+  onMove?: MoveCallToBackground;
+  sessionId?: string;
+}) {
   const [open, setOpen] = useState(false);
   useRevealFindTarget(
     target => group.calls.some(call => call.id === target.callId),
@@ -1187,6 +1196,9 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
       {group.calls.map(call => (
         <Box key={call.id}>
           {call.notice && <NoticeBanner notice={call.notice} />}
+          {sessionId && call.refusedHosts && (
+            <RefusedHostActions sessionId={sessionId} callId={call.id} hosts={call.refusedHosts} />
+          )}
           {!INLINE_MEDIA_TOOL_NAMES.has(call.name) && (
             <MediaAttachments
               media={call.media ?? []}
@@ -1391,7 +1403,12 @@ export function ToolCallList({
             {...(sessionId ? { sessionId } : {})}
           />
         ) : (
-          <ToolGroupRow key={group.id} group={group} {...(onMove ? { onMove } : {})} />
+          <ToolGroupRow
+            key={group.id}
+            group={group}
+            {...(onMove ? { onMove } : {})}
+            {...(sessionId ? { sessionId } : {})}
+          />
         );
       })}
     </Stack>

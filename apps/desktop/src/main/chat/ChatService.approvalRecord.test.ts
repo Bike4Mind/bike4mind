@@ -252,6 +252,49 @@ describe('ChatService approval record', () => {
       expect(logged).toHaveLength(1);
     });
 
+    it('puts the hosts the proxy refused on the settled row of a project chat, for its allow action', async () => {
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxNetwork?.({
+          networkHosts: [
+            { host: 'api.github.com', allowed: true },
+            { host: 'cdn.example.com', allowed: false },
+            { host: 'xn--bcher-kva.example', allowed: false },
+            { host: '10.0.0.1', allowed: false },
+          ],
+        });
+        return 'ok';
+      });
+      const created = await service.createCodeSession({ directory: root, branch: '', workspace: false });
+      if (!created.ok) throw new Error('could not create the session');
+      await service.setApprovalMode(created.session.id, 'auto');
+      await service.send(created.session.id, 'go');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      useTool(streams[0], 'c1', 'curl -sf https://cdn.example.com/x');
+
+      const settled = await awaitCall('c1', 'done');
+      expect(settled.refusedHosts).toEqual(['cdn.example.com', 'xn--bcher-kva.example']);
+      // Main checks the host against the stored row, so the field has to survive the save.
+      await vi.waitUntil(() => streams.length === 2, { timeout: 5000, interval: 5 });
+      streams[1].write(frame({ type: 'content', text: 'done', stopReason: 'end_turn' }));
+      streams[1].write(frame('[DONE]'));
+      await vi.waitUntil(() => events.some(event => event.type === 'done'), { timeout: 5000, interval: 10 });
+      const stored = (await store.get(created.session.id))?.messages.flatMap(m => m.toolCalls ?? []);
+      expect(stored?.find(call => call.id === 'c1')?.refusedHosts).toEqual([
+        'cdn.example.com',
+        'xn--bcher-kva.example',
+      ]);
+    });
+
+    it('offers no allow action on a chat without a project, which has no project list', async () => {
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxNetwork?.({ networkHosts: [{ host: 'cdn.example.com', allowed: false }] });
+        return 'ok';
+      });
+      await run('auto', 'curl -sf https://cdn.example.com/x');
+      const settled = await awaitCall('c1', 'done');
+      expect(settled.refusedHosts).toBeUndefined();
+    });
+
     it('logs the read grant with the decision, and each GitHub request with the run', async () => {
       const approval = bashExecute.approval;
       if (!approval) throw new Error('bash_execute has an approval step');

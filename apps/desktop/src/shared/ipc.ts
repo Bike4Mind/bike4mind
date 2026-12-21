@@ -382,6 +382,8 @@ export const IPC_CHANNELS = {
   chatSetSandboxNetwork: 'chat:set-sandbox-network',
   chatAddSandboxHost: 'chat:add-sandbox-host',
   chatRemoveSandboxHost: 'chat:remove-sandbox-host',
+  /** A tool row's "Allow <host> for this project"; see main/chat/refusedHostAction. */
+  chatAllowRefusedHost: 'chat:allow-refused-host',
   chatGetModelSettings: 'chat:get-model-settings',
   chatGetUnsupportedModelSettings: 'chat:get-unsupported-model-settings',
   chatSetModelSettings: 'chat:set-model-settings',
@@ -1202,6 +1204,11 @@ export interface DesktopApi {
     /** Rejects with the reason when the host is not a valid name. `project` is required for the project list. */
     addSandboxHost(scope: SandboxNetworkListScope, host: string, project?: string): Promise<SandboxNetworkSettings>;
     removeSandboxHost(scope: SandboxNetworkListScope, host: string, project?: string): Promise<SandboxNetworkSettings>;
+    /**
+     * Adds a host the sandbox proxy refused during `callId` to that chat's project list. Rejects unless the stored
+     * call recorded the host as refused and the chat has a project.
+     */
+    allowRefusedHost(sessionId: string, callId: string, host: string): Promise<SandboxNetworkSettings>;
     /** A device-side model's defaults from the Models screen; `{}` when none are set, null for an id that is not one. */
     getModelSettings(modelId: string): Promise<ModelSettings | null>;
     /** Values the settings file holds for this model that this version keeps but does not use. Null for an id that is not one. */

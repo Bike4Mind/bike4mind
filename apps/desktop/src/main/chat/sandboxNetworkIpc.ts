@@ -2,6 +2,8 @@ import { isAbsolute } from 'node:path';
 import type { IpcMain } from 'electron';
 import type { SandboxNetworkListScope } from '@shared/chat';
 import { IPC_CHANNELS } from '@shared/ipc';
+import type { ChatSession } from '@shared/chat';
+import { allowRefusedHost } from './refusedHostAction';
 import type { SandboxNetworkStore } from './SandboxNetworkStore';
 
 function scopeOf(value: unknown): SandboxNetworkListScope {
@@ -22,10 +24,14 @@ function projectOf(scope: SandboxNetworkListScope, value: unknown): string | und
 }
 
 /**
- * The Settings section's channels. Only this main-process handler writes the allowlist store; no tool,
- * MCP server or model output reaches it.
+ * The Settings section's channels and a tool row's "Allow <host> for this project". Only these main-process
+ * handlers write the allowlist store; no tool, MCP server or model output reaches it.
  */
-export function registerSandboxNetworkIpc(ipcMain: Pick<IpcMain, 'handle'>, store: SandboxNetworkStore): void {
+export function registerSandboxNetworkIpc(
+  ipcMain: Pick<IpcMain, 'handle'>,
+  store: SandboxNetworkStore,
+  sessions: { get: (id: string) => Promise<ChatSession | null> }
+): void {
   ipcMain.handle(IPC_CHANNELS.chatGetSandboxNetwork, () => store.settings());
   ipcMain.handle(IPC_CHANNELS.chatSetSandboxNetwork, async (_event, enabled: unknown) => {
     if (enabled !== null && typeof enabled !== 'boolean')
@@ -41,4 +47,7 @@ export function registerSandboxNetworkIpc(ipcMain: Pick<IpcMain, 'handle'>, stor
     const list = scopeOf(scope);
     return store.remove(list, hostOf(host), projectOf(list, project));
   });
+  ipcMain.handle(IPC_CHANNELS.chatAllowRefusedHost, (_event, sessionId: unknown, callId: unknown, host: unknown) =>
+    allowRefusedHost(sessions, store, sessionId, callId, host)
+  );
 }

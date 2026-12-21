@@ -323,7 +323,12 @@ export interface ChatToolCall {
    * Who or what decided whether this call could run, set on every call that went through the
    * approval gate and absent on one that never needed approval. Absent on older sessions too.
    */
-  approval?: ChatToolApproval;
+  approval?: ChatToolApproval; /**
+   * Hosts the sandbox proxy refused during this call, in ASCII (punycode for an internationalized
+   * name), set only by the main process from the proxy's own log. The row offers "Allow <host> for
+   * this project" for each, and main adds a host only if it is listed here (main/chat/refusedHostAction.ts).
+   */
+  refusedHosts?: string[];
 }
 
 /** Why a call settled without anyone deciding it: the card was closed out from under it. */

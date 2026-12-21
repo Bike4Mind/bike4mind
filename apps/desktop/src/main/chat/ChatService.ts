@@ -1,6 +1,7 @@
 import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './tools/sandboxNetwork';
+import { refusedHostsOf } from './refusedHostAction';
 import type { SandboxRunReport } from './tools/sandboxRunNote';
 import type { GitHubGrant } from './tools/githubGrant';
 import type { ProxyDeferral } from './tools/sandboxRouting';
@@ -7703,8 +7704,11 @@ export class ChatService {
           },
         };
         let startedAt = Date.now();
+        // Hosts the sandbox proxy refused during the call, offered as "Allow <host> for this project" on its row.
+        let refusedHosts: string[] = [];
         const decorate = (settled: ChatToolCall): ChatToolCall => ({
           ...settled,
+          ...(refusedHosts.length > 0 ? { refusedHosts } : {}),
           startedAt,
           endedAt: Date.now(),
           ...(detail ? { detail } : {}),
@@ -7893,6 +7897,8 @@ export class ChatService {
           reportNetwork(undefined);
           reportSandboxRun(undefined);
         });
+        // Resolved by now: the finally above settles it if the tool never reported. A project list needs a project.
+        if (scope.permissions?.project) refusedHosts = refusedHostsOf((await networkReport)?.networkHosts);
         let settled: ChatToolCall;
         if (outcome.kind === 'abandoned') {
           abandoned = true;
