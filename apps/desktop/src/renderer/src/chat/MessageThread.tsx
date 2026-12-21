@@ -566,6 +566,7 @@ const AssistantTurn = memo(function AssistantTurn({
   regenerateWarns = false,
   onExportReply,
   sessionId,
+  allowHostsIn,
   status,
   live = false,
   skipRounds = 0,
@@ -580,6 +581,11 @@ const AssistantTurn = memo(function AssistantTurn({
   onExportReply?: (messageId: string) => void;
   /** The open conversation, for the controls a stopped turn offers; absent with none open. */
   sessionId?: string | null;
+  /**
+   * The open conversation, on every stored reply: a row's "Allow <host> for this project" names it. Absent on the
+   * reply still streaming, which main has not stored yet, so it could not find the call.
+   */
+  allowHostsIn?: string;
   onRespond: RespondToApproval;
   /** Absent with no conversation open; the running-command control is then not drawn. */
   onMove?: MoveCallToBackground;
@@ -667,6 +673,7 @@ const AssistantTurn = memo(function AssistantTurn({
               onRespond={onRespond}
               {...(onMove ? { onMove } : {})}
               {...(sessionId ? { sessionId } : {})}
+              {...(allowHostsIn ? { allowHostsIn } : {})}
             />
           </Box>
         );
@@ -1410,6 +1417,7 @@ export function MessageThread({
             : {})}
           {...(regenerable?.id === message.id && onRegenerate ? { onRegenerate, regenerateWarns } : {})}
           {...(onExportReply ? { onExportReply } : {})}
+          {...(sessionId && !(index === messages.length - 1 && streaming) ? { allowHostsIn: sessionId } : {})}
           {...(index === messages.length - 1 && streaming ? { status, live: true } : {})}
           {...(skipRounds > 0 ? { skipRounds } : {})}
           {...(statsRail ? { rail: true } : {})}

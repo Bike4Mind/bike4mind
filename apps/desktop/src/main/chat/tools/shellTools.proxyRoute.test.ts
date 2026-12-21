@@ -105,7 +105,10 @@ type Network = SandboxNetworkAccess & {
   githubAsked: ReturnType<typeof vi.fn>;
   forgotten: ReturnType<typeof vi.fn>;
   setAvailable: (value: boolean) => void;
-  setConnections: (entries: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]) => void;
+  setConnections: (
+    entries: (Pick<SandboxNetworkLogEntry, 'host' | 'decision'> &
+      Partial<Pick<SandboxNetworkLogEntry, 'port' | 'kind'>>)[]
+  ) => void;
   opened: ReturnType<typeof vi.fn>;
   released: ReturnType<typeof vi.fn>;
   setScope: (repositories: readonly string[]) => void;
@@ -115,7 +118,8 @@ type Network = SandboxNetworkAccess & {
 function fakeNetwork(): Network {
   let enabled = true;
   let available = true;
-  let connections: Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[] = [];
+  let connections: (Pick<SandboxNetworkLogEntry, 'host' | 'decision'> &
+    Partial<Pick<SandboxNetworkLogEntry, 'port' | 'kind'>>)[] = [];
   let github = false;
   let scope: ReadonlySet<string> = new Set();
   let requests: GitHubRequestRecord[] = [];
@@ -133,7 +137,8 @@ function fakeNetwork(): Network {
       options: { github?: boolean; grant?: GitHubGrant } = {}
     ): Promise<ProxiedCall | null> => {
       if (!available || ((options.github || options.grant === 'read') && !github)) return null;
-      const entries = () => connections.map(entry => ({ ...entry }) as SandboxNetworkLogEntry);
+      const entries = () =>
+        connections.map(entry => ({ port: 443, kind: 'connect', ...entry }) as SandboxNetworkLogEntry);
       return {
         launch: options.grant === 'read' ? READ_LAUNCH : proxyLaunch(PROXY_URL, options.github ? GITHUB : undefined),
         finish: () => {
@@ -346,6 +351,28 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(result).toContain('net=1 cred=');
       expect(reports).toEqual([{ networkHosts: [{ host: 'api.example.com', allowed: true }] }]);
       expect(network.released).toHaveBeenCalled();
+    });
+
+    it('keeps a successful run and reports the hosts the list refused on an HTTPS tunnel', async () => {
+      network.setConnections([
+        { host: 'api.example.com', decision: 'allowed' },
+        { host: 'cdn.example.com', decision: 'refused-host' },
+        { host: 'plain.example.com', decision: 'refused-host', port: 80, kind: 'http' },
+      ]);
+
+      const result = await approveAndRun('curl -sf https://api.example.com/x');
+
+      expect(result).toContain('proxied-run');
+      expect(reports).toEqual([
+        {
+          networkHosts: [
+            { host: 'api.example.com', allowed: true },
+            { host: 'cdn.example.com', allowed: false },
+            { host: 'plain.example.com', allowed: false },
+          ],
+          unlistedHosts: ['cdn.example.com'],
+        },
+      ]);
     });
 
     it('re-runs a call refused by the proxy outside, and returns only that result', async () => {

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_SHOWN_REFUSED_HOSTS } from './RefusedHostAction';
 import { ToolCallList } from './ToolCallList';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -22,8 +23,8 @@ const refused = (overrides: Partial<ChatToolCall> = {}): ChatToolCall => ({
   id: 'call-1',
   name: 'bash_execute',
   input: { command: 'curl -sf https://cdn.example.com/x' },
-  status: 'error',
-  error: 'curl: (56) CONNECT tunnel failed, response 403',
+  status: 'done',
+  preview: 'HTTP/2 200',
   refusedHosts: ['cdn.example.com'],
   ...overrides,
 });
@@ -47,11 +48,11 @@ describe('ToolCallList refused host action', () => {
     vi.unstubAllGlobals();
   });
 
-  const render = (calls: ChatToolCall[], sessionId: string | null = 'session-1') =>
+  const render = (calls: ChatToolCall[], allowHostsIn: string | null = 'session-1') =>
     act(() =>
       root.render(
         <CssVarsProvider>
-          <ToolCallList calls={calls} onRespond={() => {}} {...(sessionId ? { sessionId } : {})} />
+          <ToolCallList calls={calls} onRespond={() => {}} {...(allowHostsIn ? { allowHostsIn } : {})} />
         </CssVarsProvider>
       )
     );
@@ -60,13 +61,20 @@ describe('ToolCallList refused host action', () => {
 
   it('offers "Allow <host> for this project" on the row without opening it', () => {
     render([refused()]);
-    expect(find('chat-refused-host-allow-btn')?.textContent).toBe('Allowcdn.example.comfor this project');
+    expect(find('chat-refused-host-allow-btn')?.textContent).toBe('Allow cdn.example.com for this project');
+    expect(find('chat-refused-hosts-intro')?.textContent).toBe(
+      'The sandbox refused a host this command tried to reach.'
+    );
     expect(find('chat-refused-host-punycode')).toBeNull();
   });
 
   it('offers one action per refused host', () => {
     render([refused({ refusedHosts: ['cdn.example.com', 'files.example.org'] })]);
     expect(all('chat-refused-host').map(entry => entry.dataset.host)).toEqual(['cdn.example.com', 'files.example.org']);
+    expect(find('chat-refused-hosts-intro')?.textContent).toBe(
+      'The sandbox refused these hosts this command tried to reach.'
+    );
+    expect(find('chat-refused-hosts-more')).toBeNull();
   });
 
   it('shows an internationalized name in punycode and says so', () => {
@@ -82,6 +90,31 @@ describe('ToolCallList refused host action', () => {
     expect(allowRefusedHost).toHaveBeenCalledWith('session-1', 'call-1', 'cdn.example.com');
     expect(find('chat-refused-host-allow-btn')).toBeNull();
     expect(find('chat-refused-host-allowed')?.textContent).toBe('cdn.example.com is allowed for this project.');
+  });
+
+  it(`draws at most ${MAX_SHOWN_REFUSED_HOSTS} actions and counts the rest`, () => {
+    const hosts = Array.from({ length: MAX_SHOWN_REFUSED_HOSTS + 1 }, (_, index) => `h${index}.example.com`);
+    render([refused({ refusedHosts: hosts.slice(0, MAX_SHOWN_REFUSED_HOSTS) })]);
+    expect(all('chat-refused-host')).toHaveLength(MAX_SHOWN_REFUSED_HOSTS);
+    expect(find('chat-refused-hosts-more')).toBeNull();
+    render([refused({ id: 'call-2', refusedHosts: hosts })]);
+    expect(all('chat-refused-host')).toHaveLength(MAX_SHOWN_REFUSED_HOSTS);
+    expect(find('chat-refused-hosts-more')?.textContent).toBe(
+      '1 more host was refused. Add them in Settings, Approvals, Sandbox network.'
+    );
+  });
+
+  it('asks main once while it is saving, and drops the punycode note once allowed', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    allowRefusedHost.mockReturnValue(new Promise(resolve => (finish = resolve)));
+    render([refused({ refusedHosts: ['xn--bcher-kva.example'] })]);
+    await act(async () => find('chat-refused-host-allow-btn')?.click());
+    await act(async () => find('chat-refused-host-allow-btn')?.click());
+    expect(allowRefusedHost).toHaveBeenCalledTimes(1);
+    expect(find('chat-refused-host-allow-btn')?.getAttribute('disabled')).not.toBeNull();
+    await act(async () => finish({}));
+    expect(find('chat-refused-host-allowed')).not.toBeNull();
+    expect(find('chat-refused-host-punycode')).toBeNull();
   });
 
   it('shows why main refused, and keeps the action', async () => {

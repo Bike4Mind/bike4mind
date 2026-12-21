@@ -2,6 +2,10 @@ import { useState } from 'react';
 import Button from '@mui/joy/Button';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
+import { ipcErrorDetail } from './ipcErrorDetail';
+
+/** Buttons drawn under one row; the rest are counted, so a command that tried hundreds of hosts stays one row. */
+export const MAX_SHOWN_REFUSED_HOSTS = 10;
 
 type State = { kind: 'idle' } | { kind: 'saving' } | { kind: 'allowed' } | { kind: 'failed'; reason: string };
 
@@ -10,20 +14,14 @@ function isPunycode(host: string): boolean {
   return host.split('.').some(label => label.startsWith('xn--'));
 }
 
-function reasonOf(error: unknown): string {
-  const message = error instanceof Error ? error.message : '';
-  // Electron prefixes a rejected invoke with the channel and the error's name; the reason is what follows.
-  const reason = message.replace(/^Error invoking remote method '[^']*': (\w*Error: )?/, '').trim();
-  return reason || 'The host could not be allowed.';
-}
-
 function RefusedHostButton({ sessionId, callId, host }: { sessionId: string; callId: string; host: string }) {
   const [state, setState] = useState<State>({ kind: 'idle' });
   const allow = () => {
     setState({ kind: 'saving' });
     window.b4m.chat.allowRefusedHost(sessionId, callId, host).then(
       () => setState({ kind: 'allowed' }),
-      (error: unknown) => setState({ kind: 'failed', reason: reasonOf(error) })
+      (error: unknown) =>
+        setState({ kind: 'failed', reason: ipcErrorDetail(error).trim() || 'The host could not be allowed.' })
     );
   };
   return (
@@ -42,10 +40,10 @@ function RefusedHostButton({ sessionId, callId, host }: { sessionId: string; cal
           data-testid="chat-refused-host-allow-btn"
         >
           {/* The exact host the proxy refused, in ASCII: a look-alike Unicode name cannot pass for another. */}
-          Allow
-          <Typography component="span" fontFamily="code" fontSize="inherit" sx={{ mx: 0.5 }}>
+          Allow{' '}
+          <Typography component="span" fontFamily="code" fontSize="inherit">
             {host}
-          </Typography>
+          </Typography>{' '}
           for this project
         </Button>
       )}
@@ -64,8 +62,9 @@ function RefusedHostButton({ sessionId, callId, host }: { sessionId: string; cal
 }
 
 /**
- * The row's "Allow <host> for this project" actions (sandbox network design 4.3): one per host the proxy refused
- * during the call. Main checks the host against the stored call before adding it, so this offers nothing it can widen.
+ * The row's "Allow <host> for this project" actions (sandbox network design 4.3): one per host the proxy refused on
+ * an HTTPS tunnel for not being on the list. Main checks the host against the stored call before adding it, so this
+ * offers nothing it can widen.
  */
 export function RefusedHostActions({
   sessionId,
@@ -77,14 +76,24 @@ export function RefusedHostActions({
   hosts: string[];
 }) {
   if (hosts.length === 0) return null;
+  const shown = hosts.slice(0, MAX_SHOWN_REFUSED_HOSTS);
+  const more = hosts.length - shown.length;
   return (
     <Stack spacing={0.5} sx={{ mt: 0.5 }} data-testid="chat-refused-hosts">
-      <Typography level="body-xs" textColor="text.secondary">
-        The sandbox refused {hosts.length === 1 ? 'a host' : 'these hosts'} this command tried to reach.
+      <Typography level="body-xs" textColor="text.secondary" data-testid="chat-refused-hosts-intro">
+        {hosts.length === 1
+          ? 'The sandbox refused a host this command tried to reach.'
+          : 'The sandbox refused these hosts this command tried to reach.'}
       </Typography>
-      {hosts.map(host => (
+      {shown.map(host => (
         <RefusedHostButton key={host} sessionId={sessionId} callId={callId} host={host} />
       ))}
+      {more > 0 && (
+        <Typography level="body-xs" textColor="text.tertiary" data-testid="chat-refused-hosts-more">
+          {more === 1 ? '1 more host was refused.' : `${more} more hosts were refused.`} Add them in Settings,
+          Approvals, Sandbox network.
+        </Typography>
+      )}
     </Stack>
   );
 }

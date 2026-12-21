@@ -1082,11 +1082,11 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
 function ToolGroupRow({
   group,
   onMove,
-  sessionId,
+  allowHostsIn,
 }: {
   group: ToolCallGroup;
   onMove?: MoveCallToBackground;
-  sessionId?: string;
+  allowHostsIn?: string;
 }) {
   const [open, setOpen] = useState(false);
   useRevealFindTarget(
@@ -1196,8 +1196,8 @@ function ToolGroupRow({
       {group.calls.map(call => (
         <Box key={call.id}>
           {call.notice && <NoticeBanner notice={call.notice} />}
-          {sessionId && call.refusedHosts && (
-            <RefusedHostActions sessionId={sessionId} callId={call.id} hosts={call.refusedHosts} />
+          {allowHostsIn && call.refusedHosts && (
+            <RefusedHostActions sessionId={allowHostsIn} callId={call.id} hosts={call.refusedHosts} />
           )}
           {!INLINE_MEDIA_TOOL_NAMES.has(call.name) && (
             <MediaAttachments
@@ -1311,11 +1311,14 @@ export function ToolCallList({
   onRespond,
   onMove,
   sessionId,
+  allowHostsIn,
 }: {
   calls: ChatToolCall[];
   onRespond: RespondToApproval;
   /** The open chat, so an approval card's feedback link can scope the export to it. */
   sessionId?: string;
+  /** The stored chat these calls belong to; a row's "Allow <host> for this project" is drawn only with it. */
+  allowHostsIn?: string;
   /** Absent where there is no conversation to move a command in; the control is then not drawn. */
   onMove?: MoveCallToBackground;
 }) {
@@ -1407,7 +1410,7 @@ export function ToolCallList({
             key={group.id}
             group={group}
             {...(onMove ? { onMove } : {})}
-            {...(sessionId ? { sessionId } : {})}
+            {...(allowHostsIn ? { allowHostsIn } : {})}
           />
         );
       })}

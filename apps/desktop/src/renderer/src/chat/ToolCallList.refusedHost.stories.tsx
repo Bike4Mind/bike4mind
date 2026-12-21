@@ -11,9 +11,10 @@ function refused(id: string, hosts: string[]): ChatToolCall {
   return {
     id,
     name: 'bash_execute',
-    status: 'error',
-    input: { command: `curl -sf https://${hosts[0]}/install.sh` },
-    error: 'curl: (56) CONNECT tunnel failed, response 403',
+    // A refused call runs again outside the sandbox (design 4.9), so its row shows that run's result.
+    status: 'done',
+    input: { command: `curl -sI https://${hosts[0]}/` },
+    preview: 'HTTP/2 200',
     refusedHosts: hosts,
   };
 }
@@ -37,7 +38,7 @@ export const RefusedHost: Story = () => (
         <Typography level="body-xs" textColor="text.tertiary">
           {label}
         </Typography>
-        <ToolCallList calls={[call]} onRespond={() => {}} sessionId="story" />
+        <ToolCallList calls={[call]} onRespond={() => {}} allowHostsIn="story" />
       </Box>
     ))}
   </Stack>

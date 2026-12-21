@@ -2,22 +2,27 @@ import type { ChatSession, SandboxNetworkSettings } from '@shared/chat';
 import type { SandboxNetworkStore } from './SandboxNetworkStore';
 import { validateHostInput } from './tools/sandboxHosts';
 
+/** Hosts kept on one stored call; a command that tried more still offers these, and the rest go through Settings. */
+export const MAX_REFUSED_HOSTS = 50;
+
 /**
  * The hosts a call's "Allow <host> for this project" action may offer (design 4.3): only those the proxy refused
- * for not being on the list (`SandboxNetworkReport.unlistedHosts`), in ASCII (punycode for an internationalized
- * name). An address, a wildcard or anything the Settings list would not take is left out, since adding it could
- * only fail.
+ * on an HTTPS tunnel for not being on the list (`SandboxNetworkReport.unlistedHosts`), in ASCII (punycode for an
+ * internationalized name), at most `MAX_REFUSED_HOSTS`. An address, a wildcard or anything the Settings list would
+ * not take is left out, since adding it could only fail.
  */
 export function refusedHostsOf(hosts: readonly string[] | undefined): string[] {
   const refused = new Set<string>();
   for (const host of hosts ?? []) {
+    if (refused.size === MAX_REFUSED_HOSTS) break;
     const checked = validateHostInput(host);
     if (checked.ok && !checked.host.startsWith('*.')) refused.add(checked.host);
   }
   return [...refused];
 }
 
-type Sessions = { get: (id: string) => Promise<ChatSession | null> };
+/** The chat store, as the action reads it. */
+export type RefusedHostSessions = { get: (id: string) => Promise<ChatSession | null> };
 
 /** Whether any call with this id recorded the host as refused: a provider may reuse ids like `call_0` in one chat. */
 function refusedOnCall(session: ChatSession, callId: string, host: string): boolean {
@@ -34,7 +39,7 @@ function refusedOnCall(session: ChatSession, callId: string, host: string): bool
  * model output can name another one, and the project is the chat's own.
  */
 export async function allowRefusedHost(
-  sessions: Sessions,
+  sessions: RefusedHostSessions,
   store: Pick<SandboxNetworkStore, 'add'>,
   sessionId: unknown,
   callId: unknown,

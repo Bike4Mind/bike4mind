@@ -2,8 +2,7 @@ import { isAbsolute } from 'node:path';
 import type { IpcMain } from 'electron';
 import type { SandboxNetworkListScope } from '@shared/chat';
 import { IPC_CHANNELS } from '@shared/ipc';
-import type { ChatSession } from '@shared/chat';
-import { allowRefusedHost } from './refusedHostAction';
+import { allowRefusedHost, type RefusedHostSessions } from './refusedHostAction';
 import type { SandboxNetworkStore } from './SandboxNetworkStore';
 
 function scopeOf(value: unknown): SandboxNetworkListScope {
@@ -30,7 +29,7 @@ function projectOf(scope: SandboxNetworkListScope, value: unknown): string | und
 export function registerSandboxNetworkIpc(
   ipcMain: Pick<IpcMain, 'handle'>,
   store: SandboxNetworkStore,
-  sessions: { get: (id: string) => Promise<ChatSession | null> }
+  sessions: RefusedHostSessions
 ): void {
   ipcMain.handle(IPC_CHANNELS.chatGetSandboxNetwork, () => store.settings());
   ipcMain.handle(IPC_CHANNELS.chatSetSandboxNetwork, async (_event, enabled: unknown) => {

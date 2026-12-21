@@ -7704,7 +7704,7 @@ export class ChatService {
           },
         };
         let startedAt = Date.now();
-        // Hosts the sandbox proxy refused during the call, offered as "Allow <host> for this project" on its row.
+        // Hosts the proxy refused for not being on the list, offered as "Allow <host> for this project" on its row.
         let refusedHosts: string[] = [];
         const decorate = (settled: ChatToolCall): ChatToolCall => ({
           ...settled,

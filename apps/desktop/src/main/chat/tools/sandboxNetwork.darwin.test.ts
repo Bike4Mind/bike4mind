@@ -112,13 +112,7 @@ describe.skipIf(!seatbeltAvailable())('network inside the macOS sandbox through 
 
     expect(result).toContain('ran-outside');
     expect(result).not.toContain('unsandboxed');
-    expect(reports).toEqual([
-      {
-        networkHosts: [{ host: 'refused.test', allowed: false }],
-        unlistedHosts: ['refused.test'],
-        fallback: 'refused',
-      },
-    ]);
+    expect(reports).toEqual([{ networkHosts: [{ host: 'refused.test', allowed: false }], fallback: 'refused' }]);
   }, 30_000);
 
   it('keeps raw sockets to the internet closed for a proxied launch, while loopback still works', async () => {

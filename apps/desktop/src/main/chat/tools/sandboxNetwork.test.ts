@@ -14,7 +14,13 @@ import {
   SandboxNetworkGateway,
   type ProxiedRunEvidence,
 } from './sandboxNetwork';
-import { startSandboxProxy, type AllowedHost, type SandboxProxy, type SandboxProxyOptions } from './sandboxProxy';
+import {
+  startSandboxProxy,
+  type AllowedHost,
+  type SandboxNetworkLogEntry,
+  type SandboxProxy,
+  type SandboxProxyOptions,
+} from './sandboxProxy';
 
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
@@ -136,18 +142,40 @@ describe('networkHosts', () => {
 });
 
 describe('unlistedHosts', () => {
-  it('lists each host refused for not being on the list, and no other refusal or failure', () => {
+  const row = (
+    host: string,
+    decision: SandboxNetworkLogEntry['decision'],
+    port = 443,
+    kind: 'connect' | 'http' = 'connect'
+  ) => ({
+    host,
+    decision,
+    port,
+    kind,
+  });
+
+  it('lists each host refused on an HTTPS tunnel for not being on the list, and no other refusal or failure', () => {
     expect(
       unlistedHosts([
-        { host: 'a.example', decision: 'refused-port' },
-        { host: 'b.example', decision: 'refused-host' },
-        { host: 'b.example', decision: 'refused-host' },
-        { host: 'c.example', decision: 'refused-address' },
-        { host: 'd.example', decision: 'refused-limit' },
-        { host: 'github.com', decision: 'failed' },
-        { host: 'api.github.com', decision: 'allowed' },
+        row('a.example', 'refused-port'),
+        row('b.example', 'refused-host'),
+        row('b.example', 'refused-host'),
+        row('c.example', 'refused-address'),
+        row('d.example', 'refused-limit'),
+        row('github.com', 'failed'),
+        row('api.github.com', 'allowed'),
       ])
     ).toEqual(['b.example']);
+  });
+
+  it('leaves out a plain-HTTP or other-port refusal, which a list entry would still refuse', () => {
+    expect(
+      unlistedHosts([
+        row('plain.example', 'refused-host', 80, 'http'),
+        row('alt.example', 'refused-host', 8443),
+        row('tls.example', 'refused-host', 443),
+      ])
+    ).toEqual(['tls.example']);
   });
 });
 

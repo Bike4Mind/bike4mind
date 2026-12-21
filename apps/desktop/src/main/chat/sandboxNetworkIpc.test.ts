@@ -14,7 +14,7 @@ function register() {
   const sessions = {
     get: vi.fn(async () => ({
       id: 's1',
-      project: { directory: '/work/project', workingDirectory: '/work/project' },
+      project: { directory: '/work/project', workingDirectory: '/work/project-worktree' },
       messages: [
         { id: 'm1', role: 'assistant', content: '', toolCalls: [{ id: 'c1', refusedHosts: ['cdn.example.com'] }] },
       ],

@@ -1891,13 +1891,7 @@ async function runProxied(
     } catch (error) {
       // Only a failure to start lands here, so running the call as planned cannot repeat anything.
       if (context.signal.aborted) throw error;
-      const finished = call.finish();
-      return {
-        networkHosts: networkHostsOf(finished),
-        ...unlistedOf(finished),
-        fallback: 'launch-failed',
-        ...installReport,
-      };
+      return { networkHosts: networkHostsOf(call.finish()), fallback: 'launch-failed', ...installReport };
     }
     // An install that exits 0 is still checked for denials (sandboxNetwork.ts `proxiedRunFallback`).
     const denials =

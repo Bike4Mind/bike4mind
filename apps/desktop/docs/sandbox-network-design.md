@@ -325,8 +325,9 @@ can use. It is never set for a call that has an unread sub-command.
   `networkHosts: [{ host, allowed }]` once the call ends (in a second line, see 4.9). Reason codes
   stay append-only.
 - **The tool result** of a call that hit a refusal names the refused hosts, so the model does not
-  have to guess from an error message. Until step 6 a refused call falls back (4.9), so the model
-  sees only the result of the run outside, and the refused hosts are in the log only.
+  have to guess from an error message. A refused call falls back (4.9), so the model sees only the
+  result of the run outside. Since step 6 the call's row also lists each host refused on an HTTPS
+  tunnel for not being on the list, with an "Allow <host> for this project" action (4.3).
 
 ### 4.9 Fallback to the run outside (step 4)
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChatSession } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { allowRefusedHost, refusedHostsOf } from './refusedHostAction';
+import { allowRefusedHost, MAX_REFUSED_HOSTS, refusedHostsOf } from './refusedHostAction';
 import { SandboxNetworkStore } from './SandboxNetworkStore';
 
 describe('refusedHostsOf', () => {
@@ -20,6 +20,12 @@ describe('refusedHostsOf', () => {
     ).toEqual(['cdn.example.com', 'xn--bcher-kva.example']);
   });
 
+  it(`keeps at most ${MAX_REFUSED_HOSTS} hosts`, () => {
+    const hosts = Array.from({ length: MAX_REFUSED_HOSTS + 1 }, (_, index) => `h${index}.example.com`);
+    expect(refusedHostsOf(hosts.slice(0, MAX_REFUSED_HOSTS))).toHaveLength(MAX_REFUSED_HOSTS);
+    expect(refusedHostsOf(hosts)).toEqual(hosts.slice(0, MAX_REFUSED_HOSTS));
+  });
+
   it('is empty without a report', () => {
     expect(refusedHostsOf(undefined)).toEqual([]);
   });
@@ -33,7 +39,7 @@ describe('allowRefusedHost', () => {
   const session = (overrides: Partial<ChatSession> = {}): ChatSession =>
     ({
       id: 's1',
-      project: { directory: project, workingDirectory: project },
+      project: { directory: project, workingDirectory: '/work/project-worktree' },
       messages: [
         { id: 'm1', role: 'user', content: 'go' },
         {
@@ -50,6 +56,8 @@ describe('allowRefusedHost', () => {
             },
           ],
         },
+        { id: 'm3', role: 'user', content: 'why did that fail?' },
+        { id: 'm4', role: 'assistant', content: 'The sandbox refused the host.' },
       ],
       ...overrides,
     }) as unknown as ChatSession;
