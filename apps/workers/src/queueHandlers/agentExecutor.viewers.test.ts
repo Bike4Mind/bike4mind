@@ -191,4 +191,20 @@ describe('createWsSender with viewers', () => {
     expect(findViewers).not.toHaveBeenCalled();
     expect(targetsOf()).toEqual(['conn-1']);
   });
+
+  it('does not wait on a quiet headless run viewer refresh for a non-terminal frame', async () => {
+    const { createWsSender } = await import('./agentExecutor');
+    findViewers.mockResolvedValueOnce([]);
+    const send = createWsSender(HEADLESS_CONNECTION_ID, logger as never, 'exec1');
+    await send('iteration_step', {});
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(6_000);
+      findViewers.mockReturnValueOnce(new Promise(() => {}));
+      await send('iteration_step', {});
+      expect(findViewers).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

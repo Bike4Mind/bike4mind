@@ -565,7 +565,10 @@ export function createWsSender(connectionId: string, logger: Logger, viewerExecu
           viewers.at = Date.now();
           viewers.refresh = undefined;
         });
-      await viewers.refresh;
+      // A headless run's quiet-period refresh runs behind the frame: nobody is waiting on its ordering.
+      const backgroundRefresh =
+        headless && viewers.at > 0 && viewers.ids.length === 0 && !VIEWER_FRESH_ACTIONS.has(action);
+      if (!backgroundRefresh) await viewers.refresh;
     }
     // A tab viewing its own chat run already gets the frame as the owner connection.
     return viewers.ids.filter(id => id !== connectionId);
@@ -2101,15 +2104,16 @@ async function runExecution(
         // for the heuristic that picks the path.
         const initialStatus = info.willDispatchToLambda ? 'pending' : 'running';
 
-        const backgroundLoopFields = info.isBackground
-          ? backgroundChildLoopFields(
-              execution,
-              cappedRunSpend(
-                (await agentExecutionRepository.findById(executionId))?.totalCreditsUsed ?? 0,
-                await agentExecutionRepository.sumBackgroundChildCredits(executionId)
+        const backgroundLoopFields =
+          info.isBackground && (execution.loopId ?? execution.loopSpendId)
+            ? backgroundChildLoopFields(
+                execution,
+                cappedRunSpend(
+                  (await agentExecutionRepository.findById(executionId))?.totalCreditsUsed ?? 0,
+                  await agentExecutionRepository.sumBackgroundChildCredits(executionId)
+                )
               )
-            )
-          : {};
+            : {};
         const child = await agentExecutionRepository.create(
           info.isBackground
             ? {

@@ -219,6 +219,19 @@ describe('loop_directive_issue', () => {
     expect(directives.create).toHaveBeenCalledTimes(MAX_DIRECTIVES_PER_RUN);
     expect(directives.countByExecution).toHaveBeenCalledWith('x-run');
   });
+
+  it('holds the per-run cap when the model issues directives in parallel', async () => {
+    let stored = 0;
+    directives.countByExecution.mockImplementation(async () => stored);
+    directives.create.mockImplementation(async (doc: Record<string, unknown>) => {
+      await new Promise(resolve => setTimeout(resolve, 1));
+      return { id: `d${++stored}`, ...doc };
+    });
+    const tools = overseerTools('x-parallel');
+    const results = await Promise.all(Array.from({ length: MAX_DIRECTIVES_PER_RUN + 3 }, () => issue(tools)));
+    expect(results.filter(result => result.startsWith('Error')).length).toBe(3);
+    expect(directives.create).toHaveBeenCalledTimes(MAX_DIRECTIVES_PER_RUN);
+  });
 });
 
 describe('loop_oversee_status', () => {

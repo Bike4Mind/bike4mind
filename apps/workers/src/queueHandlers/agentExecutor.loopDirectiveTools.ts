@@ -1,14 +1,7 @@
 /**
- * Directive tools for loop runs. Every loop run gets `loop_directive_respond` to answer the directives sent
- * to it; a run of a loop with a non-empty `oversees` also gets `loop_oversee_status` and `loop_directive_issue`
- * to read and steer the loops it oversees. A directive is advice the worker sees on its next scheduled run and
- * may push back on. The only two actions an overseer takes on a worker itself are `loop_run_now` (make a live
- * worker due) and `loop_resume` (set a needs_you or error worker live); each is logged as a `done` directive
- * with `action` set. None of the tools can change another loop's goal, tools, schedule, model, stages or budget.
- *
- * Wired like the ticket tools (`agentExecutor.loopTicketTools.ts`): appended after profile resolution, gated on
- * `execution.loopId` + `EnableLoops`, and pre-approved on headless loop runs in `startAgentExecution`.
- * Directive storage and states: `LoopDirectiveModel` and `LOOP_DIRECTIVE_TRANSITIONS` in `LoopTypes.ts`.
+ * Directive tools for loop runs: answering directives (every loop run) and, for an overseer, reading and steering
+ * the loops it oversees. Wired like the ticket tools (`agentExecutor.loopTicketTools.ts`). Directive storage and
+ * states: `LoopDirectiveModel` and `LOOP_DIRECTIVE_TRANSITIONS` in `LoopTypes.ts`.
  */
 import {
   activeLaneCount,
@@ -42,12 +35,21 @@ import { Logger } from '@bike4mind/observability';
 // Only for the best-effort dispatch and push warnings; the tools have no request logger in scope.
 const logger = new Logger();
 
-/**
- * Counted in the DB by `executionId`, so it holds across continuations.
- * Count-then-create, so parallel calls in one turn can slip a little past it, and there is no cap
- * on open directives per target. Add an atomic counter on the execution if either is ever seen.
- */
+/** Counted in the DB by `executionId`, so it holds across continuations; see `serialized` for parallel calls. */
 export const MAX_DIRECTIVES_PER_RUN = 5;
+
+const directiveLocks = new Map<string, Promise<unknown>>();
+/** Runs the count-then-create sections of one run one at a time, so parallel tool calls cannot pass the caps. */
+function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const run = (directiveLocks.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
+  directiveLocks.set(key, run);
+  const clear = () => {
+    if (directiveLocks.get(key) === run) directiveLocks.delete(key);
+  };
+  run.then(clear, clear);
+  return run;
+}
+
 const MEMORY_CHARS = 1000;
 const TICKET_SCAN_LIMIT = 100;
 const BLOCKED_LIMIT = 20;
@@ -214,31 +216,33 @@ export function buildLoopDirectiveTools({
     name: 'loop_run_now',
     implementation: () => ({
       toolFn: async value =>
-        asToolResult(async () => {
-          const params = (value ?? {}) as { loopId?: unknown; reason?: unknown };
-          const { overseer, target } = await watchedLoop(params.loopId);
-          const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
-          if (target.status !== 'live') {
-            throw new BadRequestError(`loop is ${target.status}; only a live loop can be run now`);
-          }
-          await checkDirectiveCap();
-          if (!(await loopRepository.makeDueNow(target.id, new Date()))) {
-            throw new ConflictError('loop changed before it could be run; it is no longer live');
-          }
-          const logged = await logAction(overseer, target, 'run_now', 'Run now', reason);
-          await requestLoopDispatch(target.id, logger);
-          await pushLoopChanged(userId, target.id, logger);
-          return {
-            id: logged.id,
-            loopId: target.id,
-            due: true,
-            running: activeLaneCount(target) > 0,
-            note:
-              activeLaneCount(target) > 0
-                ? 'A run is in flight; the next run starts when a lane frees up, if budget and pacing allow.'
-                : 'It starts within seconds if budget, pacing and the run cap allow.',
-          };
-        }),
+        asToolResult(() =>
+          serialized(executionId, async () => {
+            const params = (value ?? {}) as { loopId?: unknown; reason?: unknown };
+            const { overseer, target } = await watchedLoop(params.loopId);
+            const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
+            if (target.status !== 'live') {
+              throw new BadRequestError(`loop is ${target.status}; only a live loop can be run now`);
+            }
+            await checkDirectiveCap();
+            if (!(await loopRepository.makeDueNow(target.id, new Date()))) {
+              throw new ConflictError('loop changed before it could be run; it is no longer live');
+            }
+            const logged = await logAction(overseer, target, 'run_now', 'Run now', reason);
+            await requestLoopDispatch(target.id, logger);
+            await pushLoopChanged(userId, target.id, logger);
+            return {
+              id: logged.id,
+              loopId: target.id,
+              due: true,
+              running: activeLaneCount(target) > 0,
+              note:
+                activeLaneCount(target) > 0
+                  ? 'A run is in flight; the next run starts when a lane frees up, if budget and pacing allow.'
+                  : 'It starts within seconds if budget, pacing and the run cap allow.',
+            };
+          })
+        ),
       toolSchema: actionSchema(
         'loop_run_now',
         'Make a live loop this loop oversees due now, for example a worker idle with ready tickets (loop_oversee_status shows an idle_with_work alarm). Its budget, pacing and the run cap still apply. One of only two actions you can take on a worker (the other is loop_resume); counts toward the per-run directive cap.'
@@ -250,38 +254,40 @@ export function buildLoopDirectiveTools({
     name: 'loop_resume',
     implementation: () => ({
       toolFn: async value =>
-        asToolResult(async () => {
-          const params = (value ?? {}) as { loopId?: unknown; reason?: unknown };
-          const { overseer, target } = await watchedLoop(params.loopId);
-          const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
-          if (!RESUMABLE.includes(target.status)) {
-            throw new BadRequestError(`loop is ${target.status}; only a needs_you or error loop can be resumed`);
-          }
-          const now = new Date();
-          if (
-            (await loopDirectiveRepository.countActionsSince(
+        asToolResult(() =>
+          serialized(executionId, async () => {
+            const params = (value ?? {}) as { loopId?: unknown; reason?: unknown };
+            const { overseer, target } = await watchedLoop(params.loopId);
+            const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
+            if (!RESUMABLE.includes(target.status)) {
+              throw new BadRequestError(`loop is ${target.status}; only a needs_you or error loop can be resumed`);
+            }
+            const now = new Date();
+            if (
+              (await loopDirectiveRepository.countActionsSince(
+                target.id,
+                'resume',
+                new Date(now.getTime() - RESUME_WINDOW_MS)
+              )) > 0
+            ) {
+              throw new BadRequestError('already resumed in the last 24 h; leave it to the owner');
+            }
+            await checkDirectiveCap();
+            // Conditional on the status read above, so an owner edit landing first wins.
+            const resumed = await loopRepository.updateForUser(
               target.id,
-              'resume',
-              new Date(now.getTime() - RESUME_WINDOW_MS)
-            )) > 0
-          ) {
-            throw new BadRequestError('already resumed in the last 24 h; leave it to the owner');
-          }
-          await checkDirectiveCap();
-          // Conditional on the status read above, so an owner edit landing first wins.
-          const resumed = await loopRepository.updateForUser(
-            target.id,
-            userId,
-            nextStatusPatch(target, 'live', now),
-            target.status
-          );
-          if (!resumed) throw new ConflictError('loop changed while resuming');
-          const was = target.statusReason ? `${target.status}: ${target.statusReason}` : target.status;
-          const logged = await logAction(overseer, target, 'resume', `Resume (was ${was})`, reason);
-          await requestLoopDispatch(target.id, logger);
-          await pushLoopChanged(userId, target.id, logger);
-          return { id: logged.id, loopId: target.id, status: resumed.status, nextRunAt: resumed.nextRunAt };
-        }),
+              userId,
+              nextStatusPatch(target, 'live', now),
+              target.status
+            );
+            if (!resumed) throw new ConflictError('loop changed while resuming');
+            const was = target.statusReason ? `${target.status}: ${target.statusReason}` : target.status;
+            const logged = await logAction(overseer, target, 'resume', `Resume (was ${was})`, reason);
+            await requestLoopDispatch(target.id, logger);
+            await pushLoopChanged(userId, target.id, logger);
+            return { id: logged.id, loopId: target.id, status: resumed.status, nextRunAt: resumed.nextRunAt };
+          })
+        ),
       toolSchema: actionSchema(
         'loop_resume',
         'Set a loop this loop oversees live again after it stopped in needs_you or error, once you believe the cause is fixed. It never resumes a paused loop (owner, budget or credit pause), and only once per worker per 24 h. Its budget and pacing still apply. One of only two actions you can take on a worker (the other is loop_run_now); counts toward the per-run directive cap.'
@@ -383,32 +389,34 @@ export function buildLoopDirectiveTools({
     name: 'loop_directive_issue',
     implementation: () => ({
       toolFn: async value =>
-        asToolResult(async () => {
-          const params = (value ?? {}) as { loopId?: unknown; instruction?: unknown; reason?: unknown };
-          const { overseer, target } = await watchedLoop(params.loopId);
-          const instruction = requiredText('instruction', params.instruction, LOOP_DIRECTIVE_INSTRUCTION_MAX);
-          const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
-          await checkDirectiveCap();
-          // Not made due now: the worker picks it up on its next scheduled run, so its pacing stays predictable.
-          const created = await loopDirectiveRepository.create({
-            loopId: target.id,
-            userId,
-            fromLoopId: overseer.id,
-            fromLoopName: overseer.name,
-            executionId,
-            instruction,
-            reason,
-            state: 'open',
-            replies: [],
-          } as Omit<ILoopDirective, 'id' | 'createdAt' | 'updatedAt'>);
-          // A worker backed off for idling has news now: back to its plain interval (still not due now).
-          // Best effort: the directive exists, so a failure here must not make the agent retry and duplicate it.
-          await loopRepository
-            .endBackoff(target.id, new Date(Date.now() + target.intervalMinutes * 60_000))
-            .catch(() => undefined);
-          await pushLoopChanged(userId, target.id, logger);
-          return { id: created.id, loopId: target.id, state: created.state };
-        }),
+        asToolResult(() =>
+          serialized(executionId, async () => {
+            const params = (value ?? {}) as { loopId?: unknown; instruction?: unknown; reason?: unknown };
+            const { overseer, target } = await watchedLoop(params.loopId);
+            const instruction = requiredText('instruction', params.instruction, LOOP_DIRECTIVE_INSTRUCTION_MAX);
+            const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
+            await checkDirectiveCap();
+            // Not made due now: the worker picks it up on its next scheduled run, so its pacing stays predictable.
+            const created = await loopDirectiveRepository.create({
+              loopId: target.id,
+              userId,
+              fromLoopId: overseer.id,
+              fromLoopName: overseer.name,
+              executionId,
+              instruction,
+              reason,
+              state: 'open',
+              replies: [],
+            } as Omit<ILoopDirective, 'id' | 'createdAt' | 'updatedAt'>);
+            // A worker backed off for idling has news now: back to its plain interval (still not due now).
+            // Best effort: the directive exists, so a failure here must not make the agent retry and duplicate it.
+            await loopRepository
+              .endBackoff(target.id, new Date(Date.now() + target.intervalMinutes * 60_000))
+              .catch(() => undefined);
+            await pushLoopChanged(userId, target.id, logger);
+            return { id: created.id, loopId: target.id, state: created.state };
+          })
+        ),
       toolSchema: {
         name: 'loop_directive_issue',
         description:
