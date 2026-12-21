@@ -36,6 +36,8 @@ export type CampaignBonus = {
   endsAt: string;
   /** Days after Ends a reader who finished the action in time can still claim. */
   claimGraceDays: number;
+  /** IANA zone Starts/Ends are entered and shown in; the server fills the default for older bonuses. */
+  timeZone: string;
   /** Ends plus claimGraceDays. */
   claimBy: string;
   status: CampaignBonusStatus;
@@ -72,6 +74,7 @@ export type CreateCampaignBonusInput = {
   startsAt?: string;
   endsAt: string;
   claimGraceDays?: number;
+  timeZone?: string;
   title?: string | null;
   blurb?: string | null;
 };

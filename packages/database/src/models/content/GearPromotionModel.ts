@@ -2,6 +2,7 @@ import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model } from 'mongoose';
 import { z } from 'zod';
 import BaseRepository from '@bike4mind/db-core';
+import { isValidTimeZone } from '@bike4mind/common';
 
 export type GearPromotionStatus = 'draft' | 'active' | 'paused' | 'ended';
 
@@ -102,6 +103,8 @@ export interface IGearPromotionDocument extends Document {
   endsAt: Date;
   /** Days after Ends a reader who finished the action inside the window can still claim. Unset: 7. */
   claimGraceDays?: number;
+  /** IANA zone Starts/Ends are entered and shown in. Unset (rows saved before zones): DEFAULT_CAMPAIGN_TIME_ZONE. */
+  timeZone?: string;
   status: GearPromotionStatus;
   title?: string | null;
   /** Card and banner text, e.g. "Finish a voice call of 30 seconds or more by Dec 25." */
@@ -139,6 +142,8 @@ const GearPromotionSchema = new Schema(
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
     claimGraceDays: { type: Number, default: DEFAULT_CLAIM_GRACE_DAYS, min: 0, max: MAX_CLAIM_GRACE_DAYS },
+    // No default: an absent zone marks a legacy row, read as DEFAULT_CAMPAIGN_TIME_ZONE.
+    timeZone: { type: String, maxlength: 64, validate: { validator: isValidTimeZone, message: 'Invalid time zone' } },
     status: { type: String, required: true, enum: ['draft', 'active', 'paused', 'ended'], default: 'draft' },
     title: { type: String, default: null, maxlength: 80 },
     blurb: { type: String, default: null, maxlength: 200 },
