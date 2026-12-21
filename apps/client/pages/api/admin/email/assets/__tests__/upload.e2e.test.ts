@@ -14,6 +14,8 @@ import {
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../../../../packages/database/src/__test__/createMongoServer';
 
+vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
+
 const h = vi.hoisted(() => ({
   validate: vi.fn(),
   findUser: vi.fn(),
@@ -144,7 +146,7 @@ let mongo: MongoMemoryServer;
 beforeAll(async () => {
   mongo = await createMongoServer();
   await mongoose.connect(mongo.getUri());
-}, MONGO_TEST_TIMEOUT_MS);
+});
 
 afterAll(async () => {
   await mongoose.disconnect();
