@@ -56,6 +56,7 @@ describe('uploadEmailAsset', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.upload.mockResolvedValue(undefined);
+    h.deletePermanently.mockResolvedValue(undefined);
     h.findBySha256.mockResolvedValue(null);
     h.create.mockImplementation(async (input: Record<string, unknown>) => ({ _id: 'asset-new', ...input }));
     h.checkImage.mockResolvedValue(undefined);
