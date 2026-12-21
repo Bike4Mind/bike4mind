@@ -9,7 +9,14 @@ import { SandboxNetworkStore } from './SandboxNetworkStore';
 describe('refusedHostsOf', () => {
   it('keeps host names, once each, in ASCII', () => {
     expect(
-      refusedHostsOf(['CDN.Example.com', 'cdn.example.com', 'b\u00fccher.example', '10.0.0.1', 'localhost'])
+      refusedHostsOf([
+        'CDN.Example.com',
+        'cdn.example.com',
+        'b\u00fccher.example',
+        '10.0.0.1',
+        'localhost',
+        '*.example.com',
+      ])
     ).toEqual(['cdn.example.com', 'xn--bcher-kva.example']);
   });
 
