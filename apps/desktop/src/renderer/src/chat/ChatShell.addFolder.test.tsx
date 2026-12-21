@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { act, StrictMode } from 'react';
+import { StrictMode } from 'react';
+import { act } from './lazyPanel.testHelper';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatSessionSummary } from '@shared/chat';

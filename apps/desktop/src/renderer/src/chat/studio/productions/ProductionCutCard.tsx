@@ -10,13 +10,12 @@ import type { ProductionsEditingApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
 import { studioColor, studioPanelSx } from '../design/studioTokens';
 import { PreviewSizeTag } from './outputAspects';
-import { openProduction } from './productionNavigation';
+import { openProduction, PRODUCTION_ASSEMBLE_TOOL_NAME } from './productionNavigation';
 import { PlaybackTransport } from './ProductionWorkspace';
 import TimelinePreview from './TimelinePreview';
 import { usePlaybackClock } from './usePlaybackClock';
 import { useProductionAssets, useProductionEditorState, useTimelineFiles } from './useProductionEditing';
 
-export const PRODUCTION_ASSEMBLE_TOOL_NAME = 'production_assemble';
 const PRODUCTION_ID = /^[a-f0-9]{24}$/i;
 
 export type CutApi = Pick<ProductionsEditingApi, 'editor' | 'asset' | 'onChanged'>;
