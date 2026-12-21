@@ -747,6 +747,46 @@ describe('ChatService queued messages', () => {
       expect(arrivalBell.signal(id).aborted).toBe(false);
     });
 
+    it('rings again at turn start for a typed message still queued behind the entry that started it', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      queue.enqueueAutomatic(id, 'fix the checks', {
+        kind: 'auto-fix',
+        prUrl: 'https://github.com/example/project/pull/1',
+        prNumber: 1,
+        summary: 'Failing checks',
+      });
+      await service.send(id, 'and also this');
+
+      // A final answer: no round boundary, so the automatic entry goes first as a turn of its own.
+      await finishReply(0, 'built');
+      await waitForPost(2);
+
+      expect(queue.list(id).map(message => message.text)).toEqual(['and also this']);
+      expect(arrivalBell.signal(id).aborted).toBe(true);
+      service.stop(id);
+    });
+
+    it('does not ring for an automatic entry, and a turn starting with nothing eligible is unrung', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      queue.enqueueAutomatic(id, 'fix the checks', {
+        kind: 'auto-fix',
+        prUrl: 'https://github.com/example/project/pull/1',
+        prNumber: 1,
+        summary: 'Failing checks',
+      });
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+
+      await finishReply(0, 'built');
+      await waitForPost(2);
+
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      service.stop(id);
+    });
+
     it('does not ring for a message "send now" has already taken', async () => {
       const { id } = await service.createSession();
       await service.send(id, 'build it');

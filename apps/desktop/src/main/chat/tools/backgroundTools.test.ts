@@ -188,7 +188,7 @@ describe('background tools', () => {
   }, 30_000);
 
   describe('a message arriving during the wait', () => {
-    it('ends the wait early, says the process is still running, and leaves the read cursor alone', async () => {
+    it('ends the wait early and says the process is still running', async () => {
       const command = 'echo early-line; sleep 20';
       const started = await startInBackground(command, listed(command));
       const id = /\[([0-9a-f]{8})\]/.exec(started)?.[1] ?? '';
@@ -205,8 +205,6 @@ describe('background tools', () => {
       expect(result).toContain(earlyStopNote(id));
       expect(result).toContain('- running');
       expect(result).not.toContain('still running after waiting');
-      const read = registry.readForModel(id, 'session-a', 8_000);
-      expect(read?.info.status).toBe('running');
     }, 30_000);
 
     it('does not move the cursor: the next read returns what the early stop only showed', async () => {
@@ -288,6 +286,7 @@ describe('background tools', () => {
       );
 
       expect(result).not.toContain('Stopped waiting early');
+      expect(result).toContain('[no new output]');
     }, 30_000);
   });
 
