@@ -97,6 +97,8 @@ export async function publishVoicePlanMetrics(stage: string, now: Date = new Dat
   try {
     const [status, activeCalls] = await Promise.all([
       readVoicePlanMinuteStatus(now),
+      // Same window as a call slot: a realtime hold older than that (it can run to
+      // REALTIME_VOICE_HOLD_SECONDS) is not counted, so this can undercount long realtime calls.
       sessionRepository.countOpenVoiceHolds(new Date(now.getTime() - VOICE_CALL_SLOT_SECONDS * 1000)),
     ]);
     const dimensions = { Stage: stage };

@@ -74,6 +74,7 @@ const handler = adminApi({
   const currentCycle = cyclesBack === 0;
   const [users, activeCalls] = await Promise.all([
     userRepository.findByIds(summary.byUser.map(u => u.userId)),
+    // Holds within a call slot's window, as voiceHoldSweep.ts publishes ActiveCalls; a longer realtime hold is not counted.
     currentCycle
       ? sessionRepository.countOpenVoiceHolds(new Date(Date.now() - VOICE_CALL_SLOT_SECONDS * 1000))
       : Promise.resolve(null),
