@@ -22,9 +22,10 @@ vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
   cacheRepository: { tryIncrementWithinLimitFixedWindow: tryIncrement, deleteByKey },
 }));
 const resolveCustomMcpContext = vi.hoisted(() => vi.fn(async () => h.context));
+const evaluateConnectionPolicy = vi.hoisted(() => vi.fn(() => h.verdict));
 vi.mock('@bike4mind/server-utils/mcpConnections/customMcpAccess', () => ({
   resolveCustomMcpContext,
-  evaluateConnectionPolicy: () => h.verdict,
+  evaluateConnectionPolicy,
 }));
 const invokeRemoteMcp = vi.hoisted(() =>
   vi.fn(async () => ({
@@ -202,6 +203,21 @@ describe('createEmbedMcpToolHost', () => {
     expect(deleteByKey).toHaveBeenCalledWith('embed-mcp-rediscover:c1');
   });
 
+  it('holds the refresh lock for one refresh, not the whole day', async () => {
+    seed('c1', { toolsFetchedAt: undefined });
+    discoverConnectionTools.mockResolvedValue({ connection: h.connections.get('c1'), added: [], changed: [] });
+    await host(['c1']).listConnections('owner-1');
+    expect(tryIncrement).toHaveBeenCalledWith('embed-mcp-rediscover:c1', 1, 15 * 60 * 1000);
+  });
+
+  it('still keeps the stored tools when freeing the lock fails', async () => {
+    seed('c1', { toolsFetchedAt: undefined });
+    discoverConnectionTools.mockRejectedValue(new Error('down'));
+    deleteByKey.mockRejectedValueOnce(new Error('cache down'));
+    const offers = await host(['c1']).listConnections('owner-1');
+    expect(offers[0]!.tools.map(t => t.name)).toEqual(['search']);
+  });
+
   it('omits a connection whose refresh another turn is still running', async () => {
     seed('c1', { toolsFetchedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000) });
     h.claim = false;
@@ -224,6 +240,27 @@ describe('createEmbedMcpToolHost', () => {
     const offers = await host(['c1']).listConnections('owner-1');
     expect(offers[0]!.tools.map(t => t.name)).toEqual(['other']);
     expect(discoverConnectionTools).not.toHaveBeenCalled();
+  });
+
+  it('omits the connection when the re-read finds it gone, turned off or blocked', async () => {
+    seed('c1', { toolsFetchedAt: undefined });
+    const staleDoc = structuredClone(h.connections.get('c1')!);
+    h.claim = false;
+
+    h.connections.delete('c1');
+    repo.findByIdForOwner.mockImplementationOnce(async () => staleDoc);
+    expect(await host(['c1']).listConnections('owner-1')).toEqual([]);
+
+    // Turned off mid-refresh: no longer due, but no longer usable either.
+    seed('c1', { enabled: false });
+    repo.findByIdForOwner.mockImplementationOnce(async () => staleDoc);
+    expect(await host(['c1']).listConnections('owner-1')).toEqual([]);
+
+    seed('c1');
+    repo.findByIdForOwner.mockImplementationOnce(async () => staleDoc);
+    // The stale read passes the policy; the re-read is blocked.
+    evaluateConnectionPolicy.mockReturnValueOnce({ allowed: true }).mockReturnValueOnce({ allowed: false });
+    expect(await host(['c1']).listConnections('owner-1')).toEqual([]);
   });
 
   it('omits a due connection when the refresh lock cannot be checked', async () => {

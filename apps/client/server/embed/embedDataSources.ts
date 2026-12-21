@@ -1,6 +1,5 @@
 import {
   BadRequestError,
-  MCP_TOOLS_REDISCOVERY_TTL_MS,
   EMBED_MAX_DATA_SOURCES,
   isEmbedOfferableTool,
   shouldRediscoverMcpTools,
@@ -51,6 +50,12 @@ const policyAllows = (context: CustomMcpContext, connection: IMcpConnectionDocum
  */
 const embedUsable = (connection: IMcpConnectionDocument) =>
   connection.enabled && connection.status === 'connected' && connection.auth.kind !== 'oauth';
+
+/**
+ * Covers one refresh, not the day: once it succeeds `toolsFetchedAt` stops repeats, and a refresh
+ * killed mid-flight (Lambda timeout, 15 min max) must not hide the connection until the day is over.
+ */
+const REDISCOVER_LOCK_MS = 15 * 60 * 1000;
 
 const requiresApprovalForAll = (context: CustomMcpContext) =>
   context.policies.some(policy => policy.requireApprovalForAll);
@@ -118,17 +123,14 @@ async function rediscoverIfDue(
   const lockKey = `embed-mcp-rediscover:${connection.id}`;
   let claimed = false;
   try {
-    ({ success: claimed } = await cacheRepository.tryIncrementWithinLimitFixedWindow(
-      lockKey,
-      1,
-      MCP_TOOLS_REDISCOVERY_TTL_MS
-    ));
+    ({ success: claimed } = await cacheRepository.tryIncrementWithinLimitFixedWindow(lockKey, 1, REDISCOVER_LOCK_MS));
     if (!claimed) {
       const fresh = await mcpConnectionRepository.findByIdForOwner(connection.id, {
         ownerType: 'user',
         ownerKey: ownerId,
       });
-      return fresh && !shouldRediscoverMcpTools(fresh) ? fresh : null;
+      const done = fresh && !shouldRediscoverMcpTools(fresh) && embedUsable(fresh);
+      return done && policyAllows(context, fresh).allowed ? fresh : null;
     }
     const outcome = await discoverConnectionTools(connection.id, ownerId, { context, embed });
     if (outcome.changed.length > 0 || outcome.added.length > 0) {
