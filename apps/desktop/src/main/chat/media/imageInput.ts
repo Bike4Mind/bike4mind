@@ -124,6 +124,8 @@ export async function resolveAttachedImage(
   if (!Object.values(INPUT_IMAGE_TYPES).includes(attached.mediaType)) {
     throw new Error(`The attached image ${attached.name} is not a PNG, JPEG or WebP image.`);
   }
+  // The stored copy may be downscaled to IMAGE_MAX_EDGE (attachments.ts) for the chat model, so a
+  // result can come out softer than Studio's from the original file.
   return {
     kind: 'attachment',
     name: attached.name,
