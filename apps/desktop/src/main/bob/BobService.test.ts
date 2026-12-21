@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BobApiError, type BobApiClient } from './BobApiClient';
 import type { BobComparisonPoller } from './BobComparisonPoller';
+import type { BobCookies } from './BobCookies';
 import type { BobRunPoller } from './BobRunPoller';
 import { BobService, bobReportFileName, bobWebLink, type BobChooseSaveFile } from './BobService';
 
@@ -12,6 +13,7 @@ function serviceWith(client: Partial<Record<keyof BobApiClient, unknown>> | null
   const payer = vi.fn(async () => ({ organization_id: 'org1' as string | null }));
   const api = client as unknown as BobApiClient | null;
   const service = new BobService({
+    cookies: { clearOnQuit: vi.fn(async () => undefined) } as unknown as BobCookies,
     client: () => api,
     scopeKey: () => scope.key,
     payer,

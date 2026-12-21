@@ -255,7 +255,7 @@ const MCP_OPT_IN_LABELS: Record<string, string> = {
   [ApiKeyScope.WRITE_PROJECTS]:
     'Also create, change, share and delete your projects. The exposure ceiling below limits sharing.',
   [ApiKeyScope.DATALAKE_WRITE]:
-    'Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals',
+    'Also create, change and delete data lakes you can edit and their files, sync the GitHub repos already connected to them, and manage their research: configure it, start runs (uses credits) and decide proposals. The key adds files only to lakes you own, and an add to a lake others can read waits for your approval.',
   [ApiKeyScope.READ_AGENTS]:
     'Also list your agents. With AI chat, the key can run them; a run that needs web or other outbound tools waits for your approval.',
   [ApiKeyScope.BOB_READ]: 'Also read your Bob reports and the runs you have left',
@@ -559,7 +559,9 @@ function NewKeyModal({ open, onClose, onSuccess }: NewKeyModalProps) {
                     size="sm"
                     sx={{ mt: 1, display: 'flex' }}
                     label={
-                      scope === ApiKeyScope.FUNCTIONS_INVOKE ? 'Also call your functions' : 'Also author your functions'
+                      scope === ApiKeyScope.FUNCTIONS_INVOKE
+                        ? 'Also call your functions'
+                        : 'Also write, test, promote and share your functions (each delete waiting for your approval)'
                     }
                     checked={formData.scopes.includes(scope)}
                     onChange={() => toggleScope(scope)}

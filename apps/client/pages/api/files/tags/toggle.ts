@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { respond } from '@server/utils/respond';
@@ -29,6 +30,8 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_SCOPES }).post(
     if (!req.user.id) {
       throw new ForbiddenError('Unauthorized');
     }
+    // Any toggled tag can join a lake (meta-tag or prefix), outside the owner-gated add.
+    refuseMcpKeyLakeJoin(req.apiKeyInfo);
 
     // Toggling a lake's `datalake:*` meta-tag onto a file is a WRITE into that lake, so gate it
     // with the creator/admin check so this path can't inject files into a lake the caller only

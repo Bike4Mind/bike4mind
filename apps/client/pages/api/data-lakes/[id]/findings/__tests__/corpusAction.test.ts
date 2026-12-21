@@ -69,15 +69,16 @@ vi.mock('@server/dataLakes/lakeConfigAuditPrincipal', () => ({
   lakeConfigAuditPrincipal: h.lakeConfigAuditPrincipal,
 }));
 
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 import handler from '../[findingId]/corpus-action';
 
-const invoke = (body: Record<string, unknown>) => {
+const invoke = (body: Record<string, unknown>, apiKeyInfo?: Record<string, unknown>) => {
   const json = vi.fn();
   const res = { json, status: vi.fn(() => ({ json })) };
   return {
     json,
     done: (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(
-      { method: 'POST', query: { id: 'lake1', findingId: 'f1' }, body, user: { id: 'curator-1' } },
+      { method: 'POST', query: { id: 'lake1', findingId: 'f1' }, body, user: { id: 'curator-1' }, apiKeyInfo },
       res
     ),
   };
@@ -158,6 +159,23 @@ describe('POST /api/data-lakes/[id]/findings/[findingId]/corpus-action (#3046)',
       expect.objectContaining({ action: 'retag', tags: [] }),
       expect.anything()
     );
+  });
+});
+
+describe('corpus-action for an MCP key', () => {
+  const mcpKey = { keyId: 'k', exposureCeiling: 'private' };
+
+  it('refuses a retag before the service', async () => {
+    await expect(invoke({ action: 'retag', fabFileId: 'a', tags: ['acme:legal'] }, mcpKey).done).rejects.toMatchObject({
+      statusCode: 403,
+      message: MCP_KEY_LAKE_JOIN_REFUSED,
+    });
+    expect(h.applyCorpusAction).not.toHaveBeenCalled();
+  });
+
+  it('still lets it merge', async () => {
+    await invoke({ action: 'merge', keepFabFileId: 'a', retireFabFileIds: ['b'] }, mcpKey).done;
+    expect(h.applyCorpusAction).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
@@ -45,6 +46,8 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_SCOPES })
       if (!req.user.id) {
         throw new ForbiddenError('Unauthorized');
       }
+      // A renamed tag can join every file carrying it to a lake by prefix, outside the owner-gated add.
+      refuseMcpKeyLakeJoin(req.apiKeyInfo);
 
       const result = await tagService.update(
         req.user.id,

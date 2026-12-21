@@ -25,7 +25,7 @@ const AquariumView = sceneView(AQUARIUM_SCENE);
 
 /**
  * Each view's component, keyed by id so a new id in ORCHESTRATOR_VIEWS fails to compile until it has one
- * (its menu entry is ORCHESTRATOR_VIEW_INFO in ViewSwitcher). Kept out of the stage so the stage does not
+ * (its menu entry is ORCHESTRATOR_VIEW_INFO in viewInfo). Kept out of the stage so the stage does not
  * import the views.
  */
 export const ORCHESTRATOR_VIEW_COMPONENTS: Record<OrchestratorViewId, ComponentType<OrchestratorViewProps>> = {

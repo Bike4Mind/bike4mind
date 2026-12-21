@@ -374,6 +374,8 @@ const HOT_ROUTES: Array<[string, string[], FirstUseAllowance[]?]> = [
   ['apps/client/pages/api/voice/realtime/sessions.ts', []],
   // Saving each exchange of a realtime voice call, once per turn while the call runs.
   ['apps/client/pages/api/voice/realtime/sessions/[id]/turns.ts', []],
+  // The caller's memory for a realtime voice call: a lookup waits on it while the caller listens to silence.
+  ['apps/client/pages/api/voice/realtime/memory.ts', []],
   // Shared modules that many routes import for one helper: the pinned fetch and the LLM backends load at first use.
   ['packages/server-utils/src/utils/ssrfProtection.ts', []],
   ['packages/server-utils/src/services/operationsModelService.ts', []],

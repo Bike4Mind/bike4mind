@@ -6,8 +6,8 @@ import { ORCHESTRATOR_VIEWS } from './orchestratorPrefs';
 import { singlePaneLayout, type OrchestratorLayout } from './orchestratorLayout';
 import { createThemedMount, el, query } from './testUtils';
 import { ORCHESTRATOR_VIEW_COMPONENTS } from './viewRegistry';
+import { ORCHESTRATOR_VIEW_INFO } from './viewInfo';
 import {
-  ORCHESTRATOR_VIEW_INFO,
   ViewSwitcher,
   RESET_LAYOUT,
   fitMenuToViewport,

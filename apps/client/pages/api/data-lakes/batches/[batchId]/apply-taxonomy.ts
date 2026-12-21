@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { baseApi } from '@server/middlewares/baseApi';
 import { DATA_LAKE_WRITE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
@@ -29,6 +30,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
   .post(async (req: Request, res) => {
     const { batchId } = req.query as { batchId: string };
     const data = ApplyTaxonomyRequestInput.parse(req.body);
+    refuseMcpKeyLakeJoin(req.apiKeyInfo);
 
     const ctx = await toAccessContext(req);
     const result = await dataLakeService.applyTaxonomySuggestions(

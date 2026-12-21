@@ -283,6 +283,15 @@ export const IPC_CHANNELS = {
   bobHistory: 'bob:history',
   bobUpdateRun: 'bob:update-run',
   bobDeleteRun: 'bob:delete-run',
+  /** Bob's own signed-in jar, separate from the browser pane's. Counts and hosts only; see @shared/browserCookies. */
+  bobCookiesState: 'bob:cookies-state',
+  bobCookiesProfiles: 'bob:cookies-profiles',
+  bobCookiesHosts: 'bob:cookies-hosts',
+  /** The one Bob call that prompts the Keychain and writes to the jar. */
+  bobCookiesImport: 'bob:cookies-import',
+  bobCookiesForget: 'bob:cookies-forget',
+  bobCookiesClear: 'bob:cookies-clear',
+  bobCookiesUsesImported: 'bob:cookies-uses-imported',
   /** main -> renderer push of a watched run's progress. */
   bobRunChanged: 'bob:run-changed',
   bobComparisonChanged: 'bob:comparison-changed',

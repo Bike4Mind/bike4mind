@@ -64,6 +64,8 @@ vi.mock('@bike4mind/db-core', async importOriginal => ({
 }));
 vi.mock('@bike4mind/services', () => ({ dataLakeService: { createDataLake: h.createDataLake } }));
 
+import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 import '../index';
 
 const makeRes = () => ({ json: vi.fn(), status: vi.fn().mockReturnThis() });
@@ -97,5 +99,30 @@ describe('POST /api/data-lakes - gate fields need datalake:share', () => {
     await post(null, { requiredUserTag: 'team-a' });
     await post(['datalake:write']);
     expect(h.createDataLake).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('POST /api/data-lakes - an MCP key and an org lake prefix', () => {
+  const mcpPost = () =>
+    h.captured.post!(
+      {
+        user: { id: 'owner-1' },
+        apiKeyInfo: { keyId: 'key-1', scopes: ['datalake:write'], exposureCeiling: 'private' },
+        body: { name: 'Lake', slug: 'lake', fileTagPrefix: 'lk:' },
+        logger: console,
+      },
+      makeRes()
+    );
+
+  it('refuses a prefixed org lake before the plan gate or the create', async () => {
+    vi.mocked(resolveActiveOrg).mockResolvedValueOnce('org-1');
+    await expect(mcpPost()).rejects.toMatchObject({ statusCode: 403, message: MCP_KEY_LAKE_JOIN_REFUSED });
+    expect(h.assertLakePlanAllowed).not.toHaveBeenCalled();
+    expect(h.createDataLake).not.toHaveBeenCalled();
+  });
+
+  it('still creates a personal prefixed lake', async () => {
+    await mcpPost();
+    expect(h.createDataLake).toHaveBeenCalledTimes(1);
   });
 });

@@ -186,6 +186,72 @@ describe('reading shell text as bash does', () => {
     });
   });
 
+  describe('a line continuation in the program word', () => {
+    // bash removes the backslash-newline and runs the next line's word as the program; the parse is not relied on.
+    it.each([
+      ['Bash(git push:*)', 'x=1 \\\ngit push --force origin main'],
+      ['Bash(git push:*)', '2>/dev/null \\\ngit push --force origin main'],
+      ['Bash(git push:*)', 'x=1 y=2 \\\ngit push --force origin main'],
+      ['Bash(git push:*)', 'x=1 g\\\nit push --force origin main'],
+      ['Bash(git push:*)', 'g\\\nit push --force origin main'],
+      ['Bash(k1:*)', 'x=1 \\\nk1'],
+      ['Bash(k1:*)', '>out.txt \\\nk1'],
+      ['Bash(k1:*)', 'x=1 \\\r\nk1'],
+      ['Bash(k1:*)', 'echo a; x=1 \\\nk1'],
+      ['Bash(echo:*)', 'echo $(x=1 \\\nk1)'],
+    ])('is read as unreadable, and %s does not cover %j', async (rule, command) => {
+      await unreadable(command);
+      expect(await decision(ruleSet([[rule, 'allow']]), command)).not.toBe('allow');
+    });
+
+    it.each([
+      'echo a \\\nb',
+      'x=1 git \\\nstatus',
+      'x="a\\\nb" git status',
+      "x='a\\\nb' git status",
+      'x=1 git status \\\n  --short',
+      'x=$(echo a \\\nb) git status',
+    ])('keeps reading a continuation outside the program word: %j', async command => {
+      expect(await scan(command)).not.toBeNull();
+    });
+
+    it('matches bash: the word after the continuation runs as the program', () => {
+      const run = spawnSync('/bin/bash', ['-c', 'x=1 \\\necho ran-program'], { encoding: 'utf8' });
+      expect(run.stdout.trim()).toBe('ran-program');
+    });
+  });
+
+  describe('an assignment value that ends in an escaped blank before a newline', () => {
+    // bash reads the backslash as escaping the blank, so the newline ends the assignment and the next line runs.
+    it.each([
+      'x=\\ \nk1',
+      'x=\\\t\nk1',
+      'x=\\\f\nk1',
+      'x=\\\v\nk1',
+      'y=2 x=\\ \nk1',
+      'export x=\\ \nk1',
+      'export y=2 x=\\ \nk1',
+      'x=\\ \ngit push --force origin main',
+      'echo a; x=\\ \nk1',
+    ])('is read as unreadable, and Bash(k1:*) does not cover %j', async command => {
+      await unreadable(command);
+      expect(await decision(ruleSet([['Bash(k1:*)', 'allow']]), command)).not.toBe('allow');
+    });
+
+    it.each(['x=a\\ \nk1', 'echo x=\\ \nk1', 'x=a\\\t\nk1'])(
+      'keeps reading the next line as its own command: %j',
+      async command => {
+        const result = await scan(command);
+        expect(result?.commands.map(entry => entry.words)).toContain('k1');
+      }
+    );
+
+    it('matches bash: the next line runs as its own command', () => {
+      const run = spawnSync('/bin/bash', ['-c', 'k1(){ echo ran-k1; }\nx=\\ \nk1'], { encoding: 'utf8' });
+      expect(run.stdout.trim()).toBe('ran-k1');
+    });
+  });
+
   describe('a line continuation in a here-doc body', () => {
     it.each([
       ['Bash(cat:*)', 'cat <<EOF\n$\\\n(git push --force)\nEOF'],

@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { baseApi } from '@server/middlewares/baseApi';
 import { DATA_LAKE_WRITE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
@@ -187,6 +188,7 @@ async function parkConnectionIfFolderGone(
 const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
   .use(requireFeatureEnabled('EnableDataLakes'))
   .post(async (req: Request, res) => {
+    refuseMcpKeyLakeJoin(req.apiKeyInfo);
     const { dataLakeId, driveFolderId, folderName } = Body.parse(req.body);
     if (!isValidDriveFolderId(driveFolderId)) {
       throw new BadRequestError('driveFolderId is not a valid Drive folder id');

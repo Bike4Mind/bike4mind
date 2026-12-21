@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /**
  * Importing the user's own Chrome cookies into the agent's browser, per site.
  *
@@ -23,6 +25,15 @@
  * what decide the scope.
  */
 export const MAX_IMPORT_SITES = 5_000;
+
+const cookieHostSchema = z.string().trim().min(1).max(253);
+export const chromeProfileDirSchema = z.string().max(256);
+export const cookieImportRequestSchema = z
+  .object({ profileDir: chromeProfileDirSchema, hosts: z.array(cookieHostSchema).min(1).max(MAX_IMPORT_SITES) })
+  .strict();
+export const cookieProfileRequestSchema = z.object({ profileDir: chromeProfileDirSchema }).strict();
+export const cookieHostRequestSchema = z.object({ host: cookieHostSchema }).strict();
+export const cookieUrlRequestSchema = z.object({ url: z.string().trim().min(1).max(2048) }).strict();
 
 export const COOKIE_RETENTION_MODES = ['until-quit', 'shared', 'per-session'] as const;
 export type CookieRetention = (typeof COOKIE_RETENTION_MODES)[number];

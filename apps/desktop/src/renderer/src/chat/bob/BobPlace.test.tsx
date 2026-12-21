@@ -68,6 +68,9 @@ const run = (extra: Partial<BobRun> = {}): BobRun => ({
 function fakeApi(overrides: Partial<BobApi> = {}) {
   const listeners = new Set<(event: BobRunChangedEvent) => void>();
   const api: BobApi = {
+    cookies: {
+      state: vi.fn(async () => ({ ok: false, kind: 'failed', error: 'none' })),
+    } as unknown as BobApi['cookies'],
     availability: vi.fn(async () => 'available' as const),
     start: vi.fn<BobApi['start']>(async () => ({ ok: true, runId: RUN_ID })),
     read: vi.fn<BobApi['read']>(async () => ({ ok: true, run: run() })),
