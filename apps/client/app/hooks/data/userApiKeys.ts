@@ -97,6 +97,8 @@ export interface UpdateEmbedKeyRequest {
   agentId?: string;
   allowedOrigins?: string[];
   branding?: IEmbedBranding;
+  /** Custom MCP connection ids; `[]` clears. Only the key's creator may set them. */
+  dataSources?: string[];
 }
 
 /** What the PATCH route returns - mirrors the service's `UpdateEmbedKeyResult`, not the full key document. */

@@ -12,6 +12,7 @@ import {
   Autocomplete,
   Box,
   Button,
+  Checkbox,
   Chip,
   ChipDelete,
   DialogContent,
@@ -40,9 +41,12 @@ import {
   IEmbedBranding,
   IOrganizationDocument,
   IUserApiKeyDocument,
+  isEmbedOfferableTool,
   parseEmbedOrigin,
   WithId,
+  type IMcpConnectionPublic,
 } from '@bike4mind/common';
+import { useMcpConnections } from '@client/app/hooks/data/mcpConnections';
 import { coerceToOrigin } from '@client/app/components/common/EmbedAllowlistEditor';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
@@ -297,6 +301,88 @@ function EmbedKeyFormFields({
   );
 }
 
+const EMBED_MAX_DATA_SOURCES = 3;
+
+/**
+ * The key creator's own custom connectors the bubble may read from (at most 3). Counts only tools a
+ * visitor may trigger (isEmbedOfferableTool, without the org's approve-everything rule, which the
+ * save re-checks). Anyone else configuring the key sees a read-only count.
+ */
+function EmbedDataSourcesField({
+  value,
+  onChange,
+  editable,
+}: {
+  value: string[];
+  onChange: (ids: string[]) => void;
+  editable: boolean;
+}) {
+  const { data } = useMcpConnections({ enabled: editable });
+  if (!editable) {
+    return (
+      <FormControl>
+        <FormLabel>Data sources</FormLabel>
+        <Typography level="body-sm" data-testid="embed-key-data-sources-readonly">
+          {value.length === 0 ? 'None' : `${value.length} connected`}. Only the key&apos;s creator can change them.
+        </Typography>
+      </FormControl>
+    );
+  }
+  const own = (data ?? []).filter((c): c is IMcpConnectionPublic => c.ownerType === 'user');
+  const missing = value.filter(id => !own.some(c => c.id === id));
+  const toggle = (id: string, checked: boolean) =>
+    onChange(checked ? [...value, id] : value.filter(other => other !== id));
+  return (
+    <FormControl>
+      <FormLabel>Data sources</FormLabel>
+      <Stack sx={{ gap: 1 }}>
+        {own.length === 0 && missing.length === 0 && (
+          <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }}>
+            You have no connectors yet. Add one under Connectors first.
+          </Typography>
+        )}
+        {own.map(connection => {
+          const checked = value.includes(connection.id);
+          const offerable = connection.tools.filter(tool => isEmbedOfferableTool(tool, false)).length;
+          const needsReview = connection.tools.some(tool => tool.state === 'pending_review');
+          return (
+            <Stack key={connection.id} direction="row" sx={{ alignItems: 'center', gap: 1 }}>
+              <Checkbox
+                label={connection.displayName}
+                checked={checked}
+                disabled={!checked && (value.length >= EMBED_MAX_DATA_SOURCES || offerable === 0)}
+                onChange={event => toggle(connection.id, event.target.checked)}
+                slotProps={{ input: { 'data-testid': `embed-key-data-source-${connection.id}` } as object }}
+              />
+              <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+                {offerable === 1 ? '1 read-only tool' : `${offerable} read-only tools`}
+              </Typography>
+              {needsReview && (
+                <Chip size="sm" color="warning" variant="soft">
+                  Needs review
+                </Chip>
+              )}
+            </Stack>
+          );
+        })}
+        {missing.map(id => (
+          <Checkbox
+            key={id}
+            label="Missing connector"
+            checked
+            onChange={() => toggle(id, false)}
+            slotProps={{ input: { 'data-testid': `embed-key-data-source-${id}` } as object }}
+          />
+        ))}
+        <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+          Up to {EMBED_MAX_DATA_SOURCES}. Visitors get only reviewed, read-only tools that never ask for approval. Your
+          organization must allow the connector&apos;s host.
+        </Typography>
+      </Stack>
+    </FormControl>
+  );
+}
+
 const emptyForm = (): EmbedKeyFormState => ({ agentId: '', allowedOrigins: [], branding: {} });
 
 const orgOwnerHint = 'The organization that owns and is billed for this key.';
@@ -539,6 +625,8 @@ function ConfigureEmbedKeyModal({ embedKey, onClose }: { embedKey: IUserApiKeyDo
         }
       : emptyForm()
   );
+  const [dataSources, setDataSources] = useState<string[]>(() => embedKey?.dataSources ?? []);
+  const { currentUser } = useUser();
 
   const updateMutation = useUpdateEmbedKey({
     onSuccess: () => {
@@ -560,8 +648,14 @@ function ConfigureEmbedKeyModal({ embedKey, onClose }: { embedKey: IUserApiKeyDo
     }
     const nextBranding = normalizeBranding(form.branding);
     if (!sameBranding(nextBranding, embedKey.branding)) request.branding = nextBranding ?? {};
+    if (!sameOrigins(dataSources, embedKey.dataSources ?? [])) request.dataSources = dataSources;
 
-    if (request.agentId === undefined && request.allowedOrigins === undefined && request.branding === undefined) {
+    if (
+      request.agentId === undefined &&
+      request.allowedOrigins === undefined &&
+      request.branding === undefined &&
+      request.dataSources === undefined
+    ) {
       onClose();
       return;
     }
@@ -580,6 +674,11 @@ function ConfigureEmbedKeyModal({ embedKey, onClose }: { embedKey: IUserApiKeyDo
         </Typography>
 
         <EmbedKeyFormFields form={form} onChange={setForm} ownerHasWhitelabel={embedKey.ownerHasWhitelabel ?? false} />
+        <EmbedDataSourcesField
+          value={dataSources}
+          onChange={setDataSources}
+          editable={!!currentUser && currentUser.id === embedKey.userId}
+        />
       </DialogContent>
       <AdminDialogFooter>
         <Button variant="plain" color="neutral" onClick={onClose} data-testid="embed-key-configure-cancel-btn">
