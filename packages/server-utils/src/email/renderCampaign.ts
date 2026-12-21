@@ -1,15 +1,18 @@
-import { subscriberRepository, userRepository } from '@bike4mind/database';
-import type { EmailComputedVariable, IEmailTemplate } from '@bike4mind/common';
+import { subscriberRepository } from '@bike4mind/database/models/auth/SubscriberModel';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import type { EmailComputedVariable, EmailWebVersionSnapshot, IEmailTemplate } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { escapeHtml } from '../utils/mailer/emailHelpers';
 import { htmlToText } from '../utils/mailer/htmlToText';
 import { wrapLinksForTracking } from '../utils/mailer/trackedLinks';
 import { campaignUnsubscribePageUrl } from './campaignUnsubscribe';
+import { campaignPreferencesSettingsUrl, campaignWebVersionUrl } from './campaignWebVersion';
 import { resolveUnknownGearLinks } from '../gearPromotions/campaignPools';
 import { campaignSubjectSource } from './campaignContent';
 
 // The campaign render shared by the send worker (apps/workers emailBatch) and the admin preview route
-// (apps/client pages/api/admin/email/jobs/[id]/preview-for-user), so a preview shows what is sent.
+// (apps/client pages/api/admin/email/jobs/[id]/preview-for-user), so a preview shows what is sent. The public
+// web version (apps/client pages/api/email/view/[token]) renders the same content without recipient data.
 
 /** Stands in for the per-attempt token when nothing is being sent; a real send always has its own. */
 export const PREVIEW_TRACKING_TOKEN = 'preview-token';
@@ -41,7 +44,13 @@ export function jobVariablesToRecord(
 type CampaignJob = {
   variables?: Map<string, string> | Record<string, string> | null;
   computedVariables?: EmailComputedVariable[] | null;
+  webVersionToken?: string | null;
 };
+
+/** '' for a job without a token (created before web versions, and not sent since), so the link is empty, not broken. */
+export function webVersionUrlFor(baseUrl: string, token: string | null | undefined): string {
+  return token ? campaignWebVersionUrl(baseUrl, token) : '';
+}
 
 /** 'YYYY-MM-DD HH:mm UTC', with no locale, so every recipient and the preview read the same value. */
 export function formatCampaignUtc(date: Date): string {
@@ -89,24 +98,29 @@ export function buildCampaignVariables(params: {
 }
 
 /**
- * Substitutes variables into the subject, HTML and text, with no tracking. {{unsubscribeUrl}} and
- * {{preferencesUrl}} go in first, so a variable of either name (or a value containing one) cannot replace them.
+ * Substitutes variables into the subject, HTML and text, with no tracking. {{unsubscribeUrl}},
+ * {{preferencesUrl}} and {{webVersionUrl}} go in first, so a variable of any of those names (or a value
+ * containing one) cannot replace them.
  */
 export function personalizeCampaignContent(params: {
   template: CampaignTemplate;
   subjectOverride?: string;
   variables: Record<string, string>;
   unsubscribeUrl: string;
+  webVersionUrl?: string;
   /** When set, a {{gearLink:<key>}} naming no bonus on the campaign points at this app's Gears page. */
   baseUrl?: string;
 }): RenderedCampaign {
-  const { template, variables, unsubscribeUrl, baseUrl } = params;
+  const { template, variables, unsubscribeUrl, webVersionUrl = '', baseUrl } = params;
 
   // Function replacers, not string replacements: a string replacement expands `$&`, `$1`, etc. in the
   // value, splicing raw template text into the output (and, in HTML, past escapeHtml).
   const substitute = (source: string, encode: (value: string) => string) => {
     const encodedUrl = encode(unsubscribeUrl);
-    let out = source.replace(/{{unsubscribeUrl}}|{{preferencesUrl}}/g, () => encodedUrl);
+    const encodedWebVersionUrl = encode(webVersionUrl);
+    let out = source
+      .replace(/{{unsubscribeUrl}}|{{preferencesUrl}}/g, () => encodedUrl)
+      .replace(/{{webVersionUrl}}/g, () => encodedWebVersionUrl);
     for (const [key, value] of Object.entries(variables)) {
       const encoded = encode(value);
       out = out.replace(new RegExp(`{{${escapeRegex(key)}}}`, 'g'), () => encoded);
@@ -140,12 +154,14 @@ export function renderCampaignEmail(params: {
   variables: Record<string, string>;
   trackingToken: string;
   baseUrl: string;
+  webVersionToken?: string | null;
 }): RenderedCampaign {
   const { trackingToken, baseUrl } = params;
   const personalized = personalizeCampaignContent({
     ...params,
     // The page is also the preferences page.
     unsubscribeUrl: campaignUnsubscribePageUrl(baseUrl, trackingToken),
+    webVersionUrl: webVersionUrlFor(baseUrl, params.webVersionToken),
   });
 
   if (trackingToken === PREVIEW_TRACKING_TOKEN) return personalized;
@@ -210,6 +226,73 @@ export async function renderCampaignForRecipient(params: {
     subjectOverride: job.subject ?? undefined,
     variables,
     trackingToken,
+    baseUrl,
+    webVersionToken: job.webVersionToken,
+  });
+}
+
+/** Stand-ins for the per-recipient values on the public web version, which no single recipient owns. */
+export function buildWebVersionVariables(params: {
+  job: CampaignJob;
+  sentAt: Date;
+  /** The campaign's bonus links and deadlines, as the send passes them to buildCampaignVariables. */
+  gearLinks?: Record<string, string>;
+  bonusDeadlines?: Record<string, string>;
+}): Record<string, string> {
+  const { job, sentAt } = params;
+  return {
+    ...params.gearLinks,
+    ...jobVariablesToRecord(job.variables),
+    ...computeJobVariables(job.computedVariables, sentAt),
+    ...params.bonusDeadlines,
+    recipientEmail: '',
+    userEmail: '',
+    userName: 'there',
+    userFirstName: 'there',
+    appName: process.env.APP_NAME || '',
+    date: sentAt.toLocaleDateString(),
+  };
+}
+
+/**
+ * Freezes what a real send renders from (template, subject and the de-personalised variables at the send's
+ * anchor), so later edits to the template or job, and later test sends, do not change the web version.
+ */
+export function buildWebVersionSnapshot(params: {
+  job: CampaignJob & { subject?: string | null };
+  template: CampaignTemplate;
+  sentAt: Date;
+  gearLinks?: Record<string, string>;
+  bonusDeadlines?: Record<string, string>;
+}): EmailWebVersionSnapshot {
+  const { job, template, sentAt, gearLinks, bonusDeadlines } = params;
+  return {
+    subject: campaignSubjectSource(job.subject, template.subject),
+    htmlContent: template.htmlContent,
+    ...(template.textContent ? { textContent: template.textContent } : {}),
+    ...(template.preheader ? { preheader: template.preheader } : {}),
+    variables: buildWebVersionVariables({ job, sentAt, gearLinks, bonusDeadlines }),
+    sentAt,
+  };
+}
+
+/**
+ * The campaign as anyone with its web version link sees it: no recipient data, no open pixel or click
+ * tracking, and the unsubscribe and preferences links point at the signed-in email preferences.
+ */
+export function renderCampaignWebVersion(params: {
+  snapshot: Pick<EmailWebVersionSnapshot, 'subject' | 'htmlContent' | 'textContent' | 'preheader'> & {
+    variables?: Map<string, string> | Record<string, string> | null;
+  };
+  webVersionToken?: string | null;
+  baseUrl: string;
+}): RenderedCampaign {
+  const { snapshot, baseUrl } = params;
+  return personalizeCampaignContent({
+    template: snapshot,
+    variables: jobVariablesToRecord(snapshot.variables),
+    unsubscribeUrl: campaignPreferencesSettingsUrl(baseUrl),
+    webVersionUrl: webVersionUrlFor(baseUrl, params.webVersionToken),
     baseUrl,
   });
 }

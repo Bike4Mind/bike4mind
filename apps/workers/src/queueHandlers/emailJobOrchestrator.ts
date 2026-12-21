@@ -14,6 +14,8 @@ import {
   type EmailRecipient,
 } from '@bike4mind/server-utils/email/emailRecipients';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
+import { buildWebVersionSnapshot } from '@bike4mind/server-utils/email/renderCampaign';
+import { campaignBonusVariables } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import { dedupeTestRecipients } from './emailTestRecipients';
 import { SQSClient, SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { Resource } from 'sst';
@@ -46,6 +48,7 @@ export type Recipient = EmailRecipient;
 interface SendAttemptOptions {
   isTestEmail: boolean;
   testSubjectIndicator: boolean;
+  isStaffOnly: boolean;
   sentBy?: string;
 }
 
@@ -98,6 +101,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   });
 
   try {
+    // A job created before web versions gets its token here, before the batch worker renders {{webVersionUrl}}.
+    if (!job.webVersionToken) await emailJobRepository.ensureWebVersionToken(jobId);
+
     // 4. Build recipient list based on payload options
     let recipients: Recipient[];
 
@@ -173,10 +179,29 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       return;
     }
 
+    // The public web version shows the first run that reaches real, non-staff recipients, frozen at its anchor.
+    if (!testMode && !audienceFreeTest && !staffOnly) {
+      const appUrl = process.env.APP_URL;
+      const bonus = appUrl
+        ? await campaignBonusVariables({ channel: 'email', id: jobId }, appUrl)
+        : { gearLinks: {}, deadlines: {} };
+      await emailJobRepository.saveWebVersionSnapshot(
+        jobId,
+        buildWebVersionSnapshot({
+          job,
+          template,
+          sentAt: job.startedAt ?? new Date(),
+          gearLinks: bonus.gearLinks,
+          bonusDeadlines: bonus.deadlines,
+        })
+      );
+    }
+
     // 6. Create send attempts with test mode info
     const attempts = await createSendAttempts(jobId, eligibleRecipients, {
       isTestEmail: testMode || false,
       testSubjectIndicator: testSubjectIndicator || false,
+      isStaffOnly: staffOnly ?? false,
       sentBy: triggeredBy,
     });
     logger.info(`Created ${attempts.length} send attempts`);
@@ -290,6 +315,7 @@ async function createSendAttempts(
       isTestEmail: recipient.isTestEmail || options.isTestEmail,
       originalRecipient: recipient.originalRecipient,
       testSubjectIndicator: options.testSubjectIndicator,
+      isStaffOnly: options.isStaffOnly,
       sentBy: options.sentBy,
     });
     attempts.push({ id: attempt.id });

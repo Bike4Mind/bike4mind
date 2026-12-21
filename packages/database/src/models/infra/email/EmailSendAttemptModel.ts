@@ -47,6 +47,7 @@ const EmailSendAttemptSchema = new Schema<IEmailSendAttemptDocument, IEmailSendA
     isTestEmail: { type: Boolean, default: false },
     originalRecipient: { type: String },
     testSubjectIndicator: { type: Boolean },
+    isStaffOnly: { type: Boolean, default: false },
     // Send metadata
     sentBy: { type: String },
     renderedSubject: { type: String },
@@ -126,6 +127,20 @@ export class EmailSendAttemptRepository
     const delivered = await this.model.exists({
       jobId,
       isTestEmail: { $ne: true },
+      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
+    });
+    return delivered !== null;
+  }
+
+  /**
+   * hasDeliveredToRealRecipients, minus staff-only runs: whether the campaign reached anyone outside staff.
+   * A missing marker counts as non-staff; see the web version route for why that is safe.
+   */
+  async hasDeliveredToPublicRecipients(jobId: string): Promise<boolean> {
+    const delivered = await this.model.exists({
+      jobId,
+      isTestEmail: { $ne: true },
+      isStaffOnly: { $ne: true },
       status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
     });
     return delivered !== null;

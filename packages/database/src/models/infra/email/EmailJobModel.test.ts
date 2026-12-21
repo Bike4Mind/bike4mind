@@ -295,3 +295,47 @@ describe('EmailJobRepository.hasLiveJobForTemplate', () => {
     expect(await emailJobRepository.hasLiveJobForTemplate('tpl-2')).toBe(false);
   });
 });
+
+describe('EmailJob web version token', () => {
+  it('gives each new job its own 128-bit base64url token', async () => {
+    const first = await createJob(EmailJobStatus.DRAFT);
+    const second = await createJob(EmailJobStatus.DRAFT);
+
+    expect(first.webVersionToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(second.webVersionToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(first.webVersionToken).not.toBe(second.webVersionToken);
+    expect((await EmailJob.findById(first.id).lean())?.webVersionToken).toBe(first.webVersionToken);
+  });
+
+  it('rejects a second job with the same token', async () => {
+    const first = await createJob(EmailJobStatus.DRAFT);
+    await EmailJob.init();
+
+    await expect(
+      EmailJob.create({
+        name: 'Dup',
+        templateId: 'tpl-1',
+        category: EmailCategory.MARKETING,
+        createdBy: 'admin-1',
+        webVersionToken: first.webVersionToken,
+      })
+    ).rejects.toThrow(/duplicate key/);
+  });
+
+  it('reads a job created before tokens without inventing one, and ensureWebVersionToken stores one once', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    await EmailJob.collection.updateOne({ _id: job._id }, { $unset: { webVersionToken: '' } });
+
+    expect((await emailJobRepository.findById(job.id))?.webVersionToken).toBeUndefined();
+
+    const token = await emailJobRepository.ensureWebVersionToken(job.id);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(await emailJobRepository.ensureWebVersionToken(job.id)).toBe(token);
+    expect((await emailJobRepository.findByWebVersionToken(token!))?.id).toBe(job.id);
+  });
+
+  it('finds nothing for an unknown token', async () => {
+    await createJob(EmailJobStatus.DRAFT);
+    expect(await emailJobRepository.findByWebVersionToken('ZZZZZZZZZZZZZZZZZZZZZZ')).toBeNull();
+  });
+});

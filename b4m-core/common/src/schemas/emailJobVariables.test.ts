@@ -24,6 +24,7 @@ describe('emailJobVariablesSchema', () => {
     'preferencesUrl',
     'bonusEndsAt',
     'bonusClaimBy',
+    'webVersionUrl',
   ])('rejects the reserved key %j', key => {
     expect(emailJobVariablesSchema.safeParse({ [key]: 'v' }).success).toBe(false);
     expect(emailComputedVariablesSchema.safeParse([{ key, kind: 'offerEndsAt', offsetHours: 1 }]).success).toBe(false);

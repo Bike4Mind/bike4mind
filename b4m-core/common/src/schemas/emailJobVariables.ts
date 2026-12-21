@@ -16,6 +16,7 @@ export const RESERVED_EMAIL_VARIABLE_KEYS: readonly string[] = [
   'date',
   'unsubscribeUrl',
   'preferencesUrl',
+  'webVersionUrl',
   'bonusEndsAt',
   'bonusClaimBy',
 ];

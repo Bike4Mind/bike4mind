@@ -44,6 +44,7 @@ const handler = adminApi({
       date: new Date().toLocaleDateString(),
     },
     unsubscribeUrl: '#unsubscribe-test',
+    webVersionUrl: '#web-version-test',
   });
 
   // Add test indicator to subject

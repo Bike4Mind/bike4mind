@@ -51,6 +51,8 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: sendMocks.findUserById },
   subscriberRepository: { findById: vi.fn() },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: sendMocks.findUserById } }));
+vi.mock('@bike4mind/database/models/auth/SubscriberModel', () => ({ subscriberRepository: { findById: vi.fn() } }));
 
 // The real queuedMailer runs: the event bus is the seam, and the SMTP mailer must stay untouched.
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
@@ -263,6 +265,30 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1">Preferences');
     expect(untracked.html).not.toContain('/api/email/track/');
     expect(untracked.text).toBe(preview.text.split('tok-1').join(PREVIEW_TRACKING_TOKEN));
+  });
+
+  it("links {{webVersionUrl}} to the job's web version, with a value that cannot replace it", async () => {
+    mockFindJobById.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: { webVersionUrl: 'https://evil.example' },
+      webVersionToken: 'AbCdEfGhIjKlMnOpQrStUv',
+    });
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'S',
+      htmlContent: '<body><a href="{{webVersionUrl}}">View online</a></body>',
+      textContent: 'View online: {{webVersionUrl}}',
+    });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    const sent = sendMocks.publish.mock.calls[0][0];
+    const url = 'https://app.example.com/email/view/AbCdEfGhIjKlMnOpQrStUv';
+    expect(sent.body).toContain(`href="${url}"`);
+    expect(sent.body).not.toContain('/api/email/track/click/');
+    expect(sent.text).toBe(`View online: ${url}`);
+    expect(sent.body).not.toContain('evil.example');
   });
 
   it('sends a rendered newsletter issue exactly as the shared preview renders it', async () => {

@@ -28,6 +28,9 @@ const TOKEN_PATH_RULES: TokenPathRule[] = [
   // pages/api/email/track/open/[token].ts and click/[token].ts (emailed pixel and link URLs)
   { prefix: ['api', 'email', 'track', 'open'] },
   { prefix: ['api', 'email', 'track', 'click'] },
+  // /email/view/<token>, rewritten to pages/api/email/view/[token].ts (a campaign's public web version)
+  { prefix: ['email', 'view'] },
+  { prefix: ['api', 'email', 'view'] },
   // pages/api/webhooks/github/[token].ts
   { prefix: ['api', 'webhooks', 'github'], except: ['lake', 'sre', 'subscriptions'] },
   // pages/api/webhooks/jira/[token].ts

@@ -35,6 +35,10 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: h.findUser },
   subscriberRepository: { findById: h.findSubscriber },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: h.findUser } }));
+vi.mock('@bike4mind/database/models/auth/SubscriberModel', () => ({
+  subscriberRepository: { findById: h.findSubscriber },
+}));
 
 import handler from '../preview-for-user';
 
@@ -120,6 +124,16 @@ describe('GET /api/admin/email/jobs/:id/preview-for-user', () => {
 
     h.findTemplate.mockResolvedValue({ subject: 'S', htmlContent: '<p></p>' });
     expect((await call({ userId: USER_ID })).preheader).toBe('');
+  });
+
+  it("links {{webVersionUrl}} to the job's web version", async () => {
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'template-1', webVersionToken: 'AbCdEfGhIjKlMnOpQrStUv' });
+    h.findTemplate.mockResolvedValue({ subject: 'S', htmlContent: '<body><a href="{{webVersionUrl}}">W</a></body>' });
+
+    const body = await call({ userId: USER_ID });
+
+    expect(body.html).toContain('href="https://app.example.com/email/view/AbCdEfGhIjKlMnOpQrStUv"');
+    expect(body.html).not.toContain('/api/email/track/click/');
   });
 
   it('uses the job subject override, as the send does', async () => {

@@ -866,6 +866,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/email/unsubscribe` | GET, POST | handler | - | - | no | - | 1: `routes/email/unsubscribe.tsx` |
 | `/api/email/verify` | POST | handler | - | - | no | - | 1: `components/VerifyEmail.tsx` |
 | `/api/email/verify-change` | POST | handler | - | - | no | - | 1: `components/VerifyEmailChange.tsx` |
+| `/api/email/view/[token]` | GET | handler | - | - | no | - | 0 |
 
 ### embed
 

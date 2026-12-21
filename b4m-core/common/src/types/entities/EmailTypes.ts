@@ -187,6 +187,22 @@ export interface IEmailJob {
   // Audit
   createdBy: string;
   startedBy?: string; // Who triggered the campaign (user ID or 'scheduler' for automated)
+
+  /** Unguessable key of the public web version page; absent on jobs created before it existed until their next send. */
+  webVersionToken?: string;
+
+  /** What the first send to real recipients rendered from; the web version serves this, not the live job. */
+  webVersionSnapshot?: EmailWebVersionSnapshot;
+}
+
+/** De-personalised render inputs, frozen when a campaign first goes to real (non-test, non-staff-only) recipients. */
+export interface EmailWebVersionSnapshot {
+  subject: string;
+  htmlContent: string;
+  textContent?: string;
+  preheader?: string;
+  variables: Record<string, string>;
+  sentAt: Date;
 }
 
 /**
@@ -200,6 +216,9 @@ export interface IEmailJobDocument extends IEmailJob, IMongoDocument {}
 export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> {
   findByDraftKey: (draftKey: string) => Promise<IEmailJobDocument | null>;
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
+  findByWebVersionToken: (token: string) => Promise<IEmailJobDocument | null>;
+  ensureWebVersionToken: (id: string) => Promise<string | null>;
+  saveWebVersionSnapshot: (id: string, snapshot: EmailWebVersionSnapshot) => Promise<boolean>;
   findDueScheduledJobs: () => Promise<IEmailJobDocument[]>;
   listJobs: (options: {
     page: number;
@@ -249,6 +268,7 @@ export interface IEmailSendAttempt {
   isTestEmail?: boolean; // Was this a test send?
   originalRecipient?: string; // If test, the original intended recipient email
   testSubjectIndicator?: boolean; // Whether [TEST] was added to subject
+  isStaffOnly?: boolean; // Sent by a run restricted to staff domains; absent on attempts that predate the marker
 
   // Send metadata
   sentBy?: string; // User who triggered this send
@@ -279,6 +299,7 @@ export interface IEmailSendAttemptDocument extends IEmailSendAttempt, IMongoDocu
 export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendAttemptDocument> {
   findByTrackingToken: (token: string) => Promise<IEmailSendAttemptDocument | null>;
   hasDeliveredToRealRecipients: (jobId: string) => Promise<boolean>;
+  hasDeliveredToPublicRecipients: (jobId: string) => Promise<boolean>;
   findByJob: (
     jobId: string,
     options: {

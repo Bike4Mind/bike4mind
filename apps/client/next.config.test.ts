@@ -16,6 +16,7 @@ describe('next.config rewrites', () => {
     ['/.well-known/apple-app-site-association', '/api/well-known/apple-app-site-association'],
     ['/mcp', '/api/mcp'],
     ['/api/v1/turns', '/api/turns-proxy'],
+    ['/email/view/:token', '/api/email/view/:token'],
   ])('maps %s to %s without a redirect', async (source, destination) => {
     const rewrites = await nextConfig.rewrites();
     const list = Array.isArray(rewrites) ? rewrites : rewrites.beforeFiles;

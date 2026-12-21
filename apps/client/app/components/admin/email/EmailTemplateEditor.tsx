@@ -52,6 +52,7 @@ const AVAILABLE_VARIABLES = [
   { variable: '{{appName}}', description: 'Application name' },
   { variable: '{{date}}', description: 'Current date' },
   { variable: '{{unsubscribeUrl}}', description: 'Unsubscribe link (required for marketing emails)' },
+  { variable: '{{webVersionUrl}}', description: 'Link to the web version of the sent campaign' },
 ];
 
 const generateSlug = (name: string): string => {
@@ -271,6 +272,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     html = html.replace(/{{appName}}/g, APP_NAME || 'App');
     html = html.replace(/{{date}}/g, new Date().toLocaleDateString());
     html = html.replace(/{{unsubscribeUrl}}/g, '#unsubscribe');
+    html = html.replace(/{{webVersionUrl}}/g, '#web-version');
     setPreviewHtml(html);
   };
 
