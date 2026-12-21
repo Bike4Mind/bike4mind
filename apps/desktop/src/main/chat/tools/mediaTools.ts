@@ -134,7 +134,8 @@ async function resolveImageModel(media: MediaContext, requested: string | undefi
       const takes = limit === 0 ? 'no reference images' : `at most ${limit} reference image(s)`;
       throw new Error(
         `The image model "${requested}" takes ${takes}, and this request has ${references}. ` +
-          (able.length > 0 ? `These take that many: ${able.join(', ')}.` : 'This server offers none that does.')
+          (able.length > 0 ? `These take that many: ${able.join(', ')}. ` : 'This server offers none that does. ') +
+          CATALOG_LIMIT_NOTE
       );
     }
     return requested;
@@ -144,10 +145,17 @@ async function resolveImageModel(media: MediaContext, requested: string | undefi
     throw new Error('This server offers no image-generation models, so there is nothing to generate with.');
   }
   if (able.length === 0) {
-    throw new Error(`This server offers no image model that takes ${references} reference image(s).`);
+    throw new Error(
+      `This server offers no image model that takes ${references} reference image(s). ${CATALOG_LIMIT_NOTE}`
+    );
   }
   return able.includes(PREFERRED_IMAGE_MODEL) ? PREFERRED_IMAGE_MODEL : able[0];
 }
+
+// The offered list comes from /api/models, which carries no reference limit, so the bundled catalog decides.
+const CATALOG_LIMIT_NOTE =
+  "Reference limits come from this app version's image model catalog, so a model newer than the app counts as " +
+  'taking none until the app is updated.';
 
 /** The most reference images a model takes when generating, by the shared catalog; 0 for one it does not list. */
 function maxReferenceImages(model: string): number {

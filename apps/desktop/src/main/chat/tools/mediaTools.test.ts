@@ -352,6 +352,19 @@ describe('generate_image', () => {
     ).toContain('gpt-image-2');
   });
 
+  it("says a model missing from this app's catalog counts as taking no references", async () => {
+    const h = await harness({ imageModels: ['image-model-newer-than-the-app'] });
+    await writeFile(join(h.root, 'photo.png'), PNG_BYTES);
+    const input = { prompt: 'x', referenceImagePaths: ['photo.png'] };
+
+    await expect(generateImageTool.approval!(input, h.context)).rejects.toThrow(
+      /no image model that takes 1 reference.*this app version's image model catalog/s
+    );
+    await expect(
+      generateImageTool.approval!({ ...input, model: 'image-model-newer-than-the-app' }, h.context)
+    ).rejects.toThrow(/takes no reference images.*newer than the app/s);
+  });
+
   it('refuses a reference outside the shared folders, and uploads nothing', async () => {
     const h = await harness();
     const elsewhere = join(await realpath(await mkdtemp(join(tmpdir(), 'b4m-not-granted-'))), 'photo.png');
