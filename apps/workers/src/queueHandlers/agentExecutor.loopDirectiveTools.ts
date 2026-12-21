@@ -160,15 +160,21 @@ export function buildLoopDirectiveTools({
     return { overseer, target };
   };
 
-  /** Runs an action holding one of the run's directive slots; the slot is given back if the action throws. */
-  const withDirectiveSlot = async <T>(fn: () => Promise<T>): Promise<T> => {
+  /**
+   * Runs an action holding one of the run's directive slots. The slot is given back if the action throws
+   * before it calls `committed()`, which it does once its side effect has landed.
+   */
+  const withDirectiveSlot = async <T>(fn: (committed: () => void) => Promise<T>): Promise<T> => {
     if (!(await agentExecutionRepository.reserveLoopDirectiveSlot(executionId, MAX_DIRECTIVES_PER_RUN))) {
       throw new BadRequestError(`at most ${MAX_DIRECTIVES_PER_RUN} directives can be issued per run`);
     }
+    let done = false;
     try {
-      return await fn();
+      return await fn(() => {
+        done = true;
+      });
     } catch (error) {
-      await agentExecutionRepository.releaseLoopDirectiveSlot(executionId).catch(() => undefined);
+      if (!done) await agentExecutionRepository.releaseLoopDirectiveSlot(executionId).catch(() => undefined);
       throw error;
     }
   };
@@ -212,7 +218,7 @@ export function buildLoopDirectiveTools({
     implementation: () => ({
       toolFn: async value =>
         asToolResult(() =>
-          withDirectiveSlot(async () => {
+          withDirectiveSlot(async committed => {
             const params = (value ?? {}) as { loopId?: unknown; reason?: unknown };
             const { overseer, target } = await watchedLoop(params.loopId);
             const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
@@ -222,6 +228,7 @@ export function buildLoopDirectiveTools({
             if (!(await loopRepository.makeDueNow(target.id, new Date()))) {
               throw new ConflictError('loop changed before it could be run; it is no longer live');
             }
+            committed();
             const logged = await logAction(overseer, target, 'run_now', 'Run now', reason);
             await requestLoopDispatch(target.id, logger);
             await pushLoopChanged(userId, target.id, logger);
@@ -249,7 +256,7 @@ export function buildLoopDirectiveTools({
     implementation: () => ({
       toolFn: async value =>
         asToolResult(() =>
-          withDirectiveSlot(async () => {
+          withDirectiveSlot(async committed => {
             const params = (value ?? {}) as { loopId?: unknown; reason?: unknown };
             const { overseer, target } = await watchedLoop(params.loopId);
             const reason = requiredText('reason', params.reason, LOOP_DIRECTIVE_REASON_MAX);
@@ -274,6 +281,7 @@ export function buildLoopDirectiveTools({
               target.status
             );
             if (!resumed) throw new ConflictError('loop changed while resuming');
+            committed();
             const was = target.statusReason ? `${target.status}: ${target.statusReason}` : target.status;
             const logged = await logAction(overseer, target, 'resume', `Resume (was ${was})`, reason);
             await requestLoopDispatch(target.id, logger);
@@ -383,7 +391,7 @@ export function buildLoopDirectiveTools({
     implementation: () => ({
       toolFn: async value =>
         asToolResult(() =>
-          withDirectiveSlot(async () => {
+          withDirectiveSlot(async committed => {
             const params = (value ?? {}) as { loopId?: unknown; instruction?: unknown; reason?: unknown };
             const { overseer, target } = await watchedLoop(params.loopId);
             const instruction = requiredText('instruction', params.instruction, LOOP_DIRECTIVE_INSTRUCTION_MAX);
@@ -400,6 +408,7 @@ export function buildLoopDirectiveTools({
               state: 'open',
               replies: [],
             } as Omit<ILoopDirective, 'id' | 'createdAt' | 'updatedAt'>);
+            committed();
             // A worker backed off for idling has news now: back to its plain interval (still not due now).
             // Best effort: the directive exists, so a failure here must not make the agent retry and duplicate it.
             await loopRepository

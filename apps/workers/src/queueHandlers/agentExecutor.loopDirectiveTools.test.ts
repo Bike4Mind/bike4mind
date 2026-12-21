@@ -475,6 +475,22 @@ describe('overseer actions', () => {
     });
   });
 
+  it.each([
+    ['loop_run_now', {}],
+    ['loop_resume', { status: 'error' }],
+  ] as const)('%s keeps its slot when a step after the write throws', async (name, overrides) => {
+    workerOverrides = overrides;
+    dispatch.requestLoopDispatch.mockRejectedValueOnce(new Error('queue down'));
+    await expect(act(name)).rejects.toThrow('queue down');
+    expect(executions.releaseLoopDirectiveSlot).not.toHaveBeenCalled();
+  });
+
+  it('gives the slot back when the action fails before its write', async () => {
+    loops.makeDueNow.mockRejectedValueOnce(new Error('db down'));
+    await expect(act('loop_run_now')).rejects.toThrow('db down');
+    expect(executions.releaseLoopDirectiveSlot).toHaveBeenCalledWith('x1');
+  });
+
   it('neither tool schema takes more than the loop and a reason', () => {
     const built = tools();
     for (const name of ['loop_run_now', 'loop_resume']) {
