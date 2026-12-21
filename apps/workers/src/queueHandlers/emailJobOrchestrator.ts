@@ -5,6 +5,7 @@ import {
   EmailSendStatus,
   EmailRecipientFilterSchema,
   isInternalStaffEmail,
+  type EmailWebVersionSnapshot,
 } from '@bike4mind/common';
 import {
   configuredInternalStaffDomains,
@@ -50,6 +51,8 @@ interface SendAttemptOptions {
   testSubjectIndicator: boolean;
   isStaffOnly: boolean;
   sentBy?: string;
+  staffDomains: readonly string[];
+  webVersionCandidate?: EmailWebVersionSnapshot;
 }
 
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
@@ -179,22 +182,28 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       return;
     }
 
-    // The public web version shows the first run that reaches real, non-staff recipients, frozen at its anchor.
-    if (!testMode && !audienceFreeTest && !staffOnly) {
+    // Capture the neutral run-start render once. Only a confirmed transport result for one of
+    // this run's outside recipients can make it the stable public version.
+    let webVersionCandidate: EmailWebVersionSnapshot | undefined;
+    if (
+      !testMode &&
+      !audienceFreeTest &&
+      !staffOnly &&
+      eligibleRecipients.some(
+        recipient => !recipient.isTestEmail && !isInternalStaffEmail(recipient.email, staffDomains)
+      )
+    ) {
       const appUrl = process.env.APP_URL;
       const bonus = appUrl
         ? await campaignBonusVariables({ channel: 'email', id: jobId }, appUrl)
         : { gearLinks: {}, deadlines: {} };
-      await emailJobRepository.saveWebVersionSnapshot(
-        jobId,
-        buildWebVersionSnapshot({
-          job,
-          template,
-          sentAt: job.startedAt ?? new Date(),
-          gearLinks: bonus.gearLinks,
-          bonusDeadlines: bonus.deadlines,
-        })
-      );
+      webVersionCandidate = buildWebVersionSnapshot({
+        job,
+        template,
+        sentAt: job.startedAt ?? new Date(),
+        gearLinks: bonus.gearLinks,
+        bonusDeadlines: bonus.deadlines,
+      });
     }
 
     // 6. Create send attempts with test mode info
@@ -202,6 +211,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       isTestEmail: testMode || false,
       testSubjectIndicator: testSubjectIndicator || false,
       isStaffOnly: staffOnly ?? false,
+      staffDomains,
+      webVersionCandidate,
       sentBy: triggeredBy,
     });
     logger.info(`Created ${attempts.length} send attempts`);
@@ -302,8 +313,13 @@ async function createSendAttempts(
   options: SendAttemptOptions
 ): Promise<Array<{ id: string }>> {
   const attempts: Array<{ id: string }> = [];
+  let webVersionSourceAttemptId: string | undefined;
 
   for (const recipient of recipients) {
+    const candidate =
+      !recipient.isTestEmail && !isInternalStaffEmail(recipient.email, options.staffDomains)
+        ? options.webVersionCandidate
+        : undefined;
     const attempt = await emailSendAttemptRepository.create({
       jobId,
       recipientId: recipient.id,
@@ -317,7 +333,11 @@ async function createSendAttempts(
       testSubjectIndicator: options.testSubjectIndicator,
       isStaffOnly: options.isStaffOnly,
       sentBy: options.sentBy,
+      ...(candidate && !webVersionSourceAttemptId
+        ? { webVersionCandidate: candidate }
+        : { webVersionSourceAttemptId: candidate ? webVersionSourceAttemptId : null }),
     });
+    if (candidate) webVersionSourceAttemptId ??= attempt.id;
     attempts.push({ id: attempt.id });
   }
 

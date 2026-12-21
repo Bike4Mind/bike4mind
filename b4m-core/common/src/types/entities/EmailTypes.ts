@@ -191,8 +191,10 @@ export interface IEmailJob {
   /** Unguessable key of the public web version page; absent on jobs created before it existed until their next send. */
   webVersionToken?: string;
 
-  /** What the first send to real recipients rendered from; the web version serves this, not the live job. */
+  /** Neutral render inputs for the first run with a confirmed non-staff, non-test transport success. */
   webVersionSnapshot?: EmailWebVersionSnapshot;
+  /** An unbound legacy snapshot lacks this proof and is not served. */
+  webVersionDeliveredAttemptId?: string | null;
 }
 
 /** De-personalised render inputs, frozen when a campaign first goes to real (non-test, non-staff-only) recipients. */
@@ -218,7 +220,6 @@ export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> 
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
   findByWebVersionToken: (token: string) => Promise<IEmailJobDocument | null>;
   ensureWebVersionToken: (id: string) => Promise<string | null>;
-  saveWebVersionSnapshot: (id: string, snapshot: EmailWebVersionSnapshot) => Promise<boolean>;
   findDueScheduledJobs: () => Promise<IEmailJobDocument[]>;
   listJobs: (options: {
     page: number;
@@ -283,6 +284,12 @@ export interface IEmailSendAttempt {
   claimedAt?: Date;
   sendAccepted?: { at: Date; queued: boolean };
 
+  /** The run's first eligible attempt holds its candidate. Null marks a new attempt ineligible for publication. */
+  webVersionSourceAttemptId?: string | null;
+  webVersionCandidate?: EmailWebVersionSnapshot;
+  /** Records a successful transport result even when open/click state already advanced. */
+  webVersionTransportAcceptedAt?: Date;
+
   // SES feedback (apps/workers/src/queueHandlers/sesFeedback.ts)
   providerMessageId?: string;
   feedback?: EmailSendFeedback;
@@ -299,7 +306,6 @@ export interface IEmailSendAttemptDocument extends IEmailSendAttempt, IMongoDocu
 export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendAttemptDocument> {
   findByTrackingToken: (token: string) => Promise<IEmailSendAttemptDocument | null>;
   hasDeliveredToRealRecipients: (jobId: string) => Promise<boolean>;
-  hasDeliveredToPublicRecipients: (jobId: string) => Promise<boolean>;
   findByJob: (
     jobId: string,
     options: {

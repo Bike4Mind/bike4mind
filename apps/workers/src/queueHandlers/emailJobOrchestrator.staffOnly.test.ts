@@ -4,7 +4,6 @@ const h = vi.hoisted(() => ({
   findJob: vi.fn(),
   updateJob: vi.fn(),
   ensureToken: vi.fn(),
-  saveSnapshot: vi.fn(),
   findTemplate: vi.fn(),
   createAttempt: vi.fn(),
   resolveFromFilter: vi.fn(),
@@ -17,7 +16,6 @@ vi.mock('@bike4mind/database', () => ({
     findById: h.findJob,
     update: h.updateJob,
     ensureWebVersionToken: h.ensureToken,
-    saveWebVersionSnapshot: h.saveSnapshot,
   },
   emailTemplateRepository: { findById: h.findTemplate },
   emailSendAttemptRepository: { create: h.createAttempt },
@@ -62,7 +60,10 @@ beforeEach(() => {
     recipientCount: 0,
   });
   h.findTemplate.mockResolvedValue({ id: 'tpl-1', subject: 'Hello {{userFirstName}}', htmlContent: '<p>Hi</p>' });
-  h.createAttempt.mockImplementation(async (input: Record<string, unknown>) => ({ id: 'attempt-1', ...input }));
+  h.createAttempt.mockImplementation(async (input: Record<string, unknown>) => ({
+    id: `attempt-${h.createAttempt.mock.calls.length}`,
+    ...input,
+  }));
   h.sqsSend.mockResolvedValue({});
 });
 
@@ -120,26 +121,30 @@ describe('emailJobOrchestrator staff-only restriction', () => {
 });
 
 describe('emailJobOrchestrator web version snapshot', () => {
-  it('freezes the web version at the run anchor before attempts exist when real recipients get the run', async () => {
+  it('freezes one candidate and links only outside recipients in a mixed run', async () => {
     const startedAt = new Date('2026-03-01T10:00:00Z');
     h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'tpl-1', variables: { offer: 'Sale' }, startedAt });
-    h.resolveFromFilter.mockResolvedValue([recipient('bob@outside.example')]);
-    h.saveSnapshot.mockImplementation(async () => {
-      expect(h.createAttempt).not.toHaveBeenCalled();
-      return true;
-    });
+    h.resolveFromFilter.mockResolvedValue([
+      recipient('ann@staff.example'),
+      recipient('bob@outside.example'),
+      recipient('carol@outside.example'),
+    ]);
 
     await run({});
 
-    expect(h.saveSnapshot).toHaveBeenCalledWith(
-      'job-1',
-      expect.objectContaining({
+    expect(h.createAttempt).toHaveBeenCalledTimes(3);
+    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({ isStaffOnly: false, webVersionSourceAttemptId: null });
+    expect(h.createAttempt.mock.calls[0][0]).not.toHaveProperty('webVersionCandidate');
+    expect(h.createAttempt.mock.calls[1][0]).toMatchObject({
+      webVersionCandidate: {
         subject: 'Hello {{userFirstName}}',
         htmlContent: '<p>Hi</p>',
-        variables: expect.objectContaining({ offer: 'Sale', userFirstName: 'there', userEmail: '' }),
+        variables: { offer: 'Sale', userFirstName: 'there', userEmail: '' },
         sentAt: startedAt,
-      })
-    );
+      },
+    });
+    expect(h.createAttempt.mock.calls[2][0]).toMatchObject({ webVersionSourceAttemptId: 'attempt-2' });
+    expect(h.createAttempt.mock.calls[2][0]).not.toHaveProperty('webVersionCandidate');
   });
 
   it("freezes the campaign's bonus links and deadlines into the snapshot", async () => {
@@ -154,15 +159,14 @@ describe('emailJobOrchestrator web version snapshot', () => {
     vi.unstubAllEnvs();
 
     expect(h.gearLinks).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' }, 'https://app.example.com');
-    expect(h.saveSnapshot).toHaveBeenCalledWith(
-      'job-1',
-      expect.objectContaining({
-        variables: expect.objectContaining({
+    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({
+      webVersionCandidate: {
+        variables: {
           gearLink: 'https://app.example.com/gears?gear=spring',
           bonusEndsAt: 'Monday, December 21, 2026, 12:00 PM CT',
-        }),
-      })
-    );
+        },
+      },
+    });
   });
 
   it.each([
@@ -174,6 +178,7 @@ describe('emailJobOrchestrator web version snapshot', () => {
     await run(payload);
 
     expect(h.createAttempt).toHaveBeenCalled();
-    expect(h.saveSnapshot).not.toHaveBeenCalled();
+    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({ webVersionSourceAttemptId: null });
+    expect(h.createAttempt.mock.calls[0][0]).not.toHaveProperty('webVersionCandidate');
   });
 });

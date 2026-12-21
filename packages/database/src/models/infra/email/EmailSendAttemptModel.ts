@@ -6,10 +6,13 @@ import {
   EmailDeliveryOutcome,
   EmailSendFeedback,
   EmailSendStatus,
+  type EmailWebVersionSnapshot,
 } from '@bike4mind/common';
-import BaseRepository from '@bike4mind/db-core';
+import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
+import { EmailJob } from './EmailJobModel';
+import { emailWebVersionSnapshotSchema } from './EmailWebVersionSnapshotSchema';
 
 export interface IEmailSendAttemptModel extends Model<IEmailSendAttemptDocument> {}
 
@@ -61,6 +64,9 @@ const EmailSendAttemptSchema = new Schema<IEmailSendAttemptDocument, IEmailSendA
       at: { type: Date },
       queued: { type: Boolean },
     },
+    webVersionSourceAttemptId: { type: String, select: false },
+    webVersionCandidate: { type: emailWebVersionSnapshotSchema, select: false },
+    webVersionTransportAcceptedAt: { type: Date, select: false },
     // SES feedback: see recordFeedback
     providerMessageId: { type: String },
     feedback: {
@@ -121,6 +127,29 @@ const claimableSendAttempt = (id: string, staleBefore: Date) => ({
   ],
 });
 
+const SEND_OUTCOME_STATUSES = [
+  EmailSendStatus.PENDING,
+  EmailSendStatus.PROCESSING,
+  EmailSendStatus.QUEUED,
+  EmailSendStatus.FAILED,
+  EmailSendStatus.CANCELLED,
+];
+
+const TRANSPORT_SUCCESS_STATUSES = [
+  EmailSendStatus.SENT,
+  EmailSendStatus.DELIVERED,
+  EmailSendStatus.OPENED,
+  EmailSendStatus.CLICKED,
+  EmailSendStatus.BOUNCED,
+  EmailSendStatus.COMPLAINED,
+];
+
+const publicAttempt = { isTestEmail: { $ne: true }, isStaffOnly: { $ne: true } };
+const webVersionAttempt = {
+  ...publicAttempt,
+  $or: [{ webVersionSourceAttemptId: { $type: 'string' } }, { 'webVersionCandidate.sentAt': { $exists: true } }],
+};
+
 export class EmailSendAttemptRepository
   extends BaseRepository<IEmailSendAttemptDocument>
   implements IEmailSendAttemptRepository
@@ -137,20 +166,6 @@ export class EmailSendAttemptRepository
     const delivered = await this.model.exists({
       jobId,
       isTestEmail: { $ne: true },
-      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
-    });
-    return delivered !== null;
-  }
-
-  /**
-   * hasDeliveredToRealRecipients, minus staff-only runs: whether the campaign reached anyone outside staff.
-   * A missing marker counts as non-staff; see the web version route for why that is safe.
-   */
-  async hasDeliveredToPublicRecipients(jobId: string): Promise<boolean> {
-    const delivered = await this.model.exists({
-      jobId,
-      isTestEmail: { $ne: true },
-      isStaffOnly: { $ne: true },
       status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
     });
     return delivered !== null;
@@ -296,6 +311,16 @@ export class EmailSendAttemptRepository
     options?: { retryCount?: number }
   ): Promise<string | null> {
     const retryCount = options?.retryCount;
+    if (outcome.ok) {
+      const eligible = await this.model.findOne({ _id: id, ...webVersionAttempt }, { jobId: 1 }).lean();
+      if (
+        eligible &&
+        !(await EmailJob.exists({ _id: eligible.jobId, webVersionDeliveredAttemptId: { $exists: true } }))
+      ) {
+        return this.recordWebVersionDelivery(id, outcome, retryCount);
+      }
+    }
+
     const update = outcome.ok
       ? {
           $set: {
@@ -310,20 +335,86 @@ export class EmailSendAttemptRepository
     const result = await this.model.findOneAndUpdate(
       {
         _id: id,
-        status: {
-          $in: [
-            EmailSendStatus.PENDING,
-            EmailSendStatus.PROCESSING,
-            EmailSendStatus.QUEUED,
-            EmailSendStatus.FAILED,
-            EmailSendStatus.CANCELLED,
-          ],
-        },
+        status: { $in: SEND_OUTCOME_STATUSES },
       },
       update,
       { returnDocument: 'after', projection: { jobId: 1 }, runValidators: true }
     );
     return result?.jobId ?? null;
+  }
+
+  /** Commits the attempt's mail-transport success and the matching public snapshot together. */
+  private async recordWebVersionDelivery(
+    id: string,
+    outcome: Extract<EmailDeliveryOutcome, { ok: true }>,
+    retryCount?: number
+  ): Promise<string | null> {
+    return withTransaction(async session => {
+      const attempt = await this.model
+        .findOne({ _id: id, ...webVersionAttempt, webVersionTransportAcceptedAt: { $exists: false } })
+        .select('jobId status sentAt providerMessageId +webVersionSourceAttemptId')
+        .session(session)
+        .lean();
+      if (!attempt) return null;
+
+      const canMarkSent = SEND_OUTCOME_STATUSES.includes(attempt.status);
+      if (!canMarkSent && !TRANSPORT_SUCCESS_STATUSES.includes(attempt.status)) return null;
+      // Opens/clicks and feedback can arrive before the outcome write. Preserve their status.
+      const sent = await this.model.updateOne(
+        { _id: id, status: attempt.status, webVersionTransportAcceptedAt: { $exists: false } },
+        {
+          $set: {
+            webVersionTransportAcceptedAt: outcome.at,
+            ...(canMarkSent && { status: EmailSendStatus.SENT }),
+            ...((canMarkSent || !attempt.sentAt) && { sentAt: outcome.at }),
+            ...(outcome.messageId && !attempt.providerMessageId && { providerMessageId: outcome.messageId }),
+            ...(retryCount !== undefined && { retryCount }),
+          },
+          ...(canMarkSent && { $unset: { errorMessage: 1 } }),
+        },
+        { session, runValidators: true }
+      );
+      if (!sent.matchedCount) return null;
+
+      await this.finalizeWebVersion(attempt.jobId, id, attempt.webVersionSourceAttemptId ?? id, session);
+      return attempt.jobId;
+    });
+  }
+
+  private async finalizeWebVersion(
+    jobId: string,
+    attemptId: string,
+    sourceId: string,
+    session: mongoose.mongo.ClientSession
+  ) {
+    const unpublished = { _id: jobId, webVersionDeliveredAttemptId: { $exists: false } };
+    if (!(await EmailJob.exists(unpublished).session(session))) return;
+
+    // Old attempts have no link (new ineligible ones explicitly carry null). A tied legacy success
+    // would be unknowable, so preserve the old snapshot and keep the link closed if one exists.
+    const unboundSuccess = await this.model
+      .exists({
+        jobId,
+        ...publicAttempt,
+        webVersionSourceAttemptId: { $exists: false },
+        'webVersionCandidate.sentAt': { $exists: false },
+        status: { $in: TRANSPORT_SUCCESS_STATUSES },
+      })
+      .session(session);
+    const source = unboundSuccess
+      ? null
+      : await this.model
+          .findOne({ _id: sourceId, jobId, ...publicAttempt, webVersionSourceAttemptId: { $exists: false } })
+          .select('_id +webVersionCandidate')
+          .session(session)
+          .lean<{ webVersionCandidate?: EmailWebVersionSnapshot }>();
+    const snapshot = source?.webVersionCandidate;
+    // Null is an immutable unresolved decision, distinct from an unelected snapshot. A later
+    // success must not stand in for the first one if its candidate is missing or ambiguous.
+    const published = snapshot
+      ? { webVersionSnapshot: snapshot, webVersionDeliveredAttemptId: attemptId }
+      : { webVersionDeliveredAttemptId: null };
+    await EmailJob.updateOne(unpublished, { $set: published }, { session, runValidators: true });
   }
 
   /**

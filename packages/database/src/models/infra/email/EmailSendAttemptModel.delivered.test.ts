@@ -60,35 +60,3 @@ describe('EmailSendAttemptRepository.hasDeliveredToRealRecipients', () => {
     await expect(repo.hasDeliveredToRealRecipients('job-1')).resolves.toBe(false);
   });
 });
-
-describe('EmailSendAttemptRepository.hasDeliveredToPublicRecipients', () => {
-  it('is true once a real email outside staff left for the transport', async () => {
-    await attempt(EmailSendStatus.SENT, { isStaffOnly: false });
-    await expect(repo.hasDeliveredToPublicRecipients('job-1')).resolves.toBe(true);
-  });
-
-  it('ignores staff-only deliveries after a real run that delivered nothing', async () => {
-    await attempt(EmailSendStatus.FAILED);
-    await attempt(EmailSendStatus.SENT, { isStaffOnly: true });
-    await expect(repo.hasDeliveredToPublicRecipients('job-1')).resolves.toBe(false);
-    await expect(repo.hasDeliveredToRealRecipients('job-1')).resolves.toBe(true);
-  });
-
-  it('ignores test emails', async () => {
-    await attempt(EmailSendStatus.SENT, { isTestEmail: true });
-    await expect(repo.hasDeliveredToPublicRecipients('job-1')).resolves.toBe(false);
-  });
-
-  it('counts an attempt stored before the staff marker existed as non-staff', async () => {
-    await EmailSendAttempt.collection.insertOne({
-      jobId: 'job-1',
-      recipientId: 'r-legacy',
-      recipientType: 'direct',
-      recipientEmail: 'legacy@example.org',
-      trackingToken: 'delivered-tok-legacy',
-      status: EmailSendStatus.SENT,
-      isTestEmail: false,
-    });
-    await expect(repo.hasDeliveredToPublicRecipients('job-1')).resolves.toBe(true);
-  });
-});
