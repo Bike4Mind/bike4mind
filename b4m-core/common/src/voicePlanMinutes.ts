@@ -6,6 +6,9 @@ import type { ElevenLabsPlanUsage } from './elevenLabsPlanUsage';
  * (packages/server-utils/src/voice/voicePlanUsage.ts), the hold sweep that publishes the alarm metrics
  * (apps/workers/src/cron/voiceHoldSweep.ts) and the admin ElevenLabs usage view, so all three agree.
  */
+// The 403 voice_free_paused text. It lifts when the plan cycle rolls over, which need not be a calendar month.
+export const VOICE_FREE_PAUSED_MESSAGE = 'Voice is paused for free accounts for now. Upgrade to keep talking.';
+
 export type VoicePlanMinuteStatus = {
   usedMinutes: number;
   /** The plan's agent minutes per cycle; 0 means unset, which turns both thresholds off. */

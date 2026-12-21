@@ -14,6 +14,7 @@ import {
   ELEVENLABS_DEFAULT_DURATION_SECONDS,
   HTTPError,
   VOICE_FREE_PAUSED_ERROR_CODE,
+  VOICE_FREE_PAUSED_MESSAGE,
   elevenLabsBillingCycle,
   settingsMap,
   summarizeElevenLabsPlanUsage,
@@ -97,8 +98,6 @@ async function cachedVoicePlanMinuteStatus(logger: Logger): Promise<VoicePlanMin
   statusCache = { value, expiresAt: now + STATUS_CACHE_TTL_MS };
   return value;
 }
-
-export const VOICE_FREE_PAUSED_MESSAGE = 'Voice is paused for free accounts until next month. Upgrade to keep talking.';
 
 export const voiceFreePausedError = (): HTTPError => {
   const error = new HTTPError(403, VOICE_FREE_PAUSED_MESSAGE, { errorCode: VOICE_FREE_PAUSED_ERROR_CODE });
