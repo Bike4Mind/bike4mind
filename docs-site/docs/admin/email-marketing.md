@@ -99,10 +99,18 @@ Images over 200 KB load slowly in email. A larger image is still uploaded and in
 After the upload, the editor inserts an image tag at the cursor position in **HTML Content** and refreshes the preview:
 
 ```html
-<img src="https://cdn.example.com/email-assets/newsletters/2026-12/3f2b8c1e-6a4d-4f0e-9b7a-2d5c8e1f4a60.png" alt="" style="max-width:100%;" />
+<img src="https://cdn.example.com/email-assets/newsletters/2026-12/3f2b8c1e-6a4d-4f0e-9b7a-2d5c8e1f4a60.png" alt="" width="600" style="display:block;max-width:100%;height:auto;border:0;" />
 ```
 
-Fill in the `alt` text to describe the image.
+Fill in the `alt` text to describe the image. The `width` is the image's own width, capped at 600 pixels.
+
+#### Reusing images from the library
+
+Every uploaded image is kept in the email image library. Select **Choose from library** to browse it, newest first. Each card shows the file name, the image's size in pixels and on disk, a **Large** tag for images over 200 KB, and any product tags. Use the **Product** filter to narrow the list, and **Load more** to see older images.
+
+Select an image, fill in **Alt text**, and select **Insert image** to insert it at the cursor position with that alt text. **Upload image** inside the library uploads a new image, tags it with the product currently filtered on, and selects it.
+
+Uploading a file that is already in the library does not store a second copy: the upload returns the existing image's URL.
 
 The image URL has the shape `<cdn>/email-assets/newsletters/<yyyy-mm>/<id>.<ext>`:
 

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { api } from '@client/app/contexts/ApiContext';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import EmailTemplateEditor from './EmailTemplateEditor';
 
 // The editor syncs form state from `existingTemplate` in an effect, so the mocked hooks must return
@@ -33,9 +34,11 @@ vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: vi.fn(), get: v
 const appTheme = extendTheme({ ...getThemeConfig() });
 const renderEditor = () =>
   render(
-    <CssVarsProvider theme={appTheme}>
-      <EmailTemplateEditor templateId="t1" existingSlugs={[]} onBack={() => {}} onSaved={() => {}} />
-    </CssVarsProvider>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <CssVarsProvider theme={appTheme}>
+        <EmailTemplateEditor templateId="t1" existingSlugs={[]} onBack={() => {}} onSaved={() => {}} />
+      </CssVarsProvider>
+    </QueryClientProvider>
   );
 
 // jsdom's getComputedStyle ignores @media rules, so read the declarations emitted for the element's
@@ -102,7 +105,7 @@ describe('EmailTemplateEditor', () => {
     renderEditor();
     const file = new File([new Uint8Array([1])], 'logo.png', { type: 'image/png' });
     fireEvent.change(screen.getByTestId('email-image-upload-input'), { target: { files: [file] } });
-    const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
+    const tag = `<img src="${url}" alt="" style="display:block;max-width:100%;height:auto;border:0;" />`;
     const textarea = screen.getByPlaceholderText('<html><body>Your email content here...</body></html>');
     await waitFor(() => expect((textarea as HTMLTextAreaElement).value).toContain(tag));
     expect((textarea as HTMLTextAreaElement).value).toContain('<p>Hello {{userName}}</p>');
@@ -129,9 +132,49 @@ describe('EmailTemplateEditor', () => {
     fireEvent.change(textarea, { target: { value: '<p>Edited body</p>' } });
 
     finishUpload({ data: { key: 'k', url } });
-    const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
+    const tag = `<img src="${url}" alt="" style="display:block;max-width:100%;height:auto;border:0;" />`;
     await waitFor(() => expect(textarea.value).toContain(tag));
     expect(textarea.value).toContain('<p>Edited body</p>');
     expect(subject.value).toBe('Edited subject');
+  });
+
+  it('inserts a library image with its escaped alt text and display width at the caret', async () => {
+    const url = 'https://cdn.example.com/email-assets/newsletters/2026-12/c.png';
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        items: [
+          {
+            id: 'a1',
+            key: 'email-assets/newsletters/2026-12/c.png',
+            url,
+            contentType: 'image/png',
+            bytes: 2048,
+            width: 1200,
+            height: 600,
+            products: [],
+            originalName: 'hero.png',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            large: false,
+          },
+        ],
+        nextCursor: null,
+        products: [],
+      },
+    });
+    renderEditor();
+    const textarea = screen.getByPlaceholderText(
+      '<html><body>Your email content here...</body></html>'
+    ) as HTMLTextAreaElement;
+    textarea.setSelectionRange(0, 0);
+    fireEvent.click(screen.getByTestId('email-image-library-open-btn'));
+    fireEvent.click(await screen.findByTestId('email-image-library-card'));
+    fireEvent.change(screen.getByTestId('email-image-library-alt-input'), { target: { value: 'Our "new" logo' } });
+    fireEvent.click(screen.getByTestId('email-image-library-insert-btn'));
+    await waitFor(() =>
+      expect(textarea.value).toBe(
+        `<img src="${url}" alt="Our &quot;new&quot; logo" width="600" style="display:block;max-width:100%;height:auto;border:0;" />` +
+          '<p>Hello {{userName}}</p>'
+      )
+    );
   });
 });

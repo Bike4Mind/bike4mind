@@ -38,7 +38,10 @@ import {
 import { EMAIL_CATEGORY_LABELS, EmailCategory } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
-import EmailImageUploadButton from './EmailImageUploadButton';
+import PhotoLibraryOutlinedIcon from '@mui/icons-material/PhotoLibraryOutlined';
+import EmailImageUploadButton, { type UploadedEmailImage } from './EmailImageUploadButton';
+import EmailAssetLibraryDialog, { type EmailLibraryImage } from './EmailAssetLibraryDialog';
+import { emailImageTag } from './emailImageTag';
 import EmailImagePreflightPanel from './EmailImagePreflightPanel';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 
@@ -110,6 +113,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
   const [whatsNewExpanded, setWhatsNewExpanded] = useState(true);
   const [copiedSnackbar, setCopiedSnackbar] = useState(false);
   const [testEmailOpen, setTestEmailOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [testEmail, setTestEmail] = useState('');
   const [testSending, setTestSending] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -273,8 +277,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
 
   // Runs after an awaited upload from an earlier render, so it must not read that render's formData:
   // the controlled textarea holds the latest HTML, and the updater keeps fields edited meanwhile.
-  const handleImageUploaded = (url: string) => {
-    const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
+  const insertImageTag = (tag: string) => {
     const textarea = htmlContentRef.current;
     if (!textarea) {
       setFormData(prev => ({ ...prev, htmlContent: prev.htmlContent + tag }));
@@ -288,6 +291,12 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     setHasUnsavedChanges(true);
     updatePreview(next);
   };
+
+  const handleImageUploaded = (url: string, asset?: UploadedEmailImage) =>
+    insertImageTag(emailImageTag(url, { width: asset?.width }));
+
+  const handleLibraryInsert = (asset: EmailLibraryImage, alt: string) =>
+    insertImageTag(emailImageTag(asset.url, { alt, width: asset.width }));
 
   const handleSave = async () => {
     // Extract variables from content
@@ -557,8 +566,21 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
               />
               <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
                 <EmailImageUploadButton onUploaded={handleImageUploaded} />
+                <Button
+                  size="sm"
+                  variant="outlined"
+                  color="neutral"
+                  startDecorator={<PhotoLibraryOutlinedIcon />}
+                  onClick={() => setLibraryOpen(true)}
+                  data-testid="email-image-library-open-btn"
+                >
+                  Choose from library
+                </Button>
                 <EmailImagePreflightPanel html={formData.htmlContent} />
               </Stack>
+              {libraryOpen && (
+                <EmailAssetLibraryDialog open onClose={() => setLibraryOpen(false)} onInsert={handleLibraryInsert} />
+              )}
               <FormHelperText>
                 Uploaded images are public and permanent. Check images before sending: only images on this site&apos;s
                 own CDN or app host pass.

@@ -87,8 +87,12 @@ const toListItem = (asset: IEmailAsset): EmailAssetListItem => ({
 type ListQuery = { product?: string; cursor?: string; limit: number };
 
 function parseListQuery(query: Request['query']): ListQuery | string {
-  const { product, cursor, limit } = query as Record<string, QueryValue>;
-  if ([product, cursor, limit].some(value => Array.isArray(value))) return 'Repeated query parameter';
+  const single = (value: unknown): string | undefined | null =>
+    value === undefined ? undefined : typeof value === 'string' ? value : null;
+  const product = single(query.product);
+  const cursor = single(query.cursor);
+  const limit = single(query.limit);
+  if (product === null || cursor === null || limit === null) return 'Repeated query parameter';
   const parsed: ListQuery = { limit: EMAIL_ASSET_PAGE_DEFAULT };
   if (product !== undefined && product !== '') {
     if (!EMAIL_ASSET_PRODUCT_RE.test(product)) return 'Invalid product';

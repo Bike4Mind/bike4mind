@@ -1,0 +1,304 @@
+import { useState, type KeyboardEvent } from 'react';
+import { Box, Button, Chip, FormControl, FormHelperText, FormLabel, Input, Stack, Typography } from '@mui/joy';
+import CheckCircleIcon from '@mui/icons-material/CheckCircle';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import type { EmailAssetListItem } from '@bike4mind/common';
+import { api } from '@client/app/contexts/ApiContext';
+import { getErrorMessage } from '@client/app/utils/error';
+import {
+  AdminDialog,
+  AdminDialogFooter,
+  EmptyState,
+  ErrorState,
+  FilterChip,
+  LoadingState,
+} from '@client/app/components/admin/shared';
+import EmailImageUploadButton, { type UploadedEmailImage } from './EmailImageUploadButton';
+
+export interface EmailAssetPage {
+  items: EmailAssetListItem[];
+  nextCursor: string | null;
+  products: string[];
+}
+
+/** The image the editor inserts: list items and fresh uploads both carry these. */
+export type EmailLibraryImage = Pick<EmailAssetListItem, 'id' | 'url' | 'width'>;
+
+export const EMAIL_ASSETS_QUERY_KEY = ['admin', 'email-assets'] as const;
+
+interface EmailAssetLibraryDialogProps {
+  open: boolean;
+  onClose: () => void;
+  onInsert: (asset: EmailLibraryImage, alt: string) => void;
+}
+
+const fileNameOf = (asset: EmailAssetListItem) => asset.originalName ?? asset.key.split('/').pop() ?? asset.key;
+
+const formatSize = (bytes: number) =>
+  bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+function AssetCard({
+  asset,
+  selected,
+  onSelect,
+}: {
+  asset: EmailAssetListItem;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const name = fileNameOf(asset);
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onSelect();
+    }
+  };
+  return (
+    <Box
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      aria-label={name}
+      onClick={onSelect}
+      onKeyDown={onKeyDown}
+      data-testid="email-image-library-card"
+      data-selected={selected}
+      sx={{
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 0.5,
+        p: 1,
+        minWidth: 0,
+        cursor: 'pointer',
+        borderRadius: '12px',
+        border: selected ? '2px solid' : '1px solid',
+        borderColor: selected ? 'primary.solidBg' : 'neutral.outlinedBorder',
+        '&:focus-visible': { outline: '2px solid', outlineColor: 'focusVisible', outlineOffset: '2px' },
+      }}
+    >
+      {selected && (
+        <CheckCircleIcon
+          data-testid="email-image-library-card-check"
+          sx={{
+            position: 'absolute',
+            top: 6,
+            right: 6,
+            color: 'primary.solidBg',
+            bgcolor: 'background.surface',
+            borderRadius: '50%',
+          }}
+        />
+      )}
+      <Box
+        sx={{
+          aspectRatio: '4 / 3',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          bgcolor: 'background.level1',
+          borderRadius: '8px',
+          overflow: 'hidden',
+        }}
+      >
+        <Box
+          component="img"
+          src={asset.url}
+          alt=""
+          loading="lazy"
+          sx={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+        />
+      </Box>
+      <Typography level="body-xs" fontFamily="code" noWrap title={name}>
+        {name}
+      </Typography>
+      <Typography level="body-xs" textColor="text.tertiary">
+        {`${asset.width} x ${asset.height} \u00b7 ${formatSize(asset.bytes)}`}
+      </Typography>
+      {(asset.large || asset.products.length > 0) && (
+        <Stack direction="row" gap={0.5} flexWrap="wrap">
+          {asset.large && (
+            <Chip size="sm" color="warning" variant="soft" data-testid="email-image-library-large-tag">
+              Large
+            </Chip>
+          )}
+          {asset.products.map(product => (
+            <Chip key={product} size="sm" color="neutral" variant="soft">
+              {product}
+            </Chip>
+          ))}
+        </Stack>
+      )}
+    </Box>
+  );
+}
+
+export default function EmailAssetLibraryDialog({ open, onClose, onInsert }: EmailAssetLibraryDialogProps) {
+  const queryClient = useQueryClient();
+  const [product, setProduct] = useState<string | undefined>(undefined);
+  const [selected, setSelected] = useState<EmailLibraryImage | null>(null);
+  const [alt, setAlt] = useState('');
+
+  const query = useInfiniteQuery({
+    queryKey: [...EMAIL_ASSETS_QUERY_KEY, product ?? ''],
+    queryFn: async ({ pageParam }) => {
+      const params: Record<string, string> = {};
+      if (product) params.product = product;
+      if (pageParam) params.cursor = pageParam;
+      return (await api.get<EmailAssetPage>('/api/admin/email/assets', { params })).data;
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: lastPage => lastPage.nextCursor,
+    enabled: open,
+  });
+
+  const assets = query.data?.pages.flatMap(page => page.items) ?? [];
+  const products = query.data?.pages[0]?.products ?? [];
+
+  const handleUploaded = (_url: string, uploaded: UploadedEmailImage) => {
+    setSelected({ id: uploaded.id, url: uploaded.url, width: uploaded.width });
+    void queryClient.invalidateQueries({ queryKey: EMAIL_ASSETS_QUERY_KEY });
+  };
+
+  const close = () => {
+    setSelected(null);
+    setAlt('');
+    onClose();
+  };
+
+  const insert = () => {
+    if (!selected) return;
+    onInsert(selected, alt.trim());
+    close();
+  };
+
+  const uploadButton = <EmailImageUploadButton product={product} onUploaded={handleUploaded} />;
+
+  let body: React.ReactNode;
+  if (query.isPending) {
+    body = <LoadingState label="Loading images" testId="email-image-library-loading" />;
+  } else if (query.isError) {
+    body = (
+      <ErrorState
+        message={`Images could not be loaded. ${getErrorMessage(query.error)}`}
+        onRetry={() => void query.refetch()}
+        retrying={query.isRefetching}
+      />
+    );
+  } else if (assets.length === 0 && product) {
+    body = (
+      <EmptyState
+        title="No images match this filter"
+        description="Clear the filter to see every image in the library."
+        action={
+          <Button
+            size="sm"
+            variant="outlined"
+            color="neutral"
+            onClick={() => setProduct(undefined)}
+            data-testid="email-image-library-clear-filters-btn"
+          >
+            Clear filters
+          </Button>
+        }
+      />
+    );
+  } else if (assets.length === 0) {
+    body = (
+      <EmptyState
+        title="No images yet"
+        description="Images you upload for email templates appear here, ready to reuse."
+        action={uploadButton}
+      />
+    );
+  } else {
+    body = (
+      <Stack gap={2}>
+        <Box
+          data-testid="email-image-library-grid"
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: 'repeat(4, minmax(0, 1fr))' },
+            gap: 2,
+          }}
+        >
+          {assets.map(asset => (
+            <AssetCard
+              key={asset.id}
+              asset={asset}
+              selected={selected?.id === asset.id}
+              onSelect={() => setSelected({ id: asset.id, url: asset.url, width: asset.width })}
+            />
+          ))}
+        </Box>
+        {query.hasNextPage && (
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            loading={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+            data-testid="email-image-library-load-more-btn"
+            sx={{ alignSelf: 'center' }}
+          >
+            Load more
+          </Button>
+        )}
+      </Stack>
+    );
+  }
+
+  return (
+    <AdminDialog
+      open={open}
+      onClose={close}
+      title="Email image library"
+      width={760}
+      data-testid="email-image-library-dialog"
+      footer={
+        <Stack gap={1.5} sx={{ pt: 1.5 }}>
+          <FormControl>
+            <FormLabel>Alt text</FormLabel>
+            <Input
+              value={alt}
+              onChange={event => setAlt(event.target.value)}
+              placeholder="Describe the image"
+              slotProps={{ input: { 'data-testid': 'email-image-library-alt-input' } }}
+            />
+            <FormHelperText>Screen readers read this, and mail apps show it when images are blocked.</FormHelperText>
+          </FormControl>
+          <AdminDialogFooter>
+            {!selected && (
+              <Typography level="body-xs" textColor="text.tertiary" sx={{ mr: 'auto' }}>
+                Select an image to insert.
+              </Typography>
+            )}
+            <Button variant="plain" color="neutral" onClick={close} data-testid="email-image-library-cancel-btn">
+              Cancel
+            </Button>
+            <Button disabled={!selected} onClick={insert} data-testid="email-image-library-insert-btn">
+              Insert image
+            </Button>
+          </AdminDialogFooter>
+        </Stack>
+      }
+    >
+      <Stack gap={2}>
+        <Stack direction="row" gap={1} alignItems="flex-start" justifyContent="space-between" flexWrap="wrap">
+          <FilterChip
+            id="email-image-library-product"
+            label="Product"
+            options={products.map(value => ({ value, label: value }))}
+            value={product}
+            onChange={value => {
+              setProduct(value);
+              setSelected(null);
+            }}
+          />
+          {(assets.length > 0 || product) && uploadButton}
+        </Stack>
+        {body}
+      </Stack>
+    </AdminDialog>
+  );
+}
