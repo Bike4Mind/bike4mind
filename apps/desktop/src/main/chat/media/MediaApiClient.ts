@@ -314,7 +314,7 @@ export class MediaApiClient {
         )
       );
     } catch (error) {
-      throw toMediaError(error, 'Uploading the input image');
+      throw toMediaError(error, 'Uploading the file');
     }
     try {
       const target = new URL(upload.upload_url, this.api.getAxiosInstance().defaults.baseURL ?? undefined);
@@ -325,7 +325,7 @@ export class MediaApiClient {
         maxBodyLength: Infinity,
       });
     } catch (error) {
-      throw toMediaError(error, 'Uploading the input image');
+      throw toMediaError(error, 'Uploading the file');
     }
     return upload;
   }

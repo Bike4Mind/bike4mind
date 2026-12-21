@@ -5,6 +5,7 @@ import {
   FabFileSourceType,
   FileEvents,
   FileGeneratePresignedUrlRequestInputType,
+  isStorableFabFileMimeType,
   KnowledgeType,
   StorageLimitError,
 } from '@bike4mind/common';
@@ -150,15 +151,17 @@ export async function createPresignedUpload<Params, ResBody, ReqBody, Query>(
     await dataLakeService.assertBatchOwnership(userId, data.batchId, { db: { batches: dataLakeBatchRepository } });
   }
 
-  // Reject unsupported/binary types (e.g. .exe) - the chunker can't
-  // vectorize them, and the prior `mime.extension()` guard let generic
-  // binaries (application/octet-stream mapped to "bin") slip through.
-  const { mimeType, supported } = resolveSupportedMimeType(data.fileName, data.mimeType);
+  // Reject unsupported/binary types (e.g. .exe), and the prior `mime.extension()` guard let generic
+  // binaries (application/octet-stream mapped to "bin") slip through. Audio and video are stored but
+  // never chunked: objectCreated skips the chunk enqueue for isMediaOnlyMimeType.
+  const { mimeType, supported } = resolveSupportedMimeType(data.fileName, data.mimeType, {
+    isAcceptable: isStorableFabFileMimeType,
+  });
   if (!supported)
     throw new BadRequestError(
       `File "${data.fileName}" has an unsupported file type${
         data.mimeType ? ` (${data.mimeType})` : ''
-      }. Supported types include documents, spreadsheets, images, code, and text files.`
+      }. Supported types include documents, spreadsheets, images, code, text, audio, and video files.`
     );
 
   const ext = mime.extension(mimeType);

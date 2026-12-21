@@ -224,6 +224,15 @@ describe('createPresignedUpload - upload allowance', () => {
 
     expect(h.consumeFileUploadBudget).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['clip.mp4', 'video/mp4'],
+    ['voiceover.wav', 'audio/wav'],
+  ])('stores generated media %s as %s', async (fileName, mimeType) => {
+    await createPresignedUpload(req, { ...upload(), fileName, mimeType } as never);
+
+    expect(h.createFabFile.mock.calls[0][0]).toMatchObject({ fileName, mimeType });
+  });
 });
 
 describe('createPresignedUpload - in-flight uploads', () => {

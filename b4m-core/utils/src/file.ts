@@ -258,4 +258,7 @@ const EXT_TO_MIME: Record<string, string> = Object.assign(Object.create(null), {
   // storable predicate, not this table, is what gates them.
   ogg: AudioMimeType.OGG,
   webm: AudioMimeType.WEBM,
+
+  // Video: storable but never ingestable, gated by the caller's predicate like audio.
+  mp4: 'video/mp4',
 });

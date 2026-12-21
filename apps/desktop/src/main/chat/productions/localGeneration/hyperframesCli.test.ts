@@ -4,10 +4,12 @@ type Callback = (error: (Error & { code?: unknown; killed?: boolean }) | null, s
 
 const execFile = vi.fn();
 const findOnPath = vi.fn();
+const loginVariables: Record<string, string> = {};
 
 vi.mock('node:child_process', () => ({ execFile: (...args: unknown[]) => execFile(...args) }));
 vi.mock('../../tools/userPath', () => ({
   resolveUserPath: async () => '/usr/bin',
+  resolveLoginShellVariables: async () => loginVariables,
   findOnPath: (name: string) => findOnPath(name),
 }));
 
@@ -24,6 +26,7 @@ beforeEach(() => {
   execFile.mockReset();
   findOnPath.mockReset();
   resetHyperframesLookupForTests();
+  for (const key of Object.keys(loginVariables)) delete loginVariables[key];
 });
 
 describe('findHyperframes', () => {
@@ -91,6 +94,17 @@ describe('runHyperframes', () => {
     expect(passed).toEqual(['--no-install', 'hyperframes', ...args]);
     expect(opts).toMatchObject({ cwd: '/tmp', signal, timeout: 5_000 });
     expect(opts).not.toHaveProperty('shell');
+  });
+
+  it("passes the login shell's variables, so a Finder launch still finds HYPERFRAMES_PYTHON", async () => {
+    vi.stubEnv('HYPERFRAMES_PYTHON', undefined);
+    loginVariables.HYPERFRAMES_PYTHON = '/venv/bin/python';
+    answer(null, 'done');
+    await runHyperframes(['tts'], { cwd: '/tmp', signal: new AbortController().signal });
+    vi.unstubAllEnvs();
+    const env = (execFile.mock.calls[1][2] as { env: NodeJS.ProcessEnv }).env;
+    expect(env.HYPERFRAMES_PYTHON).toBe('/venv/bin/python');
+    expect(env.PATH).toBe('/usr/bin');
   });
 
   it('rejects with the tail of stderr when the CLI fails', async () => {

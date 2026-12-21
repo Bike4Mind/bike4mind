@@ -268,6 +268,14 @@ describe('resolveSupportedMimeType extension precedence', () => {
     });
   });
 
+  it('resolves .mp4 to video/mp4, kept only by the storable predicate', () => {
+    expect(resolveSupportedMimeType('clip.mp4', 'video/mp4', { isAcceptable: isStorableFabFileMimeType })).toEqual({
+      mimeType: 'video/mp4',
+      supported: true,
+    });
+    expect(resolveSupportedMimeType('clip.mp4', 'video/mp4')).toEqual({ mimeType: 'video/mp4', supported: false });
+  });
+
   // Default predicate stays supported-only, so the presign doors that share
   // this helper are not widened to accept audio.
   it('does not accept an audio claim under the default predicate', () => {
