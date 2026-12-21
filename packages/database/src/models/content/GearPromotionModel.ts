@@ -56,6 +56,12 @@ export interface GearPromotionPool {
   maxClaims?: number | null;
   /** The recipient count `maxCredits` was last computed from (audience estimate, then delivered count). */
   recipients?: number | null;
+  /**
+   * The most a person confirmed this running promotion may pay: set by activation, an admin edit of
+   * its max spend, and the admin recount. setPoolCap keeps a running promotion's cap at or below it.
+   * Unset on promotions activated before it existed; setPoolCap then uses `maxCredits` in its place.
+   */
+  confirmedMaxCredits?: number | null;
 }
 
 /**
@@ -131,6 +137,7 @@ const GearPromotionSchema = new Schema(
       maxCredits: { type: Number, default: null, min: 1 },
       maxClaims: { type: Number, default: null, min: 1 },
       recipients: { type: Number, default: null, min: 0 },
+      confirmedMaxCredits: { type: Number, default: null, min: 1 },
     },
     granted: {
       credits: { type: Number, required: true, default: 0, min: 0 },
@@ -257,12 +264,15 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
    * from the same `recipients`. Decided against the row as it is at write time, so a recount that read
    * the promotion before an activation committed cannot undo it:
    * - a draft takes `deliveredMaxCredits`;
-   * - an active or paused promotion only ever goes down to it, never above the cap a person confirmed;
+   * - an active or paused promotion takes it up to the cap a person confirmed (`pool.confirmedMaxCredits`),
+   *   never above it, so a later recount can restore a cap an earlier one lowered;
    * - an ended promotion is left alone;
    * - the cap never drops below what has already been granted.
    */
   async setPoolCap(id: string, recipients: number, deliveredMaxCredits: number): Promise<void> {
     const current = { $ifNull: ['$pool.maxCredits', null] };
+    // Rows activated before confirmedMaxCredits existed fall back to the current cap: lower-only, as before.
+    const confirmed = { $ifNull: ['$pool.confirmedMaxCredits', current] };
     // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; both values are computed numbers
     await this.model.updateOne(
       { _id: id, status: { $ne: 'ended' } },
@@ -277,7 +287,7 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
                   // A running promotion with no confirmed cap cannot pay (reserve needs a number); keep it so.
                   { case: { $eq: [current, null] }, then: current },
                 ],
-                default: { $max: [{ $min: [deliveredMaxCredits, current] }, '$granted.credits'] },
+                default: { $max: [{ $min: [deliveredMaxCredits, confirmed] }, '$granted.credits'] },
               },
             },
           },

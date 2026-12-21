@@ -317,6 +317,7 @@ export const sceneSkinSchema = z
             quiet: copyText,
             talk: copyText,
             empty: copyText,
+            /** No longer shown; still accepted so a mod that sets it keeps loading under the strict schema. */
             emptyArchived: copyText,
             finale: z.strictObject({ complete: copyText, ended: copyText }).partial(),
           })

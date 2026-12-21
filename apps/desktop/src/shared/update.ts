@@ -56,6 +56,13 @@ export type UpdateEvent =
   /** No network, a feed that does not answer, or a manifest that does not parse. All the same. */
   | { type: 'unreachable' };
 
+/**
+ * How one call to check ended. The state alone cannot say: 'unreachable' never overwrites an
+ * offer, so a failed check while a version is on offer leaves the state exactly as it was.
+ * 'skipped' means no check ran (no feed, or a download is running or staged).
+ */
+export type UpdateCheckResult = 'checked' | 'unreachable' | 'skipped';
+
 export function initialUpdateState(currentVersion: string, supported: boolean): UpdateState {
   return {
     status: supported ? 'idle' : 'unsupported',

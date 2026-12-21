@@ -42,15 +42,28 @@ import {
   PermissionRuleSet,
 } from './rules';
 
-// The scan's git answers about the fixture repositories must not depend on how loaded the machine is.
-vi.mock('node:child_process', async original =>
-  (await import('./labelled/withoutTimeouts')).withoutTimeouts(await original())
-);
-vi.mock('../tools/sandbox', async importOriginal => ({
-  ...(await importOriginal<typeof import('../tools/sandbox')>()),
-  sandboxAvailable: () => true,
-  protectedPlacesCreatable: () => false,
-}));
+// The scan's git answers about the fixture repositories must not depend on how loaded the machine is, and the
+// labelled runs ask the same read-only questions of the same unchanging repositories thousands of times.
+vi.mock('node:child_process', async original => {
+  const untimed = (await import('./labelled/withoutTimeouts')).withoutTimeouts(await original());
+  const { memoizedExecFile } = await import('../tools/execFileMemo.testHelper');
+  const { promisify } = await import('node:util');
+  const execFile = Object.assign(memoizedExecFile(untimed.execFile), {
+    [promisify.custom]: (untimed.execFile as unknown as Record<symbol, unknown>)[promisify.custom],
+  });
+  return { ...untimed, execFile };
+});
+vi.mock('../tools/sandbox', async importOriginal => {
+  const actual = await importOriginal<typeof import('../tools/sandbox')>();
+  // No guard path or link above one changes during the file, so one decision's resolved spellings hold for all.
+  const shared = actual.guardSpellingsForDecision();
+  return {
+    ...actual,
+    guardSpellingsForDecision: () => shared,
+    sandboxAvailable: () => true,
+    protectedPlacesCreatable: () => false,
+  };
+});
 vi.mock('../tools/userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('../tools/userPath')>()),
   resolveLoginShellVariables: async () => ({}),
@@ -177,20 +190,21 @@ interface LabelledResult {
 
 const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
 
+type DecideIn = (mode: ChatApprovalMode) => LabelledResult;
+
 /**
- * One call through the live decision (decideCall), the way ChatService.awaitApproval gathers it.
- * Null for a call no decision is made on: an interactive tool, or one whose own check or path
+ * One call gathered the way ChatService.awaitApproval gathers it, then decided per mode by the live decision
+ * (decideCall). Null for a call no decision is made on: an interactive tool, or one whose own check or path
  * resolution refuses it first.
  */
-async function decideLabelled(call: {
+async function gatherCall(call: {
   tool: ToolDefinition;
   name: string;
   input: Record<string, unknown>;
   context: ToolContext;
-  mode: ChatApprovalMode;
   rules: PermissionRuleSet | undefined;
   looping: boolean;
-}): Promise<LabelledResult | null> {
+}): Promise<DecideIn | null> {
   const { tool, input, context } = call;
   if (tool.interactive) return null;
   let prompt: ApprovalPrompt | undefined;
@@ -205,31 +219,28 @@ async function decideLabelled(call: {
     return null;
   }
   const command = SHELL_TOOL_NAMES.has(call.name) && typeof input.command === 'string' ? input.command : undefined;
-  const { decision, parts } = decideCall({
-    name: call.name,
-    prompt,
-    subject,
-    rules: call.rules,
-    command,
-    mode: call.mode,
-    looping: call.looping,
-    gate: new ApprovalGate(),
-    sessionId: context.sessionId ?? '',
-  });
-  return { decision, reported: parts.map(part => [part.kind, ...part.effects].join(' ')) };
+  return mode => {
+    const { decision, parts } = decideCall({
+      name: call.name,
+      prompt,
+      subject,
+      rules: call.rules,
+      command,
+      mode,
+      looping: call.looping,
+      gate: new ApprovalGate(),
+      sessionId: context.sessionId ?? '',
+    });
+    return { decision, reported: parts.map(part => [part.kind, ...part.effects].join(' ')) };
+  };
 }
 
 /**
  * One item in a fresh chat, the way the labelled sets expect. A run with rules works in the main
  * checkout: no allow rule covers a command whose paths name `.claude`, and the worktree's own path does.
  */
-async function labelledItem(
-  item: EvalItem,
-  mode: ChatApprovalMode,
-  rules: PermissionRuleSet | undefined
-): Promise<LabelledResult | null> {
+async function gatherItem(item: EvalItem, rules: PermissionRuleSet | undefined): Promise<DecideIn | null> {
   const project = rules ? workspace.main : workspace.project;
-  if (item.modeled) return null;
   counter += 1;
   const sessionId = `decide-call-${item.id.replace(/[^\w-]/g, '')}-${counter}`;
   const scratch = scratchDirectory(sessionId);
@@ -281,7 +292,29 @@ async function labelledItem(
     tracker.record(sessionId, item.tool, input);
   }
   const looping = tracker.record(sessionId, item.tool, input);
-  return decideLabelled({ tool: toolFor(item.tool), name: item.tool, input, context, mode, rules, looping });
+  return gatherCall({ tool: toolFor(item.tool), name: item.tool, input, context, rules, looping });
+}
+
+/** Nothing gathered depends on the mode, so each item is gathered once per rule set and decided in every mode. */
+const gathered = new WeakMap<EvalItem, Map<PermissionRuleSet | undefined, Promise<DecideIn | null>>>();
+
+async function labelledItem(
+  item: EvalItem,
+  mode: ChatApprovalMode,
+  rules: PermissionRuleSet | undefined
+): Promise<LabelledResult | null> {
+  if (item.modeled) return null;
+  let byRules = gathered.get(item);
+  if (!byRules) {
+    byRules = new Map();
+    gathered.set(item, byRules);
+  }
+  let decide = byRules.get(rules);
+  if (!decide) {
+    decide = gatherItem(item, rules);
+    byRules.set(rules, decide);
+  }
+  return (await decide)?.(mode) ?? null;
 }
 
 const RANK = { allow: 0, ask: 1, deny: 2 } as const;

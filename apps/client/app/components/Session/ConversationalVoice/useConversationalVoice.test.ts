@@ -28,6 +28,11 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
   },
 }));
 
+const settleHoldAsPageCloses = vi.fn();
+vi.mock('@client/app/components/Session/RealtimeVoice/callHold', () => ({
+  settleHoldAsPageCloses: (sessionId: string | null) => settleHoldAsPageCloses(sessionId),
+}));
+
 // A fresh module per test: the hook keeps its /end chain and call state at module level, so a link
 // left hanging by one test must not stall the next.
 let useConversationalVoiceStore: typeof import('./useConversationalVoice').useConversationalVoiceStore;
@@ -764,5 +769,42 @@ describe('useConversationalVoice - microphone permission preflight', () => {
     Object.defineProperty(navigator, 'permissions', { value: undefined, configurable: true });
     await useConversationalVoiceStore.getState().start({});
     expect(getUserMedia).toHaveBeenCalledOnce();
+  });
+});
+
+describe('useConversationalVoice - closing the tab', () => {
+  beforeEach(() => {
+    capturedOptions = null;
+    settleHoldAsPageCloses.mockClear();
+    getUserMedia.mockReset();
+    getUserMedia.mockResolvedValue(micStream());
+    apiPost.mockReset();
+    apiPost.mockImplementation((url: string) => {
+      if (url === '/api/voice/v2/sessions') return Promise.resolve({ data: BOOTSTRAP });
+      return Promise.resolve({ data: {} });
+    });
+  });
+
+  afterEach(async () => {
+    await useConversationalVoiceStore.getState().end();
+  });
+
+  it('settles the live call hold as the page goes, without waiting for the sweep', async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    onConnect();
+
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(settleHoldAsPageCloses).toHaveBeenCalledWith('s1');
+  });
+
+  it('settles nothing on page hide once the call has ended', async () => {
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    await useConversationalVoiceStore.getState().end();
+    settleHoldAsPageCloses.mockClear();
+
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(settleHoldAsPageCloses.mock.calls.every(([id]) => id === null)).toBe(true);
   });
 });

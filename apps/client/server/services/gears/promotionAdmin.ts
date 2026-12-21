@@ -363,6 +363,8 @@ export async function updateGearPromotion(
     }
     set['pool.recipients'] = recipients;
     set['pool.maxCredits'] = maxCredits;
+    // A person set this running cap, so the completion recount may not take it above it (setPoolCap).
+    if (running) set['pool.confirmedMaxCredits'] = maxCredits;
   }
 
   if (Object.keys(set).length === 0) return { before, after: before, raisedMaxSpend: false };
@@ -478,7 +480,60 @@ async function activationChecks(promotion: IGearPromotionDocument, confirmMaxSpe
       recipients,
     });
   }
-  return { 'pool.recipients': recipients, 'pool.maxCredits': maxCredits };
+  return { 'pool.recipients': recipients, 'pool.maxCredits': maxCredits, 'pool.confirmedMaxCredits': maxCredits };
+}
+
+export type RecountRequest = {
+  id: string;
+  sender: CampaignSender;
+  /** The re-counted max spend the person typed to confirm it. */
+  confirmMaxSpend: number;
+  /** Runs inside the write's transaction, so a strict audit that fails rolls it back. */
+  audit: (change: PromotionChange) => Promise<unknown>;
+};
+
+/**
+ * Re-counts a running (active or paused) bonus's recipients and sets its max spend to recipients x bonus
+ * (or first N x bonus), confirmed by a person as activation is: `confirmMaxSpend` must equal the new
+ * figure, which the 400 returns. It can raise the cap past what was confirmed before, so it is for a
+ * person with email:send only, and stays within the platform safety ceiling. Never below what was granted.
+ */
+export async function recountGearPromotion(request: RecountRequest): Promise<PromotionChange> {
+  const { id, sender } = request;
+  if (sender.actor !== 'session') {
+    throw new ForbiddenError("A bonus's max spend is re-counted by a person in the admin console.", {
+      errorCode: HUMAN_ACTIVATION_REQUIRED,
+    });
+  }
+  if (!sender.mayBroadSend) {
+    throw new ForbiddenError("Re-counting a running bonus's max spend needs the email:send permission.", {
+      required_any_of: [...EMAIL_CAMPAIGNS_BROAD_SEND],
+    });
+  }
+  const before = await findPromotion(id);
+  if (before.status !== 'active' && before.status !== 'paused') {
+    throw new ConflictError('Only an active or paused bonus can be re-counted.', { status: before.status });
+  }
+  const limits = await loadGearPromotionLimits();
+  const recipients = await campaignRecipientCount(before.campaignRef);
+  const maxCredits = Math.max(poolMaxCreditsFor(before, recipients), before.granted.credits);
+  assertWithinSafetyCeiling(maxCredits, limits.maxPool);
+  if (request.confirmMaxSpend !== maxCredits) {
+    throw new BadRequestError(`This bonus could spend ${maxCredits} credits. Type that number to confirm it.`, {
+      field: 'confirmMaxSpend',
+      maxSpend: maxCredits,
+      recipients,
+    });
+  }
+  const set = { 'pool.recipients': recipients, 'pool.maxCredits': maxCredits, 'pool.confirmedMaxCredits': maxCredits };
+  return withTransaction(async () => {
+    // Checked against `before`: a claim or edit committing meanwhile refuses this rather than confirming a stale figure.
+    const after = await gearPromotionRepository.transition(id, [before.status], before.status, set, before);
+    if (!after) throw new ConflictError('The bonus changed while this was being checked. Reload and try again.');
+    const change = { before, after };
+    await request.audit(change);
+    return change;
+  });
 }
 
 export type CeilingChange = { before: number | null; after: number | null };

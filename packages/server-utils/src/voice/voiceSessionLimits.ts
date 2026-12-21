@@ -7,6 +7,10 @@ export const MAX_SESSION_SECONDS = 5 * 60;
 // The least a call to an agent whose audio skips our servers is billed for, once its token is out.
 export const AGENT_CALL_MINIMUM_SECONDS = 60;
 
+// An agent call is billed from its connect beat, but from no later than this long after its hold
+// opens: enough for a microphone prompt and the provider handshake.
+export const VOICE_CONNECT_GRACE_SECONDS = 120;
+
 // Lifetime of an ElevenLabs call's session token, measured from its hold's start: the call cap plus
 // headroom for the provider's last turns. The llm-proxy refuses any turn past it, so reconnecting
 // onto the same hold can never stretch one reserve past this window.

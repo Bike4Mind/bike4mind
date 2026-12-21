@@ -7,6 +7,7 @@ import type { SidebarSectionsState } from '@shared/sidebarSections';
 import type { SessionWorktreeRemoval } from '@shared/worktreeRemoval';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { clearLastSession } from './lastSession';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';

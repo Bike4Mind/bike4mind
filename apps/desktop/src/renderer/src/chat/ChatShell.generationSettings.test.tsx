@@ -7,6 +7,7 @@ import type { GenerationSettings } from '@shared/generation';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
