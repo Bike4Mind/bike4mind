@@ -320,6 +320,25 @@ describe('generate_image', () => {
     expect(based.key).not.toBe(plain.key);
   });
 
+  it('keeps the approval keys apart when a file name or the prompt holds a separator', async () => {
+    const h = await harness();
+    for (const name of ['p.png', 'p.png:q.png', 'a.png', 'b.png', 'a.png|b.png']) {
+      await writeFile(join(h.root, name), PNG_BYTES);
+    }
+    const key = async (input: Record<string, unknown>) => (await generateImageTool.approval!(input, h.context)).key;
+
+    expect(await key({ prompt: 'q.png:r', referenceImagePaths: ['p.png'] })).not.toBe(
+      await key({ prompt: 'r', referenceImagePaths: ['p.png:q.png'] })
+    );
+    expect(await key({ prompt: 'x', referenceImagePaths: ['a.png', 'b.png'] })).not.toBe(
+      await key({ prompt: 'x', referenceImagePaths: ['a.png|b.png'] })
+    );
+    expect(await key({ prompt: 'x', referenceImagePaths: ['a.png', 'b.png'] })).not.toBe(
+      await key({ prompt: 'x', referenceImagePaths: ['b.png', 'a.png'] })
+    );
+    expect(await key({ prompt: 'x', size: '1024x1024' })).not.toBe(await key({ prompt: '1024x1024:x' }));
+  });
+
   it('refuses a model that takes fewer references, and defaults to one that takes them', async () => {
     const grok = ImageModels.GROK_IMAGINE_IMAGE_QUALITY;
     const h = await harness({ imageModels: [grok, 'gpt-image-2'] });

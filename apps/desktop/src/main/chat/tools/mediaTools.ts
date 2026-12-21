@@ -255,7 +255,13 @@ export const generateImageTool: ToolDefinition = {
         based +
         'This spends credits on your Bike4Mind account.\n\n' +
         excerpt(prompt),
-      key: `generate_image:${model}:${size ?? ''}:${references.map(image => image.path).join('|')}:${prompt}`,
+      // JSON, so a separator inside a file name or the prompt cannot make two requests share a key.
+      key: `generate_image:${JSON.stringify({
+        model,
+        size: size ?? null,
+        references: references.map(image => ({ kind: image.kind, path: image.path })),
+        prompt,
+      })}`,
     } satisfies ApprovalPrompt;
   },
 
