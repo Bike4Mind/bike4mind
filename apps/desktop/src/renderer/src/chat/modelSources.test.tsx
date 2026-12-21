@@ -1,0 +1,152 @@
+// @vitest-environment jsdom
+import { CssVarsProvider } from '@mui/joy/styles';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { ChatMessage, ChatModelOption } from '@shared/chat';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MessageThread } from './MessageThread';
+import { BUILT_IN_MODEL_SOURCES, modelSwitches, type ModelSource, type PlaceContext } from './modelSources';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+window.matchMedia ??= ((query: string) => ({
+  matches: false,
+  media: query,
+  onchange: null,
+  addListener: () => {},
+  removeListener: () => {},
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  dispatchEvent: () => false,
+})) as typeof window.matchMedia;
+
+const at = '2026-01-01T00:00:00.000Z';
+const prompt = (id: string): ChatMessage => ({ id, role: 'user', content: 'Hi', createdAt: at });
+const reply = (id: string, model?: string): ChatMessage => ({
+  id,
+  role: 'assistant',
+  content: 'Hello',
+  createdAt: at,
+  ...(model ? { model } : {}),
+});
+
+const models: ChatModelOption[] = [
+  { id: 'claude-sonnet', name: 'Claude Sonnet', backend: 'anthropic' },
+  { id: 'bedrock.claude-sonnet', name: 'Claude Sonnet', backend: 'bedrock' },
+  { id: 'gpt-5', name: 'GPT-5', backend: 'openai' },
+  { id: 'local:ollama:qwen3:8b', name: 'qwen3:8b' },
+  { id: 'local:srv-abc123:llama3', name: 'llama3', server: { id: 'abc123', name: 'gpu box' } },
+];
+const context: PlaceContext = { models, servers: [{ id: 'abc123', name: 'gpu box' }] };
+const switches = (messages: ChatMessage[], current: string | null) =>
+  modelSwitches(messages, current ? { model: current } : null, BUILT_IN_MODEL_SOURCES, context);
+const labels = (result: ReturnType<typeof switches>) =>
+  Object.fromEntries([...result.before].map(([id, change]) => [id, change.label]));
+
+describe('modelSwitches', () => {
+  it('draws nothing for a conversation that stayed on one model', () => {
+    const result = switches([prompt('u1'), reply('a1', 'gpt-5'), prompt('u2'), reply('a2', 'gpt-5')], 'gpt-5');
+    expect(result.before.size).toBe(0);
+    expect(result.pending).toBeNull();
+  });
+
+  it('puts the switch before the first prompt after the last reply on the old model', () => {
+    const result = switches(
+      [prompt('u1'), reply('a1', 'gpt-5'), prompt('u2'), prompt('u3'), reply('a2', 'local:ollama:qwen3:8b')],
+      'local:ollama:qwen3:8b'
+    );
+    expect(labels(result)).toEqual({ u2: 'Switched to qwen3:8b \u00b7 This computer' });
+    expect(result.pending).toBeNull();
+  });
+
+  it('names a saved server, and says Hosted for a hosted model', () => {
+    const result = switches(
+      [prompt('u1'), reply('a1', 'local:srv-abc123:llama3'), prompt('u2'), reply('a2', 'claude-sonnet')],
+      'claude-sonnet'
+    );
+    expect(labels(result)).toEqual({ u2: 'Switched to Claude Sonnet \u00b7 Hosted' });
+    const back = switches(
+      [prompt('u1'), reply('a1', 'gpt-5'), prompt('u2'), reply('a2', 'local:srv-abc123:llama3')],
+      null
+    );
+    expect(labels(back)).toEqual({ u2: 'Switched to llama3 \u00b7 gpu box' });
+  });
+
+  it('treats route twins of one model as the same model', () => {
+    const result = switches(
+      [prompt('u1'), reply('a1', 'claude-sonnet'), prompt('u2'), reply('a2', 'bedrock.claude-sonnet')],
+      'claude-sonnet'
+    );
+    expect(result.before.size).toBe(0);
+    expect(result.pending).toBeNull();
+  });
+
+  it('draws a switch not yet sent at the end, and one sent but unanswered before its prompt', () => {
+    const history = [prompt('u1'), reply('a1', 'gpt-5')];
+    expect(switches(history, 'claude-sonnet').pending?.label).toBe('Switched to Claude Sonnet \u00b7 Hosted');
+    const sent = switches([...history, prompt('u2')], 'claude-sonnet');
+    expect(sent.pending).toBeNull();
+    expect(labels(sent)).toEqual({ u2: 'Switched to Claude Sonnet \u00b7 Hosted' });
+  });
+
+  it('skips replies that record no model, and says nothing before the first reply', () => {
+    expect(switches([prompt('u1')], 'gpt-5').pending).toBeNull();
+    const result = switches([prompt('u1'), reply('a1'), prompt('u2'), reply('a2', 'gpt-5')], 'gpt-5');
+    expect(result.before.size).toBe(0);
+  });
+
+  it('lets a source that owns a stamp name the place, ahead of the built-ins', () => {
+    const engine: ModelSource = {
+      id: 'engine',
+      filter: { key: 'engine', label: 'Engine' },
+      useGroups: () => [],
+      placeOf: stamp =>
+        stamp.model === 'engine-large'
+          ? { key: 'engine', modelName: 'Engine Large', where: 'Engine', icon: null }
+          : null,
+    };
+    const result = modelSwitches(
+      [prompt('u1'), reply('a1', 'gpt-5'), prompt('u2'), reply('a2', 'engine-large')],
+      null,
+      [engine, ...BUILT_IN_MODEL_SOURCES],
+      context
+    );
+    expect(labels(result)).toEqual({ u2: 'Switched to Engine Large \u00b7 Engine' });
+  });
+});
+
+describe('MessageThread model switch divider', () => {
+  let container: HTMLDivElement | null = null;
+  afterEach(() => container?.remove());
+
+  it('draws a separator before the prompt after a switch, and one at the end while unsent', () => {
+    Element.prototype.scrollIntoView = () => {};
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const messages = [prompt('u1'), reply('a1', 'gpt-5'), prompt('u2'), reply('a2', 'claude-sonnet')];
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <MessageThread
+            messages={messages}
+            sessionId="s1"
+            streaming={false}
+            onRespond={() => {}}
+            modelSwitches={switches(messages, 'local:ollama:qwen3:8b')}
+          />
+        </CssVarsProvider>
+      )
+    );
+    const dividers = Array.from(container.querySelectorAll('[data-testid="chat-model-switch"]'));
+    expect(dividers.map(node => node.getAttribute('aria-label'))).toEqual([
+      'Switched to Claude Sonnet \u00b7 Hosted',
+      'Switched to qwen3:8b \u00b7 This computer',
+    ]);
+    expect(dividers.every(node => node.getAttribute('role') === 'separator')).toBe(true);
+    // The first sits right above the second prompt.
+    const text = container.textContent ?? '';
+    expect(text.indexOf('Switched to Claude Sonnet')).toBeLessThan(text.lastIndexOf('Hi'));
+    act(() => root.unmount());
+  });
+});

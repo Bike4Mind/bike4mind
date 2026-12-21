@@ -78,6 +78,8 @@ import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplySt
 import { clampWindow, extendWindow, initialWindow, WINDOW_STEP, type ThreadWindow } from './threadWindow';
 import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from './ToolCallList';
 import { OrphanVideoJobs } from './VideoJobCard';
+import type { ModelSwitches } from './modelSources';
+import { ModelSwitchDivider } from './ModelSwitchDivider';
 import { WebFileRow, WebMediaList } from './WebParts';
 import { isWebMirroredId } from '@shared/claudeImport';
 import { numberTurnSources } from '@shared/webSearch';
@@ -1283,6 +1285,7 @@ export function MessageThread({
   scrollToLatest = 0,
   openFind = null,
   onFindConsumed,
+  modelSwitches = null,
 }: {
   messages: ChatMessage[];
   /** Needed to read attachment bytes back; they are stored per conversation. */
@@ -1350,6 +1353,8 @@ export function MessageThread({
   openFind?: { query: string; nonce: number } | null;
   /** Called once openFind has been applied, so the owner can drop it. */
   onFindConsumed?: () => void;
+  /** Where the conversation changed model, each drawn as a divider (see modelSwitches). */
+  modelSwitches?: ModelSwitches | null;
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -1417,8 +1422,10 @@ export function MessageThread({
       // An optimistic prompt has no stored id yet for main to rewind to.
       const editWarning = message.id.startsWith(OPTIMISTIC_ID_PREFIX) ? undefined : warnings.get(message.id);
       // Always a fragment, so the prompt is not remounted when the failure row comes and goes.
+      const switched = modelSwitches?.before.get(message.id);
       return (
         <Fragment key={message.id}>
+          {switched && <ModelSwitchDivider change={switched} />}
           {message === openingTask ? (
             <DelegatedTaskCard message={message} />
           ) : (
@@ -1605,6 +1612,7 @@ export function MessageThread({
               <CompactFailedRow error={autoCompaction.error} />
             )}
             <OrphanVideoJobs messages={messages} />
+            {modelSwitches?.pending && <ModelSwitchDivider change={modelSwitches.pending} />}
             {footer}
             {queuedMessages}
             {sendAlert}

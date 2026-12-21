@@ -1521,6 +1521,8 @@ export interface ChatModelOption {
   supportsTools?: boolean;
   /** A saved model server's model, grouped under it in the picker. Absent for hosted models and this computer's. */
   server?: { id: string; name: string };
+  /** The engine a turn on this row runs on, when the model source that lists it names one. Absent, the id decides (see sessionEngineOf). */
+  engine?: string;
   /** A LoRA adapter's base model on the same server, shown with it in the picker. */
   baseModel?: string;
   /** `contextWindow` is set by the server (vLLM --max-model-len), so Desktop cannot grow it to fit its tools. */
@@ -1841,7 +1843,7 @@ export interface ChatSessionOrigin {
   kind?: 'side-chat';
 }
 
-interface ChatSessionMeta {
+export interface ChatSessionMeta {
   /** The runtime engine of the session's last turn (see sessionEngineOf). Unset for hosted models and older sessions, so debug info falls back to the model's provider. */
   engine?: string;
   orchestrationPolicy?: RootPolicy;

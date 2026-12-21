@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
@@ -14,10 +14,9 @@ import Modal from '@mui/joy/Modal';
 import ModalDialog from '@mui/joy/ModalDialog';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { ChatModelOption } from '@shared/chat';
+import type { ChatModelOption, ChatSessionMeta } from '@shared/chat';
 import { findModelOption, parseLocalModelId } from '@shared/chat';
-import { LOCAL_SERVER_ID, serverIdOfRuntime } from '@shared/modelServers';
-import { CloudIcon, ServerIcon } from './icons';
+import { serverIdOfRuntime } from '@shared/modelServers';
 import {
   changeFilters as nextFilters,
   effectiveFilters,
@@ -27,19 +26,30 @@ import {
   matchesFilters,
   matchesQuery,
   modelLocation,
-  modelProvider,
   modelServer,
-  needsHostedSwitchConfirm,
   NO_FILTERS,
   type ModelPickerFilters,
   type ServerRef,
   useModelPickerFilters,
   visibleControls,
 } from './modelPickerFilters';
-import { mergeRouteVariants } from './modelRouteVariants';
+import {
+  type LeaveDeviceCopy,
+  type ModelGroup,
+  type ModelSource,
+  MODEL_SOURCES,
+  type RowMark,
+  serverPhrase,
+  useModelSourceGroups,
+} from './modelSources';
 import type { NoLocalModels } from './noLocalModels';
 import { formatCredits } from './statusLine';
 import type { ModelCatalogController } from './useChat';
+
+interface LocationChip {
+  key: string;
+  label: string;
+}
 
 /** Above this the list is long enough that scanning it beats scrolling it. */
 const FILTER_THRESHOLD = 8;
@@ -58,37 +68,6 @@ export function compactModelName(name: string): string {
 
 function shortLabel(models: readonly ChatModelOption[], modelId: string): string {
   return compactModelName(findModelOption(models, modelId)?.name ?? modelId);
-}
-
-interface ModelGroup {
-  key: string;
-  /** Null when there is only one group, which needs no heading. */
-  label: string | null;
-  models: ChatModelOption[];
-}
-
-/**
- * This computer, each saved server in list order, then hosted, from whatever the filters left;
- * headed whenever more than one remains. Local first because those lists are short and chosen by
- * the user, and hosted models carry the release dates that order the long tail.
- */
-export function groupByServer(models: readonly ChatModelOption[]): ModelGroup[] {
-  const hosted: ModelGroup = { key: 'hosted', label: 'Hosted', models: [] };
-  const local = new Map<string, ModelGroup>();
-  for (const model of models) {
-    const server = modelServer(model);
-    if (!server) {
-      hosted.models.push(model);
-      continue;
-    }
-    const group = local.get(server.id) ?? { key: server.id, label: server.name, models: [] };
-    group.models.push(model);
-    local.set(server.id, group);
-  }
-  const thisComputer = local.get(LOCAL_SERVER_ID);
-  const servers = [...(thisComputer ? [thisComputer] : []), ...[...local.values()].filter(g => g !== thisComputer)];
-  const groups = [...servers, hosted].filter(group => group.models.length);
-  return groups.length === 1 ? [{ ...groups[0]!, label: null }] : groups;
 }
 
 /**
@@ -174,10 +153,6 @@ function SwitchCost({ credits }: { credits: number | null }) {
   );
 }
 
-function serverPhrase(server: ServerRef): string {
-  return server.id === LOCAL_SERVER_ID ? 'this computer' : server.name;
-}
-
 /** Where a local model id runs, from the catalog entry or, when that is missing, from the id itself. */
 function whereModelRuns(modelId: string, current: ChatModelOption | undefined, servers: readonly ServerRef[]): string {
   const listed = current && modelServer(current);
@@ -189,20 +164,18 @@ function whereModelRuns(modelId: string, current: ChatModelOption | undefined, s
 }
 
 /** Where a row's model runs, so a hosted pick never looks like a local one. */
-function LocationMark({ model, warn }: { model: ChatModelOption; warn: boolean }) {
-  const server = modelServer(model);
-  const label = server ? `Runs on ${serverPhrase(server)}` : 'Hosted: messages go to Bike4Mind';
+function LocationMark({ mark, location, warn }: { mark: RowMark; location: string; warn: boolean }) {
   return (
     <Box
       component="span"
       role="img"
-      aria-label={label}
-      title={label}
+      aria-label={mark.label}
+      title={mark.label}
       data-testid="model-picker-option-location"
-      data-location={modelLocation(model)}
+      data-location={location}
       sx={{ display: 'flex', flexShrink: 0, color: warn ? 'warning.plainColor' : 'text.tertiary' }}
     >
-      {server ? <ServerIcon size={14} /> : <CloudIcon size={14} />}
+      {mark.icon}
     </Box>
   );
 }
@@ -231,14 +204,17 @@ function FilterChip({
   );
 }
 
-/** Hosted or local, then a provider or a server. Rows with nothing to choose between are left out. */
+/** A location (built-in or a model source's), then a provider or a server. Rows with nothing to choose between are left out. */
 function FilterControls({
   filters,
   options,
+  locations,
   onChange,
 }: {
   filters: ModelPickerFilters;
   options: FilterOptions;
+  /** The location chips after All, in source order. */
+  locations: readonly LocationChip[];
   onChange: (change: Partial<ModelPickerFilters>) => void;
 }) {
   const shown = visibleControls(filters, options);
@@ -248,13 +224,13 @@ function FilterControls({
     <Box data-testid="model-picker-filters">
       {shown.location && (
         <Stack direction="row" role="group" aria-label="Location" sx={row}>
-          {(['all', 'hosted', 'local'] as const).map(location => (
+          {[{ key: 'all', label: 'All' }, ...locations].map(location => (
             <FilterChip
-              key={location}
-              selected={filters.location === location}
-              label={location === 'all' ? 'All' : location === 'hosted' ? 'Hosted' : 'Local'}
-              onClick={() => onChange({ location })}
-              testId={`model-picker-location-${location}`}
+              key={location.key}
+              selected={filters.location === location.key}
+              label={location.label}
+              onClick={() => onChange({ location: location.key })}
+              testId={`model-picker-location-${location.key}`}
             />
           ))}
         </Stack>
@@ -301,29 +277,26 @@ function FilterControls({
   );
 }
 
-/** Asked before a conversation that has stayed local moves to a hosted model. */
-function HostedSwitchDialog({
+/** Asked before a conversation that has stayed local moves off this device; the copy is the target group's. */
+function LeaveDeviceDialog({
   where,
   to,
+  copy,
   onConfirm,
   onCancel,
 }: {
   /** Where the conversation runs now, as a phrase ("this computer", a server's name). */
   where: string;
   to: ChatModelOption;
+  copy: LeaveDeviceCopy;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const provider = modelProvider(to);
   return (
     <Modal open onClose={onCancel}>
       <ModalDialog size="sm" data-testid="model-picker-hosted-dialog">
-        <DialogTitle>Send this conversation to Bike4Mind?</DialogTitle>
-        <DialogContent>
-          This conversation is on {where}. With {to.name}
-          {provider ? ` (${provider})` : ''}, your next message sends the whole conversation to Bike4Mind for a hosted
-          model to answer, including any messages and tool results that have only been on {where} so far.
-        </DialogContent>
+        <DialogTitle>{copy.title}</DialogTitle>
+        <DialogContent>{copy.body(where, to)}</DialogContent>
         <DialogActions>
           <Button color="warning" onClick={onConfirm} data-testid="model-picker-hosted-confirm-btn">
             Switch to {to.name}
@@ -337,12 +310,69 @@ function HostedSwitchDialog({
   );
 }
 
+function StatusLine({ children, color, testId }: { children: ReactNode; color: string; testId?: string }) {
+  return (
+    <Typography level="body-xs" textColor={color} sx={{ px: 1.5, py: 0.5, whiteSpace: 'normal' }} data-testid={testId}>
+      {children}
+    </Typography>
+  );
+}
+
+function GroupHeading({ group, warn }: { group: ModelGroup; warn: boolean }) {
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.5} sx={{ px: 1.5, pt: 1, pb: 0.25, minWidth: 0 }}>
+      <Typography
+        level="body-xs"
+        fontWeight="lg"
+        textColor="text.tertiary"
+        sx={{ minWidth: 0 }}
+        data-testid="model-picker-group-label"
+      >
+        {group.label}
+        {warn && group.warning && (
+          <Typography component="span" fontWeight="md" textColor="warning.plainColor">
+            {' '}
+            - {group.warning}
+          </Typography>
+        )}
+      </Typography>
+      {group.headingSlot}
+      {group.headingAside && (
+        <>
+          <Box sx={{ flex: 1 }} />
+          <Box sx={{ flexShrink: 0, color: 'text.tertiary', typography: 'body-xs' }}>{group.headingAside}</Box>
+        </>
+      )}
+    </Stack>
+  );
+}
+
+interface ShownGroup {
+  group: ModelGroup;
+  rows: ChatModelOption[];
+}
+
+/** The location chips: every source's that always shows, plus any other with rows, each once. */
+function locationChips(sources: readonly ModelSource[], present: readonly string[]): LocationChip[] {
+  const chips = new Map<string, LocationChip>();
+  for (const { filter } of sources) {
+    if (!chips.has(filter.key) && (filter.always || present.includes(filter.key))) {
+      chips.set(filter.key, { key: filter.key, label: filter.label });
+    }
+  }
+  return [...chips.values()];
+}
+
 /**
  * Which model answers this conversation, changed without leaving it.
  *
  * Sits under the composer rather than in a settings route because the choice is part of asking
  * the question - the cost and capability of the next turn - and a user comparing two models on
  * one prompt should not have to navigate away between attempts.
+ *
+ * The rows come from model sources (modelSources.tsx): each contributes headed groups and decides
+ * how picking one of its rows applies. This component owns only the menu, the filters and the
+ * states that are about the conversation's saved model.
  */
 export function ModelPicker({
   catalog,
@@ -356,11 +386,14 @@ export function ModelPicker({
   servers,
   hasHistory = false,
   sessionId,
+  session = null,
+  sources = MODEL_SOURCES,
 }: {
   catalog: ModelCatalogController;
   /** The conversation's saved model. May not be in `catalog.models` - see `unavailable`. */
   modelId: string | null;
   disabled?: boolean;
+  /** How a row from a group with no `select` of its own applies. */
   onSelect: (model: string) => void;
   /** Signed out with no device model: the picker names that instead of the saved model. */
   noLocal?: NoLocalModels | null;
@@ -375,11 +408,19 @@ export function ModelPicker({
   hasHistory?: boolean;
   /** The conversation the picker is acting for; a pending hosted-switch question is dropped when it changes. */
   sessionId?: string | null;
+  /** The conversation itself, for sources that read more than its model. */
+  session?: ChatSessionMeta | null;
+  /** Must be the same array for the life of the picker: each source's groups come from a hook. */
+  sources?: readonly ModelSource[];
 }) {
   const [filter, setFilter] = useState('');
   const [savedFilters, setFilters] = useModelPickerFilters();
-  const [pendingHosted, setPendingHosted] = useState<{ model: ChatModelOption; key: string } | null>(null);
-  const { models, loading, error } = catalog;
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    model: ChatModelOption;
+    group: ModelGroup;
+    key: string;
+  } | null>(null);
+  const { models } = catalog;
 
   /** False once the user has asked to leave the filter box - see `bindFilter`. */
   const holdFilter = useRef(true);
@@ -416,61 +457,98 @@ export function ModelPicker({
     return () => menu.removeEventListener('focusin', restore);
   }, []);
 
+  const groups = useModelSourceGroups(sources, {
+    catalog,
+    modelId,
+    session,
+    sessionId: sessionId ?? null,
+    hasHistory,
+    local: !!local,
+    servers: servers ?? [],
+  });
+
+  // A group holding the conversation's pick in fields of its own wins over a match on the saved id.
+  const claimed = groups.find(group => group.current !== undefined);
+  const claimedRow = claimed && findModelOption(claimed.rows, claimed.current);
+  const current = claimed ? claimedRow : findModelOption(models, modelId);
+  const currentGroup = claimed ?? groups.find(group => !!current && group.rows.includes(current));
   // A saved model missing from a list that LOADED is genuinely gone from this deployment.
   // While the list is empty because it could not be read, nothing is known, so nothing is said.
-  const current = findModelOption(models, modelId);
-  const missing = !!modelId && models.length > 0 && !current;
+  const missing = !claimed && !!modelId && models.length > 0 && !current;
   // Local mode: a hosted id or the placeholder is replaced by main as soon as it sees a list.
   const selecting = missing && local && !parseLocalModelId(modelId);
   const unavailable = missing && !selecting;
   const serverDown = current?.pending ? undefined : current?.unavailable;
 
-  const rows = useMemo(() => mergeRouteVariants(models, current?.id ?? null), [models, current?.id]);
+  const rows = useMemo(() => groups.flatMap(group => group.rows), [groups]);
+  const locationOf = useMemo(() => {
+    const byRow = new Map(groups.flatMap(group => group.rows.map(row => [row, group.location] as const)));
+    return (model: ChatModelOption) => byRow.get(model) ?? modelLocation(model);
+  }, [groups]);
   const details = useMemo(() => rowDetails(rows), [rows]);
-  const options = useMemo(() => filterOptions(rows, servers), [rows, servers]);
+  const options = useMemo(() => filterOptions(rows, servers, locationOf), [rows, servers, locationOf]);
   const filters = useMemo(() => effectiveFilters(savedFilters, options), [savedFilters, options]);
-  const matches = useMemo(
-    () =>
-      sortByRecency(rows).filter(
-        model => matchesFilters(model, filters) && matchesQuery(model, filter, details.get(model.id))
-      ),
-    [rows, details, filter, filters]
-  );
-  const groups = useMemo(() => groupByServer(matches), [matches]);
-  const warnHosted = hasHistory && !!modelId && !!parseLocalModelId(modelId);
+  const chips = useMemo(() => locationChips(sources, options.locations), [sources, options.locations]);
+  const chipLabel = useMemo(() => new Map(chips.map(chip => [chip.key, chip.label])), [chips]);
+  const query = filter.trim();
+  const shown = useMemo((): ShownGroup[] => {
+    const inLocation = (group: ModelGroup) => filters.location === 'all' || filters.location === group.location;
+    return groups.flatMap(group => {
+      const matched = sortByRecency(group.rows).filter(
+        model =>
+          matchesFilters(model, filters, group.location) &&
+          matchesQuery(model, filter, details.get(model.id), chipLabel.get(group.location) ?? group.location)
+      );
+      // A group with no rows of its own (a status line, a sign-in footer) shows unless filtered away.
+      const keep = matched.length > 0 || (group.rows.length === 0 && !query && inLocation(group));
+      return keep ? [{ group, rows: matched }] : [];
+    });
+  }, [groups, filters, filter, query, details, chipLabel]);
+  const matchCount = shown.reduce((sum, entry) => sum + entry.rows.length, 0);
+  const headed = shown.length > 1;
   const emptyServer =
     filters.server && !models.some(model => modelServer(model)?.id === filters.server)
       ? options.servers.find(server => server.id === filters.server)?.name
       : undefined;
   const changeFilters = (change: Partial<ModelPickerFilters>) => setFilters(nextFilters(filters, change));
+  const leavingLocal = hasHistory && !!modelId && !!parseLocalModelId(modelId);
 
   // A question asked about one conversation's model must not be answered for another's.
   const pendingKey = `${sessionId ?? ''}\n${modelId ?? ''}`;
-  const pending = pendingHosted?.key === pendingKey ? pendingHosted.model : null;
-  useEffect(() => setPendingHosted(null), [pendingKey]);
+  const pending = pendingSwitch?.key === pendingKey ? pendingSwitch : null;
+  useEffect(() => setPendingSwitch(null), [pendingKey]);
 
-  const choose = (model: ChatModelOption) => {
-    if (needsHostedSwitchConfirm(modelId, model, hasHistory)) setPendingHosted({ model, key: pendingKey });
+  const apply = (model: ChatModelOption, group: ModelGroup) => {
+    if (group.select) void group.select(model);
     else onSelect(model.id);
   };
 
+  const choose = (model: ChatModelOption, group: ModelGroup) => {
+    if (group.leavesDevice && leavingLocal) setPendingSwitch({ model, group, key: pendingKey });
+    else apply(model, group);
+  };
+
   const label =
-    noLocal && models.length === 0
+    noLocal && models.length === 0 && !claimed
       ? 'No local model'
       : selecting
         ? 'Selecting model...'
-        : modelId
-          ? shortLabel(models, modelId)
-          : 'No conversation';
+        : claimed
+          ? compactModelName(claimedRow?.name ?? claimed.current ?? '')
+          : modelId
+            ? shortLabel(models, modelId)
+            : 'No conversation';
+  const chip = currentGroup?.chip;
+  const warnChip = unavailable || !!serverDown;
 
   return (
     <Dropdown onOpenChange={(_event, open) => open && setFilter('')}>
       <MenuButton
         size="sm"
         variant="plain"
-        color={unavailable || serverDown ? 'warning' : 'neutral'}
+        color={warnChip ? 'warning' : 'neutral'}
         disabled={disabled}
-        aria-label={`Model: ${label}${unavailable || serverDown ? ' (unavailable)' : ''}`}
+        aria-label={`Model: ${label}${chip ? chip.aria : ''}${warnChip ? ' (unavailable)' : ''}`}
         // The row's anchor: it never shrinks, so the name is never cut. Everything else in the
         // row gives way or wraps first.
         sx={{ fontWeight: 'normal', minWidth: 0, flexShrink: 0, borderRadius: 'xl' }}
@@ -478,7 +556,12 @@ export function ModelPicker({
       >
         <Typography level="body-xs" noWrap textColor="inherit">
           {label}
-          {unavailable || serverDown ? ' (unavailable)' : ''}
+          {chip && (
+            <Typography component="span" textColor="text.tertiary" data-testid="model-picker-btn-suffix">
+              {` \u00b7 ${chip.suffix}`}
+            </Typography>
+          )}
+          {warnChip ? ' (unavailable)' : ''}
         </Typography>
       </MenuButton>
 
@@ -497,7 +580,7 @@ export function ModelPicker({
                 // click also closes the menu: Joy's Dropdown re-asserts its internal open state
                 // over an `open` prop driven from outside. And the click has to leave this
                 // handler first - dispatched from inside the keydown, the close never lands.
-                if (event.key === 'Enter' && filter.trim() && matches.length > 0) {
+                if (event.key === 'Enter' && query && matchCount > 0) {
                   event.stopPropagation();
                   const row = topMatch(event.currentTarget);
                   queueMicrotask(() => row?.click());
@@ -516,25 +599,16 @@ export function ModelPicker({
           </Box>
         )}
 
-        {models.length > 0 && <FilterControls filters={filters} options={options} onChange={changeFilters} />}
+        {rows.length > 0 && (
+          <FilterControls filters={filters} options={options} locations={chips} onChange={changeFilters} />
+        )}
 
         {unavailable && (
-          <Typography
-            level="body-xs"
-            textColor="warning.plainColor"
-            sx={{ px: 1.5, py: 0.5, whiteSpace: 'normal' }}
-            data-testid="model-picker-unavailable"
-          >
+          <StatusLine color="warning.plainColor" testId="model-picker-unavailable">
             This conversation is set to {modelId}, which{' '}
             {local ? 'is not installed on this device' : 'this server does not offer'}. Pick another; otherwise the next
             message switches automatically.
-          </Typography>
-        )}
-
-        {loading && models.length === 0 && (
-          <Typography level="body-xs" textColor="text.tertiary" sx={{ px: 1.5, py: 0.5 }}>
-            Loading models...
-          </Typography>
+          </StatusLine>
         )}
 
         {noLocal && (
@@ -556,93 +630,78 @@ export function ModelPicker({
           </MenuItem>
         )}
 
-        {!noLocal && !loading && error && (
-          <Box sx={{ px: 1.5, py: 0.5 }}>
-            <Typography level="body-xs" textColor="danger.plainColor" sx={{ whiteSpace: 'normal' }}>
-              {error}
-            </Typography>
-          </Box>
-        )}
-
-        {!noLocal && !loading && !error && models.length === 0 && (
-          <Typography
-            level="body-xs"
-            textColor="text.tertiary"
-            sx={{ px: 1.5, py: 0.5, whiteSpace: 'normal' }}
-            data-testid="model-picker-empty"
-          >
-            This server offers no models that can use tools. Add a provider key in its admin settings, or point a local
-            Ollama at it.
-          </Typography>
-        )}
-
-        {serverDown && (
-          <Typography
-            level="body-xs"
-            textColor="warning.plainColor"
-            sx={{ px: 1.5, py: 0.5, whiteSpace: 'normal' }}
-            data-testid="model-picker-server-down"
-          >
+        {serverDown && current && models.includes(current) && (
+          <StatusLine color="warning.plainColor" testId="model-picker-server-down">
             This conversation is set to {modelId}, but {serverDown}. Pick another model, or check the server under
             Settings, Model servers.
-          </Typography>
+          </StatusLine>
         )}
 
-        {groups.map(group => (
-          <Box key={group.key} data-testid="model-picker-group" data-group={group.key}>
-            {group.label && (
-              <Typography
-                level="body-xs"
-                fontWeight="lg"
-                textColor="text.tertiary"
-                sx={{ px: 1.5, pt: 1, pb: 0.25 }}
-                data-testid="model-picker-group-label"
-              >
-                {group.label}
-                {group.key === 'hosted' && warnHosted && (
-                  <Typography component="span" fontWeight="md" textColor="warning.plainColor">
-                    {' '}
-                    - sends this conversation to Bike4Mind
-                  </Typography>
-                )}
-              </Typography>
+        {shown.map(({ group, rows: groupRows }) => (
+          <Box
+            key={group.key}
+            role="group"
+            aria-label={group.label || undefined}
+            data-testid="model-picker-group"
+            data-group={group.key}
+          >
+            {group.label && (headed || group.headingSlot || group.headingAside) && (
+              <GroupHeading group={group} warn={leavingLocal} />
             )}
-            {group.models.map(model => (
-              <MenuItem
-                key={model.id}
-                selected={model.id === current?.id}
-                disabled={!!model.unavailable}
-                onClick={() => choose(model)}
-                data-testid="model-picker-option"
-                data-unavailable={model.unavailable ? 'true' : undefined}
-                sx={{ minBlockSize: 0, py: 0.25, gap: 1 }}
-              >
-                <LocationMark model={model} warn={warnHosted && modelLocation(model) === 'hosted'} />
-                <Typography level="body-sm" noWrap sx={{ flex: '1 1 auto', minWidth: 0 }}>
-                  {model.id === current?.id ? '\u2022 ' : ''}
-                  {model.name}
-                </Typography>
-                {details.get(model.id) && (
-                  <Typography
-                    level="body-xs"
-                    textColor="text.tertiary"
-                    noWrap
-                    title={details.get(model.id)}
-                    sx={{ flex: '0 1 auto', minWidth: 0, maxWidth: '55%' }}
-                    data-testid="model-picker-option-detail"
-                  >
-                    {details.get(model.id)}
+            {group.loading && group.rows.length === 0 && (
+              <StatusLine color="text.tertiary">Loading models...</StatusLine>
+            )}
+            {!noLocal && !group.loading && group.error && (
+              <StatusLine color="danger.plainColor">{group.error}</StatusLine>
+            )}
+            {!noLocal && !group.loading && !group.error && group.rows.length === 0 && group.empty && (
+              <StatusLine color="text.tertiary" testId="model-picker-empty">
+                {group.empty}
+              </StatusLine>
+            )}
+            {groupRows.map(model => {
+              const selected = model === current;
+              const detail = details.get(model.id);
+              return (
+                <MenuItem
+                  key={model.id}
+                  selected={selected}
+                  disabled={!!model.unavailable}
+                  onClick={() => choose(model, group)}
+                  data-testid="model-picker-option"
+                  data-unavailable={model.unavailable ? 'true' : undefined}
+                  sx={{ minBlockSize: 0, py: 0.25, gap: 1 }}
+                >
+                  <LocationMark
+                    mark={group.mark(model)}
+                    location={group.location}
+                    warn={leavingLocal && !!group.warning}
+                  />
+                  <Typography level="body-sm" noWrap sx={{ flex: '1 1 auto', minWidth: 0 }}>
+                    {selected ? '\u2022 ' : ''}
+                    {model.name}
                   </Typography>
-                )}
-                {!model.unavailable && model.id !== modelId && switchCredits && (
-                  <SwitchCost credits={switchCredits(model)} />
-                )}
-              </MenuItem>
-            ))}
+                  {detail && (
+                    <Typography
+                      level="body-xs"
+                      textColor={model.unavailable ? 'warning.plainColor' : 'text.tertiary'}
+                      noWrap
+                      title={detail}
+                      sx={{ flex: '0 1 auto', minWidth: 0, maxWidth: '55%' }}
+                      data-testid="model-picker-option-detail"
+                    >
+                      {detail}
+                    </Typography>
+                  )}
+                  {!model.unavailable && !selected && switchCredits && <SwitchCost credits={switchCredits(model)} />}
+                </MenuItem>
+              );
+            })}
+            {group.footer}
           </Box>
         ))}
 
-        {models.length > 0 && matches.length === 0 && (
+        {rows.length > 0 && matchCount === 0 && (
           <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 1.5, py: 0.5 }}>
             <Typography
               level="body-xs"
@@ -650,9 +709,9 @@ export function ModelPicker({
               sx={{ whiteSpace: 'normal' }}
               data-testid="model-picker-no-match"
             >
-              {emptyServer && !filter.trim()
+              {emptyServer && !query
                 ? `${emptyServer} lists no chat models.`
-                : filter.trim()
+                : query
                   ? `Nothing matches "${filter}"${filtersActive(filters) ? ' with these filters' : ''}.`
                   : 'No models match these filters.'}
             </Typography>
@@ -678,15 +737,16 @@ export function ModelPicker({
         </MenuItem>
       </Menu>
       {/* Portals out of the Dropdown; it opens once the row's click has closed the menu. */}
-      {pending && modelId && (
-        <HostedSwitchDialog
+      {pending && modelId && pending.group.leavesDevice && (
+        <LeaveDeviceDialog
           where={whereModelRuns(modelId, current, options.servers)}
-          to={pending}
+          to={pending.model}
+          copy={pending.group.leavesDevice}
           onConfirm={() => {
-            setPendingHosted(null);
-            onSelect(pending.id);
+            setPendingSwitch(null);
+            apply(pending.model, pending.group);
           }}
-          onCancel={() => setPendingHosted(null)}
+          onCancel={() => setPendingSwitch(null)}
         />
       )}
     </Dropdown>
