@@ -25,6 +25,7 @@ export const PROFESSIONAL_PRICE_ID = professionalPriceIdForStage(isTestMode);
 const K2_PLUS_PLAN: Omit<SubscriptionPlanDetail, 'priceId' | 'interval'> = {
   name: 'K2 Plus',
   // Per paid invoice, so the yearly price grants once a year. Must stay above 0: a renewal throws on 0.
+  // If you raise it, revisit skipsCreditCooldown: every re-subscribe grants it again.
   credits: 100,
   hidden: true,
   availabilityFlag: 'EnableK2Plus',

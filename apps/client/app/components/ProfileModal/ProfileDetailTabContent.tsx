@@ -21,7 +21,7 @@ import SquareSlideToggle from '@client/app/components/SquareSlideToggle';
 import AdminPanelSettings from '@mui/icons-material/AdminPanelSettings';
 import Storage from '@mui/icons-material/Storage';
 import { useGetSeatPlan, useGetSubscriptions } from '@client/app/hooks/data/subscriptions';
-import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import { findSubscriptionPlan } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import { pickDisplayedUserPlan } from '@bike4mind/server-utils/lib/userSubscriptions/utils';
 import { useGetSubscriptionPlans } from '@client/app/hooks/data/stripe';
 import { useOpenUserStripePortal } from '@client/app/components/subscription/useOpenUserStripePortal';
@@ -193,7 +193,7 @@ const SubscriptionCard = () => {
   // they fix the card or cancel) or the upgrade modal.
   const userSubscriptions = subscriptions.data || [];
   const subscription = pickDisplayedUserPlan(userSubscriptions);
-  const subscriptionPlan = SUBSCRIPTION_PLANS.find(plan => plan.priceId === subscription?.priceId);
+  const subscriptionPlan = findSubscriptionPlan(subscription?.priceId ?? '');
   const paymentIssue = !!subscription && isDelinquentSubscriptionStatus(subscription.status);
   // A personal plan stays the one shown and managed here; a seat plan only fills in for none.
   const seatPlanQuery = useGetSeatPlan();

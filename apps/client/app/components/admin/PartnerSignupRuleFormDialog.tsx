@@ -18,7 +18,7 @@ import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { partnerRuleFullAdminReason, type IPartnerSignupRuleDocument } from '@bike4mind/common';
 import { KNOWN_ENTITLEMENT_KEYS } from '@bike4mind/server-utils/lib/entitlements/registry';
-import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import { findSubscriptionPlan, SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import type { SubscriptionPlanDetail } from '@bike4mind/server-utils/lib/userSubscriptions/types';
 import { createPartnerSignupRule, updatePartnerSignupRule } from '@client/app/utils/partnerSignupRuleAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
@@ -43,7 +43,7 @@ export const planLabel = (plan: SubscriptionPlanDetail): string => `${plan.name}
 
 // A saved rule can outlive its plan, so fall back to the raw price id rather than hide it.
 export const planLabelForPriceId = (priceId: string): string => {
-  const plan = SUBSCRIPTION_PLANS.find(candidate => candidate.priceId === priceId);
+  const plan = findSubscriptionPlan(priceId);
   return plan ? planLabel(plan) : priceId;
 };
 
