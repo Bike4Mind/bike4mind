@@ -129,10 +129,10 @@ beforeEach(() => {
   getModelSettings.mockReset();
   getModelSettings.mockResolvedValue(null);
   navigate.mockReset();
-  (window as unknown as { b4m: unknown }).b4m = {
+  vi.stubGlobal('b4m', {
     models: { getLoadedState },
-    chat: { getModelSettings },
-  };
+    chat: { getModelSettings, onModelsChanged: () => () => undefined },
+  });
 });
 
 afterEach(() => {
@@ -141,6 +141,7 @@ afterEach(() => {
   root = null;
   host = null;
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('ContextRing', () => {
@@ -252,6 +253,29 @@ describe('ContextRing', () => {
       expect(query('context-size-link')).toBeNull();
     }
     expect(getModelSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not offer the local settings link on another desktop host', async () => {
+    render({ modelId: LOCAL, promptCache: undefined, localSettings: false });
+    hover();
+    await settle();
+    expect(query('context-size-link')).toBeNull();
+    expect(query('composer-context')).not.toBeInstanceOf(HTMLButtonElement);
+    expect(getModelSettings).not.toHaveBeenCalled();
+  });
+
+  it('exposes the settings action on the focusable ring button', async () => {
+    render({ modelId: LOCAL, promptCache: undefined });
+    await settle();
+    const ring = query('composer-context');
+    expect(ring).toBeInstanceOf(HTMLButtonElement);
+    expect(ring?.tabIndex).toBe(0);
+    expect(ring?.getAttribute('aria-label')).toContain('Change context size');
+    expect(ring?.getAttribute('aria-disabled')).toBeNull();
+    act(() => ring?.focus());
+    expect(document.activeElement).toBe(ring);
+    act(() => ring?.click());
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'models', setting: 'local-context' } });
   });
 
   it('keeps the tooltip open while the pointer moves from the ring onto its link', async () => {

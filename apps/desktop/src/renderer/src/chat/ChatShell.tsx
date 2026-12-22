@@ -3535,6 +3535,7 @@ export function ChatShell({
                     streaming={turnOpen}
                     hasReply={hasReply}
                     usage={composerUsage}
+                    localSettings={activeHost === LOCAL_HOST_ID}
                   />
                 }
                 placeholder={composerPlaceholder}
