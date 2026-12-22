@@ -15,6 +15,8 @@ describe('TrustLocationSelector', () => {
     const frame = frameFor(true);
     expect(frame).toContain('.bike4mind/local.json');
     expect(frame).toContain('~/.bike4mind/config.json');
+    // Not `.bike4mind/config.json`: the user-settings label contains it as a substring.
+    expect(frame).not.toContain('team-wide');
     expect(frame.match(/settings/g)).toHaveLength(2);
   });
 
