@@ -18,7 +18,7 @@ import { dirname, join, resolve } from 'path';
 import { existsSync } from 'fs';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
-import { splitEnvFlags } from './envFlags.mjs';
+import { isNoFlagSet, splitEnvFlags } from './envFlags.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -576,7 +576,7 @@ if (argv['debug-stream']) {
   process.env.B4M_VERBOSE = '1'; // Ultra-verbose implies verbose
   process.env.LOG_LEVEL = 'debug';
 }
-if (argv['no-project-config']) {
+if (isNoFlagSet(argv, 'project-config')) {
   process.env.B4M_NO_PROJECT_CONFIG = '1';
 }
 if (argv['add-dir'] && argv['add-dir'].length > 0) {
@@ -587,7 +587,7 @@ if (argv['add-dir'] && argv['add-dir'].length > 0) {
 if (argv['ollama-host']) {
   process.env.B4M_OLLAMA_HOST = argv['ollama-host'];
 }
-if (argv['no-remote-skills']) {
+if (isNoFlagSet(argv, 'remote-skills')) {
   process.env.B4M_NO_REMOTE_SKILLS = '1';
 }
 
