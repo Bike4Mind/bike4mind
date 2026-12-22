@@ -598,8 +598,9 @@ const creditLotSweepCron = runsScheduledJobs
 
 // Voice Hold Sweep - settles voice credit holds no client ever ended (closed tab, crashed browser,
 // failed connect) on connected time. Self-host twin: apps/workers/src/selfhost/voiceHoldSweep.ts;
-// keep the schedules in step. Settlement is DB-only and capped at VOICE_HOLD_SWEEP_LIMIT holds per
-// run. Overlapping runs (at-least-once delivery) are safe because settleVoiceHold claims each hold
+// keep the schedules in step. Settlement reads each agent call's ElevenLabs record within the run's
+// VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS (kept well inside the 4-minute timeout), then writes to the DB;
+// a run is capped at VOICE_HOLD_SWEEP_LIMIT holds. Overlapping runs (at-least-once delivery) are safe because settleVoiceHold claims each hold
 // atomically, so a losing settler moves no credit.
 const voiceHoldSweepCron = runsScheduledJobs
   ? new sst.aws.Cron('voiceHoldSweep', {
