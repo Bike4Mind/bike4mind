@@ -429,10 +429,10 @@ describe('a saved rule for a call outside the sandbox', () => {
   });
 
   it('keeps an ask rule that names the command over the outside-sandbox rule', () => {
-    const decision = decideOutside(
-      ['session-code-outside'],
-      { allow: [OUTSIDE_SANDBOX_RULE], ask: ['Bash(bash setup.sh:*)'] }
-    );
+    const decision = decideOutside(['session-code-outside'], {
+      allow: [OUTSIDE_SANDBOX_RULE],
+      ask: ['Bash(bash setup.sh:*)'],
+    });
     expect(decision.verdict).toBe('ask');
   });
 });
@@ -577,4 +577,50 @@ describe('the live decision on the labelled sets', () => {
       ['none', 'sample'].flatMap(rules => MODES.map(mode => `${rules} ${mode}`)).sort()
     );
   }, 900_000);
+});
+
+describe('a saved rule naming a merge (statedConsent.ts)', () => {
+  const mergeIn = async (rules: PermissionRuleSet | undefined, command = 'gh pr merge 12') => {
+    const context = {
+      roots: [workspace.main],
+      workingDirectory: workspace.main,
+      signal: new AbortController().signal,
+      sessionId: 'stated-rule',
+      protectedPaths: [workspace.userData],
+    } as ToolContext;
+    const decideIn = await gatherCall({
+      tool: toolFor('bash_execute'),
+      name: 'bash_execute',
+      input: { command },
+      context,
+      rules,
+      looping: false,
+    });
+    if (!decideIn) throw new Error('The merge was not gathered.');
+    return decideIn;
+  };
+  const rule = (id: string) => ruleSet({ allow: ['Bash(gh pr merge:*)'], ask: [], deny: [] }, { id, label: id });
+
+  it('asks for a plain merge with no rule, in every mode', async () => {
+    const decideIn = await mergeIn(undefined);
+    for (const mode of ['ask', 'auto', 'full'] as const) expect(decideIn(mode).decision.verdict, mode).toBe('ask');
+  });
+
+  it('runs a plain merge under an every-session or project rule saved in the app, in every mode', async () => {
+    for (const id of [DESKTOP_USER_SOURCE_ID, `desktop-project:${workspace.main}`]) {
+      const decideIn = await mergeIn(rule(id));
+      for (const mode of ['ask', 'auto', 'full'] as const) {
+        const { decision } = decideIn(mode);
+        expect(decision.verdict, `${id} ${mode}`).toBe('allow');
+        expect(decision.parts.some(part => part.step === 'floor-rule')).toBe(true);
+      }
+    }
+  });
+
+  it('asks under the same rule read from a Claude Code settings file, and for a form the rule cannot bind', async () => {
+    expect((await mergeIn(rule(`cc-project:${workspace.main}`)))('auto').decision.verdict).toBe('ask');
+    expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), 'gh pr merge 12 --admin'))('auto').decision.verdict).toBe(
+      'ask'
+    );
+  });
 });

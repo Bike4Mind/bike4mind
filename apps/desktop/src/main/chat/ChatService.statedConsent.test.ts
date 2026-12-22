@@ -1,0 +1,276 @@
+import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
+import { ChatService } from './ChatService';
+import { SessionStore } from './SessionStore';
+import type { ApprovalLogEntry } from './permissions/ApprovalLog';
+import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
+import type { AccessStore } from './tools/AccessStore';
+import { ApprovalGate } from './tools/ApprovalGate';
+import { bashExecute } from './tools/shellTools';
+
+vi.mock('./tools/sandbox', async importOriginal => ({
+  ...(await importOriginal<typeof import('./tools/sandbox')>()),
+  sandboxAvailable: () => true,
+  protectedPlacesCreatable: () => false,
+}));
+
+vi.mock('../git/hostGitArgs', async importOriginal =>
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+);
+
+const MERGE = 'gh pr merge 12 --squash';
+const INSTRUCTED = 'merge #12';
+const KEY = 'pr-merge:acme/app#12';
+const PULL_URL = 'https://github.com/acme/app/pull/12';
+const FORCE_PUSH = 'git push --force origin main';
+
+function frame(payload: unknown): string {
+  return `data: ${typeof payload === 'string' ? payload : JSON.stringify(payload)}\n\n`;
+}
+
+function allowRuleSet(text: string, sourceId = 'desktop-user'): PermissionRuleSet {
+  const parsed = parseRule(text, { native: true, list: 'allow' });
+  if (!parsed.ok) throw new Error(parsed.reason);
+  const source = { id: sourceId, label: sourceId, path: '/x/settings.json' };
+  const rule = compileRule(parsed.rule, 'allow', source, { home: '/nowhere', root: null, cwd: null });
+  return new PermissionRuleSet([rule].filter((each): each is CompiledRule => Boolean(each)));
+}
+
+/** A floor ask the user's typed words (a PR merge only), or a rule saved through the app, runs without a card. */
+describe('ChatService stated consent', () => {
+  let service: ChatService;
+  let store: SessionStore;
+  let events: ChatStreamEvent[];
+  let streams: PassThrough[];
+  let root: string;
+  let rules: PermissionRuleSet;
+  let logged: ApprovalLogEntry[];
+  let runShell: MockInstance<typeof bashExecute.run>;
+  let trackedPr: string | null;
+
+  beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-consent-')));
+    await writeFile(join(root, 'notes.txt'), 'hello\n', 'utf8');
+    execFileSync('git', ['init', '-q', root]);
+    execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
+    trackedPr = null;
+    rules = new PermissionRuleSet([]);
+    logged = [];
+    events = [];
+    streams = [];
+    // gh never runs: the shell tool keeps its real approval step, only the run is stubbed.
+    runShell = vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+    const post = vi.fn().mockImplementation(() => {
+      const stream = new PassThrough();
+      streams.push(stream);
+      return Promise.resolve({ data: stream, status: 200 });
+    });
+    store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-consent-sessions-')), 'test-model');
+    service = new ChatService({
+      store,
+      access: { list: async () => [root] } as unknown as AccessStore,
+      approvals: new ApprovalGate(),
+      permissions: { rulesFor: async () => rules, rememberAllows: async () => undefined, invalidate: vi.fn() },
+      approvalLog: {
+        append: async entry => {
+          logged.push(entry);
+        },
+        appendProxyRun: async () => undefined,
+        appendSandboxRun: async () => undefined,
+      },
+      logger: { debug: vi.fn(), warn: vi.fn() },
+      getApiClient: () =>
+        ({
+          get: vi.fn().mockResolvedValue({}),
+          getAxiosInstance: () => ({ post }),
+        }) as unknown as AuthenticatedApiClient,
+      getEnvironmentUrl: () => 'http://localhost:3000',
+      emit: event => events.push(event),
+      shellSandbox: async () => false,
+      pullRequestOf: async () => (trackedPr ? { url: trackedPr, role: 'author' } : null),
+    });
+  });
+
+  afterEach(() => {
+    service.dispose();
+    for (const stream of streams) stream.end();
+    vi.restoreAllMocks();
+  });
+
+  const calls = (id: string, status: ChatToolCall['status']): ChatToolCall[] =>
+    events
+      .map(event => (event.type === 'tool-start' || event.type === 'tool-end' ? event.call : null))
+      .filter((call): call is ChatToolCall => call !== null && call.id === id && call.status === status);
+
+  const awaitCall = (id: string, status: ChatToolCall['status']) =>
+    vi.waitUntil(() => calls(id, status)[0], { timeout: 5000, interval: 10 });
+
+  const awaitStream = (index: number) => vi.waitUntil(() => streams[index], { timeout: 5000, interval: 5 });
+
+  function useShell(stream: PassThrough, commands: Record<string, string>): void {
+    const tools = Object.entries(commands).map(([id, command]) => ({
+      id,
+      name: 'bash_execute',
+      arguments: JSON.stringify({ command, cwd: root }),
+    }));
+    stream.write(frame({ type: 'tool_use', tools }));
+    stream.write(frame('[DONE]'));
+  }
+
+  async function open(mode: ChatApprovalMode): Promise<string> {
+    const created = await service.createCodeSession({ directory: root, branch: '', workspace: false });
+    if (!created.ok) throw new Error('could not create the session');
+    await service.setApprovalMode(created.session.id, mode);
+    return created.session.id;
+  }
+
+  /** A fresh chat where the user typed `said`, then the model calls the given commands in one round. */
+  async function ask(
+    mode: ChatApprovalMode,
+    said: string,
+    commands: Record<string, string> = { c1: MERGE }
+  ): Promise<void> {
+    await service.send(await open(mode), said, [], { typedText: said });
+    useShell(await awaitStream(0), commands);
+  }
+
+  async function expectCard(id: string): Promise<void> {
+    const card = await awaitCall(id, 'awaiting-approval');
+    expect(card.approval?.decidedBy?.kind).not.toBe('instructed');
+  }
+
+  it.each<ChatApprovalMode>(['auto', 'full'])(
+    'runs a typed instruction without a card in %s and records who allowed it',
+    async mode => {
+      await ask(mode, INSTRUCTED);
+      const done = await awaitCall('c1', 'done');
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+      expect(runShell).toHaveBeenCalledTimes(1);
+      const record = {
+        decidedBy: { kind: 'instructed', targets: [KEY], messageId: expect.any(String) },
+        coveredFloor: { by: 'instructed', codes: ['pr-merge'] },
+      };
+      expect(done.approval).toMatchObject({ asked: false, ...record });
+      await vi.waitUntil(() => logged.length === 1, { timeout: 5000, interval: 5 });
+      expect(logged[0]?.approval).toMatchObject(record);
+      // The session title is derived from the first message, so it is the one field allowed to echo it.
+      expect(JSON.stringify({ ...logged[0], sessionTitle: undefined })).not.toContain(INSTRUCTED);
+    }
+  );
+
+  it('asks when the typed text names another pull request', async () => {
+    await ask('auto', 'merge #13');
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('asks in Ask mode even with a typed instruction', async () => {
+    await ask('ask', INSTRUCTED);
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('asks when the typed text does not name the action and only quoted text does', async () => {
+    const id = await open('auto');
+    await service.send(id, `> ${INSTRUCTED}\n\nwrap this up`, [], { typedText: 'wrap this up' });
+    useShell(await awaitStream(0), { c1: MERGE });
+    await expectCard('c1');
+  });
+
+  it('asks when the message carries the instruction but was not typed in the composer', async () => {
+    await service.send(await open('auto'), INSTRUCTED);
+    useShell(await awaitStream(0), { c1: MERGE });
+    await expectCard('c1');
+  });
+
+  it('asks when the instruction arrives as a relay from another session', async () => {
+    const id = await open('auto');
+    await service.send(id, INSTRUCTED, [], {
+      released: {
+        id: randomUUID(),
+        sessionId: id,
+        text: INSTRUCTED,
+        typedText: INSTRUCTED,
+        queuedAt: new Date().toISOString(),
+        relay: { fromSessionId: 'other', fromTitle: 'Other', hops: 1 },
+      },
+    });
+    useShell(await awaitStream(0), { c1: MERGE });
+    await expectCard('c1');
+    const latest = (await store.get(id))?.messages.findLast(message => message.role === 'user');
+    expect(latest?.relay).toBeDefined();
+  });
+
+  it('asks when the instruction arrives only in a tool result', async () => {
+    runShell.mockResolvedValue(INSTRUCTED);
+    await ask('auto', 'wrap this up', { c1: 'cat notes.txt' });
+    await awaitCall('c1', 'done');
+    useShell(await awaitStream(1), { c2: MERGE });
+    await expectCard('c2');
+    expect(runShell).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs one instruction once: of two identical calls in a turn, one runs and one shows a card', async () => {
+    await ask('auto', INSTRUCTED, { c1: MERGE, c2: MERGE });
+    // Which of two parallel calls is decided first is not fixed.
+    const card = await vi.waitUntil(
+      () => [...calls('c1', 'awaiting-approval'), ...calls('c2', 'awaiting-approval')][0],
+      { timeout: 5000, interval: 10 }
+    );
+    const done = await awaitCall(card.id === 'c1' ? 'c2' : 'c1', 'done');
+    expect(done.approval?.decidedBy?.kind).toBe('instructed');
+    expect(calls(done.id, 'awaiting-approval')).toHaveLength(0);
+    expect(calls('c1', 'awaiting-approval').length + calls('c2', 'awaiting-approval').length).toBe(1);
+    expect(runShell).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs "merge it" for the pull request the app tracks for the chat', async () => {
+    trackedPr = PULL_URL;
+    await ask('auto', 'merge it');
+    const done = await awaitCall('c1', 'done');
+    expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+    expect(done.approval?.decidedBy).toMatchObject({ kind: 'instructed', targets: [KEY] });
+  });
+
+  it('asks for "merge it" when the chat has no tracked pull request', async () => {
+    await ask('auto', 'merge it');
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('never covers a force-push by instruction', async () => {
+    await ask('auto', 'force-push main to origin', { c1: FORCE_PUSH });
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['desktop-user', 'Bash(gh pr merge:*)', MERGE, 'pr-merge'],
+    ['desktop-project:app', 'Bash(gh pr merge:*)', MERGE, 'pr-merge'],
+    ['desktop-user', 'Bash(git push --force:*)', FORCE_PUSH, 'force-push'],
+  ])('runs under a %s allow rule %s with no typed instruction', async (sourceId, ruleText, command, code) => {
+    rules = allowRuleSet(ruleText, sourceId);
+    await ask('auto', 'wrap this up', { c1: command });
+    const done = await awaitCall('c1', 'done');
+    expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+    expect(done.approval).toMatchObject({
+      asked: false,
+      decidedBy: { kind: 'rule' },
+      coveredFloor: { by: 'saved-rule', codes: [code] },
+    });
+  });
+
+  it.each(['cc-user', 'cc-project:app'])('asks when the allow rule comes from %s settings', async sourceId => {
+    rules = allowRuleSet('Bash(gh pr merge:*)', sourceId);
+    await ask('auto', 'wrap this up');
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+});

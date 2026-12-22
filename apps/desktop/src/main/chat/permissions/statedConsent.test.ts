@@ -1,0 +1,348 @@
+import { describe, expect, it } from 'vitest';
+import type { ApprovalGate } from '../tools/ApprovalGate';
+import type { ApprovalPrompt } from '../tools/types';
+import type { ApprovalReasonCode } from './approvalReasons';
+import { decideCall } from './decideCall';
+import type { FloorVerdict } from './hardFloor';
+import type { PermissionRuleSet, PermissionSubject } from './rules';
+import {
+  type ChatPlace,
+  consentTargets,
+  type ConsentTarget,
+  floorCover,
+  type FloorCoverInput,
+  instructsMerge,
+} from './statedConsent';
+
+const MERGE_12: ConsentTarget = { code: 'pr-merge', number: '12' };
+const PUSH_MAIN: ConsentTarget = { code: 'force-push', remote: 'origin', branch: 'main' };
+
+const floorAsk = (...codes: ApprovalReasonCode[]): FloorVerdict => ({
+  kind: 'ask',
+  stops: codes.map(code => [code, `${code} sentence`] as const),
+});
+
+const coverOf = (overrides: Partial<FloorCoverInput>): ReturnType<typeof floorCover> =>
+  floorCover({
+    floor: floorAsk('pr-merge'),
+    command: 'gh pr merge 12 --squash',
+    irreversible: false,
+    allowRule: null,
+    turn: { messageId: 'm1', text: 'Merge #12 please.' },
+    place: PLACE,
+    spent: new Set(),
+    ...overrides,
+  });
+
+describe('consentTargets', () => {
+  it('binds a PR merge to its number, and its repo when one is named', () => {
+    expect(consentTargets('gh pr merge 12 --squash -d')).toEqual([MERGE_12]);
+    expect(consentTargets('gh pr merge 166 --repo Acme/app --merge --match-head-commit abc123')).toEqual([
+      { code: 'pr-merge', number: '166', repo: 'acme/app' },
+    ]);
+    expect(consentTargets('gh pr merge https://github.com/acme/app/pull/7')).toEqual([
+      { code: 'pr-merge', number: '7', repo: 'acme/app' },
+    ]);
+  });
+
+  it('binds a force-push to its remote and branch', () => {
+    expect(consentTargets('git push --force origin main')).toEqual([PUSH_MAIN]);
+    expect(consentTargets('git push --force-with-lease origin HEAD:main')).toEqual([PUSH_MAIN]);
+  });
+
+  it('reads the other parts of a chain and binds only the floor parts', () => {
+    expect(consentTargets('gh pr merge 12 --squash && gh pr view 12 --json state')).toEqual([MERGE_12]);
+  });
+
+  it('cannot bind a merge with an unlisted flag, a run-time value, a nested script or no target', () => {
+    for (const command of [
+      'gh pr merge 12 --admin',
+      'gh pr merge $PR',
+      'gh pr merge 12 --match-head-commit $(git rev-parse HEAD)',
+      'sh -c "gh pr merge 12"',
+      'eval gh pr merge 12',
+      'gh pr merge',
+      'gh pr merge 12 13',
+      'gh pr merge feat/x',
+      'gh pr merge 12 --repo https://evil',
+      'GH_REPO=acme/other gh pr merge 12',
+      'env gh pr merge 12',
+      'timeout 60 gh pr merge 12',
+      'cd ../other && gh pr merge 12',
+    ]) {
+      expect(consentTargets(command), command).toBeNull();
+    }
+  });
+
+  it('cannot bind a force-push with no branch, a refspec from another branch, or a combined flag', () => {
+    for (const command of [
+      'git push --force',
+      'git push --force origin',
+      'git push --force origin other:main',
+      'git push -uf origin main',
+      'git push --force origin main extra',
+      'git push origin +main',
+      'git push --force --all origin',
+      'git push --force --tags origin main',
+      'git push --force --mirror origin',
+    ]) {
+      expect(consentTargets(command), command).toBeNull();
+    }
+  });
+});
+
+const PLACE: ChatPlace = { repo: 'acme/app', trackedPr: '12' };
+
+describe('instructsMerge: a plain go-ahead in the user text, for that PR', () => {
+  it('runs on a clear instruction naming the PR', () => {
+    for (const text of [
+      'merge #12',
+      'Merge PR 12.',
+      'Please squash and merge pull request #12',
+      'Can you merge #12?',
+      'Tests pass. Merge #12 now.',
+      'merge https://github.com/acme/app/pull/12',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(true);
+    }
+  });
+
+  it('runs "merge it" only for the PR the app tracks for the chat', () => {
+    expect(instructsMerge('merge it', '12', PLACE)).toBe(true);
+    expect(instructsMerge('Looks good, merge this PR.', '12', PLACE)).toBe(true);
+    expect(instructsMerge('merge it', '13', PLACE)).toBe(false);
+    expect(instructsMerge('merge it', '12', { ...PLACE, trackedPr: null })).toBe(false);
+  });
+
+  it('asks when the text is vague, names another PR or two, or hedges', () => {
+    for (const text of [
+      'clean things up',
+      'merge everything',
+      'merge #13',
+      'merge #120',
+      'merge #12 and #13',
+      'merge #12, then close PR 14',
+      'look at #12',
+      "don't merge #12",
+      'do not merge #12 yet',
+      'merge #12 if CI is green',
+      'merge #12 when it is approved',
+      'merge #12 once it is approved',
+      'should we merge #12?',
+      'is #12 ready to merge?',
+      'merge #12 tomorrow',
+      'merge https://github.com/acme/other/pull/12',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(false);
+    }
+  });
+
+  it('needs the verb and the PR in the same sentence', () => {
+    expect(instructsMerge('Review #12. Then merge the other one.', '12', { ...PLACE, trackedPr: null })).toBe(false);
+  });
+});
+
+describe('floorCover', () => {
+  it('covers a floor ask the latest typed turn plainly asks for', () => {
+    expect(coverOf({})).toEqual({
+      by: 'instructed',
+      codes: ['pr-merge'],
+      targets: ['pr-merge:acme/app#12'],
+      messageId: 'm1',
+    });
+  });
+
+  it('asks with no typed turn: tool output, files, pages, other sessions and earlier turns never reach it', () => {
+    expect(coverOf({ turn: null })).toBeNull();
+  });
+
+  it('asks when the turn names another target or is vague', () => {
+    expect(coverOf({ turn: { messageId: 'm1', text: 'merge #13' } })).toBeNull();
+    expect(coverOf({ turn: { messageId: 'm1', text: 'wrap this up' } })).toBeNull();
+  });
+
+  it('never covers a force-push by instruction: that needs a saved rule or the card', () => {
+    expect(
+      coverOf({
+        floor: floorAsk('force-push'),
+        command: 'git push --force origin main',
+        turn: { messageId: 'm1', text: 'force-push main' },
+      })
+    ).toBeNull();
+  });
+
+  it('asks unless the merge runs in the chat repository', () => {
+    expect(coverOf({ place: { repo: null, trackedPr: null } })).toBeNull();
+    expect(coverOf({ command: 'gh pr merge 12 --repo acme/other' })).toBeNull();
+    expect(coverOf({ command: 'gh pr merge 12 --repo acme/app' })).toMatchObject({ by: 'instructed' });
+  });
+
+  it('runs one merge per call: a call merging two PRs asks', () => {
+    expect(
+      coverOf({ command: 'gh pr merge 12 && gh pr merge 13', turn: { messageId: 'm1', text: 'merge #12' } })
+    ).toBeNull();
+  });
+
+  it('runs a target once per instruction', () => {
+    expect(coverOf({ spent: new Set(['pr-merge:acme/app#12']) })).toBeNull();
+  });
+
+  it('covers only the consentable floor codes, and only when every stop is one', () => {
+    expect(coverOf({ floor: floorAsk('pr-merge', 'credential-outbound') })).toBeNull();
+    expect(coverOf({ floor: floorAsk('protected-location'), command: 'gh pr merge 12' })).toBeNull();
+    expect(coverOf({ irreversible: true })).toBeNull();
+    expect(coverOf({ floor: { kind: 'clear' } })).toBeNull();
+    expect(coverOf({ floor: { kind: 'refuse', reason: 'no' } })).toBeNull();
+  });
+
+  it('asks when the floor saw an action this file did not bind', () => {
+    expect(coverOf({ floor: floorAsk('pr-merge', 'force-push') })).toBeNull();
+    expect(coverOf({ command: 'glab mr merge 12' })).toBeNull();
+  });
+
+  it('covers a floor ask through a saved allow rule that names the action', () => {
+    expect(coverOf({ turn: null, allowRule: 'Bash(gh pr merge:*)' })).toEqual({
+      by: 'saved-rule',
+      codes: ['pr-merge'],
+      rule: 'Bash(gh pr merge:*)',
+    });
+    expect(
+      coverOf({
+        turn: null,
+        floor: floorAsk('force-push'),
+        command: 'git push --force origin main',
+        allowRule: 'Bash(git push --force:*)',
+      })
+    ).toMatchObject({ by: 'saved-rule' });
+  });
+
+  it('asks when the only rule is broader than the action', () => {
+    for (const rule of ['Bash(gh:*)', 'Bash(gh pr:*)', 'Bash(*)', 'Bash', 'OutsideSandbox', 'SandboxEscape']) {
+      expect(coverOf({ turn: null, allowRule: rule }), rule).toBeNull();
+    }
+    expect(
+      coverOf({
+        turn: null,
+        floor: floorAsk('force-push'),
+        command: 'git push --force origin main',
+        allowRule: 'Bash(git push:*)',
+      })
+    ).toBeNull();
+  });
+
+  it('keeps a rule from covering a form the matcher cannot bind', () => {
+    expect(coverOf({ turn: null, command: 'gh pr merge 12 --admin', allowRule: 'Bash(gh pr merge:*)' })).toBeNull();
+  });
+});
+
+describe('decideCall: a covered floor ask', () => {
+  const MERGE_PROMPT: ApprovalPrompt = {
+    detail: 'gh pr merge 12 --squash',
+    key: 'bash',
+    reasons: ['Merges a pull request into a branch others share.'],
+    reasonCodes: ['pr-merge'],
+    stopCodes: { auto: ['pr-merge'], full: ['pr-merge'] },
+    effects: ['write'],
+  };
+  const gate = {
+    allowedPatterns: () => [],
+    isStanding: () => null,
+    coversCommands: () => false,
+    coversShape: () => false,
+    uncoveredDirectories: () => [],
+  } as unknown as ApprovalGate;
+  const ruleSet = (allow: string | null, list: 'allow' | 'ask' = 'allow', source = 'desktop-user') =>
+    ({
+      size: allow ? 1 : 0,
+      rules: [],
+      evaluate: () =>
+        allow ? { decision: list, rule: { text: allow, list, source: { id: source } } } : { decision: null },
+      shellParts: () => null,
+      wholeToolAllow: () => null,
+      coversFolder: () => false,
+    }) as unknown as PermissionRuleSet;
+  const run = (overrides: Partial<Parameters<typeof decideCall>[0]> = {}) =>
+    decideCall({
+      name: 'bash_execute',
+      prompt: MERGE_PROMPT,
+      subject: { tool: 'bash_execute' } as unknown as PermissionSubject,
+      rules: undefined,
+      command: 'gh pr merge 12 --squash',
+      mode: 'auto',
+      looping: false,
+      gate,
+      sessionId: 's',
+      turn: { messageId: 'm1', text: 'merge #12' },
+      place: PLACE,
+      ...overrides,
+    });
+
+  it('runs without a card after a clear instruction for that target', () => {
+    const decided = run();
+    expect(decided.decision.verdict).toBe('allow');
+    expect(decided.decision.parts.some(part => part.step === 'instructed')).toBe(true);
+    expect(decided.floorCover).toMatchObject({ by: 'instructed', codes: ['pr-merge'] });
+  });
+
+  it('runs in Full access too, and asks in Ask mode whatever was typed', () => {
+    expect(run({ mode: 'full' }).decision.verdict).toBe('allow');
+    expect(run({ mode: 'ask' }).decision.verdict).toBe('ask');
+  });
+
+  it('asks with no typed turn, a vague one, or another target', () => {
+    expect(run({ turn: null }).decision.verdict).toBe('ask');
+    expect(run({ turn: { messageId: 'm1', text: 'finish up' } }).decision.verdict).toBe('ask');
+    expect(run({ turn: { messageId: 'm1', text: 'merge #13' } }).decision.verdict).toBe('ask');
+  });
+
+  it('asks again once the instruction ran that target', () => {
+    expect(run({ spentTargets: new Set(['pr-merge:acme/app#12']) }).decision.verdict).toBe('ask');
+  });
+
+  it('asks on a repeated call in Approve for me', () => {
+    const decided = run({ looping: true });
+    expect(decided.decision.verdict).toBe('ask');
+    expect(decided.decision.parts.find(part => part.verdict === 'ask')?.step).toBe('loop');
+  });
+
+  it('runs under a saved allow rule naming the action, in every mode, and asks with no matching rule', () => {
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      const decided = run({ mode, turn: null, rules: ruleSet('Bash(gh pr merge:*)') });
+      expect(decided.decision.verdict, mode).toBe('allow');
+      expect(decided.decision.parts.some(part => part.step === 'floor-rule')).toBe(true);
+    }
+    expect(run({ turn: null, rules: ruleSet(null) }).decision.verdict).toBe('ask');
+    expect(run({ turn: null, rules: ruleSet('Bash(gh:*)') }).decision.verdict).toBe('ask');
+    expect(run({ turn: null, rules: ruleSet('Bash(*)') }).decision.verdict).toBe('ask');
+  });
+
+  it('takes a rule saved in the app for a project, never one read from a settings file in the repository', () => {
+    const projectRule = ruleSet('Bash(gh pr merge:*)', 'allow', 'desktop-project:/work/app');
+    expect(run({ turn: null, rules: projectRule }).decision.verdict).toBe('allow');
+    for (const source of ['cc-project:/work/app', 'cc-project-local:/work/app', 'cc-user']) {
+      expect(run({ turn: null, rules: ruleSet('Bash(gh pr merge:*)', 'allow', source) }).decision.verdict, source).toBe(
+        'ask'
+      );
+    }
+  });
+
+  it('keeps an ask rule asking, instruction or not', () => {
+    expect(run({ rules: ruleSet('Bash(gh pr merge:*)', 'ask') }).decision.verdict).toBe('ask');
+  });
+
+  it('keeps every other effect of the call: session code run outside the sandbox still asks', () => {
+    const decided = run({ prompt: { ...MERGE_PROMPT, effects: ['write', 'session-code-outside'] } });
+    expect(decided.decision.verdict).toBe('ask');
+    expect(decided.decision.parts.find(part => part.verdict === 'ask')?.effect).toBe('session-code-outside');
+  });
+
+  it('keeps refused commands refused', () => {
+    const decided = run({ command: 'sudo gh pr merge 12', turn: { messageId: 'm1', text: 'sudo merge #12' } });
+    expect(decided.decision.verdict).toBe('deny');
+    expect(decided.floorCover).toBeNull();
+  });
+
+  it('keeps an irreversible call asking', () => {
+    expect(run({ prompt: { ...MERGE_PROMPT, irreversible: true } }).decision.verdict).toBe('ask');
+  });
+});

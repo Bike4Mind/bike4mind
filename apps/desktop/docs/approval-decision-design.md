@@ -180,6 +180,22 @@ first decider with an answer wins.
 1. **Hard floor.** `refused` denies. `protected` and `irreversible` ask, in every mode. The one
    exception is a `protected` part whose exact call the user allowed in this chat on its floor
    card, with no ask rule naming it.
+   **Floor cover** (`permissions/statedConsent.ts`). A `protected` effect also runs, with no ask rule
+   naming the part, when every floor stop of the call is `pr-merge` or `force-push`, each bound to one
+   target (no assignment or wrapper before the program, no `cd`, no run-time words, no nested script), and:
+   - a saved allow rule that the user saved in the app (`desktop-user` or `desktop-project:` source)
+     settles the call whole and spells out the action (`gh pr merge`, or `git push` with a force flag),
+     in every mode (step `floor-rule`); or
+   - for a single `pr-merge` only, in Approve for me or Full access, the message that opened the
+     running turn was typed by the user in this chat and has a sentence with a merge verb and exactly
+     one PR number, this one, or "merge it" / "merge this PR" for the PR the app tracks for the chat,
+     with no negation, condition or question (step `instructed`). The call must run in the chat's
+     folder and its github.com repository. Each PR runs once per message. Relay, automatic, loop,
+     skill and seed turns, earlier turns and sub-agents carry no instruction. A force-push is never
+     covered by an instruction.
+   The repeat-call guard still asks first, and every other effect of the call is decided as usual.
+   `irreversible` and `refused` are never covered. The log records `{kind:'instructed', targets,
+   messageId}` (never the text) or the rule, plus `coveredFloor {by, codes}`.
 2. **Ask rule.** An ask rule that names the part asks.
 3. **Allow rule.** An allow rule that covers the part allows it, in every mode, if the effect
    accepts a rule.
@@ -199,7 +215,8 @@ first decider with an answer wins.
 A part with several effects is as allowed as its least allowed effect. A part with no effect is
 ungated: only a deny or an ask rule can stop it. Each decision records the step and the effect that
 settled it (`DecisionStep`: `ungated`, `deny-rule`, `floor`, `ask-rule`, `allow-rule`,
-`chat-allowance`, `loop`, `named-site`, `mode`), which the card and the log read. There is no AI
+`chat-allowance`, `loop`, `named-site`, `instructed`, `floor-rule`, `mode`), which the card and the
+log read. There is no AI
 judge anywhere in the order.
 
 ## 5. Combining parts

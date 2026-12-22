@@ -278,7 +278,7 @@ import { localProductionContext } from './productions/localGeneration/localConte
 import { usableLocalModes } from './productions/localGeneration/registry';
 import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
-import { userTypedText } from './typedUserText';
+import { currentTurnTypedText, userTypedText } from './typedUserText';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
 import { isUserAuthored } from '@shared/threadRewind';
 import type { ProductionToolContext } from './tools/productionTools';
@@ -440,6 +440,9 @@ import { FLOOR_ASK_PREFIX } from './permissions/hardFloor';
 import { askedParts, type Decision, type DecisionStep, type Effect } from './permissions/decide';
 import { askedForOf, chipOf, effectSentence, type LoggedPart, loggedParts } from './permissions/approvalWhy';
 import { type CallDecision, decideCall, isOutsideSandboxShell, isShellOutboundWrite } from './permissions/decideCall';
+import type { ChatPlace, TypedTurn } from './permissions/statedConsent';
+import { gitOriginUrl } from '../fleet/repository';
+import { githubRepoOf } from './tools/sandboxHosts';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -853,7 +856,7 @@ export interface ChatServiceDeps {
   /** Each conversation's PR binding. Absent in tests that do not exercise it; set_session_pull_request is then not declared. */
   pullRequests?: Pick<PrMonitor, 'bindForAgent' | 'dismiss'>;
   /** A conversation's PR binding, read without refreshing it; for the note a parent gets when its child is archived. */
-  pullRequestOf?(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role'> | null>;
+  pullRequestOf?(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role' | 'dismissed'> | null>;
   /** Other apps' windows, for screen_capture. Absent in tests that do not exercise it; the tool is then not declared. */
   screen?: ScreenCapturer;
   /**
@@ -1076,6 +1079,11 @@ export class ChatService {
   studioDisposed?: () => void;
   studioWithSessionDeletion?: <T>(sessionId: string, remove: () => Promise<T>) => Promise<T>;
   private readonly loopRequests = new Map<string, AbortController>();
+  /**
+   * Per session: the always-ask targets the user's latest typed message already ran without a card
+   * (permissions/statedConsent.ts). One instruction runs each target once; a repeat asks.
+   */
+  private readonly spentInstructions = new Map<string, { messageId: string; targets: Set<string> }>();
   private readonly loops = new LoopScheduler(
     id => this.hasTurnInFlight(id) || this.queuedMessages(id).length > 0,
     (id, state) => this.deps.loopChanged?.(id, state)
@@ -4137,6 +4145,7 @@ export class ChatService {
       ?.forgetSession?.(sessionId)
       .catch(error => this.deps.logger.warn(`BROWSER: could not clear the browser profile: ${String(error)}`));
     await this.deps.attachments?.deleteSession(sessionId);
+    this.spentInstructions.delete(sessionId);
     for (const key of [...this.webFileIds.keys()]) {
       if (key.startsWith(`${sessionId}:`)) this.webFileIds.delete(key);
     }
@@ -9793,7 +9802,9 @@ export class ChatService {
     await this.wakeParentUnlessWaiting(parentId);
   }
 
-  private async pullRequestOfChild(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role'> | null> {
+  private async pullRequestOfChild(
+    sessionId: string
+  ): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role' | 'dismissed'> | null> {
     try {
       return (await this.deps.pullRequestOf?.(sessionId)) ?? null;
     } catch (error) {
@@ -10311,6 +10322,34 @@ export class ChatService {
    * tool_result rather than as an aborted turn, so it can say what it wanted to do instead of the
    * conversation stopping dead.
    */
+  /**
+   * The chat's github.com repository and the pull request the app tracks for it, which an instruction to merge
+   * must name (permissions/statedConsent.ts). No repository when the call runs in another folder than the chat's.
+   */
+  private async chatPlace(sessionId: string, call: ChatToolCall, context: ToolContext): Promise<ChatPlace> {
+    const none: ChatPlace = { repo: null, trackedPr: null };
+    const folder = context.workingDirectory;
+    const cwd = call.input.cwd;
+    if (!folder || (typeof cwd === 'string' && cwd.length > 0 && cwd !== folder)) return none;
+    const origin = await gitOriginUrl(folder).catch(() => null);
+    const repo = origin ? githubRepoOf(origin) : null;
+    if (!repo) return none;
+    const binding = await this.pullRequestOfChild(sessionId);
+    const tracked =
+      binding && !binding.dismissed && binding.role !== 'reviewer'
+        ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/i.exec(binding.url)
+        : null;
+    return { repo, trackedPr: tracked && tracked[1].toLowerCase() === repo ? tracked[2] : null };
+  }
+
+  /** Marks targets the user's latest typed message ran without a card, so the same instruction runs each once. */
+  private spendInstruction(sessionId: string, by: { messageId: string; targets: readonly string[] }): void {
+    const held = this.spentInstructions.get(sessionId);
+    const spent = held?.messageId === by.messageId ? held.targets : new Set<string>();
+    for (const target of by.targets) spent.add(target);
+    this.spentInstructions.set(sessionId, { messageId: by.messageId, targets: spent });
+  }
+
   private async awaitApproval(
     tool: ToolDefinition,
     call: ChatToolCall,
@@ -10387,6 +10426,13 @@ export class ChatService {
     // A redirect option is never offered as a standing answer, so it is never looked up as one
     // either - only the options that actually run the call can have been remembered.
     const runnable = (gatedPrompt?.choice?.options ?? []).filter(option => !option.redirect);
+    // Read only for a floor ask in a mode that can waive it, once the mode is known.
+    let turn: TypedTurn | null = null;
+    let place: ChatPlace = { repo: null, trackedPr: null };
+    const spentTargets = (): ReadonlySet<string> => {
+      const spent = this.spentInstructions.get(sessionId);
+      return spent && turn && spent.messageId === turn.messageId ? spent.targets : new Set();
+    };
     const decideIn = (
       mode: ChatApprovalMode,
       currentRules: PermissionRuleSet | undefined,
@@ -10404,6 +10450,9 @@ export class ChatService {
         sessionId,
         optionIds: runnable.map(option => option.id),
         allowRules: !linkedShell,
+        turn,
+        spentTargets: spentTargets(),
+        place,
       });
     // What no mode changes is settled before the mode is read, with no await in between, so the calls of one
     // round that need no card start in the order they came: a deny rule or a floor refusal, an interactive
@@ -10439,6 +10488,10 @@ export class ChatService {
     const mode = linkedShell && selectedMode !== 'auto' ? 'ask' : selectedMode;
     // This conversation's "Allow in this chat" answers, kept from an earlier launch.
     if (gatedPrompt) await gate.ready(sessionId);
+    if (unmoded.floor.kind === 'ask' && (mode === 'auto' || mode === 'full')) {
+      turn = await currentTurnTypedText(this.deps.store, sessionId).catch(() => null);
+      if (turn) place = await this.chatPlace(sessionId, call, context);
+    }
     // The mode is read once per call and kept for a recheck, so a card is reconsidered on what changed
     // while it waited (rules, chat answers), not on a mode switch.
     const decideNow = (currentRules: PermissionRuleSet | undefined, currentSubject: PermissionSubject): CallDecision =>
@@ -10475,8 +10528,12 @@ export class ChatService {
     if (decision.verdict === 'allow') {
       const allowed = allowedBy(decided, prompt, mode);
       // An aborted turn does not run a call on the mode's own say-so; the card below settles it as stopped.
-      const byModeAlone = allowed.decidedBy.kind === 'mode' || allowed.decidedBy.kind === 'named-site';
+      const byModeAlone =
+        allowed.decidedBy.kind === 'mode' ||
+        allowed.decidedBy.kind === 'named-site' ||
+        allowed.decidedBy.kind === 'instructed';
       if (!(signal.aborted && mode === 'auto' && byModeAlone)) {
+        if (allowed.decidedBy.kind === 'instructed') this.spendInstruction(sessionId, allowed.decidedBy);
         return {
           input: allowed.standing
             ? applyOption(call.input, findOption(prompt, allowed.standing.optionId), allowed.standing.value)
@@ -10484,6 +10541,7 @@ export class ChatService {
           approval: {
             ...approvalRecord('allowed', allowed.decidedBy),
             ...(allowed.coveredParts ? { coveredParts: allowed.coveredParts } : {}),
+            ...(allowed.coveredFloor ? { coveredFloor: allowed.coveredFloor } : {}),
           },
           mode,
           patterns,
@@ -10696,7 +10754,12 @@ export class ChatService {
               return null;
             const allowed = allowedBy(again, prompt, mode);
             // Only a rule or a chat answer that appeared while the card waited settles it.
-            if (allowed.decidedBy.kind === 'mode' || allowed.decidedBy.kind === 'named-site') return null;
+            if (
+              allowed.decidedBy.kind === 'mode' ||
+              allowed.decidedBy.kind === 'named-site' ||
+              allowed.decidedBy.kind === 'instructed'
+            )
+              return null;
             coveredBy = allowed.decidedBy;
             if (allowed.standing) {
               return {
@@ -12804,6 +12867,7 @@ interface AllowedBy {
   /** The "Allow in this chat" answer for this exact call whose option the call runs with. */
   standing?: StandingApproval;
   coveredParts?: NonNullable<ChatToolApproval['coveredParts']>;
+  coveredFloor?: NonNullable<ChatToolApproval['coveredFloor']>;
 }
 
 /**
@@ -12815,6 +12879,16 @@ interface AllowedBy {
 function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatApprovalMode): AllowedBy {
   const { decision, parts, verdict, partRules, perPart, standing, namedSite } = decided;
   const steps = new Set(decision.parts.map(part => part.step));
+  const { floorCover } = decided;
+  if (floorCover?.by === 'saved-rule' && steps.has('floor-rule') && verdict.decision === 'allow') {
+    return { decidedBy: ruleDecider(verdict.rule), coveredFloor: { by: 'saved-rule', codes: floorCover.codes } };
+  }
+  if (floorCover?.by === 'instructed' && steps.has('instructed')) {
+    return {
+      decidedBy: { kind: 'instructed', targets: floorCover.targets, messageId: floorCover.messageId },
+      coveredFloor: { by: 'instructed', codes: floorCover.codes },
+    };
+  }
   if (verdict.decision === 'allow' && steps.has('allow-rule')) return { decidedBy: ruleDecider(verdict.rule) };
   if (decided.outsideSandboxRule) return { decidedBy: ruleDecider(decided.outsideSandboxRule) };
   if (decided.sandboxEscapeRule) return { decidedBy: ruleDecider(decided.sandboxEscapeRule) };

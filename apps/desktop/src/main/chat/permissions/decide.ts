@@ -108,7 +108,17 @@ const FLOOR: ReadonlySet<Effect> = new Set(['protected', 'irreversible', 'refuse
 
 /** The decider that settled a part, in the order they are consulted. */
 export type DecisionStep =
-  'ungated' | 'deny-rule' | 'floor' | 'ask-rule' | 'allow-rule' | 'chat-allowance' | 'loop' | 'named-site' | 'mode';
+  | 'ungated'
+  | 'deny-rule'
+  | 'floor'
+  | 'ask-rule'
+  | 'allow-rule'
+  | 'chat-allowance'
+  | 'loop'
+  | 'named-site'
+  | 'instructed'
+  | 'floor-rule'
+  | 'mode';
 
 export interface PartRule {
   list: 'deny' | 'ask' | 'allow';
@@ -147,6 +157,12 @@ export interface DecisionInput {
   sandboxEscapeRule?: string;
   outsideSandboxRule?: string;
   outboundWriteRule?: string;
+  /**
+   * The call's floor ask is one the user plainly asked for in their latest typed turn, or one a saved allow
+   * rule names by its action (statedConsent.ts). It settles the `protected` floor effect only: `irreversible`
+   * and `refused` stay, as do an ask rule, the repeat-call guard and every other effect of the call.
+   */
+  floorCover?: { by: 'instructed' } | { by: 'saved-rule'; rule: string };
 }
 
 export type PartVerdict = 'allow' | 'ask' | 'deny';
@@ -188,6 +204,12 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
   const asksByRule = part.rule?.list === 'ask';
   if (FLOOR.has(effect)) {
     if (effect === 'refused') return { verdict: 'deny', step: 'floor', effect };
+    const covered = effect === 'protected' && input.floorCover && !asksByRule;
+    if (covered && input.mode === 'auto' && input.looping) return { verdict: 'ask', step: 'loop', effect };
+    if (covered && input.floorCover?.by === 'saved-rule') {
+      return { verdict: 'allow', step: 'floor-rule', effect, rule: input.floorCover.rule };
+    }
+    if (covered) return { verdict: 'allow', step: 'instructed', effect };
     // Only an answer given for this exact call on its own floor card settles it again.
     const settled = !asksByRule && allowance !== undefined && cover.allowances.includes(allowance);
     return settled ? { verdict: 'allow', step: 'chat-allowance', effect } : { verdict: 'ask', step: 'floor', effect };
@@ -231,8 +253,12 @@ function decidePart(part: DecisionPart, input: DecisionInput): PartDecision {
       : { ...named, verdict: 'allow', step: part.rule?.list === 'allow' ? 'allow-rule' : 'ungated' };
   }
   // A part is only as allowed as its least allowed effect.
-  const decided = worst(part.effects.map(effect => decideEffect(part, effect, input))) as EffectDecision;
-  return { ...named, ...decided };
+  const decisions = part.effects.map(effect => decideEffect(part, effect, input));
+  const decided = worst(decisions) as EffectDecision;
+  // An allowed part names the floor cover that let its always-ask effect through, so the record says why it ran.
+  const cover =
+    decided.verdict === 'allow' && decisions.find(each => each.step === 'instructed' || each.step === 'floor-rule');
+  return { ...named, ...(cover || decided) };
 }
 
 /**

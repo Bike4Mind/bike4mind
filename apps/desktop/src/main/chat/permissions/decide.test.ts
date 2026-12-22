@@ -313,3 +313,25 @@ describe('combining parts', () => {
     expect(run([part(['read']), part(['refused'])]).verdict).toBe('deny');
   });
 });
+
+describe('a floor cover (statedConsent.ts)', () => {
+  it('lets the protected floor effect through, named by what covered it', () => {
+    expect(run([part(['write', 'protected'])], { floorCover: { by: 'instructed' } }).parts[0]).toMatchObject({
+      verdict: 'allow',
+      step: 'instructed',
+    });
+    expect(
+      run([part(['protected'])], { mode: 'ask', floorCover: { by: 'saved-rule', rule: 'Bash(gh pr merge:*)' } })
+        .parts[0]
+    ).toMatchObject({ verdict: 'allow', step: 'floor-rule', rule: 'Bash(gh pr merge:*)' });
+  });
+
+  it('never settles irreversible or refused, an ask rule, a repeated call or another effect', () => {
+    const cover = { floorCover: { by: 'instructed' } } as const;
+    expect(run([part(['protected', 'irreversible'])], cover).verdict).toBe('ask');
+    expect(run([part(['protected', 'refused'])], cover).verdict).toBe('deny');
+    expect(run([part(['protected'], { rule: { list: 'ask', text: 'Bash(gh:*)' } })], cover).verdict).toBe('ask');
+    expect(run([part(['protected'])], { ...cover, looping: true }).parts[0].step).toBe('loop');
+    expect(run([part(['protected', 'session-code-outside'])], cover).parts[0].effect).toBe('session-code-outside');
+  });
+});
