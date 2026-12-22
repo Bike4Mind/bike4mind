@@ -352,6 +352,18 @@ describe('ChatService running a script written in the same session', () => {
       expect(asked.approvalDetail).toContain(reason);
       expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
+
+    it('asks for a script that runs another script written in this session', async () => {
+      await reply(
+        await session('auto'),
+        [write('next.sh', 'ls\n'), write('setup.sh', 'bash next.sh\n'), shell('bash setup.sh')],
+        'ask'
+      );
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
   });
 
   // The menu bar and the mini window show only the command line, so the reason the gate gave must
