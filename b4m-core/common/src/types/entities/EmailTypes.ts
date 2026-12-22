@@ -112,6 +112,8 @@ export interface IEmailTemplate {
   replyTo?: string;
   variables: string[]; // list of supported variables: ['userName', 'content', 'unsubscribeUrl']
   isActive: boolean;
+  /** The newsletter issue this template is rendered from. Written only by the newsletter draft save. */
+  newsletterIssueId?: string;
   createdBy: string;
 }
 
@@ -125,6 +127,7 @@ export interface IEmailTemplateDocument extends IEmailTemplate, IMongoDocument {
  */
 export interface IEmailTemplateRepository extends IBaseRepository<IEmailTemplateDocument> {
   findBySlug: (slug: string) => Promise<IEmailTemplateDocument | null>;
+  findByNewsletterIssueId: (issueId: string) => Promise<IEmailTemplateDocument | null>;
   findActiveByCategory: (category: EmailCategory) => Promise<IEmailTemplateDocument[]>;
   listTemplates: (options: {
     page: number;
@@ -164,6 +167,9 @@ export interface IEmailJob {
 
   /** Generated once per unsaved campaign form, so a repeated create from that form returns the same job. */
   draftKey?: string;
+
+  /** Set on the one campaign a newsletter issue saves into. Written only by the newsletter draft save. */
+  newsletter?: { issueId: string };
 
   // Scheduling
   scheduledAt?: Date;
@@ -217,6 +223,7 @@ export interface IEmailJobDocument extends IEmailJob, IMongoDocument {}
  */
 export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> {
   findByDraftKey: (draftKey: string) => Promise<IEmailJobDocument | null>;
+  findByNewsletterIssueId: (issueId: string) => Promise<IEmailJobDocument | null>;
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
   findByWebVersionToken: (token: string) => Promise<IEmailJobDocument | null>;
   ensureWebVersionToken: (id: string) => Promise<string | null>;
@@ -309,6 +316,7 @@ export interface IEmailSendAttemptDocument extends IEmailSendAttempt, IMongoDocu
 export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendAttemptDocument> {
   findByTrackingToken: (token: string) => Promise<IEmailSendAttemptDocument | null>;
   hasDeliveredToRealRecipients: (jobId: string) => Promise<boolean>;
+  getRunHistory: (jobId: string) => Promise<{ hasReal: boolean; hasTest: boolean }>;
   findByJob: (
     jobId: string,
     options: {

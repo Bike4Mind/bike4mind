@@ -174,6 +174,17 @@ export class EmailSendAttemptRepository
   }
 
   /**
+   * Whether the job has any real and any test attempt, whatever their status. Stricter than
+   * hasDeliveredToRealRecipients: a real run that is pending, failed or cancelled counts too.
+   */
+  async getRunHistory(jobId: string): Promise<{ hasReal: boolean; hasTest: boolean }> {
+    // One at a time: a transaction's session does not support parallel operations.
+    const real = await this.model.exists({ jobId, isTestEmail: { $ne: true } });
+    const test = await this.model.exists({ jobId, isTestEmail: true });
+    return { hasReal: real !== null, hasTest: test !== null };
+  }
+
+  /**
    * Whether the job's real (non-test) email reached this signed-in user: left the transport and
    * did not bounce. Gear promotions use it to pay only the campaign's recipients.
    */

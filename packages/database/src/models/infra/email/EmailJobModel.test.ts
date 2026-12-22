@@ -373,3 +373,86 @@ describe('EmailJob web version token', () => {
     expect(await emailJobRepository.findByWebVersionToken('ZZZZZZZZZZZZZZZZZZZZZZ')).toBeNull();
   });
 });
+
+describe('EmailJobRepository newsletter drafts', () => {
+  const PAST = new Date('2026-01-01T00:00:00Z');
+  const updates = {
+    name: 'Second subject',
+    templateId: 'tpl-1',
+    category: EmailCategory.NEWSLETTER,
+    recipientFilter: { segment: 'internal_staff' as const },
+    variables: {},
+    computedVariables: [],
+  };
+
+  const newsletterJob = async (status = EmailJobStatus.DRAFT, extra: Record<string, unknown> = {}) => {
+    const job = await EmailJob.create({
+      name: 'First subject',
+      templateId: 'tpl-1',
+      category: EmailCategory.NEWSLETTER,
+      status,
+      createdBy: 'admin-1',
+      ...extra,
+    });
+    await EmailJob.updateOne({ _id: job.id }, { $set: { updatedAt: PAST } }, { timestamps: false });
+    return (await emailJobRepository.findById(job.id))!;
+  };
+
+  it('finds the campaign by issue id and leaves the reference unset on any other', async () => {
+    const other = await newsletterJob();
+    const job = await newsletterJob(EmailJobStatus.DRAFT, { newsletter: { issueId: 'issue-1' } });
+
+    expect((await emailJobRepository.findByNewsletterIssueId('issue-1'))?.id).toBe(job.id);
+    expect(await emailJobRepository.findByNewsletterIssueId('issue-2')).toBeNull();
+    expect(other.newsletter).toBeUndefined();
+  });
+
+  it('writes the update, clears unset fields and defeats a schedule claim made on the earlier read', async () => {
+    const job = await newsletterJob(EmailJobStatus.DRAFT, { subject: 'Override' });
+
+    const saved = await emailJobRepository.updateIfCurrent(job, updates, ['subject']);
+    expect(saved).toMatchObject({ name: 'Second subject', recipientFilter: { segment: 'internal_staff' } });
+    expect(saved?.subject).toBeUndefined();
+    expect(await emailJobRepository.claimForSchedule(job.id, job.updatedAt, {})).toBeNull();
+  });
+
+  it('advances updatedAt when nothing else differs', async () => {
+    const job = await newsletterJob(EmailJobStatus.DRAFT, updates);
+    const saved = await emailJobRepository.updateIfCurrent(job, updates);
+    expect(saved!.updatedAt.getTime()).toBeGreaterThan(PAST.getTime());
+  });
+
+  it.each([
+    ['scheduled since the read', { status: EmailJobStatus.SCHEDULED }],
+    ['sending', { overallStatus: EmailJobOverallStatus.SENDING }],
+    ['written since the read', { updatedAt: new Date('2026-01-02T00:00:00Z') }],
+  ])('refuses a campaign that is %s', async (_case, change) => {
+    const job = await newsletterJob();
+    await EmailJob.updateOne({ _id: job.id }, { $set: change }, { timestamps: false });
+
+    expect(await emailJobRepository.updateIfCurrent(job, updates)).toBeNull();
+    expect((await emailJobRepository.findById(job.id))?.name).toBe('First subject');
+  });
+
+  it('touches the other campaigns on the template only', async () => {
+    const self = await newsletterJob();
+    const sibling = await newsletterJob();
+    const elsewhere = await newsletterJob(EmailJobStatus.DRAFT, { templateId: 'tpl-2' });
+
+    await emailJobRepository.touchOthersOnTemplate('tpl-1', self.id);
+
+    const at = async (id: string) => (await emailJobRepository.findById(id))!.updatedAt.getTime();
+    expect(await at(self.id)).toBe(PAST.getTime());
+    expect(await at(elsewhere.id)).toBe(PAST.getTime());
+    expect(await at(sibling.id)).toBeGreaterThan(PAST.getTime());
+    expect(await emailJobRepository.claimForSchedule(sibling.id, sibling.updatedAt, {})).toBeNull();
+  });
+
+  it('can leave one campaign out of the live check', async () => {
+    const live = await newsletterJob(EmailJobStatus.SCHEDULED);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1', live.id)).toBe(false);
+    await newsletterJob(EmailJobStatus.QUEUED);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1', live.id)).toBe(true);
+  });
+});

@@ -38,6 +38,8 @@ const EmailRecipientFilterSchema = new Schema(
   { _id: false }
 );
 
+const NewsletterRefSchema = new Schema({ issueId: { type: String, required: true } }, { _id: false });
+
 const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
   {
     name: { type: String, required: true },
@@ -81,6 +83,7 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     isTestMode: { type: Boolean, default: false },
     testEmailAddresses: [{ type: String }],
     draftKey: { type: String },
+    newsletter: { type: NewsletterRefSchema },
     scheduledAt: { type: Date },
     confirmedRecipientCount: { type: Number, default: null },
     startedAt: { type: Date },
@@ -138,16 +141,29 @@ EmailJobSchema.index(
   { draftKey: 1 },
   { unique: true, partialFilterExpression: { draftKey: { $type: 'string' } }, name: 'draft_key_unique' }
 );
+// One campaign per newsletter issue: a concurrent first save collides instead of making a second one.
+EmailJobSchema.index(
+  { 'newsletter.issueId': 1 },
+  {
+    unique: true,
+    partialFilterExpression: { 'newsletter.issueId': { $type: 'string' } },
+    name: 'newsletter_issue_unique',
+  }
+);
 
 export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implements IEmailJobRepository {
   constructor(model: IEmailJobModel) {
     super(model);
   }
 
-  /** Edits approved content or audience only while the same job state still holds. */
+  /**
+   * Edits approved content or audience only while the same job state still holds, clearing any `unset`
+   * fields in the same write. A match advances updatedAt even when no field differs.
+   */
   async updateIfCurrent(
     expected: Pick<IEmailJobDocument, 'id' | 'status' | 'updatedAt'>,
-    updates: Partial<IEmailJob>
+    updates: Partial<IEmailJob>,
+    unset: readonly (keyof IEmailJob)[] = []
   ): Promise<IEmailJobDocument | null> {
     return this._plainUpdate(
       {
@@ -158,14 +174,30 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
         updatedAt: expected.updatedAt ?? null,
       },
       { ...updates },
+      { runValidators: true, unset }
+    );
+  }
+
+  /**
+   * Advances updatedAt on every other campaign using the template, so a schedule, start or send claim made
+   * against a read from before the template changed no longer matches (or write-conflicts, in a transaction).
+   */
+  async touchOthersOnTemplate(templateId: string, exceptJobId: string): Promise<void> {
+    await this.model.updateMany(
+      { templateId, _id: { $ne: exceptJobId } },
+      { $set: { updatedAt: new Date() } },
       { runValidators: true }
     );
   }
 
-  /** Whether a scheduled, queued or sending campaign uses this template, so its content is already approved. */
-  async hasLiveJobForTemplate(templateId: string): Promise<boolean> {
+  /**
+   * Whether a scheduled, queued or sending campaign uses this template, so its content is already approved.
+   * `exceptJobId` leaves one campaign out of the check.
+   */
+  async hasLiveJobForTemplate(templateId: string, exceptJobId?: string): Promise<boolean> {
     const live = await this.model.exists({
       templateId,
+      ...(exceptJobId && { _id: { $ne: exceptJobId } }),
       $or: [
         { status: { $in: [EmailJobStatus.SCHEDULED, EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING] } },
         { overallStatus: EmailJobOverallStatus.SENDING },
@@ -176,6 +208,11 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
 
   async findByDraftKey(draftKey: string): Promise<IEmailJobDocument | null> {
     const doc = await this.model.findOne({ draftKey });
+    return doc ? doc.toJSON() : null;
+  }
+
+  async findByNewsletterIssueId(issueId: string): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOne({ 'newsletter.issueId': issueId });
     return doc ? doc.toJSON() : null;
   }
 

@@ -26,6 +26,7 @@ const EmailTemplateSchema = new Schema<IEmailTemplateDocument, IEmailTemplateMod
     },
     variables: [{ type: String }],
     isActive: { type: Boolean, default: true },
+    newsletterIssueId: { type: String },
     createdBy: { type: String, required: true },
   },
   {
@@ -43,6 +44,15 @@ const EmailTemplateSchema = new Schema<IEmailTemplateDocument, IEmailTemplateMod
 EmailTemplateSchema.index({ category: 1, isActive: 1 });
 EmailTemplateSchema.index({ createdAt: -1 });
 EmailTemplateSchema.index({ name: 'text', description: 'text' });
+// One template per newsletter issue: a concurrent first save collides instead of making a second one.
+EmailTemplateSchema.index(
+  { newsletterIssueId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { newsletterIssueId: { $type: 'string' } },
+    name: 'newsletter_issue_unique',
+  }
+);
 
 export class EmailTemplateRepository
   extends BaseRepository<IEmailTemplateDocument>
@@ -54,6 +64,11 @@ export class EmailTemplateRepository
 
   async findBySlug(slug: string): Promise<IEmailTemplateDocument | null> {
     const result = await this.model.findOne({ slug });
+    return result?.toJSON() ?? null;
+  }
+
+  async findByNewsletterIssueId(issueId: string): Promise<IEmailTemplateDocument | null> {
+    const result = await this.model.findOne({ newsletterIssueId: issueId });
     return result?.toJSON() ?? null;
   }
 

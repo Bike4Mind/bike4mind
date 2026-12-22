@@ -425,7 +425,11 @@ export const infraHolders = {
   },
   EmailTemplate: {
     kind: 'holder',
-    references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
+    references: [
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize' },
+      // A saved newsletter carries its author's name and address as the sender.
+      { path: 'replyTo', matchBy: 'email', action: 'anonymize', alsoRedact: ['fromName'] },
+    ],
   },
   EmailWebVersionCandidate: {
     kind: 'noUserData',
